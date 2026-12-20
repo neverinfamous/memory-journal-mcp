@@ -356,6 +356,42 @@ function sanitizeWebhookStatusText(raw: string): string {
   return out.trim();
 }
 
+async function deliverSingleWebhookUrl(
+  u: string,
+  payload: ExecPayload,
+  headers: Record<string, string>,
+  body: string,
+  emitError: (msg: string) => void,
+): Promise<void> {
+  let targetUrl: string;
+  try {
+    targetUrl = replaceIntegrationContext(u, payload, 4096);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    emitError(`❌ Webhook Error: ${redactTelemetryText(msg)}`);
+    return;
+  }
+  const method = payload.webhookMethod || 'POST';
+  const timeoutMs = payload.webhookTimeoutMs ?? 5000;
+  const dnsStartMs = Date.now();
+  const pinnedTarget = await resolvePinnedWebhookTarget(targetUrl, timeoutMs);
+
+  if (pinnedTarget === null) {
+    emitError(`❌ Webhook Error: Invalid or unsafe target URL for webhook. Only public http/https endpoints allowed.`);
+    return;
+  }
+  const remainingTimeoutMs = Math.max(100, timeoutMs - (Date.now() - dnsStartMs));
+  const reqInit: PinnedWebhookRequestInit = { method, headers, timeoutMs: remainingTimeoutMs };
+  if (method.toUpperCase() !== 'GET' && method.toUpperCase() !== 'HEAD') reqInit.body = body;
+  try {
+    const res = await sendPinnedWebhookRequest(pinnedTarget, reqInit);
+    if (!res.ok) emitError(`❌ Webhook Error: HTTP ${res.status} ${sanitizeWebhookStatusText(res.statusText)}`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    emitError(`❌ Webhook Error: ${redactTelemetryText(msg)}`);
+  }
+}
+
 export async function sendWebhookWithReporter(
   payload: ExecPayload,
   urls: string | string[],
@@ -395,45 +431,14 @@ export async function sendWebhookWithReporter(
   }
 
   const urlArray = Array.isArray(urls) ? urls : [urls];
-  const deliverUrl = async (u: string): Promise<void> => {
-    let targetUrl: string;
-    try {
-      targetUrl = replaceIntegrationContext(u, payload, 4096);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      emitError(`❌ Webhook Error: ${redactTelemetryText(msg)}`);
-      return;
-    }
-    const method = payload.webhookMethod || 'POST';
-    const timeoutMs = payload.webhookTimeoutMs ?? 5000;
-    const dnsStartMs = Date.now();
-    const pinnedTarget = await resolvePinnedWebhookTarget(targetUrl, timeoutMs);
-
-    if (pinnedTarget === null) {
-      emitError(`❌ Webhook Error: Invalid or unsafe target URL for webhook. Only public http/https endpoints allowed.`);
-      return;
-    }
-    const remainingTimeoutMs = Math.max(100, timeoutMs - (Date.now() - dnsStartMs));
-    const reqInit: PinnedWebhookRequestInit = { method, headers, timeoutMs: remainingTimeoutMs };
-    if (method.toUpperCase() !== 'GET' && method.toUpperCase() !== 'HEAD') reqInit.body = body;
-    try {
-      const res = await sendPinnedWebhookRequest(pinnedTarget, reqInit);
-      if (!res.ok) emitError(`❌ Webhook Error: HTTP ${res.status} ${sanitizeWebhookStatusText(res.statusText)}`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      emitError(`❌ Webhook Error: ${redactTelemetryText(msg)}`);
-    }
-  };
-
   let cursor = 0;
   const workerCount = Math.min(8, urlArray.length);
   await Promise.allSettled(
     Array.from({ length: workerCount }, async () => {
       const next = async (): Promise<void> => {
-        const idx = cursor++;
-        const u = urlArray[idx];
+        const u = urlArray[cursor++];
         if (u === undefined) return;
-        await deliverUrl(u);
+        await deliverSingleWebhookUrl(u, payload, headers, body, emitError);
         return next();
       };
       return next();

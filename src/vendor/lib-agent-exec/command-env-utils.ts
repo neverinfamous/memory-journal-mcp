@@ -8,6 +8,7 @@ import type { ExecPayload } from './schema.js';
 import { convertToWindowsPath, convertToWslPath } from './path-convert.js';
 import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from './path-safety.js';
 import { stripEdgeDoubleQuotes } from './utils.js';
+import { sanitizeBannerToken } from './ansi.js';
 
 let cachedDefaultWslEnvPairMap: ReadonlyMap<string, { val: string; pair: string }> | undefined;
 function getDefaultWslEnvPairMap(): ReadonlyMap<string, { val: string; pair: string }> {
@@ -201,7 +202,7 @@ export function lookupCachedPackageScript(baseDir: string, scriptName: string): 
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EISDIR') {
-      console.error(`⚠️ package.json script lookup warning: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ package.json script lookup warning: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return '';
   }
@@ -243,7 +244,7 @@ export function getUnderlyingPackageScript(cmdBasename: string, args: string[] |
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EISDIR') {
-      console.error(`⚠️ package.json script lookup warning: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ package.json script lookup warning: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return '';
   }
@@ -268,20 +269,24 @@ let lastPathCacheEntry: WindowsPathCacheEntry | undefined;
 
 function tryFallbackLstatFile(candidate: string): boolean {
   try { const lst = fs.lstatSync(candidate, { throwIfNoEntry: false }); return lst !== undefined && !lst.isDirectory(); }
-  catch (err: unknown) { const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined; if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') console.error(`⚠️ lstat fallback warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`); return false; }
+  catch (err: unknown) { const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined; if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') console.error(`⚠️ lstat fallback warning (${sanitizeBannerToken(candidate)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`); return false; }
 }
 
 export function isExistingWindowsCommandFile(candidate: string): boolean {
   try { const st = fs.statSync(candidate, { throwIfNoEntry: false }); return st !== undefined && st.isFile(); }
-  catch (err: unknown) { const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined; if (code === 'EACCES' || code === 'EPERM') return tryFallbackLstatFile(candidate); if (code !== 'ENOENT' && code !== 'ENOTDIR') console.error(`⚠️ Command stat warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`); return false; }
+  catch (err: unknown) { const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined; if (code === 'EACCES' || code === 'EPERM') return tryFallbackLstatFile(candidate); if (code !== 'ENOENT' && code !== 'ENOTDIR') console.error(`⚠️ Command stat warning (${sanitizeBannerToken(candidate)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`); return false; }
 }
 
 function readCiPath(source: Record<string, unknown> | undefined): string | undefined {
   if (!source) return undefined;
+  // [INVARIANT]: process.env is natively case-insensitive on Win32; never enumerate it with for..in + Object.hasOwn.
+  if (source === process.env) {
+    const val = process.env['PATH'];
+    return typeof val === 'string' && val.length > 0 ? val : undefined;
+  }
   if (typeof source['PATH'] === 'string' && source['PATH'].length > 0) return source['PATH'];
   if (typeof source['Path'] === 'string' && source['Path'].length > 0) return source['Path'];
-  for (const k in source) {
-    if (!Object.hasOwn(source, k)) continue;
+  for (const k of Object.keys(source)) {
     const v = source[k];
     if (k.toUpperCase() === 'PATH' && typeof v === 'string' && v.length > 0) return v;
   }
@@ -320,18 +325,6 @@ function parseWindowsPathDirs(pathEnv: string, entry: WindowsPathCacheEntry): st
   return dirs;
 }
 
-function probeWindowsDirExists(dirPath: string): boolean {
-  try {
-    return fs.statSync(dirPath, { throwIfNoEntry: false })?.isDirectory() === true;
-  } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM' && code !== 'EBUSY') {
-      console.error(`⚠️ PATH directory probe warning (${dirPath}): ${err instanceof Error ? err.message : String(err)}`);
-    }
-    return false;
-  }
-}
-
 function getCachedWindowsDirEntries(dirPath: string, pathEntry: WindowsPathCacheEntry): ReadonlySet<string> | null {
   const cached = pathEntry.dirEntries.get(dirPath);
   if (cached !== undefined) return cached;
@@ -347,7 +340,7 @@ function getCachedWindowsDirEntries(dirPath: string, pathEntry: WindowsPathCache
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code === 'ENOENT' || code === 'ENOTDIR') { pathEntry.dirExists.set(dirPath, false); pathEntry.dirEntries.set(dirPath, null); }
     else if (code === 'EACCES' || code === 'EPERM' || code === 'EBUSY') { pathEntry.dirEntries.set(dirPath, null); }
-    else { console.error(`⚠️ PATH directory read warning (${dirPath}): ${err instanceof Error ? err.message : String(err)}`); }
+    else { console.error(`⚠️ PATH directory read warning (${sanitizeBannerToken(dirPath)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`); }
     return null;
   }
 }
@@ -356,10 +349,9 @@ function scanWindowsPathDirs(cmd: string, pathEnv: string, pathEntry: WindowsPat
   const dirs = parseWindowsPathDirs(pathEnv, pathEntry);
   const cmdLower = cmd.toLowerCase();
   for (const p of dirs) {
-    let exists = pathEntry.dirExists.get(p);
-    if (exists === undefined) { exists = probeWindowsDirExists(p); pathEntry.dirExists.set(p, exists); }
-    if (!exists) continue;
+    if (pathEntry.dirExists.get(p) === false) continue;
     const entries = getCachedWindowsDirEntries(p, pathEntry);
+    if (pathEntry.dirExists.get(p) === false) continue;
     for (const ext of extsToCheck) {
       if (entries !== null && !entries.has(cmdLower + ext)) continue;
       const fullPath = path.join(p, cmd + ext);
@@ -480,7 +472,7 @@ export function applyDefaultEnvOverrides(envOverrides: Record<string, string>, p
     const overriddenByPayload = explicitKeys.has(isWin ? upper : k) && !IMMUTABLE_ENV_OVERRIDES.has(upper);
     if (k === 'NODE_OPTIONS' && envOverrides[k] !== undefined && envOverrides[k].length > 0) {
       if (!envOverrides[k].includes(v)) envOverrides[k] = `${v} ${envOverrides[k]}`;
-    } else if (!overriddenByPayload && !(k in envOverrides)) {
+    } else if (!overriddenByPayload && envOverrides[k] === undefined) {
       envOverrides[k] = v;
     }
   }

@@ -300,9 +300,27 @@ function advanceDollarToken(text: string, len: number, startIdx: number): number
   return j;
 }
 
+// [INVARIANT]: allowLeadingHyphen=false is a strict subset of allowLeadingHyphen=true (true->false implies false->false; false->true implies true->true).
+let lastSplitText = '';
+let lastSplitBacktick = false;
+let lastSplitFalse: boolean | undefined;
+let lastSplitTrue: boolean | undefined;
+
 /** [INTENT]: Return true iff `text` contains quotes/escapes/`$VAR` joining two identifier fragments. */
 export function hasSplitIdentifierToken(text: string, allowBacktick: boolean, allowLeadingHyphen = false): boolean {
+  if (text === lastSplitText && allowBacktick === lastSplitBacktick) {
+    if (!allowLeadingHyphen && lastSplitFalse !== undefined) return lastSplitFalse;
+    if (allowLeadingHyphen && lastSplitTrue !== undefined) return lastSplitTrue;
+    if (!allowLeadingHyphen && lastSplitTrue === false) return false;
+    if (allowLeadingHyphen && lastSplitFalse === true) return true;
+  } else {
+    lastSplitText = text;
+    lastSplitBacktick = allowBacktick;
+    lastSplitFalse = undefined;
+    lastSplitTrue = undefined;
+  }
   const len = text.length;
+  let found = false;
   for (let i = 1; i < len - 1; i++) {
     const prev = text.charCodeAt(i - 1);
     if (!isAsciiAlphaCode(prev) && !(allowLeadingHyphen && prev === 45)) continue;
@@ -315,10 +333,12 @@ export function hasSplitIdentifierToken(text: string, allowBacktick: boolean, al
       if (c === 36) { j = advanceDollarToken(text, len, j); continue; }
       break;
     }
-    if (j < len && isAsciiAlphaCode(text.charCodeAt(j))) return true;
+    if (j < len && isAsciiAlphaCode(text.charCodeAt(j))) { found = true; break; }
     if (j > i) i = j - 1;
   }
-  return false;
+  if (allowLeadingHyphen) lastSplitTrue = found;
+  else lastSplitFalse = found;
+  return found;
 }
 
 const SPLIT_SUBST_ABUT_RE = /[A-Za-z0-9_](?:\$\{|\$\(|`)|(?:\}|\)|`)[A-Za-z0-9_]/;
@@ -326,10 +346,33 @@ const SPLIT_SUBST_ABUT_HYPHEN_RE = /[A-Za-z0-9_-](?:\$\{|\$\(|`)|(?:\}|\)|`)[A-Z
 const POSIX_LINE_CONT_RE = /\\\r?\n/;
 const PWSH_LINE_CONT_RE = /`\r?\n/;
 
+// [INVARIANT]: allowLeadingHyphen=false is a strict subset of allowLeadingHyphen=true (true->false implies false->false; false->true implies true->true).
+let lastSubstText = '';
+let lastSubstPwsh = false;
+let lastSubstFalse: boolean | undefined;
+let lastSubstTrue: boolean | undefined;
+
 export function hasSubstAbutOrLineCont(text: string, isPwsh: boolean, allowLeadingHyphen = false): boolean {
-  if (isPwsh ? PWSH_LINE_CONT_RE.test(text) : POSIX_LINE_CONT_RE.test(text)) return true;
-  if (!text.includes('${') && !text.includes('$(') && !text.includes('`')) return false;
-  return (allowLeadingHyphen ? SPLIT_SUBST_ABUT_HYPHEN_RE : SPLIT_SUBST_ABUT_RE).test(text);
+  if (text === lastSubstText && isPwsh === lastSubstPwsh) {
+    if (!allowLeadingHyphen && lastSubstFalse !== undefined) return lastSubstFalse;
+    if (allowLeadingHyphen && lastSubstTrue !== undefined) return lastSubstTrue;
+    if (!allowLeadingHyphen && lastSubstTrue === false) return false;
+    if (allowLeadingHyphen && lastSubstFalse === true) return true;
+  } else {
+    lastSubstText = text;
+    lastSubstPwsh = isPwsh;
+    lastSubstFalse = undefined;
+    lastSubstTrue = undefined;
+  }
+  let found = false;
+  if (isPwsh ? PWSH_LINE_CONT_RE.test(text) : POSIX_LINE_CONT_RE.test(text)) {
+    found = true;
+  } else if (text.includes('${') || text.includes('$(') || text.includes('`')) {
+    found = (allowLeadingHyphen ? SPLIT_SUBST_ABUT_HYPHEN_RE : SPLIT_SUBST_ABUT_RE).test(text);
+  }
+  if (allowLeadingHyphen) lastSubstTrue = found;
+  else lastSubstFalse = found;
+  return found;
 }
 
 function hasSearchOrPmLiteralOrSplitCandidate(text: string, isPwsh: boolean): boolean {

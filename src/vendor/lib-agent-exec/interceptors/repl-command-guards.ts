@@ -38,16 +38,33 @@ function blockExecution(hint: string, details: readonly string[] = []): never {
 
 const PY_SHORT_CM_EXEC_RE = /^-[a-bd-ln-zA-VY-Z]*[cm]/;
 
+const EXEC_FLAG_SET_CACHE = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+function getExecFlagSet(execFlags: readonly string[]): ReadonlySet<string> {
+  let set = EXEC_FLAG_SET_CACHE.get(execFlags);
+  if (set === undefined) {
+    set = new Set(execFlags);
+    EXEC_FLAG_SET_CACHE.set(execFlags, set);
+  }
+  return set;
+}
+
 function matchesAttachedRuntimeExec(
   low: string,
   execFlags: readonly string[],
   useColonBoundary = false,
   noShortPrefix = false,
 ): boolean {
+  const flagSet = getExecFlagSet(execFlags);
+  if (flagSet.has(low)) return true;
+  const eqIdx = low.indexOf('=');
+  if (eqIdx > 0 && flagSet.has(low.slice(0, eqIdx))) return true;
+  const colonIdx = useColonBoundary ? low.indexOf(':') : -1;
+  if (colonIdx > 0 && flagSet.has(low.slice(0, colonIdx))) return true;
+  if (noShortPrefix && (low.startsWith('-M:') || low.startsWith('-X:'))) return flagSet.has(low.slice(0, 2));
   return execFlags.some((f) => {
-    if (low === f) return true;
-    if (f.startsWith('--') || useColonBoundary) return low.startsWith(`${f}=`) || (useColonBoundary && low.startsWith(`${f}:`));
-    if (noShortPrefix) return low.startsWith(`${f}=`) || ((f === '-M' || f === '-X') && low.startsWith(`${f}:`));
+    if (f.startsWith('--') || useColonBoundary) return false;
+    if (noShortPrefix) return false;
     return low.startsWith(f) && low.length > f.length;
   });
 }

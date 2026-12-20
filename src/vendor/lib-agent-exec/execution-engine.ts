@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 
 const WSL_LOCK_DIR = getScopedTempDirPath('agent-exec-wsl-lock');
+const WSL_MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 
 function parsePositiveSafeInt(raw: string): number | null {
   const trimmed = raw.trim();
@@ -81,24 +82,28 @@ function pruneExpiredMutexDir(mutexPath: string): void {
   }
 }
 
-async function tryAcquireMutex(mutexPath: string, deadlineMs: number, ownerToken = ''): Promise<boolean> {
+function writeMutexOwnerFile(mutexPath: string, ownerToken: string): void {
+  try {
+    const ownerPath = `${mutexPath}.owner`;
+    try { fs.unlinkSync(ownerPath); } catch (unlinkErr: unknown) {
+      if (errorCodeOf(unlinkErr) !== 'ENOENT') throw unlinkErr;
+    }
+    fs.writeFileSync(ownerPath, `${process.pid}:${ownerToken}`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  } catch (ownerErr: unknown) {
+    console.error(`⚠️ WSL mutex owner write error: ${ownerErr instanceof Error ? ownerErr.message : String(ownerErr)}`);
+  }
+}
+
+async function tryAcquireMutex(mutexPath: string, deadlineMs: number, ownerToken = '', isJson = false): Promise<boolean> {
   return runAsyncUntil<boolean>(async () => {
     try {
       fs.mkdirSync(mutexPath, { mode: 0o700 });
-      try {
-        const ownerPath = `${mutexPath}.owner`;
-        try { fs.unlinkSync(ownerPath); } catch (unlinkErr: unknown) {
-          if (errorCodeOf(unlinkErr) !== 'ENOENT') throw unlinkErr;
-        }
-        fs.writeFileSync(ownerPath, `${process.pid}:${ownerToken}`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-      } catch (ownerErr: unknown) {
-        console.error(`⚠️ WSL mutex owner write error: ${ownerErr instanceof Error ? ownerErr.message : String(ownerErr)}`);
-      }
+      writeMutexOwnerFile(mutexPath, ownerToken);
       return { done: true, value: true };
     } catch (err: unknown) {
       const code = errorCodeOf(err);
-      if (code !== undefined && code !== 'EEXIST') {
-        console.error(`⚠️ WSL mutex acquire error (${mutexPath}): ${err instanceof Error ? err.message : String(err)}`);
+      if (code !== 'EEXIST') {
+        if (!isJson) console.error(`⚠️ WSL mutex acquire error (${mutexPath}): ${err instanceof Error ? err.message : String(err)}`);
         return { done: true, value: false };
       }
       pruneExpiredMutexDir(mutexPath);
@@ -204,7 +209,7 @@ export async function acquireWslLock(maxConcurrent = 4, timeoutMs = 30000, isJso
   const deadlineMs = Date.now() + timeoutMs;
 
   return runAsyncUntil<string>(async () => {
-    const acquiredMutex = await tryAcquireMutex(mutexPath, deadlineMs, mutexOwnerToken);
+    const acquiredMutex = await tryAcquireMutex(mutexPath, deadlineMs, mutexOwnerToken, isJson);
     if (!acquiredMutex) return { done: true, value: '' };
     let writeFailed = false;
     try {
@@ -289,6 +294,7 @@ async function acquireExecutionLocks(
   args: string[],
   env: Record<string, string | undefined>,
   isJson: boolean,
+  isWslExec: boolean,
 ): Promise<number | undefined> {
   let effectiveTimeoutMs: number | undefined;
   const cleanups: Array<() => void> = [];
@@ -308,10 +314,10 @@ async function acquireExecutionLocks(
   if (classification !== null) {
     const rawPayloadCwd = typeof payload.cwd === 'string' ? payload.cwd.trim() : '';
     const isWslPosixCwd = payload.target === 'wsl2' && rawPayloadCwd.length > 0
-      && ((rawPayloadCwd.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawPayloadCwd)) || rawPayloadCwd.startsWith('~'));
+      && ((rawPayloadCwd.startsWith('/') && !WSL_MNT_PREFIX_RE.test(rawPayloadCwd)) || rawPayloadCwd.startsWith('~'));
     const projectBaseCwd = isWslPosixCwd ? rawPayloadCwd : cwd;
     const rawProjectDir = resolvePackageProjectDir(logicalArgs, projectBaseCwd, logicalCmd);
-    const projectDir = process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawProjectDir)
+    const projectDir = process.platform === 'win32' && WSL_MNT_PREFIX_RE.test(rawProjectDir)
       ? convertToWindowsPath(rawProjectDir)
       : rawProjectDir;
     const baseTimeout = effectiveTimeoutMs ?? payload.timeoutMs;
@@ -331,9 +337,8 @@ async function acquireExecutionLocks(
     if (handle !== null) addCleanup(handle.release);
   }
 
-  const isWslExec = payload.target === 'wsl2' || (path.basename(cmd).toLowerCase().replace(/\.exe$/, '') === 'wsl' && !isWslManagementCommand(args));
   if (isWslExec) {
-    const parsedConcurrency = parsePositiveSafeInt(process.env['AGENT_WSL_CONCURRENCY'] ?? '');
+    const parsedConcurrency = parsePositiveSafeInt(env['AGENT_WSL_CONCURRENCY'] ?? process.env['AGENT_WSL_CONCURRENCY'] ?? '');
     const maxConcurrency = parsedConcurrency ?? 4;
     const baseWaitTimeout = effectiveTimeoutMs ?? payload.timeoutMs;
     const lockWaitMs = baseWaitTimeout !== undefined && baseWaitTimeout > 0
@@ -371,7 +376,7 @@ export async function executeCommand(
     }
   }
 
-  const effectiveTimeoutMs = await acquireExecutionLocks(payload, cwd, cmd, args, env, isJson);
+  const effectiveTimeoutMs = await acquireExecutionLocks(payload, cwd, cmd, args, env, isJson, isWslExec);
 
   const controller = new ProcessController(
     payload,

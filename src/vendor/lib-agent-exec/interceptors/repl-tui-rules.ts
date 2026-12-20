@@ -69,20 +69,28 @@ function isWordCode(code: number): boolean {
   return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code === 95;
 }
 
+const FAST_SSH_HINT_RE = /ssh/i;
+const FAST_WATCH_HINT_RE = /watch|journalctl/i;
+
 export function scanBodyFastFlags(text: string): number {
   let bits = 0;
   let i = 0;
   const len = text.length;
+  const hasSshHint = FAST_SSH_HINT_RE.test(text);
+  const hasWatchHint = FAST_WATCH_HINT_RE.test(text);
   while (i < len) {
     if (!isWordCode(text.charCodeAt(i))) { i++; continue; }
     const start = i;
     let hasUpper = false;
+    let allDigits = true;
     while (i < len) {
       const code = text.charCodeAt(i);
       if (!isWordCode(code)) break;
-      if (code >= 65 && code <= 90) hasUpper = true;
+      if (code >= 65 && code <= 90) { hasUpper = true; allDigits = false; }
+      else if (code < 48 || code > 57) allDigits = false;
       i++;
     }
+    if (allDigits) continue;
     const rawWord = text.slice(start, i);
     const word = hasUpper ? rawWord.toLowerCase() : rawWord;
     const hit = FAST_BODY_TOKEN_BITS.get(word);
@@ -91,8 +99,8 @@ export function scanBodyFastFlags(text: string): number {
       const prev = start > 0 ? text.charCodeAt(start - 1) : 0;
       if ((prev !== 45 && prev !== 47) || (prev === 47 && start > 1 && text.charCodeAt(start - 2) > 32)) bits |= BODY_FAST_BIT_REPL;
     }
-    if ((bits & BODY_FAST_BIT_SSH) === 0 && word.length > 3 && word.includes('ssh')) bits |= BODY_FAST_BIT_SSH;
-    if ((bits & BODY_FAST_BIT_WATCH_SHELL) === 0 && word.length >= 5 && (word.includes('watch') || (word.length >= 10 && word.includes('journalctl')))) {
+    if (hasSshHint && (bits & BODY_FAST_BIT_SSH) === 0 && word.length > 3 && word.includes('ssh')) bits |= BODY_FAST_BIT_SSH;
+    if (hasWatchHint && (bits & BODY_FAST_BIT_WATCH_SHELL) === 0 && word.length >= 5 && (word.includes('watch') || (word.length >= 10 && word.includes('journalctl')))) {
       bits |= BODY_FAST_BIT_WATCH_SHELL;
     }
     const prevCode = start > 0 ? text.charCodeAt(start - 1) : 0;

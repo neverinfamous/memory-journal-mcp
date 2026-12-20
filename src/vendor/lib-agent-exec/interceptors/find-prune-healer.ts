@@ -207,10 +207,15 @@ export function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
     if (execIdx !== -1 && i > execIdx) {
       if (arg === ';' || (arg === '+' && i > execIdx + 1 && args[i - 1] === '{}')) {
         execIdx = -1;
+        execOnlyIdx = -1;
       } else if (i > execIdx + 1 && (arg === '' || arg === '""' || arg === "''")) {
         args[i] = '{}';
         mutated = true;
         hasEmptyExecArg = true;
+      }
+    } else if (execOnlyIdx !== -1 && i > execOnlyIdx) {
+      if (arg === ';' || (arg === '+' && i > execOnlyIdx + 1 && args[i - 1] === '{}')) {
+        execOnlyIdx = -1;
       }
     }
     if (execOnlyIdx === -1 && arg === '-type' && i + 1 < args.length) {
@@ -266,7 +271,31 @@ function applyBroadFindPrune(
   console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Recursive find on mounted filesystem detected. Auto-injecting directory pruning for node_modules, .git, and cache dirs to prevent timeouts... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
+function hasQuickBroadOrWildcardFindTarget(args: readonly string[]): boolean {
+  let i = 0;
+  let sawTarget = false;
+  while (i < args.length) {
+    const a = args[i];
+    if (a === undefined) { i++; continue; }
+    if (a === '-H' || a === '-L' || a === '-P' || a.startsWith('-O')) { i++; continue; }
+    if (a === '-D') { i += 2; continue; }
+    break;
+  }
+  for (; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (arg.startsWith('-') || arg === '(' || arg === '!' || arg === '\\(') break;
+    sawTarget = true;
+    const norm = arg.replace(FIND_BSLASH_RE, '/').trim();
+    if (norm.endsWith('/*') || norm === '.' || norm === '..' || norm === '' || norm === './' || norm === '../' || FIND_WIN_DRIVE_PREFIX_RE.test(arg) || norm.startsWith('/mnt/') || norm.startsWith('/') || norm.startsWith('~')) {
+      return true;
+    }
+  }
+  return !sawTarget;
+}
+
 export function injectFindDirectoryPruning(ctx: ExecutionContext): void {
+  if (!hasQuickBroadOrWildcardFindTarget(ctx.args)) return;
   const split = splitFindTargets(ctx.args);
   if (split.banners.length > 0 && split.targetPaths.length > 0) {
     ctx.args = [...split.prePathOpts, ...split.effectivePaths, ...split.restOfArgs];

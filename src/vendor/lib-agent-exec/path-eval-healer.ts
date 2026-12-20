@@ -69,7 +69,7 @@ function healEvalMcpConfig(code: string, deferredLogs?: string[]): string {
   return code.replace(MCP_CONFIG_SLASH_RE, '.gemini/antigravity-ide/mcp_config.json');
 }
 
-function healFileToolToken(token: string, isDirTool: boolean, isMutatingTool: boolean, cmdWord: string, cwd: string, target: HealTarget | undefined, deferredLogs?: string[], cache?: PathProbeCache): string | null {
+function healFileToolToken(token: string, isDirTool: boolean, isMutatingTool: boolean, cmdWord: string, cwd: string, target: HealTarget | undefined, dialect: ShellDialect, deferredLogs?: string[], cache?: PathProbeCache): string | null {
   const trimmed = token.trim();
   if (trimmed.length === 0 || trimmed.startsWith('-')) return null;
   if (isMutatingTool) {
@@ -80,7 +80,7 @@ function healFileToolToken(token: string, isDirTool: boolean, isMutatingTool: bo
     const isPlainRelWin = unquoted.includes('\\') && PLAIN_REL_WIN_RE.test(unquoted);
     if (isDriveWin || isPlainRelWin) {
       const converted = convertToWslPath(unquoted);
-      return converted === unquoted ? null : quoteWrap(token, converted, target);
+      return converted === unquoted ? null : quoteWrap(token, converted, target, dialect);
     }
     return null;
   }
@@ -90,7 +90,7 @@ function healFileToolToken(token: string, isDirTool: boolean, isMutatingTool: bo
   const res = healSingleEvalPathResult(trimmed, isDirTool, cwd, target, cache);
   if (res === null || res.healed === unquoted) return null;
   const { healed, normalizedOnly } = res;
-  const wrapped = quoteWrap(token, healed, target);
+  const wrapped = quoteWrap(token, healed, target, dialect);
   if (wrapped === null) return null;
   const isBarrel = BARREL_INDEX_RE.test(healed) && !BARREL_INDEX_RE.test(trimmed);
   const hint = normalizedOnly
@@ -156,7 +156,7 @@ function healInspectionMatch(
       if (!trimmed.includes('=') && valueFlags !== undefined && valueFlags.has(flagKey)) skipNext = true;
       return null;
     }
-    return healFileToolToken(token, isDirTool, isMutatingTool, cmdWord, cwd, target, deferredLogs, cache);
+    return healFileToolToken(token, isDirTool, isMutatingTool, cmdWord, cwd, target, dialect, deferredLogs, cache);
   });
   return modified ? `${prefixWs}${cmdWord}${tokens.join('')}` : null;
 }
@@ -177,6 +177,7 @@ function healSearchToken(
   cmdBase: string,
   cwd: string,
   target: HealTarget | undefined,
+  dialect: ShellDialect,
   deferredLogs?: string[],
   cache?: PathProbeCache,
 ): string | null {
@@ -206,7 +207,7 @@ function healSearchToken(
   if (path.extname(cleanTargetPath).length === 0 && !cleanTargetPath.includes('/') && !cleanTargetPath.includes('\\')) return null;
   const res = healSingleEvalPathResult(token, true, cwd, target, cache);
   if (res === null || res.healed === unquoted) return null;
-  const wrapped = quoteWrap(token, res.healed, target);
+  const wrapped = quoteWrap(token, res.healed, target, dialect);
   if (wrapped === null) return null;
   const hint = res.normalizedOnly
     ? `Search path '${token}' in eval code requires WSL path normalization.`
@@ -224,12 +225,12 @@ function healEvalSearchTools(code: string, cwd: string, target: HealTarget | und
     if (tokens === null) return null;
     const cmdBase = cmdWord.toLowerCase();
     const state = { seenDoubleDash: false, skipNext: false, hasPatternFlag: false, posCount: 0, sawRedirect: false };
-    const modified = healTokensInPlace(tokens, (token) => healSearchToken(token, state, cmdBase, cwd, target, deferredLogs, cache));
+    const modified = healTokensInPlace(tokens, (token) => healSearchToken(token, state, cmdBase, cwd, target, dialect, deferredLogs, cache));
     return modified ? `${prefixWs}${cmdWord}${tokens.join('')}` : null;
   });
 }
 
-function healRunnerToken(token: string, runnerCmd: string, cwd: string, target: HealTarget | undefined, deferredLogs?: string[], cache?: PathProbeCache): string | null {
+function healRunnerToken(token: string, runnerCmd: string, cwd: string, target: HealTarget | undefined, dialect: ShellDialect, deferredLogs?: string[], cache?: PathProbeCache): string | null {
   const trimmed = token.trim();
   if (trimmed.length === 0 || trimmed.startsWith('-')) return null;
   const cleanPath = trimmed.replace(OUTER_QUOTES_RE, '');
@@ -238,7 +239,7 @@ function healRunnerToken(token: string, runnerCmd: string, cwd: string, target: 
   if (!isPathLike) return null;
   const res = healSingleEvalPathResult(trimmed, false, cwd, target, cache);
   if (res === null || res.healed === cleanPath) return null;
-  const wrapped = quoteWrap(token, res.healed, target);
+  const wrapped = quoteWrap(token, res.healed, target, dialect);
   if (wrapped === null) return null;
   const hint = res.normalizedOnly
     ? `Script path '${trimmed}' in eval code requires WSL path normalization.`
@@ -268,6 +269,7 @@ function stepRunnerToken(
   runnerCmd: string,
   cwd: string,
   target: HealTarget | undefined,
+  dialect: ShellDialect,
   deferredLogs?: string[],
   cache?: PathProbeCache,
 ): string | null {
@@ -299,7 +301,7 @@ function stepRunnerToken(
   if (runnerCmd.toLowerCase() === 'bun' && RUNNER_ABORT_SUBCMDS.has(lowerPos)) { state.aborted = true; return null; }
   if (RUNNER_SUBCOMMANDS.has(lowerPos)) return null;
   state.sawScript = true;
-  return healRunnerToken(token, runnerCmd, cwd, target, deferredLogs, cache);
+  return healRunnerToken(token, runnerCmd, cwd, target, dialect, deferredLogs, cache);
 }
 
 function healEvalRunners(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, dialect: ShellDialect, deferredLogs?: string[], cache?: PathProbeCache): string {
@@ -307,7 +309,7 @@ function healEvalRunners(code: string, cwd: string, target: HealTarget | undefin
     const tokens = tokenizeEvalArgsLossless(restArgs, dialect);
     if (tokens === null) return null;
     const state = { sawRedirect: false, skipNext: false, aborted: false, sawScript: false };
-    const modified = healTokensInPlace(tokens, (token) => stepRunnerToken(token, state, runnerCmd, cwd, target, deferredLogs, cache));
+    const modified = healTokensInPlace(tokens, (token) => stepRunnerToken(token, state, runnerCmd, cwd, target, dialect, deferredLogs, cache));
     return modified ? `${prefixWs}${runnerCmd}${tokens.join('')}` : null;
   });
 }
@@ -335,10 +337,19 @@ export function healEvalCodePathHallucinations(code: string, cwd: string, target
   }
   let cachedCode: string | null = null;
   let cachedSpans: NonCodeSpans | null = null;
+  let cachedDialectCode: string | null = null;
+  let cachedDialect: ReturnType<typeof resolveEvalDialect> | null = null;
+  const getDialect = (): ReturnType<typeof resolveEvalDialect> => {
+    if (cachedDialectCode !== updated || cachedDialect === null) {
+      cachedDialectCode = updated;
+      cachedDialect = resolveEvalDialect(updated, interpBase, target);
+    }
+    return cachedDialect;
+  };
   const getSpans = (): NonCodeSpans => {
     if (cachedCode !== updated || cachedSpans === null) {
       cachedCode = updated;
-      const dialect = resolveEvalDialect(updated, interpBase, target);
+      const dialect = getDialect();
       if (dialect === 'cmd') {
         cachedSpans = buildNonCodeSpans(updated, {
           includeHashComments: false, includeSlashComments: false, includeRegexLiterals: false,
@@ -376,7 +387,7 @@ export function healEvalCodePathHallucinations(code: string, cwd: string, target
     }
     return cachedSpans;
   };
-  const dialect = resolveEvalDialect(updated, interpBase, target);
+  const dialect = getDialect();
   updated = healEvalFileTools(updated, cwd, target, getSpans, dialect, deferredLogs, probeCache);
   updated = healEvalSearchTools(updated, cwd, target, getSpans, dialect, deferredLogs, probeCache);
   updated = healEvalPowerShell(updated, cwd, target, getSpans, deferredLogs, options?.interpreter, probeCache);

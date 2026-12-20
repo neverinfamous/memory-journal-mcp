@@ -284,17 +284,14 @@ function applyPayloadEnvOverrides(
   }
 }
 
-const DEFAULT_ENV_UPPER_SET: ReadonlySet<string> = new Set(DEFAULT_ENV_ENTRIES.map(([, , upper]) => upper));
-
 export function buildEnvironmentWithIndex(
   payloadEnv?: Record<string, string | number | boolean | undefined>,
-  needUpperIndex = true,
 ): BuiltEnvironmentWithIndex {
   const env: Record<string, string | undefined> = {};
   Object.setPrototypeOf(env, null);
   const isWin = process.platform === 'win32';
-  const upperKeysMap = isWin && (needUpperIndex || payloadEnv !== undefined) ? new Map<string, string>() : undefined;
-  let hasDefaultCollision = false;
+  // [INVARIANT]: Always allocate upperKeysMap on Windows so DEFAULT_ENV_ENTRIES overwrites mixed/lowercase host process.env keys even when payloadEnv and envOverrides are omitted.
+  const upperKeysMap = isWin ? new Map<string, string>() : undefined;
 
   const setEnv = (key: string, value: string | undefined, preUpper?: string): string => {
     if (upperKeysMap === undefined) {
@@ -316,19 +313,11 @@ export function buildEnvironmentWithIndex(
     if (upper === 'GITHUB_TOKEN' && value === 'github_pat_antigravitydummytoken') {
       continue;
     }
-    if (!hasDefaultCollision && DEFAULT_ENV_UPPER_SET.has(upper)) {
-      hasDefaultCollision = true;
-    }
     setEnv(key, value, upper);
   }
 
-  if (!hasDefaultCollision && !isWin) {
+  if (!isWin) {
     Object.assign(env, DEFAULT_ENV_VARS);
-    if (upperKeysMap !== undefined && (needUpperIndex || payloadEnv !== undefined)) {
-      for (const [key, , upper] of DEFAULT_ENV_ENTRIES) {
-        if (!upperKeysMap.has(upper)) upperKeysMap.set(upper, key);
-      }
-    }
   } else {
     for (const [key, value, upper] of DEFAULT_ENV_ENTRIES) {
       setEnv(key, value, upper);
@@ -343,7 +332,7 @@ export function buildEnvironmentWithIndex(
 }
 
 export function buildEnvironment(payloadEnv?: Record<string, string | number | boolean | undefined>): Record<string, string | undefined> {
-  return buildEnvironmentWithIndex(payloadEnv, false).env;
+  return buildEnvironmentWithIndex(payloadEnv).env;
 }
 
 // [INVARIANT]: Explicit payloadEnv keys override envOverrides except IMMUTABLE_ENV_OVERRIDES, filtered NODE_OPTIONS, NODE_PATH, and AGENT_EXEC_*.
@@ -351,7 +340,7 @@ export function mergeFinalEnvironment(
   payloadEnv: ExecPayload['env'],
   envOverrides: Record<string, string> | undefined,
 ): Record<string, string | undefined> {
-  const { env: finalEnv, upperKeysMap: upperKeyMap } = buildEnvironmentWithIndex(payloadEnv, true);
+  const { env: finalEnv, upperKeysMap: upperKeyMap } = buildEnvironmentWithIndex(payloadEnv);
   if (!envOverrides) return finalEnv;
 
   const isWin = process.platform === 'win32';

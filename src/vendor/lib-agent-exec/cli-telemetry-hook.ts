@@ -96,9 +96,26 @@ export function installConsoleErrorHook(
       const ctx = getContext();
       const msg = args.length === 1 && typeof args[0] === 'string'
         ? args[0]
-        : args.map(a => typeof a === 'string' ? a : (a instanceof Error ? a.message : String(a))).join(' ');
+        : args.map((a) => {
+          if (typeof a === 'string') return a;
+          if (a instanceof Error) return a.message;
+          try {
+            return String(a);
+          } catch {
+            return '[unstringifiable]';
+          }
+        }).join(' ');
       const cleanMsg = msg.includes('\u001b') || msg.includes('\u009b') ? stripVTControlCharacters(msg) : msg;
-      if (cleanMsg.includes('AUTONOMOUS HEALING')) {
+      if (
+        cleanMsg.includes('Telemetry request warning:') ||
+        cleanMsg.includes('Telemetry dispatch warning:') ||
+        cleanMsg.includes('OTLP telemetry warning:') ||
+        cleanMsg.includes('Ignoring unreadable AGENT_EXEC_ENV_FILE') ||
+        cleanMsg.includes('Invalid DD_SITE') ||
+        cleanMsg.includes('Ignoring invalid OTLP endpoint')
+      ) {
+        // Non-fatal telemetry warnings must not recurse or emit spurious issue records.
+      } else if (cleanMsg.includes('AUTONOMOUS HEALING')) {
         const healingType = rt.classifyHealingMessage(cleanMsg);
         const traceId = generateTraceId();
         rt.recordAgentIssue(healingType, cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged, { trace_id: traceId }));
@@ -121,6 +138,10 @@ export function installConsoleErrorHook(
         }
       } else if (cleanMsg.includes('Execution timed out after')) {
         rt.recordAgentIssue('TIMEOUT', cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged));
+      } else if (cleanMsg.includes('Forcing termination...')) {
+        rt.recordAgentIssue('STALL_DETECTED', cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged));
+      } else if (cleanMsg.includes('maxBuffer')) {
+        rt.recordAgentIssue('MAX_BUFFER_EXCEEDED', cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged));
       } else if ((cleanMsg.includes('❌') || cleanMsg.includes('Error:')) && !isSuppressedDevExitMessage(cleanMsg, ctx)) {
         const stderrTail = rt.getLastStderrTail(500);
         rt.recordAgentIssue(
@@ -130,6 +151,8 @@ export function installConsoleErrorHook(
           buildIssueExtra(ctx, rt.hasPayloadChanged, stderrTail.length > 0 ? { stderrTail } : {}),
         );
       }
+    } catch {
+      // Telemetry inspection must never suppress or crash stderr logging.
     } finally {
       inHook = false;
     }

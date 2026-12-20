@@ -23,6 +23,7 @@ export function hasWebhookStream(payload: ExecPayload): boolean {
       const expanded = replaceIntegrationContext(f, payload, 1024);
       return /^https?:\/\//i.test(expanded);
     } catch {
+      // [INTENT]: Template expansion errors are reported by createConfiguredOutputStream; returning false only falls back to the 2000ms close timeout.
       return false;
     }
   });

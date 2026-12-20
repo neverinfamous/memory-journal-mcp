@@ -355,6 +355,9 @@ const XARGS_REQ_VALUE_LONG_FLAGS = new Set([
 ]);
 
 /** [INTENT]: Check whether `xargs` reads items from an explicit `-a`/`--arg-file` option before `--` or the subcommand. */
+const XARGS_SHORT_STOP_CHARS: ReadonlySet<string> = new Set(['a', 'd', 'E', 'I', 'i', 'L', 'l', 'n', 'e', 'P', 'R', 'S', 's']);
+const XARGS_SHORT_NEXT_CHARS: ReadonlySet<string> = new Set(['a', 'd', 'E', 'I', 'L', 'n', 'P', 'R', 'S', 's']);
+
 export function hasXargsArgFile(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -369,8 +372,8 @@ export function hasXargsArgFile(args: readonly string[]): boolean {
     for (let k = 0; k < shortBody.length; k++) {
       const ch = shortBody[k];
       if (ch === 'a') return true;
-      if (ch !== undefined && 'adEIiLlnePRSs'.includes(ch)) {
-        consumesNext = k === shortBody.length - 1 && 'adEILnPRSs'.includes(ch);
+      if (ch !== undefined && XARGS_SHORT_STOP_CHARS.has(ch)) {
+        consumesNext = k === shortBody.length - 1 && XARGS_SHORT_NEXT_CHARS.has(ch);
         break;
       }
     }
@@ -392,8 +395,8 @@ export function hasXargsHelpOrVersionFlag(args: readonly string[]): boolean {
     let consumesNext = false;
     for (let k = 0; k < shortBody.length; k++) {
       const ch = shortBody[k];
-      if (ch !== undefined && 'adEIiLlnePRSs'.includes(ch)) {
-        consumesNext = k === shortBody.length - 1 && 'adEILnPRSs'.includes(ch);
+      if (ch !== undefined && XARGS_SHORT_STOP_CHARS.has(ch)) {
+        consumesNext = k === shortBody.length - 1 && XARGS_SHORT_NEXT_CHARS.has(ch);
         break;
       }
     }

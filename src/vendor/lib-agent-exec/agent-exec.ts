@@ -35,17 +35,19 @@ let isJson = hasTopLevelCliFlag(process.argv.slice(2), (tok) => tok === '--json'
 class CliExitError extends Error {
   readonly details?: string[] | undefined;
   readonly silent: boolean;
+  readonly alreadyLogged: boolean;
 
-  constructor(message: string, details?: string[], silent = false) {
+  constructor(message: string, details?: string[], silent = false, alreadyLogged = false) {
     super(message);
     this.name = 'CliExitError';
     if (details !== undefined) this.details = details;
     this.silent = silent;
+    this.alreadyLogged = alreadyLogged;
   }
 }
 
-function fatalError(msg: string, details?: string[]): never {
-  throw new CliExitError(msg, details);
+function fatalError(msg: string, details?: string[], alreadyLogged = false): never {
+  throw new CliExitError(msg, details, false, alreadyLogged);
 }
 
 function emitFatalAndExit(msg: string, details?: string[]): never {
@@ -253,7 +255,12 @@ async function parseOrHealRawPayload(payloadStr: string, isFile: boolean, absPay
       ...(isFile ? { fileName: path.basename(absPayloadForExt) } : {}),
       inputPreview: payloadStr.slice(0, 160),
     };
-    throw parseErr;
+    const parseErrMsg = `Invalid JSON in payload file: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`;
+    if (isJson) {
+      const { recordAgentIssue } = await import('./issue-log.js');
+      recordAgentIssue('EXECUTION_ERROR', parseErrMsg, undefined, { rawParseContext });
+    }
+    throw new CliExitError(parseErrMsg, undefined, false, isJson);
   }
 }
 
@@ -310,7 +317,7 @@ try {
   if (!parseResult.success) {
     const details = parseResult.error.issues.map(err => `${err.path.length > 0 ? err.path.join('.') : 'root'}: ${err.message}`);
     if (isJson) utilsMod.recordAgentIssue('EXECUTION_ERROR', `Payload schema validation failed: ${details.join('; ')}`, rawPayload);
-    fatalError('Payload schema validation failed.', details);
+    fatalError('Payload schema validation failed.', details, isJson);
   }
 
   const payload = parseResult.data;
@@ -377,10 +384,31 @@ try {
   if (flushTelemetryBounded !== undefined) await flushTelemetryBounded();
   if (err instanceof CliExitError) {
     if (err.silent) process.exit(1);
+    if (isJson && !err.alreadyLogged) {
+      const [{ recordAgentIssue }, { hasPayloadChanged }] = await Promise.all([
+        import('./issue-log.js'),
+        import('./redaction.js'),
+      ]);
+      const errPayload = activeExecPayload ?? currentPayload;
+      const extra = preInterceptorSnapshot !== undefined && hasPayloadChanged(preInterceptorSnapshot, errPayload)
+        ? { preInterceptorPayload: preInterceptorSnapshot }
+        : undefined;
+      recordAgentIssue('EXECUTION_ERROR', err.message, errPayload, extra);
+    }
     emitFatalAndExit(err.message, err.details);
-  } else if (err instanceof SyntaxError) {
-    emitFatalAndExit(`Invalid JSON in payload file. ${err.message}`);
   } else {
-    emitFatalAndExit(`Error executing agent-exec: ${err instanceof Error ? err.message : String(err)}`);
+    const msg = `Error executing agent-exec: ${err instanceof Error ? err.message : String(err)}`;
+    if (isJson) {
+      const [{ recordAgentIssue }, { hasPayloadChanged }] = await Promise.all([
+        import('./issue-log.js'),
+        import('./redaction.js'),
+      ]);
+      const errPayload = activeExecPayload ?? currentPayload;
+      const extra = preInterceptorSnapshot !== undefined && hasPayloadChanged(preInterceptorSnapshot, errPayload)
+        ? { preInterceptorPayload: preInterceptorSnapshot }
+        : undefined;
+      recordAgentIssue('EXECUTION_ERROR', msg, errPayload, extra);
+    }
+    emitFatalAndExit(msg);
   }
 }

@@ -234,7 +234,6 @@ export function configureCwdModuleResolution(
 
   const baseNodePath =
     readEnvCaseInsensitive(envOverrides, 'NODE_PATH') ??
-    readEnvCaseInsensitive(payloadEnv, 'NODE_PATH') ??
     readEnvCaseInsensitive(process.env, 'NODE_PATH');
   envOverrides['NODE_PATH'] = buildCwdNodeModulePaths(cwd, baseNodePath);
 

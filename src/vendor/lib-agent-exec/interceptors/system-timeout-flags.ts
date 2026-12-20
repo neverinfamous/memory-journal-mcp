@@ -395,6 +395,7 @@ function qualityGate(cmdBasename: string, nonInlineArgs: readonly string[], unde
     if (!hasTestRunnerArg && TEST_RUNNER_ARG_PAT_RE.test(arg)) hasTestRunnerArg = true;
     if (!hasLintArg && LINT_CHECK_RE.test(arg)) hasLintArg = true;
   }
+  // [INTENT]: Single co-located `src/.../` directories intentionally stay `isFullSuite` (600s Win); mixed `__tests__/` + co-located dirs have `testDirCount >= 1` and route to `isLargeTestBatch` (480s Win / 300s WSL).
   const isFullSuite = hasTestRunnerArg && testFileCount === 0 && testDirCount === 0;
   return {
     testFileCount,

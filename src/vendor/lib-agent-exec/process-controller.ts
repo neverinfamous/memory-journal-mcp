@@ -22,6 +22,7 @@ const DAEMON_DATA_STALL_MS = 500;
 const DAEMON_EXIT_STALL_MS = 2000;
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 const FORCE_KILL_DELAY_MS = 2000;
+const SUPPRESS_REDUNDANT_EXIT_CMDS: ReadonlySet<string> = new Set(['pnpm', 'npm', 'bun', 'yarn', 'node']);
 
 export class ProcessController {
   private child?: ChildProcess | undefined;
@@ -67,12 +68,16 @@ export class ProcessController {
         this.onChildError(err);
         return;
       }
-      void this.failFatal('Unexpected error during spawn setup', err).catch(() => process.exit(1));
+      void this.failFatal('Unexpected error during spawn setup', err).catch((fatalErr: unknown) => {
+        if (!this.isJson) console.error(`⚠️ Fatal spawn-setup handler failed: ${fatalErr instanceof Error ? fatalErr.message : String(fatalErr)}`);
+        process.exit(1);
+      });
     }
   }
 
   private spawnChild(): void {
-    const isCmd = path.basename(this.cmd).toLowerCase() === 'cmd.exe' || path.basename(this.cmd).toLowerCase() === 'cmd';
+    const cmdBase = path.basename(this.cmd).toLowerCase();
+    const isCmd = cmdBase === 'cmd.exe' || cmdBase === 'cmd';
     this.child = spawn(this.cmd, this.args, {
       cwd: this.cwd,
       env: this.env,
@@ -413,12 +418,9 @@ export class ProcessController {
     }
     const rawCmdBase = this.payload.type === 'command' && typeof this.payload.command === 'string'
       ? path.basename(this.payload.command).replace(/\.(cmd|exe)$/i, '').toLowerCase() : '';
-    const suppressRedundantExit = ['pnpm', 'npm', 'bun', 'yarn', 'node'].includes(rawCmdBase);
+    const suppressRedundantExit = SUPPRESS_REDUNDANT_EXIT_CMDS.has(rawCmdBase);
     setLastStderrTail(this.ioController?.stderrTail || '');
     if (!this.isJson && !suppressRedundantExit && !this.spawnFailed && !this.timedOut) console.error(`\n❌ Command exited with code ${code}`);
-    if (process.platform === 'win32' && BUILT_INS.includes(this.cmd.toLowerCase()) && !this.isJson) {
-      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${this.cmd}' is a shell built-in, not an executable file. It should be routed through a system shell.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
-    }
     process.exit(code);
   }
 
@@ -462,14 +464,23 @@ export class ProcessController {
       const traceId = generateTraceId();
       // [INTENT]: Persist local JSONL event logs synchronously even when async network telemetry is skipped.
       recordExecutionEventLog(telemetryOpts, traceId);
+      const isWinBuiltInHint = !this.isJson && !isGraceful && computedCode !== null && process.platform === 'win32' && BUILT_INS.includes(this.cmd.toLowerCase());
+      if (isWinBuiltInHint) {
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${this.cmd}' is a shell built-in, not an executable file. It should be routed through a system shell.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+      }
       // [INTENT]: Synchronous process.exit() in finishJsonMode/finishTextMode aborts unawaited sockets,
       // so skip dispatching doomed telemetry when AGENT_EXEC_TELEMETRY_ASYNC=1 has no webhook to await.
       if (asyncTelemetry && !hasWebhookTarget) {
+        if (isWinBuiltInHint) await flushTelemetryBounded();
         return this.isJson ? this.finishJsonMode(computedCode, signal, envData, analysis) : this.finishTextMode(computedCode, signal, envData, isDaemon, analysis);
       }
       const telemetryPromise = dispatchProcessTelemetry({ ...telemetryOpts, traceId, skipEventLog: true });
       if (asyncTelemetry) {
-        await this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData);
+        await Promise.allSettled([
+          telemetryPromise,
+          flushPendingTelemetry(),
+          this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData),
+        ]);
       } else {
         const pending: Promise<void>[] = [telemetryPromise, flushPendingTelemetry()];
         if (hasWebhookTarget) {

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { appendExecutionEventLog, recordAgentIssue } from './issue-log.js';
+import { redactTelemetryText } from './redaction.js';
 import type { ExecPayload } from './schema.js';
 import { flushPendingTelemetry, hasPendingTelemetry, resolveRepoTag, sanitizeCommandTag, sanitizeTagValue, sendDatadogTelemetry, trackTelemetryPromise } from './telemetry-datadog.js';
 import { generateTraceId } from './telemetry-otlp.js';
@@ -65,8 +66,8 @@ export function recordExecutionEventLog(opts: ProcessTelemetryOptions, traceId: 
     exit_code: opts.exitCode,
     duration_ms: opts.durationMs,
     ...(opts.timedOut ? { timed_out: true } : {}),
-    trace_id: traceId,
-    message: `Command executed: ${logicalCmd} (status=${opts.status}, exit=${String(opts.exitCode)})`,
+    ...(traceId.length > 0 && !/^0+$/.test(traceId) ? { trace_id: traceId } : {}),
+    message: redactTelemetryText(`Command executed: ${logicalCmd} (status=${opts.status}, exit=${String(opts.exitCode)})`),
   });
 }
 

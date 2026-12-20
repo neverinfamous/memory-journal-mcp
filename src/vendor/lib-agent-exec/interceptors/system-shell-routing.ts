@@ -175,11 +175,18 @@ interface EvalCodeFlags {
   jsSpans?: PayloadSpans;
   shellCommentSpans?: PayloadSpans;
   detectedAlias?: string | null;
-  checkedSearchExecKey?: string;
-  checkedSearchExecNormKey?: string;
+  checkedSearchExecPwsh?: boolean;
+  checkedSearchExecRaw?: string;
+  checkedSearchExecNorm?: string | undefined;
+}
+interface PayloadShellIrCacheEntry {
+  body: string;
+  isPwsh: boolean;
+  normalizeVariables: boolean;
+  ir: ShellProgramIR;
 }
 const EVAL_CODE_FLAGS_BY_PAYLOAD = new WeakMap<ExecPayload, EvalCodeFlags>();
-const PAYLOAD_SHELL_IR_CACHE = new WeakMap<ExecPayload, Map<string, ShellProgramIR>>();
+const PAYLOAD_SHELL_IR_CACHE = new WeakMap<ExecPayload, PayloadShellIrCacheEntry[]>();
 
 const normalizeSearchExecCode = (code: string, isPwsh: boolean): string => (
   isPwsh
@@ -215,37 +222,36 @@ export function getCachedPayloadShellIr(
 ): ShellProgramIR {
   let cache = PAYLOAD_SHELL_IR_CACHE.get(payload);
   if (cache === undefined) {
-    cache = new Map();
+    cache = [];
     PAYLOAD_SHELL_IR_CACHE.set(payload, cache);
   }
   const effBody = lineContinuationsStripped ? body : normalizeSearchExecCode(body, isPwsh);
-  const key = `${isPwsh ? '1' : '0'}:${normalizeVariables ? '1' : '0'}:${effBody}`;
-  let ir = cache.get(key);
-  if (ir === undefined) {
-    ir = parseShellProgram(effBody, isPwsh ? 'pwsh' : 'posix', { lineContinuationsStripped: true, normalizeVariables });
-    if (cache.size < 24) cache.set(key, ir);
+  for (const entry of cache) {
+    if (entry.isPwsh === isPwsh && entry.normalizeVariables === normalizeVariables && entry.body === effBody) {
+      return entry.ir;
+    }
   }
+  const ir = parseShellProgram(effBody, isPwsh ? 'pwsh' : 'posix', { lineContinuationsStripped: true, normalizeVariables });
+  if (cache.length < 24) cache.push({ body: effBody, isPwsh, normalizeVariables, ir });
   return ir;
 }
 
 export function markEvalSearchExecChecked(payload: ExecPayload, code: string, isPwsh: boolean): void {
   const slot = getEvalCodeFlagsSlot(payload, code);
-  const prefix = isPwsh ? '1' : '0';
-  slot.checkedSearchExecKey = `${prefix}:${code}`;
+  slot.checkedSearchExecPwsh = isPwsh;
+  slot.checkedSearchExecRaw = code;
   const norm = normalizeSearchExecCode(code, isPwsh);
-  slot.checkedSearchExecNormKey = norm === code ? slot.checkedSearchExecKey : `${prefix}:${norm}`;
+  slot.checkedSearchExecNorm = norm === code ? undefined : norm;
 }
 
 export function isEvalSearchExecChecked(payload: ExecPayload, code: string, isPwsh: boolean, rawCode?: string): boolean {
   const slot = EVAL_CODE_FLAGS_BY_PAYLOAD.get(payload);
-  if (slot === undefined || slot.checkedSearchExecKey === undefined) return false;
+  if (slot === undefined || slot.checkedSearchExecRaw === undefined || slot.checkedSearchExecPwsh !== isPwsh) return false;
   const expectedRaw = rawCode ?? code;
   if (slot.code !== expectedRaw && (rawCode !== undefined || normalizeSearchExecCode(slot.code, isPwsh) !== code)) return false;
-  const prefix = isPwsh ? '1' : '0';
-  const key = `${prefix}:${code}`;
-  if (slot.checkedSearchExecKey === key || slot.checkedSearchExecNormKey === key) return true;
+  if (slot.checkedSearchExecRaw === code || slot.checkedSearchExecNorm === code) return true;
   const norm = normalizeSearchExecCode(code, isPwsh);
-  return norm !== code && slot.checkedSearchExecNormKey === `${prefix}:${norm}`;
+  return norm !== code && slot.checkedSearchExecNorm === norm;
 }
 
 export function isCachedShellCommandScript(payload: ExecPayload, code: string): boolean {
@@ -333,7 +339,7 @@ function routeShellToolAliases(payload: ExecPayload, baseCwd?: string): void {
   // [INTENT]: PowerShell cmdlets stay on Windows pwsh rather than routing to WSL2.
   const isPwsh = classification.precomputedIsPwsh ?? isCachedPowerShellCode(payload, scriptContent);
   if (isPwsh) {
-    const interpLower = payload.interpreter !== undefined && payload.interpreter.length > 0 ? normalizeInterpreterBase(payload.interpreter) : undefined;
+    const interpLower = payload.interpreter !== undefined && payload.interpreter.length > 0 ? normalizeToolBasename(payload.interpreter) : undefined;
     const shouldSwitchToPwsh = interpLower === undefined || interpLower.length === 0 || interpLower === 'bash' || interpLower === 'sh';
     if (shouldSwitchToPwsh && (payload.type === 'eval' || (interpLower !== undefined && interpLower.length > 0))) {
       payload.interpreter = 'pwsh';

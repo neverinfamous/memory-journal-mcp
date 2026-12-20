@@ -64,7 +64,10 @@ export function unwrapWslExecToInnerCommand(
   if (innerCmd === undefined || innerCmd.length === 0) return false;
   const normalized = innerCmd.replace(/^.*[/\\]/, '');
   if (normalized.length === 0) return false;
-  if (cdDir !== undefined && cdDir.length > 0) ctx.payload.cwd = cdDir;
+  if (cdDir !== undefined && cdDir.length > 0) {
+    ctx.payload.cwd = cdDir;
+    ctx.cwd = cdDir;
+  }
   ctx.cmdBasename = normalized.toLowerCase();
   ctx.args = preSlicedArgs ?? args.slice(execIdx + 2);
   ctx.payload.command = innerCmd;

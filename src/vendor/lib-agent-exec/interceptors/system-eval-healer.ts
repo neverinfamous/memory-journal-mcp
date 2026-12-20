@@ -299,6 +299,20 @@ const RG_SHORT_EF_ATTACHED_RE = /^-[ef]./;
 const RG_TARGET_PATH_LIKE_RE = /^(\/[^\s]+|[a-zA-Z]:[^\s]+|\.[^\s]+|[^\s]+\.[a-zA-Z0-9]+)$/;
 const RG_PLAIN_WORD_RE = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/;
 
+function probeSearchWordExists(word: string, baseCwd: string): boolean {
+  if (word.includes('\0') || baseCwd.includes('\0')) return false;
+  if (process.platform === 'win32' && (hasUnsafeWin32PathSyntax(word) || hasUnsafeWin32PathSyntax(baseCwd))) return false;
+  try {
+    return fs.statSync(path.resolve(baseCwd, word), { throwIfNoEntry: false }) !== undefined;
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
+      console.error(`⚠️ Search word stat error (${sanitizeBannerToken(word)}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return false;
+  }
+}
+
 function hasFileOrPathLikeWord(words: readonly string[], getCwd: string | (() => string)): boolean {
   for (const word of words) {
     if (word.includes('/') || word.includes('\\') || FILE_EXT_LIKE_RE.test(word)) return true;
@@ -312,13 +326,7 @@ function hasFileOrPathLikeWord(words: readonly string[], getCwd: string | (() =>
       const resolved = typeof getCwd === 'function' ? getCwd() : getCwd;
       baseCwd = resolved.length > 0 ? path.resolve(resolved) : process.cwd();
     }
-    let exists = false;
-    if (!word.includes('\0') && !baseCwd.includes('\0') && !(process.platform === 'win32' && (hasUnsafeWin32PathSyntax(word) || hasUnsafeWin32PathSyntax(baseCwd)))) {
-      try { exists = fs.statSync(path.resolve(baseCwd, word), { throwIfNoEntry: false }) !== undefined; } catch (err: unknown) {
-        const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-        if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') console.error(`⚠️ Search word stat error (${sanitizeBannerToken(word)}): ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
+    const exists = probeSearchWordExists(word, baseCwd);
     statCache.set(word, exists);
     if (exists) return true;
   }

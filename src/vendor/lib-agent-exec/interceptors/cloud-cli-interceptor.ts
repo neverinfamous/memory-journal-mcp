@@ -83,7 +83,7 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
 
   if (TRACKER_BASE_CMDS.has(baseCmd)) {
     const trackerPos = collectCliSubcommands(args, CLOUD_VALUE_FLAGS);
-    if ((trackerPos[0] === 'login' || trackerPos[0] === 'auth') && !hasAnyFlagOrPrefix(sliceBeforeDoubleDash(args), TRACKER_TOKEN_FLAGS)) {
+    if ((trackerPos[0] === 'login' || trackerPos[0] === 'auth') && !hasAnyFlagOrPrefix(collectPreDoubleDashFlags(args, CLOUD_VALUE_FLAGS), TRACKER_TOKEN_FLAGS)) {
       exitBlocked(`'${cmdBasename} login/auth' is interactive. Blocking execution. Use '--token' to bypass.`);
     }
     return;
@@ -135,9 +135,15 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
   }
 }
 
-function sliceBeforeDoubleDash(args: readonly string[]): readonly string[] {
-  const ddIdx = args.indexOf('--');
-  return ddIdx === -1 ? args : args.slice(0, ddIdx);
+function collectPreDoubleDashFlags(args: readonly string[], valueFlags: ReadonlySet<string>): string[] {
+  const flags: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined || arg === '--') break;
+    flags.push(arg);
+    if (valueFlags.has(arg)) i++;
+  }
+  return flags;
 }
 
 function hasAnyFlagOrPrefix(flags: readonly string[], names: ReadonlySet<string>): boolean {
@@ -219,8 +225,10 @@ function checkGhWebOption(
   }
 }
 
+const GH_JSON_WS_RE = /\s/;
+
 function jsonValNeedsNorm(val: string): boolean {
-  return val.length === 0 || val.startsWith(',') || val.endsWith(',') || val.includes(',,') || /\s/.test(val);
+  return val.length === 0 || val.startsWith(',') || val.endsWith(',') || val.includes(',,') || GH_JSON_WS_RE.test(val);
 }
 
 function recordGhJsonOrJqFlag(
@@ -319,7 +327,7 @@ function handleInfraAuthGuards(baseCmd: string, args: readonly string[], envOver
     const subCmd = collectCliSubcommands(args, AZ_VALUE_FLAGS)[0];
     if (subCmd === 'interactive') exitBlocked(`'az interactive' opens an interactive shell and will hang. Blocking execution.`);
     if (subCmd === 'login') {
-      const loginFlags = sliceBeforeDoubleDash(args);
+      const loginFlags = collectPreDoubleDashFlags(args, AZ_VALUE_FLAGS);
       if (!loginFlags.some(a => AZ_IDENTITY_FLAGS.has(a))) {
         exitBlocked(`'az login' without --service-principal/--identity is interactive. Blocking execution.`);
       }
@@ -327,7 +335,7 @@ function handleInfraAuthGuards(baseCmd: string, args: readonly string[], envOver
   }
 
   if (baseCmd === 'ansible-vault') {
-    const avFlags = sliceBeforeDoubleDash(args);
+    const avFlags = collectPreDoubleDashFlags(args, ANSIBLE_VAULT_VALUE_FLAGS);
     if (avFlags.includes('--version')) return;
     if (avFlags.some(a => a === '--ask-vault-pass' || a === '--ask-vault-password' || a === '-J' || (!a.startsWith('--') && ANSIBLE_SHORT_J_RE.test(a)))) {
       exitBlocked(`'ansible-vault --ask-vault-pass/-J' prompts interactively for a password. Use '--vault-password-file' or '--vault-id'.`);

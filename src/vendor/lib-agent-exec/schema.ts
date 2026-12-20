@@ -115,12 +115,12 @@ function coerceScalarString(value: unknown, fallback = ''): string {
   return fallback;
 }
 
-function emitOrBufferHealingLog(msg: string, deferredLogs?: string[]): void {
-  if (deferredLogs !== undefined) deferredLogs.push(msg);
+function emitOrBufferHealingLog(msg: string, bufferLog?: (line: string) => void): void {
+  if (bufferLog !== undefined) bufferLog(msg);
   else console.error(msg);
 }
 
-function stripMetadataAndWarnArgs(obj: Record<string, unknown>, keys: readonly string[], deferredLogs?: string[]): boolean {
+function stripMetadataAndWarnArgs(obj: Record<string, unknown>, keys: readonly string[], bufferLog?: (line: string) => void): boolean {
   let deleted = false;
   for (const k of keys) {
     if (METADATA_KEY_SET.has(k) && !KNOWN_PAYLOAD_KEYS.has(k)) {
@@ -133,7 +133,7 @@ function stripMetadataAndWarnArgs(obj: Record<string, unknown>, keys: readonly s
       item => item === null || item === undefined || typeof item === 'number' || typeof item === 'boolean'
     );
     if (hasInvalidItem) {
-      emitOrBufferHealingLog(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)${ANSI_RESET}`, deferredLogs);
+      emitOrBufferHealingLog(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)${ANSI_RESET}`, bufferLog);
     }
   }
   if (Object.hasOwn(obj, 'target') && typeof obj['target'] === 'string') {
@@ -143,7 +143,7 @@ function stripMetadataAndWarnArgs(obj: Record<string, unknown>, keys: readonly s
   return deleted;
 }
 
-function tryTranslateSearchPayload(obj: Record<string, unknown>, keys: readonly string[], deferredLogs?: string[]): void {
+function tryTranslateSearchPayload(obj: Record<string, unknown>, keys: readonly string[], bufferLog?: (line: string) => void): void {
   let hasSearchKey = false;
   let hasSearchCleanupKey = false;
   for (const k of keys) {
@@ -167,8 +167,8 @@ function tryTranslateSearchPayload(obj: Record<string, unknown>, keys: readonly 
     obj['command'] = 'rg';
     obj['target'] = 'wsl2';
     obj['args'] = rgArgs;
-    emitOrBufferHealingLog(`\n${ANSI_WARN}   💡 AGENT HINT: Search parameters passed directly as JSON payload.${ANSI_RESET}`, deferredLogs);
-    emitOrBufferHealingLog(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating search payload to ripgrep (rg) command... (Frictionless Recovery)${ANSI_RESET}`, deferredLogs);
+    emitOrBufferHealingLog(`\n${ANSI_WARN}   💡 AGENT HINT: Search parameters passed directly as JSON payload.${ANSI_RESET}`, bufferLog);
+    emitOrBufferHealingLog(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating search payload to ripgrep (rg) command... (Frictionless Recovery)${ANSI_RESET}`, bufferLog);
   }
   if (hasSearchCleanupKey) {
     for (const k of keys) {
@@ -336,7 +336,7 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
 }
 
-function preprocessPayloadInput(val: unknown, deferredLogs: string[]): unknown {
+function preprocessPayloadInput(val: unknown, bufferLog: (line: string) => void): unknown {
   if (!isPlainRecord(val)) return val;
   let allKnown = true; let hasInvalidArgs = false;
   let rawType: unknown; let rawTarget: unknown;
@@ -364,16 +364,16 @@ function preprocessPayloadInput(val: unknown, deferredLogs: string[]): unknown {
     (rawTarget === undefined || rawTarget === 'windows' || rawTarget === 'wsl2')
   ) {
     if (hasInvalidArgs) {
-      deferredLogs.push(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)${ANSI_RESET}`);
+      bufferLog(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)${ANSI_RESET}`);
     }
     return val;
   }
   const obj: Record<string, unknown> = { ...val };
   const initialKeys = Object.keys(obj);
-  const strippedChanged = stripMetadataAndWarnArgs(obj, initialKeys, deferredLogs);
+  const strippedChanged = stripMetadataAndWarnArgs(obj, initialKeys, bufferLog);
   if (!allKnown) {
     const synonymsChanged = normalizeFieldSynonyms(obj);
-    if (initialKeys.some(k => SEARCH_KEY_CLEAN_SET.has(k))) tryTranslateSearchPayload(obj, strippedChanged || synonymsChanged ? Object.keys(obj) : initialKeys, deferredLogs);
+    if (initialKeys.some(k => SEARCH_KEY_CLEAN_SET.has(k))) tryTranslateSearchPayload(obj, strippedChanged || synonymsChanged ? Object.keys(obj) : initialKeys, bufferLog);
   }
   const rawObjType = obj['type'];
   if (typeof rawObjType === 'string') { if (!KNOWN_TYPES.has(rawObjType)) resolveExplicitTypeString(obj, rawObjType); } else inferMissingPayloadType(obj);
@@ -384,13 +384,14 @@ function preprocessPayloadInput(val: unknown, deferredLogs: string[]): unknown {
 // [INVARIANT]: Defers z.preprocess healing logs until .transform succeeds so failed parses stay silent; relies on synchronous parsing and reset on entry.
 let pendingSchemaDeferredLogs: string[] | null = null;
 
+function bufferSchemaDeferredLog(line: string): void {
+  (pendingSchemaDeferredLogs ??= []).push(line);
+}
+
 export const PayloadSchema = z.preprocess(
   (val) => {
     pendingSchemaDeferredLogs = null;
-    const deferredLogs: string[] = [];
-    const normalized = preprocessPayloadInput(val, deferredLogs);
-    if (deferredLogs.length > 0) pendingSchemaDeferredLogs = deferredLogs;
-    return normalized;
+    return preprocessPayloadInput(val, bufferSchemaDeferredLog);
   },
   rawPayloadUnion,
 ).transform((parsed) => {

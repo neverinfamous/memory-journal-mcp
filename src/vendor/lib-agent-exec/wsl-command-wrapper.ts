@@ -10,7 +10,7 @@ import {
 } from './arg-quote-stripper.js';
 import { hasBalancedWrappingQuotes } from './regex-healer.js';
 import { BUILT_INS } from './utils.js';
-import { ANSI_RESET, ANSI_WARN } from './ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { isWslEnvCommand, sanitizeInnerWslEnvArgs } from './wsl-env-sanitizer.js';
 import {
@@ -170,51 +170,61 @@ function switchGrepMatcherToPcre2(cmd: string, args: string[]): boolean {
   return false;
 }
 
-function escapeWslRegexLineEndings(localCmd: string, localArgs: string[], patternIdx: number): string {
+function escapeWslRegexLineEndings(localCmd: string, localArgs: string[], patternIdx: number): { cmd: string; args: string[]; mutated: boolean } {
   const base = path.basename(localCmd).toLowerCase();
-  if (patternIdx === -1 || base === 'fgrep') return localCmd;
+  if (patternIdx === -1 || base === 'fgrep') return { cmd: localCmd, args: localArgs, mutated: false };
   const matcherFlags = scanSearchMatcherFlags(localCmd, localArgs);
-  if (matcherFlags.hasFixedStrings) return localCmd;
+  if (matcherFlags.hasFixedStrings) return { cmd: localCmd, args: localArgs, mutated: false };
   const isGrepBase = GREP_BASENAMES.has(base);
   const isBasicRegexp = matcherFlags.hasBasicRegexp;
   if (isGrepBase && isBasicRegexp) {
-    return localCmd;
+    return { cmd: localCmd, args: localArgs, mutated: false };
   }
   const originalPattern = localArgs[patternIdx];
-  if (originalPattern === undefined) return localCmd;
+  if (originalPattern === undefined) return { cmd: localCmd, args: localArgs, mutated: false };
   const pcre2 = matcherFlags.hasPcre2;
   let updatedPattern = sanitizeWslRegex(originalPattern, { pcre2 });
-  localArgs[patternIdx] = updatedPattern;
+  let nextArgs: string[] | null = null;
+  if (updatedPattern !== originalPattern) {
+    nextArgs = [...localArgs];
+    nextArgs[patternIdx] = updatedPattern;
+  }
 
   let activeIdx = patternIdx;
   if (updatedPattern !== originalPattern && isGrepBase && !matcherFlags.hasAnyExplicitGrepMatcher) {
-    localArgs.unshift('-E');
+    nextArgs ??= [...localArgs];
+    nextArgs.unshift('-E');
     activeIdx += 1;
   }
 
-  updatedPattern = localArgs[activeIdx] ?? updatedPattern;
-  if (!updatedPattern.endsWith('$') || hasOddTrailingBackslashes(updatedPattern)) return localCmd;
+  updatedPattern = (nextArgs ?? localArgs)[activeIdx] ?? updatedPattern;
+  if (!updatedPattern.endsWith('$') || hasOddTrailingBackslashes(updatedPattern)) {
+    return { cmd: localCmd, args: nextArgs ?? localArgs, mutated: nextArgs !== null };
+  }
 
   const isEgrep = base === 'egrep' || base === 'egrep.exe';
   const isGrepOrEgrep = isGrepBase || isEgrep;
   const isRg = base === 'rg' || base === 'rg.exe';
   let resolvedCmd = localCmd;
   if (isGrepOrEgrep) {
-    if (isBasicRegexp) return localCmd;
-    if (switchGrepMatcherToPcre2(localCmd, localArgs)) {
+    if (isBasicRegexp) return { cmd: localCmd, args: nextArgs ?? localArgs, mutated: nextArgs !== null };
+    nextArgs ??= [...localArgs];
+    if (switchGrepMatcherToPcre2(localCmd, nextArgs)) {
       activeIdx += 1;
     }
     if (isEgrep) resolvedCmd = 'grep';
   } else if (isRg && !pcre2) {
     // [INVARIANT]: Never rewrite ripgrep `-E` (--encoding) into `-P`; prepend `-P` cleanly instead.
-    localArgs.unshift('-P');
+    nextArgs ??= [...localArgs];
+    nextArgs.unshift('-P');
     activeIdx += 1;
   }
-  const current = localArgs[activeIdx];
+  const current = (nextArgs ?? localArgs)[activeIdx];
   if (current !== undefined) {
-    localArgs[activeIdx] = current.replace(/\$$/, () => '\\r?$');
+    nextArgs ??= [...localArgs];
+    nextArgs[activeIdx] = current.replace(/\$$/, () => '\\r?$');
   }
-  return resolvedCmd;
+  return { cmd: resolvedCmd, args: nextArgs ?? localArgs, mutated: nextArgs !== null };
 }
 
 const ATTACHED_REDIR_RE = /^([0-9]?>>?|[0-9]?<)(.+)$/;
@@ -274,8 +284,9 @@ export function normalizeWslCommandArgs(cmd: string, args: string[], alreadyStri
       outArgs.unshift('--strip-trailing-cr');
     }
   } else if (isSearchCmd) {
-    outArgs ??= [...args];
-    finalCmd = escapeWslRegexLineEndings(wslCmd, outArgs, patternExprIdx);
+    const escaped = escapeWslRegexLineEndings(wslCmd, outArgs ?? args, patternExprIdx);
+    finalCmd = escaped.cmd;
+    if (escaped.mutated) outArgs = escaped.args;
   }
 
   return { cmd: finalCmd, args: outArgs ?? args };
@@ -333,7 +344,7 @@ export function wrapBuiltinOrShellCommand(localCmd: string, localArgs: string[],
     return (SHELL_OPERATORS_SET.has(trimmed) || matchAttachedRedirection(trimmed) !== null) && !isShellWrapExemptArg(idx, trimmed, firstFindExecIdx, localArgs, getExemptIndices());
   });
   if (!BUILT_INS_SET.has(localCmdLower) && !(target === 'wsl2' && (hasCmdMeta || hasArgMeta))) return { cmd: localCmd, args: localArgs };
-  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${localCmd}' is a shell built-in or contains shell metacharacters.${ANSI_RESET}`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${sanitizeBannerToken(localCmd)}' is a shell built-in or contains shell metacharacters.${ANSI_RESET}`);
   console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically routing through system shell to prevent execution failure...${ANSI_RESET}`);
   if (process.platform === 'win32' && target !== 'wsl2') return buildPwshWrapper(localCmd, localArgs);
   const exemptIndices = getExemptIndices();

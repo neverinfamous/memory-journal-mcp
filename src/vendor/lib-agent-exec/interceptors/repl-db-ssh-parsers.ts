@@ -190,7 +190,7 @@ function hasDbExecFlagBeforeDoubleDash(
       continue;
     }
     if (!foundExec && matchesFlagOrPrefix(arg, execFlags, true)) foundExec = true;
-    if (arg.startsWith('-') && !arg.includes('=') && (valueFlags.has(arg) || (execFlags.includes(arg) && DB_EXEC_VALUE_FLAGS.has(arg)))) i++;
+    if (arg.startsWith('-') && !arg.includes('=') && (valueFlags.has(arg) || (DB_EXEC_VALUE_FLAGS.has(arg) && execFlags.includes(arg)))) i++;
   }
   return foundExec;
 }

@@ -394,7 +394,7 @@ function matchesDiff(target: { tool: string; args: string[] } | null): boolean {
 
 function matchesOutdated(target: { tool: string; args: string[] } | null): boolean {
   if (target === null || !OUTDATED_BASENAMES.has(target.tool)) return false;
-  const isNpm = /^npm(?:\.cmd|\.exe)?$/i.test(target.tool);
+  const isNpm = target.tool === 'npm' || target.tool === 'npm.cmd' || target.tool === 'npm.exe';
   for (let i = 0; i < target.args.length; i++) {
     const arg = target.args[i];
     if (arg === undefined || arg === '--') return false;

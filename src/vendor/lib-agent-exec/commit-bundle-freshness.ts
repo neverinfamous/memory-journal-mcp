@@ -170,12 +170,12 @@ export function resolveFreshCompiledCommitBundle(
     if (targetStats === undefined || targetStats.isSymbolicLink() || !targetStats.isFile() || targetStats.mtimeMs > compiledMtime) {
       return setCachedBundleResult(cacheKey, null, rawKey);
     }
-    const realRoot = tryRealpathNative(repoRoot);
-    if (realRoot === null) return setCachedBundleResult(cacheKey, null, rawKey);
     const scriptsDir = path.join(repoRoot, 'scripts');
     if (!hasValidCommitBundleDirs(repoRoot, scriptDir, scriptsDir, norm(scriptDir) === norm(scriptsDir))) {
       return setCachedBundleResult(cacheKey, null, rawKey);
     }
+    const realRoot = tryRealpathNative(repoRoot);
+    if (realRoot === null) return setCachedBundleResult(cacheKey, null, rawKey);
     if (!isContainedInRealRoot(compiledPath, realRoot) || !isContainedInRealRoot(absScript, realRoot)) {
       return setCachedBundleResult(cacheKey, null, rawKey);
     }

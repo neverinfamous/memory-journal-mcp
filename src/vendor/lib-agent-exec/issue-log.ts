@@ -10,6 +10,8 @@ const THIS_FILENAME = fileURLToPath(import.meta.url);
 const THIS_PARENT_DIR = path.resolve(path.dirname(THIS_FILENAME), '..');
 const THIS_AGENTS_DIR = path.resolve(THIS_PARENT_DIR, '..');
 const MAX_ISSUES_LOG_BYTES = 10 * 1024 * 1024;
+const VALID_TRACE_ID_RE = /^(?:[0-9a-f]{16}|[0-9a-f]{32})$/i;
+const ALL_ZERO_TRACE_ID_RE = /^0+$/;
 
 function isTestOrSilentMode(): boolean {
   return (
@@ -108,7 +110,7 @@ function deriveIssueLabels(
   issueType: string,
   payload: unknown,
   extra?: Record<string, unknown>,
-): { repo: string; command: string; target: string; agentExecStatus: string; traceId?: string } {
+): { repo: string; command: string; target: string; agentExecStatus: string; healingType?: string; traceId?: string } {
   const rawCwd = typeof extra?.['cwd'] === 'string'
     ? extra['cwd']
     : getRecordString(payload, 'cwd');
@@ -134,10 +136,23 @@ function deriveIssueLabels(
     : (issueType === 'NORMALIZATION' || issueType === 'AUTONOMOUS_HEALING_TRIGGERED' ? 'healed' : 'error');
   const agentExecStatus = sanitizeTagValue(rawStatus, 'error');
 
-  const traceId = typeof extra?.['trace_id'] === 'string' && extra['trace_id'].length > 0
-    ? extra['trace_id']
+  const rawHealingType = typeof extra?.['healing_type'] === 'string' && extra['healing_type'].trim().length > 0
+    ? extra['healing_type']
+    : (issueType === 'AUTONOMOUS_HEALING_TRIGGERED' || issueType === 'NORMALIZATION' ? issueType : undefined);
+  const healingType = rawHealingType !== undefined ? sanitizeTagValue(rawHealingType, 'healed') : undefined;
+
+  const rawTraceId = typeof extra?.['trace_id'] === 'string' ? extra['trace_id'].trim() : '';
+  const traceId = rawTraceId.length > 0 && VALID_TRACE_ID_RE.test(rawTraceId) && !ALL_ZERO_TRACE_ID_RE.test(rawTraceId)
+    ? rawTraceId.toLowerCase()
     : undefined;
-  return { repo, command, target, agentExecStatus, ...(traceId !== undefined ? { traceId } : {}) };
+  return {
+    repo,
+    command,
+    target,
+    agentExecStatus,
+    ...(healingType !== undefined ? { healingType } : {}),
+    ...(traceId !== undefined ? { traceId } : {}),
+  };
 }
 
 /**
@@ -157,6 +172,7 @@ export function recordAgentIssue(issueType: string, message: string, payload?: u
       timestamp: new Date().toISOString(),
       issueType,
       agent_exec_status: labels.agentExecStatus,
+      ...(labels.healingType !== undefined ? { healing_type: labels.healingType } : {}),
       repo: labels.repo,
       command: labels.command,
       target: labels.target,
@@ -164,7 +180,10 @@ export function recordAgentIssue(issueType: string, message: string, payload?: u
       message: safeMessage,
       payload: safePayload,
     };
+    if (labels.healingType === undefined) delete record['healing_type'];
+    if (labels.traceId === undefined) delete record['trace_id'];
     if (internalStallBypass) record['internalStallBypass'] = true;
+    else delete record['internalStallBypass'];
     appendJsonlWithRotation(issuesFilePath, JSON.stringify(record) + '\n');
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;

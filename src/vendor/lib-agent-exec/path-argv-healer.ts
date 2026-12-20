@@ -68,11 +68,13 @@ function isDisallowedNodeHealTarget(base: string, candidatePath: string): boolea
 type ResolvedState = { resolvedArgs: string[]; resolvedCounts: Map<string, number> };
 type GetResolvedState = () => ResolvedState;
 
+const SKIP_VALID_FILE_REWRITE_INTERPRETERS: ReadonlySet<string> = new Set(['node', 'js', 'javascript', 'tsx', 'ts-node']);
+
 function healEvalPayload(ctx: ExecutionContext, cwd: string): void {
   if (ctx.payload.type !== 'eval' || typeof ctx.payload.code !== 'string') return;
   const { effectiveInterpreter } = resolveEvalExecutionTarget(ctx.payload);
   const skipValidFileRewrite = ctx.payload.target !== 'wsl2'
-    && ['node', 'js', 'javascript', 'tsx', 'ts-node'].includes(effectiveInterpreter.toLowerCase());
+    && SKIP_VALID_FILE_REWRITE_INTERPRETERS.has(effectiveInterpreter.toLowerCase());
   const deferredLogs: string[] = [];
   ctx.payload.code = healEvalCodePathHallucinations(
     ctx.payload.code,
@@ -325,7 +327,7 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
     const wslNormalized = isWslPath ? normalizeMntPathForHost(rawPath) : rawPath;
     const resolved = path.isAbsolute(wslNormalized) ? path.normalize(wslNormalized) : path.resolve(cwd, wslNormalized);
     if (resolved !== rawPath && hasUnsafeWin32PathSyntax(resolved)) continue;
-    const existingKind = statPathKind(resolved, probeCache);
+    const existingKind = statPathKind(resolved, probeCache, true);
     if (existingKind !== null) {
       if (existingKind === 'dir' && isGrepTool && !grepHasRecurse) { pendingGrepRecurse = true; recurseDirArg ??= arg; }
       continue;

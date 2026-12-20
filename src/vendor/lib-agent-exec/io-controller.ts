@@ -26,6 +26,7 @@ export class IOController {
   private _tuiCheckedStderrTail = '';
   private readonly envelopeStream = new EnvelopeStreamState();
   private _lastDataTime = Date.now();
+  private _lastStallRefreshMs = 0;
   private _lastPromptRefreshMs = 0;
   
   public get stdoutTail(): string { return this._stdoutTail; }
@@ -149,8 +150,12 @@ export class IOController {
     const currentStallTimeoutMs = this.payload.stallTimeoutMs ?? 0;
     if (currentStallTimeoutMs > 0) {
       if (this.stallTimer !== null) {
-        this.stallTimer.refresh();
+        if (this._lastDataTime > this._lastStallRefreshMs) {
+          this._lastStallRefreshMs = this._lastDataTime;
+          this.stallTimer.refresh();
+        }
       } else {
+        this._lastStallRefreshMs = this._lastDataTime;
         this.stallTimer = setTimeout(() => {
           this.aborted = true;
           this.onStall(`Execution stalled: No output received for ${currentStallTimeoutMs}ms.`);

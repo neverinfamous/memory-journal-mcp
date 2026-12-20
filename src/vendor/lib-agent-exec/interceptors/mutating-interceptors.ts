@@ -158,7 +158,28 @@ const READ_ONLY_GIT_SUBCMDS: ReadonlySet<string> = new Set([
   'status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'ls-tree', 'cat-file', 'describe',
   'shortlog', 'blame', 'grep', 'version', '--version', 'help', 'for-each-ref',
   'name-rev', 'merge-base', 'rev-list', 'show-ref', 'ls-remote', 'check-ignore',
+  'diff-index', 'diff-files', 'diff-tree', 'var', 'count-objects',
 ]);
+
+const BRANCH_MUTATING_OR_REMOTE_FLAGS: ReadonlySet<string> = new Set([
+  '-r', '--remotes', '-d', '-D', '--delete', '-m', '-M', '--move', '-c', '-C', '--copy',
+  '-f', '--force', '--track', '--set-upstream-to', '--unset-upstream', '--edit-description',
+]);
+const BRANCH_SHORT_MUTATING_RE = /^-[a-zA-Z]*[dDmMcCfru]/;
+
+function isReadOnlyBranchArgs(args: readonly string[], subcmdIndex: number): boolean {
+  const ddIdx = args.indexOf('--', subcmdIndex + 1);
+  if (ddIdx !== -1 && ddIdx + 1 < args.length) return false;
+  const end = ddIdx === -1 ? args.length : ddIdx;
+  for (let i = subcmdIndex + 1; i < end; i++) {
+    const a = args[i];
+    if (a === undefined) continue;
+    if (BRANCH_MUTATING_OR_REMOTE_FLAGS.has(a) || a.startsWith('--set-upstream-to=') || a.startsWith('--track=')) return false;
+    if (!a.startsWith('-')) return false;
+    if (!a.startsWith('--') && BRANCH_SHORT_MUTATING_RE.test(a)) return false;
+  }
+  return true;
+}
 
 function isSafeLocalDirectory(dir: string): boolean {
   if (process.platform === 'win32' && hasUnsafeWin32PathSyntax(dir)) return false;
@@ -176,6 +197,7 @@ function isSafeLocalDirectory(dir: string): boolean {
 function healGitMutatingCommand(ctx: ExecutionContext): void {
   const { subcmdIndex, subcmd } = findMutatingGitSubcommand(ctx.args);
   if (subcmd === undefined || READ_ONLY_GIT_SUBCMDS.has(subcmd)) return;
+  if (subcmd === 'branch' && isReadOnlyBranchArgs(ctx.args, subcmdIndex)) return;
   const gitCwd = parseGitCwd(ctx, subcmdIndex);
   const isNonHostPosixCwd = process.platform === 'win32'
     && ((gitCwd.startsWith('/') && !MUTATING_MNT_PREFIX_RE.test(gitCwd)) || gitCwd.startsWith('~'));

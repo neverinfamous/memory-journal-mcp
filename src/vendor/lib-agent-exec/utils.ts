@@ -3,12 +3,13 @@ import { type ExecPayload } from './schema.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { hasUnsafeWin32PathSyntax, safeLstatSync } from './path-safety.js';
+import { hasUnsafeWin32PathSyntax, isPathContained, safeLstatSync } from './path-safety.js';
 export { safeLstatSync };
 import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
 import { sendWebhookWithReporter, type WebhookVars } from './webhook-client.js';
 import { recordAgentIssue } from './issue-log.js';
+import { redactTelemetryText } from './redaction.js';
 export { redactTelemetryText, redactPayloadForLog, sanitizeLoggedIssuePayload } from './redaction.js';
 export { appendExecutionEventLog, recordAgentIssue } from './issue-log.js';
 export {
@@ -103,7 +104,7 @@ function isWindowsSymlinkExecFallback(full: string): boolean {
   } catch (lstatErr: unknown) {
     const lCode = errorCodeOf(lstatErr);
     if (lCode !== 'ENOENT' && lCode !== 'ENOTDIR' && lCode !== 'EACCES') {
-      console.error(`⚠️ Binary lstat probe warning (${full}): ${lstatErr instanceof Error ? lstatErr.message : String(lstatErr)}`);
+      console.error(`⚠️ Binary lstat probe warning (${redactTelemetryText(full)}): ${redactTelemetryText(lstatErr instanceof Error ? lstatErr.message : String(lstatErr))}`);
     }
     return false;
   }
@@ -117,7 +118,7 @@ function isAccessibleExecutable(full: string, isWin: boolean): boolean {
     const code = errorCodeOf(err) ?? '';
     if (isWin && (code === 'EACCES' || code === 'EPERM')) return isWindowsSymlinkExecFallback(full);
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM') {
-      console.error(`⚠️ Binary stat probe warning (${full}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Binary stat probe warning (${redactTelemetryText(full)}): ${redactTelemetryText(err instanceof Error ? err.message : String(err))}`);
     }
     return false;
   }
@@ -238,7 +239,7 @@ function isContainedInRealDir(targetPath: string, baseDir: string): boolean {
   } catch (err: unknown) {
     const code = errorCodeOf(err);
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-      console.error(`⚠️ Containment realpath warning (${targetPath}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Containment realpath warning (${redactTelemetryText(targetPath)}): ${redactTelemetryText(err instanceof Error ? err.message : String(err))}`);
     }
     return false;
   }
@@ -262,9 +263,10 @@ function isUnderTempRoot(resolvedDir: string): boolean {
 export function findEcosystemRoot(startDir: string): string | null {
   if (startDir.length === 0 || startDir.includes('\0') || hasUnsafeWin32PathSyntax(startDir)) return null;
   const startResolved = path.resolve(startDir);
+  const rootCacheKey = process.platform === 'win32' ? startResolved.toLowerCase() : startResolved;
   const skipCache = isUnderTempRoot(startResolved) && process.env['BENCHMARK'] !== 'true';
   if (!skipCache) {
-    const cached = ecosystemRootCache.get(startResolved);
+    const cached = ecosystemRootCache.get(rootCacheKey);
     if (cached !== undefined) return cached;
   }
   let current = startResolved;
@@ -286,12 +288,13 @@ export function findEcosystemRoot(startDir: string): string | null {
   }
   if (!skipCache) {
     if (ecosystemRootCache.size >= 64) ecosystemRootCache.clear();
-    ecosystemRootCache.set(startResolved, result);
+    ecosystemRootCache.set(rootCacheKey, result);
   }
   return result;
 }
 
 export function findEcosystemScript(startDir: string, scriptName: string): string | null {
+  if (scriptName.length === 0 || scriptName.includes('\0') || hasUnsafeWin32PathSyntax(scriptName)) return null;
   const root = findEcosystemRoot(startDir);
   if (root === null) return null;
   const skipCache = isUnderTempRoot(root) && process.env['BENCHMARK'] !== 'true';
@@ -307,7 +310,7 @@ export function findEcosystemScript(startDir: string, scriptName: string): strin
   let resolvedScript: string | null = null;
   if (isNonSymlinkDir(scriptsDir)) {
     const scriptPath = path.join(scriptsDir, scriptName);
-    if (isRegularNonSymlinkFile(scriptPath) && isContainedInRealDir(scriptPath, scriptsDir)) {
+    if (isPathContained(scriptPath, scriptsDir) && isRegularNonSymlinkFile(scriptPath) && isContainedInRealDir(scriptPath, scriptsDir)) {
       resolvedScript = scriptPath;
     }
   }

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { convertToWslPath } from './command-utils.js';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
-import { ANSI_RESET, ANSI_WARN } from './ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 
 export const CANDIDATE_EXTENSIONS = [
   '.ts',
@@ -175,12 +175,12 @@ function resolveKindFromDirentCache(targetPath: string, cache: PathProbeCache): 
   return entry.isDirectory() ? 'dir' : (entry.isFile() ? 'file' : null);
 }
 
-export function statPathKind(targetPath: string, cache?: PathProbeCache): 'file' | 'dir' | null {
+export function statPathKind(targetPath: string, cache?: PathProbeCache, skipSyntaxCheck = false): 'file' | 'dir' | null {
   if (cache !== undefined) {
     const cached = cache.kinds.get(targetPath);
     if (cached !== undefined) return cached;
   }
-  if (hasUnsafeWin32PathSyntax(targetPath)) return null;
+  if (!skipSyntaxCheck && hasUnsafeWin32PathSyntax(targetPath)) return null;
   if (cache !== undefined) {
     const direntHit = resolveKindFromDirentCache(targetPath, cache);
     if (direntHit !== undefined) {
@@ -195,7 +195,7 @@ export function statPathKind(targetPath: string, cache?: PathProbeCache): 'file'
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM' && code !== 'ENAMETOOLONG') {
-      console.error(`⚠️ Path stat warning (${targetPath}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Path stat warning (${sanitizeBannerToken(targetPath)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
   }
   cache?.kinds.set(targetPath, kind);
@@ -221,7 +221,7 @@ export function cachedReaddirSync(dirPath: string, cache?: PathProbeCache): read
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code === 'ENOENT') cache?.kinds.set(dirPath, null);
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM') {
-      console.error(`⚠️ Directory read warning (${dirPath}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Directory read warning (${sanitizeBannerToken(dirPath)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
   }
   cache?.dirents.set(dirPath, entries);
@@ -237,10 +237,11 @@ export function isFilePath(filePath: string, cache?: PathProbeCache): boolean {
 }
 
 export const WSL_DRIVE_MNT_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
+const WSL_DRIVE_MNT_CAPTURE_RE = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/i;
 
 export function normalizeMntPath(raw: string): string {
   if (!WSL_DRIVE_MNT_RE.test(raw)) return raw;
-  return raw.replace(/^\/mnt\/([a-zA-Z])(?:\/(.*))?$/i, (_match: string, drive: string, rest?: string) => `${drive.toUpperCase()}:/${rest ?? ''}`);
+  return raw.replace(WSL_DRIVE_MNT_CAPTURE_RE, (_match: string, drive: string, rest?: string) => `${drive.toUpperCase()}:/${rest ?? ''}`);
 }
 
 export function normalizeMntPathForHost(raw: string): string {
@@ -254,8 +255,8 @@ export function preserveQuotes(original: string, updated: string): string {
 }
 
 export function logPathHeal(hint: string, action: string): void {
-  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}${ANSI_RESET}`);
-  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: ${action}${ANSI_RESET}`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${sanitizeBannerToken(hint)}${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: ${sanitizeBannerToken(action)}${ANSI_RESET}`);
 }
 
 function isIgnorablePathProbeError(err: unknown): boolean {
@@ -299,7 +300,7 @@ function isJoinedPathToken(token: string, cwd: string, cache?: PathProbeCache): 
     const resolved = path.isAbsolute(hostToken) ? path.normalize(hostToken) : path.resolve(cwd, hostToken);
     exists = statPathKind(resolved, cache) !== null;
   } catch (err: unknown) {
-    if (!isIgnorablePathProbeError(err)) console.error(`⚠️ Joined token probe warning (${token}): ${err instanceof Error ? err.message : String(err)}`);
+    if (!isIgnorablePathProbeError(err)) console.error(`⚠️ Joined token probe warning (${sanitizeBannerToken(token)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
   }
   const hasPathShape = exists || token.includes('/') || token.includes('\\') || JOINED_PATH_EXT_RE.test(token);
   return { pathLike: hasPathShape, exists };

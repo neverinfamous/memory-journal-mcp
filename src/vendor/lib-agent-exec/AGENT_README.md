@@ -33,11 +33,11 @@ Universal CLI command wrapper and PowerShell proxy executor supporting synchrono
 - `AGENT_EXEC_VALIDATION_LOCK` / `AGENT_EXEC_VALIDATION_LOCK_TIMEOUT_MS`: Set to `0` or `false` to opt out of validation serialization locks, or override the lock wait timeout in milliseconds.
 - `AGENT_EXEC_ENV_FILE` / `DD_API_KEY` / `DD_SITE`: Override Datadog telemetry secret lookup (never read from untrusted `cwd`) and official Datadog site hostname (`datadoghq.com` default).
 - `AGENT_EXEC_EVENTS_LOG` / `OTEL_EXPORTER_OTLP_ENDPOINT` / `AGENT_EXEC_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` / `TRACEPARENT`: Configure local Alloy/Loki JSONL event logging and OTLP/HTTP metrics & logs export.
-- `AGENT_EXEC_DISABLE_TELEMETRY` / `AGENT_EXEC_SILENT` / `AGENT_EXEC_TELEMETRY_TIMEOUT_MS` / `AGENT_EXEC_TELEMETRY_ASYNC`: Disable Datadog & OTLP telemetry (and JSONL writes via `AGENT_EXEC_SILENT=1`), tune HTTP timeout in ms (`100–5000`), or skip awaiting telemetry when a webhook is present (`AGENT_EXEC_TELEMETRY_ASYNC=1` skips network exit telemetry to Datadog/OTLP when no webhook is configured while `AGENT_EXEC_EVENTS_LOG` still persists synchronously).
+- `AGENT_EXEC_DISABLE_TELEMETRY` / `AGENT_EXEC_SILENT` / `AGENT_EXEC_TELEMETRY_TIMEOUT_MS` / `AGENT_EXEC_TELEMETRY_ASYNC`: Disable Datadog & OTLP telemetry (and JSONL writes via `AGENT_EXEC_SILENT=1`), tune HTTP timeout in ms (`100–5000`), or enable async exit telemetry (`AGENT_EXEC_TELEMETRY_ASYNC=1` skips network exit telemetry to Datadog/OTLP when no webhook is configured while `AGENT_EXEC_EVENTS_LOG` still persists synchronously, and awaits telemetry in parallel with the webhook when one is configured).
 - `AGENT_EXEC_ALLOW_BYPASS`: Set to `1` in trusted environments to permit external `bypassInterceptors: true` payloads; otherwise ignored (operator `--plugin` interceptors always run).
 - PowerShell proxy bypass: Use `--agent-bypass`, `native <cmd>`, or `Disable-AgentExec` / `Enable-AgentExec` (`$global:AgentExecBypass`) in `proxy/agent-exec-proxy.ps1`.
 
 ## Exit Code Contract
 
-- `0`: Target command succeeded (or detached background process started).
+- `0`: Target command succeeded (or detached background process started, or a graceful filtering tool such as `grep`/`egrep`/`rg`/`git grep`/non-quiet `git check-ignore`/`diff`/`git diff`/`npm|pnpm outdated` exited `1` and was healed to `0`).
 - Non-zero (`1`–`255`): Blocked by a fail-closed safety interceptor, schema validation failure, executable resolution failure, timeout, or non-zero child exit code.

@@ -12,7 +12,7 @@ import { WRAPPER_OR_PM_CHAIN_SET } from './argv/tool-specs.js';
 import { isNestedAgentExecArgs } from './nested-agent-exec.js';
 import { WslEnvSanitizerError } from './wsl-env-sanitizer.js';
 import { BUILT_INS, replaceIntegrationContext, emitInterceptBanner, recordAgentIssue } from './utils.js';
-import { ANSI_RESET, ANSI_WARN } from './ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 import {
   isCmd, buildPwshWrapper, resolveNodeCmdShim, applyTemplateOverride,
   convertToWindowsPath, formatForCmdExe, sanitizeWslRegex, resolveWindowsCommand,
@@ -30,7 +30,7 @@ export { customInterceptors, stripRedundantArgQuotes };
 function failBuildCommand(isJson: boolean, message: string): never {
   recordAgentIssue('FATAL_EXECUTION_ERROR', message);
   if (isJson) console.log(JSON.stringify({ status: 'error', message }));
-  else console.error(`❌ Error: ${message}`);
+  else console.error(`❌ Error: ${sanitizeBannerToken(message)}`);
   process.exit(1);
 }
 const EXIT_WITH_JSON_ERROR = (message: string): never => failBuildCommand(true, message);
@@ -203,12 +203,8 @@ interface FinalizedCommandParams {
 function mergeShimNodePath(
   shimNodePath: string,
   envOverrides: Record<string, string>,
-  payloadEnv: Record<string, string | undefined> | undefined,
 ): string {
-  const payloadNpEntry = payloadEnv !== undefined
-    ? Object.entries(payloadEnv).find(([k]) => k.toLowerCase() === 'node_path')?.[1]
-    : undefined;
-  const parts = [shimNodePath, envOverrides['NODE_PATH'], payloadNpEntry, process.env['NODE_PATH']]
+  const parts = [shimNodePath, envOverrides['NODE_PATH'], process.env['NODE_PATH']]
     .flatMap(v => (v !== undefined && v.length > 0 ? v.split(path.delimiter) : []))
     .filter(seg => seg.length > 0);
   return [...new Set(parts)].join(path.delimiter);
@@ -219,7 +215,6 @@ function wrapWindowsBatchOrPs1(
   args: string[],
   cwd: string,
   envOverrides: Record<string, string>,
-  payloadEnv?: Record<string, string | undefined>,
 ): { cmd: string; args: string[] } {
   const lowerCmd = cmd.toLowerCase();
   const isWinBatch = lowerCmd.endsWith('.bat') || lowerCmd.endsWith('.cmd') || lowerCmd.endsWith('.ps1') || (process.platform === 'win32' && WIN_BATCH_TOOLS.has(lowerCmd));
@@ -227,7 +222,7 @@ function wrapWindowsBatchOrPs1(
   const shimResolved = lowerCmd.endsWith('.cmd') ? resolveNodeCmdShim(cmd) : null;
   if (shimResolved !== null) {
     if (shimResolved.nodePath !== undefined) {
-      const merged = mergeShimNodePath(shimResolved.nodePath, envOverrides, payloadEnv);
+      const merged = mergeShimNodePath(shimResolved.nodePath, envOverrides);
       if (merged.length > 0) envOverrides['NODE_PATH'] = merged;
     }
     return { cmd: shimResolved.cmd, args: [...shimResolved.argsPrefix, ...args] };
@@ -270,7 +265,7 @@ function applyPlatformAndBatchWraps(
     args = stripRedundantArgQuotes(cmdBase, args, payload);
   }
   if (payload.target !== 'wsl2' && isCmd(cmdBase) && findCmdExeCommandSwitchIndex(args) !== -1) args = formatForCmdExe(args);
-  if (payload.target !== 'wsl2') ({ cmd, args } = wrapWindowsBatchOrPs1(cmd, args, cwd, envOverrides, payload.env));
+  if (payload.target !== 'wsl2') ({ cmd, args } = wrapWindowsBatchOrPs1(cmd, args, cwd, envOverrides));
   if (payload.target === 'wsl2') ({ cmd, args } = wrapFinalWslCommand(cmd, args, payload, cwd, envOverrides, tempScriptPath, preNormalizedWsl && !wrappedByBuiltin));
   else if (path.basename(cmd).toLowerCase().replace(/\.exe$/, '') === 'wsl') args = injectUuidIntoDirectWslArgs(args);
   return { cmd, args };
@@ -472,7 +467,11 @@ export function buildCommand(
   let alreadyStrippedQuotes = payload.type === 'command' && !callerBypassedInterceptors && !payload.templateOverride
     && payload.args !== undefined && payload.args.length > 0 && !isPreQuoteStripDeferredCommand(cmdBaseLower);
   if (alreadyStrippedQuotes && payload.args !== undefined) {
-    payload.args = stripRedundantArgQuotes(cmdBaseLower, payload.args, payload);
+    const prevArgs = payload.args;
+    const stripped = stripRedundantArgQuotes(cmdBaseLower, prevArgs, payload);
+    payload.args = stripped;
+    // [INTENT]: Only skip post-interceptor quote stripping (and clone snapshots for in-place mutation checks) when pre-strip actually rewrote quotes.
+    alreadyStrippedQuotes = stripped !== prevArgs;
   }
   rejectUnsafePosixPipes(payload, isJson, exitWithError, cmdBaseLower);
 

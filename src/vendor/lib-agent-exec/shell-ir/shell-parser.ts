@@ -149,9 +149,10 @@ function expandDollarAt(
     }
     const j = closeIdx + 1;
     const inner = text.slice(i + 2, closeIdx);
-    const fbMatch = !IFS_PARAM_RE.test(inner) ? PARAM_FALLBACK_RE.exec(inner) : null;
+    const isIfs = IFS_PARAM_RE.test(inner);
+    const fbMatch = !isIfs ? PARAM_FALLBACK_RE.exec(inner) : null;
     let replacement = '';
-    if (IFS_PARAM_RE.test(inner)) {
+    if (isIfs) {
       replacement = ' ';
     } else if (fbMatch !== null && fbMatch[2] !== undefined) {
       const fbArg = fbMatch[2];
@@ -215,6 +216,7 @@ export function normalizePosixParamExpansions(
       if (ch === quote) { quote = ''; inAnsiC = false; }
       continue;
     }
+    while (hdIdx < heredocs.length && (heredocs[hdIdx]?.end ?? 0) <= i) hdIdx++;
     if (heredocs[hdIdx] !== undefined && i === heredocs[hdIdx]?.start) {
       const hd = heredocs[hdIdx++];
       if (hd !== undefined) { i = hd.end - 1; continue; }
@@ -430,6 +432,9 @@ export function splitFirstShellSegmentIR(
   let hdIdx = 0;
   let parenDepth = 0;
   for (let i = 0; i < code.length; i++) {
+    if (dialect === 'posix') {
+      while (hdIdx < heredocs.length && (heredocs[hdIdx]?.end ?? 0) <= i) hdIdx++;
+    }
     if (dialect === 'posix' && heredocs[hdIdx] !== undefined && i === heredocs[hdIdx]?.start) {
       const hd = heredocs[hdIdx++];
       if (hd !== undefined) { i = hd.end - 1; continue; }

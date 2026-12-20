@@ -182,6 +182,48 @@ function resolveJqFileArg(fileArg: string, cwd: string): { isWslPath: boolean; r
   return { isWslPath, resolvedFile };
 }
 
+function sanitizeSingleJqFileArg(ctx: ExecutionContext, argIdx: number, cwd: string): void {
+  const fileArg = ctx.args[argIdx];
+  if (fileArg === undefined || fileArg.length === 0 || fileArg.startsWith('-')) return;
+  const unquotedArg = fileArg.replace(/^['"]|['"]$/g, '');
+  if (unquotedArg.length === 0 || unquotedArg.startsWith('-')) return;
+  if (process.platform === 'win32' && ((unquotedArg.startsWith('/') && !JQ_MNT_WIN_RE.test(unquotedArg)) || unquotedArg.startsWith('~'))) {
+    return;
+  }
+  if (hasUnsafeWin32PathSyntax(unquotedArg)) return;
+  const { isWslPath, resolvedFile } = resolveJqFileArg(unquotedArg, cwd);
+  if (hasUnsafeWin32PathSyntax(resolvedFile)) return;
+  try {
+    let rawContent: string;
+    try {
+      rawContent = readBoundedNoFollowBuffer(resolvedFile, 10 * 1024 * 1024).toString('utf8');
+    } catch (readErr: unknown) {
+      const msg = readErr instanceof Error ? readErr.message : String(readErr);
+      const code = readErr !== null && typeof readErr === 'object' && 'code' in readErr ? readErr.code : undefined;
+      if (code === 'ENOENT' || msg.startsWith('Refusing symlink') || msg.startsWith('File exceeds')) return;
+      throw readErr;
+    }
+    const result = stripJqPreambleNoise(rawContent);
+    if (result.reason === null || result.cleaned === rawContent) return;
+
+    const safeJqDir = getScopedTempDirPath('agent-exec-jq');
+    ensureSafeTempDir(safeJqDir);
+    const safeBase = path.basename(resolvedFile).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'input.json';
+    const tmpSanitized = path.join(safeJqDir, `.agent_sanitized_jq_${crypto.randomUUID()}_${safeBase}`);
+    fs.writeFileSync(tmpSanitized, result.cleaned, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    registerJqTempFile(tmpSanitized);
+
+    const newFileArg = (isWslPath || (process.platform === 'win32' && ctx.payload.target === 'wsl2')) ? convertToWslPath(tmpSanitized) : tmpSanitized;
+    ctx.args[argIdx] = newFileArg;
+    if (ctx.payload.type === 'command') {
+      ctx.payload.args = [...ctx.args];
+    }
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripped untrusted wrapper tags / warning preambles from jq input file '${sanitizeBannerToken(fileArg)}'... (Frictionless Recovery)${ANSI_RESET}`);
+  } catch (err: unknown) {
+    console.error(`⚠️  Failed to prepare sanitized jq input file '${sanitizeBannerToken(fileArg)}': ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): void {
   const hasStdin = ctx.payload.stdin !== undefined && ctx.payload.stdin.length > 0;
   const hasFilterFile = hasJqFromFileFlag(args);
@@ -215,44 +257,6 @@ export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): voi
   const cwd = resolvedBaseCwd !== undefined ? path.resolve(resolvedBaseCwd) : process.cwd();
 
   for (const argIdx of fileIndices) {
-    const fileArg = ctx.args[argIdx];
-    if (fileArg === undefined || fileArg.length === 0 || fileArg.startsWith('-')) continue;
-    const unquotedArg = fileArg.replace(/^['"]|['"]$/g, '');
-    if (unquotedArg.length === 0 || unquotedArg.startsWith('-')) continue;
-    if (process.platform === 'win32' && ((unquotedArg.startsWith('/') && !JQ_MNT_WIN_RE.test(unquotedArg)) || unquotedArg.startsWith('~'))) {
-      continue;
-    }
-    if (hasUnsafeWin32PathSyntax(unquotedArg)) continue;
-    const { isWslPath, resolvedFile } = resolveJqFileArg(unquotedArg, cwd);
-    if (hasUnsafeWin32PathSyntax(resolvedFile)) continue;
-    try {
-      let rawContent: string;
-      try {
-        rawContent = readBoundedNoFollowBuffer(resolvedFile, 10 * 1024 * 1024).toString('utf8');
-      } catch (readErr: unknown) {
-        const msg = readErr instanceof Error ? readErr.message : String(readErr);
-        const code = readErr !== null && typeof readErr === 'object' && 'code' in readErr ? readErr.code : undefined;
-        if (code === 'ENOENT' || msg.startsWith('Refusing symlink') || msg.startsWith('File exceeds')) continue;
-        throw readErr;
-      }
-      const result = stripJqPreambleNoise(rawContent);
-      if (result.reason === null || result.cleaned === rawContent) continue;
-
-      const safeJqDir = getScopedTempDirPath('agent-exec-jq');
-      ensureSafeTempDir(safeJqDir);
-      const safeBase = path.basename(resolvedFile).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'input.json';
-      const tmpSanitized = path.join(safeJqDir, `.agent_sanitized_jq_${crypto.randomUUID()}_${safeBase}`);
-      fs.writeFileSync(tmpSanitized, result.cleaned, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-      registerJqTempFile(tmpSanitized);
-
-      const newFileArg = (isWslPath || (process.platform === 'win32' && ctx.payload.target === 'wsl2')) ? convertToWslPath(tmpSanitized) : tmpSanitized;
-      ctx.args[argIdx] = newFileArg;
-      if (ctx.payload.type === 'command') {
-        ctx.payload.args = [...ctx.args];
-      }
-      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripped untrusted wrapper tags / warning preambles from jq input file '${sanitizeBannerToken(fileArg)}'... (Frictionless Recovery)${ANSI_RESET}`);
-    } catch (err: unknown) {
-      console.error(`⚠️  Failed to prepare sanitized jq input file '${sanitizeBannerToken(fileArg)}': ${err instanceof Error ? err.message : String(err)}`);
-    }
+    sanitizeSingleJqFileArg(ctx, argIdx, cwd);
   }
 }

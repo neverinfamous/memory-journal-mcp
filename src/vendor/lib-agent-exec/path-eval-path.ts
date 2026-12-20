@@ -165,8 +165,22 @@ export interface EvalPathHealResult {
   normalizedOnly: boolean;
 }
 
+function stripSingleEdgeQuote(raw: string): string {
+  let start = 0;
+  let end = raw.length;
+  if (end > 0) {
+    const first = raw.charCodeAt(0);
+    if (first === 39 || first === 34) start = 1;
+  }
+  if (end > start) {
+    const last = raw.charCodeAt(end - 1);
+    if (last === 39 || last === 34) end -= 1;
+  }
+  return start === 0 && end === raw.length ? raw : raw.slice(start, end);
+}
+
 export function healSingleEvalPathResult(filePath: string, allowDirs: boolean, cwd: string, target?: HealTarget, preCache?: PathProbeCache): EvalPathHealResult | null {
-  const rawFilePath = filePath.replace(/^['"]|['"]$/g, '');
+  const rawFilePath = stripSingleEdgeQuote(filePath);
   if (
     rawFilePath.length === 0 ||
     rawFilePath.startsWith('-') ||

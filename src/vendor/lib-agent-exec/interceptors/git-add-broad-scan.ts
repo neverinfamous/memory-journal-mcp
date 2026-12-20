@@ -74,7 +74,15 @@ export function resolveAddRealpath(
   if (cached !== undefined) return cached;
   let lst = lstatCache?.get(p);
   if (lst === undefined && lstatCache !== undefined) {
-    lst = fs.lstatSync(p, { throwIfNoEntry: false }) ?? null;
+    try {
+      lst = fs.lstatSync(p, { throwIfNoEntry: false }) ?? null;
+    } catch (err: unknown) {
+      const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        console.error(`⚠️ Lstat probe warning (${sanitizeBannerToken(p)}): ${err instanceof Error ? err.message : String(err)}`);
+      }
+      lst = null;
+    }
     lstatCache.set(p, lst);
   }
   let resolved: string | null;
@@ -269,7 +277,7 @@ function extractCoreWorktreeVal(
   if (key !== 'core.worktree') return undefined;
   const rhs = kv.slice(eq + 1).trim();
   const envVal = fromEnvConfig
-    ? (getCaseAwareEnvValue(payloadEnv, rhs) ?? getCaseAwareEnvValue(process.env, rhs))
+    ? (getCaseAwareEnvValue(payloadEnv, rhs) ?? process.env[rhs])
     : rhs;
   const rawVal = typeof envVal === 'string' ? envVal : '';
   if (rawVal.length === 0) return undefined;
@@ -285,11 +293,13 @@ export function getCaseAwareEnvValue(
   name: string
 ): string | undefined {
   if (env === undefined) return undefined;
+  // [INVARIANT]: process.env is natively case-insensitive on Win32; plain env records require the Object.keys scan below.
+  if (env === process.env) return process.env[name];
   if (Object.hasOwn(env, name)) return env[name];
   if (process.platform === 'win32') {
     const upper = name.toUpperCase();
-    for (const k in env) {
-      if (Object.hasOwn(env, k) && k.toUpperCase() === upper) return env[k];
+    for (const k of Object.keys(env)) {
+      if (k.toUpperCase() === upper) return env[k];
     }
   }
   return undefined;
@@ -427,8 +437,8 @@ export function scanBroadGitAddForBlockedPaths(opts: BroadGitAddScanOptions): vo
     if (cachedKind === 'none') return;
     if (cachedKind === undefined) {
       const st = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
-      const kind: 'dir' | 'file' | 'none' = st === undefined ? 'none' : (st.isDirectory() ? 'dir' : 'file');
-      setCachedDotGitKind(dotGitPath, kind);
+      const kind = st === undefined ? 'none' : classifyDotGitKind(st);
+      if (st === undefined || !st.isSymbolicLink()) setCachedDotGitKind(dotGitPath, kind);
       if (kind === 'none') return;
     }
   }

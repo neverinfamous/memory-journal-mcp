@@ -51,7 +51,7 @@ function hasExplicitDockerHostFlag(args: readonly string[]): boolean {
 }
 
 function hasEnvDockerHost(payloadEnv: Record<string, string> | undefined): boolean {
-  const hostVal = getCaseAwareEnvValue(payloadEnv, 'DOCKER_HOST') ?? getCaseAwareEnvValue(process.env, 'DOCKER_HOST');
+  const hostVal = getCaseAwareEnvValue(payloadEnv, 'DOCKER_HOST') ?? process.env['DOCKER_HOST'];
   return typeof hostVal === 'string' && hostVal.trim().length > 0;
 }
 

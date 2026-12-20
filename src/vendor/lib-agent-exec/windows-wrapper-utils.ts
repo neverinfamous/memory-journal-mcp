@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
-import { ANSI_RESET, ANSI_WARN } from './ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 import {
   FLAGS_WITH_ARG_SET_BY_TOOL,
   convertToWindowsPath,
@@ -167,6 +167,7 @@ function collectGlobScanIndices(
   const toolFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, cmdBase) ? FLAGS_WITH_ARG_SET_BY_TOOL[cmdBase] : undefined;
   let globIdxs: number[] | null = null;
   let exemptIndices: Set<number> | null = null;
+  let skippedNextIndices: number[] | null = null;
   let seenDoubleDash = false;
   let skipNextIdx = -1;
   for (let i = 0; i < args.length; i++) {
@@ -175,7 +176,11 @@ function collectGlobScanIndices(
     if (!seenDoubleDash && a === '--') { seenDoubleDash = true; continue; }
     if (i === skipNextIdx) continue;
     if (!seenDoubleDash && !a.includes('=') && (GLOB_FILTER_PREV_FLAGS.has(a) || inspectCombinedShortFlag(cmdBase, a, toolFlags).takesSeparateValue)) {
-      if (i + 1 < args.length) skipNextIdx = i + 1;
+      if (i + 1 < args.length) {
+        skipNextIdx = i + 1;
+        skippedNextIndices ??= [];
+        skippedNextIndices.push(i + 1);
+      }
       continue;
     }
     if (i === patternExprIdx) continue;
@@ -187,18 +192,8 @@ function collectGlobScanIndices(
   }
   const getExemptIndices = (): ReadonlySet<number> => {
     if (exemptIndices !== null) return exemptIndices;
-    exemptIndices = new Set<number>();
+    exemptIndices = new Set<number>(skippedNextIndices ?? undefined);
     if (patternExprIdx !== -1) exemptIndices.add(patternExprIdx);
-    let dd = false;
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i];
-      if (a === undefined) continue;
-      if (!dd && a === '--') { dd = true; continue; }
-      if (!dd && !a.includes('=') && (GLOB_FILTER_PREV_FLAGS.has(a) || inspectCombinedShortFlag(cmdBase, a, toolFlags).takesSeparateValue)) {
-        if (i + 1 < args.length) exemptIndices.add(i + 1);
-        i++;
-      }
-    }
     return exemptIndices;
   };
   return { globIdxs, getExemptIndices };
@@ -426,7 +421,7 @@ export function expandGlobArgsInProcess(
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
       if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-        console.error(`⚠️ Glob expansion warning (${pattern}): ${err instanceof Error ? err.message : String(err)}`);
+        console.error(`⚠️ Glob expansion warning (${sanitizeBannerToken(pattern)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
       }
       rawMatches = [];
     }

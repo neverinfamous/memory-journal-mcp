@@ -75,7 +75,7 @@ export function formatForCmdExe(args: string[], forBatchFile?: boolean): string[
       } else {
         commandLine += '^%';
       }
-    } else if (!inQuotes && /[&|<>^]/.test(char)) {
+    } else if (!inQuotes && (char === '&' || char === '|' || char === '<' || char === '>' || char === '^')) {
       commandLine += metaEscapePrefix + char;
     } else {
       commandLine += char;

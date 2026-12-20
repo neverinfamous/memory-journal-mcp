@@ -227,7 +227,7 @@ function buildDatadogLogEntry(
   if (durationMs !== undefined) logEntry['duration_ms'] = durationMs;
   if (healingType !== undefined) logEntry['healing_type'] = healingType;
   if (meta?.timedOut === true) logEntry['timed_out'] = true;
-  if (meta?.traceId !== undefined && meta.traceId.length > 0) logEntry['trace_id'] = meta.traceId;
+  if (meta?.traceId !== undefined && meta.traceId.length > 0 && !/^0+$/.test(meta.traceId)) logEntry['trace_id'] = meta.traceId;
   return logEntry;
 }
 
@@ -298,7 +298,7 @@ function buildTelemetryPayloads(
       ...(durationMs !== undefined ? { durationMs } : {}),
       ...(healingType !== undefined ? { healingType } : {}),
       ...(meta?.timedOut === true ? { timedOut: true } : {}),
-      ...(meta?.traceId !== undefined && meta.traceId.length > 0 ? { traceId: meta.traceId } : {}),
+      ...(meta?.traceId !== undefined && meta.traceId.length > 0 && !/^0+$/.test(meta.traceId) ? { traceId: meta.traceId } : {}),
       message,
     },
   };
@@ -308,9 +308,9 @@ const pendingTelemetryPromises = new Set<Promise<void>>();
 
 export function trackTelemetryPromise(p: Promise<void>): void {
   pendingTelemetryPromises.add(p);
-  void p.finally(() => {
+  p.finally(() => {
     pendingTelemetryPromises.delete(p);
-  });
+  }).catch(() => undefined);
 }
 
 export function hasPendingTelemetry(): boolean {

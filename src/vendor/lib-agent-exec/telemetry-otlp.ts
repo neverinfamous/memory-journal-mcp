@@ -78,7 +78,8 @@ function warnInvalidEndpointOnce(raw: string, reason: string): void {
  * [INVARIANT]: Allow `http:` only for loopback/`host.docker.internal`; require `https:` otherwise, and non-loopback `https:` endpoints must also pass `validateWebhookUrl` (blocking private, metadata, and unsafe hosts); reject URL credentials.
  */
 function resolveOtlpEndpointInfo(): { endpoint: string; isLoopback: boolean } | null {
-  const raw = (process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? process.env['AGENT_EXEC_OTLP_ENDPOINT'] ?? '').trim();
+  const primary = process.env['OTEL_EXPORTER_OTLP_ENDPOINT']?.trim() ?? '';
+  const raw = primary.length > 0 ? primary : (process.env['AGENT_EXEC_OTLP_ENDPOINT']?.trim() ?? '');
   if (raw.length === 0) return null;
   const cached = endpointCache.get(raw);
   if (cached !== undefined) return cached;
@@ -86,11 +87,13 @@ function resolveOtlpEndpointInfo(): { endpoint: string; isLoopback: boolean } | 
   let normalized: { endpoint: string; isLoopback: boolean } | null = null;
   try {
     const parsed = new URL(raw);
+    parsed.search = '';
+    parsed.hash = '';
     const isLoopback = LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
     if (parsed.username !== '' || parsed.password !== '') {
       warnInvalidEndpointOnce(raw, 'credentials not allowed in URL');
     } else if (parsed.protocol === 'https:') {
-      if (isLoopback || validateWebhookUrl(raw) !== null) {
+      if (isLoopback || validateWebhookUrl(parsed.href) !== null) {
         normalized = { endpoint: parsed.href.replace(/\/+$/, ''), isLoopback };
       } else {
         warnInvalidEndpointOnce(raw, 'unsafe or private OTLP host');
@@ -270,6 +273,10 @@ export async function sendOtlpTelemetry(event: OtlpTelemetryEvent, timeoutMs: nu
   const timeNano = (BigInt(Date.now()) * 1_000_000n).toString();
   const customHeaders = parseOtlpHeaders(process.env['OTEL_EXPORTER_OTLP_HEADERS']);
   const headers: Record<string, string> = { ...customHeaders, 'Content-Type': 'application/json' };
+  const dnsStartMs = Date.now();
+  const pinnedBase = isLoopback ? null : await resolvePinnedWebhookTarget(endpoint, timeoutMs);
+  const remainingTimeoutMs = Math.max(100, timeoutMs - (Date.now() - dnsStartMs));
+
   const postOtlp = async (suffix: string, bodyObj: unknown): Promise<void> => {
     const targetUrl = `${endpoint}${suffix}`;
     const serialized = JSON.stringify(bodyObj);
@@ -285,10 +292,9 @@ export async function sendOtlpTelemetry(event: OtlpTelemetryEvent, timeoutMs: nu
       if (!res.ok) throw new Error(`OTLP HTTP ${String(res.status)}`);
       return;
     }
-    const dnsStartMs = Date.now();
-    const pinnedTarget = await resolvePinnedWebhookTarget(targetUrl, timeoutMs);
-    if (pinnedTarget === null) throw new Error('OTLP target rejected by SSRF guard');
-    const remainingTimeoutMs = Math.max(100, timeoutMs - (Date.now() - dnsStartMs));
+    if (pinnedBase === null) throw new Error('OTLP target rejected by SSRF guard');
+    const url = new URL(targetUrl);
+    const pinnedTarget = { ...pinnedBase, url };
     const res = await sendPinnedWebhookRequest(pinnedTarget, {
       method: 'POST',
       headers,
