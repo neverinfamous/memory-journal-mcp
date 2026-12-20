@@ -222,25 +222,19 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
         (typeof configObj?.['dbPath'] === 'string' && configObj['dbPath'].trim() !== ''
             ? configObj['dbPath'].trim()
             : undefined)
-    if (
-        (rawCfgDb !== undefined && !isSafeProbePath(rawCfgDb)) ||
-        (envDb !== undefined && envDb !== '' && !isSafeProbePath(envDb))
-    ) {
+    const nonEmptyEnvDb = envDb !== undefined && envDb !== '' ? envDb : undefined
+    const rawCandidateDb = hasExplicitConfig
+        ? (rawCfgDb ?? nonEmptyEnvDb ?? defaultDbPath)
+        : (nonEmptyEnvDb ?? rawCfgDb ?? defaultDbPath)
+    if (!isSafeProbePath(rawCandidateDb)) {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
     }
     const resolveCfgDb = (p: string): string =>
         path.isAbsolute(p) ? p : path.resolve(path.dirname(resolvedConfigFile), p)
-    const candidateDb = hasExplicitConfig
-        ? rawCfgDb !== undefined
-            ? resolveCfgDb(rawCfgDb)
-            : envDb !== undefined && envDb !== ''
-              ? path.resolve(request.cwd, envDb)
-              : path.resolve(request.cwd, defaultDbPath)
-        : envDb !== undefined && envDb !== ''
-          ? path.resolve(request.cwd, envDb)
-          : rawCfgDb !== undefined
-            ? resolveCfgDb(rawCfgDb)
-            : path.resolve(request.cwd, defaultDbPath)
+    const candidateDb =
+        rawCandidateDb === rawCfgDb
+            ? resolveCfgDb(rawCandidateDb)
+            : path.resolve(request.cwd, rawCandidateDb)
     if (!isSafeProbePath(candidateDb)) {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
     }

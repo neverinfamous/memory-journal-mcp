@@ -194,11 +194,13 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
             'update-entry',
         ]
         for (const name of promptNames) {
-            const res = (await getPrompt(
-                name,
-                { target: 'example-repo', topic: 'example' },
-                mockDb
-            )) as {
+            const promptArgs =
+                name === 'adversarial-plan-review'
+                    ? { topic: 'example' }
+                    : name.startsWith('adversarial-')
+                      ? { target: 'example-repo' }
+                      : { target: 'example-repo', topic: 'example' }
+            const res = (await getPrompt(name, promptArgs, mockDb)) as {
                 messages: { content: { text: string } }[]
             }
             const text = res.messages[0]?.content.text ?? ''
