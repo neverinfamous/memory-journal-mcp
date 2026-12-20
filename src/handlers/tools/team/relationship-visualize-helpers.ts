@@ -64,7 +64,7 @@ function filterScopedCandidatesChunked(
     remaining: number | undefined,
     prefetched: PrefetchedGraphData
 ): number[] {
-    if (candidateIds.length === 0) return []
+    if (candidateIds.length === 0 || (remaining !== undefined && remaining <= 0)) return []
     const nextFrontier: number[] = []
     const chunkSize =
         remaining !== undefined ? Math.max(remaining, 32) : candidateIds.length
