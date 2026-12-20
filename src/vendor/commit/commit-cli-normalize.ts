@@ -268,6 +268,7 @@ export function normalizeTagsInput(val: unknown): unknown {
   return normalized;
 }
 
+// [SIDE-EFFECT]: Rewrites `--flag -val` / `-m "- ..."` to `--flag=val` in-place so `node:util` `parseArgs` does not reject leading-`-` values as short flags, and strips bare `--history`.
 export function normalizeNegativeAndBulletArgs(rawArgs: string[]): void {
   for (let i = 0; i < rawArgs.length; i++) {
     const currentArg = rawArgs[i];
