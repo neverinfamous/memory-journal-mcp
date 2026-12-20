@@ -252,7 +252,7 @@ export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): voi
       }
       console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripped untrusted wrapper tags / warning preambles from jq input file '${sanitizeBannerToken(fileArg)}'... (Frictionless Recovery)${ANSI_RESET}`);
     } catch (err: unknown) {
-      console.error(`⚠️  Failed to prepare sanitized jq input file '${fileArg}': ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️  Failed to prepare sanitized jq input file '${sanitizeBannerToken(fileArg)}': ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 }

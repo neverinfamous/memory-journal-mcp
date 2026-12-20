@@ -1,6 +1,7 @@
 // @ts-nocheck
 import crypto from 'node:crypto';
 import { redactTelemetryText } from './redaction.js';
+import { resolvePinnedWebhookTarget, sendPinnedWebhookRequest, validateWebhookUrl } from './webhook-client.js';
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set([
   'localhost',
@@ -11,11 +12,19 @@ const LOOPBACK_HOSTS: ReadonlySet<string> = new Set([
 ]);
 const DURATION_BOUNDS_MS: readonly number[] = [10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000];
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+function hasUnsafeHeaderValueChars(val: string): boolean {
+  for (let i = 0; i < val.length; i++) {
+    const code = val.charCodeAt(i);
+    if ((code <= 0x1f && code !== 0x09) || code === 0x7f) return true;
+  }
+  return false;
+}
 const TRACEPARENT_RE = /^00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/i;
 const ALL_ZERO_TRACE_ID_RE = /^0+$/;
 const MAX_OTLP_HEADERS = 16;
 const ENDPOINT_CACHE_MAX = 16;
-const endpointCache = new Map<string, string | null>();
+const endpointCache = new Map<string, { endpoint: string; isLoopback: boolean } | null>();
 const warnedInvalidEndpoints = new Set<string>();
 
 export interface OtlpTelemetryEvent {
@@ -66,23 +75,28 @@ function warnInvalidEndpointOnce(raw: string, reason: string): void {
 
 /**
  * [INTENT]: Validate and normalize `OTEL_EXPORTER_OTLP_ENDPOINT` (or `AGENT_EXEC_OTLP_ENDPOINT`).
- * [INVARIANT]: Allow `http:` only for loopback/`host.docker.internal`; require `https:` otherwise; reject URL credentials.
+ * [INVARIANT]: Allow `http:` only for loopback/`host.docker.internal`; require `https:` otherwise, and non-loopback `https:` endpoints must also pass `validateWebhookUrl` (blocking private, metadata, and unsafe hosts); reject URL credentials.
  */
-export function resolveOtlpEndpoint(): string | null {
+function resolveOtlpEndpointInfo(): { endpoint: string; isLoopback: boolean } | null {
   const raw = (process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? process.env['AGENT_EXEC_OTLP_ENDPOINT'] ?? '').trim();
   if (raw.length === 0) return null;
   const cached = endpointCache.get(raw);
   if (cached !== undefined) return cached;
 
-  let normalized: string | null = null;
+  let normalized: { endpoint: string; isLoopback: boolean } | null = null;
   try {
     const parsed = new URL(raw);
+    const isLoopback = LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
     if (parsed.username !== '' || parsed.password !== '') {
       warnInvalidEndpointOnce(raw, 'credentials not allowed in URL');
     } else if (parsed.protocol === 'https:') {
-      normalized = parsed.href.replace(/\/+$/, '');
-    } else if (parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
-      normalized = parsed.href.replace(/\/+$/, '');
+      if (isLoopback || validateWebhookUrl(raw) !== null) {
+        normalized = { endpoint: parsed.href.replace(/\/+$/, ''), isLoopback };
+      } else {
+        warnInvalidEndpointOnce(raw, 'unsafe or private OTLP host');
+      }
+    } else if (parsed.protocol === 'http:' && isLoopback) {
+      normalized = { endpoint: parsed.href.replace(/\/+$/, ''), isLoopback: true };
     } else {
       warnInvalidEndpointOnce(raw, 'http requires loopback or host.docker.internal');
     }
@@ -93,6 +107,10 @@ export function resolveOtlpEndpoint(): string | null {
   if (endpointCache.size >= ENDPOINT_CACHE_MAX) endpointCache.clear();
   endpointCache.set(raw, normalized);
   return normalized;
+}
+
+export function resolveOtlpEndpoint(): string | null {
+  return resolveOtlpEndpointInfo()?.endpoint ?? null;
 }
 
 /**
@@ -109,7 +127,7 @@ export function parseOtlpHeaders(rawHeaders: string | undefined): Record<string,
     if (eqIdx <= 0) continue;
     const name = part.slice(0, eqIdx).trim();
     const val = part.slice(eqIdx + 1).trim();
-    if (!HEADER_NAME_RE.test(name) || val.length === 0) continue;
+    if (!HEADER_NAME_RE.test(name) || val.length === 0 || hasUnsafeHeaderValueChars(val)) continue;
     if (name === '__proto__' || name === 'constructor' || name === 'prototype' || Object.hasOwn(Object.prototype, name)) continue;
     if (name.toLowerCase() === 'content-type') continue;
     out[name] = val;
@@ -246,20 +264,37 @@ function buildOtlpLogsPayload(event: OtlpTelemetryEvent, timeNano: string): unkn
  * [INTENT]: Dispatch OTLP/JSON metrics and logs to configured collector endpoint with bounded timeout and redacted errors.
  */
 export async function sendOtlpTelemetry(event: OtlpTelemetryEvent, timeoutMs: number): Promise<void> {
-  const endpoint = resolveOtlpEndpoint();
-  if (endpoint === null) return;
+  const info = resolveOtlpEndpointInfo();
+  if (info === null) return;
+  const { endpoint, isLoopback } = info;
   const timeNano = (BigInt(Date.now()) * 1_000_000n).toString();
   const customHeaders = parseOtlpHeaders(process.env['OTEL_EXPORTER_OTLP_HEADERS']);
   const headers: Record<string, string> = { ...customHeaders, 'Content-Type': 'application/json' };
   const postOtlp = async (suffix: string, bodyObj: unknown): Promise<void> => {
-    const res = await fetch(`${endpoint}${suffix}`, {
+    const targetUrl = `${endpoint}${suffix}`;
+    const serialized = JSON.stringify(bodyObj);
+    if (isLoopback) {
+      const res = await fetch(targetUrl, {
+        method: 'POST',
+        headers,
+        body: serialized,
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      await res.body?.cancel().then(() => undefined, () => undefined);
+      if (!res.ok) throw new Error(`OTLP HTTP ${String(res.status)}`);
+      return;
+    }
+    const dnsStartMs = Date.now();
+    const pinnedTarget = await resolvePinnedWebhookTarget(targetUrl, timeoutMs);
+    if (pinnedTarget === null) throw new Error('OTLP target rejected by SSRF guard');
+    const remainingTimeoutMs = Math.max(100, timeoutMs - (Date.now() - dnsStartMs));
+    const res = await sendPinnedWebhookRequest(pinnedTarget, {
       method: 'POST',
       headers,
-      body: JSON.stringify(bodyObj),
-      redirect: 'error',
-      signal: AbortSignal.timeout(timeoutMs),
+      body: serialized,
+      timeoutMs: remainingTimeoutMs,
     });
-    await res.body?.cancel().then(() => undefined, () => undefined);
     if (!res.ok) throw new Error(`OTLP HTTP ${String(res.status)}`);
   };
 

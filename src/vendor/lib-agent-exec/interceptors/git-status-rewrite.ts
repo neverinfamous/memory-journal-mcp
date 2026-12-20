@@ -1,6 +1,6 @@
 // @ts-nocheck
 import type { ExecutionContext } from './types.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const NATIVE_GIT_STATUS_EXACT_FLAGS: ReadonlySet<string> = new Set([
   '-s', '--short', '-b', '--branch', '--show-stash', '--porcelain',
@@ -74,6 +74,6 @@ export function rewriteGitStatus(
     else ctx.args.push('--path', parsed.pathspec);
   }
   syncGitCommandPayload(ctx);
-  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git status' to '${scriptToInvoke} --uncommitted --stats'... (Frictionless Recovery)${ANSI_RESET}`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git status' to '${sanitizeBannerToken(scriptToInvoke)} --uncommitted --stats'... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }

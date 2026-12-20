@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import type { ExecutionContext } from './types.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 import {
   PATHSPEC_FROM_FILE_RE,
   extractGitDirWorkTreeFlags,
@@ -69,7 +69,7 @@ function probeCachedTargetLstat(
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'EINVAL' && code !== 'ENAMETOOLONG') {
-      console.error(`⚠️ git staged-deletion lstat warning (${absPath}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ git staged-deletion lstat warning (${sanitizeBannerToken(absPath)}): ${err instanceof Error ? err.message : String(err)}`);
     }
     return 'error';
   }
@@ -130,7 +130,7 @@ export function findAlreadyStagedGitDeletions(
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(`WARN: failed checking staged deletions in '${gitCwd}': ${msg}`);
+    console.error(`WARN: failed checking staged deletions in '${sanitizeBannerToken(gitCwd)}': ${msg}`);
     return stagedDeletions;
   }
   return stagedDeletions;

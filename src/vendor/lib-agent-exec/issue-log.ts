@@ -87,6 +87,8 @@ function appendJsonlWithRotation(filePath: string, entry: string): void {
       fs.closeSync(fd);
       fd = -1;
       rotateJsonlFile(filePath);
+      const postRotStat = fs.lstatSync(filePath, { throwIfNoEntry: false });
+      if (postRotStat !== undefined && (postRotStat.isSymbolicLink() || !postRotStat.isFile())) return;
       fd = openAppendNoFollow(filePath);
       if (!fs.fstatSync(fd).isFile()) return;
     }

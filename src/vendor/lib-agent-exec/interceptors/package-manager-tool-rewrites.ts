@@ -311,13 +311,13 @@ export function assertNoUnsafeFdExecFlags(args: readonly string[]): void {
     const a = isWrappedQuote ? raw.slice(1, -1) : raw;
     const lower = a.toLowerCase();
     if (a === '-x' || a === '-X' || lower === '--exec' || lower === '--exec-batch' || lower.startsWith('--exec=') || lower.startsWith('--exec-batch=')) {
-      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'fd ${a}' spawns external child commands without interceptor validation and is blocked for safety.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'fd ${sanitizeBannerToken(a)}' spawns external child commands without interceptor validation and is blocked for safety.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
       process.exit(1);
     }
     if (a.startsWith('-') && !a.startsWith('--') && a.length > 2) {
       const cluster = inspectFdShortCluster(a);
       if (cluster === 'exec') {
-        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'fd ${a}' includes child-command execution (-x/-X), which is blocked for safety.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'fd ${sanitizeBannerToken(a)}' includes child-command execution (-x/-X), which is blocked for safety.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
         process.exit(1);
       }
       if (cluster === 'takesNext' && raw === a) i++;

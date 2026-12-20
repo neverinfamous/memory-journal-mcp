@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildEnvironment } from '../environment.js';
 import { getAgentExecReadmeUrl } from './utils.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 export const AGENTS_PATH_RE = /(?:^|[\\/])\.agents(?:[\\/]|$)/i;
 export const PRIVATE_PATH_RE = /(?:^|[\\/])\.agents[\\/](?:scratch|cache)(?:[\\/]|$)|issues\.jsonl$/i;
@@ -32,7 +32,7 @@ export function tryRealpath(p: string): string | null {
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-      console.error(`⚠️ Realpath probe warning (${p}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Realpath probe warning (${sanitizeBannerToken(p)}): ${err instanceof Error ? err.message : String(err)}`);
     }
     return null;
   }
@@ -269,9 +269,7 @@ function extractCoreWorktreeVal(
   if (key !== 'core.worktree') return undefined;
   const rhs = kv.slice(eq + 1).trim();
   const envVal = fromEnvConfig
-    ? (payloadEnv !== undefined && Object.hasOwn(payloadEnv, rhs)
-      ? payloadEnv[rhs]
-      : (Object.hasOwn(process.env, rhs) ? process.env[rhs] : undefined))
+    ? (getCaseAwareEnvValue(payloadEnv, rhs) ?? getCaseAwareEnvValue(process.env, rhs))
     : rhs;
   const rawVal = typeof envVal === 'string' ? envVal : '';
   if (rawVal.length === 0) return undefined;
@@ -282,6 +280,21 @@ const SKIP_TOP_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-C', '--attr-source', '--namespace', '--exec-path', '--super-prefix',
 ]);
 
+export function getCaseAwareEnvValue(
+  env: Record<string, string | undefined> | undefined,
+  name: string
+): string | undefined {
+  if (env === undefined) return undefined;
+  if (Object.hasOwn(env, name)) return env[name];
+  if (process.platform === 'win32') {
+    const upper = name.toUpperCase();
+    for (const k in env) {
+      if (Object.hasOwn(env, k) && k.toUpperCase() === upper) return env[k];
+    }
+  }
+  return undefined;
+}
+
 export function extractGitDirWorkTreeFlags(
   topArgs: readonly string[],
   payloadEnv: Record<string, string | undefined> | undefined,
@@ -289,7 +302,7 @@ export function extractGitDirWorkTreeFlags(
 ): { flags: string[]; hasGitOverride: boolean; workTreeOverride: string | undefined } {
   const hasNonEmptyEnv = (name: string): boolean => {
     const pVal = process.env[name];
-    const eVal = payloadEnv?.[name];
+    const eVal = getCaseAwareEnvValue(payloadEnv, name);
     return (pVal !== undefined && pVal.length > 0) || (eVal !== undefined && eVal.length > 0);
   };
   if (topArgs.length === 0) {
@@ -359,7 +372,7 @@ export function resolveEffectiveGitRepoRoot(
   if (res.status === 0 && typeof res.stdout === 'string' && res.stdout.trim().length > 0) {
     return path.resolve(res.stdout.trim());
   }
-  const wtEnv = payloadEnv?.['GIT_WORK_TREE'] ?? process.env['GIT_WORK_TREE'];
+  const wtEnv = getCaseAwareEnvValue(payloadEnv, 'GIT_WORK_TREE') ?? process.env['GIT_WORK_TREE'];
   const rawWt = workTreeOverride ?? (wtEnv !== undefined && wtEnv.length > 0 ? wtEnv : undefined);
   if (rawWt !== undefined && rawWt.length > 0) {
     return path.resolve(gitCwd, rawWt);
@@ -400,7 +413,7 @@ function scanCollapsedIgnoredDirs(
     for (const file of res.stdout.split('\0')) {
       if (!file) continue;
       if (isPrivateRuntimePath(file) || isSensitiveSecretPath(file) || (!allowIgnoredAgents && AGENTS_PATH_RE.test(file))) {
-        blockGitAdd(`Refusing broad 'git add -f': ignored directory contains sensitive or private path '${file}'.`, 'Remove -f and stage explicit tracked paths only.');
+        blockGitAdd(`Refusing broad 'git add -f': ignored directory contains sensitive or private path '${sanitizeBannerToken(file)}'.`, 'Remove -f and stage explicit tracked paths only.');
       }
     }
   }
@@ -444,7 +457,7 @@ export function scanBroadGitAddForBlockedPaths(opts: BroadGitAddScanOptions): vo
     const isIgnoredForce = hasForce && idxSt === '!' && wtSt === '!';
     if (idxSt !== 'D' && wtSt !== 'D') {
       if (isPrivateRuntimePath(filepath) || isSensitiveSecretPath(filepath) || (!allowIgnoredAgents && isIgnoredForce && AGENTS_PATH_RE.test(filepath))) {
-        blockGitAdd(`Refusing broad 'git add': matches sensitive or private path '${filepath}'.`, 'Add secrets/scratch to .gitignore and stage explicit tracked paths only.');
+        blockGitAdd(`Refusing broad 'git add': matches sensitive or private path '${sanitizeBannerToken(filepath)}'.`, 'Add secrets/scratch to .gitignore and stage explicit tracked paths only.');
       }
       // [INVARIANT]: git status -z --ignored=traditional collapses ignored dirs to trailing-slash '!! dir/' (needing ls-files expansion) and emits two NUL records for R/C.
       if (isIgnoredForce && filepath.endsWith('/')) ignoredDirs.push(filepath);

@@ -19,8 +19,12 @@ import {
 export function hasWebhookStream(payload: ExecPayload): boolean {
   return [payload.stdoutFile, payload.stderrFile].some((f) => {
     if (typeof f !== 'string') return false;
-    const expanded = replaceIntegrationContext(f, payload);
-    return /^https?:\/\//i.test(expanded);
+    try {
+      const expanded = replaceIntegrationContext(f, payload, 1024);
+      return /^https?:\/\//i.test(expanded);
+    } catch {
+      return false;
+    }
   });
 }
 
@@ -33,7 +37,7 @@ export function createConfiguredOutputStream(
 ): fs.WriteStream | Writable | undefined {
   const safeFileForLog = redactTelemetryText(rawPath);
   try {
-    const expanded = replaceIntegrationContext(rawPath, payload);
+    const expanded = replaceIntegrationContext(rawPath, payload, 1024);
     let stream: fs.WriteStream | Writable;
     if (/^https?:\/\//i.test(expanded)) {
       if (validateWebhookUrl(expanded) === null) throw new Error('Invalid or unsafe webhook stream URL.');
@@ -332,8 +336,8 @@ export function createWebhookStream(filePath: string, payload: ExecPayload, kind
   let bufferedBytes = 0;
   let timer: NodeJS.Timeout | null = null;
   const inFlightReqs = new Set<Promise<void>>();
-  const pinnedTargetPromise = resolvePinnedWebhookTarget(filePath);
   const webhookConfig = buildWebhookStreamConfig(payload);
+  const pinnedTargetPromise = resolvePinnedWebhookTarget(filePath, webhookConfig.timeoutMs);
 
   const clearFlushTimer = (): void => {
     if (timer) {

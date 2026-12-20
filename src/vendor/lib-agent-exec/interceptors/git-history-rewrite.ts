@@ -26,7 +26,7 @@ import {
 } from './git-history-probes.js';
 import { parseRewritableGitStatus, rewriteGitStatus } from './git-status-rewrite.js';
 import type { ExecutionContext } from './types.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const HISTORY_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -405,5 +405,5 @@ export function rewriteGitInspection(
     else ctx.args.push('--path', forwarded.pathArg);
   }
   syncGitCommandPayload(ctx);
-  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git ${cmd}' to '${scriptCandidate}' to prevent text dumps... (Frictionless Recovery)${ANSI_RESET}`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git ${cmd}' to '${sanitizeBannerToken(scriptCandidate)}' to prevent text dumps... (Frictionless Recovery)${ANSI_RESET}`);
 }

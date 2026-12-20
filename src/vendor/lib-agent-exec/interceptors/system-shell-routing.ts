@@ -8,7 +8,7 @@ import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from '../path-safety.
 import { buildNonCodeSpans, isIndexInSpans } from '../quote-spans.js';
 import { type ShellProgramIR, parseShellProgram } from '../shell-ir/shell-parser.js';
 import { stripPosixLineContinuations, stripPwshLineContinuations } from '../shell-ir/shell-heredoc.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const NETWORK_ALIAS_SET: ReadonlySet<string> = new Set(['curl', 'wget', 'invoke-webrequest', 'iwr']);
 const SHELL_INTERPRETER_SET: ReadonlySet<string> = new Set([
@@ -35,7 +35,7 @@ function routeNetworkCommandString(payload: ExecPayload): void {
   const firstTokenBase = path.basename(firstToken).replace(/\.exe$/, '');
   if (!NETWORK_ALIAS_SET.has(firstTokenBase) || firstToken.endsWith('.exe') || payload.target === 'wsl2') return;
   payload.target = 'wsl2';
-  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Network request command '${firstToken}' detected in command string. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Network request command '${sanitizeBannerToken(firstToken)}' detected in command string. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 type PayloadSpans = NonNullable<Parameters<typeof isJavaScriptOrTypeScriptCode>[1]>;

@@ -11,6 +11,7 @@ import {
 import { hasBalancedWrappingQuotes } from './regex-healer.js';
 import { BUILT_INS } from './utils.js';
 import { ANSI_RESET, ANSI_WARN } from './ansi.js';
+import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { isWslEnvCommand, sanitizeInnerWslEnvArgs } from './wsl-env-sanitizer.js';
 import {
   FLAGS_WITH_ARG_SET_BY_TOOL,
@@ -324,7 +325,7 @@ export function wrapBuiltinOrShellCommand(localCmd: string, localArgs: string[],
     const hasHardShellMeta = HARD_SHELL_META_RE.test(localCmd);
     const isRootedPath = ROOTED_PATH_RE.test(localCmd);
     const hasParenCmdMeta = PAREN_SHELL_META_RE.test(localCmd) && !(isRootedPath && !hasHardShellMeta);
-    const isPlainSpacedPath = localCmd.includes(' ') && !hasHardShellMeta && !hasParenCmdMeta && (isRootedPath || fs.existsSync(localCmd));
+    const isPlainSpacedPath = localCmd.includes(' ') && !hasHardShellMeta && !hasParenCmdMeta && (isRootedPath || (!(process.platform === 'win32' && hasUnsafeWin32PathSyntax(localCmd)) && fs.existsSync(localCmd)));
     hasCmdMeta = hasHardShellMeta || hasParenCmdMeta || (localCmd.includes(' ') && !isPlainSpacedPath);
   }
   const hasArgMeta = localArgs.some((a, idx) => {

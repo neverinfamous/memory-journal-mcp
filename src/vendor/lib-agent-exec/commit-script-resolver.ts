@@ -31,6 +31,7 @@ function resolveBundledOrEnvScript(scriptName: string): string | null {
     if (
       envVal !== undefined &&
       envVal.length > 0 &&
+      path.isAbsolute(envVal) &&
       !envVal.includes('\0') &&
       !hasUnsafeWin32PathSyntax(envVal) &&
       (envVal.endsWith('.ts') || envVal.endsWith('.js')) &&

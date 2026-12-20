@@ -8,7 +8,7 @@ import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { tryRealpath } from './git-add-broad-scan.js';
 import { parseGitCommitArgs, readCommitMessage } from './git-commit-args.js';
 import type { ExecutionContext } from './types.js';
-import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, logWarn, sanitizeBannerToken } from '../ansi.js';
 
 export { readCommitMessage };
 
@@ -85,7 +85,7 @@ function scanSiblingCommitScripts(): string | null {
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
       if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-        console.error(`⚠️ Git commit sibling search warning (${parentRoot}): ${err instanceof Error ? err.message : String(err)}`);
+        console.error(`⚠️ Git commit sibling search warning (${sanitizeBannerToken(parentRoot)}): ${err instanceof Error ? err.message : String(err)}`);
       }
     }
   }
@@ -280,7 +280,7 @@ function applyCommitWrapper(
   if (ignoredFlags.hasMessageFile) {
     console.error(`${ANSI_WARN}   ⚠️ AUTONOMOUS HEALING: '-F/--file' is not forwarded when rewriting with '-m'; pass '--history-file <path>' or inline '--msg' directly to commit.ts.${ANSI_RESET}`);
   }
-  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting to '${script}' with default scores... (Frictionless Recovery)${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting to '${sanitizeBannerToken(script)}' with default scores... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 export function rewriteGitCommit(
@@ -314,7 +314,7 @@ export function rewriteGitCommit(
   }
   if (parsed.hasPathspecFromFile && commitScript !== null) {
     console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'git commit --pathspec-from-file' is not supported by the commit.ts wrapper because reading pathspecs externally can omit or mis-stage files.${ANSI_RESET}`);
-    logWarn(`   Use '${commitScript}' with explicit '--add <path>' flags instead.`);
+    logWarn(`   Use '${sanitizeBannerToken(commitScript)}' with explicit '--add <path>' flags instead.`);
     process.exit(1);
   }
   if (parsed.message !== undefined && commitScript !== null) {
@@ -336,7 +336,7 @@ export function rewriteGitCommit(
   if (commitScript === null && (parsed.message !== undefined || parsed.hasMessageFile || parsed.hasNonInteractiveMsgSource)) return;
   if (commitScript !== null) {
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit' is strictly forbidden via the shell.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
-    logWarn(`   You must use the designated wrapper instead: bun ${commitScript}`);
+    logWarn(`   You must use the designated wrapper instead: bun ${sanitizeBannerToken(commitScript)}`);
     process.exit(1);
   }
   console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit' without '-m' will open an interactive editor and hang.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);

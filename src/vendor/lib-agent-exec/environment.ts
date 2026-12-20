@@ -148,9 +148,9 @@ export interface BuiltEnvironmentWithIndex {
 
 const BLOCKED_PAYLOAD_ENV_EXACT: ReadonlySet<string> = new Set([
   'AGENT_EXEC_WSL_UUID',
-  'PYTHONSTARTUP', 'PYTHONPATH', 'PERL5OPT', 'PERL5LIB', 'RUBYOPT', 'RUBYLIB',
+  'PYTHONSTARTUP', 'PYTHONPATH', 'NODE_PATH', 'PERL5OPT', 'PERL5LIB', 'RUBYOPT', 'RUBYLIB',
   'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS',
-  'BUN_OPTIONS', 'BASH_ENV', 'ENV', 'SHELL', 'COMSPEC', 'ZDOTDIR', 'PSMODULEPATH',
+  'BUN_OPTIONS', 'BUN_INSTALL', 'BASH_ENV', 'ENV', 'SHELL', 'COMSPEC', 'ZDOTDIR', 'PSMODULEPATH',
   'OPENSSL_CONF', 'OPENSSL_ENGINES',
   'NODE_TLS_REJECT_UNAUTHORIZED', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
   'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
@@ -169,6 +169,7 @@ const UNSAFE_NODE_OPTION_EXACT: ReadonlySet<string> = new Set([
   '-e', '--eval', '-p', '--print', '--openssl-config',
   '--experimental-policy', '--policy-integrity', '--redirect-warnings',
   '--snapshot-blob', '--tls-keylog', '--localstorage-file', '--experimental-package-map', '--experimental-vfs',
+  '--experimental-ffi', '--experimental-addon-modules',
   '--test-global-setup', '--test-reporter', '--test-reporter-destination', '--test-rerun-failures',
   '--icu-data-dir', '--no-permission',
   '--experimental-bench', '--bench-reporter', '--bench-reporter-destination',

@@ -15,7 +15,7 @@ import { isNestedAgentExecArgs } from '../windows-wrapper-utils.js';
 import { NODE_VALUE_FLAGS, isNodeShortEvalCluster } from './repl-runtime-parsers.js';
 import { findNestedAgentExecScript, nestedAgentExec } from './system-timeout-flags.js';
 import type { ExecutionContext } from './types.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const PACKAGE_RUNNER_SET: ReadonlySet<string> = new Set(['bun', 'pnpm', 'npm', 'npx', 'yarn', 'bunx', 'pnpx', 'node', 'tsx', 'ts-node']);
 const DIRECT_SHELL_SET: ReadonlySet<string> = new Set(['pwsh', 'powershell', 'cmd', 'bash', 'sh', 'zsh', 'ash', 'dash', 'wsl']);
@@ -142,7 +142,7 @@ function isMissingSyntheticStub(resolvedStub: string): boolean {
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-      console.error(`⚠️ Nested stub lstat probe warning (${resolvedStub}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Nested stub lstat probe warning (${sanitizeBannerToken(resolvedStub)}): ${err instanceof Error ? err.message : String(err)}`);
     }
     return false;
   }

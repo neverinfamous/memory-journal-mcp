@@ -397,7 +397,7 @@ function rewriteWslEvalPathsAndComments(codeToExecute: string, ext: string, cwd:
           let exists = dotDashExistsCache.get(core);
           if (exists === undefined) {
             if (dotDashExistsCache.size >= 4096) dotDashExistsCache.clear();
-            exists = fs.existsSync(path.resolve(cwd, core));
+            exists = !(process.platform === 'win32' && hasUnsafeWin32PathSyntax(core)) && fs.existsSync(path.resolve(cwd, core));
             dotDashExistsCache.set(core, exists);
           }
           if (!exists) return m;

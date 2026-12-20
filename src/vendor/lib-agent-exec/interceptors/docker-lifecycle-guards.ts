@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { AUTONOMOUS_HEALING_MSG, emitInterceptBanner } from '../utils.js';
 import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 import { DOCKER_VALUE_FLAG_SET, absorbsNextDockerShortValue } from './docker-tty-repl-guard.js';
+import { getCaseAwareEnvValue } from './git-add-broad-scan.js';
 import {
   KUBECTL_INTERACTIVE_SUBCMDS,
   extractKubectlContainerTarget,
@@ -50,7 +51,7 @@ function hasExplicitDockerHostFlag(args: readonly string[]): boolean {
 }
 
 function hasEnvDockerHost(payloadEnv: Record<string, string> | undefined): boolean {
-  const hostVal = payloadEnv?.['DOCKER_HOST'] ?? payloadEnv?.['docker_host'] ?? process.env['DOCKER_HOST'];
+  const hostVal = getCaseAwareEnvValue(payloadEnv, 'DOCKER_HOST') ?? getCaseAwareEnvValue(process.env, 'DOCKER_HOST');
   return typeof hostVal === 'string' && hostVal.trim().length > 0;
 }
 

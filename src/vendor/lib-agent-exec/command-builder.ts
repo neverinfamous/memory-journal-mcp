@@ -109,12 +109,14 @@ function splitEmbeddedCommandTokens(payload: ExecPayload, cwd: string): void {
   if (!/[ \t\n\r]/.test(c)) return;
   const syntaxTarget = checkWholeCmdSyntax ? c : c.slice(0, c.search(/[ \t\n\r]/));
   if (/^[/\\]{2}/.test(c) || (process.platform === 'win32' && hasUnsafeWin32PathSyntax(syntaxTarget))) return;
-  const cmdProbe = process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(c) ? convertToWindowsPath(c) : c;
-  if (fs.existsSync(c)) return;
-  if (cmdProbe !== c && fs.existsSync(cmdProbe)) return;
-  if (!path.isAbsolute(c)) {
-    const resolvedFromCwd = path.resolve(cwd, c);
-    if (resolvedFromCwd !== path.resolve(c) && fs.existsSync(resolvedFromCwd)) return;
+  if (!(process.platform === 'win32' && hasUnsafeWin32PathSyntax(c))) {
+    const cmdProbe = process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(c) ? convertToWindowsPath(c) : c;
+    if (fs.existsSync(c)) return;
+    if (cmdProbe !== c && fs.existsSync(cmdProbe)) return;
+    if (!path.isAbsolute(c)) {
+      const resolvedFromCwd = path.resolve(cwd, c);
+      if (resolvedFromCwd !== path.resolve(c) && fs.existsSync(resolvedFromCwd)) return;
+    }
   }
   if (
     process.platform === 'win32'

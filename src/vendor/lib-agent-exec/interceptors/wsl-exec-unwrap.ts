@@ -2,7 +2,7 @@
 import { isWrapperOrPmCommand, unwrapShellWrapperChain } from './repl-tui-constants.js';
 import { resolveInlineCommand } from './system-command-context.js';
 import type { ExecutionContext } from './types.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const WSL_PREFIX_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-d', '--distribution', '-u', '--user', '--cd', '--shell-type',
@@ -119,6 +119,6 @@ export function tryUnwrapDirectWslExec(
     return false;
   }
   ctx.payload.target = 'wsl2';
-  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Unwrapping direct 'wsl ${inlineFlag} ${innerBase}' command onto WSL2 target for full interceptor validation... (Frictionless Recovery)${ANSI_RESET}`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Unwrapping direct 'wsl ${inlineFlag} ${sanitizeBannerToken(innerBase)}' command onto WSL2 target for full interceptor validation... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }

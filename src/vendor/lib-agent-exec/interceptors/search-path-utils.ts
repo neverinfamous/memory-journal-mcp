@@ -4,7 +4,7 @@ import path from 'node:path';
 import { endsWithUnescapedBackslash } from '../quote-fragment-match.js';
 import { convertToWindowsPath } from '../command-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const EXTENSIONLESS_FILENAMES_REGEX = /^(?:Makefile|Dockerfile|Containerfile|Procfile|Gemfile|Rakefile|Brewfile|Vagrantfile|Jenkinsfile|Justfile|LICENSE|README|CHANGELOG|AUTHORS|CODEOWNERS|OWNERS)$/i;
 
@@ -86,7 +86,7 @@ export function existsOnDisk(arg: string, cwd?: string): boolean {
     if (resolved === undefined) return false;
     return fs.existsSync(resolved);
   } catch (err: unknown) {
-    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Path exists check warning (${arg}): ${err instanceof Error ? err.message : String(err)}`);
+    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Path exists check warning (${sanitizeBannerToken(arg)}): ${err instanceof Error ? err.message : String(err)}`);
     return false;
   }
 }
@@ -178,7 +178,7 @@ function statIsDirectory(target: string, cache?: Map<string, 'dir' | 'file' | 'n
     const kind = cachedStatByPath(resolved, cache);
     return kind === 'none' ? undefined : kind === 'dir';
   } catch (err: unknown) {
-    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Dir stat warning (${target}): ${err instanceof Error ? err.message : String(err)}`);
+    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Dir stat warning (${sanitizeBannerToken(target)}): ${err instanceof Error ? err.message : String(err)}`);
     return undefined;
   }
 }
@@ -242,7 +242,7 @@ export function statPathKindOnDisk(arg: string, cwd?: string, cache?: Map<string
     if (resolved === undefined) return 'none';
     return cachedStatByPath(resolved, cache);
   } catch (err: unknown) {
-    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Path stat check warning (${arg}): ${err instanceof Error ? err.message : String(err)}`);
+    if (!isIgnorableSearchFsError(err)) console.error(`⚠️ Path stat check warning (${sanitizeBannerToken(arg)}): ${err instanceof Error ? err.message : String(err)}`);
     return 'none';
   }
 }
@@ -282,11 +282,8 @@ export function hasFragmentedBackslashPatternParts(parts: readonly string[]): bo
   return false;
 }
 
-// eslint-disable-next-line no-control-regex -- strips ASCII control chars before formatting terminal banner
-const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/g;
-
 export function formatFragmentedSearchPatternError(toolName: string): string {
-  const safeTool = toolName.replace(CONTROL_CHARS_RE, '');
+  const safeTool = sanitizeBannerToken(toolName);
   return (
     `\n${ANSI_WARN}   💡 AGENT HINT: '${safeTool}' received unhealed PowerShell quote-fragmented pattern tokens (a non-final token ends with an unescaped '\\'). Joining with spaces would silently corrupt the regex (e.g., '[\\ ]').\n` +
     `   🛠️ AUTONOMOUS HEALING: Blocking fragmented pattern to prevent silent false negatives. Wrap the regex in single quotes ('...') or use \\x22 / \\x27 escapes instead of \\" / \\' inside double quotes.${ANSI_RESET}`

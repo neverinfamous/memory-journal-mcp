@@ -69,16 +69,34 @@ function resolveVarPlaceholder(key: string, vars: Record<string, unknown>, escap
   return null;
 }
 
+const MAX_WEBHOOK_RENDERED_CHARS = 1024 * 1024;
+const MAX_WEBHOOK_TEMPLATE_DEPTH = 32;
+
+interface RenderBudget {
+  used: number;
+}
+
+function chargeRenderBudget(budget: RenderBudget, chars: number): void {
+  budget.used += chars;
+  if (budget.used > MAX_WEBHOOK_RENDERED_CHARS) {
+    throw new Error(`Webhook payload template rendered output exceeds maximum size (${MAX_WEBHOOK_RENDERED_CHARS} chars)`);
+  }
+}
+
 function replaceAllPlaceholdersSinglePass(
   input: string,
   integrationContext: unknown,
   vars: Record<string, unknown>,
   escapeForRawJson: boolean,
+  budget: RenderBudget,
 ): string {
   let cursor = 0;
+  let lastMatchEnd = 0;
   let inQuotes = false;
   let escaped = false;
-  return input.replace(COMBINED_PLACEHOLDER_RE, (match: string, ctxPath: string | undefined, varKey: string | undefined, offset: number): string => {
+  const result = input.replace(COMBINED_PLACEHOLDER_RE, (match: string, ctxPath: string | undefined, varKey: string | undefined, offset: number): string => {
+    if (offset > lastMatchEnd) chargeRenderBudget(budget, offset - lastMatchEnd);
+    lastMatchEnd = offset + match.length;
     if (escapeForRawJson) {
       for (let i = cursor; i < offset; i++) {
         const ch = input.charAt(i);
@@ -88,54 +106,126 @@ function replaceAllPlaceholdersSinglePass(
       }
       cursor = offset + match.length;
     }
-    if (varKey !== undefined) return resolveVarPlaceholder(varKey, vars, escapeForRawJson, inQuotes) ?? match;
-    return resolveContextToken(match, ctxPath, integrationContext, escapeForRawJson, inQuotes);
+    const replacement = varKey !== undefined
+      ? (resolveVarPlaceholder(varKey, vars, escapeForRawJson, inQuotes) ?? match)
+      : resolveContextToken(match, ctxPath, integrationContext, escapeForRawJson, inQuotes);
+    chargeRenderBudget(budget, replacement.length);
+    return replacement;
   });
+  if (input.length > lastMatchEnd) chargeRenderBudget(budget, input.length - lastMatchEnd);
+  return result;
 }
 
-function substituteTemplateString(node: string, integrationContext: unknown, vars: Record<string, unknown>): unknown {
-  if (!node.includes('{{')) return node;
-  if (node === '{{envelope.data}}') return safeGet(vars['envData'], 'data') ?? null;
-  if (node === '{{envelope.status}}') return safeGet(vars['envData'], 'status') ?? null;
-  if (node === '{{stdout}}') return vars['stdout'] ?? '';
-  if (node === '{{stderr}}') return vars['stderr'] ?? '';
-  if (node === '{{code}}') return vars['code'] ?? null;
-  if (node === '{{signal}}') return vars['signal'] ?? null;
-  if (node === '{{success}}') return vars['success'] ?? false;
+function chargeJsonEscapedLength(budget: RenderBudget, str: string): void {
+  let len = 2; // quotes
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code === 0x22 || code === 0x5c || code === 0x08 || code === 0x0c || code === 0x0a || code === 0x0d || code === 0x09) {
+      len += 2;
+    } else if (code < 0x20) {
+      len += 6;
+    } else {
+      len += 1;
+    }
+    if (budget.used + len > MAX_WEBHOOK_RENDERED_CHARS) {
+      budget.used += len;
+      throw new Error(`Webhook payload template rendered output exceeds maximum size (${MAX_WEBHOOK_RENDERED_CHARS} chars)`);
+    }
+  }
+  chargeRenderBudget(budget, len);
+}
+
+function chargeUnknownValue(budget: RenderBudget, val: unknown, depth = 0): void {
+  if (depth > MAX_WEBHOOK_TEMPLATE_DEPTH) {
+    throw new Error(`Webhook payload template exceeds maximum nesting depth (${MAX_WEBHOOK_TEMPLATE_DEPTH})`);
+  }
+  if (typeof val === 'string') { chargeJsonEscapedLength(budget, val); return; }
+  if (val === null || val === undefined || typeof val === 'boolean' || typeof val === 'number') {
+    chargeRenderBudget(budget, String(val).length);
+    return;
+  }
+  if (Array.isArray(val)) {
+    chargeRenderBudget(budget, 2);
+    for (let i = 0; i < val.length; i++) {
+      if (i > 0) chargeRenderBudget(budget, 1);
+      chargeUnknownValue(budget, val[i], depth + 1);
+    }
+    return;
+  }
+  if (typeof val === 'object') {
+    chargeRenderBudget(budget, 2);
+    let first = true;
+    for (const k of Object.keys(val)) {
+      if (!hasKey(val, k)) continue;
+      if (!first) chargeRenderBudget(budget, 1);
+      first = false;
+      chargeJsonEscapedLength(budget, k);
+      chargeRenderBudget(budget, 1);
+      chargeUnknownValue(budget, val[k], depth + 1);
+    }
+    return;
+  }
+  if (typeof val === 'bigint') { chargeRenderBudget(budget, val.toString().length); return; }
+}
+
+function substituteTemplateString(node: string, integrationContext: unknown, vars: Record<string, unknown>, budget: RenderBudget): unknown {
+  if (!node.includes('{{')) {
+    chargeJsonEscapedLength(budget, node);
+    return node;
+  }
+  const chargeVal = (val: unknown): unknown => {
+    chargeUnknownValue(budget, val, 0);
+    return val;
+  };
+  if (node === '{{envelope.data}}') return chargeVal(safeGet(vars['envData'], 'data') ?? null);
+  if (node === '{{envelope.status}}') return chargeVal(safeGet(vars['envData'], 'status') ?? null);
+  if (node === '{{stdout}}') return chargeVal(vars['stdout'] ?? '');
+  if (node === '{{stderr}}') return chargeVal(vars['stderr'] ?? '');
+  if (node === '{{code}}') return chargeVal(vars['code'] ?? null);
+  if (node === '{{signal}}') return chargeVal(vars['signal'] ?? null);
+  if (node === '{{success}}') return chargeVal(vars['success'] ?? false);
 
   if (integrationContext !== undefined) {
     const exactMatch = EXACT_CONTEXT_PLACEHOLDER_RE.exec(node);
     if (exactMatch) {
       const current = safeGet(integrationContext, exactMatch[1] ?? '');
-      if (current !== undefined && current !== node) return current;
+      if (current !== undefined && current !== node) return chargeVal(current);
     }
   }
-  return replaceAllPlaceholdersSinglePass(node, integrationContext, vars, false);
+  return replaceAllPlaceholdersSinglePass(node, integrationContext, vars, false, budget);
 }
 
-const MAX_WEBHOOK_TEMPLATE_DEPTH = 32;
-
-function walkTemplateNode(node: unknown, integrationContext: unknown, vars: Record<string, unknown>, depth = 0): unknown {
+function walkTemplateNode(node: unknown, integrationContext: unknown, vars: Record<string, unknown>, budget: RenderBudget, depth = 0): unknown {
   if (depth > MAX_WEBHOOK_TEMPLATE_DEPTH) {
     throw new Error(`Webhook payload template exceeds maximum nesting depth (${MAX_WEBHOOK_TEMPLATE_DEPTH})`);
   }
-  if (typeof node === 'string') return substituteTemplateString(node, integrationContext, vars);
-  if (Array.isArray(node)) return node.map((item) => walkTemplateNode(item, integrationContext, vars, depth + 1));
+  if (typeof node === 'string') return substituteTemplateString(node, integrationContext, vars, budget);
+  if (Array.isArray(node)) {
+    chargeRenderBudget(budget, 2 + (node.length > 1 ? node.length - 1 : 0));
+    return node.map((item) => walkTemplateNode(item, integrationContext, vars, budget, depth + 1));
+  }
   if (node !== null && typeof node === 'object') {
     const out: Record<string, unknown> = {};
     Object.setPrototypeOf(out, null);
+    chargeRenderBudget(budget, 2);
+    let first = true;
     for (const k of Object.keys(node)) {
       if (hasKey(node, k)) {
-        out[k] = walkTemplateNode(node[k], integrationContext, vars, depth + 1);
+        if (!first) chargeRenderBudget(budget, 1);
+        first = false;
+        chargeJsonEscapedLength(budget, k);
+        chargeRenderBudget(budget, 1);
+        out[k] = walkTemplateNode(node[k], integrationContext, vars, budget, depth + 1);
       }
     }
     return out;
   }
+  chargeRenderBudget(budget, String(node).length);
   return node;
 }
 
-function renderFallbackTemplate(templateStr: string, integrationContext: unknown, vars: Record<string, unknown>): string {
-  return replaceAllPlaceholdersSinglePass(templateStr, integrationContext, vars, true);
+function renderFallbackTemplate(templateStr: string, integrationContext: unknown, vars: Record<string, unknown>, budget: RenderBudget): string {
+  return replaceAllPlaceholdersSinglePass(templateStr, integrationContext, vars, true, budget);
 }
 
 function hasUnquotedPlaceholderOrNonJson(str: string): boolean {
@@ -182,13 +272,18 @@ function getParsedTemplateAst(templateStr: string): unknown {
 
 /**
  * [INTENT]: Renders webhook payload templates via cached JSON-AST substitution with quote-aware raw fallback.
- * [INVARIANT]: Null-prototype objects and depth cap (32) prevent prototype pollution and recursion DoS.
+ * [INVARIANT]: Null-prototype objects, depth cap (32), and cumulative `MAX_WEBHOOK_RENDERED_CHARS` (1048576) budget cap prevent prototype pollution, recursion DoS, and template expansion DoS.
  */
 export function renderWebhookTemplate(templateStr: string, integrationContext: unknown, vars: Record<string, unknown>): string {
   const ast = getParsedTemplateAst(templateStr);
+  const budget: RenderBudget = { used: 0 };
   if (ast === TEMPLATE_AST_FALLBACK) {
-    return renderFallbackTemplate(templateStr, integrationContext, vars);
+    return renderFallbackTemplate(templateStr, integrationContext, vars, budget);
   }
-  return JSON.stringify(walkTemplateNode(ast, integrationContext, vars));
+  const rendered = JSON.stringify(walkTemplateNode(ast, integrationContext, vars, budget));
+  if (rendered.length > MAX_WEBHOOK_RENDERED_CHARS) {
+    throw new Error(`Webhook payload template rendered output exceeds maximum size (${MAX_WEBHOOK_RENDERED_CHARS} chars)`);
+  }
+  return rendered;
 }
 

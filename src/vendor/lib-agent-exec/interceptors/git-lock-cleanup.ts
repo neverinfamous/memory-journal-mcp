@@ -4,7 +4,7 @@ import path from 'node:path';
 import { hasUnsafeWin32PathSyntax, isPathContained, readSmallNoFollowFile } from '../path-safety.js';
 import { deleteCachedDotGitKind, getCachedDotGitKind, setCachedDotGitKind } from './git-add-broad-scan.js';
 import { STALE_INDEX_LOCK_MS } from './git-add-guards.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const MAX_DOT_GIT_FILE_BYTES = 4096;
 
@@ -73,7 +73,7 @@ export function resolveGitIndexLockPath(lockRoot: string, preStat?: fs.Stats): s
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
       if (code !== 'ENOENT' && code !== 'EISDIR') {
-        console.error(`⚠️ .git pointer read warning (${dotGitPath}): ${err instanceof Error ? err.message : String(err)}`);
+        console.error(`⚠️ .git pointer read warning (${sanitizeBannerToken(dotGitPath)}): ${err instanceof Error ? err.message : String(err)}`);
       }
       return null;
     }
@@ -97,7 +97,7 @@ function resolveWorktreeIndexLock(
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT') {
-      console.error(`⚠️ Worktree index.lock probe warning (${dotGitPath}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Worktree index.lock probe warning (${sanitizeBannerToken(dotGitPath)}): ${err instanceof Error ? err.message : String(err)}`);
     }
     return null;
   }
@@ -151,7 +151,7 @@ export function cleanupStaleGitIndexLock(lockRoot: string): void {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOTDIR') {
       if (code !== 'ENOENT') {
-        console.error(`⚠️ Git index.lock stat warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`);
+        console.error(`⚠️ Git index.lock stat warning (${sanitizeBannerToken(candidate)}): ${err instanceof Error ? err.message : String(err)}`);
       }
       return;
     }

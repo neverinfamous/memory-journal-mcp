@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { convertToWindowsPath } from '../path-convert.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
+import { sanitizeBannerToken } from '../ansi.js';
 import { DOTS_ONLY_RE, REL_DOTDOT_PATH_RE } from './git-history-args.js';
 
 export const HISTORY_MNT_PATH_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
@@ -64,7 +65,7 @@ export function isExistingDir(dir: string): boolean {
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
-      console.error(`⚠️ git cwd probe warning (${dir}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ git cwd probe warning (${sanitizeBannerToken(dir)}): ${err instanceof Error ? err.message : String(err)}`);
     }
     return false;
   }

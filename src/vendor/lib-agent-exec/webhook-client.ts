@@ -3,6 +3,7 @@ import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import { stripVTControlCharacters } from 'node:util';
 import { type ExecPayload } from './schema.js';
 import { renderWebhookTemplate } from './webhook-template.js';
 import { redactTelemetryText } from './redaction.js';
@@ -339,6 +340,22 @@ export type WebhookVars = {
   envData: Record<string, unknown> | null;
 };
 
+function sanitizeWebhookStatusText(raw: string): string {
+  const stripped = stripVTControlCharacters(raw);
+  let out = '';
+  let prevSpace = false;
+  for (let i = 0; i < stripped.length && out.length < 120; i++) {
+    const code = stripped.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      if (!prevSpace && out.length > 0) { out += ' '; prevSpace = true; }
+    } else {
+      out += stripped.charAt(i);
+      prevSpace = false;
+    }
+  }
+  return out.trim();
+}
+
 export async function sendWebhookWithReporter(
   payload: ExecPayload,
   urls: string | string[],
@@ -379,7 +396,14 @@ export async function sendWebhookWithReporter(
 
   const urlArray = Array.isArray(urls) ? urls : [urls];
   const deliverUrl = async (u: string): Promise<void> => {
-    const targetUrl = replaceIntegrationContext(u, payload);
+    let targetUrl: string;
+    try {
+      targetUrl = replaceIntegrationContext(u, payload, 4096);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      emitError(`❌ Webhook Error: ${redactTelemetryText(msg)}`);
+      return;
+    }
     const method = payload.webhookMethod || 'POST';
     const timeoutMs = payload.webhookTimeoutMs ?? 5000;
     const dnsStartMs = Date.now();
@@ -394,7 +418,7 @@ export async function sendWebhookWithReporter(
     if (method.toUpperCase() !== 'GET' && method.toUpperCase() !== 'HEAD') reqInit.body = body;
     try {
       const res = await sendPinnedWebhookRequest(pinnedTarget, reqInit);
-      if (!res.ok) emitError(`❌ Webhook Error: HTTP ${res.status} ${res.statusText}`);
+      if (!res.ok) emitError(`❌ Webhook Error: HTTP ${res.status} ${sanitizeWebhookStatusText(res.statusText)}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       emitError(`❌ Webhook Error: ${redactTelemetryText(msg)}`);

@@ -33,7 +33,7 @@ import {
 import { isWrapperOrPmCommand, unwrapShellWrapperChain } from './repl-tui-constants.js';
 import { hasUnambiguousRegexMeta, statPathKindOnDisk } from './search-path-utils.js';
 import { type ExecutionContext } from './types.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 export { containsPcre2Lookaround, containsRipgrepLiteralNewline, needsPcre2ForFlatCharClass };
 
@@ -388,7 +388,7 @@ function pruneNonExistentMultiTargets(
   }
   ctx.args = kept;
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Search target(s) ${missingNames.map(n => `'${n}'`).join(', ')} do not exist on disk.${ANSI_RESET}`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Search target(s) ${missingNames.map(n => `'${sanitizeBannerToken(n)}'`).join(', ')} do not exist on disk.${ANSI_RESET}`);
   console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Skipping non-existent 'rg' target(s) so search proceeds cleanly against ${existingCount} existing target(s)... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }

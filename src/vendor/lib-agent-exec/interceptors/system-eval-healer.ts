@@ -316,7 +316,7 @@ function hasFileOrPathLikeWord(words: readonly string[], getCwd: string | (() =>
     if (!word.includes('\0') && !baseCwd.includes('\0') && !(process.platform === 'win32' && (hasUnsafeWin32PathSyntax(word) || hasUnsafeWin32PathSyntax(baseCwd)))) {
       try { exists = fs.statSync(path.resolve(baseCwd, word), { throwIfNoEntry: false }) !== undefined; } catch (err: unknown) {
         const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-        if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') console.error(`⚠️ Search word stat error (${word}): ${err instanceof Error ? err.message : String(err)}`);
+        if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') console.error(`⚠️ Search word stat error (${sanitizeBannerToken(word)}): ${err instanceof Error ? err.message : String(err)}`);
       }
     }
     statCache.set(word, exists);

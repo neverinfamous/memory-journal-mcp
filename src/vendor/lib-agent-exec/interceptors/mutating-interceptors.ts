@@ -7,7 +7,7 @@ import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { type ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl, hasJournalctlFollowFlag } from './utils.js';
-import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, logWarn, sanitizeBannerToken } from '../ansi.js';
 import { sanitizeJqInvocation } from './jq-sanitizer.js';
 import { extractGitDirWorkTreeFlags } from './git-add-broad-scan.js';
 import { cleanupStaleGitIndexLock, resolveGitIndexLockPath } from './git-lock-cleanup.js';
@@ -167,7 +167,7 @@ function isSafeLocalDirectory(dir: string): boolean {
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EINVAL' && code !== 'ENAMETOOLONG') {
-      console.error(`⚠️ git cwd probe warning (${dir}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ git cwd probe warning (${sanitizeBannerToken(dir)}): ${err instanceof Error ? err.message : String(err)}`);
     }
     return false;
   }

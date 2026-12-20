@@ -13,6 +13,7 @@ import {
   blockGitAdd,
   extractGitDirWorkTreeFlags,
   findGitRepoRoot,
+  getCaseAwareEnvValue,
   guardPathspecFromFile,
   isPrivateRuntimePath,
   isSensitiveSecretPath,
@@ -24,7 +25,7 @@ import {
   stripGitPathspecMagic,
 } from './git-add-broad-scan.js';
 import { collectGitPathspecs, syncGitPayloadArgs } from './git-staged-deletions.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 export { blockGitAdd, findGitRepoRoot };
 export {
@@ -138,7 +139,7 @@ function compileGlobSegmentRegex(seg: string): RegExp | null {
   }
   let compiled: RegExp | null = null;
   try { compiled = new RegExp(`${regexSrc}$`, 'i'); }
-  catch (err: unknown) { console.error(`⚠️ Invalid glob segment pattern '${seg}': ${err instanceof Error ? err.message : String(err)}`); }
+  catch (err: unknown) { console.error(`⚠️ Invalid glob segment pattern '${sanitizeBannerToken(seg)}': ${err instanceof Error ? err.message : String(err)}`); }
   if (GLOB_SEG_REGEX_CACHE.size >= MAX_GLOB_SEG_CACHE_SIZE) GLOB_SEG_REGEX_CACHE.clear();
   GLOB_SEG_REGEX_CACHE.set(seg, compiled);
   return compiled;
@@ -181,7 +182,7 @@ function probePrivateStateInDir(dirPath: string): 'missing' | 'clean' | 'private
     const code = typeof err === 'object' && err !== null && 'code' in err ? String(err.code) : '';
     if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing';
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(`WARN: failed inspecting '${agentsDir}': ${msg}`);
+    console.error(`WARN: failed inspecting '${sanitizeBannerToken(agentsDir)}': ${msg}`);
     return 'clean';
   }
 }
@@ -196,7 +197,7 @@ function guardBroadAgentsForceAdd(
   const rootAgentsDir = path.resolve(repoRoot, '.agents');
   const stateProbe = probePrivateStateInDir(rootAgentsDir);
   if (stateProbe === 'private') {
-    blockGitAdd(`Refusing to force-add broad directory '${rawLabel}': '.agents' contains scratch/cache directories or *issues.jsonl logs.`, `Remove '${rawLabel}' from 'git add -f'. Stage explicit tracked paths only.`);
+    blockGitAdd(`Refusing to force-add broad directory '${sanitizeBannerToken(rawLabel)}': '.agents' contains scratch/cache directories or *issues.jsonl logs.`, `Remove '${sanitizeBannerToken(rawLabel)}' from 'git add -f'. Stage explicit tracked paths only.`);
   }
   if (stateProbe === 'clean') {
     const probes = preProbes !== undefined && preProbes.has('.agents')
@@ -205,7 +206,7 @@ function guardBroadAgentsForceAdd(
     const dirProbe = probes.get('.agents');
     const childProbe = (dirProbe !== undefined && dirProbe.ignored) ? dirProbe : probes.get('.agents/.gitignore');
     if (childProbe !== undefined && childProbe.ignored && isWholesaleAgentsIgnore(childProbe.pattern, childProbe.sourceFile)) {
-      blockGitAdd(`Refusing to force-add broad directory '${rawLabel}': this repo ignores '.agents/' wholesale (${childProbe.pattern ?? '.agents/'}), so its agent tooling must stay out of git.`, `Remove '${rawLabel}' from 'git add -f'. Stage explicit tracked paths only.`);
+      blockGitAdd(`Refusing to force-add broad directory '${sanitizeBannerToken(rawLabel)}': this repo ignores '.agents/' wholesale (${sanitizeBannerToken(childProbe.pattern ?? '.agents/')}), so its agent tooling must stay out of git.`, `Remove '${sanitizeBannerToken(rawLabel)}' from 'git add -f'. Stage explicit tracked paths only.`);
     }
     return probes;
   }
@@ -281,7 +282,7 @@ function evaluateAgentsIgnoreProbes(
     const rootProbes = probeResultsByRoot.get(item.probeRoot);
     const probe = rootProbes?.get(item.probeTarget) ?? { ignored: false, pattern: null, sourceFile: null };
     if (probe.ignored && isWholesaleAgentsIgnore(probe.pattern, probe.sourceFile)) {
-      blockGitAdd(`Refusing to ${hasForce ? 'force-add' : 'add'} '${item.rawSpec}': this repo ignores '.agents/' wholesale (${probe.pattern ?? '.agents/'}), so its agent tooling must stay out of git.`, `Remove '${item.rawSpec}' from 'git add' (and drop -f). Stage explicit tracked paths only.`);
+      blockGitAdd(`Refusing to ${hasForce ? 'force-add' : 'add'} '${sanitizeBannerToken(item.rawSpec)}': this repo ignores '.agents/' wholesale (${sanitizeBannerToken(probe.pattern ?? '.agents/')}), so its agent tooling must stay out of git.`, `Remove '${sanitizeBannerToken(item.rawSpec)}' from 'git add' (and drop -f). Stage explicit tracked paths only.`);
       return false;
     }
     if (probe.ignored) {
@@ -328,8 +329,8 @@ function processAddPathSpec(rawSpec: string, state: AddSpecScanState): void {
   const absResolved = path.resolve(baseDir, fsSpec);
   const checkPosix = posixNorm !== rawSpec;
   const checkAbs = absResolved !== rawSpec && absResolved !== posixNorm;
-  const blockPrivate = (): void => blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${rawSpec}': scratch/cache directories and *issues.jsonl logs are private runtime state.`, `Remove '${rawSpec}' from 'git add' (and drop -f). Stage explicit tracked paths only.`);
-  const blockSecret = (): void => blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${rawSpec}': secrets/env/private key files must never be staged.`, `Remove '${rawSpec}' from 'git add'.`);
+  const blockPrivate = (): void => blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${sanitizeBannerToken(rawSpec)}': scratch/cache directories and *issues.jsonl logs are private runtime state.`, `Remove '${sanitizeBannerToken(rawSpec)}' from 'git add' (and drop -f). Stage explicit tracked paths only.`);
+  const blockSecret = (): void => blockGitAdd(`Refusing to ${state.hasForce ? 'force-add' : 'add'} '${sanitizeBannerToken(rawSpec)}': secrets/env/private key files must never be staged.`, `Remove '${sanitizeBannerToken(rawSpec)}' from 'git add'.`);
   if (isPrivateRuntimePath(rawSpec) || (checkPosix && isPrivateRuntimePath(posixNorm)) || (checkAbs && isPrivateRuntimePath(absResolved))) {
     blockPrivate();
     return;
@@ -448,7 +449,7 @@ export function healGitAddForceFlag(
     getCachedIsDir: createGitAddDirProbe(lstatCache),
     ensureAgentsForceGuarded, broadScanTargets: [], agentsProbes: [],
     hasFullRepoScan: hasBroadAll || hasUpdateFlag,
-    hasIcasePathspecs: gitOverrideFlags.includes('--icase-pathspecs') || TRUTHY_ENV_VALS.has(((ctx.payload.env !== undefined && Object.hasOwn(ctx.payload.env, 'GIT_ICASE_PATHSPECS') ? ctx.payload.env['GIT_ICASE_PATHSPECS'] : process.env['GIT_ICASE_PATHSPECS']) ?? '').trim().toLowerCase()),
+    hasIcasePathspecs: gitOverrideFlags.includes('--icase-pathspecs') || TRUTHY_ENV_VALS.has((getCaseAwareEnvValue(ctx.payload.env, 'GIT_ICASE_PATHSPECS') ?? process.env['GIT_ICASE_PATHSPECS'] ?? '').trim().toLowerCase()),
     anyBroadOrWildcard: false, hasNonAgentsPath: false, hasPositivePath: false, hasExcludedPath: false,
   };
   for (const rawSpec of paths) processAddPathSpec(rawSpec, state);
@@ -472,13 +473,13 @@ export function healGitAddForceFlag(
 export function validateNonHostWslAddPaths(gitCwd: string, afterAdd: readonly string[]): void {
   guardPathspecFromFile(afterAdd);
   const normCwd = path.posix.normalize(gitCwd.replace(/\\/g, '/'));
-  const blockMsg = (target: string): void => blockGitAdd(`Refusing to add '${target}': scratch/cache directories and *issues.jsonl logs are private runtime state.`, `Remove '${target}' from 'git add'. Stage explicit tracked paths only.`);
+  const blockMsg = (target: string): void => blockGitAdd(`Refusing to add '${sanitizeBannerToken(target)}': scratch/cache directories and *issues.jsonl logs are private runtime state.`, `Remove '${sanitizeBannerToken(target)}' from 'git add'. Stage explicit tracked paths only.`);
   if (isPrivateRuntimePath(gitCwd) || isPrivateRuntimePath(normCwd)) return blockMsg(gitCwd);
   for (const spec of collectGitPathspecs(afterAdd)) {
     const magic = stripGitPathspecMagic(spec.value);
     if (magic.isExcluded) continue;
     const normArg = path.posix.normalize(magic.cleaned);
     if (isPrivateRuntimePath(spec.value) || isPrivateRuntimePath(normArg) || isPrivateRuntimePath(path.posix.resolve(normCwd, normArg))) return blockMsg(spec.value);
-    if (isSensitiveSecretPath(spec.value) || isSensitiveSecretPath(normArg)) return blockGitAdd(`Refusing to add '${spec.value}': secrets/env/private key files must never be staged.`, `Remove '${spec.value}' from 'git add'.`);
+    if (isSensitiveSecretPath(spec.value) || isSensitiveSecretPath(normArg)) return blockGitAdd(`Refusing to add '${sanitizeBannerToken(spec.value)}': secrets/env/private key files must never be staged.`, `Remove '${sanitizeBannerToken(spec.value)}' from 'git add'.`);
   }
 }

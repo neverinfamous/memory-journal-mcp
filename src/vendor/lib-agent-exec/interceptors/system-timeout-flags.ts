@@ -6,7 +6,7 @@ import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import type { ExecPayload } from '../schema.js';
 import { findNestedAgentExecScript, nestedAgentExec } from './system-nested-agent-exec.js';
 import { stripInlineCodeArgs } from './utils.js';
-import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 export { findNestedAgentExecScript, nestedAgentExec };
 
@@ -268,7 +268,7 @@ function isHugeSingleTestDir(testDirs: readonly string[], hostCwd?: string): boo
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'ENAMETOOLONG' && code !== 'EINVAL') {
-      console.error(`⚠️ Test directory probe error (${targetDir}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Test directory probe error (${sanitizeBannerToken(targetDir)}): ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   if (!bypassCache) {
