@@ -96,8 +96,7 @@ jobs:
           push: false
           load: true
           tags: smoke-test:latest
-          cache-from: type=gha,scope=smoke-test
-          cache-to: type=gha,scope=smoke-test,mode=max
+          cache-from: type=gha,scope=linux/amd64
 
       - name: Smoke test — binary loads without crash
         run: |
@@ -126,7 +125,7 @@ jobs:
           docker stop smoke-http
           echo "✅ HTTP transport smoke test passed"
 
-  # Build each platform on native architecture (only runs if security scan passes)
+  # Build each platform on native architecture (requires security-scan + smoke-test on non-PR events)
   build-platform:
     needs: [security-scan, smoke-test]
     if: always() && needs.security-scan.result == 'success' && needs.smoke-test.result == 'success' && github.event_name != 'pull_request'
@@ -301,10 +300,7 @@ jobs:
         run: |
           docker buildx imagetools inspect "${REGISTRY}/${IMAGE_NAME}:v${IMAGE_VERSION}"
 
-      # Update Docker Hub description
-      # WARNING: Docker Hub API does NOT allow updating descriptions using a Personal Access Token (PAT).
-      # If DOCKER_PASSWORD is a PAT, this step will fail if the token lacks permissions.
-      # You must either use your actual Docker Hub password, or continue copy/pasting DOCKER_README.md manually.
+      # Update Docker Hub description (requires a full Docker Hub password or PAT with description-write scope; otherwise update DOCKER_README.md manually)
       - name: Update Docker Hub Description
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5

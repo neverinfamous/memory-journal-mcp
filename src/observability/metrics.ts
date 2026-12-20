@@ -434,7 +434,10 @@ export class MetricsAccumulator {
         }
     }
 
-    /** Import metrics state from a JSON string, merging with current state. */
+    /**
+     * Import metrics state from a JSON string, merging with current state.
+     * [INVARIANT] Best-effort non-throwing persistence: drops `FORBIDDEN_KEYS`, buckets overflow/overlong keys (`> 256` chars, `MAX_METRIC_KEYS` tools/resources, `10000` users) into `'other'`, and logs/swallows parse errors.
+     */
     importState(jsonState: string): void {
         try {
             const rawParsed: unknown = JSON.parse(jsonState)
@@ -461,6 +464,7 @@ export class MetricsAccumulator {
 
     /**
      * Save metrics to a file atomically via temp file + rename.
+     * [INVARIANT] Best-effort non-throwing telemetry persistence: errors are logged and swallowed.
      */
     async saveToFile(path: string): Promise<void> {
         try {
@@ -472,7 +476,10 @@ export class MetricsAccumulator {
         }
     }
 
-    /** Load metrics from a file asynchronously. */
+    /**
+     * Load metrics from a file asynchronously.
+     * [INVARIANT] Best-effort non-throwing telemetry persistence: errors are logged and swallowed.
+     */
     async loadFromFile(path: string): Promise<void> {
         try {
             const data = await readMetricsSnapshotFile(path)

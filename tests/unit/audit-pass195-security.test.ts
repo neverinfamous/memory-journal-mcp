@@ -1,5 +1,5 @@
 /**
- * Regression tests for Pass 195 security audit remediation (`M1`-`M5`, `L1`-`L6`).
+ * Regression tests for Pass 195 security audit remediation (`M1`, `M2`, `M4`, `M5`, `L1`, `L3`-`L6`).
  */
 
 import { readFileSync } from 'node:fs'
