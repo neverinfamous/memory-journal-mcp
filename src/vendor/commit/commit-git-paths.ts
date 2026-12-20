@@ -391,7 +391,7 @@ function resolveTargetsForGitQuery(
 }
 
 /**
- * [INTENT]: Batched single-subprocess detector returning input -> canonical disk/index path for `--add`
+ * [INTENT]: Batched pathspec-chunked detector (single subprocess when within CLI budget) returning input -> canonical disk/index path for `--add`
  * targets that are missing on disk and already staged as deletions (`D  <path>`), preventing `git add` exit 128.
  */
 export function findAlreadyStagedDeletionMap(
