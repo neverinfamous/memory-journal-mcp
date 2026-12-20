@@ -135,6 +135,7 @@ Development is optimized for **Windows Native Orchestration** using PowerShell. 
 memory-journal-mcp/
 ├── .github/ (19 files)                      # GitHub Actions CI, Docker, CodeQL, and Dependabot workflows
 ├── docs/                                    # Zero-friction agent bootstrap & onboarding prompt (setup-prompt.md)
+│   ├── benchmarks.jsonl                     # Vitest benchmark regression history (JSONL)
 │   └── setup-prompt.md                      # Zero-Friction Agent Setup Prompt (`memory-journal-mcp`)
 ├── examples/                                # Portable monitoring, Keycloak OAuth, YAML config, and CMS automation templates
 │   ├── automations/ (7 files)               # Portable Antigravity CMS sidecar and Antigravity/Cursor hook starter templates

@@ -7,6 +7,7 @@ import type { GitAncestrySnapshot } from './audit-trust-git.js'
 import {
     BIG_FOUR_CORE_AUDIT_SET,
     DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE,
+    matchDirectoryPrefixes,
     resolveAuditWeightAllocation,
     type AuditWeightAllocation,
 } from './audit-trust-paths.js'
@@ -117,35 +118,8 @@ export function resolveTargetFiles(
             prefixSet.add(qp)
         }
     }
-    if (prefixSet.size === 1) {
-        const [single] = prefixSet
-        if (single !== undefined) {
-            const dirPrefix = `${single}/`
-            let hit = false
-            for (const tf of snapshot.headTreeFiles) {
-                if (tf.startsWith(dirPrefix)) {
-                    matched.add(tf)
-                    hit = true
-                }
-            }
-            if (!hit) matched.add(single)
-        }
-    } else if (prefixSet.size > 1) {
-        const hitPrefixes = new Set<string>()
-        for (const tf of snapshot.headTreeFiles) {
-            let idx = tf.indexOf('/')
-            while (idx !== -1) {
-                const seg = tf.slice(0, idx)
-                if (prefixSet.has(seg)) {
-                    matched.add(tf)
-                    hitPrefixes.add(seg)
-                }
-                idx = tf.indexOf('/', idx + 1)
-            }
-        }
-        for (const qp of prefixSet) {
-            if (!hitPrefixes.has(qp)) matched.add(qp)
-        }
+    if (prefixSet.size > 0) {
+        matchDirectoryPrefixes(snapshot.headTreeFiles, prefixSet, matched)
     }
     return Array.from(matched).sort()
 }

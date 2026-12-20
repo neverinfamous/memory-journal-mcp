@@ -250,6 +250,40 @@ async function resolveOptionalLocalGitRepoAsync(
     }
 }
 
+function serializeAuditTrustEvaluation(
+    workspaceId: string,
+    projectNumber: number | undefined,
+    evaluation: ReturnType<typeof evaluateGitAuditTrust>
+): Record<string, unknown> {
+    return {
+        success: true,
+        workspace_id: fenceNonCanonicalRefOrKey(workspaceId),
+        project_number: projectNumber ?? null,
+        mode: evaluation.mode,
+        git_available: evaluation.gitAvailable,
+        head_sha: evaluation.headSha,
+        trust_score: evaluation.trustScore,
+        baseline_score: evaluation.baselineScore,
+        core_score: evaluation.coreScore,
+        supplementary_score: evaluation.supplementaryScore,
+        critical_blocker: evaluation.criticalBlocker,
+        audit_profile: evaluation.auditProfile,
+        evaluated_files_count: evaluation.evaluatedFilesCount,
+        drifted_files_count: evaluation.driftedFilesCount,
+        drifted_files: evaluation.driftedFiles.map((f) => fenceNonCanonicalRefOrKey(f)),
+        by_audit_kind: serializeByAuditKindMap(evaluation.byAuditKind),
+        ...(evaluation.fileScores !== undefined
+            ? {
+                  file_scores: evaluation.fileScores.map((fs) => ({
+                      path: fenceNonCanonicalRefOrKey(fs.path),
+                      trust_score: fs.trust_score,
+                      critical_blocker: fs.critical_blocker,
+                  })),
+              }
+            : {}),
+    }
+}
+
 async function executeGetAuditTrust(
     params: unknown,
     context: ToolContext
@@ -300,33 +334,7 @@ async function executeGetAuditTrust(
                   })
                 : evaluateDbOnlyAuditTrust(runs, regEntry?.audit_profile)
 
-        return {
-            success: true,
-            workspace_id: fenceNonCanonicalRefOrKey(workspaceId),
-            project_number: projectNumber ?? null,
-            mode: evaluation.mode,
-            git_available: evaluation.gitAvailable,
-            head_sha: evaluation.headSha,
-            trust_score: evaluation.trustScore,
-            baseline_score: evaluation.baselineScore,
-            core_score: evaluation.coreScore,
-            supplementary_score: evaluation.supplementaryScore,
-            critical_blocker: evaluation.criticalBlocker,
-            audit_profile: evaluation.auditProfile,
-            evaluated_files_count: evaluation.evaluatedFilesCount,
-            drifted_files_count: evaluation.driftedFilesCount,
-            drifted_files: evaluation.driftedFiles.map((f) => fenceNonCanonicalRefOrKey(f)),
-            by_audit_kind: serializeByAuditKindMap(evaluation.byAuditKind),
-            ...(evaluation.fileScores !== undefined
-                ? {
-                      file_scores: evaluation.fileScores.map((fs) => ({
-                          path: fenceNonCanonicalRefOrKey(fs.path),
-                          trust_score: fs.trust_score,
-                          critical_blocker: fs.critical_blocker,
-                      })),
-                  }
-                : {}),
-        }
+        return serializeAuditTrustEvaluation(workspaceId, projectNumber, evaluation)
     } catch (err) {
         return formatHandlerError(err)
     }

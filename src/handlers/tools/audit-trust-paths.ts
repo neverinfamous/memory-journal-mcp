@@ -328,3 +328,50 @@ export function assertMonotonicOutcomeCounts(
         )
     }
 }
+
+function scanDirectorySegments(
+    filePath: string,
+    prefixSet: ReadonlySet<string>,
+    matched: Set<string>,
+    hitPrefixes: Set<string>
+): void {
+    let idx = filePath.indexOf('/')
+    while (idx !== -1) {
+        const seg = filePath.slice(0, idx)
+        if (prefixSet.has(seg)) {
+            matched.add(filePath)
+            hitPrefixes.add(seg)
+        }
+        idx = filePath.indexOf('/', idx + 1)
+    }
+}
+
+// [INVARIANT] Unmatched directory prefixes are retained literally in `matched` so queried
+// paths absent from `HEAD` still evaluate against ancestry runs.
+export function matchDirectoryPrefixes(
+    headTree: ReadonlySet<string>,
+    prefixSet: ReadonlySet<string>,
+    matched: Set<string>
+): void {
+    if (prefixSet.size === 1) {
+        const single = prefixSet.values().next().value
+        if (single === undefined) return
+        const dirPrefix = `${single}/`
+        let hit = false
+        for (const tf of headTree) {
+            if (tf.startsWith(dirPrefix)) {
+                matched.add(tf)
+                hit = true
+            }
+        }
+        if (!hit) matched.add(single)
+        return
+    }
+    const hitPrefixes = new Set<string>()
+    for (const tf of headTree) {
+        scanDirectorySegments(tf, prefixSet, matched, hitPrefixes)
+    }
+    for (const qp of prefixSet) {
+        if (!hitPrefixes.has(qp)) matched.add(qp)
+    }
+}

@@ -29,6 +29,7 @@ import {
     toError,
     type AncestryCommitFileEntry,
 } from './audit-trust-git-helpers.js'
+import { matchDirectoryPrefixes } from './audit-trust-paths.js'
 import { isNonSemanticCommitSubject } from './git-staleness-noise.js'
 import { getSanitizedGitEnv } from './git-workdir.js'
 
@@ -336,35 +337,8 @@ function resolveNarrowTargetPaths(
         if (headTree.has(qp)) matched.add(qp)
         else prefixSet.add(qp)
     }
-    if (prefixSet.size === 1) {
-        const single = prefixSet.values().next().value
-        if (single !== undefined) {
-            const prefixSlash = `${single}/`
-            let hit = false
-            for (const tf of headTree) {
-                if (tf.startsWith(prefixSlash)) {
-                    matched.add(tf)
-                    hit = true
-                }
-            }
-            if (!hit) matched.add(single)
-        }
-    } else if (prefixSet.size > 0) {
-        const hitPrefixes = new Set<string>()
-        for (const tf of headTree) {
-            let idx = tf.indexOf('/')
-            while (idx !== -1) {
-                const seg = tf.slice(0, idx)
-                if (prefixSet.has(seg)) {
-                    matched.add(tf)
-                    hitPrefixes.add(seg)
-                }
-                idx = tf.indexOf('/', idx + 1)
-            }
-        }
-        for (const qp of prefixSet) {
-            if (!hitPrefixes.has(qp)) matched.add(qp)
-        }
+    if (prefixSet.size > 0) {
+        matchDirectoryPrefixes(headTree, prefixSet, matched)
     }
     return Array.from(matched)
 }
