@@ -139,7 +139,7 @@ export async function writeMetricsSnapshotFile(filePath: string, state: string):
 /** Reads a metrics snapshot without following symlinks, sweeping stale temp files and enforcing a 10 MB cap. */
 export async function readMetricsSnapshotFile(filePath: string): Promise<string | undefined> {
     await cleanupStaleMetricsTempFiles(filePath)
-    if (fsConstants.O_NOFOLLOW === undefined) {
+    if ((fsConstants.O_NOFOLLOW ?? 0) === 0) {
         try {
             await assertSafeMetricsTarget(filePath, false)
         } catch (err: unknown) {

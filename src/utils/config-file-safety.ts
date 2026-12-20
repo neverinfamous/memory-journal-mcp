@@ -18,7 +18,7 @@ export function readSafeRegularConfigTextSync(
     maxBytes = MAX_CONFIG_FILE_BYTES,
     options?: { skipPreLstat?: boolean }
 ): { content: string; stat: fs.Stats } | undefined {
-    if (options?.skipPreLstat !== true && fsConstants.O_NOFOLLOW === undefined) {
+    if (options?.skipPreLstat !== true && (fsConstants.O_NOFOLLOW ?? 0) === 0) {
         let linkStat: fs.Stats
         try {
             linkStat = fs.lstatSync(filePath)
