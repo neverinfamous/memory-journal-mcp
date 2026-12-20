@@ -34,7 +34,8 @@ The server uses the native **better-sqlite3** driver with **sqlite-vec** for vec
 - **Timestamps**: Validated and normalized to ISO 8601 (`YYYY-MM-DDTHH:MM:SS.sssZ`) in `validateEntryInput()`
 - **Query & batch bounds**: `MAX_QUERY_LIMIT = 500` per query and `MAX_BATCH_SIZE = 50` per bulk operation
 - **HTTP request body**: 1MB maximum (prevents memory exhaustion)
-- **Tool input elements**: 25,000 array/object elements maximum per tool call (`exceedsMaxToolInputElements` in `src/utils/tool-input-bounds.ts`, using internal-slot brand getters, non-negative finite clamping against `Symbol.toStringTag` `NaN` poisoning, `TypedArray`-only index skipping with `ArrayBuffer`/`DataView` expando-key traversal, `Object.hasOwn` indexed array iteration, and active-ancestor DAG cycle tracking)
+- **Tool input elements**: 25,000 array/object elements maximum per tool call (`exceedsMaxToolInputElements` in `src/utils/tool-input-bounds.ts`, using internal-slot brand getters, non-negative finite clamping against `Symbol.toStringTag` `NaN` poisoning, `TypedArray`-only index skipping with `ArrayBuffer`/`DataView` expando-key traversal, `Object.hasOwn` indexed array iteration, and active-ancestor DAG cycle tracking); camelCase/PascalCase key conversion (`src/utils/snake-case-key.ts`) runs as a single-pass $O(N)$ char-code scan (zero regex backtracking) with a `128`-character `SNAKE_KEY_CACHE` length cap.
+- **Mermaid label sanitization parity**: Both personal and `source: 'team'` `visualize_relationships` diagrams route node labels and edge types through `sanitizeMermaidLabelText` / `sanitizeMermaidEdgeText` (`src/handlers/tools/relationship-mermaid.ts`) to neutralize ANSI/control characters, `<`/`>`/`&` HTML entities, and trailing quote-escaping backslashes.
 
 ### **Character Handling**
 

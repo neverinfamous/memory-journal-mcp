@@ -3,7 +3,7 @@ import {
     findCanonicalRegistryKey,
     sameWorkspaceScope,
 } from '../../utils/workspace-registry-match.js'
-import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import {
     getActiveProjectRegistry,
     hasActiveProjectRegistry,
@@ -60,7 +60,7 @@ function normalizeStalenessRepoKey(
 
     const registry = hasActiveProjectRegistry()
         ? getActiveProjectRegistry()
-        : loadProjectRegistryFromConfig()
+        : resolveEffectiveProjectRegistry(undefined)
     let resolvedWs: string | undefined
     for (const key of presentKeys) {
         const rawVal = obj[key]

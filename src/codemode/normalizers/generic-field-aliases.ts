@@ -151,7 +151,12 @@ export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
                 spillConflictingBooleanAlias(obj, 'dry_run', 'dryRun', rawVal)
             } else if (norm === 'usetestdb' && rawVal !== undefined) {
                 spillConflictingBooleanAlias(obj, 'use_test_db', 'useTestDb', rawVal)
-            } else if (obj[strippedKey] === undefined) {
+            } else if (
+                strippedKey !== '__proto__' &&
+                strippedKey !== 'constructor' &&
+                strippedKey !== 'prototype' &&
+                obj[strippedKey] === undefined
+            ) {
                 obj[strippedKey] = rawVal
             }
         }

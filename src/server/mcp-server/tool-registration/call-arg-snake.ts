@@ -4,13 +4,9 @@
  */
 
 import { classifyControlFlagAlias } from '../../../utils/use-test-db-key.js'
+import { toSnakeCaseKey } from '../../../utils/snake-case-key.js'
 
 export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-const UPPERCASE_RE = /[A-Z]/
-const UPPER_RUN_RE = /([A-Z]+)([A-Z][a-z])/g
-const CAMEL_BOUNDARY_RE = /([a-z0-9])([A-Z])/g
-const SNAKE_KEY_CACHE = new Map<string, string>()
-const MAX_SNAKE_KEY_CACHE = 512
 export const OPAQUE_ANY_DEPTH_KEYS = new Set(['auto_context', 'prompt'])
 
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -29,20 +25,6 @@ function sameSlotValue(a: unknown, b: unknown): boolean {
         if (!Object.is(ai, bi)) return false
     }
     return true
-}
-
-function toSnakeKey(key: string): string {
-    if (!UPPERCASE_RE.test(key)) return key
-    const cached = SNAKE_KEY_CACHE.get(key)
-    if (cached !== undefined) return cached
-    const converted = key
-        .replace(UPPER_RUN_RE, '$1_$2')
-        .replace(CAMEL_BOUNDARY_RE, '$1_$2')
-        .toLowerCase()
-    if (SNAKE_KEY_CACHE.size < MAX_SNAKE_KEY_CACHE) {
-        SNAKE_KEY_CACHE.set(key, converted)
-    }
-    return converted
 }
 
 interface AliasConflictIndex {
@@ -66,7 +48,7 @@ function buildAliasConflictIndex(obj: Record<string, unknown>): AliasConflictInd
                 entry.conflict = true
             }
         }
-        const snake = toSnakeKey(rk)
+        const snake = toSnakeCaseKey(rk)
         if (ALIAS_CONFLICT_SLOTS.has(snake)) {
             const entry = slotValues.get(snake)
             if (entry === undefined) {
@@ -129,7 +111,7 @@ function handleControlFlagKey(
         else if (typeof v !== 'boolean' || newObj[canonical] !== v) newObj[secondary] = v
         return true
     }
-    const snakeKey = toSnakeKey(k)
+    const snakeKey = toSnakeCaseKey(k)
     if (snakeKey.length > 64) {
         if (newObj[flagInfo.canonical] === undefined) newObj[flagInfo.canonical] = v
         return true
@@ -271,7 +253,7 @@ export function deepCamelToSnake(
                 if (handleControlFlagKey(newObj, k, v, conflictIndex, flagInfo)) continue
             }
         }
-        const snakeKey = toSnakeKey(k)
+        const snakeKey = toSnakeCaseKey(k)
         if (FORBIDDEN_KEYS.has(snakeKey)) {
             newObj ??= cloneCleanPrefix(obj, k)
             continue

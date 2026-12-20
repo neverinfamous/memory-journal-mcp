@@ -92,14 +92,23 @@ function sanitizeMermaidNodeId(id: string | number): string {
     return cleaned !== '' ? cleaned : '0'
 }
 
-function sanitizeMermaidLabelText(
+export function sanitizeMermaidLabelText(
     raw: string,
-    stripFn: (s: string) => string
+    stripFn: (s: string) => string = defaultStripControlChars
 ): string {
     return stripFn(raw)
         .replace(CONTROL_OR_LINE_SEP_RE, ' ')
         .replace(MERMAID_LABEL_TOKEN_RE, (ch) => MERMAID_LABEL_CHAR_MAP[ch] ?? ch)
         .replace(TRAILING_BACKSLASH_RE, '')
+}
+
+export function sanitizeMermaidEdgeText(
+    raw: string,
+    stripFn: (s: string) => string = defaultStripControlChars
+): string {
+    return stripFn(raw)
+        .replace(CONTROL_OR_LINE_SEP_RE, '_')
+        .replace(MERMAID_EDGE_TOKEN_RE, (ch) => MERMAID_EDGE_CHAR_MAP[ch] ?? ch)
 }
 
 function sanitizeSubgraphLabel(rawWorkspaceId: string): string {

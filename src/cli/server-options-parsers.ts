@@ -20,10 +20,41 @@ import {
     parseAuditProfileArray,
 } from '../utils/project-registry-guards.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
+import {
+    hasTrailingDotOrSpaceSegment,
+    hasUncOrWinDevicePrefix,
+    hasUnsafeAdsColon,
+    hasWinReservedDeviceSegment,
+} from '../utils/path-safety.js'
 
 function isNodeErrorCode(err: unknown, code: string): boolean {
     if (typeof err !== 'object' || err === null || !('code' in err)) return false
     return err.code === code
+}
+
+function assertAdditionalTeamDbPathSafe(rawPath: string): void {
+    if (
+        rawPath.includes('\0') ||
+        hasUncOrWinDevicePrefix(rawPath, []) ||
+        hasUnsafeAdsColon(rawPath) ||
+        hasWinReservedDeviceSegment(rawPath) ||
+        hasTrailingDotOrSpaceSegment(rawPath)
+    ) {
+        throw new Error(`Invalid additional team DB path: ${rawPath}`)
+    }
+}
+
+function assertAdditionalTeamDbAncestorsNotSymlink(
+    resolvedPath: string,
+    lstat: (targetPath: string) => { isSymbolicLink: () => boolean }
+): void {
+    let cur = path.dirname(resolvedPath)
+    while (true) {
+        assertAdditionalTeamDbIsNotSymlink(cur, lstat)
+        const parent = path.dirname(cur)
+        if (parent === cur) break
+        cur = parent
+    }
 }
 
 /**
@@ -207,7 +238,10 @@ export function parseAdditionalTeamDbsOption(
                 throw new Error(`Invalid additional team DB label: '${label}'.`)
             }
             if (!path.isAbsolute(dbPath)) throw new Error(`Additional team DB path must be absolute: ${dbPath}`)
+            assertAdditionalTeamDbPathSafe(dbPath)
             const resolvedPath = path.resolve(dbPath)
+            assertAdditionalTeamDbPathSafe(resolvedPath)
+            assertAdditionalTeamDbAncestorsNotSymlink(resolvedPath, (targetPath) => fs.lstatSync(targetPath))
             assertAdditionalTeamDbIsNotSymlink(resolvedPath, (targetPath) => fs.lstatSync(targetPath))
             out[label] = resolvedPath
         }

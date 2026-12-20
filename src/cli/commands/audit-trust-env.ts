@@ -11,6 +11,12 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { readSafeRegularConfigTextSync } from '../../utils/config-file-safety.js'
+import {
+    hasTrailingDotOrSpaceSegment,
+    hasUncOrWinDevicePrefix,
+    hasUnsafeAdsColon,
+    hasWinReservedDeviceSegment,
+} from '../../utils/path-safety.js'
 import { resolveRegistryConfigPath } from '../../utils/registry-config-file.js'
 import { isRecord } from '../../utils/type-guards.js'
 
@@ -72,8 +78,9 @@ function readCipherKeyFromEnvFiles(candidates: readonly string[]): string | unde
 /**
  * [BOUNDARY] When `dbPath` has an encrypted SQLCipher header and neither `MJ_DB_ENCRYPTION_KEY`
  * nor `DB_ENCRYPTION_KEY` is present in `process.env`, temporarily loads the cipher key from
- * `cwd`, `dirname(dbPath)`, `dirname(dbPath)/..`, or the user config directory `.env`/`secrets.env` and restores `process.env`
- * on `finally`. Plaintext SQLite files (`"SQLite format 3\0"`) are never touched.
+ * `dirname(dbPath)`, `dirname(dbPath)/..`, the user config directory, or `cwd` `.env`/`secrets.env`
+ * (checking DB/user locations before `cwd` so an untrusted repository `.env` cannot shadow a central DB key)
+ * and restores `process.env` on `finally`. Plaintext SQLite files (`"SQLite format 3\0"`) are never touched.
  */
 export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void {
     const existingMj = process.env['MJ_DB_ENCRYPTION_KEY']?.trim()
@@ -90,14 +97,14 @@ export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void 
     const found = readCipherKeyFromEnvFiles(
         Array.from(
             new Set([
-                path.resolve(cwd, '.env'),
-                path.resolve(cwd, 'secrets.env'),
                 path.resolve(dbDir, 'secrets.env'),
                 path.resolve(dbDir, '.env'),
                 path.resolve(dbParentDir, 'secrets.env'),
                 path.resolve(dbParentDir, '.env'),
                 path.resolve(home, '.gemini', 'config', 'secrets.env'),
                 path.resolve(home, '.gemini', 'config', '.env'),
+                path.resolve(cwd, '.env'),
+                path.resolve(cwd, 'secrets.env'),
             ])
         )
     )
@@ -116,9 +123,27 @@ export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void 
     }
 }
 
+const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
+
+function isSafeConfigEnvPath(p: string): boolean {
+    return (
+        !p.includes('\0') &&
+        !WIN_DRIVE_RELATIVE_RE.test(p) &&
+        !hasUncOrWinDevicePrefix(p, []) &&
+        !hasUnsafeAdsColon(p) &&
+        !hasWinReservedDeviceSegment(p) &&
+        !hasTrailingDotOrSpaceSegment(p)
+    )
+}
+
 export function discoverDefaultConfigPath(cwd: string): string {
     const envCfg = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-    if (envCfg !== undefined && envCfg !== '') return path.resolve(envCfg)
+    if (envCfg !== undefined && envCfg !== '') {
+        if (!isSafeConfigEnvPath(envCfg)) {
+            throw new Error('Invalid MEMORY_JOURNAL_CONFIG path.')
+        }
+        return path.resolve(envCfg)
+    }
     const home = os.homedir()
     const candidates = [
         path.join(cwd, 'memory-journal.config.yaml'),

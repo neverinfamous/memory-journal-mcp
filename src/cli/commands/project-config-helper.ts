@@ -156,7 +156,11 @@ export function withIsolatedProjectConfigEnv<T>(
     }
     if (explicitConfig === undefined) {
         const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-        return fn(envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
+        if (envConfig !== undefined && envConfig !== '') {
+            assertSafeCustomRegistryPath(envConfig)
+            return fn(envConfig)
+        }
+        return fn(undefined)
     }
 
     const savedEnv = new Map<string, string | undefined>()

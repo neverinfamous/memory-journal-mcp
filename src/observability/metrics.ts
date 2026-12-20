@@ -173,7 +173,7 @@ export class MetricsAccumulator {
     recordResourceRead(uri: string, isError = false): void {
         const normalizedUri = normalizeResourceUri(uri)
         if (FORBIDDEN_KEYS.has(normalizedUri)) return
-        let metricUri = normalizedUri
+        let metricUri = normalizedUri.length > 256 ? 'other' : normalizedUri
         let m = this.resourceData.get(metricUri)
         if (m === undefined) {
             if (this.resourceData.size >= MAX_METRIC_KEYS) {
@@ -397,7 +397,7 @@ export class MetricsAccumulator {
             const key = normalizeResourceUri(rawKey)
             if (FORBIDDEN_KEYS.has(key)) continue
             const metricUri =
-                !this.resourceData.has(key) && this.resourceData.size >= MAX_METRIC_KEYS
+                key.length > 256 || (!this.resourceData.has(key) && this.resourceData.size >= MAX_METRIC_KEYS)
                     ? 'other'
                     : key
             const existing = this.resourceData.get(metricUri)

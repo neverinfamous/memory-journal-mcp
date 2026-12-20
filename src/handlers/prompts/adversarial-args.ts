@@ -140,7 +140,7 @@ export const planReviewArgsSchema = z.object({
     copilot: z.preprocess(preprocessCopilot, z.enum(['true', 'false']).optional()),
     workspace_id: z.preprocess(emptyWorkspaceToUndefined, z.string().max(10_000).optional()),
     project_number: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
-})
+}).strict()
 
 export const auditArgsSchema = z.object({
     target: z.preprocess(emptyToUndefined, z.string().max(10_000).optional()),
@@ -148,9 +148,9 @@ export const auditArgsSchema = z.object({
     copilot: z.preprocess(preprocessCopilot, z.enum(['true', 'false']).optional()),
     workspace_id: z.preprocess(emptyWorkspaceToUndefined, z.string().max(10_000).optional()),
     project_number: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
-})
+}).strict()
 
-export const auditArgsNoLanguageSchema = auditArgsSchema.omit({ language: true })
+export const auditArgsNoLanguageSchema = auditArgsSchema.omit({ language: true }).strict()
 
 const LANGUAGE_ARGUMENT_DOC = {
     name: 'language',

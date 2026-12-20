@@ -181,7 +181,7 @@ memory-journal-mcp/
 │   ├── server/ (30 files)                   # MCP server factory, briefing, and capability wiring
 │   ├── transports/ (13 files)               # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (9 files)                     # Core journal, relationship, and protocol TypeScript types
-│   ├── utils/ (49 files)                    # Security, error formatting, token estimation, and path helpers
+│   ├── utils/ (50 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (12 files)                   # Embedding provider and hybrid vector similarity index
 │   ├── vendor/ (194 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)

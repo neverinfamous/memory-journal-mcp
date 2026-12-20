@@ -303,6 +303,8 @@ export function visualizeRelationships(
     if (
         !Number.isSafeInteger(options.limit) ||
         options.limit <= 0 ||
+        (options.depth !== undefined &&
+            (!Number.isSafeInteger(options.depth) || options.depth < 0 || options.depth > 10)) ||
         !isValidOptionalPositiveInt(options.projectNumber) ||
         !isValidOptionalPositiveInt(options.entryId)
     ) {

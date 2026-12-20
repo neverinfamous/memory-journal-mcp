@@ -55,7 +55,7 @@ function collectRawWorkspaceCandidateVals(
     // [BOUNDARY] Only batch entry items treat repo/project_name/non-numeric project as direct tenant
     // workspace selectors; top-level Git/GitHub tools accept repo as an owner/repo target hint handled by dedicated resolvers.
     for (const k in rec) {
-        if (!Object.hasOwn(rec, k) || rec[k] === undefined) continue
+        if (!Object.hasOwn(rec, k) || rec[k] === undefined || k.length > 64) continue
         const snake = toSnakeCaseKey(k)
         const v = rec[k]
         if (WORKSPACE_SNAKE_KEYS.has(snake)) {
@@ -132,7 +132,7 @@ export function extractRawProjectArgClass(
     let targetProjVals: unknown[] | undefined
     let sawTargetWorkspace = false
     for (const k in rec) {
-        if (!Object.hasOwn(rec, k) || rec[k] === undefined) continue
+        if (!Object.hasOwn(rec, k) || rec[k] === undefined || k.length > 64) continue
         const snake = toSnakeCaseKey(k)
         const v = rec[k]
         if (PROJECT_SNAKE_KEYS.has(snake)) {

@@ -152,8 +152,27 @@ function sanitizeAuditMapNode(
             out['_truncatedKeys'] = Math.max(0, value.size - (count - 1))
             break
         }
-        const rawKey = String(mk)
-        if (rawKey === 'toJSON' || typeof mv === 'function') continue
+        let rawKey: string
+        if (typeof mk === 'string') {
+            rawKey = mk
+        } else if (typeof mk === 'symbol') {
+            rawKey = mk.toString()
+        } else {
+            try {
+                rawKey = String(mk)
+            } catch {
+                rawKey = '[UnserializableKey]'
+            }
+        }
+        if (
+            rawKey === 'toJSON' ||
+            rawKey === '__proto__' ||
+            rawKey === 'constructor' ||
+            rawKey === 'prototype' ||
+            typeof mv === 'function'
+        ) {
+            continue
+        }
         const safeKey = fenceNonCanonicalAuditId(rawKey)
         out[safeKey] =
             SENSITIVE_KEY_RE.test(rawKey) || (safeKey !== rawKey && SENSITIVE_KEY_RE.test(safeKey))

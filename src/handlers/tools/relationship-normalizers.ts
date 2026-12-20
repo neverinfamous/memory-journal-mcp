@@ -6,7 +6,7 @@
 
 import { ValidationError } from '../../types/errors.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
-import { isRecord } from '../../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 
 const REL_SYNONYMS: Record<string, string> = {
     resolves: 'resolved',
@@ -117,7 +117,7 @@ export function normalizeLinkEntriesInput(raw: unknown): unknown {
         )
     }
 
-    const out: Record<string, unknown> = {}
+    const out: Record<string, unknown> = createNullProtoRecord()
     for (const k in raw) {
         if (Object.hasOwn(raw, k) && !LINK_ALIAS_SET.has(k)) out[k] = raw[k]
     }
@@ -190,7 +190,7 @@ export function normalizeUnlinkEntriesInput(raw: unknown): unknown {
         )
     }
 
-    const out: Record<string, unknown> = {}
+    const out: Record<string, unknown> = createNullProtoRecord()
     for (const k in raw) {
         if (Object.hasOwn(raw, k) && !UNLINK_ALIAS_SET.has(k)) out[k] = raw[k]
     }
@@ -285,7 +285,7 @@ export function normalizeVisualizeRelationshipsInput(raw: unknown): unknown {
         )
     }
     const extractedTags = resolveVisualTagAlias(raw)
-    const out: Record<string, unknown> = {}
+    const out: Record<string, unknown> = createNullProtoRecord()
     for (const k in raw) {
         if (Object.hasOwn(raw, k) && !VISUALIZE_ALIAS_SET.has(k)) out[k] = raw[k]
     }

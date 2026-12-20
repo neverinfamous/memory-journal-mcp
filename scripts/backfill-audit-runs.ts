@@ -12,7 +12,7 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { withScopedSqlCipherEnv } from '../src/cli/commands/audit-trust.js'
-import { formatCliError } from '../src/cli/commands/cli-output.js'
+import { formatCliError, stripAnsiAndControlChars } from '../src/cli/commands/cli-output.js'
 import { defaultDbPath } from '../src/cli/default-paths.js'
 import { DatabaseAdapter } from '../src/database/sqlite-adapter/database-adapter.js'
 import {
@@ -466,7 +466,7 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
             )
             for (const c of candidates) {
                 process.stdout.write(
-                    `  - entry=#${String(c.entryId)} ws=${c.workspaceId} kind=${c.auditKind} (${c.tier}) sha=${c.headSha.slice(0, 8)} at=${c.auditedAt}\n`
+                    `  - entry=#${String(c.entryId)} ws=${stripAnsiAndControlChars(c.workspaceId, { preserveNewlines: false })} kind=${c.auditKind} (${c.tier}) sha=${c.headSha.slice(0, 8)} at=${stripAnsiAndControlChars(c.auditedAt, { preserveNewlines: false })}\n`
                 )
             }
         }

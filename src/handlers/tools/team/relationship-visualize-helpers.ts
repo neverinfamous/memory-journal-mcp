@@ -7,6 +7,7 @@ import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
 import type { ToolContext } from '../../../types/index.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { extractPreview } from '../../resources/core/briefing/preview-helpers.js'
+import { sanitizeMermaidEdgeText, sanitizeMermaidLabelText } from '../relationship-mermaid.js'
 import { DATE_MIN_SENTINEL, DATE_MAX_SENTINEL } from '../schemas.js'
 import {
     canRealignOrphanedRegisteredProject,
@@ -131,11 +132,9 @@ export function buildRelationshipGraph(
                 ? rawEntry
                 : null
         if (entry) {
-            const label = extractPreview(entry.content, 40, { firstLineOnly: true })
-                .replace(/[\r\n`]+/g, ' ')
-                .replace(/"/g, "'")
-                .replace(/\[/g, '(')
-                .replace(/\]/g, ')')
+            const label = sanitizeMermaidLabelText(
+                extractPreview(entry.content, 40, { firstLineOnly: true })
+            )
             nodes.set(eid, label)
         }
 
@@ -245,7 +244,7 @@ function formatTeamMermaidDiagram(
         const arrow = Object.hasOwn(TEAM_MERMAID_REL_SYMBOLS, edge.type)
             ? (TEAM_MERMAID_REL_SYMBOLS[edge.type] ?? '-->')
             : '-->'
-        const safeType = edge.type.replace(/[\r\n`|]+/g, ' ')
+        const safeType = sanitizeMermaidEdgeText(edge.type)
         diagram += `  e${String(edge.from)} ${arrow}|${safeType}| e${String(edge.to)}\n`
     }
     return diagram

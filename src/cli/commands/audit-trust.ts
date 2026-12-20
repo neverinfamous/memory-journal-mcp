@@ -18,6 +18,12 @@ import {
 } from '../../handlers/tools/audit-trust-scoring.js'
 import { logger } from '../../utils/logger.js'
 import {
+    hasTrailingDotOrSpaceSegment,
+    hasUncOrWinDevicePrefix,
+    hasUnsafeAdsColon,
+    hasWinReservedDeviceSegment,
+} from '../../utils/path-safety.js'
+import {
     findProjectNumberConflict,
     parseAuditMatchersRecord,
     parseAuditProfileArray,
@@ -166,16 +172,35 @@ function resolveProbeWorkspaceFromRegistry(
     return matched !== undefined ? fromKey(matched.workspaceId) : EMPTY_PROBE_WORKSPACE
 }
 
+const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
+
+function isSafeProbePath(p: string): boolean {
+    return (
+        !p.includes('\0') &&
+        !WIN_DRIVE_RELATIVE_RE.test(p) &&
+        !hasUncOrWinDevicePrefix(p, []) &&
+        !hasUnsafeAdsColon(p) &&
+        !hasWinReservedDeviceSegment(p) &&
+        !hasTrailingDotOrSpaceSegment(p)
+    )
+}
+
 function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     dbPath: string | null
     workspaceId: string | null
     auditProfile: string[] | undefined
     auditMatchers: Record<string, string[]> | undefined
 } {
-    const hasExplicitConfig =
-        request.configPath !== undefined && request.configPath.trim() !== ''
+    if (!isSafeProbePath(request.cwd)) {
+        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
+    }
+    const rawConfigPath = request.configPath?.trim()
+    const hasExplicitConfig = rawConfigPath !== undefined && rawConfigPath !== ''
+    if (hasExplicitConfig && !isSafeProbePath(rawConfigPath)) {
+        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
+    }
     const resolvedConfigFile = hasExplicitConfig
-        ? path.resolve(request.configPath?.trim() ?? '')
+        ? path.resolve(rawConfigPath)
         : discoverDefaultConfigPath(request.cwd)
     let configObj: Record<string, unknown> | undefined
     try {
@@ -197,6 +222,12 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
         (typeof configObj?.['dbPath'] === 'string' && configObj['dbPath'].trim() !== ''
             ? configObj['dbPath'].trim()
             : undefined)
+    if (
+        (rawCfgDb !== undefined && !isSafeProbePath(rawCfgDb)) ||
+        (envDb !== undefined && envDb !== '' && !isSafeProbePath(envDb))
+    ) {
+        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
+    }
     const resolveCfgDb = (p: string): string =>
         path.isAbsolute(p) ? p : path.resolve(path.dirname(resolvedConfigFile), p)
     const candidateDb = hasExplicitConfig
@@ -210,6 +241,9 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
           : rawCfgDb !== undefined
             ? resolveCfgDb(rawCfgDb)
             : path.resolve(request.cwd, defaultDbPath)
+    if (!isSafeProbePath(candidateDb)) {
+        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
+    }
     const dbStat = fs.lstatSync(candidateDb, { throwIfNoEntry: false })
     const dbPath = dbStat !== undefined && !dbStat.isSymbolicLink() && dbStat.isFile() ? candidateDb : null
     if (dbPath === null) {
@@ -229,7 +263,7 @@ export async function resolveStagedAuditTrustInProcess(
     const prevLevel = logger.getLevel()
     logger.setLevel('error')
     try {
-        if (request.cwd.trim() === '') return fallbackResult()
+        if (request.cwd.trim() === '' || !isSafeProbePath(request.cwd)) return fallbackResult()
         const cwd = path.resolve(request.cwd)
         const { dbPath, workspaceId, auditProfile, auditMatchers } = resolveProbeDbAndWorkspace({ ...request, cwd })
         if (dbPath === null || workspaceId === null || workspaceId === '' || workspaceId === '*') {

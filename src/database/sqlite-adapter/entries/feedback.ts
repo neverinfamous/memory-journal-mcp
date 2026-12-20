@@ -50,7 +50,10 @@ export function computeFeedbackMultiplier(usefulCount: number, notUsefulCount: n
  * [INVARIANT] Exact SQL mirror of `computeFeedbackMultiplier` so SQLite `ORDER BY importanceScore`
  * and `WHERE importance_score < ?` evaluate the identical floating-point multiplier before `ROUND(..., 2)`.
  */
-export function buildFeedbackMultiplierSql(alias = 'ef'): string {
+export function buildFeedbackMultiplierSql(alias: 'ef' = 'ef'): string {
+    if (alias !== 'ef') {
+        throw new ValidationError(`Disallowed feedback table alias: ${String(alias)}`)
+    }
     const netExpr = `(COALESCE(${alias}.useful_count, 0) - COALESCE(${alias}.not_useful_count, 0))`
     return `(1.0 + ${String(FEEDBACK_MAX_SHIFT)} * (${netExpr} * 1.0 / (ABS(${netExpr}) + (${String(FEEDBACK_SMOOTHING_K)} * 1.0))))`
 }

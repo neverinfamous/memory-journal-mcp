@@ -11,6 +11,7 @@ import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import {
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     resolveProjectContext,
 } from '../../utils/workspace-resolver.js'
@@ -45,7 +46,7 @@ function isUsableAuditRepoPath(
     context: ToolContext
 ): repoPath is string {
     if (repoPath === undefined || repoPath.trim() === '') return false
-    const isNetwork = context.config?.runtime?.networkTransport === true
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     if (isNetwork) {
         const isNativeAbs =
             process.platform === 'win32'
@@ -232,7 +233,7 @@ async function resolveOptionalLocalGitRepoAsync(
             ? regEntry.path
             : null
     }
-    if (context.config?.runtime?.networkTransport === true) {
+    if (isEffectiveNetworkTransport(context.config?.runtime)) {
         return null
     }
     try {

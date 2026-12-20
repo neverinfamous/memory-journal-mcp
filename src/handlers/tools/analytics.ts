@@ -191,7 +191,7 @@ function omitNonStrictStatisticsKeys(params: unknown): unknown {
     if (existingGroupBy !== undefined && typeof existingGroupBy !== 'string') return params
     if (typeof existingGroupBy === 'string' && existingGroupBy.trim() !== targetGroupBy) return params
 
-    const cleaned: Record<string, unknown> = {}
+    const cleaned: Record<string, unknown> = createNullProtoRecord()
     for (const [k, v] of Object.entries(params)) {
         if (k !== 'timeframe' && k !== 'period' && k !== 'time') cleaned[k] = v
     }
@@ -207,7 +207,7 @@ export function omitNonStrictCrossProjectKeys(params: unknown): unknown {
     if (!('query' in params) && !('limit' in params)) {
         return params
     }
-    const cleaned: Record<string, unknown> = {}
+    const cleaned: Record<string, unknown> = createNullProtoRecord()
     for (const k in params) {
         if (!Object.hasOwn(params, k)) continue
         if (k !== 'query' && k !== 'limit') {

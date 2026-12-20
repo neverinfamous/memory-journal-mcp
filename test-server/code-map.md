@@ -186,6 +186,7 @@ src/
 │   ├── safe-positive-int.ts              # Strict canonical decimal positive-integer parser
 │   ├── sanitize-value-helpers.ts         # Cross-realm Error/Date inspection & safe toJSON() helpers
 │   ├── security-utils.ts                 # Input validation, SQL injection prevention, path traversal guards, fencing re-exports
+│   ├── snake-case-key.ts                 # Pure single-pass O(N) camel/Pascal -> snake_case converter with bounded cache
 │   ├── team-mirror.ts                    # Personal/team entry mirror indexing & deduplication
 │   ├── tool-input-bounds.ts              # Tool input element-count bounds helpers
 │   ├── type-guards.ts                    # Zero-dep runtime type guards & null-proto record builders

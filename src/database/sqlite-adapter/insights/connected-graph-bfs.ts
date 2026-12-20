@@ -1,7 +1,7 @@
 /**
  * Single-visit batched frontier BFS for `queryGraphEntries` / `visualizeRelationships` (`entry_id` mode).
- * [INVARIANT] Under `crossWorkspaceOnly`, BFS expands up to `MAX_CROSS_WS_BFS_VISITED` (2500) before
- * `filterCrossWorkspaceCandidateIds` selects connected cross-workspace pairs within `limit`.
+ * [INVARIANT] Under `crossWorkspaceOnly` or `hasTags`, BFS expands up to `MAX_CROSS_WS_BFS_VISITED` (2500) before
+ * `selectGraphCandidateIds` / `filterCrossWorkspaceCandidateIds` selects connected pairs within `limit`.
  */
 
 import type { Database } from 'better-sqlite3'
@@ -61,27 +61,38 @@ function collectBfsVisitedDistances(
     let frontier: number[] = [entryId]
     const stopCap = f.crossWorkspaceOnly || f.hasTags ? MAX_CROSS_WS_BFS_VISITED : limit
 
-    for (let d = 0; d < depth && frontier.length > 0; d++) {
+    for (let d = 0; d < depth && frontier.length > 0 && visited.size < stopCap; d++) {
         const nextDist = d + 1
         const nextFrontier: number[] = []
+        const visitedJson = JSON.stringify(Array.from(visited.keys()))
         for (const { placeholders, params } of bucketInParams(frontier, DUAL_IN_PARAM_BUCKETS)) {
+            if (visited.size >= stopCap) break
+            const remainingCap = Math.max(1, stopCap - visited.size)
             const hopRows = db
                 .prepare<unknown[], { peer_id: number; peer_ws: string }>(
-                    `SELECT r.to_entry_id AS peer_id, nx.workspace_id AS peer_ws
+                    `WITH visited_ids AS MATERIALIZED (
+                         SELECT CAST(value AS INTEGER) AS vid FROM json_each(?)
+                     )
+                     SELECT r.to_entry_id AS peer_id, nx.workspace_id AS peer_ws
                      FROM relationships r
                      CROSS JOIN memory_journal nx ON nx.id = r.to_entry_id
                      WHERE r.from_entry_id IN (${placeholders})
                        AND r.from_entry_id != r.to_entry_id
                        AND nx.deleted_at IS NULL${f.nxWsFilter}${f.nxProjFilter}${f.relTypeSql}
+                       AND NOT EXISTS (SELECT 1 FROM visited_ids vi WHERE vi.vid = r.to_entry_id)
                      UNION
                      SELECT r.from_entry_id AS peer_id, nx.workspace_id AS peer_ws
                      FROM relationships r
                      CROSS JOIN memory_journal nx ON nx.id = r.from_entry_id
                      WHERE r.to_entry_id IN (${placeholders})
                        AND r.from_entry_id != r.to_entry_id
-                       AND nx.deleted_at IS NULL${f.nxWsFilter}${f.nxProjFilter}${f.relTypeSql}`
+                       AND nx.deleted_at IS NULL${f.nxWsFilter}${f.nxProjFilter}${f.relTypeSql}
+                       AND NOT EXISTS (SELECT 1 FROM visited_ids vi WHERE vi.vid = r.from_entry_id)
+                     ORDER BY peer_id ASC
+                     LIMIT ?`
                 )
                 .all(
+                    visitedJson,
                     ...params,
                     ...f.wsParam,
                     ...f.projParam,
@@ -89,9 +100,11 @@ function collectBfsVisitedDistances(
                     ...params,
                     ...f.wsParam,
                     ...f.projParam,
-                    ...f.relTypeParam
+                    ...f.relTypeParam,
+                    remainingCap
                 )
             for (const row of hopRows) {
+                if (visited.size >= stopCap) break
                 if (!visited.has(row.peer_id)) {
                     visited.set(row.peer_id, { dist: nextDist, workspaceId: row.peer_ws })
                     nextFrontier.push(row.peer_id)
@@ -99,7 +112,6 @@ function collectBfsVisitedDistances(
             }
         }
         frontier = nextFrontier
-        if (visited.size >= stopCap) break
     }
     return visited
 }
@@ -187,9 +199,13 @@ function selectGraphCandidateIds(
     limit: number,
     f: GraphScopeFilters
 ): number[] {
-    const effectiveCap = f.crossWorkspaceOnly ? orderedCandidates.length : limit
+    const cappedCandidates =
+        orderedCandidates.length > MAX_CROSS_WS_BFS_VISITED
+            ? orderedCandidates.slice(0, MAX_CROSS_WS_BFS_VISITED)
+            : orderedCandidates
+    const effectiveCap = f.crossWorkspaceOnly ? cappedCandidates.length : limit
     if (!f.hasTags) {
-        const baseIds = orderedCandidates.slice(0, effectiveCap).map(([id]) => id)
+        const baseIds = cappedCandidates.slice(0, effectiveCap).map(([id]) => id)
         return f.crossWorkspaceOnly
             ? filterCrossWorkspaceCandidateIds(db, baseIds, visited, limit, f)
             : baseIds
@@ -202,7 +218,7 @@ function selectGraphCandidateIds(
     if (matchingTagRows.length === 0) return []
     const matchingTagIdsJson = JSON.stringify(matchingTagRows.map((r) => r.id))
     const taggedSet = new Set<number>()
-    const allVisitedIds = orderedCandidates.map(([id]) => id)
+    const allVisitedIds = cappedCandidates.map(([id]) => id)
     for (const { placeholders, params } of bucketInParams(allVisitedIds, DUAL_IN_PARAM_BUCKETS)) {
         const tagRows = db
             .prepare<unknown[], { id: number }>(
@@ -221,7 +237,7 @@ function selectGraphCandidateIds(
         for (const row of tagRows) taggedSet.add(row.id)
     }
     const selectedIds: number[] = []
-    for (const [id] of orderedCandidates) {
+    for (const [id] of cappedCandidates) {
         if (taggedSet.has(id)) {
             selectedIds.push(id)
             if (selectedIds.length >= effectiveCap) break

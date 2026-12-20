@@ -311,7 +311,7 @@ export class WorkerSandbox {
             this.worker?.unref()
             this.currentExecution = null
             this.isBusy = false
-            const detail = err instanceof Error ? err.message : String(err)
+            const detail = sanitizeErrorForLogging(err instanceof Error ? err.message : String(err))
             params.resolve({
                 success: false,
                 error: `Code Mode could not dispatch the execution (${detail}). Ensure \`context\` contains only JSON-serializable values.`,
@@ -430,7 +430,9 @@ export class WorkerSandbox {
                 this.currentExecution = null
                 resolve({
                     success: false,
-                    error: setupError instanceof Error ? setupError.message : String(setupError),
+                    error: sanitizeErrorForLogging(
+                        setupError instanceof Error ? setupError.message : String(setupError)
+                    ),
                     metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
                 })
             }

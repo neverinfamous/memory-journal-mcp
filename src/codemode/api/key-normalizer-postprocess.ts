@@ -9,32 +9,16 @@ import { RELATIONSHIP_TARGET_KEYS, RELATIONSHIP_TYPE_KEYS, pickRecordField } fro
 import { classifyControlFlagAlias, type ControlFlagAliasInfo } from '../../utils/use-test-db-key.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { READ_ONLY_PROJECT_FILTER_METHODS } from '../normalizers/generic-field-aliases.js'
+import { toSnakeCaseKey } from '../../utils/snake-case-key.js'
+export { toSnakeCaseKey }
 
 const READ_ONLY_PROJECT_FILTER_METHODS_LOWER = new Set(
     Array.from(READ_ONLY_PROJECT_FILTER_METHODS, (m) => m.toLowerCase())
 )
 
-const HAS_UPPER_RE = /[A-Z]/
 const SESSION_ACCOMPLISHED_RE = /(?:^|[\r\n])[ \t]*#{1,6}[ \t]+Accomplished\b/i
 const SESSION_UNFINISHED_RE = /(?:^|[\r\n])[ \t]*#{1,6}[ \t]+Unfinished[ \t]*\/[ \t]*Blocked\b/i
 const COMMIT_SHA_RE = /commit\s+([a-f0-9]{7,40})/i
-const SNAKE_KEY_CACHE = new Map<string, string>()
-const MAX_SNAKE_KEY_CACHE = 512
-
-/** Convert camelCase/PascalCase/UPPER_SNAKE object keys to snake_case using a fixed-size bounded Map cache. */
-export function toSnakeCaseKey(key: string): string {
-    if (!HAS_UPPER_RE.test(key)) return key
-    const cached = SNAKE_KEY_CACHE.get(key)
-    if (cached !== undefined) return cached
-    const converted = key
-        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-        .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-        .toLowerCase()
-    if (SNAKE_KEY_CACHE.size < MAX_SNAKE_KEY_CACHE) {
-        SNAKE_KEY_CACHE.set(key, converted)
-    }
-    return converted
-}
 
 const FORBIDDEN_DYNAMIC_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -199,7 +183,9 @@ function normalizeRelationshipItemRecord(rel: unknown): unknown {
     if (hasCanonicalTarget && !hasStripAlias) return rel
     const healedRel: Record<string, unknown> = {}
     for (const k in rel) {
-        if (Object.hasOwn(rel, k) && !REL_STRIP_ALIAS_SET.has(k)) healedRel[k] = rel[k]
+        if (Object.hasOwn(rel, k) && !FORBIDDEN_DYNAMIC_KEYS.has(k) && !REL_STRIP_ALIAS_SET.has(k)) {
+            healedRel[k] = rel[k]
+        }
     }
     const rawTarget = pickRecordField(rel, RELATIONSHIP_TARGET_KEYS)
     if (rawTarget !== undefined && healedRel['targetId'] === undefined) {
@@ -463,7 +449,13 @@ export function unwrapNestedEntryOrFilterRecord(
     const cloned: Record<string, unknown> = {}
     const outerSnakeKeys = new Set<string>()
     for (const existingKey in container) {
-        if (!Object.hasOwn(container, existingKey) || existingKey === containerKey) continue
+        if (
+            !Object.hasOwn(container, existingKey) ||
+            existingKey === containerKey ||
+            FORBIDDEN_DYNAMIC_KEYS.has(existingKey)
+        ) {
+            continue
+        }
         const existingVal = container[existingKey]
         cloned[existingKey] = existingVal
         if (existingVal !== undefined) outerSnakeKeys.add(toSnakeCaseKey(existingKey))
