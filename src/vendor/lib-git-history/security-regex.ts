@@ -431,9 +431,13 @@ const MAX_ERE_PATTERN_LEN = 4096;
 const POSIX_RE_DUP_MAX = 255;
 
 function exceedsPosixDupMax(pattern: string, openIdx: number): boolean {
-  const close = pattern.indexOf('}', openIdx + 1);
-  if (close === -1) return false;
-  const parts = pattern.slice(openIdx + 1, close).split(',');
+  let j = openIdx + 1;
+  for (; j < pattern.length; j++) {
+    const ch = pattern.charCodeAt(j);
+    if (ch !== 44 && (ch < 48 || ch > 57)) break;
+  }
+  if (pattern.charCodeAt(j) !== 125) return false;
+  const parts = pattern.slice(openIdx + 1, j).split(',');
   if (parts.length > 2) return false;
   if (!parts.every((p, idx) => (idx === 1 && p === '') || /^\d+$/.test(p))) return false;
   return parts.some((p) => p !== '' && Number(p) > POSIX_RE_DUP_MAX);

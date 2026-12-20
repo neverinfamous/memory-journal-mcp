@@ -28,7 +28,7 @@ export function cleanupActiveProcesses(): void {
 const WIN32_UNC_OR_DEVICE_PREFIX_RE = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
 const WIN32_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 const WIN32_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/;
-const WIN32_RESERVED_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+const WIN32_RESERVED_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9])$/i;
 const PATH_SPLIT_RE = /[\\/]+/;
 const CREDENTIAL_URL_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}:\/\/)([^/?#\s]+)@/gi;
 const SAFE_REPO_HOST_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/i;
@@ -204,7 +204,7 @@ export function openContainedWriteFd(rootDir: string, rawPath: string): Containe
     if (!fstat.isFile() || (lstat && !verifySameOpenFile(lstat, fstat))) {
       throw new Error(`Target changed or is not a regular file: ${safeTarget}`);
     }
-    if (noFollow === undefined) {
+    if (!noFollow || process.platform === 'win32') {
       const postLstat = fs.lstatSync(safeTarget);
       if (postLstat.isSymbolicLink() || !verifySameOpenFile(postLstat, fstat) || !isPathContained(realRoot, fs.realpathSync(safeTarget))) {
         throw new Error(`Target symlink race detected: ${safeTarget}`);

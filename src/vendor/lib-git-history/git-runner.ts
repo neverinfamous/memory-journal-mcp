@@ -177,7 +177,7 @@ const UNBORN_HEAD_RE = /unknown revision|ambiguous argument 'HEAD'|bad revision 
 
 export function getHeadSha(cwd: string = process.cwd()): string {
   try {
-    return execFileSync('git', ['--no-pager', 'rev-parse', 'HEAD'], { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'], timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_CMD_MAX_BUFFER, windowsHide: true }).trim() || 'HEAD';
+    return execFileSync('git', ['--no-pager', '-c', 'core.fsmonitor=false', 'rev-parse', 'HEAD'], { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'], timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_CMD_MAX_BUFFER, windowsHide: true }).trim() || 'HEAD';
   } catch (err: unknown) {
     if (isErrnoException(err) && (err.code === 'ENOENT' || err.code === 'ETIMEDOUT')) throw err;
     const msg = `${err instanceof Error ? err.message : String(err)} ${err instanceof Error && 'stderr' in err ? String(err.stderr) : ''}`;
@@ -191,7 +191,7 @@ export function getGitTagRange(cwd: string = process.cwd()): { range: string; is
   const execOpts = { cwd, encoding: 'utf-8' as const, stdio: ['ignore', 'pipe', 'pipe'] as ('ignore' | 'pipe')[], timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_CMD_MAX_BUFFER, windowsHide: true };
   try {
     // [INTENT]: Single `describe --tags --long --abbrev=40 --always` yields HEAD SHA, nearest tag, and distance in 1 spawn.
-    const raw = execFileSync('git', ['--no-pager', 'describe', '--tags', '--long', '--abbrev=40', '--always'], execOpts).trim();
+    const raw = execFileSync('git', ['--no-pager', '-c', 'core.fsmonitor=false', 'describe', '--tags', '--long', '--abbrev=40', '--always'], execOpts).trim();
     const parsed = parseDescribeLong(raw);
     if (!parsed) {
       if (FULL_SHA_REGEX.test(raw)) headSha = raw;
@@ -204,7 +204,7 @@ export function getGitTagRange(cwd: string = process.cwd()): { range: string; is
     }
     if (parsed.distance === 0) {
       try {
-        const prevRaw = execFileSync('git', ['--no-pager', 'describe', '--tags', '--long', '--abbrev=40', '--end-of-options', `${tagName}^`], execOpts).trim();
+        const prevRaw = execFileSync('git', ['--no-pager', '-c', 'core.fsmonitor=false', 'describe', '--tags', '--long', '--abbrev=40', '--end-of-options', `${tagName}^`], execOpts).trim();
         const prev = parseDescribeLong(prevRaw);
         if (!prev || !prev.tagName || prev.tagName.startsWith('-')) {
           return { range: 'HEAD', isFallback: true, headSha };
