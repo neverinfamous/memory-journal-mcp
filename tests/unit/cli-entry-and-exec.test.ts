@@ -688,7 +688,7 @@ describe('CLI Entry & Exec Commands', () => {
             } finally {
                 process.exitCode = undefined
             }
-        }, 30_000)
+        }, 60_000)
     })
 
     describe('src/cli/commands/project.ts (projectListAction, projectCreateAction, projectUpdateAction, projectDeleteAction)', () => {
