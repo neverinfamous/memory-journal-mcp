@@ -8,7 +8,6 @@ import type { Database } from 'better-sqlite3'
 import type { NativeConnectionManager } from '../native-connection.js'
 import {
     bucketInParams,
-    DUAL_IN_PARAM_BUCKETS,
     SCOPED_IN_PARAM_BUCKETS,
 } from '../row-helpers.js'
 
@@ -65,50 +64,52 @@ function collectBfsVisitedDistances(
         const nextDist = d + 1
         const nextFrontier: number[] = []
         const visitedJson = JSON.stringify(Array.from(visited.keys()))
-        for (const { placeholders, params } of bucketInParams(frontier, DUAL_IN_PARAM_BUCKETS)) {
+        const frontierJson = JSON.stringify(frontier)
+        const remainingCap = Math.max(1, stopCap - visited.size)
+        // [INTENT] Materialize both `visited_ids` and `frontier_ids` once per BFS hop so wide
+        // frontiers never re-parse/re-materialize `visited_ids` across per-bucket `IN (...)` chunks.
+        const hopRows = db
+            .prepare<unknown[], { peer_id: number; peer_ws: string }>(
+                `WITH visited_ids AS MATERIALIZED (
+                     SELECT CAST(value AS INTEGER) AS vid FROM json_each(?)
+                 ),
+                 frontier_ids AS MATERIALIZED (
+                     SELECT CAST(value AS INTEGER) AS fid FROM json_each(?)
+                 )
+                 SELECT r.to_entry_id AS peer_id, nx.workspace_id AS peer_ws
+                 FROM frontier_ids fi
+                 CROSS JOIN relationships r ON r.from_entry_id = fi.fid
+                 CROSS JOIN memory_journal nx ON nx.id = r.to_entry_id
+                 WHERE r.from_entry_id != r.to_entry_id
+                   AND nx.deleted_at IS NULL${f.nxWsFilter}${f.nxProjFilter}${f.relTypeSql}
+                   AND NOT EXISTS (SELECT 1 FROM visited_ids vi WHERE vi.vid = r.to_entry_id)
+                 UNION
+                 SELECT r.from_entry_id AS peer_id, nx.workspace_id AS peer_ws
+                 FROM frontier_ids fi
+                 CROSS JOIN relationships r ON r.to_entry_id = fi.fid
+                 CROSS JOIN memory_journal nx ON nx.id = r.from_entry_id
+                 WHERE r.from_entry_id != r.to_entry_id
+                   AND nx.deleted_at IS NULL${f.nxWsFilter}${f.nxProjFilter}${f.relTypeSql}
+                   AND NOT EXISTS (SELECT 1 FROM visited_ids vi WHERE vi.vid = r.from_entry_id)
+                 ORDER BY peer_id ASC
+                 LIMIT ?`
+            )
+            .all(
+                visitedJson,
+                frontierJson,
+                ...f.wsParam,
+                ...f.projParam,
+                ...f.relTypeParam,
+                ...f.wsParam,
+                ...f.projParam,
+                ...f.relTypeParam,
+                remainingCap
+            )
+        for (const row of hopRows) {
             if (visited.size >= stopCap) break
-            const remainingCap = Math.max(1, stopCap - visited.size)
-            const hopRows = db
-                .prepare<unknown[], { peer_id: number; peer_ws: string }>(
-                    `WITH visited_ids AS MATERIALIZED (
-                         SELECT CAST(value AS INTEGER) AS vid FROM json_each(?)
-                     )
-                     SELECT r.to_entry_id AS peer_id, nx.workspace_id AS peer_ws
-                     FROM relationships r
-                     CROSS JOIN memory_journal nx ON nx.id = r.to_entry_id
-                     WHERE r.from_entry_id IN (${placeholders})
-                       AND r.from_entry_id != r.to_entry_id
-                       AND nx.deleted_at IS NULL${f.nxWsFilter}${f.nxProjFilter}${f.relTypeSql}
-                       AND NOT EXISTS (SELECT 1 FROM visited_ids vi WHERE vi.vid = r.to_entry_id)
-                     UNION
-                     SELECT r.from_entry_id AS peer_id, nx.workspace_id AS peer_ws
-                     FROM relationships r
-                     CROSS JOIN memory_journal nx ON nx.id = r.from_entry_id
-                     WHERE r.to_entry_id IN (${placeholders})
-                       AND r.from_entry_id != r.to_entry_id
-                       AND nx.deleted_at IS NULL${f.nxWsFilter}${f.nxProjFilter}${f.relTypeSql}
-                       AND NOT EXISTS (SELECT 1 FROM visited_ids vi WHERE vi.vid = r.from_entry_id)
-                     ORDER BY peer_id ASC
-                     LIMIT ?`
-                )
-                .all(
-                    visitedJson,
-                    ...params,
-                    ...f.wsParam,
-                    ...f.projParam,
-                    ...f.relTypeParam,
-                    ...params,
-                    ...f.wsParam,
-                    ...f.projParam,
-                    ...f.relTypeParam,
-                    remainingCap
-                )
-            for (const row of hopRows) {
-                if (visited.size >= stopCap) break
-                if (!visited.has(row.peer_id)) {
-                    visited.set(row.peer_id, { dist: nextDist, workspaceId: row.peer_ws })
-                    nextFrontier.push(row.peer_id)
-                }
+            if (!visited.has(row.peer_id)) {
+                visited.set(row.peer_id, { dist: nextDist, workspaceId: row.peer_ws })
+                nextFrontier.push(row.peer_id)
             }
         }
         frontier = nextFrontier
