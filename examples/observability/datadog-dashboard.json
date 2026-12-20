@@ -50,7 +50,6 @@
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 7378643571903931,
       "layout": {
         "height": 2,
         "width": 4,
@@ -93,7 +92,6 @@
         "title": "Uptime Seconds",
         "type": "timeseries"
       },
-      "id": 2441970712143854,
       "layout": {
         "height": 2,
         "width": 4,
@@ -138,7 +136,6 @@
         "title_size": "16",
         "type": "query_table"
       },
-      "id": 1888404469028689,
       "layout": {
         "height": 5,
         "width": 4,
@@ -181,7 +178,6 @@
         "title": "Tool Tokens Per Call",
         "type": "timeseries"
       },
-      "id": 2699983344402485,
       "layout": {
         "height": 2,
         "width": 4,
@@ -224,7 +220,6 @@
         "title": "Tool Latency P50",
         "type": "timeseries"
       },
-      "id": 2800603218336626,
       "layout": {
         "height": 2,
         "width": 4,
@@ -274,7 +269,6 @@
         "title_size": "16",
         "type": "timeseries"
       },
-      "id": 6809842510829163,
       "layout": {
         "height": 2,
         "width": 4,
@@ -317,7 +311,6 @@
         "title": "Tool Latency P95",
         "type": "timeseries"
       },
-      "id": 3783879016448095,
       "layout": {
         "height": 2,
         "width": 4,
@@ -370,7 +363,6 @@
           "scale": "linear"
         }
       },
-      "id": 1255873323847733,
       "layout": {
         "height": 3,
         "width": 4,
@@ -418,7 +410,6 @@
         "title": "Tool Calls Count",
         "type": "timeseries"
       },
-      "id": 4824133100420303,
       "layout": {
         "height": 2,
         "width": 4,
@@ -461,7 +452,6 @@
         "title": "Tool Latency P99",
         "type": "timeseries"
       },
-      "id": 5308687878533278,
       "layout": {
         "height": 2,
         "width": 4,
@@ -515,7 +505,6 @@
         "title": "Sandbox CPU (s) & Memory (bytes)",
         "type": "timeseries"
       },
-      "id": 5512614615238917,
       "layout": {
         "height": 3,
         "width": 4,
@@ -577,7 +566,6 @@
         "title": "Sandbox Timeouts, Restarts & RPC Calls",
         "type": "timeseries"
       },
-      "id": 7225242484501478,
       "layout": {
         "height": 3,
         "width": 8,
@@ -622,7 +610,6 @@
         "title_size": "16",
         "type": "query_table"
       },
-      "id": 1502111351131205,
       "layout": {
         "height": 5,
         "is_column_break": true,
@@ -672,7 +659,6 @@
         "title": "Tool Errors Count",
         "type": "timeseries"
       },
-      "id": 1079119422175585,
       "layout": {
         "height": 3,
         "width": 4,
@@ -729,7 +715,6 @@
         "title_size": "16",
         "type": "list_stream"
       },
-      "id": 2516024086793335,
       "layout": {
         "height": 4,
         "width": 4,
@@ -800,7 +785,6 @@
           "scale": "linear"
         }
       },
-      "id": 6126676673229792,
       "layout": {
         "height": 5,
         "width": 4,
@@ -853,7 +837,6 @@
         "title_size": "16",
         "type": "list_stream"
       },
-      "id": 8706701828007376,
       "layout": {
         "height": 4,
         "width": 4,
@@ -901,7 +884,6 @@
         "title": "Resource Reads Count",
         "type": "timeseries"
       },
-      "id": 2504942699509431,
       "layout": {
         "height": 3,
         "width": 4,
@@ -933,7 +915,6 @@
         "title": "Sandbox Executions",
         "type": "query_value"
       },
-      "id": 8457050414289533,
       "layout": {
         "height": 3,
         "width": 4,

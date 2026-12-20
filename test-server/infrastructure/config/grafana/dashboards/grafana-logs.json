@@ -142,7 +142,7 @@
             "uid": "loki_datasource"
           },
           "editorMode": "builder",
-          "expr": "{job=\"memory_journal_mcp_logs\"} | json",
+          "expr": "{job=\"memory_journal_mcp_logs\"}",
           "queryType": "range",
           "refId": "A"
         }

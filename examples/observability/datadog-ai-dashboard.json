@@ -45,7 +45,6 @@
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 3867370951191716,
       "layout": {
         "height": 2,
         "width": 3,
@@ -90,7 +89,6 @@
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 1108273956124995,
       "layout": {
         "height": 2,
         "width": 3,
@@ -135,7 +133,6 @@
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 8963360244781651,
       "layout": {
         "height": 2,
         "width": 3,
@@ -180,7 +177,6 @@
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 74868358445735,
       "layout": {
         "height": 2,
         "width": 3,
@@ -229,7 +225,6 @@
         "title_size": "16",
         "type": "query_table"
       },
-      "id": 115532157614989,
       "layout": {
         "height": 4,
         "width": 4,
@@ -272,7 +267,6 @@
         "title_size": "16",
         "type": "query_table"
       },
-      "id": 1070403684560322,
       "layout": {
         "height": 4,
         "width": 4,
@@ -317,7 +311,6 @@
         "title_size": "16",
         "type": "query_table"
       },
-      "id": 5704902594105579,
       "layout": {
         "height": 4,
         "width": 4,
@@ -362,7 +355,6 @@
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 639607105081726,
       "layout": {
         "height": 2,
         "is_column_break": true,
@@ -408,7 +400,6 @@
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 504802242786021,
       "layout": {
         "height": 2,
         "width": 3,
@@ -452,7 +443,6 @@
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 3208252485683038,
       "layout": {
         "height": 2,
         "width": 3,
@@ -501,7 +491,6 @@
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 4078349398291238,
       "layout": {
         "height": 4,
         "width": 3,
@@ -561,7 +550,6 @@
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 12938475619283,
       "layout": {
         "height": 4,
         "width": 3,
@@ -606,7 +594,6 @@
         "title_size": "16",
         "type": "timeseries"
       },
-      "id": 203565609753226,
       "layout": {
         "height": 4,
         "width": 3,

@@ -33,6 +33,25 @@ const METADATA_KEYS = new Set([
     'deleted_at',
 ]);
 
+function stripWidgetIds(widgets) {
+    if (!Array.isArray(widgets)) return widgets;
+    return widgets.map((widget) => {
+        if (!widget || typeof widget !== 'object' || Array.isArray(widget)) {
+            return widget;
+        }
+        const cleanWidget = {};
+        for (const [key, value] of Object.entries(widget)) {
+            if (key === 'id') continue;
+            if (key === 'definition' && value && typeof value === 'object' && !Array.isArray(value) && Array.isArray(value.widgets)) {
+                cleanWidget[key] = { ...value, widgets: stripWidgetIds(value.widgets) };
+            } else {
+                cleanWidget[key] = value;
+            }
+        }
+        return cleanWidget;
+    });
+}
+
 function stripMetadata(rawJson) {
     const parsed = JSON.parse(rawJson);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -40,9 +59,8 @@ function stripMetadata(rawJson) {
     }
     const clean = {};
     for (const [key, value] of Object.entries(parsed)) {
-        if (!METADATA_KEYS.has(key)) {
-            clean[key] = value;
-        }
+        if (METADATA_KEYS.has(key)) continue;
+        clean[key] = key === 'widgets' ? stripWidgetIds(value) : value;
     }
     return JSON.stringify(clean, null, 2) + '\n';
 }

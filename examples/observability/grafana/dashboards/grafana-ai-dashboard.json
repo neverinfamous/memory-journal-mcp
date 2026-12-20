@@ -696,7 +696,7 @@
             "type": "prometheus",
             "uid": "prometheus_datasource"
           },
-          "expr": "sum(increase(mcp_tool_tokens_by_name_total[$__range])) / clamp_min(sum(increase(mcp_tool_calls_total[$__range])), 1)",
+          "expr": "sum(increase(mcp_tool_tokens_by_name_total[$__range])) / clamp_min(sum(increase(mcp_tool_calls_total[$__range])), 1e-9)",
           "legendFormat": "Tokens / Call",
           "refId": "A"
         }
@@ -822,7 +822,7 @@
             "type": "prometheus",
             "uid": "prometheus_datasource"
           },
-          "expr": "(sum(increase(mcp_tool_errors_total[$__range])) / clamp_min(sum(increase(mcp_tool_calls_total[$__range])), 1)) * 100",
+          "expr": "(sum(increase(mcp_tool_errors_total[$__range])) / clamp_min(sum(increase(mcp_tool_calls_total[$__range])), 1e-9)) * 100",
           "legendFormat": "Error Rate",
           "refId": "A"
         }
