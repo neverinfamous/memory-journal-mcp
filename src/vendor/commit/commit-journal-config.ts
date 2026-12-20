@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { assertSafeCliPath, redactSensitiveText } from './commit-security.js';
+import { assertSafeCliPath, readBoundedFdUtf8, redactSensitiveText } from './commit-security.js';
 
 const requireFromHere = createRequire(import.meta.url);
 let cachedYamlParse: ((content: string, opts: { maxAliasCount: number }) => unknown) | undefined;
@@ -155,7 +155,8 @@ function sanitizeProjectRegistry(raw: unknown, configPath: string): ProjectRegis
     }
   }
   if (skippedKeys.length > 0) {
-    console.warn(`⚠️ Skipped malformed projectRegistry entry(s) in ${configPath}: ${skippedKeys.join(', ')}`);
+    const safeKeys = skippedKeys.map((k) => JSON.stringify(k.replace(/\p{Cc}/gu, ' '))).join(', ');
+    console.warn(`⚠️ Skipped malformed projectRegistry entry(s) in ${configPath}: ${safeKeys}`);
   }
   return Object.keys(clean).length > 0 ? clean : undefined;
 }
@@ -274,7 +275,7 @@ function readCachedConfigEntry(configPath?: string, cwd?: string): CachedConfigE
   }
 
   try {
-    const rawContent = fs.readFileSync(effectiveConfigPath, 'utf-8');
+    const rawContent = readBoundedFdUtf8(effectiveConfigPath, stats, MAX_CONFIG_FILE_BYTES);
     const cleanContent = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
     const parsedJson: unknown = parseConfigText(cleanContent, effectiveConfigPath);
     const rawRegistry =

@@ -100,7 +100,8 @@ export function parseStrictScoreNumber(val: unknown): unknown {
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (!CANONICAL_DECIMAL_RE.test(trimmed)) return Number.NaN;
-    return Number(trimmed);
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : Number.NaN;
   }
   return Number.NaN;
 }
@@ -199,9 +200,6 @@ export function formatZodValidationIssue(
   }
   if (err.path.length === 1 && err.path[0] === 'validation') {
     const states = VALIDATION_STATES.map((v) => `'--validation ${v}'`).join(', ');
-    if (mergedValues.validation === undefined) {
-      return `Missing required flag. You MUST append one of: ${states} to your command.`;
-    }
     return `Invalid validation status '${mergedValues.validation}'. You MUST append one of: ${states} to your command.`;
   }
   if (err.path.length === 1 && err.path[0] === 'category') {

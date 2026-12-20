@@ -198,6 +198,39 @@ function reportNoStagedFilesAndAbort(cwd: string): never {
   return fatalError('No files staged for commit.');
 }
 
+function buildStatusArgsAndFilter(
+  cwd: string,
+  filesToAdd: string[] | undefined,
+  targetsRoot: boolean,
+  useBulkStatus: boolean,
+  repoRoot: string,
+  knownPathInfo?: KnownAddPathInfo
+): { statusArgs: string[]; allowedRepoRelPaths: Set<string> | undefined } {
+  const statusArgs = ['status', '-z'];
+  if (filesToAdd === undefined || filesToAdd.length === 0 || targetsRoot) {
+    return { statusArgs, allowedRepoRelPaths: undefined };
+  }
+  statusArgs.push('-uno');
+  if (!useBulkStatus) {
+    statusArgs.push('--', ...filesToAdd);
+    return { statusArgs, allowedRepoRelPaths: undefined };
+  }
+  const hasDirOrGlob = filesToAdd.some((f) => {
+    if (isGlobTarget(f)) return true;
+    const absTarget = path.resolve(cwd, f);
+    const cachedStat = knownPathInfo?.lstats.get(absTarget);
+    if (cachedStat !== undefined) return cachedStat.isDirectory();
+    return fs.lstatSync(absTarget, { throwIfNoEntry: false })?.isDirectory() ?? false;
+  });
+  if (hasDirOrGlob) return { statusArgs, allowedRepoRelPaths: undefined };
+  const allowedRepoRelPaths = new Set<string>();
+  for (const f of filesToAdd) {
+    const rel = getValidatedRepoRelPath(repoRoot, path.resolve(cwd, f));
+    if (rel !== null) allowedRepoRelPaths.add(process.platform === 'win32' ? rel.toLowerCase() : rel);
+  }
+  return { statusArgs, allowedRepoRelPaths };
+}
+
 export function ensureStagedFilesWithModified(
   cwd: string,
   filesToAdd?: string[],
@@ -221,27 +254,7 @@ export function ensureStagedFilesWithModified(
 
   const targetsRoot = addTargetsRepoRootArg ?? (filesToAdd !== undefined && filesToAdd.length > 0 && anyPathTargetsDir(cwd, filesToAdd, repoRoot));
   const useBulkStatus = filesToAdd !== undefined && filesToAdd.length > 0 && !targetsRoot && exceedsCliPathspecBudget(filesToAdd);
-  let allowedRepoRelPaths: Set<string> | undefined;
-  const statusArgs = ['status', '-z'];
-  if (filesToAdd && filesToAdd.length > 0 && !targetsRoot && !useBulkStatus) {
-    statusArgs.push('-uno', '--', ...filesToAdd);
-  } else if (useBulkStatus) {
-    statusArgs.push('-uno');
-    const hasDirOrGlob = filesToAdd.some((f) => {
-      if (isGlobTarget(f)) return true;
-      const absTarget = path.resolve(cwd, f);
-      const cachedStat = knownPathInfo?.lstats.get(absTarget);
-      if (cachedStat !== undefined) return cachedStat.isDirectory();
-      return fs.lstatSync(absTarget, { throwIfNoEntry: false })?.isDirectory() ?? false;
-    });
-    if (!hasDirOrGlob) {
-      allowedRepoRelPaths = new Set<string>();
-      for (const f of filesToAdd) {
-        const rel = getValidatedRepoRelPath(repoRoot, path.resolve(cwd, f));
-        if (rel !== null) allowedRepoRelPaths.add(process.platform === 'win32' ? rel.toLowerCase() : rel);
-      }
-    }
-  }
+  const { statusArgs, allowedRepoRelPaths } = buildStatusArgsAndFilter(cwd, filesToAdd, targetsRoot, useBulkStatus, repoRoot, knownPathInfo);
   let status: string;
   try {
     status = execFileSync('git', statusArgs, { encoding: 'utf-8', cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true });

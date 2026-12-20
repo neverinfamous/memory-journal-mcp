@@ -206,6 +206,7 @@
         "commit-cli-normalize.ts",
         "commit-cli-schema.ts",
         "commit-git-paths.ts",
+        "commit-git-queries.ts",
         "commit-journal-bridge.ts",
         "commit-journal-config.ts",
         "commit-journal.ts",
@@ -214,8 +215,8 @@
         "commit-win-cmd.ts",
         "commit.ts"
       ],
-      "syncedAt": "2026-12-20T12:32:42.817Z",
-      "syncedFromCommit": "a8349d48bf90c6f8e1ac40cf1e71ca3f2d1daf47"
+      "syncedAt": "2026-12-20T17:37:53.856Z",
+      "syncedFromCommit": "3ea67f9ca837d7dde2c2354f080a3ef0ece958e0"
     }
   }
 }

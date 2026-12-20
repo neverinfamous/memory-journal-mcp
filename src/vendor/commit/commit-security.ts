@@ -58,8 +58,8 @@ export function stripWin32TrailingDotsAndSpaces(seg: string): string {
 }
 
 export function assertSafeCliPath(rawPath: string, flagName: string): void {
-  if (rawPath.includes('\0')) {
-    throw new Error(`Unsafe ${flagName} path: NUL byte is not allowed.`);
+  if (rawPath.includes('\0') || hasDisallowedControlChars(rawPath)) {
+    throw new Error(`Unsafe ${flagName} path: control characters or NUL bytes are not allowed.`);
   }
   if (UNC_OR_WIN_DEVICE_PREFIX_RE.test(rawPath)) {
     throw new Error(`Unsafe ${flagName} path: UNC and Win32 device paths are not allowed.`);
@@ -193,6 +193,38 @@ export function cleanupPrivateTempDir(dirPath: string): void {
   }
 }
 
+/** Read a regular non-symlink file via `O_NOFOLLOW` + `fstatSync` `(dev, ino)` check and bounded `readSync`. */
+export function readBoundedFdUtf8(filePath: string, knownLstat: fs.Stats, maxBytes: number): string {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+  const fd = fs.openSync(filePath, flags);
+  try {
+    const fstat = fs.fstatSync(fd);
+    if (!fstat.isFile() || fstat.size > maxBytes) {
+      throw new Error(`File failed regular-file/size verification (${String(maxBytes)} byte limit).`);
+    }
+    if (knownLstat.ino !== 0 && fstat.ino !== 0 && (knownLstat.dev !== fstat.dev || knownLstat.ino !== fstat.ino)) {
+      throw new Error(`File identity changed during open: ${filePath}`);
+    }
+    const allocCap = Math.min(maxBytes, fstat.size) + 1;
+    const buf = Buffer.allocUnsafe(allocCap);
+    let total = 0;
+    while (total < allocCap) {
+      const bytesRead = fs.readSync(fd, buf, total, allocCap - total, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new Error(`File exceeds maximum size of ${String(maxBytes)} bytes.`);
+      }
+    }
+    if (total === allocCap && total <= maxBytes) {
+      throw new Error(`File changed size during read: ${filePath}`);
+    }
+    return buf.subarray(0, total).toString('utf-8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function readBoundedRegularFile(
   resolvedPath: string,
   flagName: string,
@@ -221,31 +253,7 @@ function readBoundedRegularFile(
   if (lstat.size > maxBytes) {
     throw new Error(`${flagName} exceeds maximum size of ${String(maxBytes)} bytes.`);
   }
-  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
-  const fd = fs.openSync(realTarget, flags);
-  try {
-    const fstat = fs.fstatSync(fd);
-    if (!fstat.isFile() || fstat.size > maxBytes) {
-      throw new Error(`${flagName} failed regular-file/size verification (${String(maxBytes)} byte limit).`);
-    }
-    const allocCap = Math.min(maxBytes, fstat.size) + 1;
-    const buf = Buffer.allocUnsafe(allocCap);
-    let total = 0;
-    while (total < allocCap) {
-      const bytesRead = fs.readSync(fd, buf, total, allocCap - total, null);
-      if (bytesRead === 0) break;
-      total += bytesRead;
-      if (total > maxBytes) {
-        throw new Error(`${flagName} exceeds maximum size of ${String(maxBytes)} bytes.`);
-      }
-    }
-    if (total === allocCap && total <= maxBytes) {
-      throw new Error(`${flagName} changed size during read: ${resolvedPath}`);
-    }
-    return buf.subarray(0, total).toString('utf-8');
-  } finally {
-    fs.closeSync(fd);
-  }
+  return readBoundedFdUtf8(realTarget, lstat, maxBytes);
 }
 
 export function readBoundedHistoryFile(resolvedPath: string, maxBytes = 65536, knownLstat?: fs.Stats): string {

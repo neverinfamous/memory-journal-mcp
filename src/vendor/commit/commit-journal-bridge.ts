@@ -8,7 +8,7 @@ import {
   getDefaultConfigPath, normalizeRegistryPath, readMemoryJournalRegistry, readNormalizedMemoryJournalRegistry,
   type NormalizedRegistryEntry, type ProjectRegistry, type ProjectRegistryEntry,
 } from './commit-journal-config.js';
-import { redactSensitiveText } from './commit-security.js';
+import { readBoundedFdUtf8, redactSensitiveText } from './commit-security.js';
 import {
   buildWinCmdExeLine,
   findGlobalStoreCli,
@@ -136,7 +136,7 @@ function isMemoryJournalPackageDir(dirPath: string): boolean {
   }
   let isMemoryJournal: boolean;
   try {
-    const rawContent = fs.readFileSync(pkgPath, 'utf-8');
+    const rawContent = readBoundedFdUtf8(pkgPath, stats, MAX_PACKAGE_JSON_BYTES);
     const cleanContent = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
     const parsedJson: unknown = JSON.parse(cleanContent);
     const parsedPkg = packageJsonNameSchema.safeParse(parsedJson);
