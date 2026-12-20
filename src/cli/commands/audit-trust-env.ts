@@ -24,6 +24,17 @@ const MAX_STDIN_JSON_BYTES = 262_144
 const SQLITE_PLAIN_HEADER = Buffer.from('SQLite format 3\0', 'utf-8')
 
 function isEncryptedSqliteFile(dbPath: string): boolean {
+    let preStat: fs.BigIntStats | undefined
+    if (fs.constants.O_NOFOLLOW === undefined) {
+        try {
+            preStat = fs.lstatSync(dbPath, { bigint: true })
+        } catch {
+            return false
+        }
+        if (preStat.isSymbolicLink() || !preStat.isFile()) {
+            return false
+        }
+    }
     const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
     let fd: number
     try {
@@ -32,7 +43,11 @@ function isEncryptedSqliteFile(dbPath: string): boolean {
         return false
     }
     try {
-        if (!fs.fstatSync(fd).isFile()) {
+        const postStat = fs.fstatSync(fd, { bigint: true })
+        if (!postStat.isFile()) {
+            return false
+        }
+        if (preStat !== undefined && (postStat.dev !== preStat.dev || postStat.ino !== preStat.ino)) {
             return false
         }
         const header = Buffer.alloc(16)

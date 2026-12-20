@@ -1,3 +1,4 @@
+import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -12,7 +13,13 @@ import {
     validateProjectRegistryObject,
 } from '../../src/cli/server-options-parsers.js'
 import { safeCoerceValidationStatus } from '../../src/cli/schemas.js'
-import { readBoundedStdin } from '../../src/cli/commands/audit-trust-env.js'
+import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
+import {
+    discoverDefaultConfigPath,
+    readBoundedStdin,
+    withScopedSqlCipherEnv,
+} from '../../src/cli/commands/audit-trust-env.js'
 import { pruneAction, rebuildIndexAction } from '../../src/cli/commands/admin.js'
 import { createEntryAction } from '../../src/cli/commands/entry.js'
 
@@ -209,5 +216,144 @@ describe('CLI Audit Regressions & Static Invariants', () => {
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true })
         }
+    })
+
+    it('L1: validateProjectRegistryObject rejects whitespace-padded duplicate keys', () => {
+        expect(() =>
+            validateProjectRegistryObject({
+                app: { path: path.resolve('/tmp/a'), project_number: 1 },
+                ' app ': { path: path.resolve('/tmp/b'), project_number: 2 },
+            })
+        ).toThrow('Duplicate project registry key')
+    })
+
+    it('L2: resolveStagedAuditTrustInProcess anchors relative DB_PATH to cwd when equal to config db', async () => {
+        const tmpRoot = path.join(os.tmpdir(), `mj-cli-l2-${crypto.randomUUID()}`)
+        const cfgDir = path.join(tmpRoot, 'cfg')
+        const cwdDir = path.join(tmpRoot, 'cwd')
+        fs.mkdirSync(cfgDir, { recursive: true })
+        fs.mkdirSync(cwdDir, { recursive: true })
+        const cfgFile = path.join(cfgDir, 'config.json')
+        const cwdDb = path.join(cwdDir, 'same.db')
+        fs.writeFileSync(
+            cfgFile,
+            JSON.stringify({
+                db: './same.db',
+                projectRegistry: { 'l2-ws': { path: cwdDir, project_number: 1 } },
+            }),
+            'utf-8'
+        )
+        const prevConfig = process.env['MEMORY_JOURNAL_CONFIG']
+        const prevDbPath = process.env['DB_PATH']
+        const prevEnc = process.env['DB_ENCRYPTION_KEY']
+        const prevMjEnc = process.env['MJ_DB_ENCRYPTION_KEY']
+        const prevReg = process.env['PROJECT_REGISTRY']
+        try {
+            process.env['DB_ENCRYPTION_KEY'] = ''
+            process.env['MJ_DB_ENCRYPTION_KEY'] = ''
+            const db = new DatabaseAdapter(cwdDb)
+            try {
+                await db.initialize()
+            } finally {
+                db.close()
+            }
+            process.env['MEMORY_JOURNAL_CONFIG'] = cfgFile
+            process.env['DB_PATH'] = './same.db'
+            Reflect.deleteProperty(process.env, 'PROJECT_REGISTRY')
+            const result = await resolveStagedAuditTrustInProcess({
+                cwd: cwdDir,
+                workspaceId: 'l2-ws',
+                projectNumber: 1,
+                stagedPaths: [],
+            })
+            expect(result.mode).toBe('fast_baseline')
+        } finally {
+            if (prevConfig === undefined) Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
+            else process.env['MEMORY_JOURNAL_CONFIG'] = prevConfig
+            if (prevDbPath === undefined) Reflect.deleteProperty(process.env, 'DB_PATH')
+            else process.env['DB_PATH'] = prevDbPath
+            if (prevEnc === undefined) Reflect.deleteProperty(process.env, 'DB_ENCRYPTION_KEY')
+            else process.env['DB_ENCRYPTION_KEY'] = prevEnc
+            if (prevMjEnc === undefined) Reflect.deleteProperty(process.env, 'MJ_DB_ENCRYPTION_KEY')
+            else process.env['MJ_DB_ENCRYPTION_KEY'] = prevMjEnc
+            if (prevReg === undefined) Reflect.deleteProperty(process.env, 'PROJECT_REGISTRY')
+            else process.env['PROJECT_REGISTRY'] = prevReg
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('L3: withScopedSqlCipherEnv skips non-regular files and symlinks when O_NOFOLLOW is undefined', () => {
+        const tmpDir = path.join(os.tmpdir(), `mj-cli-l3-${crypto.randomUUID()}`)
+        fs.mkdirSync(tmpDir, { recursive: true })
+        const fakeDb = path.join(tmpDir, 'real.db')
+        const subDir = path.join(tmpDir, 'not-a-file.db')
+        const symDb = path.join(tmpDir, 'sym.db')
+        fs.writeFileSync(fakeDb, Buffer.alloc(64, 0xaa))
+        fs.mkdirSync(subDir, { recursive: true })
+        fs.writeFileSync(path.join(tmpDir, '.env'), 'MJ_DB_ENCRYPTION_KEY=should_not_load\n')
+        const prevOnoFollow = fs.constants.O_NOFOLLOW
+        const prevEnc = process.env['DB_ENCRYPTION_KEY']
+        const prevMjEnc = process.env['MJ_DB_ENCRYPTION_KEY']
+        try {
+            Reflect.deleteProperty(process.env, 'DB_ENCRYPTION_KEY')
+            Reflect.deleteProperty(process.env, 'MJ_DB_ENCRYPTION_KEY')
+            Object.defineProperty(fs.constants, 'O_NOFOLLOW', {
+                value: undefined,
+                configurable: true,
+            })
+            const restoreDir = withScopedSqlCipherEnv(subDir, tmpDir)
+            try {
+                expect(process.env['MJ_DB_ENCRYPTION_KEY']).toBeUndefined()
+            } finally {
+                restoreDir()
+            }
+            let symlinkCreated = false
+            try {
+                fs.symlinkSync(fakeDb, symDb, 'file')
+                symlinkCreated = true
+            } catch {
+                // Skip symlink assertion on unprivileged Windows hosts
+            }
+            if (symlinkCreated) {
+                const restoreSym = withScopedSqlCipherEnv(symDb, tmpDir)
+                try {
+                    expect(process.env['MJ_DB_ENCRYPTION_KEY']).toBeUndefined()
+                } finally {
+                    restoreSym()
+                }
+            }
+        } finally {
+            Object.defineProperty(fs.constants, 'O_NOFOLLOW', {
+                value: prevOnoFollow,
+                configurable: true,
+            })
+            if (prevEnc === undefined) Reflect.deleteProperty(process.env, 'DB_ENCRYPTION_KEY')
+            else process.env['DB_ENCRYPTION_KEY'] = prevEnc
+            if (prevMjEnc === undefined) Reflect.deleteProperty(process.env, 'MJ_DB_ENCRYPTION_KEY')
+            else process.env['MJ_DB_ENCRYPTION_KEY'] = prevMjEnc
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('discoverDefaultConfigPath rejects unsafe MEMORY_JOURNAL_CONFIG env values', () => {
+        const prevConfig = process.env['MEMORY_JOURNAL_CONFIG']
+        try {
+            process.env['MEMORY_JOURNAL_CONFIG'] = '\\\\?\\C:\\evil.json'
+            expect(() => discoverDefaultConfigPath(os.tmpdir())).toThrow('Invalid MEMORY_JOURNAL_CONFIG path.')
+            process.env['MEMORY_JOURNAL_CONFIG'] = 'bad\0path.json'
+            expect(() => discoverDefaultConfigPath(os.tmpdir())).toThrow('Invalid MEMORY_JOURNAL_CONFIG path.')
+        } finally {
+            if (prevConfig === undefined) Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
+            else process.env['MEMORY_JOURNAL_CONFIG'] = prevConfig
+        }
+    })
+
+    it('parseAdditionalTeamDbsOption rejects trailing-dot or space path segments', () => {
+        expect(() =>
+            parseAdditionalTeamDbsOption(JSON.stringify({ team: 'C:/tmp/dir./team.db' }))
+        ).toThrow()
+        expect(() =>
+            parseAdditionalTeamDbsOption(JSON.stringify({ team: 'C:/tmp/dir /team.db' }))
+        ).toThrow()
     })
 })

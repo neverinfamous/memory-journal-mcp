@@ -134,7 +134,7 @@ export function validateProjectRegistryObject(
             if (isForbiddenProjectKey(key)) {
                 throw new Error(`Invalid project registry key: '${key}'`)
             }
-            const lowerKey = key.toLowerCase()
+            const lowerKey = key.trim().toLowerCase()
             const keyConflict = seenLowerKeys.get(lowerKey)
             if (keyConflict !== undefined) {
                 throw new Error(`Duplicate project registry key '${key}' conflicts with '${keyConflict}'`)
