@@ -164,40 +164,32 @@ function parseCanonicalIdString(val: unknown): number | undefined {
     return Number.isSafeInteger(parsed) && String(parsed) === trimmed ? parsed : undefined
 }
 
-const REL_STRIP_ALIAS_SET: ReadonlySet<string> = new Set([
-    ...RELATIONSHIP_TARGET_KEYS.filter((k) => k !== 'targetId'),
-    ...RELATIONSHIP_TYPE_KEYS.filter((k) => k !== 'relationType'),
-])
+const REL_TARGET_ALIAS_SET: ReadonlySet<string> = new Set(RELATIONSHIP_TARGET_KEYS.filter((k) => k !== 'targetId'))
+const REL_TYPE_ALIAS_SET: ReadonlySet<string> = new Set(RELATIONSHIP_TYPE_KEYS.filter((k) => k !== 'relationType'))
+const REL_STRIP_ALIAS_SET: ReadonlySet<string> = new Set([...REL_TARGET_ALIAS_SET, ...REL_TYPE_ALIAS_SET])
 
 function hasAnyOwnKeyInSet(rec: Record<string, unknown>, keys: ReadonlySet<string>): boolean {
-    for (const k in rec) {
-        if (Object.hasOwn(rec, k) && keys.has(k)) return true
-    }
+    for (const k in rec) if (Object.hasOwn(rec, k) && keys.has(k)) return true
     return false
 }
 
 function normalizeRelationshipItemRecord(rel: unknown): unknown {
     if (!isRecord(rel)) return rel
-    const hasCanonicalTarget = typeof rel['targetId'] === 'number'
-    const hasStripAlias = hasAnyOwnKeyInSet(rel, REL_STRIP_ALIAS_SET)
-    if (hasCanonicalTarget && !hasStripAlias) return rel
+    if (typeof rel['targetId'] === 'number' && !hasAnyOwnKeyInSet(rel, REL_STRIP_ALIAS_SET)) return rel
+    const rawTarget = rel['targetId'] !== undefined ? rel['targetId'] : pickRecordField(rel, RELATIONSHIP_TARGET_KEYS)
+    const normalizedTarget = rawTarget !== undefined ? (parseCanonicalIdString(rawTarget) ?? rawTarget) : undefined
+    const rawType = rel['relationType'] !== undefined ? rel['relationType'] : pickRecordField(rel, RELATIONSHIP_TYPE_KEYS)
     const healedRel: Record<string, unknown> = {}
     for (const k in rel) {
-        if (Object.hasOwn(rel, k) && !FORBIDDEN_DYNAMIC_KEYS.has(k) && !REL_STRIP_ALIAS_SET.has(k)) {
-            healedRel[k] = rel[k]
-        }
+        if (!Object.hasOwn(rel, k) || FORBIDDEN_DYNAMIC_KEYS.has(k)) continue
+        if (REL_TARGET_ALIAS_SET.has(k) && (parseCanonicalIdString(rel[k]) ?? rel[k]) === normalizedTarget) continue
+        if (REL_TYPE_ALIAS_SET.has(k) && rel[k] === rawType) continue
+        healedRel[k] = rel[k]
     }
-    const rawTarget = pickRecordField(rel, RELATIONSHIP_TARGET_KEYS)
-    if (rawTarget !== undefined && healedRel['targetId'] === undefined) {
-        healedRel['targetId'] = parseCanonicalIdString(rawTarget) ?? rawTarget
-    } else if (typeof healedRel['targetId'] === 'string') {
-        const parsed = parseCanonicalIdString(healedRel['targetId'])
-        if (parsed !== undefined) healedRel['targetId'] = parsed
+    if (normalizedTarget !== undefined && (healedRel['targetId'] === undefined || typeof healedRel['targetId'] === 'string')) {
+        healedRel['targetId'] = normalizedTarget
     }
-    const rawType = pickRecordField(rel, RELATIONSHIP_TYPE_KEYS)
-    if (rawType !== undefined && healedRel['relationType'] === undefined) {
-        healedRel['relationType'] = rawType
-    }
+    if (rawType !== undefined && healedRel['relationType'] === undefined) healedRel['relationType'] = rawType
     return healedRel
 }
 
@@ -301,8 +293,11 @@ export function preserveControlFlagAlias(
         result[canonical] = value
         return true
     }
+    const canRecordConflict =
+        result[secondary] === undefined ||
+        (typeof existing === 'boolean' && result[secondary] === existing)
     if (
-        result[secondary] === undefined &&
+        canRecordConflict &&
         (typeof existing !== 'boolean' || typeof value !== 'boolean' || existing !== value)
     ) {
         result[secondary] = value

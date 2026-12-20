@@ -143,7 +143,7 @@ function buildToolAndTokenBlocks(metrics: MetricsAccumulator): string[] {
 function buildUserAndLatencyBlocks(
     metrics: MetricsAccumulator,
     latencySummary: ReturnType<MetricsAccumulator['getLatencySummary']>,
-    includeUsers = true
+    includeUsers = false
 ): string[] {
     const blocks: string[] = []
     if (includeUsers) {
@@ -238,6 +238,7 @@ function buildSandboxMetricBlocks(metrics: MetricsAccumulator): string[] {
 /**
  * Transforms all MetricsAccumulator state into Prometheus exposition format.
  * Returns a complete text/plain payload ready for HTTP transmission.
+ * Per-user breakdowns (`mcp_user_calls_total`) are opt-in (`includeUserBreakdown` defaults to `false`).
  */
 export function formatPrometheusMetrics(
     metrics: MetricsAccumulator,
@@ -245,7 +246,7 @@ export function formatPrometheusMetrics(
 ): string {
     const totals = metrics.getAggregateTotals()
     const system = metrics.getSystemMetrics()
-    const includeUsers = options?.includeUserBreakdown !== false
+    const includeUsers = options?.includeUserBreakdown === true
 
     const resourceLines: string[] = []
     metrics.forEachResourceCounters((uri, data) => {

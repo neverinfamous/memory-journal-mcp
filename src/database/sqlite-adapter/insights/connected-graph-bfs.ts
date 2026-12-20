@@ -58,7 +58,7 @@ function collectBfsVisitedDistances(
         [entryId, { dist: 0, workspaceId: seedWorkspaceId }],
     ])
     let frontier: number[] = [entryId]
-    const stopCap = f.crossWorkspaceOnly || f.hasTags ? MAX_CROSS_WS_BFS_VISITED : limit
+    const stopCap = f.crossWorkspaceOnly || f.hasTags ? MAX_CROSS_WS_BFS_VISITED : Math.min(limit, MAX_CROSS_WS_BFS_VISITED)
 
     for (let d = 0; d < depth && frontier.length > 0 && visited.size < stopCap; d++) {
         const nextDist = d + 1

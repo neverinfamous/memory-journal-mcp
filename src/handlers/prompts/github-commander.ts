@@ -3,6 +3,7 @@ import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import type { JournalEntry } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
+import { sanitizeDisplayIdentifier } from '../resources/fencing-helpers.js'
 import {
     resolveOwnedDefaultProjectNumber,
     resourceProjectNumber,
@@ -92,7 +93,7 @@ function validateWorkflowType(
     const trimmed = raw.trim()
     if (allowed.has(trimmed)) return trimmed
     throw new ValidationError(
-        `Invalid workflow_type '${trimmed}': expected one of ${Array.from(allowed).join(', ')}`
+        `Invalid workflow_type '${sanitizeDisplayIdentifier(trimmed, 64)}': expected one of ${Array.from(allowed).join(', ')}`
     )
 }
 

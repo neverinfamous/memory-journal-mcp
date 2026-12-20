@@ -4,8 +4,8 @@
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { logger } from '../../utils/logger.js'
-import { markUntrustedContentInline } from '../../utils/security-utils.js'
-import { isRecord } from '../../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
+import { escapeCell, sliceUntrustedInline } from '../resources/fencing-helpers.js'
 
 const MAX_OPTIMIZER_LOOKBACK = 2000
 const MAX_OPTIMIZER_ENTRY_CHARS = 1200
@@ -14,7 +14,7 @@ const OPTIMIZER_SNIPPET_NEWLINE_RE = /[\r\n\u2028\u2029]+/g
 
 function readCountMap(raw: unknown): Record<string, number> | undefined {
     if (!isRecord(raw)) return undefined
-    const out: Record<string, number> = {}
+    const out = createNullProtoRecord<number>()
     for (const [k, v] of Object.entries(raw)) {
         if (typeof v === 'number') out[k] = v
     }
@@ -36,10 +36,6 @@ function formatRelationshipTypes(stats: Record<string, unknown>): string {
     return `\n  - Relationship Types: ${String(ref)} references | ${String(imp)} implements | ${String(evo)} evolves_from | ${String(res)} resolved | ${String(blk)} blocked_by | ${String(cau)} caused | ${String(cla)} clarifies | ${String(rsp)} response_to`
 }
 
-function escapeBreakdownCell(text: string): string {
-    return text.replace(/[\r\n\u2028\u2029]+/g, ' ').replaceAll('|', '\\|')
-}
-
 function formatProjectBreakdown(stats: Record<string, unknown>): string {
     const breakdown = stats['projectBreakdown']
     if (!Array.isArray(breakdown)) return ''
@@ -52,7 +48,7 @@ function formatProjectBreakdown(stats: Record<string, unknown>): string {
             typeof item['name'] === 'string' && item['name'] !== ''
                 ? item['name']
                 : `Project ${String(pNum)}`
-        text += `| ${markUntrustedContentInline(escapeBreakdownCell(rawName))} | ${String(pNum)} | ${String(count)} |\n`
+        text += `| ${sliceUntrustedInline(escapeCell(rawName), 120)} | ${String(pNum)} | ${String(count)} |\n`
     }
     return text
 }
@@ -63,7 +59,7 @@ function formatTopEntryTypes(stats: Record<string, unknown>): string {
     const types = Object.entries(entriesByType)
         .sort((a, b) => b[1] - a[1])
         .slice(0, 5)
-        .map(([k, v]) => `${markUntrustedContentInline(k.replace(/[\r\n\u2028\u2029]+/g, ' '))} (${String(v)})`)
+        .map(([k, v]) => `${sliceUntrustedInline(k, 80)} (${String(v)})`)
         .join(', ')
     return `\n- Top Entry Types: ${types}`
 }

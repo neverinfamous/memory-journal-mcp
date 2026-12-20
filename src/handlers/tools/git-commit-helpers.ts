@@ -1,4 +1,6 @@
 import { ValidationError } from '../../types/errors.js'
+import { getRequestContext } from '../../utils/request-context.js'
+import { createSanitizedGitSpawn } from './audit-trust-git-helpers.js'
 import {
     fenceNonCanonicalRefOrKey,
     isAlreadyFencedUntrustedContent,
@@ -142,8 +144,11 @@ function applyCommitFilterSort(commits: CommitEntry[], input: FetchCommitsInput)
 function mapGitExecError(err: unknown, cwd: string): never {
     const msg = err instanceof Error ? err.message : String(err)
     if (/not a git repository/i.test(msg)) {
+        const isNetwork = getRequestContext()?.networkTransport === true
         throw new ValidationError(
-            `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
+            isNetwork
+                ? 'Git command failed because the configured repository path is not a valid git repository. Pass a registered repo or project_number.'
+                : `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
         )
     }
     if (
@@ -183,6 +188,7 @@ export async function fetchCommits(
         throw new ValidationError('Invalid regular expression in query parameter')
     }
     const gitArgs = [
+        '--no-optional-locks',
         'log',
         ...(useInlineNumstat ? ['--raw', '--numstat'] : ['--name-status']),
         '-z',
@@ -191,8 +197,16 @@ export async function fetchCommits(
     ]
 
     const batch: RawCommitBatchItem[] = []
+    const sanitizedSpawn = createSanitizedGitSpawn()
     try {
-        for await (const record of streamGitRecords(gitArgs, cwd)) {
+        for await (const record of streamGitRecords(
+            gitArgs,
+            cwd,
+            undefined,
+            undefined,
+            RECORD_SEPARATOR,
+            sanitizedSpawn
+        )) {
             const parsed = parseGitRecord(record, cliArgs, useInlineNumstat)
             if (parsed) batch.push(parsed)
         }
@@ -259,6 +273,7 @@ export async function prefetchCommitFilesSince(
     maxCount = 500
 ): Promise<PrefetchedCommitFiles[]> {
     const gitArgs = [
+        '--no-optional-locks',
         'log',
         '-M',
         '--no-merges',
@@ -271,7 +286,15 @@ export async function prefetchCommitFilesSince(
         'HEAD',
     ]
     const commits: PrefetchedCommitFiles[] = []
-    for await (const record of streamGitRecords(gitArgs, cwd)) {
+    const sanitizedSpawn = createSanitizedGitSpawn()
+    for await (const record of streamGitRecords(
+        gitArgs,
+        cwd,
+        undefined,
+        undefined,
+        RECORD_SEPARATOR,
+        sanitizedSpawn
+    )) {
         const nlIdx = record.indexOf('\n')
         const header = (nlIdx === -1 ? record : record.slice(0, nlIdx)).replaceAll('\0', '')
         const sepIdx = header.indexOf(FIELD_SEPARATOR)

@@ -320,7 +320,7 @@ function resolveRepoMapTarget(
                 ProtocolErrorCode.InvalidParams,
                 ws === '*'
                     ? "Wildcard '*' is not supported for memory://repo-map. Specify a concrete repository name."
-                    : `Invalid repository name '${ws}' for memory://repo-map.`
+                    : `Invalid repository name '${sanitizeDisplayIdentifier(ws, 64)}' for memory://repo-map.`
             )
         }
         const matched = exactRegistryKey(ws, registry)

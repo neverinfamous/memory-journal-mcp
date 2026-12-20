@@ -2,7 +2,7 @@
  * Anchor field healers.
  */
 
-import { isRecord } from '../../../utils/type-guards.js'
+import { isRecord, createNullProtoRecord } from '../../../utils/type-guards.js'
 
 const ANCHOR_STATUS_ALIAS_MAP: Record<
     string,
@@ -170,11 +170,10 @@ function normalizeSingleAnchorItem(
               : 'file'
     const mappedStatus =
         rawStatus !== undefined ? (coerceAnchorStatusAlias(rawStatus) ?? rawStatus) : undefined
-    const rebuilt: Record<string, unknown> = {
-        anchor_path: normalizedPath,
-        anchor_type: normalizedType,
-        ...(mappedStatus !== undefined ? { status: mappedStatus } : {}),
-    }
+    const rebuilt = createNullProtoRecord()
+    rebuilt['anchor_path'] = normalizedPath
+    rebuilt['anchor_type'] = normalizedType
+    if (mappedStatus !== undefined) rebuilt['status'] = mappedStatus
     for (const [k, v] of Object.entries(itemObj)) {
         if (ANCHOR_PATH_ALIAS_KEYS.has(k)) {
             if (typeof v === 'string' ? v.trim().replace(/\\/g, '/') !== normalizedPath : v !== undefined) {

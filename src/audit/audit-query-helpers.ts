@@ -348,7 +348,7 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
     let workspaceId: string | undefined
     let projectNumber: number | undefined
     let explicitWildcardWorkspace = false
-    let explicitInvalidProject = false
+    let explicitInvalidProject: boolean
     let explicitInvalidWorkspace = false
     let explicitBlankWorkspace = false
     let explicitZeroProject = false
@@ -390,7 +390,9 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
         explicitZeroProject = proj.explicitZeroProject
         rawProjectParam = proj.rawProjectParam
     } catch {
-        // Ignore malformed URI strings during audit extraction
+        // Fail closed on malformed URIs so callers cannot fall back to active session scope
+        explicitInvalidWorkspace = true
+        explicitInvalidProject = true
     }
 
     return {

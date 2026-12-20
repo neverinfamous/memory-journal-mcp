@@ -16,10 +16,6 @@ env:
 
 permissions:
   contents: read
-  packages: write
-  security-events: write
-  id-token: write
-  attestations: write
 
 concurrency:
   group: docker-publish-${{ github.ref }}
@@ -218,10 +214,11 @@ jobs:
           push-to-registry: true
 
       - name: Export digest
+        env:
+          BUILD_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
+          touch "/tmp/digests/${BUILD_DIGEST#sha256:}"
 
       - name: Upload digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -298,8 +295,11 @@ jobs:
             $(find . -maxdepth 1 -type f -printf "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@sha256:%f ")
 
       - name: Inspect manifest
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        env:
+          IMAGE_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
+          docker buildx imagetools inspect "${REGISTRY}/${IMAGE_NAME}:v${IMAGE_VERSION}"
 
       # Update Docker Hub description
       # WARNING: Docker Hub API does NOT allow updating descriptions using a Personal Access Token (PAT).
@@ -318,12 +318,14 @@ jobs:
 
       - name: Deployment Summary
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        env:
+          META_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           echo "✅ Successfully published Docker images to production"
-          echo "🐳 Registry: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
-          echo "🏷️ Tags: ${{ steps.meta.outputs.tags }}"
-          echo "📝 Commit: ${{ github.sha }}"
-          echo "👤 Published by: ${{ github.actor }}"
+          echo "🐳 Registry: ${REGISTRY}/${IMAGE_NAME}"
+          echo "🏷️ Tags: ${META_TAGS}"
+          echo "📝 Commit: ${GITHUB_SHA}"
+          echo "👤 Published by: ${GITHUB_ACTOR}"
 
   # Publish to npm AFTER Docker images are successfully pushed
   # This ensures npm and Docker releases are always in sync:

@@ -11,6 +11,7 @@ import type { BriefingConfig } from '../resources/shared.js'
 import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import { exactRegistryKey } from '../../utils/write-scope.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
+import { sanitizeDisplayIdentifier } from '../resources/fencing-helpers.js'
 import { z } from 'zod'
 import { ValidationError } from '../../types/errors.js'
 import { logger } from '../../utils/logger.js'
@@ -51,13 +52,15 @@ function parseSupervisorBoolean(val: unknown): unknown {
     return val
 }
 
-const cmsSupervisorArgsSchema = z.object({
-    lookbackHours: z.preprocess(
-        parseSupervisorLookbackHours,
-        z.number().int().min(1).max(168).optional().default(24)
-    ),
-    autoRestore: z.preprocess(parseSupervisorBoolean, z.boolean().optional().default(true)),
-})
+const cmsSupervisorArgsSchema = z
+    .object({
+        lookbackHours: z.preprocess(
+            parseSupervisorLookbackHours,
+            z.number().int().min(1).max(168).optional().default(24)
+        ),
+        autoRestore: z.preprocess(parseSupervisorBoolean, z.boolean().optional().default(true)),
+    })
+    .strict()
 
 function fetchLatestNremSnippet(db: IDatabaseAdapter): string {
     try {
@@ -205,17 +208,27 @@ function handleCmsSupervisorPrompt(
     runtime?: object | null
 ): { messages: PromptMessage[] } {
     const rawArgs = args ?? {}
+    for (const key of Object.keys(rawArgs)) {
+        if (key !== 'lookbackHours' && key !== 'autoRestore') {
+            const safeKey = sanitizeDisplayIdentifier(key, 64)
+            throw new ValidationError(
+                `Unexpected argument '${safeKey}' for cms-rem-supervisor prompt. Allowed: lookbackHours, autoRestore.`
+            )
+        }
+    }
     const lookbackRes = cmsSupervisorArgsSchema.shape.lookbackHours.safeParse(rawArgs['lookbackHours'])
     if (!lookbackRes.success) {
+        const safeVal = sanitizeDisplayIdentifier(String(rawArgs['lookbackHours']), 64)
         throw new ValidationError(
-            `Invalid lookbackHours value '${String(rawArgs['lookbackHours'])}'. Expected an integer between 1 and 168.`
+            `Invalid lookbackHours value '${safeVal}'. Expected an integer between 1 and 168.`
         )
     }
     const lookbackHours = lookbackRes.data
     const restoreRes = cmsSupervisorArgsSchema.shape.autoRestore.safeParse(rawArgs['autoRestore'])
     if (!restoreRes.success) {
+        const safeVal = sanitizeDisplayIdentifier(String(rawArgs['autoRestore']), 64)
         throw new ValidationError(
-            `Invalid autoRestore value '${String(rawArgs['autoRestore'])}'. Expected boolean (true/false, on/off, yes/no, 1/0, disabled).`
+            `Invalid autoRestore value '${safeVal}'. Expected boolean (true/false, on/off, yes/no, 1/0, disabled).`
         )
     }
     const autoRestore = restoreRes.data

@@ -189,6 +189,7 @@ export function validateProjectRegistryObject(
                 if (stat.isSymbolicLink()) throw new Error(`Project registry path cannot be a symlink: ${resolvedPath}`)
                 if (!stat.isDirectory()) throw new Error(`Project registry path is not a directory: ${resolvedPath}`)
             }
+            assertAdditionalTeamDbAncestorsNotSymlink(resolvedPath, fs.lstatSync)
             entry.path = resolvedPath
         }
         return Object.freeze(validated)
@@ -285,6 +286,15 @@ export function parseAllowedIoRootsOption(
             for (const p of parsed) {
                 if (typeof p !== 'string' || !path.isAbsolute(p)) {
                     throw new Error('All paths must be absolute')
+                }
+                if (
+                    p.includes('\0') ||
+                    hasUncOrWinDevicePrefix(p, []) ||
+                    hasUnsafeAdsColon(p) ||
+                    hasWinReservedDeviceSegment(p) ||
+                    hasTrailingDotOrSpaceSegment(p)
+                ) {
+                    throw new Error('Invalid path syntax in ALLOWED_IO_ROOTS')
                 }
                 validPaths.push(p)
             }

@@ -25,7 +25,11 @@ const SQLITE_PLAIN_HEADER = Buffer.from('SQLite format 3\0', 'utf-8')
 
 function isEncryptedSqliteFile(dbPath: string): boolean {
     let preStat: fs.BigIntStats | undefined
-    if (fs.constants.O_NOFOLLOW === undefined) {
+    if (
+        fs.constants.O_NOFOLLOW === undefined ||
+        fs.constants.O_NOFOLLOW === 0 ||
+        process.platform === 'win32'
+    ) {
         try {
             preStat = fs.lstatSync(dbPath, { bigint: true })
         } catch {

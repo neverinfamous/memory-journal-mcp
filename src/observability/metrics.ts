@@ -31,11 +31,13 @@ const ResourceMetricsSchema = z.object({
     lastReadAt: z.string().nullable(),
 })
 
+const MAX_METRIC_KEYS = 1000
+
 const MetricsStateSchema = z
     .object({
-        toolData: z.array(z.tuple([z.string(), ToolMetricsSchema])).optional(),
-        resourceData: z.array(z.tuple([z.string(), ResourceMetricsSchema])).optional(),
-        userCounts: z.array(z.tuple([z.string(), z.number().nonnegative()])).optional(),
+        toolData: z.array(z.tuple([z.string().max(256), ToolMetricsSchema])).max(MAX_METRIC_KEYS * 2).optional(),
+        resourceData: z.array(z.tuple([z.string().max(256), ResourceMetricsSchema])).max(MAX_METRIC_KEYS * 2).optional(),
+        userCounts: z.array(z.tuple([z.string().max(256), z.number().nonnegative()])).max(10001).optional(),
         sandboxMetrics: SandboxMetricsSnapshotSchema.optional(),
     })
     .loose()
@@ -75,7 +77,6 @@ export interface SystemMetrics {
     platform: string
 }
 
-const MAX_METRIC_KEYS = 1000
 const MAX_DEPRECATION_WARNINGS = 500
 
 function normalizeResourceUri(uri: string): string {
@@ -143,7 +144,7 @@ export class MetricsAccumulator {
         isError: boolean
     }): void {
         if (FORBIDDEN_KEYS.has(opts.toolName)) return
-        let metricKey = opts.toolName
+        let metricKey = opts.toolName.length > 256 ? 'other' : opts.toolName
         let m = this.toolData.get(metricKey)
         if (m === undefined) {
             if (this.toolData.size >= MAX_METRIC_KEYS) {
@@ -341,12 +342,11 @@ export class MetricsAccumulator {
 
     recordUser(user: string): void {
         if (FORBIDDEN_KEYS.has(user)) return
-        if (this.userCounts.size >= 10000 && !this.userCounts.has(user)) {
-            const bucket = 'other'
-            this.userCounts.set(bucket, (this.userCounts.get(bucket) ?? 0) + 1)
-            return
-        }
-        this.userCounts.set(user, (this.userCounts.get(user) ?? 0) + 1)
+        const bucket =
+            user.length > 256 || (this.userCounts.size >= 10000 && !this.userCounts.has(user))
+                ? 'other'
+                : user
+        this.userCounts.set(bucket, (this.userCounts.get(bucket) ?? 0) + 1)
     }
 
     /** System-level metrics snapshot. */
@@ -386,7 +386,10 @@ export class MetricsAccumulator {
     private mergeToolMetrics(entries: [string, ToolMetrics][]): void {
         for (const [key, val] of entries) {
             if (FORBIDDEN_KEYS.has(key)) continue
-            const metricKey = !this.toolData.has(key) && this.toolData.size >= MAX_METRIC_KEYS ? 'other' : key
+            const metricKey =
+                key.length > 256 || (!this.toolData.has(key) && this.toolData.size >= MAX_METRIC_KEYS)
+                    ? 'other'
+                    : key
             const existing = this.toolData.get(metricKey)
             const valMs = val.lastCalledAt !== null ? Date.parse(val.lastCalledAt) : null
             const safeValMs = valMs !== null && Number.isFinite(valMs) ? valMs : null
@@ -441,7 +444,10 @@ export class MetricsAccumulator {
             if (parsed.userCounts) {
                 for (const [key, val] of parsed.userCounts) {
                     if (FORBIDDEN_KEYS.has(key)) continue
-                    const userKey = !this.userCounts.has(key) && this.userCounts.size >= 10000 ? 'other' : key
+                    const userKey =
+                        key.length > 256 || (!this.userCounts.has(key) && this.userCounts.size >= 10000)
+                            ? 'other'
+                            : key
                     this.userCounts.set(userKey, (this.userCounts.get(userKey) ?? 0) + val)
                 }
             }

@@ -28,7 +28,7 @@ import {
     PROJECT_KEY_CONTROL_CHAR_RE,
 } from '../../utils/write-scope.js'
 import type { ProjectRegistryEntry } from '../../types/index.js'
-import { isRecord } from '../../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { dumpConfigAndExit } from '../dump-config.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { formatCliError } from './cli-output.js'
@@ -63,7 +63,7 @@ export function parsePositiveCliProjectNumber(raw: unknown): number {
 
 /** Narrow a raw `projectRegistry` object into validated entries, dropping forbidden keys. */
 export function extractStoredProjectRegistry(raw: unknown): Record<string, StoredProjectEntry> {
-    const out: Record<string, StoredProjectEntry> = {}
+    const out = createNullProtoRecord<StoredProjectEntry>()
     if (!isRecord(raw)) return out
     for (const [k, v] of Object.entries(raw)) {
         if (isForbiddenProjectKey(k) || !isRecord(v) || typeof v['path'] !== 'string') continue

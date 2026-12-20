@@ -407,7 +407,7 @@ chmod 700 /shared/team-data
 ## 🔄 **CI/CD Security**
 
 - ✅ **CodeQL analysis** - automated static analysis on push/PR
-- ✅ **Trivy container scanning** - Docker image vulnerability detection (least-privilege permissions: `contents: read`, `security-events: write`, `issues: write`, `persist-credentials: false` across all workflows including `codeql.yml`, `docker-publish.yml`, `lint-and-test.yml`, `publish-npm.yml`, `secrets-scanning.yml`, `e2e.yml`, `dockerfile-patch-drift.yml`, and `security-update.yml`, awaited `github.rest.issues.create`, `secrets.env` excluded in `.dockerignore`, PR issue creation gated off in `security-update.yml`, and least-privilege caller scopes in `gatekeeper.yml` / `docker-publish.yml`)
+- ✅ **Trivy container scanning** - Docker image vulnerability detection (least-privilege top-level `contents: read` permissions with per-job grants such as `security-events: write`, `issues: write`, and `deployments: write` on `docker-publish.yml` `merge-and-push`, `persist-credentials: false` across all workflows including `codeql.yml`, `docker-publish.yml`, `lint-and-test.yml`, `publish-npm.yml`, `secrets-scanning.yml`, `e2e.yml`, `dockerfile-patch-drift.yml`, and `security-update.yml`, awaited `github.rest.issues.create`, `secrets.env` excluded in `.dockerignore`, PR issue creation gated off in `security-update.yml`, and least-privilege caller scopes in `gatekeeper.yml` / `docker-publish.yml`)
 - ✅ **TruffleHog** - secret scanning on push/PR
 - ✅ **pnpm audit** - dependency vulnerability checking
 
