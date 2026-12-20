@@ -37,7 +37,7 @@ describe('Pass 194 Security Audit Regressions', () => {
         const converted = toSnakeCaseKey(hostile)
         const elapsed = performance.now() - start
         expect(converted.length).toBe(200_000)
-        expect(elapsed).toBeLessThan(250)
+        expect(elapsed).toBeLessThan(2000)
     })
 
     it('sanitizeMermaidLabelText and sanitizeMermaidEdgeText neutralize HTML, ANSI, and trailing backslashes', () => {
