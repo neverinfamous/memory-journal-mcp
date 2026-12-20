@@ -204,8 +204,9 @@ function isDirectChildOfSystemTmp(cwd: string): boolean {
 }
 
 /**
- * [INTENT]: Trusted-first CLI resolver prioritizing `projectRegistry['memory-journal-mcp']` and
- * vendored self-package roots ahead of `cwd`/sibling/global-store/absolute-`PATH` probing to block untrusted repo hijacking.
+ * [INTENT]: Trusted-first CLI resolver prioritizing `projectRegistry['memory-journal-mcp']`,
+ * vendored self-package roots, global stores, and absolute `PATH` binaries ahead of `cwd`/sibling
+ * probing to block untrusted repo hijacking.
  */
 export function resolveMemoryJournalCli(
   cwd: string,
@@ -215,6 +216,12 @@ export function resolveMemoryJournalCli(
   if (registryCli !== null) return { command: 'node', prefixArgs: [registryCli] };
   const selfCli = resolveSelfPackagedCli();
   if (selfCli !== null) return { command: 'node', prefixArgs: [selfCli] };
+  const globalCli = findGlobalStoreCli(findCliInNodeModules);
+  if (globalCli !== null) return { command: 'node', prefixArgs: [globalCli] };
+  const pathCli = findPathEnvCli(findCliInNodeModules);
+  if (pathCli !== null) return { command: 'node', prefixArgs: [pathCli] };
+  const winBin = findWin32PathBinary(isRegularNonSymlinkFile);
+  if (winBin !== null) return { command: winBin, prefixArgs: [] };
   const localCli = path.join(cwd, 'dist', 'cli.js');
   if (isTrustedPackageCli(localCli, cwd)) return { command: 'node', prefixArgs: [localCli] };
   // [BOUNDARY]: Block sibling ../memory-journal-mcp hijacking when cwd is a direct child of shared os.tmpdir().
@@ -223,12 +230,6 @@ export function resolveMemoryJournalCli(
     const siblingCli = path.join(siblingMjDir, 'dist', 'cli.js');
     if (isTrustedPackageCli(siblingCli, siblingMjDir)) return { command: 'node', prefixArgs: [siblingCli] };
   }
-  const globalCli = findGlobalStoreCli(findCliInNodeModules);
-  if (globalCli !== null) return { command: 'node', prefixArgs: [globalCli] };
-  const pathCli = findPathEnvCli(findCliInNodeModules);
-  if (pathCli !== null) return { command: 'node', prefixArgs: [pathCli] };
-  const winBin = findWin32PathBinary(isRegularNonSymlinkFile);
-  if (winBin !== null) return { command: winBin, prefixArgs: [] };
   return { command: 'memory-journal-mcp', prefixArgs: [] };
 }
 
