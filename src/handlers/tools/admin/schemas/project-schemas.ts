@@ -93,10 +93,10 @@ export const DeleteProjectSchemaMcp = z
 
 function resolveProjectNameAlias(obj: Record<string, unknown>): string | undefined {
     for (const key of ['project_name', 'project', 'repo', 'repo_name'] as const) {
-        if (key in obj && typeof obj[key] === 'string') return obj[key]
+        if (Object.hasOwn(obj, key) && typeof obj[key] === 'string') return obj[key]
     }
     for (const key of ['project_number', 'id'] as const) {
-        const val = key in obj ? obj[key] : undefined
+        const val = Object.hasOwn(obj, key) ? obj[key] : undefined
         if (typeof val === 'string' || typeof val === 'number') return String(val)
     }
     return undefined

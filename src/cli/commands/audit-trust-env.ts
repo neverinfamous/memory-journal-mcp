@@ -304,12 +304,13 @@ export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<str
         const chunks: Buffer[] = []
         let total = 0
         let settled = false
+        const detachRef: { fn?: () => void } = {}
         const timers = createStdinTimerController(idleTimeoutMs, totalTimeoutMs, (err) => {
             fail(err)
         })
         const cleanup = (): void => {
             timers.clearAll()
-            detach()
+            detachRef.fn?.()
         }
         const fail = (err: Error): void => {
             if (settled) return
@@ -318,7 +319,7 @@ export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<str
             destroyReadableStream(stream)
             reject(err)
         }
-        const detach = attachBoundedStdinListeners(stream, {
+        detachRef.fn = attachBoundedStdinListeners(stream, {
             onData: (chunk) => {
                 if (settled) return
                 timers.resetIdle()
