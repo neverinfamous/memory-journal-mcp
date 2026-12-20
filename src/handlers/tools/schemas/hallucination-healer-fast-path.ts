@@ -59,7 +59,7 @@ const CANONICAL_AGENT_ENTRY_KEYS = new Set([
 
 const ANCHOR_ALIAS_KEYS_FOR_FAST_PATH = new Set([
     'anchorPath', 'path', 'file', 'file_path', 'filepath', 'filePath', 'value', 'target', 'uri', 'location',
-    'anchorType', 'type',
+    'anchorType', 'type', 'kind',
 ])
 const RELATIONSHIP_ALIAS_KEYS_FOR_FAST_PATH = new Set([
     'targetId', 'target_id', 'entry_id', 'entryId', 'toId', 'to', 'id',

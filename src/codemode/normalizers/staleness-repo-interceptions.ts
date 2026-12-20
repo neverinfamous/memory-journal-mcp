@@ -124,6 +124,7 @@ function normalizeStalenessRepoKey(
     return undefined
 }
 
+const CHECK_ENTRY_STALENESS_METHODS = new Set(['check_entry_staleness', 'checkEntryStaleness'])
 const GET_AUDIT_TRUST_METHODS = new Set(['get_audit_trust', 'getAuditTrust'])
 const RECORD_AUDIT_RUN_METHODS = new Set(['record_audit_run', 'recordAuditRun'])
 const AUDIT_KIND_METHODS = new Set([
@@ -149,6 +150,18 @@ function normalizeAuditTrustArgs(
     methodName: string,
     obj: Record<string, unknown>
 ): { error: Record<string, unknown> } | undefined {
+    if (CHECK_ENTRY_STALENESS_METHODS.has(methodName)) {
+        const hasPluralEntryIds =
+            (Object.hasOwn(obj, 'entry_ids') && obj['entry_ids'] !== undefined) ||
+            (Object.hasOwn(obj, 'entryIds') && obj['entryIds'] !== undefined)
+        if (hasPluralEntryIds) {
+            return stalenessRepoErr(
+                "🛠️ AUTONOMOUS HEALING: check_entry_staleness accepts a single 'entry_id' (number), not 'entry_ids'.",
+                "Call mj.git.checkEntryStaleness({ entry_id, workspace_id, include_downstream_impact: true }) per entry (5–8 calls per script) or omit 'entry_id' with 'limit' for a workspace scan."
+            )
+        }
+        return undefined
+    }
     if (GET_AUDIT_TRUST_METHODS.has(methodName)) {
         const hasSnakeScope = Object.hasOwn(obj, 'scope_paths') && obj['scope_paths'] !== undefined
         const hasCamelScope = Object.hasOwn(obj, 'scopePaths') && obj['scopePaths'] !== undefined

@@ -381,4 +381,46 @@ describe('Pass 92 Audit — Pass 13 Remediations', () => {
             expect(blank.error).toMatchObject({ success: false, code: 'VALIDATION_ERROR' })
         }
     })
+
+    it('does not bypass anchor kind healing on canonical CreateEntrySchema payloads', () => {
+        const parsed = CreateEntrySchema.parse({
+            content: 'Canonical payload with redundant anchor kind alias',
+            entry_type: 'project_decision',
+            workspace_id: 'memory-journal-mcp',
+            project_number: 5,
+            anchors: [{ anchor_path: 'src/index.ts', anchor_type: 'file', kind: 'file' }],
+        })
+        expect(parsed.anchors).toEqual([
+            { anchor_path: 'src/index.ts', anchor_type: 'file', status: 'pending' },
+        ])
+
+        expect(() =>
+            CreateEntrySchema.parse({
+                content: 'Canonical payload with conflicting anchor kind alias',
+                entry_type: 'project_decision',
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                anchors: [{ anchor_path: 'src/index.ts', anchor_type: 'file', kind: 'symbol' }],
+            })
+        ).toThrow()
+    })
+
+    it('emits autonomous healing error when check_entry_staleness receives plural entry_ids', () => {
+        for (const payload of [
+            { entry_ids: [19750, 19730], workspace_id: 'memory-journal-mcp' },
+            { entryIds: [19750], workspace_id: 'memory-journal-mcp' },
+        ]) {
+            const res = applyArgInterceptions('check_entry_staleness', [payload])
+            expect('error' in res).toBe(true)
+            if ('error' in res) {
+                expect(res.error).toMatchObject({
+                    success: false,
+                    code: 'VALIDATION_ERROR',
+                    recoverable: true,
+                })
+                expect(String(res.error['error'])).toContain('AUTONOMOUS HEALING')
+                expect(String(res.error['error'])).toContain('entry_id')
+            }
+        }
+    })
 })
