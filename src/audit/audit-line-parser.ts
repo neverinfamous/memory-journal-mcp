@@ -87,18 +87,12 @@ export const AUDIT_URI_KEY_PAIRS: readonly { key: string; baseKey: string }[] = 
     return pairs
 })()
 
-const AUDIT_URI_KEY_MAP: ReadonlyMap<string, string> = new Map(
-    AUDIT_URI_KEY_PAIRS.map(({ key, baseKey }) => [key, baseKey])
-)
-
-/** Lazily yield `(rawKey, canonicalKey, value)` entries for `AUDIT_URI_KEYS` and leading-underscore variants. */
+/** Lazily yield `(rawKey, canonicalKey, value)` entries in canonical `AUDIT_URI_KEY_PAIRS` precedence order. */
 export function* iterAuditUriEntries(
     rec: Record<string, unknown>
 ): IterableIterator<{ key: string; baseKey: string; val: unknown }> {
-    for (const key in rec) {
-        if (!Object.hasOwn(rec, key)) continue
-        const baseKey = AUDIT_URI_KEY_MAP.get(key)
-        if (baseKey !== undefined) {
+    for (const { key, baseKey } of AUDIT_URI_KEY_PAIRS) {
+        if (Object.hasOwn(rec, key)) {
             yield { key, baseKey, val: rec[key] }
         }
     }
@@ -457,8 +451,12 @@ function canonicalizeMemorySchemeUri(raw: string, allowBareBriefing = false): st
 
 export function findMemoryUriInArgs(args: unknown, allowBareBriefing = false): string | undefined {
     if (!isRecord(args)) return undefined
-    for (const { val } of iterAuditUriEntries(args)) {
+    for (const { baseKey, val } of iterAuditUriEntries(args)) {
         if (typeof val !== 'string') continue
+        if (baseKey === 'ServerName' || baseKey === 'server_name') {
+            const lower = val.trim().toLowerCase()
+            if (lower === 'memory-journal-mcp' || lower === 'memory-journal') continue
+        }
         const normalized = canonicalizeMemorySchemeUri(val, allowBareBriefing)
         if (normalized !== undefined) return normalized
     }

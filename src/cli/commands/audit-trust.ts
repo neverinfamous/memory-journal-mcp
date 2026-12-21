@@ -28,6 +28,7 @@ import { findBestMatchingPathEntry, findCanonicalRegistryKey } from '../../utils
 import { defaultDbPath } from '../default-paths.js'
 import {
     discoverDefaultConfigPath,
+    hasSymlinkAncestorSync,
     isSafeCliPath,
     parseEnvProjectRegistry,
     readBoundedStdin,
@@ -184,6 +185,9 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     const resolvedConfigFile = hasExplicitConfig
         ? path.resolve(rawConfigPath)
         : discoverDefaultConfigPath(request.cwd)
+    if (!isSafeCliPath(resolvedConfigFile) || hasSymlinkAncestorSync(resolvedConfigFile)) {
+        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
+    }
     let configObj: Record<string, unknown> | undefined
     try {
         configObj = readCachedConfigObject(resolvedConfigFile)
@@ -218,7 +222,7 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     const candidateDb = fromConfig
         ? resolveCfgDb(rawCandidateDb)
         : path.resolve(request.cwd, rawCandidateDb)
-    if (!isSafeCliPath(candidateDb)) {
+    if (!isSafeCliPath(candidateDb) || hasSymlinkAncestorSync(candidateDb)) {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
     }
     const dbStat = fs.lstatSync(candidateDb, { throwIfNoEntry: false })

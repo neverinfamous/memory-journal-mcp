@@ -32,6 +32,7 @@ import { findCanonicalRegistryKey } from '../../utils/workspace-registry-match.j
 import { defaultDbPath } from '../default-paths.js'
 import {
     discoverDefaultConfigPath,
+    hasSymlinkAncestorSync,
     isSafeCliPath,
     parseEnvProjectRegistry,
     readBoundedStdin,
@@ -62,9 +63,15 @@ function resolveRecordDbAndRegistry(
     configPath?: string
 ): { dbPath: string; registry: Record<string, ProjectRegistryEntry> | undefined } {
     const hasExplicitConfig = configPath !== undefined && configPath.trim() !== ''
+    if (hasExplicitConfig && !isSafeCliPath(configPath.trim())) {
+        throw new ValidationError('Unsafe config path rejected.')
+    }
     const resolvedConfigFile = hasExplicitConfig
         ? path.resolve(configPath.trim())
         : discoverDefaultConfigPath(cwd)
+    if (!isSafeCliPath(resolvedConfigFile) || hasSymlinkAncestorSync(resolvedConfigFile)) {
+        throw new ValidationError('Unsafe resolved config path rejected.')
+    }
     let configObj: Record<string, unknown> | undefined
     try {
         configObj = readCachedConfigObject(resolvedConfigFile)
@@ -99,7 +106,7 @@ function resolveRecordDbAndRegistry(
     const candidateDb = fromConfig
         ? resolveCfgDb(rawCandidateDb)
         : path.resolve(cwd, rawCandidateDb)
-    if (!isSafeCliPath(candidateDb)) {
+    if (!isSafeCliPath(candidateDb) || hasSymlinkAncestorSync(candidateDb)) {
         throw new ValidationError('Unsafe resolved database path rejected.')
     }
     const dbStat = fs.lstatSync(candidateDb, { throwIfNoEntry: false })

@@ -11,7 +11,12 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { withScopedSqlCipherEnv } from '../src/cli/commands/audit-trust-env.js'
+import {
+    hasSymlinkAncestorSync,
+    isSafeCliPath,
+    withScopedSqlCipherEnv,
+} from '../src/cli/commands/audit-trust-env.js'
+import { isForbiddenProjectKey, isValidProjectPath } from '../src/utils/project-registry-guards.js'
 import { formatCliError, stripAnsiAndControlChars } from '../src/cli/commands/cli-output.js'
 import { defaultDbPath } from '../src/cli/default-paths.js'
 import { DatabaseAdapter } from '../src/database/sqlite-adapter/database-adapter.js'
@@ -66,29 +71,24 @@ function parseCliArgs(rawArgv: readonly string[]): CliOptions {
         allowPositionals: false,
     })
     const v = parsed.values
-    if (v.config !== undefined && v.config.trim() === '') {
-        throw new Error('Flag --config cannot be empty.')
-    }
-    if (v.db !== undefined && v.db.trim() === '') {
-        throw new Error('Flag --db cannot be empty.')
-    }
-    if (v.workspace !== undefined && v.workspace.trim() === '') {
-        throw new Error('Flag --workspace cannot be empty.')
-    }
+    if (v.config !== undefined && v.config.trim() === '') throw new Error('Flag --config cannot be empty.')
+    if (v.db !== undefined && v.db.trim() === '') throw new Error('Flag --db cannot be empty.')
+    if (v.workspace !== undefined && v.workspace.trim() === '') throw new Error('Flag --workspace cannot be empty.')
     let limit = 500
     if (v.limit !== undefined) {
         const parsedLimit = parseCanonicalPositiveInt(v.limit)
-        if (parsedLimit === undefined || parsedLimit > 5000) {
-            throw new Error('Flag --limit must be a positive integer between 1 and 5000.')
-        }
+        if (parsedLimit === undefined || parsedLimit > 5000) throw new Error('Flag --limit must be a positive integer between 1 and 5000.')
         limit = parsedLimit
     }
+    const resolveSafe = (raw: string, flag: string): string => {
+        const trimmed = raw.trim()
+        if (!isSafeCliPath(trimmed)) throw new Error(`Unsafe ${flag} path rejected.`)
+        return path.resolve(trimmed)
+    }
     return {
-        apply: v.apply,
-        json: v.json,
-        help: v.help,
-        ...(v.config !== undefined ? { configPath: path.resolve(v.config.trim()) } : {}),
-        ...(v.db !== undefined ? { dbPath: path.resolve(v.db.trim()) } : {}),
+        apply: v.apply, json: v.json, help: v.help,
+        ...(v.config !== undefined ? { configPath: resolveSafe(v.config, '--config') } : {}),
+        ...(v.db !== undefined ? { dbPath: resolveSafe(v.db, '--db') } : {}),
         ...(v.workspace !== undefined ? { workspaceId: v.workspace.trim() } : {}),
         limit,
     }
@@ -136,41 +136,36 @@ function extractCandidateSha(autoContextRaw: unknown, content: string): string |
     return fallback?.[1] ?? null
 }
 
-function loadConfigAndRegistry(explicitConfig?: string): {
-    dbPath: string
-    repoPaths: Map<string, string>
-} {
+function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoPaths: Map<string, string> } {
     const cfgFile = explicitConfig ?? resolveRegistryConfigPath()
+    if (!isSafeCliPath(cfgFile) || hasSymlinkAncestorSync(cfgFile)) throw new Error(`Unsafe config path: ${cfgFile}`)
     let cfgObj: Record<string, unknown> | undefined
-    try {
-        cfgObj = readCachedConfigObject(cfgFile)
-    } catch (err: unknown) {
+    try { cfgObj = readCachedConfigObject(cfgFile) } catch (err: unknown) {
         if (explicitConfig !== undefined) throw err
-        cfgObj = undefined
     }
-    const rawCfgDb =
-        (typeof cfgObj?.['db'] === 'string' && cfgObj['db'].trim() !== '' ? cfgObj['db'].trim() : undefined) ??
-        (typeof cfgObj?.['database'] === 'string' && cfgObj['database'].trim() !== ''
-            ? cfgObj['database'].trim()
-            : undefined) ??
-        (typeof cfgObj?.['dbPath'] === 'string' && cfgObj['dbPath'].trim() !== ''
-            ? cfgObj['dbPath'].trim()
-            : undefined)
+    const pickStr = (k: string): string | undefined =>
+        typeof cfgObj?.[k] === 'string' && cfgObj[k].trim() !== '' ? cfgObj[k].trim() : undefined
+    const rawCfgDb = pickStr('db') ?? pickStr('database') ?? pickStr('dbPath')
     const envDb = process.env['DB_PATH']?.trim()
-    const resolvedDb =
-        explicitConfig !== undefined && rawCfgDb !== undefined
-            ? path.resolve(path.dirname(cfgFile), rawCfgDb)
-            : envDb !== undefined && envDb !== ''
-              ? path.resolve(envDb)
-              : rawCfgDb !== undefined
-                ? path.resolve(path.dirname(cfgFile), rawCfgDb)
-                : path.resolve(defaultDbPath)
+    const baseCfg = explicitConfig !== undefined && rawCfgDb !== undefined ? rawCfgDb : undefined
+    const rawDbSel = baseCfg ?? (envDb !== undefined && envDb !== '' ? envDb : rawCfgDb)
+    if (rawDbSel !== undefined && !isSafeCliPath(rawDbSel)) throw new Error('Unsafe database path rejected.')
+    const resolvedDb = baseCfg !== undefined ? path.resolve(path.dirname(cfgFile), baseCfg)
+        : envDb !== undefined && envDb !== '' ? path.resolve(envDb)
+        : rawCfgDb !== undefined ? path.resolve(path.dirname(cfgFile), rawCfgDb) : path.resolve(defaultDbPath)
     const repoPaths = new Map<string, string>()
+    const ancestorCache = new Map<string, boolean>()
     const rawReg = isRecord(cfgObj?.['projectRegistry']) ? cfgObj['projectRegistry'] : undefined
     if (rawReg !== undefined) {
         for (const [ws, val] of Object.entries(rawReg)) {
-            if (isRecord(val) && typeof val['path'] === 'string' && val['path'].trim() !== '') {
-                repoPaths.set(ws, path.resolve(path.dirname(cfgFile), val['path'].trim()))
+            if (isForbiddenProjectKey(ws) || !isRecord(val) || typeof val['path'] !== 'string') continue
+            const p = val['path'].trim()
+            if (p === '' || !isSafeCliPath(p)) continue
+            const resolved = path.resolve(path.dirname(cfgFile), p)
+            if (!isValidProjectPath(resolved) || hasSymlinkAncestorSync(resolved, ancestorCache)) continue
+            const repoStat = fs.lstatSync(resolved, { throwIfNoEntry: false })
+            if (repoStat !== undefined && !repoStat.isSymbolicLink() && repoStat.isDirectory()) {
+                repoPaths.set(ws, resolved)
             }
         }
     }
@@ -421,6 +416,7 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
     }
     const { dbPath: cfgDbPath, repoPaths } = loadConfigAndRegistry(options.configPath)
     const dbPath = options.dbPath ?? cfgDbPath
+    if (!isSafeCliPath(dbPath) || hasSymlinkAncestorSync(dbPath)) throw new Error(`Unsafe database path: ${dbPath}`)
     const stat = await fs.promises.lstat(dbPath).catch(() => null)
     if (stat === null) throw new Error(`Database file does not exist: ${dbPath}`)
     if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`Database path must be a regular non-symlink file: ${dbPath}`)

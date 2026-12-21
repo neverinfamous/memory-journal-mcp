@@ -397,12 +397,13 @@ function resolveTargetMemoryUri(
             ? findMemoryUriInArgs(args, allowBareBriefing)
             : undefined
     return (
-        rawArgUri ??
         (sensitiveTarget !== undefined && /^memory:\/\//i.test(sensitiveTarget)
             ? `memory://${sensitiveTarget.slice('memory://'.length)}`
-            : /^memory:\/\//i.test(toolName)
-              ? `memory://${toolName.slice('memory://'.length)}`
-              : undefined)
+            : undefined) ??
+        rawArgUri ??
+        (/^memory:\/\//i.test(toolName)
+            ? `memory://${toolName.slice('memory://'.length)}`
+            : undefined)
     )
 }
 

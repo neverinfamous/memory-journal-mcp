@@ -8,7 +8,7 @@ services:
     container_name: mj-dozzle
     restart: unless-stopped
     ports:
-      - "8082:8080"
+      - "127.0.0.1:8082:8080"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - dozzle_data:/data
@@ -30,9 +30,9 @@ services:
     container_name: mj-prometheus
     restart: unless-stopped
     ports:
-      - "9091:9090"
+      - "127.0.0.1:9091:9090"
     volumes:
-      - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
     extra_hosts:
       - "host.docker.internal:${MJ_SCRAPE_HOST:-host-gateway}"
@@ -54,10 +54,10 @@ services:
     container_name: mj-grafana
     restart: unless-stopped
     ports:
-      - "3002:3000"
+      - "127.0.0.1:3002:3000"
     volumes:
-      - ./config/grafana/provisioning:/etc/grafana/provisioning
-      - ./config/grafana/dashboards:/var/lib/grafana/dashboards
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
     stop_grace_period: 30s
     mem_limit: 512m
     logging:
@@ -77,7 +77,7 @@ services:
     container_name: mj-loki
     restart: unless-stopped
     ports:
-      - "3102:3100"
+      - "127.0.0.1:3102:3100"
     command: -config.file=/etc/loki/local-config.yaml
     environment:
       - GOMEMLIMIT=400MiB
@@ -113,9 +113,13 @@ services:
       retries: 3
       start_period: 10s
 
+  # [BOUNDARY] Opt-in (`--profile datadog`) privileged WSL2 eBPF System Probe dev agent.
+  # Required host namespaces/caps (`SYS_ADMIN`, `pid: host`, `cgroup: host`) for eBPF NPM;
+  # publishes zero host ports and mounts `/sys/kernel/debug` read-only.
   datadog-unified:
     image: gcr.io/datadoghq/agent:7.86.3
     container_name: mj-datadog-unified
+    profiles: ["datadog"]
     restart: unless-stopped
     pid: host
     cgroup: host
@@ -165,7 +169,7 @@ services:
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
       - /etc/passwd:/host/etc/passwd:ro
       - /etc/os-release:/host/etc/os-release:ro
-      - /sys/kernel/debug:/sys/kernel/debug
+      - /sys/kernel/debug:/sys/kernel/debug:ro
       - ./config/datadog-integration-configs:/etc/datadog-agent/conf.d:ro
       - ../../logs:/var/log/memory-journal-mcp:ro
     networks:

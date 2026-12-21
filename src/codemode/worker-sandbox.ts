@@ -356,6 +356,20 @@ export class WorkerSandbox {
         })
     }
 
+    private ensureWorkerInitialized(): SandboxResult | null {
+        if (this.worker) return null
+        try {
+            this.initWorker()
+            return null
+        } catch (err: unknown) {
+            return {
+                success: false,
+                error: sanitizeErrorForLogging(err instanceof Error ? err.message : String(err)),
+                metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+            }
+        }
+    }
+
     /**
      * [INVARIANT] Never rejects on busy/timeout/OOM/`DataCloneError`; returns `{ success: false }` `SandboxResult`.
      */
@@ -386,7 +400,8 @@ export class WorkerSandbox {
         }
 
         const effectiveTimeout = resolveEffectiveSandboxTimeout(timeoutMs, this.options.timeoutMs)
-        if (!this.worker) this.initWorker()
+        const initFailure = this.ensureWorkerInitialized()
+        if (initFailure !== null) return initFailure
         this.isBusy = true
         this.executionId++
         const startTime = performance.now()

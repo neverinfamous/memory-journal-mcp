@@ -3,8 +3,8 @@ import { parseToolFilter } from '../../filtering/tool-filter.js'
 import { ConfigurationError, ValidationError } from '../../types/errors.js'
 import { isRecord } from '../../utils/type-guards.js'
 
-const SAFE_TOOL_FILTER_CHARS_RE = /^[A-Za-z0-9_+,\s-]+$/
-const WIN_CMD_METACHAR_RE = /[&|<>^%!"]/
+const SAFE_TOOL_FILTER_CHARS_RE = /^[A-Za-z0-9_+, -]+$/
+const WIN_CMD_METACHAR_RE = /[&|<>^%!"\r\n\0();]/
 
 export const INIT_AGENT_CLIENTS = [
     'antigravity',

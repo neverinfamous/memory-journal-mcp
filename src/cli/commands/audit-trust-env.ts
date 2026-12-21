@@ -177,9 +177,27 @@ export function discoverDefaultConfigPath(cwd: string, env: NodeJS.ProcessEnv = 
     return resolveRegistryConfigPath()
 }
 
+export function hasSymlinkAncestorSync(targetPath: string, cache?: Map<string, boolean>): boolean {
+    let cur = path.dirname(path.resolve(targetPath))
+    while (true) {
+        const cached = cache?.get(cur)
+        if (cached !== undefined) return cached
+        const st = fs.lstatSync(cur, { throwIfNoEntry: false })
+        if (st !== undefined && (st.isSymbolicLink() || !st.isDirectory())) {
+            cache?.set(cur, true)
+            return true
+        }
+        cache?.set(cur, false)
+        const parent = path.dirname(cur)
+        if (parent === cur) break
+        cur = parent
+    }
+    return false
+}
+
 export function parseEnvProjectRegistry(env: NodeJS.ProcessEnv = process.env): Record<string, unknown> | undefined {
     const raw = env['PROJECT_REGISTRY']?.trim()
-    if (raw === undefined || raw === '' || raw.length > 5 * 1024 * 1024) return undefined
+    if (raw === undefined || raw === '' || raw.length > 51_200) return undefined
     try {
         const parsed: unknown = JSON.parse(raw)
         if (!isRecord(parsed)) return undefined

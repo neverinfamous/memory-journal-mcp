@@ -230,7 +230,7 @@ export const CreateEntrySchemaMcp = z.preprocess(
             anchor_path: z.string(),
             anchor_type: z.string(),
             status: z.string().optional().default('pending'),
-        })).optional().describe('Files or symbols linked to this entry (`[{ anchor_path: "src/foo.ts", anchor_type: "file" }]`). Stale/invalid anchors reduce entry importance.'),
+        }).strict()).optional().describe('Files or symbols linked to this entry (`[{ anchor_path: "src/foo.ts", anchor_type: "file" }]`). Stale/invalid anchors reduce entry importance.'),
         share_with_team: z.boolean().optional().default(false).describe('If true, saves a copy of this entry to the Team database (if configured) using your team alias'),
         auto_link: z
             .boolean()
@@ -248,7 +248,7 @@ export const CreateEntrySchemaMcp = z.preprocess(
                         targetId: relaxedNumber(),
                         relationType: z.string().optional().default('references'),
                         description: z.string().max(2000).optional(),
-                    })
+                    }).strict()
                 )
             )
         ).optional().describe('Optional array of `{ targetId, relationType, description? }` links to previous entries. Canonical types: "evolves_from", "references", "implements", "clarifies", "response_to", "blocked_by", "resolved", "caused"'),
