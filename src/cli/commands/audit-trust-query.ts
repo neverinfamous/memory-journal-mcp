@@ -147,6 +147,9 @@ function resolveQueryDbAndRegistry(
             `Failed to read config file '${resolvedConfigFile}': ${err instanceof Error ? err.message : String(err)}`
         )
     }
+    if (hasExplicitConfig && configObj === undefined) {
+        throw new ValidationError(`Config file not found: '${resolvedConfigFile}'.`)
+    }
     const envDb = process.env['DB_PATH']?.trim()
     const pickStr = (k: string): string | undefined =>
         typeof configObj?.[k] === 'string' && configObj[k].trim() !== '' ? configObj[k].trim() : undefined

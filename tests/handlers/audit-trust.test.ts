@@ -1208,6 +1208,26 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             await expect(
                 resolveStagedAuditTrustInProcess({ cwd: tmpDir, configPath: relCfg, stagedPaths: ['src/a.ts'] })
             ).resolves.toMatchObject({ mode: 'fallback' })
+
+            await expect(
+                queryAuditRunsFromPayload({ cwd: tmpDir, config_path: 'missing.config.json', workspaces: ['my-ws'] })
+            ).resolves.toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                error: expect.stringMatching(/Config file not found/i),
+            })
+
+            await expect(
+                recordAuditRunFromPayload({ cwd: tmpDir, config_path: 'missing.config.json' })
+            ).resolves.toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                error: expect.stringMatching(/Config file not found/i),
+            })
+
+            await expect(
+                resolveStagedAuditTrustInProcess({ cwd: tmpDir, configPath: 'missing.config.json', stagedPaths: ['src/a.ts'] })
+            ).resolves.toMatchObject({ mode: 'fallback' })
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true })
         }

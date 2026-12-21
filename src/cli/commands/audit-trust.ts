@@ -173,6 +173,9 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     } catch {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
     }
+    if (hasExplicitConfig && configObj === undefined) {
+        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
+    }
     const envDb = process.env['DB_PATH']?.trim()
     const rawCfgDb =
         (typeof configObj?.['db'] === 'string' && configObj['db'].trim() !== ''

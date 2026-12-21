@@ -144,6 +144,7 @@ function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoP
         const code = isRecord(err) && typeof err['code'] === 'string' ? err['code'] : undefined
         if (explicitConfig !== undefined || code !== 'ENOENT') throw err
     }
+    if (explicitConfig !== undefined && cfgObj === undefined) throw new Error(`Config file not found: ${cfgFile}`)
     const pickStr = (k: string): string | undefined =>
         typeof cfgObj?.[k] === 'string' && cfgObj[k].trim() !== '' ? cfgObj[k].trim() : undefined
     const rawCfgDb = pickStr('db') ?? pickStr('database') ?? pickStr('dbPath')
