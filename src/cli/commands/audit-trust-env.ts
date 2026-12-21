@@ -174,7 +174,7 @@ export function discoverDefaultConfigPath(cwd: string, env: NodeJS.ProcessEnv = 
         if (!isSafeCliPath(envCfg)) {
             throw new Error('Invalid MEMORY_JOURNAL_CONFIG path.')
         }
-        return path.resolve(envCfg)
+        return path.resolve(cwd, envCfg)
     }
     const home = os.homedir()
     const candidates = [
