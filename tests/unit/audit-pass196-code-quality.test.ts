@@ -223,6 +223,13 @@ describe('audit pass 196 code-quality regressions', () => {
             expect(outerVsNested['workspace_id']).toBe('ws-a')
             expect(outerVsNested['entry_workspace_id']).toBe('ws-b')
 
+            const outerCamelVsNestedSnake = convertKeysToSnakeCase(
+                { workspaceId: 'repo-b', entry: { workspace_id: 'repo-a', content: 'hi' } },
+                'createEntry'
+            )
+            expect(outerCamelVsNestedSnake['workspace_id']).toBe('repo-b')
+            expect(outerCamelVsNestedSnake['entry_workspace_id']).toBe('repo-a')
+
             const intraEntry = convertKeysToSnakeCase(
                 { entry: { project_number: 5, projectNumber: 9, content: 'hi' } },
                 'createEntry'

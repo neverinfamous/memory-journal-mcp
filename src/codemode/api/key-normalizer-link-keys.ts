@@ -295,7 +295,7 @@ export function unwrapNestedEntryOrFilterRecord(
         const snakeK = toSnakeCaseKey(k)
         if (outerSnakeVals.has(snakeK)) {
             if (outerSnakeVals.get(snakeK) !== v) {
-                const targetKey = !Object.hasOwn(cloned, k) ? k : `${containerKey}_${k}`
+                const targetKey = `${containerKey}_${k}`
                 if (!FORBIDDEN_DYNAMIC_KEYS.has(targetKey)) cloned[targetKey] = v
             }
             continue
