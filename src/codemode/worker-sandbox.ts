@@ -357,7 +357,7 @@ export class WorkerSandbox {
     }
 
     /**
-     * Execute code in the worker thread with RPC bridge.
+     * [INVARIANT] Never rejects on busy/timeout/OOM/`DataCloneError`; returns `{ success: false }` `SandboxResult`.
      */
     async execute(
         code: string,

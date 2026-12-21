@@ -61,7 +61,7 @@ export function parsePositiveCliProjectNumber(raw: unknown): number {
     return parsed
 }
 
-/** Narrow a raw `projectRegistry` object into validated entries, dropping forbidden keys. */
+/** Narrow a raw `projectRegistry` object into validated entries, dropping forbidden keys, non-string `path`, and invalid `audit_profile`/`audit_matchers`. */
 export function extractStoredProjectRegistry(raw: unknown): Record<string, StoredProjectEntry> {
     const out = createNullProtoRecord<StoredProjectEntry>()
     if (!isRecord(raw)) return out
@@ -179,6 +179,7 @@ export function withIsolatedProjectConfigEnv<T>(
         }
         let targetConfigPath = explicitConfig
         if (fs.lstatSync(explicitConfig, { throwIfNoEntry: false }) === undefined) {
+            // [INTENT] Temp empty config prevents ambient config discovery when `--config` does not exist yet (removed in finally).
             tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-proj-cfg-'))
             targetConfigPath = path.join(tempDir, 'memory-journal.config.json')
             fs.writeFileSync(targetConfigPath, '{}', { encoding: 'utf-8', flag: 'wx', mode: 0o600 })

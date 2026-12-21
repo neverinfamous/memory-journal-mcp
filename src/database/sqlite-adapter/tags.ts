@@ -374,7 +374,6 @@ export class TagsManager {
         if (!targetRow) throw new QueryError(`Failed to get or create target tag: ${targetTag}`)
         const targetTagId = targetRow.id
 
-        // Clean orphaned entry_tags for targetTagId (sourceTagId was already cleaned in resolveSourceTagId)
         db.prepare(
             `DELETE FROM entry_tags WHERE tag_id = ? AND NOT EXISTS (SELECT 1 FROM memory_journal mj WHERE mj.id = entry_tags.entry_id)`
         ).run(targetTagId)

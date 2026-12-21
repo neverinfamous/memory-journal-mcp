@@ -97,7 +97,7 @@ function resolveRealTargetPath(targetInput: string): string {
 
     if (!existingRealPath) {
         try {
-            existingRealPath = fs.realpathSync.native(currentDir) // root resolution
+            existingRealPath = fs.realpathSync.native(currentDir)
         } catch {
             existingRealPath = currentDir
         }

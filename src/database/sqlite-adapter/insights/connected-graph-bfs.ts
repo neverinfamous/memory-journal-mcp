@@ -222,7 +222,7 @@ function selectGraphCandidateIds(
     const allVisitedIds = cappedCandidates.map(([id]) => id)
     // [INVARIANT] Every ID in `allVisitedIds` already passed deleted_at, workspace, and project
     // filters in `queryConnectedGraphEntries` and `collectBfsVisitedDistances`, and is ordered by
-    // final (dist ASC, id DESC) priority. Query `entry_tags` directly with 500-param buckets and
+    // final (dist ASC, id DESC) priority. Query `entry_tags` directly with 480-param buckets (SCOPED_IN_PARAM_BUCKETS) and
     // stop early once non-cross-workspace selection hits `effectiveCap`.
     for (const { placeholders, params } of bucketInParams(allVisitedIds, SCOPED_IN_PARAM_BUCKETS)) {
         const tagRows = db

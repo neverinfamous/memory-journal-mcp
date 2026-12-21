@@ -29,9 +29,6 @@ function isAuditLoggerLike(val: unknown): val is AuditLogger {
     return isRecord(val) && typeof val['logDenial'] === 'function'
 }
 
-/**
- * Message format for MCP prompts
- */
 export interface PromptMessage {
     role: string
     content: {
@@ -40,9 +37,6 @@ export interface PromptMessage {
     }
 }
 
-/**
- * Internal prompt definition with db handler
- */
 export interface InternalPromptDef {
     name: string
     description: string
@@ -71,9 +65,6 @@ let cachedAllPromptDefs: readonly InternalPromptDef[] | null = null
 let cachedPromptMap: ReadonlyMap<string, InternalPromptDef> | null = null
 let cachedPublicPrompts: readonly object[] | null = null
 
-/**
- * Get all prompt definitions for MCP list
- */
 export function getPrompts(): object[] {
     cachedPublicPrompts ??= ensurePromptDefs().map((def) => ({
         name: def.name,
@@ -85,9 +76,6 @@ export function getPrompts(): object[] {
     return [...cachedPublicPrompts]
 }
 
-/**
- * Execute a prompt by name
- */
 export function getPrompt(
     name: string,
     args: Record<string, string>,
@@ -143,9 +131,6 @@ function ensurePromptDefs(): readonly InternalPromptDef[] {
     return cachedAllPromptDefs
 }
 
-/**
- * Get all prompt definitions by composing sub-module definitions
- */
 export function getAllPromptDefinitions(): InternalPromptDef[] {
     return [...ensurePromptDefs()]
 }

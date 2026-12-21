@@ -204,6 +204,8 @@ function createExistingWorkspaceLookup(
 
 const BATCH_SHA_RE = /^[0-9a-f]{7,40}$/i
 
+// [SIDE-EFFECT] Spawns `git --no-optional-locks cat-file --batch-check` (15s timeout, 4 MiB cap).
+// [BOUNDARY] Fails closed by mapping invalid or unverified SHAs to null.
 async function batchVerifyRepoShasAsync(
     repoRoot: string,
     items: readonly { key: string; rawSha: string }[]

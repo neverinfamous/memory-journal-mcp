@@ -231,8 +231,7 @@ export function buildMcpServerEntry(params: {
         command = 'memory-journal-mcp'
         args = extraArgs.length > 0 ? extraArgs : undefined
     } else if (platform === 'win32') {
-        // [BOUNDARY] Windows MCP clients call shellless `spawn()`, where bare `npx` fails with ENOENT (`npx.cmd`);
-        // wrap `npx` via `cmd /c` while `vscode`/`copilot` additionally require `type: 'stdio'` / `tools: ['*']`.
+        // [BOUNDARY] Windows MCP clients call shellless `spawn()`, where bare `npx` fails with ENOENT (`npx.cmd`); wrap `npx` via `cmd /c`.
         command = 'cmd'
         args = ['/c', 'npx', '-y', 'memory-journal-mcp', ...extraArgs]
     } else {
@@ -240,6 +239,7 @@ export function buildMcpServerEntry(params: {
         args = ['-y', 'memory-journal-mcp', ...extraArgs]
     }
 
+    // [BOUNDARY] `vscode` and `copilot` require `type: 'stdio'` and `copilot` requires `tools: ['*']` on all platforms.
     const needsStdioType = params.agent === 'vscode' || params.agent === 'copilot'
     const needsCopilotTools = params.agent === 'copilot'
 

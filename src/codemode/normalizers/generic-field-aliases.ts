@@ -137,6 +137,7 @@ export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
             Reflect.deleteProperty(obj, key)
             continue
         }
+        // [INVARIANT] Preserve overpadded control-flag aliases and >64-char keys so strict validation rejects them.
         if (classifyControlFlagAlias(key) === 'overpadded' || key.length > 64) {
             continue
         }

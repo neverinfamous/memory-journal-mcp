@@ -7,7 +7,6 @@
  * This is the core of the `mode: 'auto'` default in `search_entries`.
  */
 
-/** Search mode types supported by search_entries */
 export type SearchMode = 'auto' | 'fts' | 'semantic' | 'hybrid'
 
 /** Pattern: quoted phrases indicating exact-match (FTS5) intent */

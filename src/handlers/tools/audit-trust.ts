@@ -1,3 +1,9 @@
+/**
+ * Audit-trust MCP tools (`record_audit_run`, `get_audit_trust`, `list_audit_runs`).
+ * [INTENT] Persists and queries SHA-ancestry audit trust with briefing cache invalidation.
+ * [BOUNDARY] Gates repo paths against `allowedIoRoots` under `networkTransport`, calls
+ * `clearBriefingAssuranceCache()`, and egress-fences non-canonical values via `fenceNonCanonicalRefOrKey`.
+ */
 import * as fsPromises from 'node:fs/promises'
 import * as path from 'node:path'
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'

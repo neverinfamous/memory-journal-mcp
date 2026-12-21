@@ -52,7 +52,7 @@ function recordInvocationMetrics(
     toolName: string,
     durationMs: number,
     args: Record<string, unknown>,
-    outputTokens: number,
+    getOutputTokens: () => number,
     isError: boolean,
     errorContext: 'error' | 'result'
 ): void {
@@ -61,7 +61,7 @@ function recordInvocationMetrics(
             toolName,
             durationMs,
             inputTokens: estimatePayloadTokens(args),
-            outputTokens,
+            outputTokens: getOutputTokens(),
             isError,
         })
     } catch (err) {
@@ -106,15 +106,22 @@ function reportToolErrorIssue(
     args: Record<string, unknown>,
     result: unknown
 ): void {
-    if (shouldThrottleNotFoundIssue(toolName, result)) return
-    const errField = isRecord(result) ? result['error'] : undefined
-    const errorMessage = typeof errField === 'string' ? errField : JSON.stringify(errField)
-    logAgentIssue({
-        source: 'MCP',
-        action: toolName,
-        input: args,
-        error: errorMessage,
-    })
+    try {
+        if (shouldThrottleNotFoundIssue(toolName, result)) return
+        const errField = isRecord(result) ? result['error'] : undefined
+        const errorMessage = typeof errField === 'string' ? errField : JSON.stringify(errField)
+        logAgentIssue({
+            source: 'MCP',
+            action: toolName,
+            input: args,
+            error: errorMessage,
+        })
+    } catch (err) {
+        logger.debug('Failed to log agent error issue', {
+            module: 'Metrics',
+            error: err instanceof Error ? err.message : String(err),
+        })
+    }
 }
 
 /**
@@ -141,16 +148,23 @@ export function wrapWithMetrics(
             isError = isErrorResult(result)
         } catch (err) {
             const durationMs = Math.round(performance.now() - start)
-            recordInvocationMetrics(accumulator, toolName, durationMs, args, 0, true, 'error')
-            logAgentIssue(
-                {
-                    source: 'MCP',
-                    action: toolName,
-                    input: args,
-                    error: err instanceof Error ? err.message : String(err),
-                },
-                err
-            )
+            recordInvocationMetrics(accumulator, toolName, durationMs, args, () => 0, true, 'error')
+            try {
+                logAgentIssue(
+                    {
+                        source: 'MCP',
+                        action: toolName,
+                        input: args,
+                        error: err instanceof Error ? err.message : String(err),
+                    },
+                    err
+                )
+            } catch (logErr) {
+                logger.debug('Failed to log agent exception issue', {
+                    module: 'Metrics',
+                    error: logErr instanceof Error ? logErr.message : String(logErr),
+                })
+            }
             throw err
         }
 
@@ -162,7 +176,7 @@ export function wrapWithMetrics(
             toolName,
             durationMs,
             args,
-            estimatePayloadTokens(result),
+            () => estimatePayloadTokens(result),
             suppressSilentProbe ? false : isError,
             'result'
         )

@@ -185,9 +185,6 @@ export const AnchorOutputSchema = z.object({
     reviewedAt: z.string().nullable().optional(),
 })
 
-/**
- * Importance score breakdown schema.
- */
 export const ImportanceBreakdownSchema = z.object({
     significance: z.number(),
     relationships: z.number(),
@@ -221,9 +218,6 @@ export const FeedbackSummaryOutputSchema = z.object({
     netNegativeEntries: z.number(),
 })
 
-/**
- * Tag with usage count.
- */
 export const TagOutputSchema = z
     .object({
         name: z.string(),

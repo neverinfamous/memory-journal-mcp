@@ -65,9 +65,6 @@ export const REVIEW_DIMENSIONS = [
     },
 ] as const
 
-/**
- * Build the dimensions table for the given depth profile.
- */
 export function buildDimensionsTable(depth: ReviewDepth): string {
     const dimensionsToInclude =
         depth === 'light'

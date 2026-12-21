@@ -406,6 +406,11 @@ function resolveTargetMemoryUri(
     )
 }
 
+/**
+ * [BOUNDARY] Resolve workspace/project audit scope across prompt, resource, and tool calls.
+ * [INVARIANT] Prefer explicit URI scope over args when both exist; dropped/invalid URI scope
+ * suppresses fallback to the active session context so cross-tenant attribution never leaks.
+ */
 export function resolveToolCallAuditScope(
     toolName: string,
     args: unknown,

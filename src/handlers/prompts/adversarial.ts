@@ -107,9 +107,6 @@ ${buildSubagentProtocolGuidance('general')}
 ${priorAuditSection}`,
 })
 
-/**
- * Get adversarial planning prompt definitions
- */
 export function getAdversarialPromptDefinitions(): InternalPromptDef[] {
     return [
         getPlanReviewPromptDefinition(),

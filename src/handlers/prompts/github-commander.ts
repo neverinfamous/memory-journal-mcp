@@ -315,7 +315,6 @@ ${JSON.stringify(formatPromptEntries(entries), null, 2)}`,
     }
 }
 
-/** Build commander and CI failure digest prompts. */
 export function getGitHubCommanderPromptDefinitions(): InternalPromptDef[] {
     return [
         buildIssueCommanderPrompt(),

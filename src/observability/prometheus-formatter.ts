@@ -29,9 +29,6 @@ function sanitizeLabelName(name: string): string {
     return name.replace(/[^a-zA-Z0-9_]/g, '_')
 }
 
-/**
- * Formats a single metric line.
- */
 function formatMetric(name: string, value: number, labels?: Record<string, string>): string {
     if (!labels) return `${name} ${String(value)}`
     let labelPairs = ''
@@ -43,9 +40,6 @@ function formatMetric(name: string, value: number, labels?: Record<string, strin
     return labelPairs.length === 0 ? `${name} ${String(value)}` : `${name}{${labelPairs}} ${String(value)}`
 }
 
-/**
- * Formats a metric block including HELP and TYPE headers.
- */
 function formatMetricBlock(
     name: string,
     help: string,

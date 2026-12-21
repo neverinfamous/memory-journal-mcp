@@ -288,7 +288,7 @@ export class MembersManager {
                 return false
             }
             if (error instanceof Error) {
-                throw new QueryError(`Failed to count team members: ${error.message}`)
+                throw new QueryError(`Failed to check RBAC status: ${error.message}`)
             }
             throw error
         }

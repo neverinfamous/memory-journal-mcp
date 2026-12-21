@@ -167,6 +167,8 @@ function deleteRepoAlias(
     else delete obj['repository']
 }
 
+// [INVARIANT] Matching/empty readonly aliases are deleted while conflicting non-canonical aliases
+// spill into `readOnly` (when unset or matching `readonly`) so downstream validation fails closed.
 function normalizeReadonlyAliases(obj: Record<string, unknown>): void {
     let toProcess: string[] | undefined
     for (const k in obj) {

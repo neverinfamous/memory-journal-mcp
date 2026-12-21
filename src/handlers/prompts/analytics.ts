@@ -133,9 +133,6 @@ function buildGoalTrackerPrompt(): InternalPromptDef {
     }
 }
 
-/**
- * Get analytical workflow prompt definitions
- */
 export function getAnalyticsPromptDefinitions(): InternalPromptDef[] {
     return [
         buildDigestAnalyticsPrompt({

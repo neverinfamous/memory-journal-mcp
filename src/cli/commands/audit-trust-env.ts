@@ -110,7 +110,7 @@ function readCipherKeyFromEnvFiles(candidates: readonly string[]): string | unde
  * nor `DB_ENCRYPTION_KEY` is present in `process.env`, temporarily loads the cipher key from
  * `dirname(dbPath)`, `dirname(dbPath)/..`, the user config directory, or `cwd` `.env`/`secrets.env`
  * (checking DB/user locations before `cwd` so an untrusted repository `.env` cannot shadow a central DB key)
- * and restores `process.env` on `finally`. Plaintext SQLite files (`"SQLite format 3\0"`) are never touched.
+ * and restores `process.env` via the returned cleanup callback. Plaintext SQLite files (`"SQLite format 3\0"`) are never touched.
  */
 export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void {
     const existingMj = process.env['MJ_DB_ENCRYPTION_KEY']?.trim()

@@ -2,8 +2,8 @@
  * memory-journal-mcp — Audit Log Types
  *
  * Types and configuration for the JSONL audit trail.
- * Records write/admin tool invocations with optional OAuth identity,
- * timing, and outcome for forensic-grade visibility.
+ * Records read (when auditReads is enabled or targeting sensitive URIs/prompts),
+ * write, admin, team, and audit operations across tools, resources, and prompts.
  */
 
 import type { SandboxAuditMetrics } from '../observability/sandbox-metrics.js'

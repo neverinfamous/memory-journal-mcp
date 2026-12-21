@@ -1,4 +1,9 @@
-
+/**
+ * Core utility resources (`memory://rules`, etc.).
+ * [INTENT] Serves operator-authored local rules with symlink/path-safety checks.
+ * [BOUNDARY] Enforces `READ_NOFOLLOW_FLAGS`, `assertSafeFilePathAsync`, `assertOperatorPathNotSymlinkEscapeAsync`,
+ * and `networkTransport` `allowedIoRoots`; caches `cachedRulesMap` for 5 minutes.
+ */
 import {
     ICON_CLOCK,
     ICON_STAR,
