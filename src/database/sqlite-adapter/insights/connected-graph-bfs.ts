@@ -66,8 +66,8 @@ function collectBfsVisitedDistances(
         const visitedJson = JSON.stringify(Array.from(visited.keys()))
         const frontierJson = JSON.stringify(frontier)
         const remainingCap = Math.max(1, stopCap - visited.size)
-        // [INTENT] Materialize both `visited_ids` and `frontier_ids` once per BFS hop so wide
-        // frontiers never re-parse/re-materialize `visited_ids` across per-bucket `IN (...)` chunks.
+        // [INTENT] Materialize both `visited_ids` and `frontier_ids` once per BFS hop so SQLite
+        // does not re-parse either `json_each(?)` array across both `UNION` branches.
         const hopRows = db
             .prepare<unknown[], { peer_id: number; peer_ws: string }>(
                 `WITH visited_ids AS MATERIALIZED (
