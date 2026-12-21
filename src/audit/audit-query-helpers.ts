@@ -134,7 +134,7 @@ function resolveExecuteCodeArgsAuditScope(
             workspaceId: wsId,
             projectNumber: projNum,
             explicitWildcardWorkspace: isWildcard,
-            explicitZeroProject: codeScope.hasExplicitInvalidWs === true,
+            explicitZeroProject: codeScope.hasExplicitProj === true && projNum === undefined,
             explicitInvalidWorkspace: codeScope.hasExplicitInvalidWs === true,
             batchScope,
         })

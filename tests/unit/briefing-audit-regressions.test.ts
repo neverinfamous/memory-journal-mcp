@@ -183,4 +183,34 @@ describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
             await rm(tmpDir, { recursive: true, force: true })
         }
     })
+
+    it('F1-D2-batch: resolveExecuteCodeArgsAuditScope derives explicitZeroProject from invalid project_number, not workspace_id', () => {
+        const invalidProj = resolveToolCallAuditScope(
+            'mj_execute_code',
+            {
+                workspace_id: 'memory-journal-mcp',
+                project_number: 0,
+                entries: [{ project_number: 5, content: 'x' }],
+            },
+            false,
+            undefined,
+            { ephemeralSessionProject: { workspaceId: 'memory-journal-mcp', projectNumber: 5 } }
+        )
+        expect(invalidProj.projectNumber).toBeUndefined()
+
+        const invalidWs = resolveToolCallAuditScope(
+            'mj_execute_code',
+            {
+                workspace_id: '',
+                project_number: 5,
+                entries: [{ project_number: 5, content: 'x' }],
+            },
+            false,
+            undefined,
+            { ephemeralSessionProject: { workspaceId: 'memory-journal-mcp', projectNumber: 5 } }
+        )
+        // CONFLICT_SCOPE intentionally suppresses both workspaceId and projectNumber when any top-level scope field is invalid/blank
+        expect(invalidWs.workspaceId).toBeUndefined()
+        expect(invalidWs.projectNumber).toBeUndefined()
+    })
 })
