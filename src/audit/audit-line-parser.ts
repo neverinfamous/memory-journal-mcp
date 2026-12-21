@@ -433,21 +433,25 @@ export function registerDynamicMemoryUriRoots(
 }
 
 function canonicalizeMemorySchemeUri(raw: string, allowBareBriefing = false): string | undefined {
-    const trimmed = raw.replace(/[\t\r\n]+/g, '').trim()
-    if (trimmed === '') return undefined
-    if (/^memory:\/\//i.test(trimmed)) {
-        return `memory://${trimmed.slice('memory://'.length)}`
+    const collapsed = raw.replace(/[\t\r\n]+/g, '').trim()
+    if (collapsed === '') return undefined
+    const hasTabOrNewline = /[\t\r\n]/.test(raw)
+    if (/^memory:\/\//i.test(collapsed)) {
+        if (hasTabOrNewline) {
+            return /^memory:\/\//i.test(raw) ? `memory://${raw.slice('memory://'.length)}` : `memory://${raw}`
+        }
+        return `memory://${collapsed.slice('memory://'.length)}`
     }
-    if (!trimmed.includes('://')) {
-        const root = trimmed.split(/[/?#]/, 1)[0]?.toLowerCase() ?? ''
+    if (!collapsed.includes('://')) {
+        const root = collapsed.split(/[/?#]/, 1)[0]?.toLowerCase() ?? ''
         const isKnownRoot =
             root !== '' &&
             (MEMORY_URI_ROOT_PREFIXES.has(root) || dynamicMemoryUriRootsResolver?.().has(root) === true)
         if (isKnownRoot) {
-            return `memory://${trimmed}`
+            return `memory://${hasTabOrNewline ? raw : collapsed}`
         }
         if (allowBareBriefing && root !== '') {
-            return `memory://briefing/${trimmed}`
+            return `memory://briefing/${hasTabOrNewline ? raw : collapsed}`
         }
     }
     return undefined

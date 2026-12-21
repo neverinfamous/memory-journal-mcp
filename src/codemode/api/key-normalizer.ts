@@ -50,6 +50,7 @@ const FAST_BLOCKED_KEYS = new Set([
     'updates',
     'entry_ids',
     'relationships',
+    'scope_path',
 ])
 const ARCH_DECISION_LOWER = new Set([
     'architecture',

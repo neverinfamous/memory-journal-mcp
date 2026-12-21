@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest'
+import { findMemoryUriInArgs } from '../../src/audit/audit-line-parser.js'
+import { extractAuditScopeFromUriDetails } from '../../src/audit/audit-query-helpers.js'
+import { convertKeysToSnakeCase } from '../../src/codemode/api/key-normalizer.js'
+
+describe('audit pass 196 code-quality regressions', () => {
+    describe('M1: canonicalizeMemorySchemeUri preserves control chars for fail-closed audit scope', () => {
+        it('preserves embedded newlines and tabs so extractAuditScopeFromUriDetails fails closed', () => {
+            const newlineUri = findMemoryUriInArgs({ uri: 'memory://briefing/alpha\nbeta' })
+            expect(newlineUri).toBe('memory://briefing/alpha\nbeta')
+            const newlineDetails = extractAuditScopeFromUriDetails(newlineUri ?? '')
+            expect(newlineDetails.scope.workspaceId).toBeUndefined()
+            expect(newlineDetails.explicitInvalidWorkspace).toBe(true)
+
+            const tabUri = findMemoryUriInArgs({ uri: 'memory://team/alpha\tbeta' })
+            expect(tabUri).toBe('memory://team/alpha\tbeta')
+            const tabDetails = extractAuditScopeFromUriDetails(tabUri ?? '')
+            expect(tabDetails.scope.workspaceId).toBeUndefined()
+            expect(tabDetails.explicitInvalidWorkspace).toBe(true)
+
+            const wrappedUri = findMemoryUriInArgs({ uri: '\nmemory://briefing/alpha\n' })
+            expect(wrappedUri).toBe('memory://\nmemory://briefing/alpha\n')
+            const wrappedDetails = extractAuditScopeFromUriDetails(wrappedUri ?? '')
+            expect(wrappedDetails.scope.workspaceId).toBeUndefined()
+            expect(wrappedDetails.explicitInvalidWorkspace).toBe(true)
+
+            const crRootUri = findMemoryUriInArgs({ uri: 'briefing/alpha\rbeta' })
+            expect(crRootUri).toBe('memory://briefing/alpha\rbeta')
+            const crRootDetails = extractAuditScopeFromUriDetails(crRootUri ?? '')
+            expect(crRootDetails.scope.workspaceId).toBeUndefined()
+            expect(crRootDetails.explicitInvalidWorkspace).toBe(true)
+        })
+
+        it('still canonicalizes clean URIs normally', () => {
+            const cleanUri = findMemoryUriInArgs({ uri: '  MEMORY://briefing/my-repo  ' })
+            expect(cleanUri).toBe('memory://briefing/my-repo')
+            const cleanDetails = extractAuditScopeFromUriDetails(cleanUri ?? '')
+            expect(cleanDetails.scope.workspaceId).toBe('my-repo')
+            expect(cleanDetails.explicitInvalidWorkspace).toBeUndefined()
+        })
+    })
+
+    describe('M2: FAST_BLOCKED_KEYS routes all-snake_case scope_path through postProcessNormalizedKeys', () => {
+        it('heals scope_path to scope_paths on all-snake_case record_audit_run payloads', () => {
+            const normalized = convertKeysToSnakeCase(
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    audit_kind: 'code-quality',
+                    scope_path: 'src/a.ts',
+                    head_sha: '1234567',
+                    pass_count: 1,
+                    outcome: 'passed',
+                },
+                'record_audit_run'
+            )
+
+            expect(normalized['scope_paths']).toEqual(['src/a.ts'])
+            expect(Object.hasOwn(normalized, 'scope_path')).toBe(false)
+        })
+    })
+})
