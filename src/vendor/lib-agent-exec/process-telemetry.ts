@@ -5,6 +5,7 @@ import type { ExecPayload } from './schema.js';
 import { flushPendingTelemetry, hasPendingTelemetry, resolveRepoTag, sanitizeCommandTag, sanitizeTagValue, sendDatadogTelemetry, trackTelemetryPromise } from './telemetry-datadog.js';
 import { generateTraceId } from './telemetry-otlp.js';
 import { ANSI_RESET, ANSI_WARN } from './ansi.js';
+import { recordTestReceiptBestEffort } from './test-receipt-recorder.js';
 
 export interface ProcessTelemetryOptions {
   payload: ExecPayload;
@@ -52,8 +53,10 @@ export async function flushTelemetryBounded(timeoutMs = 1500): Promise<void> {
 
 /**
  * [INTENT]: Append synchronous execution event JSONL when `AGENT_EXEC_EVENTS_LOG` is configured.
+ * [SIDE-EFFECT]: Unconditionally invokes `recordTestReceiptBestEffort(opts)` before checking `AGENT_EXEC_EVENTS_LOG`.
  */
 export function recordExecutionEventLog(opts: ProcessTelemetryOptions, traceId: string): void {
+  recordTestReceiptBestEffort(opts);
   if (!process.env['AGENT_EXEC_EVENTS_LOG']?.trim()) return;
   const logicalCmd = resolveLogicalCommand(opts.payload, opts.cmd);
   const target = opts.payload.target ?? 'windows';

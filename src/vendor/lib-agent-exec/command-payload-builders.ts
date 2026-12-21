@@ -38,7 +38,7 @@ const PIPE_DATA_PREV_FLAGS = new Set([
 
 const PIPE_OPERATOR_ARGS: ReadonlySet<string> = new Set(['&&', '||', '|', '>']);
 
-export function rejectUnsafePosixPipes(payload: ExecPayload, isJson: boolean, exitWithError: (message: string) => never, precomputedCmdBase?: string): void {
+export function rejectUnsafePosixPipes(payload: ExecPayload, isJson: boolean, exitWithError: (message: string) => never, precomputedCmdBase?: string, onSilentExit?: () => never): void {
   const bypassAllowed = payload.bypassInterceptors === true && process.env['AGENT_EXEC_ALLOW_BYPASS'] === '1';
   if (process.platform !== 'win32' || payload.target === 'wsl2' || bypassAllowed) return;
   const cmdBase = payload.type === 'command' ? (precomputedCmdBase ?? path.basename(payload.command).toLowerCase()) : '';
@@ -67,7 +67,7 @@ export function rejectUnsafePosixPipes(payload: ExecPayload, isJson: boolean, ex
     exitWithError(`Native PowerShell does NOT support '&&', '||', or POSIX pipelines. You MUST use "target": "wsl2" in your JSON payload to execute POSIX shell pipelines.`);
   }
   console.error(`\n   ${ANSI_WARN}🛠️ AUTONOMOUS HEALING: Native PowerShell does NOT support '&&', '||', or POSIX pipelines. You MUST use "target": "wsl2" in your JSON payload to execute POSIX shell pipelines.${ANSI_RESET}`);
-  process.exit(1);
+  if (onSilentExit !== undefined) onSilentExit(); process.exit(1);
 }
 
 export interface BuiltPayloadCommand {
@@ -420,6 +420,7 @@ function prepareEvalCodeContent(
     : p.code;
   if (p.templateOverride) p.code = codeToExecute;
   const skipValidFileRewrite = p.target !== 'wsl2' && WIN_JS_TS_INTERPRETERS.has(effectiveInterpreter.toLowerCase());
+  // [INVARIANT]: systemInterceptor already healed raw p.code pre-dispatch; only re-run path-hallucination healing here when templateOverride injected new code.
   if (!callerBypassedInterceptors && Boolean(p.templateOverride)) codeToExecute = healEvalCodePathHallucinations(codeToExecute, cwd, p.target, { skipValidFileRewrite, interpreter: effectiveInterpreter });
   if (ext === '.ps1') return `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n$OutputEncoding = [System.Text.Encoding]::UTF8;\n$ErrorActionPreference = 'Stop';\n$ProgressPreference = 'SilentlyContinue';\n$ConfirmPreference = 'None';\n${codeToExecute}`;
   if (p.target === 'wsl2') codeToExecute = rewriteWslEvalPathsAndComments(codeToExecute, ext, cwd);

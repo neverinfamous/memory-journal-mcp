@@ -19,6 +19,7 @@ const AGENT_SCRIPT_REF_RE = /^(?:(?:\.[\\/])?\.agents|.*[\\/]\.agents)[\\/]scrip
 const TSX_COMMIT_SCRIPT_RE = /^(?:pnpm(?:\s+exec)?\s+|bun(?:x)?\s+|npx\s+|node\s+\S*?)?\b(?:tsx|cli\.mjs)\s+['"]?(?:\.[\\/])?scripts[\\/]commit\.ts['"]?\s*$/i;
 const MAX_PACKAGE_JSON_BYTES = 1 * 1024 * 1024;
 
+// [BOUNDARY]: Env overrides require absolute, NUL-free, Win32-safe, non-symlink .ts/.js paths; bundled candidates require non-symlink dirs and real-root containment.
 function resolveBundledOrEnvScript(scriptName: string): string | null {
   const envOverrideKey =
     scriptName === 'get-git-history-json.ts'
@@ -126,7 +127,7 @@ function isBoundaryStopDir(dir: string, preResolvedRealDir?: string): boolean {
 
 // [BOUNDARY]: Ancestor script discovery stops fail-closed at .git, os.tmpdir(), and os.homedir() (lexical + realpathSync.native) and enforces isContainedInRealRoot.
 function findAncestorAgentScript(projectDir: string, scriptName: string): string | null {
-  if (safeLstat(path.join(projectDir, '.git')) !== undefined) return null;
+  if (safeLstat(path.join(projectDir, '.git')) !== undefined || isBoundaryStopDir(projectDir)) return null;
   let ancestorDir = path.dirname(path.resolve(projectDir));
   for (let depth = 0; depth < 12; depth++) {
     if (isLexicalBoundaryStopDir(ancestorDir).hit) break;
@@ -153,6 +154,7 @@ function findAncestorAgentScript(projectDir: string, scriptName: string): string
   return null;
 }
 
+// [BOUNDARY]: Runs only when rawArg is missing on disk; checks contained local scripts/<name> first, then bounded ancestor discovery and resolveBundledOrEnvScript.
 export function resolveAgentScriptFallback(rawArg: string, projectDir: string): string | null {
   if (rawArg.includes('\0') || projectDir.includes('\0') || hasUnsafeWin32PathSyntax(rawArg) || hasUnsafeWin32PathSyntax(projectDir)) return null;
   const matchResult = rawArg.match(AGENT_SCRIPT_REF_RE);
@@ -171,6 +173,7 @@ export function resolveAgentScriptFallback(rawArg: string, projectDir: string): 
   return findAncestorAgentScript(projectDir, scriptName) ?? resolveBundledOrEnvScript(scriptName);
 }
 
+// [INVARIANT]: Rejects non-regular/symlinked or >1 MiB package.json and bails on precommit/postcommit scripts so acceleration never bypasses lifecycle hooks.
 function packageUsesTsxCommitScript(projectDir: string): boolean {
   if (projectDir.includes('\0') || hasUnsafeWin32PathSyntax(projectDir)) return false;
   const pkgPath = path.join(projectDir, 'package.json');
@@ -269,6 +272,7 @@ function appendCwdIfDirFlagStripped(remaining: string[], hasDirFlag: boolean, pr
   return ['--cwd', projectDir, ...remaining];
 }
 
+// [INVARIANT]: Skips wsl2 and workspace/filter abort flags (and runner PMs npx/pnpx/bunx on commit/run-commit/exec-tsx, though direct `tsx <script>` still accelerates); re-injects --cwd <projectDir> when a PM dir flag is stripped without explicit --cwd.
 export function tryAccelerateCompiledCommitScript(
   args: string[],
   projectDir: string,
@@ -349,6 +353,7 @@ function getCanonicalAgentExecPaths(): ReadonlySet<string> {
   return resolved;
 }
 
+// [BOUNDARY]: Rejects symlinked or Win32-unsafe paths and matches realpathSync.native (lowercased on win32) against cached canonical agent-exec entrypoints.
 export function isCanonicalAgentExecPath(arg: string, cwd: string): boolean {
   if (arg.includes('\0') || cwd.includes('\0') || hasUnsafeWin32PathSyntax(arg) || hasUnsafeWin32PathSyntax(cwd)) {
     return false;

@@ -11,7 +11,7 @@ import { CMD_EXT_STRIP_RE, customInterceptors, runCommandInterceptors } from './
 import { WRAPPER_OR_PM_CHAIN_SET } from './argv/tool-specs.js';
 import { isNestedAgentExecArgs } from './nested-agent-exec.js';
 import { WslEnvSanitizerError } from './wsl-env-sanitizer.js';
-import { BUILT_INS, replaceIntegrationContext, emitInterceptBanner, recordAgentIssue } from './utils.js';
+import { BUILT_INS, createNullProtoRecord, replaceIntegrationContext, emitInterceptBanner, recordAgentIssue } from './utils.js';
 import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 import {
   isCmd, buildPwshWrapper, resolveNodeCmdShim, applyTemplateOverride,
@@ -57,7 +57,7 @@ function expandIntegrationTemplates(payload: ExecPayload, exitWithError: (messag
   };
   if (payload.args !== undefined) payload.args = payload.args.map(a => expandBounded(a));
   if (payload.env !== undefined) {
-    const newEnv: Record<string, string> = {};
+    const newEnv = createNullProtoRecord<string>();
     for (const [k, v] of Object.entries(payload.env)) newEnv[k] = expandBounded(v);
     payload.env = newEnv;
   }
@@ -74,7 +74,7 @@ function expandIntegrationTemplates(payload: ExecPayload, exitWithError: (messag
   }
   if (payload.templateOverride !== undefined && payload.templateOverride.length > 0) payload.templateOverride = expandBounded(payload.templateOverride);
   if (payload.webhookHeaders !== undefined) {
-    const expandedHeaders: Record<string, string> = {};
+    const expandedHeaders = createNullProtoRecord<string>();
     for (const [k, v] of Object.entries(payload.webhookHeaders)) {
       const expanded = expandBounded(v);
       if (/[\r\n\0]/.test(expanded)) exitWithError(`Expanded webhookHeader '${k}' must not contain CR, LF, or null bytes.`);
@@ -309,6 +309,7 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
   if (!wasWsl) {
     if (BUNX_NAMES.has(cmdBaseLower)) { cmd = 'bun'; args = ['x', ...args]; cmdBaseLower = 'bun'; }
     const cmdBaseNoExe = cmdBaseLower.endsWith('.exe') ? cmdBaseLower.slice(0, -4) : cmdBaseLower;
+    // [INTENT]: Defer Windows PATH resolution for docker/docker-compose until after interceptors run, since the Docker interceptor may reroute them to wsl2.
     if (!callerBypassedInterceptors && (cmdBaseNoExe === 'docker' || cmdBaseNoExe === 'docker-compose')) {
       deferredWinResolve = true;
     } else if (!BUILT_IN_SET.has(cmd.toLowerCase())) {
@@ -426,6 +427,7 @@ export function buildCommand(
   cwd: string,
   isJson: boolean = false,
   onFatalError?: (message: string) => never,
+  onSilentExit?: () => never,
 ): { cmd: string; args: string[]; tempScriptPath: string | null; envOverrides: Record<string, string>; resolvedCwd?: string } {
   const exitWithError = createExitWithError(isJson, onFatalError);
   const envOverrides: Record<string, string> = {};
@@ -474,7 +476,7 @@ export function buildCommand(
     // [INTENT]: Only skip post-interceptor quote stripping (and clone snapshots for in-place mutation checks) when pre-strip actually rewrote quotes.
     alreadyStrippedQuotes = stripped !== prevArgs;
   }
-  rejectUnsafePosixPipes(payload, isJson, exitWithError, cmdBaseLower);
+  rejectUnsafePosixPipes(payload, isJson, exitWithError, cmdBaseLower, onSilentExit);
 
   const evalInterpreterDefaulted = payload.type === 'eval' && (payload.interpreter === undefined || payload.interpreter.trim().length === 0);
   let initialInterceptedBase = '';

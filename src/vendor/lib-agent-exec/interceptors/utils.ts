@@ -1,5 +1,4 @@
 // @ts-nocheck
-import path from 'node:path';
 import { parseShortOptionCluster } from '../argv/argv-scanner.js';
 import {
   PM_COMMON_VALUE_FLAGS,
@@ -15,9 +14,7 @@ import { splitFirstShellSegmentIR } from '../shell-ir/shell-parser.js';
 
 export { getAgentExecReadmeUrl, resolveAgentExecReadmeUrl };
 
-/**
- * Safely strips quoted parts linearly without per-character allocations.
- */
+// [INTENT]: Strips quoted shell segments linearly without per-character allocations so single-command heuristics ignore quoted literals.
 export const getUnquoted = (str: string, dialect: ShellDialect = 'posix'): string => {
   if (!str.includes('"') && (dialect === 'cmd' || !str.includes("'"))) return str;
   return stripQuotedShellText(str, dialect);
@@ -49,7 +46,8 @@ export function hasPreDoubleDashHelpOrVersion(args: readonly string[], cmdBasena
     const a = args[i];
     if (a === undefined || a === '--') break;
     if (a === '--help' || a === '--version') return true;
-    if (a === '-V' && (base ??= cmdBasename.length === 0 ? '' : path.basename(cmdBasename).toLowerCase().replace(/\.exe$/, '')) !== 'sort') return true;
+    // [INVARIANT]: Exclude sort because `sort -V` means --version-sort rather than --version.
+    if (a === '-V' && (base ??= normalizeToolBasename(cmdBasename)) !== 'sort') return true;
     if (valueFlags !== undefined && valueFlags.has(a)) i++;
   }
   return false;
@@ -57,11 +55,11 @@ export function hasPreDoubleDashHelpOrVersion(args: readonly string[], cmdBasena
 
 const TAIL_SHORT_FOLLOW_RE = /^(?:-(?:[a-eg-zA-EG-Z]*|\d+[bckm]?)|\+\d+[bckm]?)[fF][a-zA-Z0-9]*$/;
 const JOURNALCTL_SHORT_FOLLOW_RE = /^-[exqrkabml]*f/;
-const JQ_SHORT_L_ANY_RE = /^-[a-zA-Z]*L/;
-const JQ_SHORT_L_EXACT_RE = /^-[a-zA-Z]*L$/;
-const JQ_SHORT_F_EXACT_RE = /^-[a-zA-Z]*f$/;
-const JQ_SHORT_F_ATTACHED_RE = /^-[a-eg-zA-Z]*f(.+)$/;
-const JQ_SHORT_L_ATTACHED_RE = /^-[a-zA-KM-Z]*L(.+)$/;
+const JQ_SHORT_L_ANY_RE = /^-[a-eg-zA-KM-Z]*L/;
+const JQ_SHORT_L_EXACT_RE = /^-[a-eg-zA-KM-Z]*L$/;
+const JQ_SHORT_F_EXACT_RE = /^-[a-eg-zA-KM-Z]*f$/;
+const JQ_SHORT_F_ATTACHED_RE = /^-[a-eg-zA-KM-Z]*f(.+)$/;
+const JQ_SHORT_L_ATTACHED_RE = /^-[a-eg-zA-KM-Z]*L(.+)$/;
 const ALPHA_LEAD_RE = /^[a-zA-Z]/;
 const ALPHA_CHAR_RE = /[a-zA-Z]/;
 
@@ -149,10 +147,19 @@ export function hasJqFromFileFlag(args: readonly string[]): boolean {
 
 const INLINE_WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 const INLINE_CMD_ALL_EXT_RE = /\.(?:exe|cmd|bat|com|ps1)$/i;
+const JS_PRE_EVAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-r', '--require', '--import', '--loader', '--experimental-loader', '--preload',
+  '--env-file', '--env-file-if-exists', '--conditions', '-C', '--input-type', '--tsconfig-override', '--cwd',
+]);
+const PY_PRE_EVAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-W', '-X', '--check-hash-based-pycs',
+]);
+const PY_SHORT_C_EXACT_RE = /^-[a-bd-oq-zA-BD-OQ-Z]*c$/;
+const PY_SHORT_C_ATTACHED_RE = /^-[a-bd-oq-zA-BD-OQ-Z]*c/;
 
 /**
- * [INTENT]: Exclude inline code bodies (`-e "..."`, `--eval=...`) and rewritten temp script paths from
- * quality-gate/test keyword regexes so JS/TS eval snippets mentioning "test"/"check" never trigger 240s timeouts or stall bypasses.
+ * [INTENT]: Exclude inline code bodies (`-e`/`--eval`/`-p`/`--print`, Python `-c`/`--command`) and rewritten temp script paths from
+ * quality-gate/test keyword regexes so eval snippets mentioning "test"/"check" never trigger 240s timeouts or stall bypasses.
  */
 export function stripInlineCodeArgs(cmdBasename: string, args: readonly string[]): readonly string[] {
   const base = cmdBasename.replace(INLINE_CMD_ALL_EXT_RE, '').toLowerCase();
@@ -176,18 +183,40 @@ export function stripInlineCodeArgs(cmdBasename: string, args: readonly string[]
         filtered ??= args.slice(0, i);
         continue;
       }
+      activeInterp = null;
+    } else if (a === '--') {
+      activeInterp = null;
     } else if (activeInterp !== null) {
-      const lower = a.toLowerCase();
+      const key = a.startsWith('--') ? a.toLowerCase() : a;
       const flags = activeInterp === 'js' ? JS_INLINE_EVAL_FLAGS : PY_INLINE_EVAL_FLAGS;
-      if (flags.has(lower)) {
+      if (flags.has(key)) {
         filtered ??= args.slice(0, i);
         filtered.push(a);
         i++;
         continue;
       }
-      const eqIdx = lower.indexOf('=');
-      if (eqIdx > 0 && flags.has(lower.slice(0, eqIdx))) {
+      const eqIdx = key.indexOf('=');
+      if (eqIdx > 0 && flags.has(key.slice(0, eqIdx))) {
         filtered ??= args.slice(0, i);
+        continue;
+      }
+      if (!key.startsWith('--') && key.length > 2) {
+        if ((activeInterp === 'js' && (key === '-pe' || key === '-ep')) || (activeInterp === 'py' && PY_SHORT_C_EXACT_RE.test(key))) {
+          filtered ??= args.slice(0, i);
+          filtered.push(a);
+          i++;
+          continue;
+        }
+        if ((activeInterp === 'js' && (key.startsWith('-e') || key.startsWith('-p'))) || (activeInterp === 'py' && (key.startsWith('-c') || PY_SHORT_C_ATTACHED_RE.test(key)))) {
+          filtered ??= args.slice(0, i);
+          continue;
+        }
+      }
+      const preEvalValueFlags = activeInterp === 'js' ? JS_PRE_EVAL_VALUE_FLAGS : PY_PRE_EVAL_VALUE_FLAGS;
+      if (preEvalValueFlags.has(key)) {
+        filtered?.push(a);
+        const nextVal = args[i + 1];
+        if (nextVal !== undefined) { filtered?.push(nextVal); i++; }
         continue;
       }
     }
@@ -201,10 +230,6 @@ export const PKG_VALUE_FLAGS: ReadonlySet<string> = new Set([
   ...PM_COMMON_VALUE_FLAGS,
   '-c',
 ]);
-const PRE_SUBCMD_SHORT_CALL_RE = /^-[a-bd-oq-zA-Z]*c$/;
-export function isPreSubcmdShortCallCluster(a: string): boolean {
-  return !a.startsWith('--') && PRE_SUBCMD_SHORT_CALL_RE.test(a);
-}
 const BUN_PRE_SUBCMD_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-e', '--eval', '-p', '--print', '--env-file', '--env-file-if-exists',
   '--preload', '-r', '--conditions', '--tsconfig-override',
@@ -251,12 +276,13 @@ export interface PmConsumingOptions {
 /**
  * [INTENT]: Unified package-manager flag consumer check honoring npm `-w`/`--workspace`,
  * runner dir flags, `--call`/`-c`, and short option clusters (`-yw`, `-sC`, `-sF`, `-yp`).
+ * [BOUNDARY]: `allowShortCall` gates `--call`, bare `-c`, and `-*c` clusters, whereas `allowBareC` gates only bare `-c` (e.g. `bun -c`) without enabling `--call` or clustered `c`.
  */
 export function isPmArgConsumingNext(pmBase: string, arg: string, options?: PmConsumingOptions): boolean {
   if (arg === '--') return false;
   const eqIdx = arg.indexOf('=');
   const flagKey = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
-  if (eqIdx === -1 && isPmCommonValueFlag(pmBase, flagKey)) {
+  if (eqIdx === -1 && flagKey !== '--call' && isPmCommonValueFlag(pmBase, flagKey)) {
     return options?.excludeDirFlags !== true || !PM_RUNNER_DIR_FLAGS.has(flagKey);
   }
   if (eqIdx === -1 && flagKey === '-c' && (options?.allowShortCall === true || options?.allowBareC === true)) return true;
@@ -305,23 +331,6 @@ export function findFirstPkgSubcmdIndex(args: readonly string[], isBun = false, 
     return i;
   }
   return -1;
-}
-
-/** [INTENT]: Return positional package-manager args while skipping value-taking flags (`--dir <path>`, `--filter <pkg>`). */
-export function getPkgNonFlagArgs(args: readonly string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined) continue;
-    if (a === '--') break;
-    if (PKG_VALUE_FLAGS.has(a)) {
-      i++;
-      continue;
-    }
-    if (a.startsWith('-')) continue;
-    out.push(a);
-  }
-  return out;
 }
 
 /** [INTENT]: Detect a jq short or long flag before `--` while skipping value-taking flags and attached `-L`/`-f` operands. */
@@ -405,11 +414,13 @@ export function hasXargsHelpOrVersionFlag(args: readonly string[]): boolean {
   return false;
 }
 
+// [INVARIANT]: Reject non-ASCII-alpha clusters; only a terminal 'f' (102) or 'L' (76) consumes args[i + 1] because an earlier 'f'/'L' captures the rest of the token as an attached operand.
 function isJqShortValueFlagCluster(arg: string): boolean {
   if (arg.length <= 2 || !arg.startsWith('-') || arg.startsWith('--')) return false;
   for (let k = 1; k < arg.length; k++) {
-    const ch = arg.charAt(k);
-    if (ch === 'f' || ch === 'L') return k === arg.length - 1;
+    const code = arg.charCodeAt(k);
+    if (!((code >= 65 && code <= 90) || (code >= 97 && code <= 122))) return false;
+    if (code === 102 || code === 76) return k === arg.length - 1;
   }
   return false;
 }

@@ -164,6 +164,7 @@ try {
   hasBlankTimeout = typeof rawTimeout === 'string' && rawTimeout.trim().length === 0;
   const validTimeoutMs = typeof rawTimeoutMs === 'string' && !hasBlankTimeoutMs ? parseTimeoutOverride(rawTimeoutMs) : undefined;
   const hasInvalidSecondaryTimeout = typeof rawTimeout === 'string' && !hasBlankTimeout && parseTimeoutOverride(rawTimeout) === undefined;
+  // [INTENT]: Forward an invalid secondary --timeout even when --timeoutMs is valid so later validation rejects it instead of silently ignoring it.
   timeoutOverrideRaw = typeof rawTimeoutMs === 'string' && !hasBlankTimeoutMs
     ? (validTimeoutMs === undefined ? rawTimeoutMs : (hasInvalidSecondaryTimeout ? rawTimeout : rawTimeoutMs))
     : (typeof rawTimeout === 'string' ? rawTimeout : undefined);
@@ -379,6 +380,7 @@ try {
   preInterceptorSnapshot = clonePayloadShallow(payload);
 
   if (isFile && payload.keepPayload !== true && path.extname(absPayloadForExt).toLowerCase() === '.json') {
+    // [INVARIANT]: Register exit unlink before cwd/build so fatal errors do not leak temp .json payloads, and re-check payload.keepPayload at exit in case interceptors flip it.
     process.once('exit', () => {
       if (payload.keepPayload === true) return;
       try {
@@ -393,7 +395,7 @@ try {
   }
 
   const cwd = resolveAndValidateCwd(payload, (badCwd) => fatalError(`The provided cwd '${badCwd}' does not exist or is not a directory.`));
-  const { cmd, args, tempScriptPath, envOverrides, resolvedCwd } = buildCommand(payload, cwd, isJson, (msg) => fatalError(msg));
+  const { cmd, args, tempScriptPath, envOverrides, resolvedCwd } = buildCommand(payload, cwd, isJson, (msg) => fatalError(msg), () => { throw new CliExitError('', undefined, true); });
   const finalEnv = mergeFinalEnvironment(payload.env, envOverrides);
 
   try {

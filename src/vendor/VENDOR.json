@@ -188,6 +188,7 @@
         "stream-manager.ts",
         "telemetry-datadog.ts",
         "telemetry-otlp.ts",
+        "test-receipt-recorder.ts",
         "utils.ts",
         "validation-lock-classifier.ts",
         "validation-lock.ts",
@@ -197,8 +198,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-21T08:20:25.838Z",
-      "syncedFromCommit": "9c42aa79aababe9a3df740d77441e5e5a0da99ee"
+      "syncedAt": "2026-12-21T21:57:18.965Z",
+      "syncedFromCommit": "e4da6151130b498328f5970b901e9d4293508ad4"
     },
     "commit": {
       "source": ".agents/scripts",
@@ -215,11 +216,12 @@
         "commit-journal.ts",
         "commit-security.ts",
         "commit-stage.ts",
+        "commit-test-receipts.ts",
         "commit-win-cmd.ts",
         "commit.ts"
       ],
-      "syncedAt": "2026-12-21T11:07:40.986Z",
-      "syncedFromCommit": "ef14017971ffd8a5b6e93bd3568ada8780fb5675"
+      "syncedAt": "2026-12-21T21:58:58.553Z",
+      "syncedFromCommit": "c31a00ac8f070f03c77d3b3363c4853e44b34c7d"
     }
   }
 }
