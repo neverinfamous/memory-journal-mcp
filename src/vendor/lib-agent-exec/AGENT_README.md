@@ -18,7 +18,7 @@ Universal CLI command wrapper and PowerShell proxy executor supporting synchrono
 
 - `-p, --payload <json|file>`, `--payloadPath <path>`, or positional `<payload.json>`: Execute a validated `ExecPayload` JSON string or file (`type: "command" | "script" | "eval"`, optional `cwd`, `target: "windows" | "wsl2"`, `timeoutMs`, `stallTimeoutMs`, `stdoutFile`, `stderrFile`, `stdin`, `keepPayload`, `bypassInterceptors`, webhook flags).
 - `--base64 <b64>`: Execute a base64-encoded UTF-8 `ExecPayload` JSON string.
-- `-t, --target <wsl2|win>`: Override the execution target runtime (`windows` or `wsl2`); inline script evaluation inside WSL2 passes through path-translation and inline-script healers.
+- `-t, --target <wsl2|windows>`: Override the execution target runtime (`windows` or `wsl2`); inline script evaluation inside WSL2 passes through path-translation and inline-script healers.
 - `--cwd <dir>` / `--timeout, --timeoutMs <ms>`: Override payload working directory or execution timeout in milliseconds.
 - `--plugin <path>` / `--interceptors <path>`: Load workspace or custom interceptor plugin modules.
 - `-v, -V, --version` / `-h, --help` / `--json`: Display CLI version or structured/plain usage manual.
@@ -35,7 +35,7 @@ Universal CLI command wrapper and PowerShell proxy executor supporting synchrono
 - `AGENT_EXEC_EVENTS_LOG` / `OTEL_EXPORTER_OTLP_ENDPOINT` / `AGENT_EXEC_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` / `TRACEPARENT`: Configure local Alloy/Loki JSONL event logging and OTLP/HTTP metrics & logs export.
 - `AGENT_EXEC_DISABLE_TELEMETRY` / `AGENT_EXEC_SILENT` / `AGENT_EXEC_TELEMETRY_TIMEOUT_MS` / `AGENT_EXEC_TELEMETRY_ASYNC`: Disable Datadog & OTLP telemetry (and JSONL writes via `AGENT_EXEC_SILENT=1`), tune HTTP timeout in ms (`100–5000`), or enable async exit telemetry (`AGENT_EXEC_TELEMETRY_ASYNC=1` skips network exit telemetry to Datadog/OTLP when no webhook is configured while `AGENT_EXEC_EVENTS_LOG` still persists synchronously, and awaits telemetry in parallel with the webhook when one is configured).
 - `AGENT_EXEC_ALLOW_BYPASS`: Set to `1` in trusted environments to permit external `bypassInterceptors: true` payloads; otherwise ignored (operator `--plugin` interceptors always run).
-- PowerShell proxy bypass: Use `--agent-bypass`, `native <cmd>`, or `Disable-AgentExec` / `Enable-AgentExec` (`$global:AgentExecBypass`) in `proxy/agent-exec-proxy.ps1`.
+- PowerShell proxy bypass: Use `--agent-bypass`, `native <cmd>`, or `Disable-AgentExec` / `Enable-AgentExec` (`$global:AgentExecBypass`) in `proxy/agent-exec-proxy.ps1` (human-only; AI agents must never invoke).
 
 ## Exit Code Contract
 

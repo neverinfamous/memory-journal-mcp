@@ -18,8 +18,9 @@ const RG_CONTENT_SEARCH_LONG_FLAGS = new Set([
   '--files-with-matches', '--files-without-match', '--regexp', '--file',
   '--line-number', '--count', '--count-matches', '--only-matching',
   '--invert-match', '--word-regexp', '--line-regexp', '--fixed-strings', '--pcre2',
+  '--after-context', '--before-context', '--context', '--max-count', '--multiline',
 ]);
-const RG_CONTENT_SEARCH_SHORT_CHARS = new Set(['l', 'e', 'f', 'n', 'c', 'o', 'v', 'w', 'x', 'F', 'P']);
+const RG_CONTENT_SEARCH_SHORT_CHARS = new Set(['l', 'e', 'f', 'n', 'c', 'o', 'v', 'w', 'x', 'F', 'P', 'A', 'B', 'C', 'm', 'U']);
 const RG_SHORT_KV_RE = /^-[a-zA-Z0-9]+=/;
 const RG_SHORT_FLAG_RE = /^-[a-zA-Z0-9]+$/;
 const RG_LONG_FLAG_RE = /^--[a-zA-Z0-9-]+(?:=|$)/;
@@ -208,7 +209,7 @@ function injectRipgrepFilesForGlobs(
   ctx: ExecutionContext, hasStdin: boolean, hasPatternFlag: boolean, hasFiles: boolean, hasGlob: boolean,
   positionalArgs: string[], getCache: () => Map<string, 'dir' | 'file' | 'none'>,
 ): string[] {
-  if (hasStdin || hasPatternFlag || hasFiles || !hasGlob) return positionalArgs;
+  if (hasStdin || hasPatternFlag || hasFiles || !hasGlob || hasContentSearchFlag(ctx.args)) return positionalArgs;
   if (positionalArgs.length === 0) {
     ctx.args.unshift('--files');
     ctx.args.push('.');

@@ -36,7 +36,7 @@ function failBuildCommand(isJson: boolean, message: string): never {
 const EXIT_WITH_JSON_ERROR = (message: string): never => failBuildCommand(true, message);
 const EXIT_WITH_TEXT_ERROR = (message: string): never => failBuildCommand(false, message);
 const IDENTITY_TEMPLATE = (str: string): string => str;
-function createExitWithError(isJson: boolean): (message: string) => never { return isJson ? EXIT_WITH_JSON_ERROR : EXIT_WITH_TEXT_ERROR; }
+function createExitWithError(isJson: boolean, onFatalError?: (message: string) => never): (message: string) => never { return onFatalError ?? (isJson ? EXIT_WITH_JSON_ERROR : EXIT_WITH_TEXT_ERROR); }
 
 const MAX_EXPANDED_TEMPLATE_CHARS = 10 * 1024 * 1024;
 
@@ -425,8 +425,9 @@ export function buildCommand(
   payload: ExecPayload,
   cwd: string,
   isJson: boolean = false,
+  onFatalError?: (message: string) => never,
 ): { cmd: string; args: string[]; tempScriptPath: string | null; envOverrides: Record<string, string>; resolvedCwd?: string } {
-  const exitWithError = createExitWithError(isJson);
+  const exitWithError = createExitWithError(isJson, onFatalError);
   const envOverrides: Record<string, string> = {};
   const allowExternalBypass = process.env['AGENT_EXEC_ALLOW_BYPASS'] === '1';
   if (payload.bypassInterceptors === true && !allowExternalBypass) {

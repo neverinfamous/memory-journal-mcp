@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { sanitizeBannerToken } from './ansi.js';
 
 const UNC_OR_DEVICE_RE = /^[/\\]{2}/;
 const DRIVE_PREFIX_RE = /^[a-zA-Z]:/;
@@ -241,10 +242,18 @@ export function isRealPathContained(
 
 /**
  * [INTENT]: Read a bounded Buffer using O_NOFOLLOW + fstatSync size bounds to avoid symlink TOCTOU and OOM.
+ * [INVARIANT]: When O_NOFOLLOW is unavailable (0), forces lstatSync if expectedStat is omitted even when skipPreChecks=true, and verifies fstat dev/ino matches checkStat before reading.
  */
-export function readBoundedNoFollowBuffer(filePath: string, maxBytes: number, skipPreChecks = false): Buffer {
-  if (!skipPreChecks) {
-    if (hasUnsafeWin32PathSyntax(filePath)) {
+export function readBoundedNoFollowBuffer(
+  filePath: string,
+  maxBytes: number,
+  skipPreChecks = false,
+  expectedStat?: Pick<fs.Stats, 'dev' | 'ino'>,
+): Buffer {
+  const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+  let checkStat = expectedStat;
+  if (!skipPreChecks || (noFollow === 0 && checkStat === undefined)) {
+    if (!skipPreChecks && hasUnsafeWin32PathSyntax(filePath)) {
       throw new Error(`Unsafe file path syntax: ${filePath}`);
     }
     const lst = fs.lstatSync(filePath, { throwIfNoEntry: false });
@@ -254,12 +263,15 @@ export function readBoundedNoFollowBuffer(filePath: string, maxBytes: number, sk
     if (lst.isSymbolicLink() || !lst.isFile()) {
       throw new Error(`Refusing symlink or non-regular file: ${filePath}`);
     }
+    checkStat ??= lst;
   }
-  const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
   const fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
   try {
     const fst = fs.fstatSync(fd);
     if (!fst.isFile()) throw new Error(`Target is not a regular file: ${filePath}`);
+    if (checkStat !== undefined && (fst.dev !== checkStat.dev || fst.ino !== checkStat.ino)) {
+      throw new Error(`File identity changed during open: ${filePath}`);
+    }
     if (fst.size > maxBytes) throw new Error(`File exceeds maximum size limit of ${maxBytes} bytes: ${filePath}`);
     if (fst.size === 0) return Buffer.alloc(0);
     const buf = Buffer.allocUnsafe(fst.size);
@@ -278,9 +290,14 @@ export function readBoundedNoFollowBuffer(filePath: string, maxBytes: number, sk
 /**
  * [INTENT]: Read a small UTF-8 file using O_NOFOLLOW + fstatSync size bounds to avoid symlink TOCTOU and OOM.
  */
-export function readSmallNoFollowFile(filePath: string, maxBytes: number, skipPreChecks = false): string | null {
+export function readSmallNoFollowFile(
+  filePath: string,
+  maxBytes: number,
+  skipPreChecks = false,
+  expectedStat?: Pick<fs.Stats, 'dev' | 'ino'>,
+): string | null {
   try {
-    return readBoundedNoFollowBuffer(filePath, maxBytes, skipPreChecks).toString('utf8');
+    return readBoundedNoFollowBuffer(filePath, maxBytes, skipPreChecks, expectedStat).toString('utf8');
   } catch {
     return null;
   }
@@ -373,7 +390,7 @@ export function safeLstatSync(targetPath: string): fs.Stats | undefined {
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (typeof code !== 'string' || !EXPECTED_LSTAT_CODES.has(code)) {
-      console.error(`⚠️ FS lstat probe warning (${targetPath}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ FS lstat probe warning (${sanitizeBannerToken(targetPath)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return undefined;
   }
@@ -381,6 +398,7 @@ export function safeLstatSync(targetPath: string): fs.Stats | undefined {
 
 /**
  * [INTENT]: Safely open an output redirect file (`0o600`, `O_NOFOLLOW`, regular file check, optional root containment).
+ * [INVARIANT]: Uses O_CREAT|O_EXCL for new files and defers ftruncateSync(0) on existing files until fstat dev/ino matches pre-open lstatSync (never O_TRUNC before identity check).
  */
 export function openSafeOutputStreamFd(outPath: string, containmentRoot?: string): number {
   if (hasUnsafeWin32PathSyntax(outPath) || (containmentRoot !== undefined && hasUnsafeWin32PathSyntax(containmentRoot))) {
@@ -421,15 +439,20 @@ export function openSafeOutputStreamFd(outPath: string, containmentRoot?: string
     throw new Error(`Refusing symlink or non-regular output target: ${resolvedOut}`);
   }
   const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
-  const fd = fs.openSync(
-    resolvedOut,
-    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | noFollow,
-    0o600,
-  );
+  const openFlags = existingTarget === undefined
+    ? fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow
+    : fs.constants.O_WRONLY | noFollow;
+  const fd = fs.openSync(resolvedOut, openFlags, 0o600);
   try {
     const fst = fs.fstatSync(fd);
     if (!fst.isFile()) {
       throw new Error(`Output target is not a regular file: ${resolvedOut}`);
+    }
+    if (existingTarget !== undefined) {
+      if (fst.dev !== existingTarget.dev || fst.ino !== existingTarget.ino) {
+        throw new Error(`Output target identity changed during open: ${resolvedOut}`);
+      }
+      fs.ftruncateSync(fd, 0);
     }
     return fd;
   } catch (err) {

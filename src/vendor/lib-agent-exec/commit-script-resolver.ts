@@ -124,6 +124,7 @@ function isBoundaryStopDir(dir: string, preResolvedRealDir?: string): boolean {
   return realDir === realTmp || realDir === realHome;
 }
 
+// [BOUNDARY]: Ancestor script discovery stops fail-closed at .git, os.tmpdir(), and os.homedir() (lexical + realpathSync.native) and enforces isContainedInRealRoot.
 function findAncestorAgentScript(projectDir: string, scriptName: string): string | null {
   if (safeLstat(path.join(projectDir, '.git')) !== undefined) return null;
   let ancestorDir = path.dirname(path.resolve(projectDir));

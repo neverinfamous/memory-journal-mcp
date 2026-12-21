@@ -7,9 +7,9 @@ const manualData = {
     pipeline: "PowerShell 5.1 does NOT support && or ||. You MUST leverage WSL2 execution by using 'target': 'wsl2' in your JSON payload to use POSIX shell features.",
     scratchWorkspace: "STRICT SCRATCH FILE POLICY: ALWAYS write temporary files exclusively to <appDataDir>\\brain\\<conversation-id>\\scratch\\. NEVER leave payload JSONs in the workspace.",
     interactiveBypasses: [
-      "Per-Command Flag: Append --agent-bypass to any command",
-      "Native Passthrough Alias: Prepend 'native' to any command",
-      "Session-Wide Toggle: Disable-AgentExec / Enable-AgentExec"
+      "Per-Command Flag (human-only; AI agents must never invoke): Append --agent-bypass to any command",
+      "Native Passthrough Alias (human-only; AI agents must never invoke): Prepend 'native' to any command",
+      "Session-Wide Toggle (human-only; AI agents must never invoke): Disable-AgentExec / Enable-AgentExec"
     ],
     powershellHallucinations: [
       "curl & wget: PowerShell aliases these to Invoke-WebRequest. Use native search_web or WSL2 curl.",
@@ -21,7 +21,7 @@ const manualData = {
   cliOptions: [
     { flag: "-p, --payload <json|file>", key: "payload", description: "Payload JSON string or path to JSON file" },
     { flag: "--base64 <b64>", key: "base64", description: "Base64-encoded UTF-8 JSON payload string" },
-    { flag: "-t, --target <wsl2|win>", key: "target", description: "Target runtime environment (windows, wsl2)" },
+    { flag: "-t, --target <wsl2|windows>", key: "target", description: "Target runtime environment (windows, wsl2)" },
     { flag: "--cwd <dir>", key: "cwd", description: "Working directory override for execution" },
     { flag: "--timeout <ms>", key: "timeout", description: "Execution timeout override in milliseconds" },
     { flag: "--timeoutMs <ms>", key: "timeoutMs", description: "Execution timeout override in milliseconds (alias for --timeout)" },
@@ -30,7 +30,7 @@ const manualData = {
     { flag: "--payloadPath <path>", key: "payloadPath", description: "Explicit path to the payload JSON file" },
     { flag: "-v, -V, --version", key: "version", description: "Show CLI version" },
     { flag: "-h, --help", key: "help", description: "Show this manual" },
-    { flag: "--json", key: "json", description: "Output this manual as structured JSON" }
+    { flag: "--json", key: "json", description: "Format manual, version, execution, and error output as structured JSON" }
   ],
   baseOptions: {
     "I/O & Environment": {
@@ -98,8 +98,9 @@ export function showHelp(asJson: boolean): never {
   console.error(`  bun agent-exec.ts [options] <payload.json>\n`);
 
   console.error(pc.bold('Options:'));
+  const flagColWidth = Math.max(26, ...manualData.cliOptions.map((opt) => opt.flag.length + 2));
   for (const opt of manualData.cliOptions) {
-    console.error(`  ${opt.flag.padEnd(26)}${opt.description}`);
+    console.error(`  ${opt.flag.padEnd(flagColWidth)}${opt.description}`);
   }
   console.error();
 

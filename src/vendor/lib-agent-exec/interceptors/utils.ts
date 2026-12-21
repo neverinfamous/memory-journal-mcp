@@ -354,10 +354,10 @@ const XARGS_REQ_VALUE_LONG_FLAGS = new Set([
   '--arg-file', '--delimiter', '--max-args', '--max-procs', '--max-chars', '--process-slot-var',
 ]);
 
-/** [INTENT]: Check whether `xargs` reads items from an explicit `-a`/`--arg-file` option before `--` or the subcommand. */
 const XARGS_SHORT_STOP_CHARS: ReadonlySet<string> = new Set(['a', 'd', 'E', 'I', 'i', 'L', 'l', 'n', 'e', 'P', 'R', 'S', 's']);
 const XARGS_SHORT_NEXT_CHARS: ReadonlySet<string> = new Set(['a', 'd', 'E', 'I', 'L', 'n', 'P', 'R', 'S', 's']);
 
+/** [INTENT]: Check whether `xargs` reads items from an explicit `-a`/`--arg-file` option before `--` or the subcommand. */
 export function hasXargsArgFile(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];

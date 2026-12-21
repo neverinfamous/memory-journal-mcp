@@ -139,6 +139,7 @@ export function resolveNativeBinary(name: string): string | null {
   if (cached !== undefined) return cached;
 
   const hasExt = isWin && state.extsSet.has(path.extname(name).toLowerCase());
+  // [AGENT-HINT]: Bypass per-directory readdirSync indexing under NODE_ENV/BUN_ENV=test (unless BENCHMARK=true) so tests mutating temp PATH dirs never read stale snapshots.
   const useDirIndex = process.env['BENCHMARK'] === 'true' || (process.env['NODE_ENV'] !== 'test' && process.env['BUN_ENV'] !== 'test');
 
   let resolved: string | null = null;

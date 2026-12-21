@@ -210,6 +210,7 @@ export function buildCwdNodeModulePaths(cwd: string, existingNodePath?: string):
 function readEnvCaseInsensitive(source: Record<string, string | undefined> | undefined, key: string): string | undefined {
   if (source === undefined) return undefined;
   if (source[key] !== undefined) return source[key];
+  // [INVARIANT]: process.env is natively case-insensitive on Win32 and must never fall through to for..in + Object.hasOwn.
   if (process.platform !== 'win32' || source === process.env) return undefined;
   const upper = key.toUpperCase();
   for (const k in source) {

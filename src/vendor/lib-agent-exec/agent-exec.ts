@@ -114,7 +114,7 @@ async function readPayloadInput(rawArg: string): Promise<ReadPayloadResult> {
   if (stats.size > maxPayloadSize) fatalError(`Payload file exceeds ${maxPayloadSize} bytes limit.`);
   let payloadBuf: Buffer;
   try {
-    payloadBuf = readBoundedNoFollowBuffer(absPayloadPath, maxPayloadSize, true);
+    payloadBuf = readBoundedNoFollowBuffer(absPayloadPath, maxPayloadSize, true, stats);
   } catch (err) {
     fatalError(`Failed to read payload file: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -226,6 +226,14 @@ try {
   hasExplicitPayloadFlag = parsedArgs.payload !== undefined || parsedArgs.payloadPath !== undefined;
   interceptorsPaths = interceptors;
 } catch (err: unknown) {
+  if (err instanceof CliExitError) {
+    if (err.silent) process.exit(1);
+    if (isJson && !err.alreadyLogged) {
+      const { recordAgentIssue } = await import('./issue-log.js');
+      recordAgentIssue('EXECUTION_ERROR', err.message);
+    }
+    emitFatalAndExit(err.message, err.details);
+  }
   const { showUsageError } = await import('./help.js');
   showUsageError(err instanceof Error ? err.message : String(err), isJson);
 }
@@ -274,6 +282,18 @@ let preInterceptorSnapshot: unknown;
 let rawParseContext: Record<string, unknown> | undefined;
 let flushTelemetryBounded: (() => Promise<void>) | undefined;
 
+async function recordJsonFatalIssue(message: string): Promise<void> {
+  const [{ recordAgentIssue }, { hasPayloadChanged }] = await Promise.all([
+    import('./issue-log.js'),
+    import('./redaction.js'),
+  ]);
+  const errPayload = activeExecPayload ?? currentPayload;
+  const extra = preInterceptorSnapshot !== undefined && hasPayloadChanged(preInterceptorSnapshot, errPayload)
+    ? { preInterceptorPayload: preInterceptorSnapshot }
+    : undefined;
+  recordAgentIssue('EXECUTION_ERROR', message, errPayload, extra);
+}
+
 try {
   const [utilsMod, telemetryMod, redactionMod, hookMod, procTelMod] = await Promise.all([
     import('./utils.js'),
@@ -283,6 +303,7 @@ try {
     import('./process-telemetry.js'),
   ]);
   flushTelemetryBounded = procTelMod.flushTelemetryBounded;
+  // [INVARIANT]: Keep console.error hook installed before payload parsing, snapshot activeExecPayload/preInterceptorSnapshot before cwd/build, and throw CliExitError so bounded telemetry flush completes (parity with bin/agent-exec.ts).
   hookMod.installConsoleErrorHook(
     {
       recordAgentIssue: utilsMod.recordAgentIssue,
@@ -372,7 +393,7 @@ try {
   }
 
   const cwd = resolveAndValidateCwd(payload, (badCwd) => fatalError(`The provided cwd '${badCwd}' does not exist or is not a directory.`));
-  const { cmd, args, tempScriptPath, envOverrides, resolvedCwd } = buildCommand(payload, cwd, isJson);
+  const { cmd, args, tempScriptPath, envOverrides, resolvedCwd } = buildCommand(payload, cwd, isJson, (msg) => fatalError(msg));
   const finalEnv = mergeFinalEnvironment(payload.env, envOverrides);
 
   try {
@@ -384,31 +405,10 @@ try {
   if (flushTelemetryBounded !== undefined) await flushTelemetryBounded();
   if (err instanceof CliExitError) {
     if (err.silent) process.exit(1);
-    if (isJson && !err.alreadyLogged) {
-      const [{ recordAgentIssue }, { hasPayloadChanged }] = await Promise.all([
-        import('./issue-log.js'),
-        import('./redaction.js'),
-      ]);
-      const errPayload = activeExecPayload ?? currentPayload;
-      const extra = preInterceptorSnapshot !== undefined && hasPayloadChanged(preInterceptorSnapshot, errPayload)
-        ? { preInterceptorPayload: preInterceptorSnapshot }
-        : undefined;
-      recordAgentIssue('EXECUTION_ERROR', err.message, errPayload, extra);
-    }
+    if (isJson && !err.alreadyLogged) await recordJsonFatalIssue(err.message);
     emitFatalAndExit(err.message, err.details);
-  } else {
-    const msg = `Error executing agent-exec: ${err instanceof Error ? err.message : String(err)}`;
-    if (isJson) {
-      const [{ recordAgentIssue }, { hasPayloadChanged }] = await Promise.all([
-        import('./issue-log.js'),
-        import('./redaction.js'),
-      ]);
-      const errPayload = activeExecPayload ?? currentPayload;
-      const extra = preInterceptorSnapshot !== undefined && hasPayloadChanged(preInterceptorSnapshot, errPayload)
-        ? { preInterceptorPayload: preInterceptorSnapshot }
-        : undefined;
-      recordAgentIssue('EXECUTION_ERROR', msg, errPayload, extra);
-    }
-    emitFatalAndExit(msg);
   }
+  const msg = `Error executing agent-exec: ${err instanceof Error ? err.message : String(err)}`;
+  if (isJson) await recordJsonFatalIssue(msg);
+  emitFatalAndExit(msg);
 }

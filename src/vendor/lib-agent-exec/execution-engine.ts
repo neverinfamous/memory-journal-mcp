@@ -114,6 +114,7 @@ async function tryAcquireMutex(mutexPath: string, deadlineMs: number, ownerToken
   });
 }
 
+// [INVARIANT]: Verifying pid:ownerToken in mutex.dir.owner prevents a slow caller from deleting a mutex re-acquired by another process after stale pruning.
 export function releaseMutexDir(mutexPath: string, ownerToken = ''): void {
   const ownerPath = `${mutexPath}.owner`;
   let isOwnedByOther = false;

@@ -127,6 +127,7 @@ function healModulePathDetailed(
     if (resolvedMissing === null) return forcedWsl ? finalizeModuleResult(targetPath, isWsl, isEsm, false) : { healed: rawPath, wasExactFile: false };
     targetPath = resolvedMissing;
   } else if (kind === 'dir') {
+    if (!isPathContained(targetPath, windowsCwd)) return { healed: rawPath, wasExactFile: false };
     const barrel = firstNonDirectoryBarrel(targetPath, probeCache);
     if (barrel !== null && isRealPathContained(barrel, windowsCwd, probeCache.realpaths, probeCache)) targetPath = barrel;
     else return { healed: rawPath, wasExactFile: false };

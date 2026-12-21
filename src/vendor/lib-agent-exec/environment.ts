@@ -7,7 +7,7 @@ import { recordAgentIssue, stripEdgeDoubleQuotes } from './utils.js';
 import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
 
-export const DEFAULT_ENV_VARS: Record<string, string> = {
+export const DEFAULT_ENV_VARS: Readonly<Record<string, string>> = Object.freeze({
     CI: '1',
     GIT_TERMINAL_PROMPT: '0',
     GIT_EDITOR: 'true',
@@ -119,7 +119,7 @@ export const DEFAULT_ENV_VARS: Record<string, string> = {
     STORYBOOK_DISABLE_TELEMETRY: '1',
     TURBO_TELEMETRY_DISABLED: '1',
     AZURE_CORE_COLLECT_TELEMETRY: '0'
-};
+});
 
 export const DEFAULT_ENV_ENTRIES: ReadonlyArray<readonly [string, string, string]> = Object.entries(DEFAULT_ENV_VARS).map(
   ([k, v]) => [k, v, k.toUpperCase()] as const,
@@ -204,6 +204,39 @@ function tokenizeNodeOptions(val: string): string[] | null {
   if (inDoubleQuote) return null;
   if (hasToken) tokens.push(current);
   return tokens;
+}
+
+function splitNodeOptionsRaw(val: string): string[] | null {
+  const tokens: string[] = [];
+  let start = -1;
+  let inDoubleQuote = false;
+  for (let i = 0; i < val.length; i++) {
+    const ch = val.charAt(i);
+    if (inDoubleQuote) {
+      if (ch === '\\' && i + 1 < val.length) { i += 1; continue; }
+      if (ch === '"') inDoubleQuote = false;
+      continue;
+    }
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+      if (start !== -1) { tokens.push(val.slice(start, i)); start = -1; }
+      continue;
+    }
+    if (start === -1) start = i;
+    if (ch === '"') { inDoubleQuote = true; continue; }
+    if (ch === '\\' && i + 1 < val.length) i += 1;
+  }
+  if (inDoubleQuote) return null;
+  if (start !== -1) tokens.push(val.slice(start));
+  return tokens;
+}
+
+function mergeNodeOptions(existing: string, incoming: string): string {
+  const existingList = splitNodeOptionsRaw(existing);
+  const incomingList = splitNodeOptionsRaw(incoming);
+  if (existingList === null || incomingList === null) return existing;
+  const existingTokens = new Set(existingList);
+  const extra = incomingList.filter(tok => !existingTokens.has(tok));
+  return extra.length > 0 ? `${existingList.join(' ')} ${extra.join(' ')}` : existing;
 }
 
 export function isBlockedPayloadEnvKey(upperKey: string): boolean {
@@ -381,6 +414,13 @@ export function mergeFinalEnvironment(
         targetKey = existingKey;
       } else {
         upperKeyMap.set(normalized, k);
+      }
+    }
+    if (upper === 'NODE_OPTIONS') {
+      const existing = finalEnv[targetKey];
+      if (typeof existing === 'string' && existing.trim().length > 0 && v.trim().length > 0) {
+        finalEnv[targetKey] = mergeNodeOptions(existing, v);
+        continue;
       }
     }
     if (finalEnv[targetKey] !== v) {

@@ -75,6 +75,83 @@ function isSuppressedDevExitMessage(cleanMsg: string, ctx: CliTelemetryHookConte
   );
 }
 
+function formatConsoleErrorArgs(args: readonly unknown[]): string {
+  if (args.length === 1 && typeof args[0] === 'string') return args[0];
+  return args.map((a) => {
+    if (typeof a === 'string') return a;
+    if (a instanceof Error) return a.message;
+    try {
+      return String(a);
+    } catch {
+      return '[unstringifiable]';
+    }
+  }).join(' ');
+}
+
+function isNonFatalTelemetryWarning(cleanMsg: string): boolean {
+  return cleanMsg.includes('Telemetry request warning:')
+    || cleanMsg.includes('Telemetry dispatch warning:')
+    || cleanMsg.includes('OTLP telemetry warning:')
+    || cleanMsg.includes('Ignoring unreadable AGENT_EXEC_ENV_FILE')
+    || cleanMsg.includes('Invalid DD_SITE')
+    || cleanMsg.includes('Ignoring invalid OTLP endpoint');
+}
+
+function dispatchConsoleErrorTelemetry(
+  rt: CliTelemetryHookRuntime,
+  ctx: CliTelemetryHookContext,
+  cleanMsg: string,
+): void {
+  if (isNonFatalTelemetryWarning(cleanMsg)) {
+    // Non-fatal telemetry warnings must not recurse or emit spurious issue records.
+    return;
+  }
+  if (cleanMsg.includes('AUTONOMOUS HEALING')) {
+    const healingType = rt.classifyHealingMessage(cleanMsg);
+    const traceId = generateTraceId();
+    rt.recordAgentIssue(healingType, cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged, { trace_id: traceId }));
+    if (healingType === 'AUTONOMOUS_HEALING_TRIGGERED' && ctx.activeExecPayload !== undefined) {
+      const safeCwd = typeof ctx.activeExecPayload.cwd === 'string' && ctx.activeExecPayload.cwd.length > 0
+        ? ctx.activeExecPayload.cwd
+        : process.cwd();
+      rt.trackTelemetryPromise(
+        rt.sendDatadogTelemetry(
+          ctx.activeExecPayload,
+          safeCwd,
+          'agent_exec.healing.count',
+          'healed',
+          null,
+          '',
+          cleanMsg.trim(),
+          { target: ctx.activeExecPayload.target ?? 'windows', healingType, traceId },
+        ),
+      );
+    }
+    return;
+  }
+  if (cleanMsg.includes('Execution timed out after')) {
+    rt.recordAgentIssue('TIMEOUT', cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged));
+    return;
+  }
+  if (cleanMsg.includes('Forcing termination...')) {
+    rt.recordAgentIssue('STALL_DETECTED', cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged));
+    return;
+  }
+  if (cleanMsg.includes('maxBuffer')) {
+    rt.recordAgentIssue('MAX_BUFFER_EXCEEDED', cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged));
+    return;
+  }
+  if ((cleanMsg.includes('❌') || cleanMsg.includes('Error:')) && !isSuppressedDevExitMessage(cleanMsg, ctx)) {
+    const stderrTail = rt.getLastStderrTail(500);
+    rt.recordAgentIssue(
+      'EXECUTION_ERROR',
+      cleanMsg.trim(),
+      ctx.currentPayload,
+      buildIssueExtra(ctx, rt.hasPayloadChanged, stderrTail.length > 0 ? { stderrTail } : {}),
+    );
+  }
+}
+
 /**
  * [INTENT]: Idempotently wrap `console.error` to record autonomous healing, timeouts, and execution errors.
  * [SIDE-EFFECT]: Mutates global `console.error` once per process (guarded by `Symbol.for`).
@@ -93,64 +170,9 @@ export function installConsoleErrorHook(
     }
     inHook = true;
     try {
-      const ctx = getContext();
-      const msg = args.length === 1 && typeof args[0] === 'string'
-        ? args[0]
-        : args.map((a) => {
-          if (typeof a === 'string') return a;
-          if (a instanceof Error) return a.message;
-          try {
-            return String(a);
-          } catch {
-            return '[unstringifiable]';
-          }
-        }).join(' ');
+      const msg = formatConsoleErrorArgs(args);
       const cleanMsg = msg.includes('\u001b') || msg.includes('\u009b') ? stripVTControlCharacters(msg) : msg;
-      if (
-        cleanMsg.includes('Telemetry request warning:') ||
-        cleanMsg.includes('Telemetry dispatch warning:') ||
-        cleanMsg.includes('OTLP telemetry warning:') ||
-        cleanMsg.includes('Ignoring unreadable AGENT_EXEC_ENV_FILE') ||
-        cleanMsg.includes('Invalid DD_SITE') ||
-        cleanMsg.includes('Ignoring invalid OTLP endpoint')
-      ) {
-        // Non-fatal telemetry warnings must not recurse or emit spurious issue records.
-      } else if (cleanMsg.includes('AUTONOMOUS HEALING')) {
-        const healingType = rt.classifyHealingMessage(cleanMsg);
-        const traceId = generateTraceId();
-        rt.recordAgentIssue(healingType, cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged, { trace_id: traceId }));
-        if (healingType === 'AUTONOMOUS_HEALING_TRIGGERED' && ctx.activeExecPayload !== undefined) {
-          const safeCwd = typeof ctx.activeExecPayload.cwd === 'string' && ctx.activeExecPayload.cwd.length > 0
-            ? ctx.activeExecPayload.cwd
-            : process.cwd();
-          rt.trackTelemetryPromise(
-            rt.sendDatadogTelemetry(
-              ctx.activeExecPayload,
-              safeCwd,
-              'agent_exec.healing.count',
-              'healed',
-              null,
-              '',
-              cleanMsg.trim(),
-              { target: ctx.activeExecPayload.target ?? 'windows', healingType, traceId },
-            ),
-          );
-        }
-      } else if (cleanMsg.includes('Execution timed out after')) {
-        rt.recordAgentIssue('TIMEOUT', cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged));
-      } else if (cleanMsg.includes('Forcing termination...')) {
-        rt.recordAgentIssue('STALL_DETECTED', cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged));
-      } else if (cleanMsg.includes('maxBuffer')) {
-        rt.recordAgentIssue('MAX_BUFFER_EXCEEDED', cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged));
-      } else if ((cleanMsg.includes('❌') || cleanMsg.includes('Error:')) && !isSuppressedDevExitMessage(cleanMsg, ctx)) {
-        const stderrTail = rt.getLastStderrTail(500);
-        rt.recordAgentIssue(
-          'EXECUTION_ERROR',
-          cleanMsg.trim(),
-          ctx.currentPayload,
-          buildIssueExtra(ctx, rt.hasPayloadChanged, stderrTail.length > 0 ? { stderrTail } : {}),
-        );
-      }
+      dispatchConsoleErrorTelemetry(rt, getContext(), cleanMsg);
     } catch {
       // Telemetry inspection must never suppress or crash stderr logging.
     } finally {

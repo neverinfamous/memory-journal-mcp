@@ -170,7 +170,7 @@ export function readCachedPkgScripts(pkgPath: string): Map<string, string> | nul
     cached.checkedAt = now;
     return cached.scripts;
   }
-  const rawContent = readSmallNoFollowFile(pkgPath, 1_048_576, true);
+  const rawContent = readSmallNoFollowFile(pkgPath, 1_048_576, true, st);
   if (rawContent === null) return null;
   const clean = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
   const parsedPkg: unknown = JSON.parse(clean);

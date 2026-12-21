@@ -342,6 +342,7 @@ export function inspectLeadingDockerHelpAndFirstSub(
       hasHostFlag = true;
     }
     const activeFlags = inRunOrExec ? DOCKER_VALUE_FLAG_SET : ((isComposeCmd || firstSub === 'compose') ? COMPOSE_GLOBAL_VALUE_FLAGS : DOCKER_GLOBAL_VALUE_FLAGS);
+    // [INVARIANT]: -f switches from a value flag (--file/--filter) to a boolean flag (--follow/--force) after logs/rm/prune so the next token (e.g. --help) is not consumed.
     const isBoolForce = a === '-f' && isBoolForceActive;
     if (!isBoolForce && (consumesNextDockerGlobalFlag(a, activeFlags) || (firstSub !== undefined && DOCKER_SUBCMD_VALUE_FLAGS.has(a)) || (inRunOrExec && absorbsNextDockerShortValue(a)))) { i++; continue; }
     if (a.startsWith('-')) continue;

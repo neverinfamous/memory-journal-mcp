@@ -422,7 +422,7 @@ function isNamedTestRunner(cmdBasename: string, nonInlineArgs: readonly string[]
 }
 
 function isJoinedTestSplitTarget(cmdBasename: string, args: string[], underlyingScript: string): boolean {
-  return isNamedTestRunner(cmdBasename, args, underlyingScript);
+  return isNamedTestRunner(cmdBasename, stripInlineCodeArgs(cmdBasename, args), underlyingScript);
 }
 
 export function expandJoinedTestArgs(args: readonly string[]): string[] | null {

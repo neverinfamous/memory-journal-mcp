@@ -47,7 +47,7 @@ export function resolveGitIndexLockPath(lockRoot: string, preStat?: fs.Stats): s
   }
   if (dotGitStat.isFile() && dotGitStat.size <= MAX_DOT_GIT_FILE_BYTES) {
     try {
-      const content = readSmallNoFollowFile(dotGitPath, MAX_DOT_GIT_FILE_BYTES, true);
+      const content = readSmallNoFollowFile(dotGitPath, MAX_DOT_GIT_FILE_BYTES, true, dotGitStat);
       if (content === null) return null;
       const match = /^gitdir:[ \t]*([^\r\n]+)$/im.exec(content);
       const rawDir = match?.[1]?.trim();
@@ -138,12 +138,9 @@ export function cleanupStaleGitIndexLock(lockRoot: string): void {
     } else {
       if (lockStats.isSymbolicLink() || !lockStats.isFile()) return;
       if (Date.now() - lockStats.mtimeMs <= STALE_INDEX_LOCK_MS) return;
-      const cachedKind = getCachedDotGitKind(dotGitPath);
-      if (cachedKind !== 'dir') {
-        const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
-        if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || !dotGitStat.isDirectory()) return;
-        setCachedDotGitKind(dotGitPath, 'dir');
-      }
+      const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
+      if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || !dotGitStat.isDirectory()) return;
+      setCachedDotGitKind(dotGitPath, 'dir');
       if (!isValidGitDir(dotGitPath, true)) return;
       lockPath = candidate;
     }

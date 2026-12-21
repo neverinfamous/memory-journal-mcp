@@ -274,6 +274,7 @@ export async function sendOtlpTelemetry(event: OtlpTelemetryEvent, timeoutMs: nu
   const customHeaders = parseOtlpHeaders(process.env['OTEL_EXPORTER_OTLP_HEADERS']);
   const headers: Record<string, string> = { ...customHeaders, 'Content-Type': 'application/json' };
   const dnsStartMs = Date.now();
+  // [BOUNDARY]: Non-loopback OTLP endpoints use DNS-pinned transport to prevent DNS-rebinding SSRF and deduct DNS lookup latency from timeoutMs (100ms floor).
   const pinnedBase = isLoopback ? null : await resolvePinnedWebhookTarget(endpoint, timeoutMs);
   const remainingTimeoutMs = Math.max(100, timeoutMs - (Date.now() - dnsStartMs));
 

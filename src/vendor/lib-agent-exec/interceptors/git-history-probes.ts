@@ -71,6 +71,7 @@ export function isExistingDir(dir: string): boolean {
   }
 }
 
+// [BOUNDARY]: Probe git refs with -c core.fsmonitor=false and --end-of-options; return null fail-closed on probe errors so callers require strict false before treating args as paths.
 function resolvesAsGitRef(argStr: string, probeCwd: string | undefined): boolean | null {
   if (argStr.startsWith('-') || argStr.includes('\\') || probeCwd === undefined) return false;
   if (hasControlChar(argStr)) return null;

@@ -295,6 +295,7 @@ const WSL_WIN_FORWARD_PATH_RE = /(?<![${a-zA-Z0-9_:])\b([a-zA-Z]):\/+[^\s"'`;&|)
 const WSL_REL_BACKSLASH_RE = /(^|[\s"'`=])(?:\.{1,2}|[a-zA-Z0-9_.-]+)\\[a-zA-Z0-9_.\-\\/]+/g;
 const ESCAPED_DOT_DASH_SEG_RE = /^[a-zA-Z0-9_-]+\\[.-][a-zA-Z0-9_.-]*$/;
 
+// [INVARIANT]: maskShHeredocBodies blanks heredoc bodies and standalone // lines before buildNonCodeSpans so quotes inside them never skew span boundaries.
 function rewriteShCommentsOutsideHeredocsAndQuotes(code: string): string {
   if (!code.includes('//')) return code;
   const lines = code.split('\n');
