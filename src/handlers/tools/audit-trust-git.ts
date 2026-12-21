@@ -393,8 +393,8 @@ async function populateSnapshotTreesAsync(
     await populateTreeBatchesAsync(cwd, remainingColdShas, 0, treeBySha)
 }
 
-// [INVARIANT] Short-circuits `git log` on 0-run repos with resolved loose/packed HEAD, guards
-// `commits[0]?.sha === fastHead` against concurrent HEAD advances, and awaits all parallel child spawns.
+// [INVARIANT] Short-circuits `git log` on 0-run repos with resolved loose/packed HEAD;
+// `resolveCommitsAndHeadTreeAsync` checks `actualHead === fastHead` when `headTreeSettled` rejects.
 export async function buildGitAncestrySnapshotAsync(
     cwd: string,
     runs: readonly AuditRunRecord[],
