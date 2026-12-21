@@ -82,7 +82,7 @@ function assertSafeUserProvidedPathFlag(flagLabel: string, rawPath: string): voi
 }
 
 /**
- * [SECURITY] Verify every existing ancestor directory via `lstatSync` (rejecting symlinks and non-directories)
+ * [BOUNDARY] Verify every existing ancestor directory via `lstatSync` (rejecting symlinks and non-directories)
  * across all target paths (including `--config-path`), verify `realpathSync.native` containment within `cwd`/`homeDir`
  * for default paths, and verify the target leaf is not a symlink or non-regular file.
  */
@@ -320,7 +320,7 @@ function buildInitExecutionResult(params: {
 }
 
 /**
- * Pure, testable execution engine for `memory-journal-mcp init` after `--agent` resolution.
+ * Commander-free, testable execution engine for `memory-journal-mcp init` after `--agent` resolution.
  */
 export function executeInitOnboarding(
     agent: InitAgentClient,

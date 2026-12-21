@@ -93,7 +93,7 @@ export class WorkerSandbox {
         }
 
         const spawnedWorker = new Worker(getWorkerScriptPath(), {
-            workerData: {}, // Initialized without specific execution data
+            workerData: {},
             env: {},
             resourceLimits,
         })

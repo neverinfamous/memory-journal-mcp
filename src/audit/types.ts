@@ -20,7 +20,7 @@ export interface AuditEntry {
     /** ISO 8601 timestamp */
     timestamp: string
 
-    /** Correlates with RequestContext.requestId (or generated UUID) */
+    /** Generated correlation ID (`aud-<timestamp-base36>-<random-hex>`) from generateRequestId() */
     requestId: string
 
     /** The transport session ID */
@@ -95,8 +95,6 @@ export interface AuditConfig {
     /** Maximum log file size in bytes before rotation (default: 10MB). 0 = no rotation. */
     maxSizeBytes: number
 }
-
-// Default configuration constants
 
 /** Default maximum JSONL audit log size before rotation (10 MB). */
 export const DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES = 10 * 1024 * 1024

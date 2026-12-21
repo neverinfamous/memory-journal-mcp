@@ -8,7 +8,7 @@
  *   - Error detection ({success: false} shape or thrown exceptions)
  *
  * Design rules:
- *   - NEVER throws — all interceptor errors are swallowed silently
+ *   - NEVER throws from metrics recording — accumulator/recorder errors are caught and logged via logger.error/logger.debug (handler exceptions re-throw unchanged)
  *   - ALWAYS returns the original handler result unchanged
  *   - Does NOT mutate the result (token injection happens separately in callTool)
  */
@@ -23,12 +23,8 @@ import { getAuthContext } from '../auth/auth-context.js'
 import { isSilentTeamProbeActive } from '../codemode/rpc-context.js'
 import { isRecord } from '../utils/type-guards.js'
 
-// Types
-
 /** Handler function signature that the interceptor wraps */
 export type ToolHandlerFn = (args: Record<string, unknown>) => Promise<unknown>
-
-// Guard Helpers
 
 /**
  * Detect whether a tool result is a structured error response.
@@ -120,8 +116,6 @@ function reportToolErrorIssue(
         error: errorMessage,
     })
 }
-
-// Interceptor Factory
 
 /**
  * Wrap a tool handler with metrics collection.

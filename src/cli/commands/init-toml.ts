@@ -34,7 +34,7 @@ const TOML_KEY_ESCAPES: ReadonlyMap<string, string> = new Map([
 ])
 
 /**
- * [SECURITY] Strict TOML v1.0 basic-string encoder escaping backslashes (`C:\\Users\\...`),
+ * [INVARIANT] Strict TOML v1.0 basic-string encoder escaping backslashes (`C:\\path\\to\\...`),
  * quotes, and control characters while rejecting embedded NUL bytes.
  */
 export function escapeTomlBasicString(value: string): string {

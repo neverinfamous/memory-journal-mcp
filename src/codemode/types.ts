@@ -100,7 +100,7 @@ export interface SecurityConfig {
  * Default security configuration
  */
 export const DEFAULT_SECURITY_CONFIG: SecurityConfig = {
-    maxCodeLength: 50 * 1024, // 50KB
+    maxCodeLength: 50 * 1024,
     maxExecutionsPerMinute: 60,
     maxResultSize: 100 * 1024, // 100KB — context window protection (configurable via CODE_MODE_MAX_RESULT_SIZE)
     blockedPatterns: [

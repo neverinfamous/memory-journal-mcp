@@ -260,6 +260,8 @@ export class MembersManager {
         }
     }
 
+    // [INVARIANT] SQLite PRAGMA data_version only increments on cross-connection writes;
+    // same-connection mutations (addMember/removeMember/applyTeamSchema/close) must call invalidateCache().
     isRbacActive(): boolean {
         const nativeDb = this.db.getNativeDb?.()
         const dv = nativeDb !== undefined ? this.readDataVersion(nativeDb) : null
