@@ -236,11 +236,14 @@ export function normalizeAuditProjectRegistry(
         const entry: ProjectRegistryEntry = {
             path: typeof v['path'] === 'string' ? v['path'] : '',
         }
-        if (
-            typeof v['project_number'] === 'number' &&
-            Number.isSafeInteger(v['project_number']) &&
-            v['project_number'] > 0
-        ) {
+        if (v['project_number'] !== undefined) {
+            if (
+                typeof v['project_number'] !== 'number' ||
+                !Number.isSafeInteger(v['project_number']) ||
+                v['project_number'] <= 0
+            ) {
+                continue
+            }
             entry.project_number = v['project_number']
         }
         if (v['audit_profile'] !== undefined) {
