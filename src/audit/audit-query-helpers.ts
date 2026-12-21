@@ -373,12 +373,25 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
             hasConcretePathRepo &&
             trimmedRepo !== undefined &&
             (wsParams.length > 1 || (wsParam !== null && wsParam.trim().toLowerCase() !== trimmedRepo.toLowerCase()))
-        if (resourceHost !== 'repo-map' && !hasConcretePathRepo && !explicitWildcardWorkspace && !explicitInvalidWorkspace && wsParam !== null) {
-            const wsClass = classifyAuditWorkspaceString(wsParam)
-            if (wsClass === 'invalid') explicitInvalidWorkspace = true
-            else if (wsClass === 'blank') explicitBlankWorkspace = true
-            else if (wsClass === 'wildcard') explicitWildcardWorkspace = true
-            else workspaceId = wsClass.workspaceId
+        const wsClass =
+            resourceHost !== 'repo-map' && !hasConcretePathRepo && !explicitWildcardWorkspace && !explicitInvalidWorkspace && wsParam !== null
+                ? classifyAuditWorkspaceString(wsParam)
+                : null
+        switch (wsClass) {
+            case 'invalid':
+                explicitInvalidWorkspace = true
+                break
+            case 'blank':
+                explicitBlankWorkspace = true
+                break
+            case 'wildcard':
+                explicitWildcardWorkspace = true
+                break
+            case null:
+                break
+            default:
+                workspaceId = wsClass.workspaceId
+                break
         }
         const canUseDefault = workspaceId === undefined && !explicitWildcardWorkspace && !explicitInvalidWorkspace && !explicitBlankWorkspace
         if (canUseDefault && repoClass === 'default' && trimmedRepo !== undefined) {
