@@ -249,7 +249,9 @@ function validateInitFlagsAndPlanProject(
     let projectPlan: PlannedProjectRegistration | undefined
     if (options.registerProject === true) {
         const candidateRegPath = resolveProjectConfigPath(
-            coreConfigOpt !== undefined ? { config: coreConfigOpt } : undefined
+            coreConfigOpt !== undefined ? { config: coreConfigOpt } : undefined,
+            process.env,
+            cwd
         )
         const hasCustomRegPath =
             coreConfigOpt !== undefined || Boolean(process.env['MEMORY_JOURNAL_CONFIG']?.trim())

@@ -130,7 +130,8 @@ function pathsMatchForPlatform(pathA: string, pathB: string): boolean {
 
 export function resolveProjectConfigPath(
     options?: Record<string, unknown>,
-    env: NodeJS.ProcessEnv = process.env
+    env: NodeJS.ProcessEnv = process.env,
+    cwd: string = process.cwd()
 ): string {
     const rawOpt = options?.['config']
     if (typeof rawOpt === 'string' && rawOpt.trim() === '') {
@@ -141,7 +142,7 @@ export function resolveProjectConfigPath(
     const custom = cliConfig ?? (envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
     if (custom !== undefined) {
         assertSafeCustomRegistryPath(custom)
-        return path.resolve(custom)
+        return path.resolve(cwd, custom)
     }
     return DEFAULT_PROJECT_CONFIG_PATH
 }
@@ -371,7 +372,9 @@ export function planProjectRegistration(params: {
 }): PlannedProjectRegistration {
     const { resolvedPath, trimmedName } = validateRegistrationInputs(params)
     const configPath = resolveProjectConfigPath(
-        params.configOption !== undefined ? { config: params.configOption } : undefined
+        params.configOption !== undefined ? { config: params.configOption } : undefined,
+        process.env,
+        resolvedPath
     )
     const { config } = readProjectRegistryFile(configPath)
     const validatedExisting =
