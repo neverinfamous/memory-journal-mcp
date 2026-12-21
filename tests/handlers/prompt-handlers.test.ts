@@ -315,5 +315,13 @@ describe('Prompt Handlers', () => {
             expect(supText).toContain('mj.git.getAuditTrust({})')
             expect(supText).not.toContain('trust_score: 1.0')
         })
+
+        it('should fail safe to bounded quick mode when optimize-journal receives an invalid mode', async () => {
+            const res = await getPrompt('optimize-journal', { mode: 'quik' }, db)
+            const text = res.messages[0]?.content.text ?? ''
+            expect(text).toContain('**Requested Mode**: `quick`')
+            expect(text).toContain('**Entry Limit**: `500`')
+            expect(text).not.toContain('0 (Unlimited / All Time)')
+        })
     })
 })

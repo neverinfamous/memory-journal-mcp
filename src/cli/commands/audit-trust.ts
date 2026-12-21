@@ -17,19 +17,16 @@ import {
     evaluateGitAuditTrust,
 } from '../../handlers/tools/audit-trust-scoring.js'
 import { logger } from '../../utils/logger.js'
-import {
-    findProjectNumberConflict,
-    parseAuditMatchersRecord,
-    parseAuditProfileArray,
-} from '../../utils/project-registry-guards.js'
+import { findProjectNumberConflict } from '../../utils/project-registry-guards.js'
 import { readCachedConfigObject } from '../../utils/registry-config-file.js'
-import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
+import { isRecord } from '../../utils/type-guards.js'
 import { findBestMatchingPathEntry, findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
 import { defaultDbPath } from '../default-paths.js'
 import {
     discoverDefaultConfigPath,
     hasSymlinkAncestorSync,
     isSafeCliPath,
+    normalizeAuditProjectRegistry,
     parseEnvProjectRegistry,
     readBoundedStdin,
     withScopedSqlCipherEnv,
@@ -80,13 +77,6 @@ function safeNormalizeRelPaths(paths: readonly string[] | undefined): string[] {
     return out
 }
 
-interface NormalizedAuditRegistryEntry {
-    path?: string
-    project_number?: number
-    audit_profile?: string[]
-    audit_matchers?: Record<string, string[]>
-}
-
 const EMPTY_PROBE_WORKSPACE = {
     workspaceId: null,
     auditProfile: undefined,
@@ -98,8 +88,8 @@ function resolveProbeWorkspaceFromRegistry(
     rawReg: Record<string, unknown> | undefined
 ): {
     workspaceId: string | null
-    auditProfile: string[] | undefined
-    auditMatchers: Record<string, string[]> | undefined
+    auditProfile: readonly string[] | undefined
+    auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
 } {
     const trimmedWorkspaceId = request.workspaceId?.trim()
     const workspaceId =
@@ -112,24 +102,13 @@ function resolveProbeWorkspaceFromRegistry(
     }
     if (rawReg === undefined) return { workspaceId, auditProfile: undefined, auditMatchers: undefined }
 
-    const cleanReg = createNullProtoRecord<NormalizedAuditRegistryEntry>()
-    for (const [k, v] of Object.entries(rawReg)) {
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype' || !isRecord(v)) continue
-        const prof = parseAuditProfileArray(v['audit_profile'])
-        const matchers = parseAuditMatchersRecord(v['audit_matchers'])
-        cleanReg[k] = {
-            ...(typeof v['path'] === 'string' ? { path: v['path'] } : {}),
-            ...(typeof v['project_number'] === 'number' ? { project_number: v['project_number'] } : {}),
-            ...(prof !== undefined ? { audit_profile: prof } : {}),
-            ...(matchers !== undefined ? { audit_matchers: matchers } : {}),
-        }
-    }
+    const cleanReg = normalizeAuditProjectRegistry(rawReg) ?? {}
     const fromKey = (
         id: string
     ): {
         workspaceId: string
-        auditProfile: string[] | undefined
-        auditMatchers: Record<string, string[]> | undefined
+        auditProfile: readonly string[] | undefined
+        auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
     } => ({
         workspaceId: id,
         auditProfile: cleanReg[id]?.audit_profile,
@@ -171,8 +150,8 @@ function resolveProbeWorkspaceFromRegistry(
 function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     dbPath: string | null
     workspaceId: string | null
-    auditProfile: string[] | undefined
-    auditMatchers: Record<string, string[]> | undefined
+    auditProfile: readonly string[] | undefined
+    auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
 } {
     if (!isSafeCliPath(request.cwd)) {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }

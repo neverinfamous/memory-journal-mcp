@@ -7,7 +7,12 @@ import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getRequiredScope } from '../../src/auth/scope-map.js'
 import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
-import { hasSymlinkAncestorSync, isSafeCliPath, readBoundedStdin } from '../../src/cli/commands/audit-trust-env.js'
+import {
+    hasSymlinkAncestorSync,
+    isSafeCliPath,
+    normalizeAuditProjectRegistry,
+    readBoundedStdin,
+} from '../../src/cli/commands/audit-trust-env.js'
 import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-record.js'
 import { queryAuditRunsFromPayload } from '../../src/cli/commands/audit-trust-query.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
@@ -1150,5 +1155,21 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             else process.env['PROJECT_REGISTRY'] = prevReg
             fs.rmSync(tmpDir, { recursive: true, force: true })
         }
+    })
+
+    it('normalizes audit projectRegistry strictly (drops invalid profile/matchers and non-positive project_number)', () => {
+        const reg = normalizeAuditProjectRegistry({
+            valid: { path: '/repo/valid', project_number: 5, audit_profile: ['doc-audit'] },
+            badProjNum: { path: '/repo/num', project_number: -1 },
+            floatProjNum: { path: '/repo/float', project_number: 1.5 },
+            badProfile: { path: '/repo/prof', project_number: 2, audit_profile: [] },
+            badMatchers: { path: '/repo/match', project_number: 3, audit_matchers: { security: ['src/'] } },
+        })
+        expect(reg).toBeDefined()
+        expect(reg?.['valid']).toEqual({ path: '/repo/valid', project_number: 5, audit_profile: ['doc-audit'] })
+        expect(reg?.['badProjNum']).toEqual({ path: '/repo/num' })
+        expect(reg?.['floatProjNum']).toEqual({ path: '/repo/float' })
+        expect(reg?.['badProfile']).toBeUndefined()
+        expect(reg?.['badMatchers']).toBeUndefined()
     })
 })

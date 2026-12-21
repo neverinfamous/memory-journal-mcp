@@ -17,7 +17,12 @@ import {
     hasUnsafeAdsColon,
     hasWinReservedDeviceSegment,
 } from '../../utils/path-safety.js'
-import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
+import type { ProjectRegistryEntry } from '../../types/index.js'
+import {
+    isForbiddenProjectKey,
+    parseAuditMatchersRecord,
+    parseAuditProfileArray,
+} from '../../utils/project-registry-guards.js'
 import { resolveRegistryConfigPath } from '../../utils/registry-config-file.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 
@@ -219,6 +224,38 @@ function sanitizeEnvWarning(value: string): string {
         out += c < 0x20 || c === 0x7f ? ' ' : value.charAt(i)
     }
     return out
+}
+
+export function normalizeAuditProjectRegistry(
+    rawReg: Record<string, unknown> | undefined
+): Record<string, ProjectRegistryEntry> | undefined {
+    if (rawReg === undefined) return undefined
+    const clean = createNullProtoRecord<ProjectRegistryEntry>()
+    for (const [k, v] of Object.entries(rawReg)) {
+        if (isForbiddenProjectKey(k) || !isRecord(v)) continue
+        const entry: ProjectRegistryEntry = {
+            path: typeof v['path'] === 'string' ? v['path'] : '',
+        }
+        if (
+            typeof v['project_number'] === 'number' &&
+            Number.isSafeInteger(v['project_number']) &&
+            v['project_number'] > 0
+        ) {
+            entry.project_number = v['project_number']
+        }
+        if (v['audit_profile'] !== undefined) {
+            const prof = parseAuditProfileArray(v['audit_profile'])
+            if (prof === undefined) continue
+            entry.audit_profile = prof
+        }
+        if (v['audit_matchers'] !== undefined) {
+            const matchers = parseAuditMatchersRecord(v['audit_matchers'])
+            if (matchers === undefined) continue
+            entry.audit_matchers = matchers
+        }
+        clean[k] = entry
+    }
+    return clean
 }
 
 export function parseEnvProjectRegistry(env: NodeJS.ProcessEnv = process.env): Record<string, unknown> | undefined {

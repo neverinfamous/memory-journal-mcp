@@ -236,7 +236,7 @@ function parseOptimizePromptArgs(rawArgs: Record<string, string>): {
     const autoRunRes = optimizeJournalArgsSchema.shape.autoRun.safeParse(rawArgs['autoRun'])
     const autoRun = autoRunRes.success ? autoRunRes.data : false
     const modeRes = optimizeJournalArgsSchema.shape.mode.safeParse(rawArgs['mode'])
-    const mode = modeRes.success ? modeRes.data : 'full'
+    const mode = modeRes.success ? modeRes.data : 'quick'
     const dimRes = optimizeJournalArgsSchema.shape.targetDimension.safeParse(
         rawArgs['targetDimension']
     )

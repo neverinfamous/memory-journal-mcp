@@ -23,8 +23,6 @@ import { logger } from '../../utils/logger.js'
 import {
     findProjectNumberConflict,
     isValidProjectPath,
-    parseAuditMatchersRecord,
-    parseAuditProfileArray,
 } from '../../utils/project-registry-guards.js'
 import { readCachedConfigObject } from '../../utils/registry-config-file.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
@@ -34,29 +32,11 @@ import {
     discoverDefaultConfigPath,
     hasSymlinkAncestorSync,
     isSafeCliPath,
+    normalizeAuditProjectRegistry,
     parseEnvProjectRegistry,
     readBoundedStdin,
     withScopedSqlCipherEnv,
 } from './audit-trust-env.js'
-
-function buildCleanRegistry(
-    rawReg: Record<string, unknown> | undefined
-): Record<string, ProjectRegistryEntry> | undefined {
-    if (rawReg === undefined) return undefined
-    const clean = createNullProtoRecord<ProjectRegistryEntry>()
-    for (const [k, v] of Object.entries(rawReg)) {
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype' || !isRecord(v)) continue
-        const prof = parseAuditProfileArray(v['audit_profile'])
-        const matchers = parseAuditMatchersRecord(v['audit_matchers'])
-        clean[k] = {
-            path: typeof v['path'] === 'string' ? v['path'] : '',
-            ...(typeof v['project_number'] === 'number' ? { project_number: v['project_number'] } : {}),
-            ...(prof !== undefined ? { audit_profile: prof } : {}),
-            ...(matchers !== undefined ? { audit_matchers: matchers } : {}),
-        }
-    }
-    return clean
-}
 
 function resolveRecordDbAndRegistry(
     cwd: string,
@@ -113,7 +93,7 @@ function resolveRecordDbAndRegistry(
     const rawReg =
         (!hasExplicitConfig ? parseEnvProjectRegistry() : undefined) ??
         (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
-    return { dbPath: candidateDb, registry: buildCleanRegistry(rawReg) }
+    return { dbPath: candidateDb, registry: normalizeAuditProjectRegistry(rawReg) }
 }
 
 async function hasLocalGitDirAsync(dirPath: string | undefined): Promise<boolean> {

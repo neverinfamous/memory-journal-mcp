@@ -15,7 +15,6 @@ import type { ProjectRegistryEntry } from '../../types/index.js'
 import { AUDIT_PROFILE_SLUG_RE } from '../../utils/audit-profile-guards.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
 import { logger } from '../../utils/logger.js'
-import { parseAuditMatchersRecord, parseAuditProfileArray } from '../../utils/project-registry-guards.js'
 import { readCachedConfigObject } from '../../utils/registry-config-file.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
@@ -24,6 +23,7 @@ import {
     discoverDefaultConfigPath,
     hasSymlinkAncestorSync,
     isSafeCliPath,
+    normalizeAuditProjectRegistry,
     parseEnvProjectRegistry,
     readBoundedStdin,
     withScopedSqlCipherEnv,
@@ -64,25 +64,6 @@ interface ParsedQueryRunsInput {
 }
 
 const QUERY_ALLOWED_KEYS = new Set(['cwd', 'config_path', 'configPath', 'workspaces', 'audit_kind', 'auditKind'])
-
-function buildCleanRegistry(
-    rawReg: Record<string, unknown> | undefined
-): Record<string, ProjectRegistryEntry> | undefined {
-    if (rawReg === undefined) return undefined
-    const clean = createNullProtoRecord<ProjectRegistryEntry>()
-    for (const [k, v] of Object.entries(rawReg)) {
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype' || !isRecord(v)) continue
-        const prof = parseAuditProfileArray(v['audit_profile'])
-        const matchers = parseAuditMatchersRecord(v['audit_matchers'])
-        clean[k] = {
-            path: typeof v['path'] === 'string' ? v['path'] : '',
-            ...(typeof v['project_number'] === 'number' ? { project_number: v['project_number'] } : {}),
-            ...(prof !== undefined ? { audit_profile: prof } : {}),
-            ...(matchers !== undefined ? { audit_matchers: matchers } : {}),
-        }
-    }
-    return clean
-}
 
 const FORBIDDEN_WORKSPACE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -189,7 +170,7 @@ function resolveQueryDbAndRegistry(
     const rawReg =
         (!hasExplicitConfig ? parseEnvProjectRegistry() : undefined) ??
         (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
-    return { dbPath: candidateDb, registry: buildCleanRegistry(rawReg) }
+    return { dbPath: candidateDb, registry: normalizeAuditProjectRegistry(rawReg) }
 }
 
 export async function queryAuditRunsFromPayload(
