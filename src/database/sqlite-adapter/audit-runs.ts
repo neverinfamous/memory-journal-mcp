@@ -410,4 +410,43 @@ export class AuditRunsManager {
             throw error
         }
     }
+
+    getLatestAuditRunsByWorkspaces(
+        auditKind: string,
+        workspaces: readonly string[]
+    ): Map<string, AuditRunRecord> {
+        const out = new Map<string, AuditRunRecord>()
+        if (workspaces.length === 0) return out
+        const nativeDb = this.db.getNativeDb?.()
+        if (nativeDb === undefined) return out
+        const unique = Array.from(new Set(workspaces))
+        try {
+            const rows = nativeDb
+                .prepare<[string, string], Record<string, unknown>>(
+                    `WITH top_ids AS MATERIALIZED (
+                        SELECT id FROM (
+                            SELECT id, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY audited_at DESC, id DESC) AS rn
+                            FROM audit_runs
+                            WHERE audit_kind = ? AND workspace_id IN (SELECT value FROM json_each(?))
+                        ) WHERE rn = 1
+                    )
+                    SELECT ${AUDIT_RUN_COLUMNS.split(',').map((c) => `a.${c.trim()}`).join(', ')}
+                    FROM top_ids t
+                    CROSS JOIN audit_runs a ON a.id = t.id
+                    ORDER BY a.workspace_id ASC`
+                )
+                .all(auditKind, JSON.stringify(unique))
+            for (const row of rows) {
+                const mapped = mapRowToAuditRun(row)
+                out.set(mapped.workspaceId, mapped)
+            }
+            return out
+        } catch (error) {
+            if (isMissingTableError(error)) return out
+            if (error instanceof Error) {
+                throw new QueryError(`Failed to query latest audit runs: ${error.message}`)
+            }
+            throw error
+        }
+    }
 }

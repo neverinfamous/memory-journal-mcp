@@ -91,7 +91,7 @@ src/
 │   ├── server-options-paths.ts           # Path-list and audit-log server option builders
 │   ├── server-options-scope.ts           # Workspace/project startup scope resolution helpers
 │   ├── server-options-parsers.ts         # Structured option parsers (project registry, team DBs, IO roots)
-│   └── commands/                         # CLI subcommand handlers (admin.ts, admin-repo-map.ts, analytics.ts, audit-trust.ts, audit-trust-env.ts, audit-trust-record.ts, cli-input-reader.ts, cli-output.ts, db-core.ts, db-helper.ts, entry.ts, entry-link-helpers.ts, entry-payload.ts, entry-payload-helpers.ts, entry-payload-parsers.ts, entry-update-action.ts, entry-update-helpers.ts, exec.ts, init.ts, init-clients.ts, init-toml.ts, io.ts, io-external-helpers.ts, project.ts, project-config-helper.ts, search.ts, serve.ts, visualize.ts)
+│   └── commands/                         # CLI subcommand handlers (admin.ts, admin-repo-map.ts, analytics.ts, audit-trust.ts, audit-trust-env.ts, audit-trust-query.ts, audit-trust-record.ts, cli-input-reader.ts, cli-output.ts, db-core.ts, db-helper.ts, entry.ts, entry-link-helpers.ts, entry-payload.ts, entry-payload-helpers.ts, entry-payload-parsers.ts, entry-update-action.ts, entry-update-helpers.ts, exec.ts, init.ts, init-clients.ts, init-toml.ts, io.ts, io-external-helpers.ts, project.ts, project-config-helper.ts, search.ts, serve.ts, visualize.ts)
 ├── index.ts                              # Barrel re-export for library consumers
 ├── version.ts                            # Version SSoT — reads package.json, exports VERSION
 │
@@ -462,6 +462,7 @@ src/
     │   ├── git.ts                        # Git History tool group (commit history, release info, changelog, staleness, audit-driven trust)
     │   ├── audit-trust.ts                # record_audit_run, get_audit_trust & list_audit_runs MCP tool handlers
     │   ├── audit-trust-critical-helpers.ts # Acyclic leaf helpers for rename walkback, Critical-blocker supersession & kind stats
+    │   ├── audit-trust-builtin-matchers.ts # Pure built-in domain path matchers (incl. test-audit)
     │   ├── audit-trust-domain-matchers.ts # Domain touch matchers, file-target resolvers & supplementary slot scoring
     │   ├── audit-trust-git.ts            # Single-pass 501-commit SHA-ancestry scanner, rename tracker & git ls-tree new-file guard
     │   ├── audit-trust-git-helpers.ts    # Pure LRU, ref-segment validation, loose/packed HEAD probe & sanitized spawn helpers

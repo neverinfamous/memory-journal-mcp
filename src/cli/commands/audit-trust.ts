@@ -379,12 +379,13 @@ async function runStdinJsonCli(): Promise<void> {
     }
 }
 
-function directCliMode(): 'probe' | 'record' | null {
+function directCliMode(): 'probe' | 'record' | 'query' | null {
     const argv1 = process.argv[1]
     if (argv1 === undefined) return null
     const isRecordMode = process.argv.includes('--record-stdin-json')
+    const isQueryMode = process.argv.includes('--query-runs-stdin-json')
     const isProbeMode = process.argv.includes('--stdin-json')
-    if (!isRecordMode && !isProbeMode) return null
+    if (!isRecordMode && !isQueryMode && !isProbeMode) return null
     try {
         const selfPath = path.resolve(fileURLToPath(import.meta.url))
         const targetPath = path.resolve(argv1)
@@ -393,7 +394,9 @@ function directCliMode(): 'probe' | 'record' | null {
                 ? selfPath.toLowerCase() === targetPath.toLowerCase()
                 : selfPath === targetPath
         if (!same) return null
-        return isRecordMode ? 'record' : 'probe'
+        if (isRecordMode) return 'record'
+        if (isQueryMode) return 'query'
+        return 'probe'
     } catch {
         return null
     }
@@ -410,6 +413,19 @@ if (cliMode === 'probe') {
                 `${JSON.stringify({
                     success: false,
                     error: 'Failed to load audit-trust-record CLI handler',
+                    code: 'INTERNAL_ERROR',
+                })}\n`
+            )
+            process.exitCode = 1
+        })
+} else if (cliMode === 'query') {
+    void import('./audit-trust-query.js')
+        .then((m) => m.runQueryRunsStdinJsonCli())
+        .catch(() => {
+            process.stdout.write(
+                `${JSON.stringify({
+                    success: false,
+                    error: 'Failed to load audit-trust-query CLI handler',
                     code: 'INTERNAL_ERROR',
                 })}\n`
             )

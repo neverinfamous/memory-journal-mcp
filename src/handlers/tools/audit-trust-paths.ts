@@ -24,6 +24,7 @@ export const BIG_FOUR_CORE_AUDITS = [
 export const BIG_FOUR_CORE_AUDIT_SET: ReadonlySet<string> = new Set(BIG_FOUR_CORE_AUDITS)
 
 export const RUNTIME_DYNAMIC_TEST_AUDIT = 'dynamic-test'
+export const AUTOMATED_TEST_AUDIT = 'test-audit'
 
 export const KNOWN_DOMAIN_AUDIT_SET: ReadonlySet<string> = new Set([
     'briefing-audit',
@@ -31,6 +32,7 @@ export const KNOWN_DOMAIN_AUDIT_SET: ReadonlySet<string> = new Set([
     'prompt-resource-audit',
     'dynamic-audit',
     RUNTIME_DYNAMIC_TEST_AUDIT,
+    AUTOMATED_TEST_AUDIT,
     'fuzz-test',
     'observability-audit',
     'cli-audit',
@@ -49,53 +51,73 @@ export const SUPPLEMENTARY_WITH_RUNTIME_TOTAL_WEIGHT = 0.15
 
 export interface AuditWeightAllocation {
     hasRuntimeTestSlot: boolean
+    hasTestAuditSlot: boolean
     coreTotal: number
     coreEach: number
     runtimeWeight: number
+    testAuditWeight: number
     otherSuppTotal: number
     otherSuppEach: number
     weightForProfileSlug: (slug: string) => number
 }
 
-/**
- * Resolve deterministic trust weights from the effective `audit_profile`.
- * Repos including `'dynamic-test'` promote live deterministic testing to a first-class
- * `0.20` runtime slot (`0.25 + 0.20 + 0.40 + 0.15`); repos without it keep `0.25 + 0.55 + 0.20`.
- */
-export function resolveAuditWeightAllocation(profile: readonly string[]): AuditWeightAllocation {
-    const profileSet = new Set(profile)
-    const hasRuntimeTestSlot = profileSet.has(RUNTIME_DYNAMIC_TEST_AUDIT)
-    if (!hasRuntimeTestSlot) {
-        const hasAny = profileSet.size > 0
-        const otherSuppTotal = hasAny ? SUPPLEMENTARY_TOTAL_WEIGHT : 0
-        const otherSuppEach = hasAny ? otherSuppTotal / profileSet.size : 0
-        return {
-            hasRuntimeTestSlot: false,
-            coreTotal: CORE_AUDIT_TOTAL_WEIGHT,
-            coreEach: CORE_AUDIT_EACH_WEIGHT,
-            runtimeWeight: 0,
-            otherSuppTotal,
-            otherSuppEach,
-            weightForProfileSlug: (slug: string) => (profileSet.has(slug) ? otherSuppEach : 0),
-        }
-    }
-    const otherCount = profileSet.size - 1
-    const runtimeWeight =
-        otherCount > 0 ? RUNTIME_TEST_WEIGHT : RUNTIME_TEST_WEIGHT + SUPPLEMENTARY_WITH_RUNTIME_TOTAL_WEIGHT
-    const otherSuppTotal = otherCount > 0 ? SUPPLEMENTARY_WITH_RUNTIME_TOTAL_WEIGHT : 0
+function buildWeightAlloc(
+    hasRuntimeTestSlot: boolean,
+    hasTestAuditSlot: boolean,
+    coreTotal: number,
+    runtimeWeight: number,
+    testAuditWeight: number,
+    otherSuppTotal: number,
+    otherCount: number,
+    profileSet: ReadonlySet<string>
+): AuditWeightAllocation {
     const otherSuppEach = otherCount > 0 ? otherSuppTotal / otherCount : 0
     return {
-        hasRuntimeTestSlot: true,
-        coreTotal: CORE_AUDIT_WITH_RUNTIME_TOTAL_WEIGHT,
-        coreEach: CORE_AUDIT_WITH_RUNTIME_EACH_WEIGHT,
+        hasRuntimeTestSlot,
+        hasTestAuditSlot,
+        coreTotal,
+        coreEach: coreTotal / 4,
         runtimeWeight,
+        testAuditWeight,
         otherSuppTotal,
         otherSuppEach,
         weightForProfileSlug: (slug: string) => {
             if (!profileSet.has(slug)) return 0
-            return slug === RUNTIME_DYNAMIC_TEST_AUDIT ? runtimeWeight : otherSuppEach
+            if (hasRuntimeTestSlot && slug === RUNTIME_DYNAMIC_TEST_AUDIT) return runtimeWeight
+            if (hasTestAuditSlot && slug === AUTOMATED_TEST_AUDIT) return testAuditWeight
+            return otherSuppEach
         },
     }
+}
+
+/**
+ * Resolve deterministic trust weights from the effective `audit_profile`.
+ * Preserves `dynamic-test > coreEach > test-audit > otherSuppEach` across all profile
+ * cardinalities `N >= 1` while keeping Modes 1 & 2 100% backward-compatible:
+ * - Mode 1 (`!dyn && !test`): `0.25 + 0.55 Big4 + 0.20 / N`
+ * - Mode 2 (`dyn && !test`): `0.25 + 0.40 Big4 + 0.20 dynamic-test + 0.15 / (N-1)` (`0.35` if `N=1`)
+ * - Mode 3 (`!dyn && test`): `0.25 + 0.52 Big4 + 0.12 test-audit + 0.11 / (N-1)` (`0.61 + 0.14` if `N=1`)
+ * - Mode 4 (`dyn && test`): `0.25 + 0.40 Big4 + 0.18 dynamic-test + 0.09 test-audit + 0.08 / (N-2)` (`0.44 + 0.22 + 0.09` if `N=2`)
+ */
+export function resolveAuditWeightAllocation(profile: readonly string[]): AuditWeightAllocation {
+    const profileSet = new Set(profile)
+    const hasDyn = profileSet.has(RUNTIME_DYNAMIC_TEST_AUDIT)
+    const hasTest = profileSet.has(AUTOMATED_TEST_AUDIT)
+    if (!hasDyn && !hasTest) {
+        const n = profileSet.size
+        return buildWeightAlloc(false, false, CORE_AUDIT_TOTAL_WEIGHT, 0, 0, n > 0 ? SUPPLEMENTARY_TOTAL_WEIGHT : 0, n, profileSet)
+    }
+    if (hasDyn && !hasTest) {
+        const other = profileSet.size - 1
+        const rt = other > 0 ? RUNTIME_TEST_WEIGHT : RUNTIME_TEST_WEIGHT + SUPPLEMENTARY_WITH_RUNTIME_TOTAL_WEIGHT
+        return buildWeightAlloc(true, false, CORE_AUDIT_WITH_RUNTIME_TOTAL_WEIGHT, rt, 0, other > 0 ? SUPPLEMENTARY_WITH_RUNTIME_TOTAL_WEIGHT : 0, other, profileSet)
+    }
+    if (!hasDyn && hasTest) {
+        const other = profileSet.size - 1
+        return buildWeightAlloc(false, true, other > 0 ? 0.52 : 0.61, 0, other > 0 ? 0.12 : 0.14, other > 0 ? 0.11 : 0, other, profileSet)
+    }
+    const other = profileSet.size - 2
+    return buildWeightAlloc(true, true, other > 0 ? CORE_AUDIT_WITH_RUNTIME_TOTAL_WEIGHT : 0.44, other > 0 ? 0.18 : 0.22, 0.09, other > 0 ? 0.08 : 0, other, profileSet)
 }
 export const MAX_SCOPE_PATHS = 200
 export const MAX_QUERY_PATHS = 500

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getRequiredScope } from '../../src/auth/scope-map.js'
 import { hasSymlinkAncestorSync, isSafeCliPath, readBoundedStdin } from '../../src/cli/commands/audit-trust-env.js'
 import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-record.js'
+import { queryAuditRunsFromPayload } from '../../src/cli/commands/audit-trust-query.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
 import { isFilterEffectivelyReadOnly, isToolVisibleForFilter, parseToolFilter } from '../../src/filtering/tool-filter.js'
 import {
@@ -905,6 +906,103 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(dbEval.byAuditKind['doc-audit']?.weight).toBe(0.075)
         expect(dbEval.byAuditKind['dynamic-audit']?.weight).toBe(0.075)
         expect(dbEval.byAuditKind['dynamic-test']?.tier).toBe('domain')
+    })
+
+    it('preserves strict rank order (dynamic-test > coreEach > test-audit > otherSuppEach) across all N >= 1 and supports --query-runs-stdin-json', async () => {
+        expect(KNOWN_DOMAIN_AUDIT_SET.has('test-audit')).toBe(true)
+
+        // Mode 3 (!dynamic-test && test-audit) across N = 1..10
+        const mode3Solo = resolveAuditWeightAllocation(['test-audit'])
+        expect(mode3Solo.hasRuntimeTestSlot).toBe(false)
+        expect(mode3Solo.hasTestAuditSlot).toBe(true)
+        expect(mode3Solo.coreEach).toBeGreaterThan(mode3Solo.testAuditWeight)
+        expect(0.25 + mode3Solo.coreTotal + mode3Solo.testAuditWeight + mode3Solo.otherSuppTotal).toBeCloseTo(1.0, 6)
+
+        for (let extra = 1; extra <= 9; extra++) {
+            const others = Array.from({ length: extra }, (_, i) => `extra-${String(i)}`)
+            const alloc = resolveAuditWeightAllocation(['test-audit', ...others])
+            expect(alloc.coreEach).toBeGreaterThan(alloc.testAuditWeight)
+            expect(alloc.testAuditWeight).toBeGreaterThan(alloc.otherSuppEach)
+            expect(0.25 + alloc.coreTotal + alloc.testAuditWeight + alloc.otherSuppTotal).toBeCloseTo(1.0, 6)
+        }
+
+        // Mode 4 (dynamic-test && test-audit) across N = 2..12
+        const mode4Pair = resolveAuditWeightAllocation(['dynamic-test', 'test-audit'])
+        expect(mode4Pair.hasRuntimeTestSlot).toBe(true)
+        expect(mode4Pair.hasTestAuditSlot).toBe(true)
+        expect(mode4Pair.runtimeWeight).toBeGreaterThan(mode4Pair.coreEach)
+        expect(mode4Pair.coreEach).toBeGreaterThan(mode4Pair.testAuditWeight)
+        expect(0.25 + mode4Pair.coreTotal + mode4Pair.runtimeWeight + mode4Pair.testAuditWeight).toBeCloseTo(1.0, 6)
+
+        for (let extra = 1; extra <= 10; extra++) {
+            const others = Array.from({ length: extra }, (_, i) => `extra-${String(i)}`)
+            const alloc = resolveAuditWeightAllocation(['dynamic-test', 'test-audit', ...others])
+            expect(alloc.runtimeWeight).toBeGreaterThan(alloc.coreEach)
+            expect(alloc.coreEach).toBeGreaterThan(alloc.testAuditWeight)
+            expect(alloc.testAuditWeight).toBeGreaterThan(alloc.otherSuppEach)
+            expect(
+                0.25 + alloc.coreTotal + alloc.runtimeWeight + alloc.testAuditWeight + alloc.otherSuppTotal
+            ).toBeCloseTo(1.0, 6)
+        }
+
+        // Built-in test-audit path matcher covers code/tests/configs and ignores Markdown & instruction trees
+        expect(isDomainRelevantTouch('test-audit', ['*'], 'src/handlers/tools/git.ts', false)).toBe(true)
+        expect(isDomainRelevantTouch('test-audit', ['*'], 'tests/e2e/http.spec.ts', false)).toBe(true)
+        expect(isDomainRelevantTouch('test-audit', ['*'], 'config/hooks/lib/guard.mjs', false)).toBe(true)
+        expect(isDomainRelevantTouch('test-audit', ['*'], 'vitest.config.ts', false)).toBe(true)
+        expect(isDomainRelevantTouch('test-audit', ['*'], 'README.md', false)).toBe(false)
+        expect(isDomainRelevantTouch('test-audit', ['*'], 'src/vendor/lib/AGENT_README.md', false)).toBe(false)
+        expect(isDomainRelevantTouch('test-audit', ['*'], 'src/constants/instructions/git.ts', false)).toBe(false)
+        expect(isDomainRelevantTouch('test-audit', ['*'], 'src/constants/server-instructions/core.ts', false)).toBe(false)
+
+        // Batch --query-runs-stdin-json handler reads latest test-audit run & registry metadata
+        const tmpDir = path.join(os.tmpdir(), `mj-query-runs-${crypto.randomUUID()}`)
+        fs.mkdirSync(tmpDir, { recursive: true })
+        const dbFile = path.join(tmpDir, 'q.db')
+        const cfgFile = path.join(tmpDir, 'cfg.json')
+        const adapter = new DatabaseAdapter(dbFile)
+        await adapter.initialize()
+        adapter.recordAuditRun({
+            workspaceId: 'alpha-repo',
+            projectNumber: 11,
+            auditKind: 'test-audit',
+            tier: 'domain',
+            scopePaths: ['*'],
+            headSha: 'b'.repeat(40),
+            passCount: 2,
+            outcome: 'converged',
+        })
+        adapter.close()
+        fs.writeFileSync(
+            cfgFile,
+            JSON.stringify({
+                db: dbFile,
+                projectRegistry: {
+                    'alpha-repo': { path: tmpDir, project_number: 11, audit_profile: ['doc-audit', 'test-audit'] },
+                    'beta-repo': { path: tmpDir, project_number: 12 },
+                },
+            }),
+            'utf8'
+        )
+        try {
+            const res = (await queryAuditRunsFromPayload({
+                cwd: tmpDir,
+                config_path: cfgFile,
+                workspaces: ['alpha-repo', 'beta-repo', 'missing-repo'],
+                audit_kind: 'test-audit',
+            })) as {
+                success: boolean
+                workspaces: Record<string, { registered: boolean; latest_run: { head_sha: string } | null }>
+            }
+            expect(res.success).toBe(true)
+            expect(res.workspaces['alpha-repo']?.registered).toBe(true)
+            expect(res.workspaces['alpha-repo']?.latest_run?.head_sha).toBe('b'.repeat(40))
+            expect(res.workspaces['beta-repo']?.registered).toBe(true)
+            expect(res.workspaces['beta-repo']?.latest_run).toBeNull()
+            expect(res.workspaces['missing-repo']?.registered).toBe(false)
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        }
     })
 
     it('keeps assertAllowedAuditKind in read/write parity with resolveEffectiveAuditProfile (#20512)', () => {

@@ -217,4 +217,11 @@ export class AdapterBaseDelegates {
     listAuditRuns(options?: ListAuditRunsOptions): { runs: AuditRunRecord[]; total: number } {
         return this.auditRunsMgr.listAuditRuns(options)
     }
+
+    getLatestAuditRunsByWorkspaces(
+        auditKind: string,
+        workspaces: readonly string[]
+    ): Map<string, AuditRunRecord> {
+        return this.auditRunsMgr.getLatestAuditRunsByWorkspaces(auditKind, workspaces)
+    }
 }
