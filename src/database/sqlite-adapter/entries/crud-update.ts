@@ -1,3 +1,4 @@
+import type { Database, Statement } from 'better-sqlite3'
 import type { EntryType } from '../../../types/index.js'
 import type { EntriesSharedContext } from './shared.js'
 import { effectiveWorkspace } from '../../workspace-scope.js'
@@ -11,6 +12,50 @@ import type { ProjectRegistry } from '../../../utils/write-scope.js'
 import { insertAnchors } from './anchors.js'
 import { snapshotAndEvictRevisions } from './revisions.js'
 import { guardEntryTypeWrite } from './entry-type-guard.js'
+
+interface UpdateEntryStmts {
+    selectBySql: Map<string, Statement<unknown[], ExistingEntryRow>>
+    deleteFeedback: Statement
+    updateFeedbackWs: Statement
+    decTagUsage: Statement
+    deleteEntryTags: Statement
+    deleteEntryAnchors: Statement
+}
+
+const updateEntryStmtsCache = new WeakMap<Database, UpdateEntryStmts>()
+
+function getUpdateEntryStmts(db: Database): UpdateEntryStmts {
+    let cached = updateEntryStmtsCache.get(db)
+    if (cached === undefined) {
+        cached = {
+            selectBySql: new Map(),
+            deleteFeedback: db.prepare('DELETE FROM entry_feedback WHERE entry_id = ?'),
+            updateFeedbackWs: db.prepare(
+                'UPDATE entry_feedback SET workspace_id = ? WHERE entry_id = ?'
+            ),
+            decTagUsage: db.prepare(
+                'UPDATE tags SET usage_count = MAX(0, usage_count - 1) WHERE id IN (SELECT tag_id FROM entry_tags WHERE entry_id = ?)'
+            ),
+            deleteEntryTags: db.prepare('DELETE FROM entry_tags WHERE entry_id = ?'),
+            deleteEntryAnchors: db.prepare('DELETE FROM entry_anchors WHERE entry_id = ?'),
+        }
+        updateEntryStmtsCache.set(db, cached)
+    }
+    return cached
+}
+
+function getUpdateSelectStmt(
+    db: Database,
+    stmts: UpdateEntryStmts,
+    selectSql: string
+): Statement<unknown[], ExistingEntryRow> {
+    let stmt = stmts.selectBySql.get(selectSql)
+    if (stmt === undefined) {
+        stmt = db.prepare<unknown[], ExistingEntryRow>(selectSql)
+        stmts.selectBySql.set(selectSql, stmt)
+    }
+    return stmt
+}
 
 /** Thrown inside the update transaction to roll back revision bookkeeping when no row matched. */
 class NoRowsUpdatedError extends Error {
@@ -283,7 +328,8 @@ export function performUpdateEntry(
     const scopeUpdate = callerWorkspace !== '*'
 
     const doUpdate = (): boolean => {
-        const selectStmt = db.prepare<unknown[], ExistingEntryRow>(selectSql)
+        const stmts = getUpdateEntryStmts(db)
+        const selectStmt = getUpdateSelectStmt(db, stmts, selectSql)
         const existing = scopedSelect ? selectStmt.get(id, callerWorkspace) : selectStmt.get(id)
         if (existing === undefined) return false
 
@@ -316,27 +362,22 @@ export function performUpdateEntry(
         // [SIDE-EFFECT] Content edits purge stale `entry_feedback` ratings; non-content cross-workspace moves keep `entry_feedback.workspace_id` in lockstep for `idx_entry_feedback_ws`.
         if (input.content !== undefined && input.content !== existing.content) {
             snapshotAndEvictRevisions(db, id, existing.content)
-            db.prepare('DELETE FROM entry_feedback WHERE entry_id = ?').run(id)
+            stmts.deleteFeedback.run(id)
         } else if (
             writeInput.targetWorkspaceId !== undefined &&
             writeInput.targetWorkspaceId !== existing.workspaceId
         ) {
-            db.prepare('UPDATE entry_feedback SET workspace_id = ? WHERE entry_id = ?').run(
-                writeInput.targetWorkspaceId,
-                id
-            )
+            stmts.updateFeedbackWs.run(writeInput.targetWorkspaceId, id)
         }
 
         if (input.tags !== undefined) {
-            db.prepare(
-                'UPDATE tags SET usage_count = MAX(0, usage_count - 1) WHERE id IN (SELECT tag_id FROM entry_tags WHERE entry_id = ?)'
-            ).run(id)
-            db.prepare('DELETE FROM entry_tags WHERE entry_id = ?').run(id)
+            stmts.decTagUsage.run(id)
+            stmts.deleteEntryTags.run(id)
             tagsMgr.linkTagsToEntry(id, input.tags.map(normalizeTag))
         }
 
         if (input.anchors !== undefined) {
-            db.prepare('DELETE FROM entry_anchors WHERE entry_id = ?').run(id)
+            stmts.deleteEntryAnchors.run(id)
             insertAnchors(context, id, input.anchors)
         }
 

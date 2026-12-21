@@ -400,9 +400,13 @@ export function normalizeGenericFieldAliases(
     renameSimpleFieldAliases(obj, methodName)
     renameScoreAliases(obj)
     normalizeValidationStatusAlias(obj)
+    const hasProjectAliasKey =
+        obj['project_name'] !== undefined ||
+        obj['projectName'] !== undefined ||
+        obj['project'] !== undefined
     return normalizeProjectAliases(
         obj,
-        methodName === undefined || !isProjectRegistryMethodName(methodName)
+        hasProjectAliasKey && (methodName === undefined || !isProjectRegistryMethodName(methodName))
     )
 }
 

@@ -58,19 +58,19 @@ describe('MetricsAccumulator & Prometheus', () => {
 describe('Token Estimation', () => {
     const sampleMarkdown =
         '## Decision\nImplemented graph-first hybrid recall with anchor validation across 15 micro-partitions.'
-    const makeSmallPayload = (n: number) => ({
-        entries: [{ id: n, content: `short note ${String(n)}` }],
-        count: 1,
-    })
-    const makeEntries50Payload = (n: number) => ({
-        entries: Array.from({ length: 50 }, (_, i) => ({
-            id: n * 50 + i + 1,
-            workspace_id: 'memory-journal-mcp',
-            content: `Entry ${String(n * 50 + i + 1)} summary text`,
-            tags: ['architecture', 'decision'],
-        })),
-        count: 50,
-    })
+    const baseSmallEntries = [{ id: 1, content: 'short note 1' }]
+    const baseEntries50 = Array.from({ length: 50 }, (_, i) => ({
+        id: i + 1,
+        workspace_id: 'memory-journal-mcp',
+        content: `Entry ${String(i + 1)} summary text`,
+        tags: ['architecture', 'decision'],
+    }))
+    if (
+        estimatePayloadTokens({ entries: baseSmallEntries, count: 1 }) <= 0 ||
+        estimatePayloadTokens({ entries: baseEntries50, count: 50 }) <= 0
+    ) {
+        throw new Error('Benchmark pre-flight failed: estimatePayloadTokens returned <= 0')
+    }
 
     test('estimateTokens(prose)', async ({ bench }) => {
         await bench('estimateTokens(prose)', () => {
@@ -80,17 +80,15 @@ describe('Token Estimation', () => {
     })
 
     test('estimatePayloadTokens(small payload)', async ({ bench }) => {
-        let smallSeq = 0
         await bench('estimatePayloadTokens(small payload)', () => {
-            obsBenchSink ^= estimatePayloadTokens(makeSmallPayload(smallSeq++))
+            obsBenchSink ^= estimatePayloadTokens({ entries: baseSmallEntries, count: 1 })
         }).run({ iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 })
         if (obsBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
     })
 
     test('estimatePayloadTokens(50-entry payload)', async ({ bench }) => {
-        let bigSeq = 0
         await bench('estimatePayloadTokens(50-entry payload)', () => {
-            obsBenchSink ^= estimatePayloadTokens(makeEntries50Payload(bigSeq++))
+            obsBenchSink ^= estimatePayloadTokens({ entries: baseEntries50, count: 50 })
         }).run({ iterations: 1000, warmupIterations: 20, time: 100, warmupTime: 20 })
         if (obsBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
     })

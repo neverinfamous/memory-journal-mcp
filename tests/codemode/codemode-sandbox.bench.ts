@@ -158,6 +158,9 @@ beforeAll(async () => {
     if (!isRecord(rpcProbe) || rpcProbe['success'] !== true || rpcProbe['result'] !== 5) {
         throw new Error(`Benchmark pre-flight failed for mj_execute_code RPC: ${JSON.stringify(rpcProbe)}`)
     }
+    if (healCodeModeScript(ALIASED_SCRIPT) === ALIASED_SCRIPT) {
+        throw new Error('Benchmark pre-flight failed: healCodeModeScript did not rewrite ALIASED_SCRIPT')
+    }
 })
 
 afterAll(() => {
@@ -182,7 +185,7 @@ test('validateSandboxCode (valid script x200)', async ({ bench }) => {
             const script = CLEAN_SCRIPTS_CORPUS[validateCursor++ % BENCH_CORPUS_SIZE] ?? CLEAN_SCRIPT
             if (runValidate(script).valid) codemodeBenchSink++
         }
-    }).run({ time: 100, warmupTime: 20 })
+    }).run({ time: 100, warmupTime: 100 })
     if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
@@ -194,7 +197,7 @@ test('healCodeModeScript (fast-path no-op x200)', async ({ bench }) => {
             const script = CLEAN_SCRIPTS_CORPUS[healNoopCursor++ % BENCH_CORPUS_SIZE] ?? CLEAN_SCRIPT
             codemodeBenchSink += runHeal(script).length
         }
-    }).run({ time: 100, warmupTime: 20 })
+    }).run({ time: 100, warmupTime: 100 })
     if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
@@ -206,7 +209,7 @@ test('healCodeModeScript (import rewrite x200)', async ({ bench }) => {
             const script = ALIASED_SCRIPTS_CORPUS[healRewriteCursor++ % BENCH_CORPUS_SIZE] ?? ALIASED_SCRIPT
             codemodeBenchSink += runHeal(script).length
         }
-    }).run({ time: 100, warmupTime: 20 })
+    }).run({ time: 100, warmupTime: 100 })
     if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
@@ -216,7 +219,7 @@ test('getOrCreateCodemodeBundle (warm cache hit x1000)', async ({ bench }) => {
         for (let i = 0; i < 1000; i++) {
             codemodeBenchSink += getBundle(sessionContext, sessionContext, false).apiBindings ? 1 : 0
         }
-    }).run({ time: 100, warmupTime: 20 })
+    }).run({ time: 100, warmupTime: 100 })
     if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
@@ -272,10 +275,12 @@ test('callTool mj_execute_code (warm worker RPC)', async ({ bench }) => {
 
 test('callTool mj_execute_code (4x concurrent burst)', async ({ bench }) => {
     const burstSlots = [0, 1, 2, 3] as const
+    let burstCursor = 0
     await bench('callTool mj_execute_code (4x concurrent burst)', async () => {
+        const base = (burstCursor++ * 4) & 15
         const results: unknown[] = await Promise.all(
             burstSlots.map((slot) =>
-                runWithAuthContext(BENCH_AUTH_RING[slot] ?? DEFAULT_BENCH_AUTH, () =>
+                runWithAuthContext(BENCH_AUTH_RING[(base + slot) & 15] ?? DEFAULT_BENCH_AUTH, () =>
                     callTool('mj_execute_code', RPC_EXEC_ARGS, db, undefined, undefined, config)
                 )
             )

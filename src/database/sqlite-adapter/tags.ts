@@ -1,4 +1,4 @@
-import type { Database } from 'better-sqlite3'
+import type { Database, Statement } from 'better-sqlite3'
 import { logger } from '../../utils/logger.js'
 import { ResourceNotFoundError, QueryError, ValidationError } from '../../types/errors.js'
 import type { Tag } from '../../types/index.js'
@@ -8,6 +8,63 @@ import { MAX_TAG_LENGTH, TAG_ALIASES, TAG_CONTROL_CHAR_RE } from '../../types/en
 import { bucketInParams, runImmediateWriteTx, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
 
 const hasDeletedAtCache = new WeakMap<Database, boolean>()
+
+interface TagLinkStatements {
+    insertTags: Statement
+    insertEntryTags: Statement<unknown[], { tag_id: number }>
+    selectIdsByBucket: Map<string, Statement<unknown[], { id: number }>>
+    incUsageByBucket: Map<string, Statement>
+}
+
+const tagLinkStmtsCache = new WeakMap<Database, TagLinkStatements>()
+
+function getTagLinkStatements(db: Database): TagLinkStatements {
+    let cached = tagLinkStmtsCache.get(db)
+    if (cached === undefined) {
+        cached = {
+            insertTags: db.prepare(
+                'INSERT OR IGNORE INTO tags (name, usage_count) SELECT value, 0 FROM json_each(?)'
+            ),
+            insertEntryTags: db.prepare<unknown[], { tag_id: number }>(
+                'INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) SELECT ?, CAST(value AS INTEGER) FROM json_each(?) RETURNING tag_id'
+            ),
+            selectIdsByBucket: new Map(),
+            incUsageByBucket: new Map(),
+        }
+        tagLinkStmtsCache.set(db, cached)
+    }
+    return cached
+}
+
+function getSelectIdsStmt(
+    db: Database,
+    stmts: TagLinkStatements,
+    placeholders: string
+): Statement<unknown[], { id: number }> {
+    let stmt = stmts.selectIdsByBucket.get(placeholders)
+    if (stmt === undefined) {
+        stmt = db.prepare<unknown[], { id: number }>(
+            `SELECT id FROM tags WHERE name IN (${placeholders})`
+        )
+        stmts.selectIdsByBucket.set(placeholders, stmt)
+    }
+    return stmt
+}
+
+function getIncUsageStmt(
+    db: Database,
+    stmts: TagLinkStatements,
+    placeholders: string
+): Statement {
+    let stmt = stmts.incUsageByBucket.get(placeholders)
+    if (stmt === undefined) {
+        stmt = db.prepare(
+            `UPDATE tags SET usage_count = COALESCE(usage_count, 0) + 1 WHERE id IN (${placeholders})`
+        )
+        stmts.incUsageByBucket.set(placeholders, stmt)
+    }
+    return stmt
+}
 
 const REVERSE_TAG_ALIASES = new Map<string, string[]>()
 for (const [alias, canonical] of Object.entries(TAG_ALIASES)) {
@@ -58,31 +115,20 @@ export class TagsManager {
             const uniqueTags = Array.from(new Set(tagNames.filter((t) => t.length > 0)))
             if (uniqueTags.length === 0) return
 
-            db.prepare('INSERT OR IGNORE INTO tags (name, usage_count) SELECT value, 0 FROM json_each(?)').run(
-                JSON.stringify(uniqueTags)
-            )
+            const stmts = getTagLinkStatements(db)
+            stmts.insertTags.run(JSON.stringify(uniqueTags))
             const tagIds: number[] = []
             for (const { placeholders, params } of bucketInParams(uniqueTags)) {
-                const rows = db
-                    .prepare<unknown[], { id: number }>(
-                        `SELECT id FROM tags WHERE name IN (${placeholders})`
-                    )
-                    .all(...params)
+                const rows = getSelectIdsStmt(db, stmts, placeholders).all(...params)
                 for (const row of rows) tagIds.push(row.id)
             }
             if (tagIds.length === 0) return
 
-            const newlyLinkedRows = db
-                .prepare<unknown[], { tag_id: number }>(
-                    'INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) SELECT ?, CAST(value AS INTEGER) FROM json_each(?) RETURNING tag_id'
-                )
-                .all(entryId, JSON.stringify(tagIds))
+            const newlyLinkedRows = stmts.insertEntryTags.all(entryId, JSON.stringify(tagIds))
             const newlyLinkedTagIds = newlyLinkedRows.map((row) => row.tag_id)
 
             for (const { placeholders, params } of bucketInParams(newlyLinkedTagIds)) {
-                db.prepare(
-                    `UPDATE tags SET usage_count = COALESCE(usage_count, 0) + 1 WHERE id IN (${placeholders})`
-                ).run(...params)
+                getIncUsageStmt(db, stmts, placeholders).run(...params)
             }
         }
 
