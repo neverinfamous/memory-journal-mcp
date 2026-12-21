@@ -211,19 +211,41 @@ export function hasSymlinkAncestorSync(targetPath: string, cache?: Map<string, b
     return false
 }
 
+function sanitizeEnvWarning(value: string): string {
+    let out = ''
+    const limit = Math.min(value.length, 200)
+    for (let i = 0; i < limit; i++) {
+        const c = value.charCodeAt(i)
+        out += c < 0x20 || c === 0x7f ? ' ' : value.charAt(i)
+    }
+    return out
+}
+
 export function parseEnvProjectRegistry(env: NodeJS.ProcessEnv = process.env): Record<string, unknown> | undefined {
     const raw = env['PROJECT_REGISTRY']?.trim()
-    if (raw === undefined || raw === '' || raw.length > 51_200) return undefined
+    if (raw === undefined || raw === '') return undefined
+    if (raw.length > 51_200) {
+        process.stderr.write(`Warning: ignoring oversized PROJECT_REGISTRY env JSON (${String(raw.length)} chars).\n`)
+        return undefined
+    }
     try {
         const parsed: unknown = JSON.parse(raw)
-        if (!isRecord(parsed)) return undefined
+        if (!isRecord(parsed)) {
+            process.stderr.write('Warning: ignoring non-object PROJECT_REGISTRY env JSON.\n')
+            return undefined
+        }
         const out = createNullProtoRecord()
         for (const key of Object.keys(parsed)) {
-            if (isForbiddenProjectKey(key)) return undefined
+            if (isForbiddenProjectKey(key)) {
+                process.stderr.write(`Warning: ignoring PROJECT_REGISTRY env JSON with forbidden key '${sanitizeEnvWarning(key)}'.\n`)
+                return undefined
+            }
             out[key] = parsed[key]
         }
         return out
-    } catch {
+    } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err)
+        process.stderr.write(`Warning: ignoring malformed PROJECT_REGISTRY env JSON: ${sanitizeEnvWarning(msg)}\n`)
         return undefined
     }
 }

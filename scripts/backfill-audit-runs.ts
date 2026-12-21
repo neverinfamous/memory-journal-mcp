@@ -141,7 +141,8 @@ function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoP
     if (!isSafeCliPath(cfgFile) || hasSymlinkAncestorSync(cfgFile)) throw new Error(`Unsafe config path: ${cfgFile}`)
     let cfgObj: Record<string, unknown> | undefined
     try { cfgObj = readCachedConfigObject(cfgFile) } catch (err: unknown) {
-        if (explicitConfig !== undefined) throw err
+        const code = isRecord(err) && typeof err['code'] === 'string' ? err['code'] : undefined
+        if (explicitConfig !== undefined || code !== 'ENOENT') throw err
     }
     const pickStr = (k: string): string | undefined =>
         typeof cfgObj?.[k] === 'string' && cfgObj[k].trim() !== '' ? cfgObj[k].trim() : undefined
@@ -417,7 +418,11 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
     const { dbPath: cfgDbPath, repoPaths } = loadConfigAndRegistry(options.configPath)
     const dbPath = options.dbPath ?? cfgDbPath
     if (!isSafeCliPath(dbPath) || hasSymlinkAncestorSync(dbPath)) throw new Error(`Unsafe database path: ${dbPath}`)
-    const stat = await fs.promises.lstat(dbPath).catch(() => null)
+    const stat = await fs.promises.lstat(dbPath).catch((err: unknown) => {
+        const code = isRecord(err) && typeof err['code'] === 'string' ? err['code'] : undefined
+        if (code === 'ENOENT') return null
+        throw err
+    })
     if (stat === null) throw new Error(`Database file does not exist: ${dbPath}`)
     if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`Database path must be a regular non-symlink file: ${dbPath}`)
     const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, process.cwd())
