@@ -24,13 +24,23 @@ import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 const MAX_STDIN_JSON_BYTES = 262_144
 export const MAX_CLI_PATH_LENGTH = 4096
 const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
+const WIN_NT_OBJ_PREFIX_RE = /^[\\/]\?\?[\\/]/
+
+function hasAsciiControlChar(value: string): boolean {
+    for (let i = 0; i < value.length; i++) {
+        const c = value.charCodeAt(i)
+        if (c < 0x20 || c === 0x7f) return true
+    }
+    return false
+}
 
 export function isSafeCliPath(p: string): boolean {
     return (
         p.length > 0 &&
         p.length <= MAX_CLI_PATH_LENGTH &&
-        !p.includes('\0') &&
+        !hasAsciiControlChar(p) &&
         !WIN_DRIVE_RELATIVE_RE.test(p) &&
+        !WIN_NT_OBJ_PREFIX_RE.test(p) &&
         !hasUncOrWinDevicePrefix(p, []) &&
         !hasUnsafeAdsColon(p) &&
         !hasWinReservedDeviceSegment(p) &&
@@ -178,20 +188,26 @@ export function discoverDefaultConfigPath(cwd: string, env: NodeJS.ProcessEnv = 
 }
 
 export function hasSymlinkAncestorSync(targetPath: string, cache?: Map<string, boolean>): boolean {
+    const visited: string[] = []
     let cur = path.dirname(path.resolve(targetPath))
     while (true) {
         const cached = cache?.get(cur)
-        if (cached !== undefined) return cached
+        if (cached !== undefined) {
+            for (const v of visited) cache?.set(v, cached)
+            return cached
+        }
         const st = fs.lstatSync(cur, { throwIfNoEntry: false })
         if (st !== undefined && (st.isSymbolicLink() || !st.isDirectory())) {
-            cache?.set(cur, true)
+            visited.push(cur)
+            for (const v of visited) cache?.set(v, true)
             return true
         }
-        cache?.set(cur, false)
+        visited.push(cur)
         const parent = path.dirname(cur)
         if (parent === cur) break
         cur = parent
     }
+    for (const v of visited) cache?.set(v, false)
     return false
 }
 

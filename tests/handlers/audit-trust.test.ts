@@ -6,7 +6,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getRequiredScope } from '../../src/auth/scope-map.js'
-import { isSafeCliPath, readBoundedStdin } from '../../src/cli/commands/audit-trust-env.js'
+import { hasSymlinkAncestorSync, isSafeCliPath, readBoundedStdin } from '../../src/cli/commands/audit-trust-env.js'
 import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-record.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
 import { isFilterEffectivelyReadOnly, isToolVisibleForFilter, parseToolFilter } from '../../src/filtering/tool-filter.js'
@@ -934,8 +934,32 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(isSafeCliPath('\\\\server\\share\\db.sqlite')).toBe(false)
         expect(isSafeCliPath('C:\\tmp\\file.db:ads')).toBe(false)
         expect(isSafeCliPath('C:\\tmp\\bad\0path')).toBe(false)
+        expect(isSafeCliPath('C:\\tmp\\bad\x07path')).toBe(false)
+        expect(isSafeCliPath('C:\\tmp\\bad\npath')).toBe(false)
+        expect(isSafeCliPath('C:\\tmp\\bad\x7fpath')).toBe(false)
+        expect(isSafeCliPath('\\??\\C:\\tmp\\file.db')).toBe(false)
+        expect(isSafeCliPath('/??/tmp/file.db')).toBe(false)
         expect(isSafeCliPath('a'.repeat(4097))).toBe(false)
         expect(isSafeCliPath('C:\\tmp\\safe.db')).toBe(true)
+
+        // Post-walk memoization: a symlinked ancestor must never be masked by a descendant cached as false
+        const symTmp = path.join(os.tmpdir(), `mj-sym-cache-${crypto.randomUUID()}`)
+        const realParent = path.join(symTmp, 'real')
+        const realChild = path.join(realParent, 'child')
+        const linkParent = path.join(symTmp, 'link')
+        fs.mkdirSync(realChild, { recursive: true })
+        try {
+            fs.symlinkSync(realParent, linkParent, process.platform === 'win32' ? 'junction' : 'dir')
+            const sharedCache = new Map<string, boolean>()
+            const targetFile = path.join(linkParent, 'child', 'file.db')
+            expect(hasSymlinkAncestorSync(targetFile, sharedCache)).toBe(true)
+            expect(sharedCache.get(path.join(linkParent, 'child'))).toBe(true)
+            expect(hasSymlinkAncestorSync(targetFile, sharedCache)).toBe(true)
+            expect(hasSymlinkAncestorSync(path.join(realChild, 'file.db'), sharedCache)).toBe(false)
+            expect(sharedCache.get(realChild)).toBe(false)
+        } finally {
+            fs.rmSync(symTmp, { recursive: true, force: true })
+        }
 
         await expect(
             recordAuditRunFromPayload({ cwd: '\\\\server\\share\\repo' })

@@ -238,7 +238,7 @@ async function batchVerifyRepoShasAsync(
             else chunks.push(chunk)
         })
         child.on('error', () => abort(false))
-        child.stdin.on('error', () => abort(false))
+        child.stdin.on('error', () => abort(true))
         child.on('close', (code) => {
             if (settled) return
             settled = true
