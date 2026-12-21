@@ -47,7 +47,7 @@ function resolveRecordDbAndRegistry(
         throw new ValidationError('Unsafe config path rejected.')
     }
     const resolvedConfigFile = hasExplicitConfig
-        ? path.resolve(configPath.trim())
+        ? path.resolve(cwd, configPath.trim())
         : discoverDefaultConfigPath(cwd)
     if (!isSafeCliPath(resolvedConfigFile) || hasSymlinkAncestorSync(resolvedConfigFile)) {
         throw new ValidationError('Unsafe resolved config path rejected.')

@@ -135,7 +135,7 @@ function resolveQueryDbAndRegistry(
     configPath?: string
 ): { dbPath: string; registry: Record<string, ProjectRegistryEntry> | undefined } {
     const hasExplicitConfig = configPath !== undefined
-    const resolvedConfigFile = hasExplicitConfig ? path.resolve(configPath) : discoverDefaultConfigPath(cwd)
+    const resolvedConfigFile = hasExplicitConfig ? path.resolve(cwd, configPath) : discoverDefaultConfigPath(cwd)
     if (!isSafeCliPath(resolvedConfigFile) || hasSymlinkAncestorSync(resolvedConfigFile)) {
         throw new ValidationError('Unsafe resolved config path rejected.')
     }

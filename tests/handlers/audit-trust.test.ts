@@ -1182,4 +1182,34 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(stored['badProjNum']).toBeUndefined()
         expect(stored['floatProjNum']).toBeUndefined()
     })
+
+    it('resolves relative explicit config_path against payload cwd instead of process.cwd()', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-rel-cfg-'))
+        const relCfg = 'local-corrupt.config.json'
+        const absCfg = path.join(tmpDir, relCfg)
+        fs.writeFileSync(absCfg, '{not json', 'utf-8')
+        try {
+            await expect(
+                queryAuditRunsFromPayload({ cwd: tmpDir, config_path: relCfg, workspaces: ['my-ws'] })
+            ).resolves.toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                error: expect.stringMatching(/Failed to read config file.*invalid JSON/i),
+            })
+
+            await expect(
+                recordAuditRunFromPayload({ cwd: tmpDir, config_path: relCfg })
+            ).resolves.toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                error: expect.stringMatching(/Failed to read config file.*invalid JSON/i),
+            })
+
+            await expect(
+                resolveStagedAuditTrustInProcess({ cwd: tmpDir, configPath: relCfg, stagedPaths: ['src/a.ts'] })
+            ).resolves.toMatchObject({ mode: 'fallback' })
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+    })
 })

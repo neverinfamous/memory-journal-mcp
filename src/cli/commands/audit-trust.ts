@@ -162,7 +162,7 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
     }
     const resolvedConfigFile = hasExplicitConfig
-        ? path.resolve(rawConfigPath)
+        ? path.resolve(request.cwd, rawConfigPath)
         : discoverDefaultConfigPath(request.cwd)
     if (!isSafeCliPath(resolvedConfigFile) || hasSymlinkAncestorSync(resolvedConfigFile)) {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
