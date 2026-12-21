@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { findMemoryUriInArgs } from '../../src/audit/audit-line-parser.js'
 import { extractAuditScopeFromUriDetails } from '../../src/audit/audit-query-helpers.js'
 import { convertKeysToSnakeCase } from '../../src/codemode/api/key-normalizer.js'
+import { CreateEntrySchema } from '../../src/handlers/tools/core/schemas.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
 
 describe('audit pass 196 code-quality regressions', () => {
     describe('M1: canonicalizeMemorySchemeUri preserves control chars for fail-closed audit scope', () => {
@@ -57,6 +59,58 @@ describe('audit pass 196 code-quality regressions', () => {
 
             expect(normalized['scope_paths']).toEqual(['src/a.ts'])
             expect(Object.hasOwn(normalized, 'scope_path')).toBe(false)
+        })
+    })
+
+    describe('P2-C-M1: isCleanCanonicalSnakeRecord trims entry_type before alias lookup', () => {
+        it('does not short-circuit padded entry_type aliases', () => {
+            const normalized = convertKeysToSnakeCase({
+                content: 'x',
+                entry_type: ' architecture ',
+            })
+
+            expect(normalized['entry_type']).toBe('project_decision')
+            expect(normalized['significance_type']).toBe('architecture')
+        })
+    })
+
+    describe('P2-D-M9: session-summary H2 validation requires exact start-of-line H2s outside fences', () => {
+        it('rejects h3/lowercase, inline, and fenced-code-block headings when agentHealing is disabled', () => {
+            requestContextStorage.run({ agentHealing: false }, () => {
+                const h3Lower = CreateEntrySchema.safeParse({
+                    entry_type: 'retrospective',
+                    tags: ['session-summary'],
+                    content:
+                        '### accomplished\n### unfinished / blocked\n### context for next session\n### commits',
+                })
+                expect(h3Lower.success).toBe(false)
+
+                const inlineHeading = CreateEntrySchema.safeParse({
+                    entry_type: 'retrospective',
+                    tags: ['session-summary'],
+                    content:
+                        'Note ## Accomplished\n## Unfinished / Blocked\n## Context for Next Session\n## Commits',
+                })
+                expect(inlineHeading.success).toBe(false)
+
+                const fenced = CreateEntrySchema.safeParse({
+                    entry_type: 'retrospective',
+                    tags: ['session-summary'],
+                    content:
+                        '```md\n## Accomplished\n## Unfinished / Blocked\n## Context for Next Session\n## Commits\n```',
+                })
+                expect(fenced.success).toBe(false)
+            })
+        })
+
+        it('accepts exact H2 headings with optional trailing whitespace', () => {
+            const valid = CreateEntrySchema.safeParse({
+                entry_type: 'retrospective',
+                tags: ['session-summary'],
+                content:
+                    '## Accomplished \nDone.\n## Unfinished / Blocked\nNone.\n## Context for Next Session\nNext.\n## Commits\nNone.',
+            })
+            expect(valid.success).toBe(true)
         })
     })
 })

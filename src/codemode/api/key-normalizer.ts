@@ -129,7 +129,7 @@ function isCleanCanonicalSnakeRecord(
             }
         }
         if (key === 'entry_type' && typeof val === 'string') {
-            const lower = val.toLowerCase()
+            const lower = val.trim().toLowerCase()
             if (Object.hasOwn(ENTRY_TYPE_ALIASES, lower) || ARCH_DECISION_LOWER.has(lower)) return false
         }
     }

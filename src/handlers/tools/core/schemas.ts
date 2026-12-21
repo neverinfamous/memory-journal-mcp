@@ -34,21 +34,34 @@ export {
     TestSimpleOutputSchema,
 } from './read-schemas.js'
 
-const SESSION_SUMMARY_HEADERS_RE =
-    /#+\s+(Accomplished|Unfinished \/ Blocked|Context for Next Session|Commits)/gi
+const SESSION_SUMMARY_FENCE_RE = /^ {0,3}(`{3,}|~{3,})/
 
 function countSessionSummaryHeaders(content: string): { missing: boolean; duplicate: boolean } {
     let accomplished = 0
     let unfinished = 0
     let context = 0
     let commits = 0
-    SESSION_SUMMARY_HEADERS_RE.lastIndex = 0
-    for (let match = SESSION_SUMMARY_HEADERS_RE.exec(content); match !== null; match = SESSION_SUMMARY_HEADERS_RE.exec(content)) {
-        const heading = match[1]?.toLowerCase()
-        if (heading === 'accomplished') accomplished++
-        else if (heading === 'unfinished / blocked') unfinished++
-        else if (heading === 'context for next session') context++
-        else if (heading === 'commits') commits++
+    let fenceChar: string | null = null
+    let fenceLen = 0
+    for (const rawLine of content.split(/\r?\n/)) {
+        const fenceMatch = SESSION_SUMMARY_FENCE_RE.exec(rawLine)
+        if (fenceMatch) {
+            const marker = fenceMatch[1] ?? ''
+            if (fenceChar === null) {
+                fenceChar = marker[0] ?? null
+                fenceLen = marker.length
+            } else if (marker.startsWith(fenceChar) && marker.length >= fenceLen && rawLine.slice(fenceMatch[0].length).trim() === '') {
+                fenceChar = null
+                fenceLen = 0
+            }
+            continue
+        }
+        if (fenceChar !== null) continue
+        const line = rawLine.trimEnd()
+        if (line === '## Accomplished') accomplished++
+        else if (line === '## Unfinished / Blocked') unfinished++
+        else if (line === '## Context for Next Session') context++
+        else if (line === '## Commits') commits++
     }
     return {
         missing: accomplished === 0 || unfinished === 0 || context === 0 || commits === 0,
