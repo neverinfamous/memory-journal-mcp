@@ -138,14 +138,16 @@ const INVALID_AUDIT_OUTCOME_ALIASES = new Set(['clean', 'pass'])
 const GET_AUDIT_TRUST_UNSUPPORTED_KEYS = [
     'include_runs',
     'includeRuns',
+    'include_history',
+    'includeHistory',
     'audit_kind',
     'auditKind',
     'kind',
 ] as const
 
 // [INTENT] Prevent-first + Mitigate healing for recurring audit-trust Code Mode hallucinations
-// observed in logs/agent-issues.jsonl (scope_paths, include_drifted_files, include_runs,
-// audit_kind snake_case underscores, outcome:'clean'|'pass').
+// observed in logs/agent-issues.jsonl (scope_paths, include_drifted_files, include_details,
+// include_runs, include_history, audit_kind snake_case underscores, outcome:'clean'|'pass').
 function normalizeAuditTrustArgs(
     methodName: string,
     obj: Record<string, unknown>
@@ -181,13 +183,19 @@ function normalizeAuditTrustArgs(
         if (Object.hasOwn(obj, 'includeDriftedFiles') && obj['includeDriftedFiles'] === true) {
             Reflect.deleteProperty(obj, 'includeDriftedFiles')
         }
+        if (Object.hasOwn(obj, 'include_details') && obj['include_details'] === true) {
+            Reflect.deleteProperty(obj, 'include_details')
+        }
+        if (Object.hasOwn(obj, 'includeDetails') && obj['includeDetails'] === true) {
+            Reflect.deleteProperty(obj, 'includeDetails')
+        }
         const unsupported = GET_AUDIT_TRUST_UNSUPPORTED_KEYS.filter(
             (k) => Object.hasOwn(obj, k) && obj[k] !== undefined
         )
         if (unsupported.length > 0) {
             return stalenessRepoErr(
                 `🛠️ AUTONOMOUS HEALING: get_audit_trust does not accept ${unsupported.map((k) => `'${k}'`).join(', ')} (accepts only workspace_id, project_number, and paths; by_audit_kind and drifted_files are returned by default).`,
-                "Omit 'include_runs'/'audit_kind' for trust scores, or call mj.git.listAuditRuns({ workspace_id, audit_kind, limit }) for individual audit run history."
+                "Omit 'include_runs'/'include_history'/'audit_kind' for trust scores, or call mj.git.listAuditRuns({ workspace_id, audit_kind, limit }) for individual audit run history."
             )
         }
         return undefined

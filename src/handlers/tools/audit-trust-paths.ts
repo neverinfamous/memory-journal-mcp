@@ -359,13 +359,17 @@ export function assertMonotonicOutcomeCounts(
                 "Outcome 'converged' requires pass_count >= 2 (use outcome: 'passed' for a single clean pass)."
             )
         }
-        if (totalOpen !== 0) throw new ValidationError("Outcome 'converged' requires 0 open findings.")
+        if (totalOpen !== 0) {
+            throw new ValidationError(
+                "Outcome 'converged' requires 0 open findings (including low); use 'findings_open' when open findings remain."
+            )
+        }
         return
     }
     if (outcome === 'passed') {
         if (totalOpen !== 0) {
             throw new ValidationError(
-                "Outcome 'passed' requires 0 open findings; use 'findings_open' when open findings remain."
+                "Outcome 'passed' requires 0 open findings (including low); use 'findings_open' when open findings remain."
             )
         }
         return

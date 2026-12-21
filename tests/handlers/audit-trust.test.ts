@@ -711,7 +711,15 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(applyStalenessRepoInterception('get_audit_trust', driftedFalse, false)).toBeUndefined()
         expect(driftedFalse[0]).toEqual({ workspace_id: 'test-ws', include_drifted_files: false })
 
-        // 3. Mitigate: include_runs / audit_kind on get_audit_trust
+        const detailsTrue: unknown[] = [{ workspace_id: 'test-ws', include_details: true }]
+        expect(applyStalenessRepoInterception('get_audit_trust', detailsTrue, false)).toBeUndefined()
+        expect(detailsTrue[0]).toEqual({ workspace_id: 'test-ws' })
+
+        const detailsFalse: unknown[] = [{ workspace_id: 'test-ws', includeDetails: false }]
+        expect(applyStalenessRepoInterception('getAuditTrust', detailsFalse, false)).toBeUndefined()
+        expect(detailsFalse[0]).toEqual({ workspace_id: 'test-ws', includeDetails: false })
+
+        // 3. Mitigate: include_runs / include_history / audit_kind on get_audit_trust
         const includeRunsRes = applyStalenessRepoInterception(
             'getAuditTrust',
             [{ workspace_id: 'test-ws', include_runs: true }],
@@ -719,6 +727,15 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         )
         expect(includeRunsRes?.error['error']).toContain('🛠️ AUTONOMOUS HEALING:')
         expect(includeRunsRes?.error['suggestion']).toContain('listAuditRuns')
+
+        const includeHistoryRes = applyStalenessRepoInterception(
+            'get_audit_trust',
+            [{ workspace_id: 'test-ws', include_history: true }],
+            false
+        )
+        expect(includeHistoryRes?.error['error']).toContain('🛠️ AUTONOMOUS HEALING:')
+        expect(includeHistoryRes?.error['error']).toContain("'include_history'")
+        expect(includeHistoryRes?.error['suggestion']).toContain('listAuditRuns')
 
         const auditKindRes = applyStalenessRepoInterception(
             'get_audit_trust',
@@ -771,10 +788,16 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             auditKind: 'security',
         })
 
-        // 6. Monotonic outcome error includes 'passed' hint for pass_count < 2
+        // 6. Monotonic outcome error includes actionable hints for pass_count < 2 and open findings (including low)
         expect(() =>
             assertMonotonicOutcomeCounts('converged', 1, { critical: 0, high: 0, moderate: 0, low: 0 })
         ).toThrow("use outcome: 'passed'")
+        expect(() =>
+            assertMonotonicOutcomeCounts('converged', 3, { critical: 0, high: 0, moderate: 0, low: 5 })
+        ).toThrow("requires 0 open findings (including low); use 'findings_open'")
+        expect(() =>
+            assertMonotonicOutcomeCounts('passed', 1, { critical: 0, high: 0, moderate: 0, low: 2 })
+        ).toThrow("requires 0 open findings (including low); use 'findings_open'")
     })
 
     it('rejects readBoundedStdin when stream closes prematurely without end or error', async () => {
