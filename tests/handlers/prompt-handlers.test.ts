@@ -316,12 +316,16 @@ describe('Prompt Handlers', () => {
             expect(supText).not.toContain('trust_score: 1.0')
         })
 
-        it('should fail safe to bounded quick mode when optimize-journal receives an invalid mode', async () => {
-            const res = await getPrompt('optimize-journal', { mode: 'quik' }, db)
-            const text = res.messages[0]?.content.text ?? ''
-            expect(text).toContain('**Requested Mode**: `quick`')
-            expect(text).toContain('**Entry Limit**: `500`')
-            expect(text).not.toContain('0 (Unlimited / All Time)')
+        it('should fail safe to bounded quick mode on invalid mode and treat blank mode as default full', async () => {
+            const invalidRes = await getPrompt('optimize-journal', { mode: 'quik' }, db)
+            const invalidText = invalidRes.messages[0]?.content.text ?? ''
+            expect(invalidText).toContain('**Requested Mode**: `quick`')
+            expect(invalidText).toContain('**Entry Limit**: `500`')
+            expect(invalidText).not.toContain('0 (Unlimited / All Time)')
+
+            const blankRes = await getPrompt('optimize-journal', { mode: '   ' }, db)
+            const blankText = blankRes.messages[0]?.content.text ?? ''
+            expect(blankText).toContain('**Requested Mode**: `full`')
         })
     })
 })

@@ -58,7 +58,11 @@ export const optimizeJournalArgsSchema = z.object({
         z.boolean().optional().default(false)
     ),
     mode: z.preprocess(
-        (val) => (typeof val === 'string' ? val.toLowerCase() : val),
+        (val) => {
+            if (typeof val !== 'string') return val
+            const trimmed = val.trim().toLowerCase()
+            return trimmed === '' ? undefined : trimmed
+        },
         z.enum(['quick', 'targeted', 'full']).optional().default('full')
     ),
     targetDimension: z.preprocess(
@@ -235,6 +239,8 @@ function parseOptimizePromptArgs(rawArgs: Record<string, string>): {
             : undefined
     const autoRunRes = optimizeJournalArgsSchema.shape.autoRun.safeParse(rawArgs['autoRun'])
     const autoRun = autoRunRes.success ? autoRunRes.data : false
+    // [INVARIANT] Blank/omitted mode resolves to schema default `'full'`; invalid non-empty
+    // values fail safe to bounded `'quick'` so typos never escalate to unbounded `'full'`.
     const modeRes = optimizeJournalArgsSchema.shape.mode.safeParse(rawArgs['mode'])
     const mode = modeRes.success ? modeRes.data : 'quick'
     const dimRes = optimizeJournalArgsSchema.shape.targetDimension.safeParse(
