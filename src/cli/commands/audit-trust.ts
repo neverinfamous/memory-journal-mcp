@@ -192,10 +192,7 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     try {
         configObj = readCachedConfigObject(resolvedConfigFile)
     } catch {
-        if (hasExplicitConfig) {
-            return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
-        }
-        configObj = undefined
+        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
     }
     const envDb = process.env['DB_PATH']?.trim()
     const rawCfgDb =

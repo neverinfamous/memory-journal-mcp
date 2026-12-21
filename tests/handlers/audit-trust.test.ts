@@ -6,6 +6,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getRequiredScope } from '../../src/auth/scope-map.js'
+import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
 import { hasSymlinkAncestorSync, isSafeCliPath, readBoundedStdin } from '../../src/cli/commands/audit-trust-env.js'
 import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-record.js'
 import { queryAuditRunsFromPayload } from '../../src/cli/commands/audit-trust-query.js'
@@ -1106,5 +1107,48 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         })
         emitter.emit('data', Buffer.from('123456'))
         await expect(promise).rejects.toThrow(/exceeds 4-byte cap/i)
+    })
+
+    it('fails closed on corrupt non-explicit MEMORY_JOURNAL_CONFIG across query, record, and probe', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-corrupt-cfg-'))
+        const corruptCfg = path.join(tmpDir, 'memory-journal.config.json')
+        fs.writeFileSync(corruptCfg, '{invalid json', 'utf-8')
+        const prevCfg = process.env['MEMORY_JOURNAL_CONFIG']
+        const prevDb = process.env['DB_PATH']
+        const prevReg = process.env['PROJECT_REGISTRY']
+        process.env['MEMORY_JOURNAL_CONFIG'] = corruptCfg
+        delete process.env['DB_PATH']
+        process.env['PROJECT_REGISTRY'] = JSON.stringify({
+            'my-ws': { path: tmpDir, project_number: 1 },
+        })
+        try {
+            await expect(
+                queryAuditRunsFromPayload({ cwd: tmpDir, workspaces: ['my-ws'] })
+            ).resolves.toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                error: expect.stringMatching(/Failed to read config file/i),
+            })
+
+            await expect(recordAuditRunFromPayload({ cwd: tmpDir })).resolves.toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                error: expect.stringMatching(/Failed to read config file/i),
+            })
+
+            await expect(
+                resolveStagedAuditTrustInProcess({ cwd: tmpDir, stagedPaths: ['src/foo.ts'] })
+            ).resolves.toMatchObject({
+                mode: 'fallback',
+            })
+        } finally {
+            if (prevCfg === undefined) delete process.env['MEMORY_JOURNAL_CONFIG']
+            else process.env['MEMORY_JOURNAL_CONFIG'] = prevCfg
+            if (prevDb === undefined) delete process.env['DB_PATH']
+            else process.env['DB_PATH'] = prevDb
+            if (prevReg === undefined) delete process.env['PROJECT_REGISTRY']
+            else process.env['PROJECT_REGISTRY'] = prevReg
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
     })
 })

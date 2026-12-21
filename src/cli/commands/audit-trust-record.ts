@@ -76,12 +76,9 @@ function resolveRecordDbAndRegistry(
     try {
         configObj = readCachedConfigObject(resolvedConfigFile)
     } catch (err: unknown) {
-        if (hasExplicitConfig) {
-            throw new ValidationError(
-                `Failed to read config file '${resolvedConfigFile}': ${err instanceof Error ? err.message : String(err)}`
-            )
-        }
-        configObj = undefined
+        throw new ValidationError(
+            `Failed to read config file '${resolvedConfigFile}': ${err instanceof Error ? err.message : String(err)}`
+        )
     }
     const envDb = process.env['DB_PATH']?.trim()
     const rawCfgDb =
