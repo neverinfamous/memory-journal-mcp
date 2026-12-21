@@ -1,7 +1,7 @@
 // @ts-nocheck
 /**
  * [INTENT]: Batched git pathspec, deletion, tracked-index, scratch-target, and unmerged-conflict
- * query helpers extracted from `commit-git-paths.ts` to keep both vendored modules concise.
+ * query helpers for commit staging.
  *
  * [INVARIANT]: All git queries use `-z` NUL-delimited output, `--` option termination, and
  * pathspec char-budget chunking to stay within OS argv limits.

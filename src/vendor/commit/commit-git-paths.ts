@@ -117,6 +117,7 @@ export interface AddPathProbe {
   realPath?: string | null;
 }
 
+// [SIDE-EFFECT]: Populates probeOut (lstat/realPath) on all platforms—including early returns—so commit-stage callers avoid redundant syscalls.
 function resolveWindowsDiskCasing(
   absPath: string,
   normRoot: string,

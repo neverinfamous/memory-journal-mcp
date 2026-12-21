@@ -342,6 +342,7 @@ export function resolveExplicitAddPaths(
 
   const stagedDelMap = missingRaw.length > 0 ? findAlreadyStagedDeletionMap(cwd, missingRaw, resolvedGitDir, true) : new Map<string, string>();
   const remainingMissing = missingRaw.filter((p) => !stagedDelMap.has(p));
+  // [BOUNDARY]: win32 queries all missing paths for canonical deletion casing; POSIX queries only space-containing paths to avoid false space-splitting.
   const needTrackedQuery = process.platform === 'win32' ? remainingMissing : remainingMissing.filter((p) => p.includes(' '));
   const trackedIndexMap = needTrackedQuery.length > 0 ? findTrackedIndexPathMap(cwd, needTrackedQuery, resolvedGitDir) : new Map<string, string>();
 

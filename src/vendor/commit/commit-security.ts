@@ -321,7 +321,7 @@ export function parseStagedStatus(
         allowedRepoRelPaths !== undefined &&
         !allowedRepoRelPaths.has((process.platform === 'win32' ? filepath.toLowerCase() : filepath).replace(/\\/g, '/'));
       if (excluded) {
-        // Excluded from --only bulk commit scope
+        // Excluded from `git commit --only` scoped commit (allowedRepoRelPaths)
       } else {
         hasStagedFiles = true;
         stagedFiles.push(filepath);
