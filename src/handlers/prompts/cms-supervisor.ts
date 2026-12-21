@@ -201,13 +201,10 @@ ${markUntrustedContent(params.deletedSnippet)}
 `
 }
 
-function handleCmsSupervisorPrompt(
-    args: Record<string, string> | undefined,
-    db: IDatabaseAdapter,
-    briefingConfig?: Partial<BriefingConfig>,
-    runtime?: object | null
-): { messages: PromptMessage[] } {
-    const rawArgs = args ?? {}
+function parseCmsSupervisorArgs(rawArgs: Record<string, string>): {
+    lookbackHours: number
+    autoRestore: boolean
+} {
     for (const key of Object.keys(rawArgs)) {
         if (key !== 'lookbackHours' && key !== 'autoRestore') {
             const safeKey = sanitizeDisplayIdentifier(key, 64)
@@ -223,7 +220,6 @@ function handleCmsSupervisorPrompt(
             `Invalid lookbackHours value '${safeVal}'. Expected an integer between 1 and 168.`
         )
     }
-    const lookbackHours = lookbackRes.data
     const restoreRes = cmsSupervisorArgsSchema.shape.autoRestore.safeParse(rawArgs['autoRestore'])
     if (!restoreRes.success) {
         const safeVal = sanitizeDisplayIdentifier(String(rawArgs['autoRestore']), 64)
@@ -231,7 +227,19 @@ function handleCmsSupervisorPrompt(
             `Invalid autoRestore value '${safeVal}'. Expected boolean (true/false, on/off, yes/no, 1/0, disabled).`
         )
     }
-    const autoRestore = restoreRes.data
+    return {
+        lookbackHours: lookbackRes.data,
+        autoRestore: restoreRes.data,
+    }
+}
+
+function handleCmsSupervisorPrompt(
+    args: Record<string, string> | undefined,
+    db: IDatabaseAdapter,
+    briefingConfig?: Partial<BriefingConfig>,
+    runtime?: object | null
+): { messages: PromptMessage[] } {
+    const { lookbackHours, autoRestore } = parseCmsSupervisorArgs(args ?? {})
     const registry = resolveEffectiveProjectRegistry(
         briefingConfig?.projectRegistry,
         runtime,
