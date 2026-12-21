@@ -49,7 +49,8 @@ interface ParsedGitConfig {
   clearExcludesFile: boolean;
 }
 
-function parseGitConfigOutput(raw: string): ParsedGitConfig {
+/** @internal Exported for case-normalization regression tests. */
+export function parseGitConfigOutput(raw: string): ParsedGitConfig {
   const drivers = new Set<string>();
   const userLines: string[] = [];
   let worktree: string | undefined;
@@ -73,7 +74,7 @@ function parseGitConfigOutput(raw: string): ParsedGitConfig {
       if (scope === 'local' || scope === 'worktree' || hasUnsafeWin32PathSyntax(val)) clearExcludesFile = true;
       continue;
     }
-    if (!key.startsWith('filter.')) continue;
+    if (!keyLower.startsWith('filter.')) continue;
     const lastDot = key.lastIndexOf('.');
     if (lastDot <= 7) continue;
     const driver = key.slice(7, lastDot);

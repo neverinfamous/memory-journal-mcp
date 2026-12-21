@@ -79,24 +79,27 @@ export function assertSafeSqlitePath(targetPath: string, expectedRootDir?: strin
   return primaryExists;
 }
 
+function safeChmodSingleSqliteFile(filePath: string, noFollow: number): void {
+  let fd: number | undefined;
+  try {
+    const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink() || !st.isFile()) return;
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+    const fstat = fs.fstatSync(fd);
+    if (!verifySameOpenFile(st, fstat)) return;
+    fs.fchmodSync(fd, 0o600);
+  } catch { /* sidecar may not exist, swapped mid-open, or fchmod unsupported on Win32 */ }
+  finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* best-effort fd close */ }
+    }
+  }
+}
+
 export function safeChmodSqliteFiles(targetPath: string): void {
   const noFollow = fs.constants.O_NOFOLLOW ?? 0;
   for (const suffix of ['', '-wal', '-shm', '-journal']) {
-    const filePath = `${targetPath}${suffix}`;
-    let fd: number | undefined;
-    try {
-      const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
-      if (!st || st.isSymbolicLink() || !st.isFile()) continue;
-      fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
-      const fstat = fs.fstatSync(fd);
-      if (!verifySameOpenFile(st, fstat)) continue;
-      fs.fchmodSync(fd, 0o600);
-    } catch { /* sidecar may not exist, swapped mid-open, or fchmod unsupported on Win32 */ }
-    finally {
-      if (fd !== undefined) {
-        try { fs.closeSync(fd); } catch { /* best-effort fd close */ }
-      }
-    }
+    safeChmodSingleSqliteFile(`${targetPath}${suffix}`, noFollow);
   }
 }
 

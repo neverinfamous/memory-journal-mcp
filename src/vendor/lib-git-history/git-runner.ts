@@ -51,6 +51,21 @@ export function getHeadSha(cwd: string = process.cwd()): string {
   }
 }
 
+function resolvePreviousTagName(
+  tagName: string,
+  execOpts: { cwd: string; encoding: 'utf-8'; stdio: ('ignore' | 'pipe')[]; timeout: number; maxBuffer: number; windowsHide: boolean },
+): string | null {
+  try {
+    const prevRaw = execFileSync('git', ['--no-pager', '-c', 'core.fsmonitor=false', 'describe', '--tags', '--long', '--abbrev=40', '--end-of-options', `${tagName}^`], execOpts).trim();
+    const prev = parseDescribeLong(prevRaw);
+    if (!prev || !prev.tagName || prev.tagName.startsWith('-')) return null;
+    return prev.tagName;
+  } catch (err: unknown) {
+    if (isErrnoException(err) && (err.code === 'ENOENT' || err.code === 'ETIMEDOUT')) throw err;
+    return null;
+  }
+}
+
 export function getGitTagRange(cwd: string = process.cwd()): { range: string; isFallback: boolean; headSha: string } {
   let headSha = 'HEAD';
   const execOpts = { cwd, encoding: 'utf-8' as const, stdio: ['ignore', 'pipe', 'pipe'] as ('ignore' | 'pipe')[], timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_CMD_MAX_BUFFER, windowsHide: true };
@@ -68,17 +83,9 @@ export function getGitTagRange(cwd: string = process.cwd()): { range: string; is
       return { range: 'HEAD', isFallback: true, headSha };
     }
     if (parsed.distance === 0) {
-      try {
-        const prevRaw = execFileSync('git', ['--no-pager', '-c', 'core.fsmonitor=false', 'describe', '--tags', '--long', '--abbrev=40', '--end-of-options', `${tagName}^`], execOpts).trim();
-        const prev = parseDescribeLong(prevRaw);
-        if (!prev || !prev.tagName || prev.tagName.startsWith('-')) {
-          return { range: 'HEAD', isFallback: true, headSha };
-        }
-        tagName = prev.tagName;
-      } catch (err: unknown) {
-        if (isErrnoException(err) && (err.code === 'ENOENT' || err.code === 'ETIMEDOUT')) throw err;
-        return { range: 'HEAD', isFallback: true, headSha };
-      }
+      const prevTag = resolvePreviousTagName(tagName, execOpts);
+      if (!prevTag) return { range: 'HEAD', isFallback: true, headSha };
+      tagName = prevTag;
     }
     return { range: `${tagName}..HEAD`, isFallback: false, headSha };
   } catch (err: unknown) {
@@ -133,6 +140,7 @@ export function buildGitBaseArgs(args: CliArgs, targetRange: string | undefined)
   }
   if (args['diff-filter']) {
     let df = args['diff-filter'];
+    // [INTENT]: Append Git's all-or-none '*' modifier so matching commits retain their full file list instead of filtering individual diff paths.
     if (!df.includes('*')) df += '*';
     gitArgs.push(`--diff-filter=${df}`);
   }

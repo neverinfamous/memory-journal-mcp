@@ -26,6 +26,7 @@ export const fileStatusSchema = z.object({
   language: z.string().optional(),
 }).strict();
 
+// [INVARIANT]: Keep field changes in lockstep with parser-batch.ts (collectCommitEntryIssues), cache.ts (projections/hydration/CACHE_SCHEMA_VERSION), and security-sqlite.ts (CREATE_COMMITS_TABLE_SQL).
 export const entrySchema = z.object({
   commit: z.string().min(1),
   parents: z.array(z.string()).max(MAX_ARRAY_LENGTH).optional(),

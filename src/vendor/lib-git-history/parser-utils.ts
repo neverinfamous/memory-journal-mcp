@@ -383,17 +383,11 @@ function extractUrlIssues(safeText: string, getMap: () => Map<string, string | n
   }
 }
 
-function extractCustomPatternIssues(
-  safeText: string,
-  getMap: () => Map<string, string | null>,
-  issuePattern: string,
-): void {
+function extractCustomPatternIssues(safeText: string, getMap: () => Map<string, string | null>, issuePattern: string): void {
   const customRegex = getCustomIssueRegex(issuePattern);
   if (!customRegex) return;
   customRegex.lastIndex = 0;
-  let customMatch: RegExpExecArray | null;
-  let lastAction: string | null = null;
-  let lastIndex = 0;
+  let customMatch: RegExpExecArray | null, lastAction: string | null = null, lastIndex = 0;
 
   while ((customMatch = customRegex.exec(safeText)) !== null) {
     if (customMatch.index === customRegex.lastIndex) customRegex.lastIndex++;
@@ -407,26 +401,15 @@ function extractCustomPatternIssues(
   }
 }
 
-export function extractIssuesLazy(
-  text: string,
-  getMap: () => Map<string, string | null>,
-  issuePattern?: string,
-  includeBuiltins = true,
-): void {
+export function extractIssuesLazy(text: string, getMap: () => Map<string, string | null>, issuePattern?: string, includeBuiltins = true): void {
   if (!text) return;
   const safeText = text.length > MAX_ISSUE_TEXT_LENGTH ? text.slice(0, MAX_ISSUE_TEXT_LENGTH) : text;
-  if (includeBuiltins) {
-    extractActionIssues(safeText, getMap);
-    extractUrlIssues(safeText, getMap);
-  }
+  if (includeBuiltins) { extractActionIssues(safeText, getMap); extractUrlIssues(safeText, getMap); }
   if (issuePattern) extractCustomPatternIssues(safeText, getMap, issuePattern);
 }
 
 export const extractIssues = (
-  text: string,
-  issuesMap: Map<string, string | null>,
-  issuePattern?: string,
-  includeBuiltins = true,
+  text: string, issuesMap: Map<string, string | null>, issuePattern?: string, includeBuiltins = true,
 ): void => extractIssuesLazy(text, () => issuesMap, issuePattern, includeBuiltins);
 
 export function iterateChangelog(

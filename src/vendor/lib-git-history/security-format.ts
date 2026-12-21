@@ -135,6 +135,7 @@ export function escapeMarkdownUrl(url: string): string | null {
   return parsed ? parsed.href.replace(MARKDOWN_URL_ESCAPE_RE, (ch) => encodeURIComponent(ch)) : null;
 }
 
+// [BOUNDARY]: Strips C0/C1 control chars and Unicode Bidi overrides (Trojan Source) while optionally flattening line/paragraph separators.
 function isUnsafeDisplayChar(c: number, flattenNewlines: boolean): boolean {
   if (c < 0x20) return flattenNewlines || (c !== 0x09 && c !== 0x0a && c !== 0x0d);
   if (c >= 0x7f && c <= 0x9f) return true;

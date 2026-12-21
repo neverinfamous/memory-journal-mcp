@@ -104,13 +104,24 @@ function extractRecordParts(commitBlock: string): string[] | null {
 
 type RawFileItem = { status: string; file: string; oldFile?: string; similarityScore?: number };
 
-function statusConsumesOldFile(statusRaw: string, isCombined: boolean): boolean {
-  if (isCombined) return false;
-  if (statusRaw.length === 1) return statusRaw === 'R' || statusRaw === 'C';
+function parseStatusMeta(
+  statusRaw: string,
+  isCombined: boolean,
+): { status: string; hasOldFile: boolean; similarityScore?: number } {
+  if (statusRaw.length === 1) {
+    return { status: statusRaw, hasOldFile: !isCombined && (statusRaw === 'R' || statusRaw === 'C') };
+  }
+  let status = statusRaw;
+  let similarityScore: number | undefined;
   const digitsMatch = statusRaw.match(REGEX_TRAILING_DIGITS);
-  const status = digitsMatch && digitsMatch[1] ? statusRaw.slice(0, -digitsMatch[1].length) : statusRaw;
+  if (digitsMatch && digitsMatch[1]) {
+    const score = parseInt(digitsMatch[1], 10);
+    if (score >= 0 && score <= 100) similarityScore = score;
+    status = statusRaw.slice(0, -digitsMatch[1].length);
+  }
   const statusLetters = status.length === 1 ? status : status.replace(REGEX_DIGITS_GLOBAL, '');
-  return statusLetters.length === 1 && (statusLetters === 'R' || statusLetters === 'C');
+  const hasOldFile = !isCombined && statusLetters.length === 1 && (statusLetters === 'R' || statusLetters === 'C');
+  return similarityScore !== undefined ? { status, hasOldFile, similarityScore } : { status, hasOldFile };
 }
 
 interface FilePartCursor {
@@ -144,23 +155,7 @@ function parseSingleFileStatus(
   cursor: FilePartCursor,
   isCombined = false,
 ): RawFileItem | null {
-  let status = statusRaw;
-  let similarityScore: number | undefined;
-  let hasOldFile: boolean;
-
-  if (statusRaw.length === 1) {
-    hasOldFile = !isCombined && (statusRaw === 'R' || statusRaw === 'C');
-  } else {
-    const digitsMatch = statusRaw.match(REGEX_TRAILING_DIGITS);
-    if (digitsMatch && digitsMatch[1]) {
-      const score = parseInt(digitsMatch[1], 10);
-      if (score >= 0 && score <= 100) similarityScore = score;
-      status = statusRaw.slice(0, -digitsMatch[1].length);
-    }
-    const statusLetters = status.length === 1 ? status : status.replace(REGEX_DIGITS_GLOBAL, '');
-    hasOldFile = !isCombined && statusLetters.length === 1 && (statusLetters === 'R' || statusLetters === 'C');
-  }
-
+  const { status, hasOldFile, similarityScore } = parseStatusMeta(statusRaw, isCombined);
   const oldFile = hasOldFile ? (readFilePart(filesBlock, cursor) || undefined) : undefined;
   const file = readFilePart(filesBlock, cursor);
   if (!file) return null;
@@ -189,7 +184,7 @@ function consumeFileStatusToken(
   rawFiles: RawFileItem[], countOnly: boolean,
 ): boolean {
   if (countOnly || rawFiles.length >= MAX_PARSED_FILES) {
-    if (statusConsumesOldFile(statusRaw, isCombined)) skipFilePart(filesBlock, cursor);
+    if (parseStatusMeta(statusRaw, isCombined).hasOldFile) skipFilePart(filesBlock, cursor);
     return skipFilePart(filesBlock, cursor);
   }
   const parsedFile = parseSingleFileStatus(statusRaw, filesBlock, cursor, isCombined);
