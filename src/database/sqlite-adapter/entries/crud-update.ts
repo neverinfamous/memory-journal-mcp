@@ -57,7 +57,7 @@ function getUpdateSelectStmt(
     return stmt
 }
 
-/** Thrown inside the update transaction to roll back revision bookkeeping when no row matched. */
+/** Thrown inside the update transaction when `result.changes === 0` so post-update side effects (revisions, feedback, tags, anchors) are skipped and `performUpdateEntry` returns `false`. */
 class NoRowsUpdatedError extends Error {
     constructor() {
         super('No rows updated')
