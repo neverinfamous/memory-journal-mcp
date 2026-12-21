@@ -1,3 +1,7 @@
+/**
+ * [INTENT] Computes audit-driven trust scores across core, supplementary, and DB-only modes.
+ * [INVARIANT] Aggregates per-kind freshness against `BASELINE_TRUST_SCORE` and clamps to 0.00 when `anyCritical` is true.
+ */
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import {
     AUDIT_ANCESTRY_COMMIT_WINDOW,

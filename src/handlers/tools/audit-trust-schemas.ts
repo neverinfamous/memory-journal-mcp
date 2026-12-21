@@ -2,7 +2,7 @@
  * Audit-trust dual schemas and alias-promotion parsers.
  * [INTENT] Separates relaxed SDK-facing `*SchemaMcp` contracts from strict validation parsers.
  * [BOUNDARY] Pre-parse helpers (`parseRecordAuditRunInput`, `normalizeAuditReadAliases`,
- * `normalizeFindingCountsAliases`) promote aliases while preserving conflicts to fail closed.
+ * `normalizeFindingCountsAliases`) promote aliases while throwing ValidationError immediately on conflicts.
  */
 import { z } from 'zod'
 import type {
