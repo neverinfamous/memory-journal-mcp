@@ -13,6 +13,7 @@ import {
     normalizeAuditProjectRegistry,
     readBoundedStdin,
 } from '../../src/cli/commands/audit-trust-env.js'
+import { extractStoredProjectRegistry } from '../../src/cli/commands/project-config-helper.js'
 import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-record.js'
 import { queryAuditRunsFromPayload } from '../../src/cli/commands/audit-trust-query.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
@@ -1171,5 +1172,14 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(reg?.['floatProjNum']).toBeUndefined()
         expect(reg?.['badProfile']).toBeUndefined()
         expect(reg?.['badMatchers']).toBeUndefined()
+
+        const stored = extractStoredProjectRegistry({
+            valid: { path: '/repo/valid', project_number: 5, audit_profile: ['doc-audit'] },
+            badProjNum: { path: '/repo/num', project_number: -1 },
+            floatProjNum: { path: '/repo/float', project_number: 1.5 },
+        })
+        expect(stored['valid']).toEqual({ path: '/repo/valid', project_number: 5, audit_profile: ['doc-audit'] })
+        expect(stored['badProjNum']).toBeUndefined()
+        expect(stored['floatProjNum']).toBeUndefined()
     })
 })

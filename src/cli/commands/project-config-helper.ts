@@ -68,11 +68,14 @@ export function extractStoredProjectRegistry(raw: unknown): Record<string, Store
     for (const [k, v] of Object.entries(raw)) {
         if (isForbiddenProjectKey(k) || !isRecord(v) || typeof v['path'] !== 'string') continue
         const entry: StoredProjectEntry = { path: v['path'] }
-        if (
-            typeof v['project_number'] === 'number' &&
-            Number.isSafeInteger(v['project_number']) &&
-            v['project_number'] > 0
-        ) {
+        if (v['project_number'] !== undefined) {
+            if (
+                typeof v['project_number'] !== 'number' ||
+                !Number.isSafeInteger(v['project_number']) ||
+                v['project_number'] <= 0
+            ) {
+                continue
+            }
             entry.project_number = v['project_number']
         }
         if (v['audit_profile'] !== undefined) {
