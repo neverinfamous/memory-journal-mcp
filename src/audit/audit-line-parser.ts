@@ -367,13 +367,9 @@ export function extractProjectRegistryNamedWorkspace(
         agreed = cleaned
         if (rawVal.length > 255) overlong = true
     }
-    const rawNew =
-        Object.hasOwn(rec, 'new_name') && rec['new_name'] !== undefined
-            ? rec['new_name']
-            : Object.hasOwn(rec, 'newName')
-              ? rec['newName']
-              : undefined
-    if (rawNew !== undefined) {
+    for (const nk of ['new_name', 'newName'] as const) {
+        if (!Object.hasOwn(rec, nk) || rec[nk] === undefined) continue
+        const rawNew = rec[nk]
         if (
             typeof rawNew !== 'string' ||
             rawNew.length > 255 ||

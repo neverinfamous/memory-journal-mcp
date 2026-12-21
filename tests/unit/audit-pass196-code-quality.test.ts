@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { findMemoryUriInArgs } from '../../src/audit/audit-line-parser.js'
+import {
+    extractProjectRegistryNamedWorkspace,
+    findMemoryUriInArgs,
+} from '../../src/audit/audit-line-parser.js'
 import { extractAuditScopeFromUriDetails } from '../../src/audit/audit-query-helpers.js'
 import { convertKeysToSnakeCase } from '../../src/codemode/api/key-normalizer.js'
 import { CreateEntrySchema } from '../../src/handlers/tools/core/schemas.js'
@@ -111,6 +114,51 @@ describe('audit pass 196 code-quality regressions', () => {
                     '## Accomplished \nDone.\n## Unfinished / Blocked\nNone.\n## Context for Next Session\nNext.\n## Commits\nNone.',
             })
             expect(valid.success).toBe(true)
+        })
+    })
+
+    describe('P3-A-M1: extractProjectRegistryNamedWorkspace rejects conflicting new_name/newName', () => {
+        it('returns invalid when new_name and newName disagree or contain forbidden keys', () => {
+            expect(
+                extractProjectRegistryNamedWorkspace({
+                    name: 'repo-a',
+                    new_name: 'repo-a',
+                    newName: 'repo-b',
+                })
+            ).toEqual({ kind: 'invalid' })
+
+            expect(
+                extractProjectRegistryNamedWorkspace({
+                    name: 'repo-a',
+                    new_name: 'repo-a',
+                    newName: '__proto__',
+                })
+            ).toEqual({ kind: 'invalid' })
+
+            expect(
+                extractProjectRegistryNamedWorkspace({
+                    name: 'repo-a',
+                    new_name: 'repo-a',
+                    newName: 'REPO-A',
+                })
+            ).toEqual({ kind: 'valid', workspaceId: 'repo-a' })
+        })
+    })
+
+    describe('P3-C-M1: coerceNumericValue trims entry_type before alias lookup', () => {
+        it('maps padded entry_type aliases through ENTRY_TYPE_ALIASES', () => {
+            const bugNormalized = convertKeysToSnakeCase({
+                entry_type: ' bug ',
+                content: 'x',
+            })
+            expect(bugNormalized['entry_type']).toBe('bug_fix')
+
+            const decisionNormalized = convertKeysToSnakeCase({
+                entry_type: ' decision ',
+                content: 'x',
+            })
+            expect(decisionNormalized['entry_type']).toBe('project_decision')
+            expect(decisionNormalized['significance_type']).toBe('decision')
         })
     })
 })

@@ -72,7 +72,7 @@ export function coerceNumericValue(
         return cloned !== undefined ? { value: cloned } : undefined
     }
     if (snakeKey === 'entry_type' && typeof value === 'string') {
-        const mapped = ENTRY_TYPE_ALIASES[value.toLowerCase()]
+        const mapped = ENTRY_TYPE_ALIASES[value.trim().toLowerCase()]
         if (mapped !== undefined) return { value: mapped }
     }
     return undefined
