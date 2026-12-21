@@ -439,4 +439,57 @@ export function extractAuditScopeFromUri(
     )
 }
 
+export interface ToolArgAuditScopeSummary {
+    argScope: AuditScopeMetadata
+    batchScope: ReturnType<typeof extractBatchArgsScope>
+    hasBatch: boolean
+    suppressBatchFallback: boolean
+    hasExplicitWs: boolean
+    hasExplicitWildcard: boolean
+    hasOverlongWs: boolean
+    hasExplicitInvalidWs: boolean
+    hasExplicitProj: boolean
+    isNamedProjCall: boolean
+}
+
+/** Single-pass extraction of tool-arg scope metadata and explicit-presence flags for URI reconciliation. */
+export function extractToolArgAuditScopeSummary(
+    rec: Record<string, unknown>, toolName: string, runtime?: object | null, isNamedProjPrecomputed?: boolean
+): ToolArgAuditScopeSummary {
+    const batchScope = extractBatchArgsScope(rec)
+    const hasBatch = batchScope.hasBatchContainer === true
+    const isCodeTool = isExecuteCodeAuditToolName(toolName)
+    const codeScope = isCodeTool ? extractExecuteCodeAuditScope(rec, runtime) : undefined
+    const isNamedProjCall = !hasBatch && (isNamedProjPrecomputed ?? isProjectRegistryNamedCall(rec, toolName))
+    let wsClass = extractRawWorkspaceArgClass(rec, hasBatch)
+    if (isNamedProjCall && wsClass.kind === 'absent') wsClass = extractProjectRegistryNamedWorkspace(rec)
+    const rawProjClass = extractRawProjectArgClass(rec, hasBatch)
+    let projClass = rawProjClass
+    const namedProj = isNamedProjCall ? extractProjectRegistryNamedProject(rec) : undefined
+    if (isNamedProjCall && namedProj !== undefined) {
+        if (projClass.kind === 'absent') projClass = namedProj
+        else if (namedProj.kind !== 'absent' && (projClass.kind !== 'valid' || namedProj.kind !== 'valid' || projClass.projectNumber !== namedProj.projectNumber)) projClass = { kind: 'invalid' }
+    }
+    let workspaceId = isCodeTool ? codeScope?.workspaceId : wsClass.kind === 'valid' ? wsClass.workspaceId : undefined
+    let projectNumber = isCodeTool ? codeScope?.projectNumber : projClass.kind === 'valid' ? projClass.projectNumber : undefined
+    let explicitWildcardWorkspace = isCodeTool ? codeScope?.explicitWildcardWorkspace === true : wsClass.kind === 'wildcard'
+    let suppressBatchFallback = false
+    const hasOverlongWs = (wsClass.kind === 'valid' && wsClass.overlong === true) || codeScope?.hasOverlongWs === true
+    const hasExplicitInvalidWs = wsClass.kind === 'blank' || wsClass.kind === 'invalid' || codeScope?.hasExplicitInvalidWs === true || (hasBatch && (batchScope.anyInvalidWs === true || batchScope.suppressedMalformedOrOversized === true))
+    if (hasBatch) {
+        const reconciled = reconcileTopAndBatchAuditScope({ workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject: isCodeTool ? codeScope?.hasExplicitProj === true && projectNumber === undefined : projClass.kind === 'invalid', explicitInvalidWorkspace: isCodeTool ? codeScope?.hasExplicitInvalidWs === true : wsClass.kind === 'blank' || wsClass.kind === 'invalid', batchScope })
+        workspaceId = reconciled.workspaceId
+        projectNumber = reconciled.projectNumber
+        explicitWildcardWorkspace = reconciled.explicitWildcardWorkspace
+        suppressBatchFallback = reconciled.suppressBatchFallback
+    }
+    return {
+        argScope: { ...(workspaceId !== undefined ? { workspaceId } : {}), ...(projectNumber !== undefined ? { projectNumber } : {}) },
+        batchScope, hasBatch, suppressBatchFallback, isNamedProjCall, hasOverlongWs, hasExplicitInvalidWs,
+        hasExplicitWs: wsClass.kind !== 'absent' || codeScope?.hasExplicitWs === true || (hasBatch && (batchScope.workspaceId !== undefined || batchScope.explicitWildcardWorkspace || batchScope.anyInvalidWs === true || batchScope.hasMixedWs === true || batchScope.hasPartialWs === true || batchScope.suppressedMalformedOrOversized === true)),
+        hasExplicitWildcard: explicitWildcardWorkspace,
+        hasExplicitProj: rawProjClass.kind !== 'absent' || codeScope?.hasExplicitProj === true || (namedProj !== undefined && namedProj.kind !== 'absent') || (hasBatch && (batchScope.projectNumber !== undefined || batchScope.explicitZeroProject || batchScope.hasMixedProj === true || batchScope.hasPartialProj === true || batchScope.suppressedMalformedOrOversized === true)),
+    }
+}
+
 export { estimateOperationResultTokens } from './audit-arg-scrubber.js'

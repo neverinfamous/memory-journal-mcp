@@ -183,21 +183,28 @@ function resolveAllowedRoots(rawRoots: string[]): string[] {
 
 export const WIN_DRIVE_PATH_RE = /^[a-zA-Z]:[\\/]/
 
-function pathIsInsideRoot(root: string, targetPath: string): boolean {
-    const winSyntax = WIN_DRIVE_PATH_RE.test(root) || WIN_DRIVE_PATH_RE.test(targetPath)
-    const pathMod = winSyntax ? path.win32 : path
-    const caseFold = winSyntax || process.platform === 'win32'
-    const rawRoot = winSyntax ? root.replace(/\//g, '\\') : root
-    const rawTarget = winSyntax ? targetPath.replace(/\//g, '\\') : targetPath
-    const normalizedRoot = caseFold ? pathMod.resolve(rawRoot).toLowerCase() : pathMod.resolve(rawRoot)
-    const normalizedTarget = caseFold ? pathMod.resolve(rawTarget).toLowerCase() : pathMod.resolve(rawTarget)
-    const rel = pathMod.relative(normalizedRoot, normalizedTarget)
-    return rel !== '..' && !rel.startsWith(`..${pathMod.sep}`) && !pathMod.isAbsolute(rel)
+function isNormalizedPathInsideRoot(normalizedRoot: string, normalizedTarget: string, sep: string): boolean {
+    if (normalizedTarget === normalizedRoot) return true
+    if (!normalizedTarget.startsWith(normalizedRoot)) return false
+    return normalizedRoot.endsWith(sep) || normalizedTarget.charCodeAt(normalizedRoot.length) === sep.charCodeAt(0)
 }
 
 /** Returns true when `targetPath` resolves structurally inside at least one root in `allowedRoots`. */
 export function isWithinAllowedRoots(targetPath: string, allowedRoots: string[]): boolean {
-    return allowedRoots.some((root) => pathIsInsideRoot(root, targetPath))
+    const targetIsWin = WIN_DRIVE_PATH_RE.test(targetPath)
+    let winTarget: string | undefined
+    let posixTarget: string | undefined
+    for (const root of allowedRoots) {
+        const winSyntax = targetIsWin || WIN_DRIVE_PATH_RE.test(root)
+        const pathMod = winSyntax ? path.win32 : path
+        const caseFold = winSyntax || process.platform === 'win32'
+        const normalizedTarget = winSyntax
+            ? (winTarget ??= path.win32.resolve(targetPath).toLowerCase())
+            : (posixTarget ??= caseFold ? pathMod.resolve(targetPath).toLowerCase() : pathMod.resolve(targetPath))
+        const normalizedRoot = caseFold ? pathMod.resolve(root).toLowerCase() : pathMod.resolve(root)
+        if (isNormalizedPathInsideRoot(normalizedRoot, normalizedTarget, pathMod.sep)) return true
+    }
+    return false
 }
 
 const WIN_RESERVED_DEVICE_BASE_RE =

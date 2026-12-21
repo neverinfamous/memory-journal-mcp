@@ -16,12 +16,7 @@ import {
     matchesAuditFilters,
     type CompiledAuditSearchFilters,
 } from './audit-filter-helpers.js'
-import {
-    extractBatchArgsScope,
-    extractProjectRegistryNamedProject,
-    extractProjectRegistryNamedWorkspace,
-    isProjectRegistryNamedCall,
-} from './audit-batch-scope.js'
+import { isProjectRegistryNamedCall } from './audit-batch-scope.js'
 import {
     findMemoryUriInArgs,
     registerDynamicMemoryUriRoots,
@@ -32,11 +27,8 @@ import {
     extractAuditScopeFromArgs,
     extractAuditScopeFromPromptArgs,
     extractAuditScopeFromUriDetails,
-    extractExecuteCodeAuditScope,
-    extractRawProjectArgClass,
-    extractRawWorkspaceArgClass,
+    extractToolArgAuditScopeSummary,
     hasUriScopeFallbackSuppression,
-    isExecuteCodeAuditToolName,
     isPromptDispatchToolName,
     parseAuditLine,
     resolvePromptDispatchTargetName,
@@ -65,31 +57,36 @@ export async function isUnsafeSymlinkOrSpecialFile(filePath: string): Promise<bo
 
 function decodeReversedAuditChunk(
     chunkSlice: Buffer,
-    trailingBytes: Buffer,
+    trailingChunks: Buffer[],
+    trailingLength: number,
     startOffset: number
-): { chunkText: string | undefined; trailingBytes: Buffer; overflowSkipped: number } {
-    const combined =
-        trailingBytes.length > 0 ? Buffer.concat([chunkSlice, trailingBytes]) : chunkSlice
-    const firstNl = combined.indexOf(0x0a)
+): { chunkText: string | undefined; trailingChunks: Buffer[]; trailingLength: number; overflowSkipped: number } {
+    const firstNl = chunkSlice.indexOf(0x0a)
     if (startOffset === 0) {
-        if (firstNl === -1 && combined.length > 1_048_576) {
-            return { chunkText: undefined, trailingBytes: Buffer.alloc(0), overflowSkipped: 1 }
+        if (firstNl === -1 && chunkSlice.length + trailingLength > 1_048_576) {
+            return { chunkText: undefined, trailingChunks: [], trailingLength: 0, overflowSkipped: 1 }
         }
-        return { chunkText: combined.toString('utf-8'), trailingBytes: Buffer.alloc(0), overflowSkipped: 0 }
+        const chunkText = trailingLength > 0
+            ? Buffer.concat([chunkSlice, ...trailingChunks.reverse()], chunkSlice.length + trailingLength).toString('utf-8')
+            : chunkSlice.toString('utf-8')
+        return { chunkText, trailingChunks: [], trailingLength: 0, overflowSkipped: 0 }
     }
     if (firstNl === -1) {
-        if (combined.length > 1_048_576) {
-            return { chunkText: undefined, trailingBytes: Buffer.alloc(0), overflowSkipped: 1 }
+        if (chunkSlice.length + trailingLength > 1_048_576) {
+            return { chunkText: undefined, trailingChunks: [], trailingLength: 0, overflowSkipped: 1 }
         }
-        return {
-            chunkText: undefined,
-            trailingBytes: trailingBytes.length > 0 ? combined : Buffer.from(chunkSlice),
-            overflowSkipped: 0,
-        }
+        trailingChunks.push(Buffer.from(chunkSlice))
+        return { chunkText: undefined, trailingChunks, trailingLength: trailingLength + chunkSlice.length, overflowSkipped: 0 }
     }
+    const tail = chunkSlice.subarray(firstNl + 1)
+    const chunkText = trailingLength > 0
+        ? Buffer.concat([tail, ...trailingChunks.reverse()], tail.length + trailingLength).toString('utf-8')
+        : tail.toString('utf-8')
+    const prefix = firstNl > 0 ? Buffer.from(chunkSlice.subarray(0, firstNl)) : undefined
     return {
-        chunkText: combined.subarray(firstNl + 1).toString('utf-8'),
-        trailingBytes: Buffer.from(combined.subarray(0, firstNl)),
+        chunkText,
+        trailingChunks: prefix !== undefined ? [prefix] : [],
+        trailingLength: prefix !== undefined ? prefix.length : 0,
         overflowSkipped: 0,
     }
 }
@@ -128,7 +125,8 @@ async function readAuditChunksBackward(
     results: AuditEntry[]
 ): Promise<{ skippedLines: number; limitReached: boolean }> {
     let pos = initialPos
-    let trailingBytes: Buffer = Buffer.alloc(0)
+    let trailingChunks: Buffer[] = []
+    let trailingLength = 0
     let skippedLines = 0
     while (pos > 0) {
         const readLen = Math.min(AUDIT_SEARCH_CHUNK_BYTES, pos)
@@ -138,10 +136,12 @@ async function readAuditChunksBackward(
         if (bytesRead > 0) {
             const decoded = decodeReversedAuditChunk(
                 buf.subarray(0, bytesRead),
-                trailingBytes,
+                trailingChunks,
+                trailingLength,
                 startOffset
             )
-            trailingBytes = decoded.trailingBytes
+            trailingChunks = decoded.trailingChunks
+            trailingLength = decoded.trailingLength
             skippedLines += decoded.overflowSkipped
             if (decoded.chunkText !== undefined) {
                 const lineRes = processDecodedAuditLines(
@@ -329,57 +329,6 @@ export async function rotateAuditLogFiles(
     }
 }
 
-function summarizeArgAndBatchPresence(rec: Record<string, unknown>, toolName: string, runtime?: object | null): {
-    batchScope: ReturnType<typeof extractBatchArgsScope>
-    hasBatch: boolean
-    hasExplicitWs: boolean
-    hasExplicitWildcard: boolean
-    hasOverlongWs: boolean
-    hasExplicitInvalidWs: boolean
-    hasExplicitProj: boolean
-    isNamedProjCall: boolean
-} {
-    const batchScope = extractBatchArgsScope(rec)
-    const hasBatch = batchScope.hasBatchContainer === true
-    const codeScope = isExecuteCodeAuditToolName(toolName) ? extractExecuteCodeAuditScope(rec, runtime) : undefined
-    let wsClass = extractRawWorkspaceArgClass(rec, hasBatch)
-    const isNamedProjCall = !hasBatch && isProjectRegistryNamedCall(rec, toolName)
-    if (isNamedProjCall && wsClass.kind === 'absent') {
-        wsClass = extractProjectRegistryNamedWorkspace(rec)
-    }
-    const hasExplicitWs =
-        wsClass.kind !== 'absent' ||
-        codeScope?.hasExplicitWs === true ||
-        (hasBatch &&
-            (batchScope.workspaceId !== undefined ||
-                batchScope.explicitWildcardWorkspace ||
-                batchScope.anyInvalidWs === true ||
-                batchScope.hasMixedWs === true ||
-                batchScope.hasPartialWs === true ||
-                batchScope.suppressedMalformedOrOversized === true))
-    const hasExplicitWildcard =
-        wsClass.kind === 'wildcard' ||
-        codeScope?.explicitWildcardWorkspace === true ||
-        (wsClass.kind === 'absent' && batchScope.explicitWildcardWorkspace)
-    const hasOverlongWs = (wsClass.kind === 'valid' && wsClass.overlong === true) || codeScope?.hasOverlongWs === true
-    const hasExplicitInvalidWs =
-        wsClass.kind === 'blank' ||
-        wsClass.kind === 'invalid' ||
-        codeScope?.hasExplicitInvalidWs === true ||
-        (hasBatch && (batchScope.anyInvalidWs === true || batchScope.suppressedMalformedOrOversized === true))
-    const hasExplicitProj =
-        extractRawProjectArgClass(rec, hasBatch).kind !== 'absent' ||
-        codeScope?.hasExplicitProj === true ||
-        (isNamedProjCall && extractProjectRegistryNamedProject(rec).kind !== 'absent') ||
-        (hasBatch &&
-            (batchScope.projectNumber !== undefined ||
-                batchScope.explicitZeroProject ||
-                batchScope.hasMixedProj === true ||
-                batchScope.hasPartialProj === true ||
-                batchScope.suppressedMalformedOrOversized === true))
-    return { batchScope, hasBatch, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj, isNamedProjCall }
-}
-
 function resolveTargetMemoryUri(
     toolName: string,
     args: unknown,
@@ -440,12 +389,11 @@ export function resolveToolCallAuditScope(
     const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
     const rec = isRecord(args) ? args : undefined
     if (rec === undefined) return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
-    const { batchScope, hasBatch, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj, isNamedProjCall } =
-        summarizeArgAndBatchPresence(rec, toolName, runtime)
+    const { argScope, batchScope, hasBatch, suppressBatchFallback, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj, isNamedProjCall } =
+        extractToolArgAuditScopeSummary(rec, toolName, runtime, isNamedProj)
     if (!hasExplicitWs && !hasExplicitProj) {
         return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     }
-    const argScope = extractAuditScopeFromArgs(args, reqCtx, runtime, true, toolName)
     const canInheritUriWorkspace =
         !hasExplicitWs &&
         uriScope.workspaceId !== undefined &&
@@ -476,7 +424,7 @@ export function resolveToolCallAuditScope(
         hasExplicitInvalidWs ||
         hasOverlongWs ||
         isNamedProjCall ||
-        (hasBatch && batchScope.suppressFallback) ||
+        (hasBatch && (suppressBatchFallback || batchScope.suppressFallback)) ||
         (hasExplicitProj ? argScope.projectNumber === undefined : uriDetails.explicitInvalidProject) ||
         (!hasExplicitWs && (uriDetails.explicitInvalidWorkspace === true || uriDetails.explicitBlankWorkspace === true))
     return applyActiveSessionScopeFallback(

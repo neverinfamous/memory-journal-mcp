@@ -147,11 +147,14 @@ const ENTRY_CONTENT_ALIAS_KEYS = [
 const DISCRIMINATOR_KEYS = ['action', 'operation', 'op', 'tool', 'method', 'function'] as const
 const NON_ACTION_DISCRIMINATORS = ['operation', 'op', 'tool', 'method', 'function'] as const
 
+const WHITESPACE_RE = /\s/
+const CODE_PUNCT_RE = /[(.=[\];{}`'"]/
+
 function findFallbackCodeString(obj: Record<string, unknown>): string | undefined {
     for (const [k, v] of Object.entries(obj)) {
         if (typeof v !== 'string' || NON_CODE_METADATA_KEYS.has(k)) continue
         const trimmed = v.trim()
-        if (trimmed.length > 0 && (trimmed.split(/\s+/).length >= 2 || /[(.=[\];{}`'"]/.test(trimmed))) {
+        if (trimmed.length > 0 && (WHITESPACE_RE.test(trimmed) || CODE_PUNCT_RE.test(trimmed))) {
             return v
         }
     }
@@ -167,8 +170,9 @@ function deleteRepoAlias(
     else delete obj['repository']
 }
 
-// [INVARIANT] Matching/empty readonly aliases are deleted while conflicting non-canonical aliases
-// spill into `readOnly` (when unset or matching `readonly`) so downstream validation fails closed.
+// [INVARIANT] `undefined` aliases are skipped; the first defined alias promotes into `readonly` when
+// unset, matching aliases are deleted, and conflicting non-`readOnly`/non-`read_only` aliases spill
+// into `readOnly` (when unset or equal to `readonly`) before deletion so downstream validation fails closed.
 function normalizeReadonlyAliases(obj: Record<string, unknown>): void {
     let toProcess: string[] | undefined
     for (const k in obj) {
@@ -196,14 +200,37 @@ function normalizeReadonlyAliases(obj: Record<string, unknown>): void {
     }
 }
 
+const NON_DISCRIMINATOR_CODE_ALIAS_KEYS = [
+    'script', 'js', 'javascript', 'command', 'executionCode', 'execution_code', 'content',
+    'eval', 'source', 'body', 'expression', 'fn', 'exec',
+    'code_snippet', 'raw_code', 'statement', 'statements', 'codeBlock',
+    'code_block', 'script_content', 'js_code', 'code_string',
+    'instruction', 'instructions', 'input', 'payload', 'text',
+] as const
+
+function findFirstNonEmptyCodeAlias(
+    obj: Record<string, unknown>,
+    keys: readonly string[],
+    sourceIsSelector: boolean
+): string | undefined {
+    for (const key of keys) {
+        if (key === 'source' && sourceIsSelector) continue
+        const val = obj[key]
+        if (typeof val === 'string' && val.length > 0) return val
+    }
+    return undefined
+}
+
 /** Stringify a structured payload into `code` without duplicating `context` (5 MiB budget vs 50 KiB `code` cap). */
 function stringifyStructuredCodePayload(obj: Record<string, unknown>): string {
     if (!Object.hasOwn(obj, 'context')) return JSON.stringify(obj)
-    const rest: Record<string, unknown> = {}
+    const pairs: string[] = []
     for (const [k, v] of Object.entries(obj)) {
-        if (k !== 'context') rest[k] = v
+        if (k === 'context') continue
+        const serialized = JSON.stringify(v)
+        if (serialized !== undefined) pairs.push(`${JSON.stringify(k)}:${serialized}`)
     }
-    return JSON.stringify(rest)
+    return `{${pairs.join(',')}}`
 }
 
 /**
@@ -228,20 +255,13 @@ export function normalizeExecuteCodeAliases(obj: Record<string, unknown>): void 
     const hasDiscriminator = DISCRIMINATOR_KEYS.some((k) => obj[k] !== undefined)
     const sourceIsSelector = isDbSourceSelector(obj, hasDiscriminator)
     if (!hasDiscriminator && typeof obj['query'] === 'string' && obj['query'].trim().length > 0) {
-        const hasExplicitCodeAlias = EXPLICIT_CODE_ALIAS_KEYS.some(
-            (key) => (key !== 'source' || !sourceIsSelector) && typeof obj[key] === 'string'
-        )
-        if (!hasExplicitCodeAlias) {
+        if (findFirstNonEmptyCodeAlias(obj, EXPLICIT_CODE_ALIAS_KEYS, sourceIsSelector) === undefined) {
             return
         }
     }
 
     if (hasDiscriminator) {
-        const explicitCodeAlias = EXPLICIT_CODE_ALIAS_KEYS.filter(
-            (key) => key !== 'source' || !sourceIsSelector
-        )
-            .map((key) => obj[key])
-            .find((val): val is string => typeof val === 'string' && val.length > 0)
+        const explicitCodeAlias = findFirstNonEmptyCodeAlias(obj, EXPLICIT_CODE_ALIAS_KEYS, sourceIsSelector)
         if (explicitCodeAlias !== undefined) {
             obj['code'] = explicitCodeAlias
             return
@@ -253,15 +273,8 @@ export function normalizeExecuteCodeAliases(obj: Record<string, unknown>): void 
         return
     }
 
-    const rawSourceCodeAlias = sourceIsSelector ? undefined : obj['source']
-    const codeAlias =
-        obj['script'] ?? obj['js'] ?? obj['javascript'] ?? obj['command'] ?? obj['executionCode'] ?? obj['execution_code'] ?? obj['content'] ??
-        obj['eval'] ?? rawSourceCodeAlias ?? obj['body'] ?? obj['expression'] ?? obj['fn'] ?? obj['exec'] ??
-        obj['code_snippet'] ?? obj['raw_code'] ?? obj['statement'] ?? obj['statements'] ?? obj['codeBlock'] ??
-        obj['code_block'] ?? obj['script_content'] ?? obj['js_code'] ?? obj['code_string'] ??
-        obj['instruction'] ?? obj['instructions'] ?? obj['input'] ?? obj['payload'] ?? obj['text']
-
-    if (typeof codeAlias === 'string') obj['code'] = codeAlias
+    const codeAlias = findFirstNonEmptyCodeAlias(obj, NON_DISCRIMINATOR_CODE_ALIAS_KEYS, sourceIsSelector)
+    if (codeAlias !== undefined) obj['code'] = codeAlias
     else {
         const entryContentAlias = ENTRY_CONTENT_ALIAS_KEYS.map((key) => obj[key]).find(
             (val): val is string => typeof val === 'string' && val.trim().length > 0
