@@ -198,6 +198,54 @@ describe('audit pass 196 code-quality regressions', () => {
         })
     })
 
+    describe('P6-C-M1: preserve conflicting camel/snake and outer/nested keys in nested filter/entry helpers', () => {
+        it('preserves conflicting sibling camel/snake keys in double-nested filter', () => {
+            const wsConflict = convertKeysToSnakeCase(
+                { filter: { filter: { workspace_id: 'ws-a', workspaceId: 'ws-b' } } },
+                'searchEntries'
+            )
+            expect(wsConflict['workspace_id']).toBe('ws-a')
+            expect(wsConflict['workspaceId']).toBe('ws-b')
+
+            const projConflict = convertKeysToSnakeCase(
+                { filter: { filter: { project_number: 5, projectNumber: 9 } } },
+                'createEntry'
+            )
+            expect(projConflict['project_number']).toBe(5)
+            expect(projConflict['projectNumber']).toBe(9)
+        })
+
+        it('preserves conflicting outer vs nested and intra-nested keys in entry/filter unwraps while deduplicating equal values', () => {
+            const outerVsNested = convertKeysToSnakeCase(
+                { workspace_id: 'ws-a', entry: { workspace_id: 'ws-b', content: 'hi' } },
+                'createEntry'
+            )
+            expect(outerVsNested['workspace_id']).toBe('ws-a')
+            expect(outerVsNested['entry_workspace_id']).toBe('ws-b')
+
+            const intraEntry = convertKeysToSnakeCase(
+                { entry: { project_number: 5, projectNumber: 9, content: 'hi' } },
+                'createEntry'
+            )
+            expect(intraEntry['project_number']).toBe(5)
+            expect(intraEntry['projectNumber']).toBe(9)
+
+            const intraFilter = convertKeysToSnakeCase(
+                { filter: { workspace_id: 'ws-a', workspaceId: 'ws-b' } },
+                'searchEntries'
+            )
+            expect(intraFilter['workspace_id']).toBe('ws-a')
+            expect(intraFilter['workspaceId']).toBe('ws-b')
+
+            const equalDedup = convertKeysToSnakeCase(
+                { workspace_id: 'ws-a', entry: { workspace_id: 'ws-a', content: 'hi' } },
+                'createEntry'
+            )
+            expect(equalDedup['workspace_id']).toBe('ws-a')
+            expect(Object.hasOwn(equalDedup, 'entry_workspace_id')).toBe(false)
+        })
+    })
+
     describe('P4-D-M9: get_audit_trust and list_audit_runs fail closed when adapter methods are absent', () => {
         it('returns structured error instead of empty success:true payload', async () => {
             const stubDb = {} as IDatabaseAdapter

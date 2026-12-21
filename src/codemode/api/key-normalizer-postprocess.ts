@@ -6,11 +6,16 @@
 import { isRecord, TAG_ALIASES, ENTRY_TYPE_ALIASES, healSessionSummaryContent, healAutoContext } from '../normalizers/shared-utils.js'
 import { healAnchorsField, healSortByField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
 import { RELATIONSHIP_TARGET_KEYS, RELATIONSHIP_TYPE_KEYS, pickRecordField } from '../../handlers/tools/schemas/entry-constants.js'
-import { classifyControlFlagAlias, type ControlFlagAliasInfo } from '../../utils/use-test-db-key.js'
+import type { ControlFlagAliasInfo } from '../../utils/use-test-db-key.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { READ_ONLY_PROJECT_FILTER_METHODS } from '../normalizers/generic-field-aliases.js'
 import { toSnakeCaseKey } from '../../utils/snake-case-key.js'
-export { toSnakeCaseKey }
+import {
+    flattenFilterObject,
+    preserveControlFlagAlias,
+    unwrapNestedEntryOrFilterRecord,
+} from './key-normalizer-link-keys.js'
+export { preserveControlFlagAlias, toSnakeCaseKey, unwrapNestedEntryOrFilterRecord }
 
 const READ_ONLY_PROJECT_FILTER_METHODS_LOWER = new Set(
     Array.from(READ_ONLY_PROJECT_FILTER_METHODS, (m) => m.toLowerCase())
@@ -277,34 +282,6 @@ const USE_TEST_DB_FLAG_INFO: ControlFlagAliasInfo = {
     secondary: 'useTestDb',
 }
 
-/**
- * Preserve non-boolean or conflicting control-flag (`readonly`, `dry_run`, `use_test_db`)
- * alias values across merges/unwraps so downstream validation fails closed.
- */
-export function preserveControlFlagAlias(
-    result: Record<string, unknown>,
-    flagInfo: ControlFlagAliasInfo,
-    value: unknown
-): boolean {
-    if (value === undefined) return true
-    const { canonical, secondary } = flagInfo
-    const existing = result[canonical]
-    if (existing === undefined) {
-        result[canonical] = value
-        return true
-    }
-    const canRecordConflict =
-        result[secondary] === undefined ||
-        (typeof existing === 'boolean' && result[secondary] === existing)
-    if (
-        canRecordConflict &&
-        (typeof existing !== 'boolean' || typeof value !== 'boolean' || existing !== value)
-    ) {
-        result[secondary] = value
-    }
-    return true
-}
-
 export function preserveUseTestDbAlias(result: Record<string, unknown>, value: unknown): boolean {
     return preserveControlFlagAlias(result, USE_TEST_DB_FLAG_INFO, value)
 }
@@ -330,51 +307,6 @@ export function healArchitectureAndDecisionType(
     } else if (etLower === 'decision' && isMutation && !hasExplicitSig) {
         result['significance_type'] = 'decision'
     }
-}
-
-function flattenFilterObject(result: Record<string, unknown>): void {
-    if (!Object.hasOwn(result, 'filter') || !isRecord(result['filter'])) return
-    const filterObj = result['filter']
-    for (const k in filterObj) {
-        if (!Object.hasOwn(filterObj, k) || FORBIDDEN_DYNAMIC_KEYS.has(k)) continue
-        const v = filterObj[k]
-        const rawFlag = classifyControlFlagAlias(k)
-        if (rawFlag === 'overpadded') {
-            if (v !== undefined) result[k] = v
-            continue
-        }
-        if (rawFlag !== 'none') {
-            preserveControlFlagAlias(result, rawFlag, v)
-            continue
-        }
-        let snakeK = toSnakeCaseKey(k)
-        if (snakeK === 'id' && filterObj['entry_id'] === undefined && filterObj['entryId'] === undefined) {
-            snakeK = 'entry_id'
-        }
-        if (
-            (snakeK === 'project' || snakeK === 'project_id' || snakeK === 'proj') &&
-            filterObj['project_number'] === undefined &&
-            filterObj['projectNumber'] === undefined &&
-            result['project_number'] === undefined
-        ) {
-            snakeK = 'project_number'
-        }
-        if (FORBIDDEN_DYNAMIC_KEYS.has(snakeK)) continue
-        if (k !== snakeK && Object.hasOwn(filterObj, snakeK) && filterObj[snakeK] !== undefined) {
-            continue
-        }
-        if (!Object.hasOwn(result, snakeK) || (result[snakeK] === undefined && v !== undefined)) {
-            result[snakeK] = v
-        } else if (
-            k !== snakeK &&
-            v !== undefined &&
-            result[snakeK] !== v &&
-            !FORBIDDEN_DYNAMIC_KEYS.has(k)
-        ) {
-            result[k] = v
-        }
-    }
-    delete result['filter']
 }
 
 // [INVARIANT] `mark_anchors_stale` uses `updates: [{ id, status }]` with `.strict()`
@@ -445,45 +377,4 @@ export function postProcessNormalizedKeys(result: Record<string, unknown>, metho
         propagateBatchProjectNumber(result)
     }
     healSessionAndCommitMetadata(result)
-}
-
-export function unwrapNestedEntryOrFilterRecord(
-    container: Record<string, unknown>,
-    containerKey: 'entry' | 'filter'
-): Record<string, unknown> {
-    const nested = container[containerKey]
-    if (!isRecord(nested)) return container
-    const cloned: Record<string, unknown> = {}
-    const outerSnakeKeys = new Set<string>()
-    for (const existingKey in container) {
-        if (
-            !Object.hasOwn(container, existingKey) ||
-            existingKey === containerKey ||
-            FORBIDDEN_DYNAMIC_KEYS.has(existingKey)
-        ) {
-            continue
-        }
-        const existingVal = container[existingKey]
-        cloned[existingKey] = existingVal
-        if (existingVal !== undefined) outerSnakeKeys.add(toSnakeCaseKey(existingKey))
-    }
-    for (const k in nested) {
-        if (!Object.hasOwn(nested, k) || FORBIDDEN_DYNAMIC_KEYS.has(k)) continue
-        const v = nested[k]
-        if (v === undefined) continue
-        const rawFlag = classifyControlFlagAlias(k)
-        if (rawFlag === 'overpadded') {
-            cloned[k] = v
-            continue
-        }
-        if (rawFlag !== 'none') {
-            preserveControlFlagAlias(cloned, rawFlag, v)
-            continue
-        }
-        const snakeK = toSnakeCaseKey(k)
-        if (outerSnakeKeys.has(snakeK)) continue
-        if (k !== snakeK && Object.hasOwn(nested, snakeK) && nested[snakeK] !== undefined) continue
-        if (!Object.hasOwn(cloned, k) || cloned[k] === undefined) cloned[k] = v
-    }
-    return cloned
 }
