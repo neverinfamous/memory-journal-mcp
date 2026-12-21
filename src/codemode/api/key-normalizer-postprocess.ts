@@ -354,7 +354,8 @@ function flattenFilterObject(result: Record<string, unknown>): void {
         if (
             (snakeK === 'project' || snakeK === 'project_id' || snakeK === 'proj') &&
             filterObj['project_number'] === undefined &&
-            filterObj['projectNumber'] === undefined
+            filterObj['projectNumber'] === undefined &&
+            result['project_number'] === undefined
         ) {
             snakeK = 'project_number'
         }
@@ -364,6 +365,13 @@ function flattenFilterObject(result: Record<string, unknown>): void {
         }
         if (!Object.hasOwn(result, snakeK) || (result[snakeK] === undefined && v !== undefined)) {
             result[snakeK] = v
+        } else if (
+            k !== snakeK &&
+            v !== undefined &&
+            result[snakeK] !== v &&
+            !FORBIDDEN_DYNAMIC_KEYS.has(k)
+        ) {
+            result[k] = v
         }
     }
     delete result['filter']

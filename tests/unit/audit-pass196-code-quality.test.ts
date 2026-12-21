@@ -182,6 +182,19 @@ describe('audit pass 196 code-quality regressions', () => {
             })
             expect(nonConflicting['project_number']).toBe(3)
             expect(Object.hasOwn(nonConflicting, 'project')).toBe(false)
+
+            const outerConflict = convertKeysToSnakeCase({
+                project_number: 5,
+                filter: { filter: { project_id: 99 } },
+            })
+            expect(outerConflict['project_number']).toBe(5)
+            expect(outerConflict['project_id']).toBe(99)
+
+            const siblingConflict = convertKeysToSnakeCase({
+                filter: { filter: { project: 5, project_id: 99 } },
+            })
+            expect(siblingConflict['project_number']).toBe(5)
+            expect(siblingConflict['project_id']).toBe(99)
         })
     })
 
