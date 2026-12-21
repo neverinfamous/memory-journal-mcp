@@ -245,7 +245,12 @@ async function resolveOptionalLocalGitRepoAsync(
             context.config
         )
         return (await hasLocalGitDirAsync(cwd)) ? cwd : null
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('Falling back to db_only audit trust after Git working dir resolution error', {
+            module: 'AuditTrust',
+            workspaceId,
+            error: err instanceof Error ? err.message : String(err),
+        })
         return null
     }
 }
@@ -299,7 +304,10 @@ async function executeGetAuditTrust(
             context,
             false
         )
-        const runs = context.db.getRecentAuditRunsByKind?.(workspaceId, 16) ?? []
+        if (typeof context.db.getRecentAuditRunsByKind !== 'function') {
+            throw new QueryError('Database adapter does not support getRecentAuditRunsByKind.')
+        }
+        const runs = context.db.getRecentAuditRunsByKind(workspaceId, 16)
         const gitCwd = await resolveOptionalLocalGitRepoAsync(
             workspaceId,
             projectNumber,
@@ -356,7 +364,10 @@ function executeListAuditRuns(
         )
         const limit = parsed.limit ?? 50
         const offset = parsed.offset ?? 0
-        const listed = context.db.listAuditRuns?.({
+        if (typeof context.db.listAuditRuns !== 'function') {
+            throw new QueryError('Database adapter does not support listAuditRuns.')
+        }
+        const listed = context.db.listAuditRuns({
             workspaceId,
             ...(parsed.project_number !== undefined
                 ? { projectNumber: parsed.project_number }
@@ -369,7 +380,7 @@ function executeListAuditRuns(
             ...(parsed.model !== undefined ? { model: parsed.model } : {}),
             limit,
             offset,
-        }) ?? { runs: [], total: 0 }
+        })
 
         return Promise.resolve({
             success: true,

@@ -351,7 +351,11 @@ function flattenFilterObject(result: Record<string, unknown>): void {
         if (snakeK === 'id' && filterObj['entry_id'] === undefined && filterObj['entryId'] === undefined) {
             snakeK = 'entry_id'
         }
-        if (snakeK === 'project' || snakeK === 'project_id' || snakeK === 'proj') {
+        if (
+            (snakeK === 'project' || snakeK === 'project_id' || snakeK === 'proj') &&
+            filterObj['project_number'] === undefined &&
+            filterObj['projectNumber'] === undefined
+        ) {
             snakeK = 'project_number'
         }
         if (FORBIDDEN_DYNAMIC_KEYS.has(snakeK)) continue

@@ -5,7 +5,10 @@ import {
 } from '../../src/audit/audit-line-parser.js'
 import { extractAuditScopeFromUriDetails } from '../../src/audit/audit-query-helpers.js'
 import { convertKeysToSnakeCase } from '../../src/codemode/api/key-normalizer.js'
+import { getAuditTrustTools } from '../../src/handlers/tools/audit-trust.js'
 import { CreateEntrySchema } from '../../src/handlers/tools/core/schemas.js'
+import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
+import type { ToolContext } from '../../src/handlers/tools/types.js'
 import { requestContextStorage } from '../../src/utils/request-context.js'
 
 describe('audit pass 196 code-quality regressions', () => {
@@ -159,6 +162,45 @@ describe('audit pass 196 code-quality regressions', () => {
             })
             expect(decisionNormalized['entry_type']).toBe('project_decision')
             expect(decisionNormalized['significance_type']).toBe('decision')
+        })
+    })
+
+    describe('P4-C-M1: flattenFilterObject preserves conflicting project/projectNumber aliases', () => {
+        it('does not overwrite or drop conflicting projectNumber when project alias is present in nested filter', () => {
+            const conflicting = convertKeysToSnakeCase({
+                filter: {
+                    filter: { project: 1, projectNumber: 2 },
+                },
+            })
+            expect(conflicting['project']).toBe(1)
+            expect(conflicting['project_number']).toBe(2)
+
+            const nonConflicting = convertKeysToSnakeCase({
+                filter: {
+                    filter: { project: 3 },
+                },
+            })
+            expect(nonConflicting['project_number']).toBe(3)
+            expect(Object.hasOwn(nonConflicting, 'project')).toBe(false)
+        })
+    })
+
+    describe('P4-D-M9: get_audit_trust and list_audit_runs fail closed when adapter methods are absent', () => {
+        it('returns structured error instead of empty success:true payload', async () => {
+            const stubDb = {} as IDatabaseAdapter
+            const ctx: ToolContext = {
+                db: stubDb,
+                config: { projectRegistry: { 'my-repo': { path: process.cwd(), project_number: 1 } } },
+            }
+            const tools = getAuditTrustTools(ctx)
+            const getTrust = tools.find((t) => t.name === 'get_audit_trust')
+            const listRuns = tools.find((t) => t.name === 'list_audit_runs')
+            expect(getTrust).toBeDefined()
+            expect(listRuns).toBeDefined()
+            const trustRes = await getTrust?.handler({ workspace_id: 'my-repo', project_number: 1 })
+            expect(trustRes).toMatchObject({ success: false, code: 'QUERY_FAILED' })
+            const listRes = await listRuns?.handler({ workspace_id: 'my-repo', project_number: 1 })
+            expect(listRes).toMatchObject({ success: false, code: 'QUERY_FAILED' })
         })
     })
 })
