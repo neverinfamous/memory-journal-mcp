@@ -309,6 +309,7 @@ function pathAliasReplacement(methodLower: string | undefined): string | undefin
         isExactMethod(methodLower, IMPORT_MARKDOWN_METHODS) ||
         isExactMethod(methodLower, IMPORT_EXTERNAL_METHODS)
     ) {
+        // Sentinel telling resolveAliasedKey to keep PARAM_ALIASES['path'] ('source_dir').
         return 'keep'
     }
     return undefined

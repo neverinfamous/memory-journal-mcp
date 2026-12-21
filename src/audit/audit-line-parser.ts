@@ -199,6 +199,8 @@ export function extractProjectNumberSlotFromResourceUrl(parsed: URL): ExtractedU
         return lastSegment !== undefined ? toSlot(lastSegment) : { kind: 'invalid' }
     }
     if (host === 'milestones') {
+        // [INVARIANT] 'milestones' is in NUMERIC_SLOT_HOSTS solely to reject malformed trailing segments;
+        // a valid positive integer is a milestone number (not a project_number), so return 'absent'.
         if (segments.some((s) => s.length === 0)) return { kind: 'invalid' }
         const lastSegment = segments[segments.length - 1]
         return lastSegment !== undefined && parseCanonicalPositiveInt(lastSegment) !== undefined
