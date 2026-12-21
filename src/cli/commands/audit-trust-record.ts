@@ -60,6 +60,7 @@ function resolveRecordDbAndRegistry(
             `Failed to read config file '${resolvedConfigFile}': ${err instanceof Error ? err.message : String(err)}`
         )
     }
+    // [INVARIANT] readCachedConfigObject returns undefined on ENOENT; fail closed for explicit configs.
     if (hasExplicitConfig && configObj === undefined) {
         throw new ValidationError(`Config file not found: '${resolvedConfigFile}'.`)
     }

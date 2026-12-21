@@ -61,7 +61,7 @@ export function parsePositiveCliProjectNumber(raw: unknown): number {
     return parsed
 }
 
-/** Narrow a raw `projectRegistry` object into validated entries, dropping forbidden keys, non-string `path`, and invalid `audit_profile`/`audit_matchers`. */
+/** Narrow a raw `projectRegistry` object into validated entries, dropping forbidden keys, non-string `path`, and invalid `project_number`/`audit_profile`/`audit_matchers`. */
 export function extractStoredProjectRegistry(raw: unknown): Record<string, StoredProjectEntry> {
     const out = createNullProtoRecord<StoredProjectEntry>()
     if (!isRecord(raw)) return out

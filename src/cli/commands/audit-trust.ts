@@ -173,6 +173,7 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     } catch {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
     }
+    // [INVARIANT] readCachedConfigObject returns undefined on ENOENT; fail closed for explicit configs.
     if (hasExplicitConfig && configObj === undefined) {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
     }

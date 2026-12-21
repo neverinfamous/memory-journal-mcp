@@ -226,6 +226,11 @@ function sanitizeEnvWarning(value: string): string {
     return out
 }
 
+/**
+ * [INVARIANT] Normalize raw `projectRegistry` into a null-prototype map, dropping entire entries
+ * on forbidden keys or malformed `project_number`, `audit_profile`, or `audit_matchers` so
+ * partial metadata never bypasses downstream `project_number` mismatch checks.
+ */
 export function normalizeAuditProjectRegistry(
     rawReg: Record<string, unknown> | undefined
 ): Record<string, ProjectRegistryEntry> | undefined {
