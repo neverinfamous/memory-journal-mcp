@@ -182,6 +182,10 @@ export function applyCodemodeFixes1(file, fixedContent) {
       '| `uriErrorHandled`      | `true` (delegated known URI & structured guidance error on `mj.core.readResource` / unmapped URI) |'
     );
     fixedContent = fixedContent.replace(
+      /`mode` → `instruction_level`/g,
+      '`confidence` → `trust_score`'
+    );
+    fixedContent = fixedContent.replace(
       /^- `readResource\("memory:\/\/\.\.\."\)` throws a structured guidance error pointing to tools$/m,
       '- `readResource("memory://...")` delegates known top-level URIs and returns a structured guidance error pointing to tools for `mj.core.readResource` / unmapped URIs'
     );
