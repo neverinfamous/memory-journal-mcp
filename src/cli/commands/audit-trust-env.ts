@@ -199,6 +199,13 @@ export function discoverDefaultConfigPath(cwd: string, env: NodeJS.ProcessEnv = 
     return path.resolve(home, '.gemini', 'config', 'memory-journal.config.json')
 }
 
+const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
+
+/**
+ * [INVARIANT] Walks ancestor directories of `targetPath` to reject symlinked or non-directory
+ * ancestors; on `darwin`, OS root aliases (`/var`, `/tmp`, `/etc` -> `/private/*`) are exempted
+ * to match `registry-config-file.ts` and `init.ts`.
+ */
 export function hasSymlinkAncestorSync(targetPath: string, cache?: Map<string, boolean>): boolean {
     const visited: string[] = []
     let cur = path.dirname(path.resolve(targetPath))
@@ -209,7 +216,9 @@ export function hasSymlinkAncestorSync(targetPath: string, cache?: Map<string, b
             return cached
         }
         const st = fs.lstatSync(cur, { throwIfNoEntry: false })
-        if (st !== undefined && (st.isSymbolicLink() || !st.isDirectory())) {
+        const isDarwinRootAlias =
+            process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
+        if (st !== undefined && !isDarwinRootAlias && (st.isSymbolicLink() || !st.isDirectory())) {
             visited.push(cur)
             for (const v of visited) cache?.set(v, true)
             return true

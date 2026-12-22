@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getRequiredScope } from '../../src/auth/scope-map.js'
 import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
 import {
@@ -1113,6 +1113,57 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         })
         emitter.emit('data', Buffer.from('123456'))
         await expect(promise).rejects.toThrow(/exceeds 4-byte cap/i)
+    })
+
+    it('exempts macOS root OS symlinks (/var, /tmp, /etc) in hasSymlinkAncestorSync only on darwin', async () => {
+        const actualFs = await vi.importActual<typeof fs>('node:fs')
+        const actualPath = await vi.importActual<typeof path>('node:path')
+        const platformSpy = vi.spyOn(process, 'platform', 'get')
+        try {
+            vi.resetModules()
+            vi.doMock('node:path', () => ({
+                ...actualPath,
+                default: {
+                    ...actualPath.default,
+                    resolve: (...segs: string[]) => actualPath.posix.resolve(...segs),
+                    dirname: (p: string) => actualPath.posix.dirname(p),
+                },
+                resolve: (...segs: string[]) => actualPath.posix.resolve(...segs),
+                dirname: (p: string) => actualPath.posix.dirname(p),
+            }))
+            vi.doMock('node:fs', () => ({
+                ...actualFs,
+                lstatSync: (target: fs.PathLike) => {
+                    const p = String(target)
+                    if (p === '/var' || p === '/var/folders/evil') {
+                        return {
+                            isSymbolicLink: () => true,
+                            isDirectory: () => false,
+                        } as fs.Stats
+                    }
+                    return {
+                        isSymbolicLink: () => false,
+                        isDirectory: () => true,
+                    } as fs.Stats
+                },
+            }))
+
+            const { hasSymlinkAncestorSync: mockedHasSymlinkAncestorSync } = await import(
+                '../../src/cli/commands/audit-trust-env.js'
+            )
+
+            platformSpy.mockReturnValue('darwin')
+            expect(mockedHasSymlinkAncestorSync('/var/folders/x/file.db')).toBe(false)
+            expect(mockedHasSymlinkAncestorSync('/var/folders/evil/file.db')).toBe(true)
+
+            platformSpy.mockReturnValue('linux')
+            expect(mockedHasSymlinkAncestorSync('/var/folders/x/file.db')).toBe(true)
+        } finally {
+            platformSpy.mockRestore()
+            vi.doUnmock('node:fs')
+            vi.doUnmock('node:path')
+            vi.resetModules()
+        }
     })
 
     it('fails closed on corrupt non-explicit MEMORY_JOURNAL_CONFIG across query, record, and probe', async () => {
