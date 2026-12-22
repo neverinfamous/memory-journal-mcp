@@ -423,4 +423,61 @@ describe('Pass 92 Audit — Pass 13 Remediations', () => {
             }
         }
     })
+
+    it('emits autonomous healing errors for get_audit_trust audit_kinds/auditKinds and record_audit_run fixed/resolved/remediated outcomes', () => {
+        for (const payload of [
+            { workspace_id: 'memory-journal-mcp', audit_kinds: ['code-quality'] },
+            { workspace_id: 'memory-journal-mcp', auditKinds: ['security'] },
+        ]) {
+            const res = applyArgInterceptions('get_audit_trust', [payload])
+            expect('error' in res).toBe(true)
+            if ('error' in res) {
+                expect(res.error).toMatchObject({ success: false, code: 'VALIDATION_ERROR', recoverable: true })
+                expect(String(res.error['error'])).toContain('AUTONOMOUS HEALING')
+                expect(String(res.error['error'])).toContain('get_audit_trust does not accept')
+            }
+        }
+
+        for (const outcome of ['fixed', 'resolved', 'remediated']) {
+            const res = applyArgInterceptions('record_audit_run', [
+                { workspace_id: 'memory-journal-mcp', project_number: 5, outcome },
+            ])
+            expect('error' in res).toBe(true)
+            if ('error' in res) {
+                expect(res.error).toMatchObject({ success: false, code: 'VALIDATION_ERROR', recoverable: true })
+                expect(String(res.error['error'])).toContain('AUTONOMOUS HEALING')
+                expect(String(res.error['error'])).toContain('including low')
+            }
+        }
+    })
+
+    it('folds anchors[].symbol_name into anchor_path#symbol and fails closed on conflicting symbols', () => {
+        const healed = CreateEntrySchema.parse({
+            content: 'Anchor symbol folding test',
+            entry_type: 'project_decision',
+            workspace_id: 'memory-journal-mcp',
+            project_number: 5,
+            anchors: [{ anchor_path: 'src/foo.ts', anchor_type: 'file', symbol_name: 'bar' }],
+        })
+        expect(healed.anchors).toEqual([
+            { anchor_path: 'src/foo.ts#bar', anchor_type: 'symbol', status: 'pending' },
+        ])
+
+        const conflicting: Record<string, unknown> = {
+            anchors: [{ anchor_path: 'src/foo.ts#other', anchor_type: 'symbol', symbol_name: 'bar' }],
+        }
+        healAnchorsField(conflicting)
+        expect(conflicting['anchors']).toEqual([
+            { anchor_path: 'src/foo.ts#other', anchor_type: 'symbol', symbol_name: 'bar' },
+        ])
+        expect(() =>
+            CreateEntrySchema.parse({
+                content: 'Conflicting anchor symbol',
+                entry_type: 'project_decision',
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                anchors: [{ anchor_path: 'src/foo.ts#other', anchor_type: 'symbol', symbol_name: 'bar' }],
+            })
+        ).toThrow()
+    })
 })

@@ -256,8 +256,6 @@ function checkEmptySuccessCriteria() {
 
 const TEST_WS_SCOPE_SKIP_FILES = new Set([
     'test-cm-readonly.md',
-    'test-cm-hallucination-smoothing-part-1.md',
-    'test-cm-hallucination-smoothing-part-2.md',
 ])
 
 const TEST_WS_WRITE_CALL_RE =

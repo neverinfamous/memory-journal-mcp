@@ -34,11 +34,12 @@ Test that common agent hallucinations (`user`, `msg`, `severity`, `version`, `se
 // 1. sort -> sortBy
 const listSort = await mj.team.teamSearch({
   workspace_id: "test-ws",
+  project_number: 999,
   sort: 'priority'
 })
 
 // 2. version -> expectedVersion, text/message -> content
-const entry = await mj.core.createEntry({ workspace_id: "test-ws", text: 'Alias entry' })
+const entry = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, text: 'Alias entry' })
 const updated = await mj.admin.updateEntry({
   id: entry.id,
   message: 'Updated alias',
@@ -50,7 +51,7 @@ const searched = await mj.search.searchEntries({
   workspace_id: "test-ws",
   q: 'Alias'
 })
-const confEntry = await mj.core.createEntry({ workspace_id: "test-ws", content: 'Confidence alias', confidence: 0.9 })
+const confEntry = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: 'Confidence alias', confidence: 0.9 })
 
 // 4. filename -> source_dir (for io import)
 let ioError = false;
@@ -90,7 +91,7 @@ const c1 = await mj.admin.config({ briefing_entries: 5 })
 const c2 = await mj.admin.config({ briefing_entries: 4 })
 
 // mj.core.history -> getEntryHistory
-const entry = await mj.core.createEntry({ workspace_id: "test-ws", content: 'History test' })
+const entry = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: 'History test' })
 await mj.admin.updateEntry({ entry_id: entry.id, content: 'History test updated' })
 const history = await mj.core.history({ entry_id: entry.id })
 

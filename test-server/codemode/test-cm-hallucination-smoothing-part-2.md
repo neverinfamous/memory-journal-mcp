@@ -92,7 +92,7 @@ const result = await (async () => {
   
   // 5. Array proxy interception & hardened Code Mode array proxies
   // Use createEntry instead of searchEntries to correctly test Non-Array Proxy Error
-  const createResult = await mj.core.createEntry({ workspace_id: "test-ws", content: 'x' })
+  const createResult = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: 'x' })
   let proxyError = false
   try {
     createResult.forEach(item => console.log(item))

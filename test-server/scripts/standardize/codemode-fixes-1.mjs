@@ -141,7 +141,30 @@ export function applyCodemodeFixes1(file, fixedContent) {
       'mj.github.getKanbanBoard({ project_number: 99999 })'
     );
   }
+  if (file === 'test-cm-hallucination-smoothing-part-1.md') {
+    fixedContent = fixedContent
+      .replace(
+        /mj\.team\.teamSearch\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}sort: 'priority'/g,
+        "mj.team.teamSearch({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  sort: 'priority'"
+      )
+      .replace(
+        /mj\.core\.createEntry\(\{ workspace_id: "test-ws", text: 'Alias entry' \}\)/g,
+        'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, text: \'Alias entry\' })'
+      )
+      .replace(
+        /mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: 'Confidence alias', confidence: 0\.9 \}\)/g,
+        'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: \'Confidence alias\', confidence: 0.9 })'
+      )
+      .replace(
+        /mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: 'History test' \}\)/g,
+        'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: \'History test\' })'
+      );
+  }
   if (file === 'test-cm-hallucination-smoothing-part-2.md') {
+    fixedContent = fixedContent.replace(
+      /mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: 'x' \}\)/g,
+      'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: \'x\' })'
+    );
     fixedContent = fixedContent.replace(
       /await mj\.admin\.deleteEntry\(\{\s*id:\s*createResult\.id,\s*permanent:\s*true\s*\}\)/g,
       'await mj.admin.deleteEntry({ entry_id: createResult.id, permanent: true })'

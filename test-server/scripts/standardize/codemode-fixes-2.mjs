@@ -448,7 +448,7 @@ export function applyCodemodeFixes2(file, fixedContent) {
       .replace(/across all 6 tools\./g, 'across all 9 tools.')
       .replace(
         /\| Record audit run\s*\|[^\n]+/,
-        '| Record audit run      | Fetch `headSha = (await mj.git.getCommitHistory({ maxCount: 1 })).commits[0].commit`, then `mj.git.recordAuditRun({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", head_sha: headSha, pass_count: 2, outcome: "converged", model: "Gemini 4 Neon (Medium)" })` | Persists verified `audit_runs` row (`id`, canonical 40-char `head_sha`, `tier: "core"`, `scope_paths: ["*"]`, `model: "Gemini 4 Neon (Medium)"`) in isolated `use_test_db: true` SQLite DB |'
+        '| Record audit run      | Fetch `headSha = (await mj.git.getCommitHistory({ maxCount: 1 })).commits[0].commit`, then `mj.git.recordAuditRun({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", head_sha: headSha, pass_count: 2, outcome: "converged", model: "Gemini 4 Neon (Medium)" })` (plus built-in domain slug `test-audit` / `dynamic-test` / `fuzz-test` auto-inferred `tier: "domain"` with `outcome: "findings_open", pass_count: 1, open_counts: { medium: 1 }` → `moderate`) | Persists verified `audit_runs` row (`id`, canonical 40-char `head_sha`, `tier: "core"` or `"domain"`, `scope_paths: ["*"]`, `model: "Gemini 4 Neon (Medium)"`) in isolated `use_test_db: true` SQLite DB |'
       )
       .replace(
         /\| Get audit trust\s*\|[^\n]+/,
@@ -457,6 +457,10 @@ export function applyCodemodeFixes2(file, fixedContent) {
       .replace(
         /\| List audit runs\s*\|[^\n]+/,
         '| List audit runs       | `mj.git.listAuditRuns({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", model: "Gemini 4 Neon (Medium)", limit: 5 })` | Lists recorded audit runs matching `model` sorted `audited_at DESC, id DESC` (`runs`, `total`) |'
+      )
+      .replace(
+        /- \*\*Numeric & monotonic bounds:\*\* [^\n]+/,
+        '- **Numeric & monotonic bounds:** `maxCount` rejects `0`, `-1`, `\'abc\'`, and `> 10000` (`> 5000` for `getUnreleasedCommits`); `checkEntryStaleness` rejects `entry_id <= 0`, non-integer `entry_id`, `limit <= 0`, and `limit > 50`; `recordAuditRun` rejects `outcome: "converged"` with `pass_count: 1` or non-zero `open_counts` (including `low`), `outcome: "findings_open"` with zero `open_counts`, and foreign/missing `entry_id` (`RESOURCE_NOT_FOUND`), auto-infers `tier: "domain"` for built-in `KNOWN_DOMAIN_AUDIT_SET` slugs (`test-audit`, `dynamic-test`, `fuzz-test`, etc.), and normalizes `open_counts.medium` → `moderate`; `listAuditRuns` rejects `limit: 0` / `501`.'
       )
       .replace(
         /- \*\*String & git safety guards:\*\* [^\n]+/,

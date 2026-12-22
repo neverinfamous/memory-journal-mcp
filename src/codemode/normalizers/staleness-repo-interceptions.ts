@@ -134,7 +134,7 @@ const AUDIT_KIND_METHODS = new Set([
     'listAuditRuns',
 ])
 const AUDIT_KIND_SLUG_RE = /^[a-z][a-z0-9-]{1,63}$/
-const INVALID_AUDIT_OUTCOME_ALIASES = new Set(['clean', 'pass'])
+const INVALID_AUDIT_OUTCOME_ALIASES = new Set(['clean', 'pass', 'fixed', 'resolved', 'remediated'])
 const GET_AUDIT_TRUST_UNSUPPORTED_KEYS = [
     'include_runs',
     'includeRuns',
@@ -142,12 +142,14 @@ const GET_AUDIT_TRUST_UNSUPPORTED_KEYS = [
     'includeHistory',
     'audit_kind',
     'auditKind',
+    'audit_kinds',
+    'auditKinds',
     'kind',
 ] as const
 
 // [INTENT] Prevent-first + Mitigate healing for recurring audit-trust Code Mode hallucinations
 // observed in logs/agent-issues.jsonl (scope_paths, include_drifted_files, include_details,
-// include_runs, include_history, audit_kind snake_case underscores, outcome:'clean'|'pass').
+// include_runs, include_history, audit_kind/audit_kinds/auditKinds, snake_case underscores, outcome:'clean'|'pass'|'fixed'|'resolved'|'remediated').
 function normalizeAuditTrustArgs(
     methodName: string,
     obj: Record<string, unknown>
@@ -219,7 +221,7 @@ function normalizeAuditTrustArgs(
             const normalizedOutcome = obj['outcome'].trim().toLowerCase()
             if (INVALID_AUDIT_OUTCOME_ALIASES.has(normalizedOutcome)) {
                 return stalenessRepoErr(
-                    `🛠️ AUTONOMOUS HEALING: record_audit_run does not accept outcome: '${normalizedOutcome}'. Expected 'converged' (pass_count >= 2, 0 open), 'passed' (pass_count >= 1, 0 open), or 'findings_open' (>= 1 open).`,
+                    `🛠️ AUTONOMOUS HEALING: record_audit_run does not accept outcome: '${normalizedOutcome}'. Expected 'converged' (pass_count >= 2, 0 open including low), 'passed' (pass_count >= 1, 0 open including low), or 'findings_open' (>= 1 open, including unfixed low).`,
                     "Use outcome: 'converged' for >= 2 consecutive clean passes with 0 open findings, or outcome: 'passed' for a single clean pass."
                 )
             }

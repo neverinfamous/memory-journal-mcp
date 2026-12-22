@@ -88,6 +88,9 @@ const ANCHOR_PATH_ALIAS_KEYS: ReadonlySet<string> = new Set([
 const ANCHOR_TYPE_ALIAS_KEYS: ReadonlySet<string> = new Set([
     'anchor_type', 'anchorType', 'type', 'kind',
 ])
+const ANCHOR_SYMBOL_ALIAS_KEYS: ReadonlySet<string> = new Set([
+    'symbol_name', 'symbolName', 'symbol',
+])
 
 function isCanonicalAnchorItem(itemObj: Record<string, unknown>): boolean {
     const directPath = itemObj['anchor_path']
@@ -111,12 +114,59 @@ function isCanonicalAnchorItem(itemObj: Record<string, unknown>): boolean {
         if (!Object.hasOwn(itemObj, k)) continue
         if (
             (k !== 'anchor_path' && ANCHOR_PATH_ALIAS_KEYS.has(k)) ||
-            (k !== 'anchor_type' && ANCHOR_TYPE_ALIAS_KEYS.has(k))
+            (k !== 'anchor_type' && ANCHOR_TYPE_ALIAS_KEYS.has(k)) ||
+            ANCHOR_SYMBOL_ALIAS_KEYS.has(k)
         ) {
             return false
         }
     }
     return true
+}
+
+// [INVARIANT] Preserve non-matching path/type/symbol alias keys on `rebuilt` so downstream `.strict()`
+// validation fails closed; suppress file-only path and `type: 'file'` aliases when a symbol folds into `anchor_path#symbol`.
+function copyNormalizedAnchorFields(
+    itemObj: Record<string, unknown>,
+    rebuilt: Record<string, unknown>,
+    normalizedPath: string,
+    normalizedType: string,
+    normalizedSymbol: string | undefined,
+    existingHashIdx: number,
+    canFoldSymbol: boolean,
+    effectiveSymbol: string | undefined
+): void {
+    for (const [k, v] of Object.entries(itemObj)) {
+        if (ANCHOR_PATH_ALIAS_KEYS.has(k)) {
+            if (typeof v === 'string' ? v.trim().replace(/\\/g, '/') !== normalizedPath : v !== undefined) {
+                const foldedMatch =
+                    canFoldSymbol &&
+                    normalizedSymbol !== undefined &&
+                    existingHashIdx < 0 &&
+                    typeof v === 'string' &&
+                    `${v.trim().replace(/\\/g, '/')}#${normalizedSymbol}` === normalizedPath
+                if (!foldedMatch) rebuilt[k] = v
+            }
+            continue
+        }
+        if (ANCHOR_TYPE_ALIAS_KEYS.has(k)) {
+            if (typeof v === 'string' && v.trim() !== '' ? v.trim() !== normalizedType : v !== undefined) {
+                if (!(canFoldSymbol && normalizedType === 'symbol' && typeof v === 'string' && v.trim() === 'file')) {
+                    rebuilt[k] = v
+                }
+            }
+            continue
+        }
+        if (ANCHOR_SYMBOL_ALIAS_KEYS.has(k)) {
+            if (v === undefined) continue
+            const candidate = typeof v === 'string' ? v.trim().replace(/^#/, '') : undefined
+            if (candidate === undefined || candidate === '' || candidate !== effectiveSymbol) {
+                rebuilt[k] = v
+            }
+            continue
+        }
+        if (k === 'status') continue
+        rebuilt[k] = v
+    }
 }
 
 function normalizeSingleAnchorItem(
@@ -135,61 +185,49 @@ function normalizeSingleAnchorItem(
             changed: true,
         }
     }
-    if (!isRecord(item)) {
-        return { value: item, changed: false }
-    }
+    if (!isRecord(item)) return { value: item, changed: false }
     const itemObj = item
-    if (isCanonicalAnchorItem(itemObj)) {
-        return { value: itemObj, changed: false }
-    }
+    if (isCanonicalAnchorItem(itemObj)) return { value: itemObj, changed: false }
     const rawPath =
-        itemObj['anchor_path'] ??
-        itemObj['anchorPath'] ??
-        itemObj['path'] ??
-        itemObj['file'] ??
-        itemObj['file_path'] ??
-        itemObj['filepath'] ??
-        itemObj['filePath'] ??
-        itemObj['value'] ??
-        itemObj['target'] ??
-        itemObj['uri'] ??
-        itemObj['location']
+        itemObj['anchor_path'] ?? itemObj['anchorPath'] ?? itemObj['path'] ??
+        itemObj['file'] ?? itemObj['file_path'] ?? itemObj['filepath'] ??
+        itemObj['filePath'] ?? itemObj['value'] ?? itemObj['target'] ??
+        itemObj['uri'] ?? itemObj['location']
     const rawType =
         itemObj['anchor_type'] ?? itemObj['anchorType'] ?? itemObj['type'] ?? itemObj['kind']
+    const rawSymbol = itemObj['symbol_name'] ?? itemObj['symbolName'] ?? itemObj['symbol']
     const rawStatus = itemObj['status']
-    const normalizedPath =
+    let normalizedPath =
         typeof rawPath === 'string' ? rawPath.trim().replace(/\\/g, '/') : undefined
     if (normalizedPath === undefined || normalizedPath === '') {
         return { value: item, changed: false }
     }
+    const normalizedSymbol =
+        typeof rawSymbol === 'string' ? rawSymbol.trim().replace(/^#/, '') : undefined
+    const existingHashIdx = normalizedPath.indexOf('#')
+    const existingSymbol =
+        existingHashIdx >= 0 ? normalizedPath.slice(existingHashIdx + 1) : undefined
+    const canFoldSymbol = normalizedSymbol !== undefined && normalizedSymbol !== ''
+    if (canFoldSymbol && existingHashIdx < 0) {
+        normalizedPath = `${normalizedPath}#${normalizedSymbol}`
+    }
+    const baseType =
+        typeof rawType === 'string' && rawType.trim() !== '' ? rawType.trim() : undefined
     const normalizedType =
-        typeof rawType === 'string' && rawType.trim() !== ''
-            ? rawType.trim()
-            : normalizedPath.includes('#')
-              ? 'symbol'
-              : 'file'
+        canFoldSymbol && (baseType === undefined || baseType === 'file')
+            ? 'symbol'
+            : (baseType ?? (normalizedPath.includes('#') ? 'symbol' : 'file'))
     const mappedStatus =
         rawStatus !== undefined ? (coerceAnchorStatusAlias(rawStatus) ?? rawStatus) : undefined
     const rebuilt = createNullProtoRecord()
     rebuilt['anchor_path'] = normalizedPath
     rebuilt['anchor_type'] = normalizedType
     if (mappedStatus !== undefined) rebuilt['status'] = mappedStatus
-    for (const [k, v] of Object.entries(itemObj)) {
-        if (ANCHOR_PATH_ALIAS_KEYS.has(k)) {
-            if (typeof v === 'string' ? v.trim().replace(/\\/g, '/') !== normalizedPath : v !== undefined) {
-                rebuilt[k] = v
-            }
-            continue
-        }
-        if (ANCHOR_TYPE_ALIAS_KEYS.has(k)) {
-            if (typeof v === 'string' && v.trim() !== '' ? v.trim() !== normalizedType : v !== undefined) {
-                rebuilt[k] = v
-            }
-            continue
-        }
-        if (k === 'status') continue
-        rebuilt[k] = v
-    }
+    const effectiveSymbol = existingSymbol ?? (canFoldSymbol ? normalizedSymbol : undefined)
+    copyNormalizedAnchorFields(
+        itemObj, rebuilt, normalizedPath, normalizedType,
+        normalizedSymbol, existingHashIdx, canFoldSymbol, effectiveSymbol
+    )
     const changed =
         itemObj['anchor_path'] !== rebuilt['anchor_path'] ||
         itemObj['anchor_type'] !== rebuilt['anchor_type'] ||

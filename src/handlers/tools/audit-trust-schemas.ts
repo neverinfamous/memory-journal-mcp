@@ -151,7 +151,7 @@ export const RecordAuditRunSchemaMcp = z
         passCount: relaxedNumber().optional().describe('Alias for pass_count.'),
         outcome: z
             .enum(['converged', 'passed', 'findings_open'])
-            .describe("Run outcome: 'converged' (>= 2 passes, 0 open), 'passed' (>= 1 pass, 0 open), or 'findings_open' (>= 1 open finding)."),
+            .describe("Run outcome: 'converged' (>= 2 passes, 0 open including low), 'passed' (>= 1 pass, 0 open including low), or 'findings_open' (>= 1 open finding, including unfixed low)."),
         open_counts: FindingCountsMcpSchema.optional().describe(
             'Unresolved open finding counts ({ critical, high, moderate, low }). Defaults to all 0 on converged/passed.'
         ),
