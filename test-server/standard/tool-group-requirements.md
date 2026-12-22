@@ -6,7 +6,7 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | ----------- | -------------------- |
 | `test-config-reload.md` | `full` |
 | `test-core-admin-backup.md` | `backup`, `core` |
-| `test-core-admin-batch.md` | `admin`, `core` |
+| `test-core-admin-batch.md` | `admin` |
 | `test-core-admin-system.md` | `admin`, `core`, `search` |
 | `test-core-crud-create.md` | `admin`, `core`, `github`, `team` |
 | `test-core-crud-read.md` | `full` |
@@ -16,7 +16,7 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | `test-core-relationships.md` | `relationships` |
 | `test-core-search-filters-part1.md` | `full` |
 | `test-core-search-filters-part2.md` | `full` |
-| `test-core-search-fts.md` | `admin`, `analytics`, `core`, `search` |
+| `test-core-search-fts.md` | `core`, `search` |
 | `test-core-semantic.md` | `admin`, `analytics`, `core`, `search` |
 | `test-errors-boundaries.md` | `full` |
 | `test-errors-prompts.md` | `full` |
@@ -27,9 +27,9 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | `test-integrity-part1.md` | `admin`, `analytics`, `core`, `io`, `relationships`, `search` |
 | `test-integrity-part2.md` | `admin`, `analytics`, `core`, `io`, `relationships`, `search` |
 | `test-kanban-lifecycle.md` | `github` |
-| `test-payload-optimization-body.md` | `core`, `github`, `search` |
+| `test-payload-optimization-body.md` | `github` |
 | `test-payload-optimization-codemode.md` | `core`, `github`, `search` |
-| `test-payload-optimization-kanban.md` | `core`, `github`, `search` |
+| `test-payload-optimization-kanban.md` | `github` |
 | `test-payload-optimization-limits.md` | `core`, `github`, `search` |
 | `test-resources-static.md` | `analytics`, `core`, `github` |
 | `test-resources-template.md` | `analytics`, `core`, `github` |
@@ -40,8 +40,8 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | `test-team-backup.md` | `team` |
 | `test-team-crud.md` | `search`, `team` |
 | `test-team-io.md` | `team` |
-| `test-team-mutations.md` | `admin`, `team` |
-| `test-team-rbac.md` | `team`, `admin` |
+| `test-team-mutations.md` | `team` |
+| `test-team-rbac.md` | `team` |
 | `test-team-relationships.md` | `team` |
 | `test-team-vector.md` | `team` |
 | `test-tool-group-admin-part1.md` .. `part4.md` | `admin`, `core`, `search` |
