@@ -19,13 +19,47 @@ import {
     safeDecodeUriSegment,
     withResourceTokenMeta,
 } from './shared.js'
-import { markUntrustedContentInline } from '../../utils/security-utils.js'
+import { markUntrustedContent, markUntrustedContentInline } from '../../utils/security-utils.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { logger } from '../../utils/logger.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { buildGraphNeighborhoodMarkdown } from './graph-neighborhood.js'
 import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 import { hasInvalidRepoPathSegments, isForbiddenProjectKey } from '../../utils/write-scope.js'
+
+import type { JournalEntry } from '../../types/index.js'
+
+function fenceWorkflowActionEntry(e: JournalEntry): JournalEntry {
+    return {
+        ...e,
+        content: markUntrustedContent(e.content),
+        ...(Array.isArray(e.tags) ? { tags: e.tags.map((t) => markUntrustedContentInline(t)) } : {}),
+        ...(e.autoContext !== undefined && e.autoContext !== null
+            ? { autoContext: markUntrustedContent(e.autoContext) }
+            : {}),
+        ...(e.workflowName !== undefined && e.workflowName !== null
+            ? { workflowName: markUntrustedContentInline(e.workflowName) }
+            : {}),
+        ...(e.workflowStatus !== undefined && e.workflowStatus !== null
+            ? { workflowStatus: markUntrustedContentInline(e.workflowStatus) }
+            : {}),
+        ...(e.prStatus !== undefined && e.prStatus !== null
+            ? { prStatus: markUntrustedContentInline(e.prStatus) }
+            : {}),
+        ...(e.projectOwner !== undefined && e.projectOwner !== null
+            ? { projectOwner: markUntrustedContentInline(e.projectOwner) }
+            : {}),
+        ...(e.issueUrl !== undefined && e.issueUrl !== null
+            ? { issueUrl: markUntrustedContentInline(e.issueUrl) }
+            : {}),
+        ...(e.prUrl !== undefined && e.prUrl !== null
+            ? { prUrl: markUntrustedContentInline(e.prUrl) }
+            : {}),
+        ...(e.sessionId !== undefined && e.sessionId !== null
+            ? { sessionId: markUntrustedContentInline(e.sessionId) }
+            : {}),
+    }
+}
 
 /** memory://graph resources (static + dynamic repo template). */
 export function getGraphNeighborhoodResourceDefinitions(): InternalResourceDef[] {
@@ -147,7 +181,11 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
                     })
                 }
 
-                const entries = context.db.getWorkflowActionEntries(10, resourceWorkspace(context))
+                const rawEntries = context.db.getWorkflowActionEntries(
+                    10,
+                    resourceWorkspace(context)
+                )
+                const entries = rawEntries.map(fenceWorkflowActionEntry)
                 const data = { entries, count: entries.length, source: 'database' }
                 return { data: withResourceTokenMeta(data) }
             },

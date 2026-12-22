@@ -96,6 +96,15 @@ describe('Help Resource Handlers', () => {
         await expect(groupHelp!.handler('memory://help/', getContext())).rejects.toThrow('Invalid group')
     })
 
+    it('should reject wildcard memory://help/* with InvalidParams', async () => {
+        const defs = getHelpResourceDefinitions()
+        const groupHelp = defs.find((d) => d.uri === 'memory://help/{group}')
+
+        await expect(groupHelp!.handler('memory://help/*', getContext())).rejects.toThrow(
+            /Group "_" not found\./
+        )
+    })
+
     it('should handle all tool groups including codemode and team', async () => {
         const defs = getHelpResourceDefinitions()
         const rootHelp = defs.find((d) => d.uri === 'memory://help')

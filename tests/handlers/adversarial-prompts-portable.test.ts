@@ -226,9 +226,9 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
         const perf = renderPrompt(getPerformanceAuditPromptDefinition())
         const sec = renderPrompt(getSecurityAuditPromptDefinition())
 
-        expect(cq).toContain('Detector 3 (complexity) is parent-owned.')
-        expect(comments).not.toContain('Detector 3 (complexity) is parent-owned.')
-        expect(perf).not.toContain('Detector 3 (complexity) is parent-owned.')
+        expect(cq).toContain('parent-owned Detector 3')
+        expect(comments).not.toContain('parent-owned Detector 3')
+        expect(perf).not.toContain('parent-owned Detector 3')
         expect(sec).not.toContain('Detector 3 (complexity) is parent-owned.')
 
         expect(comments).not.toContain('scope/authz/mutation defects')

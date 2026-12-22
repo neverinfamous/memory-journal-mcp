@@ -9,7 +9,9 @@ const FULL_MARKDOWN = `# PowerShell Adversarial Audit Gates (\`code-quality\`, \
 ## 1. Parent Baseline & Complexity Scan (\`COMPLEXITY_OK\`)
 
 - **File Ceiling (\`SCAN_OK\`)**: Non-test \`.ps1\`, \`.psm1\`, \`.psd1\` files (excluding \`*.Tests.ps1\`, \`*.Specs.ps1\`, and vendored modules) must stay \`<= 500\` physical lines (\`451–500\` watch list).
-- **AST Complexity (\`COMPLEXITY_OK\`)**: Flag \`function\` / \`filter\` definitions \`> 80\` lines or control-flow nesting \`> 4\` (\`IfStatementAst\`, \`ForStatementAst\`, \`ForEachStatementAst\`, \`WhileStatementAst\`, \`SwitchStatementAst\`, \`TryStatementAst\`) using PowerShell's native \`[System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)\` AST API in a temporary scratch \`.ps1\` script outside the repository (reporting any syntax \`$errors\` immediately).
+- **AST Complexity (\`COMPLEXITY_OK\`)**:
+  - Flag \`function\` / \`filter\` definitions \`> 80\` lines or control-flow nesting \`> 4\` (\`IfStatementAst\`, \`ForStatementAst\`, \`ForEachStatementAst\`, \`WhileStatementAst\`, \`SwitchStatementAst\`, \`TryStatementAst\`).
+  - Use PowerShell's native \`[System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)\` AST API in a temporary scratch \`.ps1\` script outside the repository (reporting any syntax \`$errors\` immediately).
 
 ## 2. Code Quality Detectors
 
@@ -55,7 +57,9 @@ const FULL_MARKDOWN = `# PowerShell Adversarial Audit Gates (\`code-quality\`, \
 ## 5. Comment & Docstring Hygiene
 
 - **Scanner (\`COMMENT_SCAN_OK\`)**: Extract \`Comment\` tokens via \`[System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)\` in a temporary scratch script outside the repo (separating \`#\` and \`<# ... #>\` comments from here-strings).
-- **High-Signal Checks**: Flag Comment-Based Help (\`.SYNOPSIS\`, \`.PARAMETER\`, \`.EXAMPLE\`) drifting from \`param(...)\` signatures, comments contradicting runtime behavior, dead commented-out pipeline blocks, bare \`SuppressMessageAttribute\` lacking \`Justification\` rationale wording (presence stays owned by \`code-quality\`), and hardcoded host path leaks. Preserve \`#Requires\` directives, SPDX headers, and valid Comment-Based Help.`
+- **High-Signal Checks**:
+  - Flag Comment-Based Help (\`.SYNOPSIS\`, \`.PARAMETER\`, \`.EXAMPLE\`) drifting from \`param(...)\` signatures, comments contradicting runtime behavior, dead commented-out pipeline blocks, bare \`SuppressMessageAttribute\` lacking \`Justification\` rationale wording (presence stays owned by \`code-quality\`), and hardcoded host path leaks.
+  - Preserve \`#Requires\` directives, SPDX headers, and valid Comment-Based Help.`
 
 export const POWERSHELL_AUDIT_PROFILE: LanguageAuditProfile = {
     id: 'powershell',
@@ -68,14 +72,17 @@ export const POWERSHELL_AUDIT_PROFILE: LanguageAuditProfile = {
     inlineOverlays: {
         'code-quality': `- **Active Language Overlay — PowerShell** (full checklist: \`memory://help/audit/powershell\`; load host \`powershell\` skill if installed):
      - *AST Complexity*: Measure \`COMPLEXITY_OK\` (\`function\` \`> 80\` lines, nesting \`> 4\`, zero parse errors) via \`[System.Management.Automation.Language.Parser]::ParseFile\`.
-     - *PowerShell Traps*: Flag missing \`$ErrorActionPreference = 'Stop'\` / \`[CmdletBinding()]\` (non-terminating errors bypassing \`catch\`), unchecked or \`finally\`-clobbered \`$LASTEXITCODE\`, \`pwsh\`-7-only \`&&\`/\`||\`/\`??\`/\`?:\` in PS 5.1 scripts without \`#Requires -Version 7.0\`, \`-Path\` instead of \`-LiteralPath\` (breaking on \`[\`/\`]\`), \`$val -eq $null\` instead of \`$null -eq $val\`, \`switch\` fallthrough missing \`break\`/\`continue\`, uncaptured pipeline output corrupting return/JSON values, 1-item \`ConvertTo-Json\` unrolling, and cmdlet aliases.`,
+     - *Error & Version Traps*: Flag missing \`$ErrorActionPreference = 'Stop'\` / \`[CmdletBinding()]\` (non-terminating errors bypassing \`catch\`), unchecked or \`finally\`-clobbered \`$LASTEXITCODE\`, and \`pwsh\`-7-only \`&&\`/\`||\`/\`??\`/\`?:\` in PS 5.1 scripts without \`#Requires -Version 7.0\`.
+     - *Path, Switch & Pipeline Traps*: Flag \`-Path\` instead of \`-LiteralPath\` (breaking on \`[\`/\`]\`), \`$val -eq $null\` instead of \`$null -eq $val\`, \`switch\` fallthrough missing \`break\`/\`continue\`, uncaptured pipeline output corrupting return/JSON values, 1-item \`ConvertTo-Json\` unrolling, and cmdlet aliases.`,
         comments: `- **Active Language Overlay — PowerShell** (full checklist: \`memory://help/audit/powershell\`; load host \`powershell\` skill if installed):
      - *Comment Probe*: Extract \`Comment\` tokens via \`[System.Management.Automation.Language.Parser]::ParseFile\` in a parent scratch script (or portable $O(N)$ here-string-aware lexer).
      - *PowerShell Comment Traps*: Flag Comment-Based Help (\`.PARAMETER\`/\`.SYNOPSIS\`) drift against \`param(...)\`, stale comments, dead commented-out commands, \`SuppressMessageAttribute\` missing rationale wording (presence stays owned by \`code-quality\`), and host path leaks. Preserve \`#Requires\` directives and SPDX headers.`,
         performance: `- **Active Language Overlay — PowerShell** (full checklist: \`memory://help/audit/powershell\`; load host \`powershell\` skill if installed):
-     - *Pipeline & Collection Hot Paths*: Flag \`$arr += $item\` ($O(N^2)$ array copies — use \`List[T]\` or \`$res = foreach (...)\`), \`$str += ...\` (use \`StringBuilder\`/\`-join\`), \`ForEach-Object\` over large in-memory arrays instead of \`foreach\`, \`Get-Content\` without \`-Raw\` or \`[IO.File]::ReadLines\`/ \`switch -File\`, post-pipeline \`Where-Object\` instead of provider \`-Filter\`, and missing \`ReparsePoint\` recursion guards.`,
+     - *Collection & Loop Hot Paths*: Flag \`$arr += $item\` ($O(N^2)$ array copies — use \`List[T]\` or \`$res = foreach (...)\`), \`$str += ...\` (use \`StringBuilder\`/\`-join\`), and \`ForEach-Object\` over large in-memory arrays instead of \`foreach\`.
+     - *I/O & Provider Filtering*: Flag \`Get-Content\` without \`-Raw\` or \`[IO.File]::ReadLines\`/\`switch -File\`, post-pipeline \`Where-Object\` instead of provider \`-Filter\`, and missing \`ReparsePoint\` recursion guards.`,
         security: `- **Active Language Overlay — PowerShell** (full checklist: \`memory://help/audit/powershell\`; load host \`powershell\` skill if installed):
-     - *PowerShell Injection & Win32 Boundaries*: Ban \`Invoke-Expression\` (\`iex\`), \`[ScriptBlock]::Create($untrusted)\`, and \`Add-Type\` on untrusted strings. Flag double-quote \`"$()"\` subexpression expansion, \`cmd.exe /c\` string concatenation (use \`& $bin @args\`), plain-text \`[string]$Password\` parameters (\`[SecureString]\`/\`[PSCredential]\` only), missing \`-NoProfile -NonInteractive\` on child shells, \`-Path\` wildcard injection (require \`-LiteralPath\`), and \`[IO.Path]::GetFullPath\` containment missing ReparsePoint/UNC/device/ADS/reserved-name rejections.`,
+     - *Injection & Execution Flags*: Ban \`Invoke-Expression\` (\`iex\`), \`[ScriptBlock]::Create($untrusted)\`, and \`Add-Type\` on untrusted strings. Flag double-quote \`"$()"\` subexpression expansion, \`cmd.exe /c\` string concatenation (use \`& $bin @args\`), and missing \`-NoProfile -NonInteractive\` on child shells.
+     - *Secrets & Win32 Path Boundaries*: Flag plain-text \`[string]$Password\` parameters (\`[SecureString]\`/\`[PSCredential]\` only), \`-Path\` wildcard injection (require \`-LiteralPath\`), and \`[IO.Path]::GetFullPath\` containment missing ReparsePoint/UNC/device/ADS/reserved-name rejections.`,
         'plan-review': `- **Language Profile — PowerShell** (\`memory://help/audit/powershell\`; load host \`powershell\` skill if installed): Specify PS 5.1 vs \`pwsh\` 7 compatibility (\`#Requires\`), \`$ErrorActionPreference = 'Stop'\` + \`$LASTEXITCODE\` propagation across \`try/finally\`, \`-LiteralPath\` everywhere, single-quoted literals + \`& $bin @args\` (zero \`Invoke-Expression\`), \`List[T]\` over \`+=\`, and \`Invoke-ScriptAnalyzer\` + Pester v5 verification.`,
     },
 }

@@ -151,6 +151,12 @@ function handleTeamRecentResource(uri: string, context: ResourceContext): Resour
             ...(e.workflowName !== undefined && e.workflowName !== null
                 ? { workflowName: fenceUntrustedInline(e.workflowName) }
                 : {}),
+            ...(e.workflowStatus !== undefined && e.workflowStatus !== null
+                ? { workflowStatus: fenceUntrustedInline(e.workflowStatus) }
+                : {}),
+            ...(e.prStatus !== undefined && e.prStatus !== null
+                ? { prStatus: fenceUntrustedInline(e.prStatus) }
+                : {}),
             ...(e.projectOwner !== undefined && e.projectOwner !== null
                 ? { projectOwner: fenceUntrustedInline(e.projectOwner) }
                 : {}),

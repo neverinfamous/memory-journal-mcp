@@ -62,7 +62,8 @@ export function buildAuditLanguageSection(
     const effective = resolveEffectiveAuditLanguage(explicitLanguage, rawTarget)
 
     if (effective === 'auto') {
-        return `   - **Language & Stack Profile (\`auto\` Discovery)**: Detect the target's active language(s) from root manifests/extensions (\`tsconfig.json\`/\`package.json\` -> \`typescript\`; \`pyproject.toml\`/\`uv.lock\` -> \`python\`; \`*.ps1\`/\`*.psm1\`/\`*.psd1\` -> \`powershell\`; \`go.mod\` -> \`go\`; \`Cargo.toml\` -> \`rust\`). Before auditing code, read \`memory://help/audit/{lang}\` for every detected language (and load the matching host \`<lang>\` skill when available on the client), then pass the applicable language gates to any spawned subagents.`
+        return `   - **Language & Stack Profile (\`auto\` Discovery)**: Detect the target's active language(s) from root manifests/extensions, read \`memory://help/audit/{lang}\` for each detected language (and load matching host \`<lang>\` skills when available), and pass applicable gates to spawned subagents.
+     - *Manifest map*: \`tsconfig.json\`/\`package.json\` -> \`typescript\`; \`pyproject.toml\`/\`uv.lock\` -> \`python\`; \`*.ps1\`/\`*.psm1\`/\`*.psd1\` -> \`powershell\`; \`go.mod\` -> \`go\`; \`Cargo.toml\` -> \`rust\`.`
     }
 
     if (effective === 'polyglot') {

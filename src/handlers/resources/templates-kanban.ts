@@ -177,8 +177,9 @@ async function handleKanbanResource(uri: string, context: ResourceContext): Prom
     const board = await github.getProjectKanban(owner, projectNumber, repo)
     if (!board) {
         throw new ProtocolError(
-            ProtocolErrorCode.InternalError,
-            `Project #${String(projectNumber)} not found or Status field not configured`
+            ProtocolErrorCode.ResourceNotFound,
+            `Project #${String(projectNumber)} not found or Status field not configured`,
+            { uri }
         )
     }
 

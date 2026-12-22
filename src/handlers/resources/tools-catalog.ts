@@ -11,6 +11,7 @@ import { TOOL_GROUPS } from '../../filtering/tool-constants.js'
 import { getAllToolNames, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
 import { ICON_TOOLS_CATALOG } from '../../constants/icons.js'
 import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../utils/resource-annotations.js'
+import { hasCodemodeFullAccess } from './core/instructions.js'
 
 const CANONICAL_TOOL_NAMES = new Set(getAllToolNames())
 const TOOL_GROUP_BY_NAME: ReadonlyMap<string, string> = (() => {
@@ -66,6 +67,9 @@ export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
                 ).filter((t) => CANONICAL_TOOL_NAMES.has(t.name))
 
                 const activeFilterRaw = filterConfig?.raw ?? 'full'
+                const codemodeFull =
+                    (filterConfig?.enabledTools.has('mj_execute_code') ?? false) &&
+                    hasCodemodeFullAccess(context)
                 
                 // [INTENT] Group by the canonical TOOL_GROUPS membership; icon titles are
                 // display metadata and drift from group names.
@@ -94,7 +98,9 @@ export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
                     const toolLines: string[] = []
                     for (const tool of toolsInGroup) {
                         const isEnabled =
-                            (!filterConfig || filterConfig.enabledTools.has(tool.name)) &&
+                            (!filterConfig ||
+                                codemodeFull ||
+                                filterConfig.enabledTools.has(tool.name)) &&
                             isToolVisibleForFilter(tool.name, tool.annotations?.readOnlyHint, filterConfig?.raw)
                         if (isEnabled) enabledCount++
                         toolLines.push(`- ${tool.name}: ${tool.description}${isEnabled ? '' : ' (disabled)'}`)

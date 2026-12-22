@@ -226,6 +226,27 @@ async function handleHelpGroupResource(
         return { data: staticContent, mimeType: 'text/markdown' }
     }
 
+    // [INVARIANT] Reject wildcards and unknown non-group/non-static keys before triggering the
+    // lazy tools/index.js dynamic import so invalid URIs return InvalidParams even on stale dist/.
+    if (
+        groupName === '*' ||
+        (staticContent === undefined && !Object.hasOwn(GROUP_DESCRIPTIONS, groupName))
+    ) {
+        const staticKeys = [
+            ...[...HELP_CONTENT.keys()].filter((k) => !Object.hasOwn(GROUP_DESCRIPTIONS, k)),
+            'audit',
+        ]
+        // Do not advertise potentially filtered-out tool groups when a tool filter is active.
+        const availableGroupsHint =
+            context.filterConfig !== undefined
+                ? ' Read memory://help for available groups.'
+                : ` Available groups: ${Object.keys(GROUP_DESCRIPTIONS).sort().join(', ')}.`
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            `Group "${sanitizeDisplayIdentifier(groupName, 64)}" not found.${availableGroupsHint} Static help: ${staticKeys.join(', ')}.`
+        )
+    }
+
     let rawTools: MinimalToolDef[]
     try {
         rawTools = await getAllToolDefinitionsAsync(context)
