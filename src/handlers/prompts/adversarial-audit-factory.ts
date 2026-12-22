@@ -148,7 +148,7 @@ export function buildStandardAuditClosing(
     const targetPromptName = promptName ?? 'this audit prompt'
     const recordRunHint =
         auditKind !== undefined
-            ? ` If \`'${auditKind}'\` is registered in the repo's \`audit_profile\`, call \`mj.git.recordAuditRun\` with \`audit_kind: '${auditKind}'\`, post-commit \`head_sha\`, \`scope_paths\`, \`pass_count\`, \`outcome\`, and \`open_counts\`/\`fixed_counts\`.`
+            ? ` If \`'${auditKind}'\` is registered in the repo's \`audit_profile\`, call \`mj.git.recordAuditRun\` with \`audit_kind: '${auditKind}'\`, post-commit \`head_sha\`, \`scope_paths\`, \`pass_count\`, \`outcome\` (\`'findings_open'\` whenever \`>= 1\` finding, including unfixed \`Low\`, remains open), and \`open_counts\`/\`fixed_counts\`.`
             : ''
     return `2. **External Validation (Copilot — Opt-In)**: ${copilotInstruction}
 3. Present findings table (incorporating Copilot findings if applicable) alongside ${buildClosedLoopProposalGuidance(targetPromptName, false)}

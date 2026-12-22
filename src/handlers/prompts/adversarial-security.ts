@@ -27,7 +27,7 @@ function buildSecurityAuditBody(ctx: AuditPromptBodyContext): string {
 ${buildSharedAuditPreamble(ctx.target, 'file or module')}
 
 1. Run a multi-pass security audit treating external inputs as untrusted. For focused/changed-file scopes (\`<= 20\` source files), audit directly without subagents.
-   - *Large-scope baseline*: Run scans ${SHARED_BASELINE_SCAN_CONTRACT} before spawning read-only subagents across trust-boundary **partitions** (in multi-pass loops, \`3\` consecutive clean passes [\`3/3\`] mark a partition permanently passed).
+   - *Large-scope baseline*: Run scans ${SHARED_BASELINE_SCAN_CONTRACT} before spawning read-only subagents across trust-boundary **partitions** (in multi-pass loops, \`3\` consecutive passes with \`0\` Critical/High/Moderate [\`3/3\`] mark a partition permanently passed).
    - *Large-scope probes*: Run a worker/chunk-graph probe for bundled sandboxes (zero host-only or CJS \`__require\` shims) and an auth-surface probe (scope/RBAC maps, tool/route filters, \`openWorldHint\`).
 ${languageSection}
    ${buildSubagentProtocolGuidance('code')}
