@@ -23,6 +23,13 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 512m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:uid=1001,gid=1001,mode=0700
     logging:
       driver: json-file
       options:
