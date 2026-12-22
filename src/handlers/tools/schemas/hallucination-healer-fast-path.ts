@@ -87,11 +87,17 @@ function isCanonicalAutoContextValue(ac: unknown): boolean {
     return true
 }
 
+function isPlainRecordObject(val: unknown): val is Record<string, unknown> {
+    if (!isRecord(val)) return false
+    const proto: unknown = Object.getPrototypeOf(val)
+    return proto === Object.prototype || proto === null
+}
+
 function isCanonicalAnchorList(anchors: unknown): boolean {
     if (anchors === undefined) return true
     if (!Array.isArray(anchors)) return false
     for (const item of anchors) {
-        if (!isRecord(item)) return false
+        if (!isPlainRecordObject(item)) return false
         const anchorPath = item['anchor_path']
         const anchorType = item['anchor_type']
         const status = item['status']
@@ -108,7 +114,15 @@ function isCanonicalAnchorList(anchors: unknown): boolean {
             return false
         }
         for (const k in item) {
-            if (Object.hasOwn(item, k) && ANCHOR_ALIAS_KEYS_FOR_FAST_PATH.has(k)) return false
+            if (!Object.hasOwn(item, k)) continue
+            if (
+                k === '__proto__' ||
+                k === 'constructor' ||
+                k === 'prototype' ||
+                ANCHOR_ALIAS_KEYS_FOR_FAST_PATH.has(k)
+            ) {
+                return false
+            }
         }
     }
     return true
@@ -118,13 +132,21 @@ function isCanonicalRelationshipList(rels: unknown): boolean {
     if (rels === undefined) return true
     if (!Array.isArray(rels)) return false
     for (const item of rels) {
-        if (!isRecord(item)) return false
+        if (!isPlainRecordObject(item)) return false
         const toId = item['to_entry_id']
         const relType = item['relationship_type']
         if (typeof toId !== 'number' || !Number.isSafeInteger(toId) || toId <= 0) return false
         if (typeof relType !== 'string' || !RELATIONSHIP_TYPE_SET.has(relType)) return false
         for (const k in item) {
-            if (Object.hasOwn(item, k) && RELATIONSHIP_ALIAS_KEYS_FOR_FAST_PATH.has(k)) return false
+            if (!Object.hasOwn(item, k)) continue
+            if (
+                k === '__proto__' ||
+                k === 'constructor' ||
+                k === 'prototype' ||
+                RELATIONSHIP_ALIAS_KEYS_FOR_FAST_PATH.has(k)
+            ) {
+                return false
+            }
         }
     }
     return true

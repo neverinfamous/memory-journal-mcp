@@ -127,6 +127,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
             preLstat: preStat,
         })
     } catch (err) {
+        registryFileCache.delete(resolved)
         throw new RegistryConfigError(
             `Refusing to load project registry from ${resolved}: ${err instanceof Error ? err.message : String(err)}`,
             { cause: err }
@@ -183,6 +184,7 @@ function assertSafeRegistryWriteTarget(resolved: string): void {
         }
         assertSafeConfigWriteTargetSync(resolved)
     } catch (err) {
+        registryFileCache.delete(resolved)
         throw new RegistryConfigError(
             `Refusing to write project registry to ${resolved}: ${err instanceof Error ? err.message : String(err)}`,
             { cause: err }

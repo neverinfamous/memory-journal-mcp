@@ -44,7 +44,8 @@ import {
 import { healAgentHallucinations, healSearchPayload } from '../../src/handlers/tools/schemas/hallucination-healer.js'
 import * as workspaceResolver from '../../src/utils/workspace-resolver.js'
 import { parseAuditLine } from '../../src/audit/audit-line-parser.js'
-import { MAX_AUDIT_LINE_BYTES } from '../../src/audit/audit-entry-serializer.js'
+import { MAX_AUDIT_LINE_BYTES, serializeBoundedAuditEntry } from '../../src/audit/audit-entry-serializer.js'
+import { isCanonicalDirectAgentRecord } from '../../src/handlers/tools/schemas/hallucination-healer-fast-path.js'
 import { isCleanCanonicalGenericRecord } from '../../src/codemode/normalizers/generic-interceptions-fastpath.js'
 
 describe('Dynamic Audit Remediation (2026-11-26)', () => {
@@ -638,6 +639,72 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
                 { workspace_id: 'default' }
             )
             expect(isCleanCanonicalGenericRecord(nonPlain, 'createEntry')).toBe(false)
+        })
+
+        it('Deferred Low fixes: serializeBoundedAuditEntry overflow fallback caps scope/drops sandboxMetrics; nested anchor/relationship prototype & forbidden-key guards', () => {
+            const hugeSerialized = serializeBoundedAuditEntry({
+                timestamp: '2026-12-22T00:00:00.000Z',
+                requestId: 'req-1',
+                tool: 'create_entry',
+                category: 'write',
+                scope: 's'.repeat(MAX_AUDIT_LINE_BYTES + 100),
+                user: 'u',
+                scopes: [],
+                durationMs: 1,
+                success: true,
+                sandboxMetrics: {
+                    wallTimeMs: 1,
+                    cpuTimeMs: 1,
+                    memoryUsedMb: 1,
+                    rpcCalls: 1,
+                    timedOut: false,
+                    workerRestarted: false,
+                },
+            })
+            expect(Buffer.byteLength(hugeSerialized, 'utf8')).toBeLessThanOrEqual(MAX_AUDIT_LINE_BYTES)
+            const parsedOverflow = JSON.parse(hugeSerialized) as Record<string, unknown>
+            expect(parsedOverflow['scope']).toBe('s'.repeat(128))
+            expect(parsedOverflow['sandboxMetrics']).toBeUndefined()
+
+            const nonPlainAnchor = Object.assign(
+                Object.create({ anchor_path: 'src/a.ts', anchor_type: 'file' }) as Record<string, unknown>,
+                {}
+            )
+            expect(
+                isCanonicalDirectAgentRecord(
+                    { content: 'ok', workspace_id: 'default', anchors: [nonPlainAnchor] },
+                    false
+                )
+            ).toBe(false)
+
+            const ctorAnchor: Record<string, unknown> = { anchor_path: 'src/a.ts', anchor_type: 'file' }
+            Object.defineProperty(ctorAnchor, 'constructor', { value: 'x', enumerable: true })
+            expect(
+                isCanonicalDirectAgentRecord(
+                    { content: 'ok', workspace_id: 'default', anchors: [ctorAnchor] },
+                    false
+                )
+            ).toBe(false)
+
+            const nonPlainRel = Object.assign(
+                Object.create({ to_entry_id: 1, relationship_type: 'references' }) as Record<string, unknown>,
+                {}
+            )
+            expect(
+                isCanonicalDirectAgentRecord(
+                    { content: 'ok', workspace_id: 'default', relationships: [nonPlainRel] },
+                    false
+                )
+            ).toBe(false)
+
+            const protoRel: Record<string, unknown> = { to_entry_id: 1, relationship_type: 'references' }
+            Object.defineProperty(protoRel, 'prototype', { value: 'x', enumerable: true })
+            expect(
+                isCanonicalDirectAgentRecord(
+                    { content: 'ok', workspace_id: 'default', relationships: [protoRel] },
+                    false
+                )
+            ).toBe(false)
         })
     })
 })

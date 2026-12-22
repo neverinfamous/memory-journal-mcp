@@ -84,6 +84,10 @@ export function applyCodemodeFixes2(file, fixedContent) {
       /const issues = await mj\.github\.getGithubIssues\(\{ limit: 3 \}\)/,
       "const issues = await mj.github.getGithubIssues({ repo: 'memory-journal-mcp', limit: 3 })"
     );
+    fixedContent = fixedContent.replace(
+      /const entry = await mj\.core\.createEntry\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}content: 'Code Mode pipeline test/,
+      "const entry = await mj.core.createEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  content: 'Code Mode pipeline test"
+    );
   }
   if (file === 'test-cm-relationships.md') {
     fixedContent = fixedContent.replace(
@@ -110,6 +114,15 @@ export function applyCodemodeFixes2(file, fixedContent) {
       /const del = await mj\.admin\.deleteEntry\(\{\s*entry_id:\s*e\.id,\s*permanent:\s*true\s*\}\)/,
       'const del = await mj.admin.deleteEntry({ entry_id: e.id, workspace_id: "test-ws", project_number: 999, permanent: true })'
     );
+    fixedContent = fixedContent
+      .replace(
+        /const a = await mj\.core\.createEntry\(\{ content: 'CM24 unlink source' \}\)/,
+        "const a = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM24 unlink source' })"
+      )
+      .replace(
+        /const b = await mj\.core\.createEntry\(\{ content: 'CM24 unlink target' \}\)/,
+        "const b = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM24 unlink target' })"
+      );
   }
 
   if (file === 'test-cm-io.md') {
@@ -170,6 +183,10 @@ export function applyCodemodeFixes2(file, fixedContent) {
     fixedContent = fixedContent.replace(
       /\| `contentUpdated`[ \t]*\| `true`[ \t]*\|\r?\n\| `mergeSuccess`[ \t]*\| `true`[ \t]*\|/,
       "| `contentUpdated`    | `true`   |\n| `typeUpdated`       | `true`   |\n| `mergeSuccess`      | `true`   |"
+    );
+    fixedContent = fixedContent.replace(
+      /const toDelete = await mj\.team\.teamCreateEntry\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+      'const toDelete = await mj.team.teamCreateEntry({\n  workspace_id: "test-ws",\n  project_number: 999,'
     );
   }
   if (file === 'test-cm-team-admin-part-2.md') {
@@ -391,23 +408,6 @@ export function applyCodemodeFixes2(file, fixedContent) {
         'mj.core.createEntry({workspace_id: "test-ws", project_number: 999, content: "CodeMode search marker XYZ789"'
       );
   }
-  if (file === 'test-cm-orchestration.md') {
-    fixedContent = fixedContent.replace(
-      /const entry = await mj\.core\.createEntry\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}content: 'Code Mode pipeline test/,
-      "const entry = await mj.core.createEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  content: 'Code Mode pipeline test"
-    );
-  }
-  if (file === 'test-cm-relationships.md') {
-    fixedContent = fixedContent
-      .replace(
-        /const a = await mj\.core\.createEntry\(\{ content: 'CM24 unlink source' \}\)/,
-        "const a = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM24 unlink source' })"
-      )
-      .replace(
-        /const b = await mj\.core\.createEntry\(\{ content: 'CM24 unlink target' \}\)/,
-        "const b = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM24 unlink target' })"
-      );
-  }
   if (file === 'test-cm-config-reload.md') {
     fixedContent = fixedContent
       .replace(
@@ -434,12 +434,6 @@ export function applyCodemodeFixes2(file, fixedContent) {
     fixedContent = fixedContent.replace(
       /> await mj\.core\.createEntry\(\{\r?\n> {3}workspace_id: "test-ws",(?!\r?\n> {3}project_number:)/,
       '> await mj.core.createEntry({\n>   workspace_id: "test-ws",\n>   project_number: 999,'
-    );
-  }
-  if (file === 'test-cm-team-admin-core.md') {
-    fixedContent = fixedContent.replace(
-      /const toDelete = await mj\.team\.teamCreateEntry\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
-      'const toDelete = await mj.team.teamCreateEntry({\n  workspace_id: "test-ws",\n  project_number: 999,'
     );
   }
   if (file === 'test-git.md') {

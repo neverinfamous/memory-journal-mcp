@@ -82,12 +82,11 @@ export function serializeBoundedAuditEntry(entry: AuditEntry): string {
         requestId: entry.requestId.slice(0, 128),
         tool: entry.tool.slice(0, 256),
         category: entry.category,
-        scope: entry.scope,
+        scope: entry.scope.slice(0, 128),
         user: entry.user !== null ? entry.user.slice(0, 128) : null,
         scopes: [],
         durationMs: entry.durationMs,
         tokenEstimate: entry.tokenEstimate,
-        ...(entry.sandboxMetrics !== undefined ? { sandboxMetrics: entry.sandboxMetrics } : {}),
         success: entry.success,
         args: { _truncated: true, originalBytes: lineBytes },
     })
