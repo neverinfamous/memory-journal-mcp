@@ -23,7 +23,7 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-21-audit-pass203'
+export const AUDIT_PROMPT_REVISION = '2026-12-22-audit-pass204'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
