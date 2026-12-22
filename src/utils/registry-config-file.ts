@@ -4,6 +4,13 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { createRequire } from 'node:module'
 import { assertSafeConfigWriteTargetSync, readSafeRegularConfigTextSync } from './config-file-safety.js'
+import { ValidationError } from '../types/errors.js'
+import {
+    hasTrailingDotOrSpaceSegment,
+    hasUncOrWinDevicePrefix,
+    hasUnsafeAdsColon,
+    hasWinReservedDeviceSegment,
+} from './path-safety.js'
 
 interface YamlModule {
     parse: (text: string) => unknown
@@ -207,10 +214,19 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
     const tmpPath = `${resolved}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
     let wroteTemp = false
     try {
-        fs.writeFileSync(tmpPath, serialized, { encoding: 'utf-8', flag: 'wx', mode: 0o600 })
+        const fd = fs.openSync(
+            tmpPath,
+            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+            0o600
+        )
         wroteTemp = true
-        if (process.platform !== 'win32') {
-            fs.chmodSync(tmpPath, 0o600)
+        try {
+            fs.writeFileSync(fd, serialized, 'utf-8')
+            if (process.platform !== 'win32') {
+                fs.fchmodSync(fd, 0o600)
+            }
+        } finally {
+            fs.closeSync(fd)
         }
         registryFileCache.delete(resolved)
         // [BOUNDARY] Re-verify ancestor directories and target leaf immediately before rename to narrow TOCTOU symlink-swap windows.
@@ -291,19 +307,53 @@ export function invalidateRegistryFileCache(configPath: string): void {
     registryFileCache.delete(path.resolve(configPath))
 }
 
+function hasAsciiControlChar(value: string): boolean {
+    for (let i = 0; i < value.length; i++) {
+        const c = value.charCodeAt(i)
+        if (c < 0x20 || c === 0x7f) return true
+    }
+    return false
+}
+
+function assertSafeRegistryConfigPath(p: string, label: string): void {
+    if (
+        hasAsciiControlChar(p) ||
+        hasUncOrWinDevicePrefix(p, []) ||
+        hasUnsafeAdsColon(p) ||
+        hasWinReservedDeviceSegment(p) ||
+        hasTrailingDotOrSpaceSegment(p)
+    ) {
+        throw new ValidationError(`Unsafe ${label} rejected.`)
+    }
+}
+
 /** Resolve the authoritative project-registry config file path from ConfigManager, env override, or default location. */
 export function resolveRegistryConfigPath(
     configuredPath?: string,
     env: NodeJS.ProcessEnv = process.env,
     homeDir: string = os.homedir()
 ): string {
-    const trimmed = configuredPath?.trim()
-    if (trimmed !== undefined && trimmed !== '') {
+    if (configuredPath !== undefined) {
+        if (hasAsciiControlChar(configuredPath)) {
+            throw new ValidationError('Unsafe config path rejected.')
+        }
+        const trimmed = configuredPath.trim()
+        if (trimmed === '') {
+            throw new ValidationError('Registry config path must not be blank.')
+        }
+        assertSafeRegistryConfigPath(trimmed, 'config path')
         return path.resolve(trimmed)
     }
-    const envPath = env['MEMORY_JOURNAL_CONFIG']?.trim()
-    if (envPath !== undefined && envPath !== '') {
-        return path.resolve(envPath)
+    const rawEnvPath = env['MEMORY_JOURNAL_CONFIG']
+    if (rawEnvPath !== undefined) {
+        if (hasAsciiControlChar(rawEnvPath)) {
+            throw new ValidationError('Unsafe MEMORY_JOURNAL_CONFIG rejected.')
+        }
+        const envPath = rawEnvPath.trim()
+        if (envPath !== '') {
+            assertSafeRegistryConfigPath(envPath, 'MEMORY_JOURNAL_CONFIG')
+            return path.resolve(envPath)
+        }
     }
     return path.resolve(homeDir, '.gemini', 'config', 'memory-journal.config.json')
 }

@@ -63,10 +63,19 @@ function writeAtomicRegularFileSync(
     const tmpPath = `${targetPath}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
     let wroteTemp = false
     try {
-        fs.writeFileSync(tmpPath, content, { encoding: 'utf-8', flag: 'wx', mode })
+        const fd = fs.openSync(
+            tmpPath,
+            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+            mode
+        )
         wroteTemp = true
-        if (process.platform !== 'win32') {
-            fs.chmodSync(tmpPath, mode)
+        try {
+            fs.writeFileSync(fd, content, 'utf-8')
+            if (process.platform !== 'win32') {
+                fs.fchmodSync(fd, mode)
+            }
+        } finally {
+            fs.closeSync(fd)
         }
         assertSafeConfigWriteTargetSync(targetPath)
         assertTargetSafe?.()
@@ -111,6 +120,7 @@ function persistMergedInitConfig(params: {
     customConfigPath: boolean
     cwd: string
     homeDir: string
+    platform: NodeJS.Platform
     existing: { content: string; stat: fs.Stats } | undefined
     status: 'created' | 'updated' | 'already_configured'
     mergedContent: string
@@ -146,7 +156,7 @@ function persistMergedInitConfig(params: {
     if (params.projectPlan !== undefined) {
         const defaultRegPath = path.resolve(params.homeDir, '.gemini', 'config', 'memory-journal.config.json')
         const resolvedReg = path.resolve(params.projectPlan.configPath)
-        const isDefaultReg = process.platform === 'win32'
+        const isDefaultReg = params.platform === 'win32'
             ? resolvedReg.toLowerCase() === defaultRegPath.toLowerCase()
             : resolvedReg === defaultRegPath
         assertSafeInitTargetPathSync({
@@ -329,6 +339,7 @@ export function executeInitOnboarding(
               customConfigPath: target.customConfigPath,
               cwd,
               homeDir,
+              platform,
               existing,
               status: mergeOutcome.status,
               mergedContent: mergeOutcome.content,

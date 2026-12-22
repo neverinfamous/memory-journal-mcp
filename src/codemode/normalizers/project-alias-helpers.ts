@@ -244,7 +244,10 @@ function reconcileWorkspaceAliases(
         }
     }
     let rawWs = obj['workspace_id']
-    if (typeof rawWs === 'number' && Number.isFinite(rawWs)) {
+    const hasNonBlankStringWsAlias =
+        (typeof obj['workspaceId'] === 'string' && obj['workspaceId'].trim() !== '') ||
+        (typeof obj['workspace'] === 'string' && obj['workspace'].trim() !== '')
+    if (hasNonBlankStringWsAlias && typeof rawWs === 'number' && Number.isFinite(rawWs)) {
         rawWs = String(rawWs)
         obj['workspace_id'] = rawWs
     }

@@ -441,6 +441,16 @@ describe('CLI Hardening Audit Regression Tests', () => {
             expect(
                 resolveRegistryConfigPath(explicitPath, { MEMORY_JOURNAL_CONFIG: envConfigPath }, fakeHome)
             ).toBe(path.resolve(explicitPath))
+            expect(resolveRegistryConfigPath(undefined, { MEMORY_JOURNAL_CONFIG: '   ' }, fakeHome)).toBe(
+                path.resolve(fakeHome, '.gemini', 'config', 'memory-journal.config.json')
+            )
+            expect(() => resolveRegistryConfigPath('   ', {}, fakeHome)).toThrow(ValidationError)
+            expect(() =>
+                resolveRegistryConfigPath('\\\\server\\share\\config.json', {}, fakeHome)
+            ).toThrow(ValidationError)
+            expect(() => resolveRegistryConfigPath('bad\x00config.json', {}, fakeHome)).toThrow(
+                ValidationError
+            )
         } finally {
             if (prevEnv === undefined) Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
             else process.env['MEMORY_JOURNAL_CONFIG'] = prevEnv

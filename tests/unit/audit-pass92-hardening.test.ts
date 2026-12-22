@@ -405,22 +405,13 @@ describe('Pass 92 Audit — Pass 13 Remediations', () => {
         ).toThrow()
     })
 
-    it('emits autonomous healing error when check_entry_staleness receives plural entry_ids', () => {
+    it('passes through batch entry_ids/entryIds on check_entry_staleness without emitting an error', () => {
         for (const payload of [
             { entry_ids: [19750, 19730], workspace_id: 'memory-journal-mcp' },
             { entryIds: [19750], workspace_id: 'memory-journal-mcp' },
         ]) {
             const res = applyArgInterceptions('check_entry_staleness', [payload])
-            expect('error' in res).toBe(true)
-            if ('error' in res) {
-                expect(res.error).toMatchObject({
-                    success: false,
-                    code: 'VALIDATION_ERROR',
-                    recoverable: true,
-                })
-                expect(String(res.error['error'])).toContain('AUTONOMOUS HEALING')
-                expect(String(res.error['error'])).toContain('entry_id')
-            }
+            expect('error' in res).toBe(false)
         }
     })
 
