@@ -278,7 +278,8 @@ function checkCodemodeTestWsProjectNumber() {
             const openIdx = match.index + match[0].length - 1
             const body = extractParenBody(content, openIdx)
             const lineStart = content.lastIndexOf('\n', match.index) + 1
-            const lineText = content.slice(lineStart, content.indexOf('\n', match.index))
+            const nlIdx = content.indexOf('\n', match.index)
+            const lineText = content.slice(lineStart, nlIdx === -1 ? undefined : nlIdx)
             if (lineText.startsWith('| Invalid ')) continue
             if (
                 body !== null &&

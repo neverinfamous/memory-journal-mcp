@@ -399,7 +399,7 @@ async function collectCandidates(
                 tier: inferAndValidateTier(auditKind, undefined),
                 scopePaths: ['*'],
                 headSha: verifiedSha,
-                passCount: 2,
+                passCount: /\b3\/3\b/.test(item.entry.content) ? 3 : 2,
                 outcome: 'converged',
                 auditedAt: item.entry.timestamp,
             })
