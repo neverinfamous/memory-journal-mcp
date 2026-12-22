@@ -145,6 +145,7 @@ memory-journal-mcp/
 │   └── README.md                            # Examples index and deployment cross-links
 ├── releases/ (52 files)                     # Release notes archive
 ├── scripts/                                 # Codegen, vendor sync, DB encryption, and QA automation scripts
+│   ├── backfill-audit-runs-helpers.ts       # Pure CLI parsing and candidate-extraction helpers for backfill-audit-runs.ts
 │   ├── backfill-audit-runs.ts               # Dry-run / --apply historical audit_runs backfill from SHA-anchored entries
 │   ├── check-orphans.mjs                    # Scans readonly SQLite DB for orphaned journal entries
 │   ├── check-unassigned-entries.ts          # Audits DB entries missing workspace/project assignment
@@ -216,7 +217,7 @@ memory-journal-mcp/
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (7 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (280 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
+│   ├── unit/ (281 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test
