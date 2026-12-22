@@ -14,7 +14,7 @@ Use the following tools in this test pass:
 
 - Pass `use_test_db: true` on every live tool call so `mj-production.db` remains untouched.
 - Do not perfectly structure your initial calls. Act intuitively as an agent.
-- Explicitly test alias mappings and case drift (`kind` vs `audit_kind`, `headSha` / `sha` / `commit` vs `head_sha`, `passes` / `passCount` vs `pass_count`, `scopePaths` / `scope` vs `scope_paths`, `openCounts` vs `open_counts`, `fixedCounts` vs `fixed_counts`, `entryId` vs `entry_id`, `repo` / `workspaceId` vs `workspace_id`).
+- Explicitly test alias mappings and case drift: camelCase aliases (`auditKind`, `headSha`, `passCount`, `scopePaths`, `openCounts`, `fixedCounts`, `entryId`, `workspaceId`) on direct MCP calls, while short aliases (`kind`, `sha`, `commit`, `passes`, `scope`, `repo`, `repo_name`) and lowercase/underscore `audit_kind` normalization are Code Mode-only (`mj.git.*`) and expected to be rejected on direct MCP `.strict()` calls.
 - Probe monotonic outcome violations (`outcome: "converged"` with `pass_count: 1` or open findings; `outcome: "findings_open"` with zero open findings), cross-workspace/deleted `entry_id` references, and unsafe `scope_paths`/`paths` (`..`, UNC, ADS `:`, leading `/`).
 - Do not try to bypass the sandbox, simply test the API surface.
 - Note any errors, exceptions, or unexpected behavior.
