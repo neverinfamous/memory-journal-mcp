@@ -10,14 +10,14 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | `test-core-admin-system.md` | `admin`, `core`, `search` |
 | `test-core-crud-create.md` | `admin`, `core`, `github`, `team` |
 | `test-core-crud-read.md` | `full` |
-| `test-core-infra.md` | `analytics`, `core` |
+| `test-core-infra.md` | `admin`, `analytics`, `core` |
 | `test-core-io.md` | `io` |
 | `test-core-project-admin.md` | `admin` |
 | `test-core-relationships.md` | `relationships` |
 | `test-core-search-filters-part1.md` | `full` |
 | `test-core-search-filters-part2.md` | `full` |
 | `test-core-search-fts.md` | `admin`, `analytics`, `core`, `search` |
-| `test-core-semantic.md` | `admin`, `analytics`, `search` |
+| `test-core-semantic.md` | `admin`, `analytics`, `core`, `search` |
 | `test-errors-boundaries.md` | `full` |
 | `test-errors-prompts.md` | `full` |
 | `test-github-issue-cycle.md` | `github` |
@@ -44,14 +44,14 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | `test-team-rbac.md` | `team`, `admin` |
 | `test-team-relationships.md` | `team` |
 | `test-team-vector.md` | `team` |
-| `test-tool-group-admin-part1.md` .. `part4.md` | `admin`, `core` |
+| `test-tool-group-admin-part1.md` .. `part4.md` | `admin`, `core`, `search` |
 | `test-tool-group-analytics-part1.md` .. `part2.md` | `analytics` |
 | `test-tool-group-backup-part1.md` .. `part2.md` | `backup`, `io` |
-| `test-tool-group-core-part1.md` .. `part2.md` | `core` |
+| `test-tool-group-core-part1.md` .. `part2.md` | `admin`, `core`, `git` |
 | `test-tool-group-git-part1.md` .. `part3.md` | `git` |
 | `test-tool-group-github-part1.md` .. `part2.md` | `github` |
 | `test-tool-group-io-part1.md` .. `part2.md` | `io` |
 | `test-tool-group-relationships-part1.md` .. `part2.md` | `relationships` |
-| `test-tool-group-search-part1.md` .. `part2.md` | `search` |
+| `test-tool-group-search-part1.md` .. `part2.md` | `admin`, `core`, `search` |
 | `test-tool-group-team-part1.md` .. `part4.md` | `team` |
 | `test-workspace-isolation.md` | `full` |
