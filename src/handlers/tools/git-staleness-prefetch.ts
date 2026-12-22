@@ -9,6 +9,7 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { mcpLogger } from '../../utils/mcp-logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { assertSafeDirectoryPathAsync } from '../../utils/path-safety-async.js'
+import { hasTrailingDotOrSpaceSegment, hasWinReservedDeviceSegment } from '../../utils/path-safety.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { resolveSafeLocalGitRootAsync } from '../resources/repo-map/git-files.js'
 import { normalizeSqliteUtcTimestamp, resolveStalenessBaseline } from './git-staleness-noise.js'
@@ -28,7 +29,6 @@ export function isOutsideRoot(rootPath: string, candidatePath: string): boolean 
 }
 
 const STALENESS_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
-const STALENESS_WIN32_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i
 
 export function resolveSafeStalenessAnchorFile(
     rawAnchorPath: string,
@@ -45,7 +45,8 @@ export function resolveSafeStalenessAnchorFile(
         pathBody === '' ||
         candidatePath.startsWith('//') ||
         pathBody.includes(':') ||
-        pathBody.split('/').some((seg) => STALENESS_WIN32_RESERVED_RE.test(seg))
+        hasWinReservedDeviceSegment(pathBody) ||
+        hasTrailingDotOrSpaceSegment(pathBody)
     ) {
         throw new Error(`Path traversal detected: ${rawAnchorPath}`)
     }

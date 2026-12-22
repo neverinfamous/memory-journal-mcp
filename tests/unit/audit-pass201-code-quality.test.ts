@@ -201,4 +201,27 @@ describe('Pass 201 code-quality audit regressions (H1, M1, M2)', () => {
             isCleanCanonicalGenericRecord({ code: 'return 1', readonly_: true }, 'mj_execute_code')
         ).toBe(false)
     })
+
+    it('M1 (Pass 202): resolveSafeStalenessAnchorFile rejects trailing dots/spaces and space-padded Win32 reserved device names', () => {
+        const repoRoot = makeTempDir('mj-p202-staleness-')
+        const rejected = [
+            'src/index.ts.',
+            'src./index.ts',
+            'src /index.ts',
+            'NUL .txt',
+            'CON /foo',
+            'src/LPT1 .log',
+        ]
+        for (const anchor of rejected) {
+            expect(
+                () => resolveSafeStalenessAnchorFile(anchor, repoRoot),
+                `Expected ${anchor} to be rejected`
+            ).toThrow(/Path traversal detected/)
+        }
+
+        expect(resolveSafeStalenessAnchorFile('src/index.ts', repoRoot).relAnchorFile).toBe(
+            'src/index.ts'
+        )
+        expect(resolveSafeStalenessAnchorFile('src/.env', repoRoot).relAnchorFile).toBe('src/.env')
+    })
 })
