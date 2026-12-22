@@ -250,15 +250,11 @@ export function parseRecordAuditRunInput(
         typeof a === 'string' && typeof b === 'string'
             ? a.trim().toLowerCase() === b.trim().toLowerCase()
             : a === b
-    promoteAliasField(
-        params,
-        out,
-        'workspace_id',
-        'workspaceId',
-        (a, b) =>
-            typeof a === 'string' && typeof b === 'string' ? sameWorkspaceScope(a, b, registry) : a === b,
-        omitted
-    )
+    const eqWs = (a: unknown, b: unknown): boolean =>
+        typeof a === 'string' && typeof b === 'string' ? sameWorkspaceScope(a, b, registry) : a === b
+    promoteAliasField(params, out, 'workspace_id', 'workspaceId', eqWs, omitted)
+    promoteAliasField(params, out, 'workspace_id', 'repo', eqWs, omitted)
+    promoteAliasField(params, out, 'workspace_id', 'repo_name', eqWs, omitted)
     promoteAliasField(params, out, 'project_number', 'projectNumber', eqScalar, omitted)
     promoteAliasField(params, out, 'audit_kind', 'auditKind', undefined, omitted)
     promoteAliasField(params, out, 'audit_kind', 'kind', undefined, omitted)

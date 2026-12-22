@@ -88,7 +88,7 @@ return {
 
 // mj.admin.config -> updateConfiguration
 const c1 = await mj.admin.config({ briefing_entries: 5 })
-const c2 = await mj.admin.config({ briefing_entries: 4 })
+const c2 = await mj.admin.config({ briefing_entries: 10 })
 
 // mj.core.history -> getEntryHistory
 const entry = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: 'History test' })

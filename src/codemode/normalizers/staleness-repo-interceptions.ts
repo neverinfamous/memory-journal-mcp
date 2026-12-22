@@ -147,6 +147,19 @@ const GET_AUDIT_TRUST_UNSUPPORTED_KEYS = [
     'kind',
 ] as const
 
+function normalizeAuditKindSlug(obj: Record<string, unknown>): void {
+    const hasSnakeKind = Object.hasOwn(obj, 'audit_kind') && obj['audit_kind'] !== undefined
+    const hasCamelKind = Object.hasOwn(obj, 'auditKind') && obj['auditKind'] !== undefined
+    const hasShortKind = Object.hasOwn(obj, 'kind') && obj['kind'] !== undefined
+    if ((hasSnakeKind ? 1 : 0) + (hasCamelKind ? 1 : 0) + (hasShortKind ? 1 : 0) !== 1) return
+    const kindKey = hasSnakeKind ? 'audit_kind' : hasCamelKind ? 'auditKind' : 'kind'
+    const rawKind = obj[kindKey]
+    if (typeof rawKind === 'string' && rawKind.includes('_')) {
+        const candidate = rawKind.trim().toLowerCase().replace(/_/g, '-')
+        if (AUDIT_KIND_SLUG_RE.test(candidate)) obj[kindKey] = candidate
+    }
+}
+
 // [INTENT] Prevent-first + Mitigate healing for recurring audit-trust Code Mode hallucinations
 // observed in logs/agent-issues.jsonl (scope_paths, include_drifted_files, include_details,
 // include_runs, include_history, audit_kind/audit_kinds/auditKinds, snake_case underscores, outcome:'clean'|'pass'|'fixed'|'resolved'|'remediated').
@@ -203,18 +216,7 @@ function normalizeAuditTrustArgs(
         return undefined
     }
     if (AUDIT_KIND_METHODS.has(methodName)) {
-        const hasSnakeKind = Object.hasOwn(obj, 'audit_kind') && obj['audit_kind'] !== undefined
-        const hasCamelKind = Object.hasOwn(obj, 'auditKind') && obj['auditKind'] !== undefined
-        if (hasSnakeKind !== hasCamelKind) {
-            const kindKey = hasSnakeKind ? 'audit_kind' : 'auditKind'
-            const rawKind = obj[kindKey]
-            if (typeof rawKind === 'string' && rawKind.includes('_')) {
-                const candidate = rawKind.trim().toLowerCase().replace(/_/g, '-')
-                if (AUDIT_KIND_SLUG_RE.test(candidate)) {
-                    obj[kindKey] = candidate
-                }
-            }
-        }
+        normalizeAuditKindSlug(obj)
     }
     if (RECORD_AUDIT_RUN_METHODS.has(methodName)) {
         if (typeof obj['outcome'] === 'string') {

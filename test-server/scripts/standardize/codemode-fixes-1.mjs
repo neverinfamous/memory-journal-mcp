@@ -158,6 +158,10 @@ export function applyCodemodeFixes1(file, fixedContent) {
       .replace(
         /mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: 'History test' \}\)/g,
         'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: \'History test\' })'
+      )
+      .replace(
+        /const c2 = await mj\.admin\.config\(\{ briefing_entries: 4 \}\)/g,
+        'const c2 = await mj.admin.config({ briefing_entries: 10 })'
       );
   }
   if (file === 'test-cm-hallucination-smoothing-part-2.md') {
