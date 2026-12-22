@@ -4,7 +4,7 @@
 
 import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
-import { ValidationError } from '../../../types/errors.js'
+import { QueryError, ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { READ_ONLY_SENSITIVE } from '../../../utils/annotations.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
@@ -35,7 +35,8 @@ export const GetConsolidationPlanSchemaMcp = z
             .optional()
             .describe('Maximum sample IDs returned per category/workspace (1..50, default: 20).'),
     })
-    .strict()
+    .partial()
+    .loose()
 
 export const GetConsolidationPlanSchema = z
     .object({
@@ -141,7 +142,7 @@ function executeGetConsolidationPlan(
         throw new ValidationError('workspace_id cannot be empty or whitespace.')
     }
     if (typeof context.db.getConsolidationPlan !== 'function') {
-        throw new Error('getConsolidationPlan is not supported by this database adapter.')
+        throw new QueryError('getConsolidationPlan is not supported by this database adapter.')
     }
     const plan = context.db.getConsolidationPlan({
         workspaceId: rawWs ?? '*',

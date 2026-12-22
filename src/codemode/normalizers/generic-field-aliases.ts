@@ -7,6 +7,7 @@ import {
     aliasValidationError,
     applyProjectNameAlias,
     normalizeProjectAliases,
+    WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS,
 } from './project-alias-helpers.js'
 
 export {
@@ -228,7 +229,8 @@ function firstDefined(record: Record<string, unknown> | undefined, keys: readonl
 
 export function extractMetadataContextAliases(
     obj: Record<string, unknown>,
-    allowWorkspaceHoist = true
+    allowWorkspaceHoist = true,
+    skipProjectNumberInjection = false
 ): void {
     const metadata = isRecord(obj['metadata']) ? obj['metadata'] : undefined
     const context = isRecord(obj['context']) ? obj['context'] : undefined
@@ -236,6 +238,7 @@ export function extractMetadataContextAliases(
     const hasTopProjectAlias =
         obj['project'] !== undefined || obj['project_name'] !== undefined || obj['projectName'] !== undefined
     if (
+        !skipProjectNumberInjection &&
         obj['project_number'] === undefined &&
         obj['projectNumber'] === undefined &&
         obj['project_id'] === undefined &&
@@ -383,7 +386,13 @@ export function coerceNumericStringIds(
             }
             const preserved = obj[key]
             Reflect.deleteProperty(obj, key)
-            if (applyProjectNameAlias(strVal, obj) !== 'applied') {
+            if (
+                applyProjectNameAlias(
+                    strVal,
+                    obj,
+                    methodName !== undefined && WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS.has(methodName)
+                ) !== 'applied'
+            ) {
                 obj[key] = preserved
                 return aliasValidationError(
                     `project_number '${strVal}' is not a number and does not match a registered project`,
@@ -407,7 +416,8 @@ export function normalizeGenericFieldAliases(
         obj['project'] !== undefined
     return normalizeProjectAliases(
         obj,
-        hasProjectAliasKey && (methodName === undefined || !isProjectRegistryMethodName(methodName))
+        hasProjectAliasKey && (methodName === undefined || !isProjectRegistryMethodName(methodName)),
+        methodName !== undefined && WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS.has(methodName)
     )
 }
 

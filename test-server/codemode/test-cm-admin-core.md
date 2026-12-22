@@ -130,12 +130,27 @@ const optBadThreshold = await mj.admin.optimizeDatabase({
   freelist_threshold: 1.5
 })
 
+// getConsolidationPlan (happy path + boundary checks)
+const planWs = await mj.admin.getConsolidationPlan({ workspace_id: "test-ws" })
+const planAll = await mj.admin.getConsolidationPlan({})
+const planBlankWs = await mj.admin.getConsolidationPlan({ workspace_id: "   " })
+const planBadOlder = await mj.admin.getConsolidationPlan({ older_than_days: 366 })
+const planBadOrphan = await mj.admin.getConsolidationPlan({ orphan_window_days: 91 })
+const planBadLimit = await mj.admin.getConsolidationPlan({ sample_limit: 51 })
+
 return {
   markStaleSuccess: markStale.success || markStale.code === "RESOURCE_NOT_FOUND",
   pruneSuccess: prune.success,
   pruneHasCounts: prune.prunedCount !== undefined,
   optDrySuccess: optDry.success && optDry.dryRun === true && optDry.integrityOk === true,
-  optBadRejected: optBadThreshold.success === false
+  optBadRejected: optBadThreshold.success === false,
+  planWsSuccess: planWs.success === true && planWs.workspaceId === "test-ws",
+  planAllSuccess: planAll.success === true && planAll.workspaceId === "*",
+  planBoundsRejected:
+    planBlankWs.success === false &&
+    planBadOlder.success === false &&
+    planBadOrphan.success === false &&
+    planBadLimit.success === false
 }
 ```
 
@@ -146,6 +161,9 @@ return {
 | `pruneHasCounts`      | `true`   |
 | `optDrySuccess`       | `true`   |
 | `optBadRejected`      | `true`   |
+| `planWsSuccess`       | `true`   |
+| `planAllSuccess`      | `true`   |
+| `planBoundsRejected`  | `true`   |
 
 ---
 
@@ -158,3 +176,4 @@ return {
 - `markAnchorsStale` successfully marks anchors as stale/invalidated (returning 1-hop `impacted_entries` on `invalidated` transitions) or safely ignores missing entries
 - `runAutoPrune` executes dry-run successfully and returns stats
 - `optimizeDatabase` executes `dry_run: true` returning integrity/FK/WAL/freelist stats and rejects invalid `freelist_threshold` values
+- `getConsolidationPlan` returns read-only consolidation plan for `{ workspace_id: "test-ws" }` and `{}` and rejects blank `workspace_id` / out-of-range bounds (`older_than_days`, `orphan_window_days`, `sample_limit`)

@@ -81,12 +81,18 @@ function matchRegistryKeyOrLeaf(
 
 export function applyProjectNameAlias(
     rawVal: unknown,
-    obj: Record<string, unknown>
+    obj: Record<string, unknown>,
+    skipProjectNumberInjection = false
 ): ProjectNameAliasResult {
     const existingProj = obj['project_number'] ?? obj['projectNumber'] ?? obj['project_id'] ?? obj['projectId']
     const num = canonicalAliasProject(rawVal)
     const strVal = typeof rawVal === 'string' || typeof rawVal === 'number' ? String(rawVal) : ''
     if (num !== undefined && strVal.trim() !== '') {
+        if (skipProjectNumberInjection) {
+            return {
+                conflict: `Project alias '${strVal.trim()}' cannot be used as a numeric project_number for this tool. Pass workspace_id instead.`,
+            }
+        }
         if (existingProj !== undefined) {
             const existingNum = canonicalAliasProject(existingProj)
             if (existingNum !== num) {
@@ -130,7 +136,7 @@ export function applyProjectNameAlias(
             conflict: `Project alias '${name}' (project #${String(projectNumber)}) conflicts with project_number '${formatScalarOrJson(existingProj)}'`,
         }
     }
-    if (projectNumber !== undefined && obj['project_number'] === undefined) {
+    if (!skipProjectNumberInjection && projectNumber !== undefined && obj['project_number'] === undefined) {
         obj['project_number'] = projectNumber
     }
     if (obj['workspace_id'] === undefined) {
@@ -337,9 +343,15 @@ function reconcileProjectNumberAliases(
     return undefined
 }
 
+export const WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS: ReadonlySet<string> = new Set([
+    'get_consolidation_plan',
+    'getConsolidationPlan',
+])
+
 export function normalizeProjectAliases(
     obj: Record<string, unknown>,
-    allowProjectAlias = true
+    allowProjectAlias = true,
+    skipProjectNumberInjection = false
 ): { error: Record<string, unknown> } | undefined {
     const wsErr = reconcileWorkspaceAliases(obj)
     if (wsErr !== undefined) return wsErr
@@ -348,7 +360,7 @@ export function normalizeProjectAliases(
     if (!allowProjectAlias) return undefined
     for (const projAlias of ['project_name', 'projectName', 'project'] as const) {
         if (obj[projAlias] === undefined) continue
-        const res = applyProjectNameAlias(obj[projAlias], obj)
+        const res = applyProjectNameAlias(obj[projAlias], obj, skipProjectNumberInjection)
         if (typeof res === 'object') return aliasValidationError(res.conflict)
         if (res === 'applied') Reflect.deleteProperty(obj, projAlias)
     }

@@ -15,6 +15,7 @@ import {
     captureActiveProjectRegistryState,
     restoreActiveProjectRegistryState,
     setActiveProjectRegistry,
+    WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS,
 } from '../../../codemode/normalizers/project-alias-helpers.js'
 import type { BriefingConfig } from '../../../handlers/resources/shared.js'
 import type { ToolHandlerConfig } from '../../../types/index.js'
@@ -157,7 +158,8 @@ function pickNonEmptyHint(
 function resolveProjectNumberFromHint(
     toolArgs: Record<string, unknown>,
     projectRegistry: ServerOptions['projectRegistry'],
-    suppressConfigFallback = false
+    suppressConfigFallback = false,
+    skipProjectNumberInjection = false
 ): void {
     // [INVARIANT] A `repo`/`project` string is only a lookup hint: `project_number` is assigned
     // solely after it resolves to a valid positive integer. Unresolved hints never leak
@@ -179,7 +181,7 @@ function resolveProjectNumberFromHint(
     if (repoHint === undefined) return
     const parsedHint = parseCanonicalPositiveInt(repoHint)
     if (parsedHint !== undefined) {
-        toolArgs['project_number'] = parsedHint
+        if (!skipProjectNumberInjection) toolArgs['project_number'] = parsedHint
         return
     }
 
@@ -198,7 +200,11 @@ function resolveProjectNumberFromHint(
     const sameWorkspace = existingWorkspace?.toLowerCase() === canonicalKey.toLowerCase()
     // A repo-name project_number may fill a missing workspace, not a different concrete one.
     // Explicit workspace `default` stays on that workspace.
-    if (entry?.project_number !== undefined && (workspaceMissing || sameWorkspace)) {
+    if (
+        !skipProjectNumberInjection &&
+        entry?.project_number !== undefined &&
+        (workspaceMissing || sameWorkspace)
+    ) {
         toolArgs['project_number'] = entry.project_number
     }
     if (workspaceMissing && entry !== undefined) {
@@ -283,7 +289,8 @@ export function normalizeAndAliasToolCall(
         resolveProjectNumberFromHint(
             normalized,
             registry,
-            isNetwork || suppressConfigFallback || isEffectiveNetworkTransport()
+            isNetwork || suppressConfigFallback || isEffectiveNetworkTransport(),
+            reqParams.name !== undefined && WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS.has(reqParams.name)
         )
     }
 }
@@ -420,7 +427,12 @@ export function healIncomingToolCallParams(
     if (errResp !== undefined) return errResp
     if (isPlainRecord(params.arguments)) {
         if (params.arguments !== argsAfterNormalize && !shouldSkipProjectHintInjection(params.name)) {
-            resolveProjectNumberFromHint(params.arguments, liveBriefing.projectRegistry, isNetwork)
+            resolveProjectNumberFromHint(
+                params.arguments,
+                liveBriefing.projectRegistry,
+                isNetwork,
+                params.name !== undefined && WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS.has(params.name)
+            )
         }
         ALREADY_HEALED_ARGS.add(params.arguments)
     }

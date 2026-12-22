@@ -13,7 +13,10 @@ import {
 } from './generic-field-aliases.js'
 import { synthesizeEntryMutationFields } from './entry-mutation-synthesis.js'
 import { CONFIG_METHODS } from './domain-tool-method-sets.js'
-import { isProjectRegistryMethodName } from './project-alias-helpers.js'
+import {
+    isProjectRegistryMethodName,
+    WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS,
+} from './project-alias-helpers.js'
 import { GITHUB_METHODS } from './github-and-backup-interceptions.js'
 import {
     BATCH_CREATE_ENTRY_METHODS,
@@ -205,7 +208,11 @@ function normalizePostGenericFields(methodName: string, obj: Record<string, unkn
             obj['repo'] = obj['repo_name']
             delete obj['repo_name']
         }
-    } else if (obj['repo'] !== undefined && obj['repo_name'] === undefined) {
+    } else if (
+        !WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS.has(methodName) &&
+        obj['repo'] !== undefined &&
+        obj['repo_name'] === undefined
+    ) {
         obj['repo_name'] = obj['repo']
         delete obj['repo']
     }
@@ -269,7 +276,11 @@ export function applyGenericInterceptions(
             !GIT_METHODS.has(methodName) &&
             !GITHUB_METHODS.has(methodName) &&
             !isProjectRegistryMethodName(methodName)
-        extractMetadataContextAliases(obj, allowWorkspaceHoist)
+        extractMetadataContextAliases(
+            obj,
+            allowWorkspaceHoist,
+            WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS.has(methodName)
+        )
     }
 
     const idError = coerceNumericStringIds(obj, methodName)

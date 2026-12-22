@@ -5,7 +5,22 @@ import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 function getNativeDb(db: DatabaseAdapter): BetterSqliteDb {
     return (db as unknown as { connection: { getNativeDb(): BetterSqliteDb } }).connection.getNativeDb()
 }
-import { getConsolidationTools } from '../../src/handlers/tools/admin/consolidation-tools.js'
+import {
+    getConsolidationTools,
+    GetConsolidationPlanSchema,
+    GetConsolidationPlanSchemaMcp,
+} from '../../src/handlers/tools/admin/consolidation-tools.js'
+import { normalizeAndAliasToolCall } from '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
+import {
+    coerceNumericStringIds,
+    extractMetadataContextAliases,
+    normalizeGenericFieldAliases,
+} from '../../src/codemode/normalizers/generic-field-aliases.js'
+import {
+    captureActiveProjectRegistryState,
+    restoreActiveProjectRegistryState,
+    setActiveProjectRegistry,
+} from '../../src/codemode/normalizers/project-alias-helpers.js'
 import { getLifecycleTools } from '../../src/handlers/tools/admin/lifecycle-tools.js'
 import { getAuditTrustTools } from '../../src/handlers/tools/audit-trust.js'
 import type { ToolContext } from '../../src/types/index.js'
@@ -170,6 +185,17 @@ describe('get_consolidation_plan, optimize_database auditLedgerHealth & list_aud
         expect(compaction.byWorkspace[0]?.sampleIds).toContain(oldCandidate.id)
         expect(compaction.byWorkspace[0]?.sampleIds).not.toContain(oldKept.id)
 
+        const recentOrphans = res['recentOrphans'] as {
+            windowDays: number
+            totalOrphans: number
+            byWorkspace: { workspaceId: string; count: number; sampleIds: number[] }[]
+        }
+        const allOrphanIds = recentOrphans.byWorkspace.flatMap((w) => w.sampleIds)
+        expect(recentOrphans.totalOrphans).toBe(2)
+        expect(allOrphanIds).toContain(e1.id)
+        expect(allOrphanIds).not.toContain(linkedA.id)
+        expect(allOrphanIds).not.toContain(linkedB.id)
+
         const synonyms = res['synonymTagGroups'] as { totalGroups: number }
         expect(synonyms.totalGroups).toBe(1)
 
@@ -225,5 +251,77 @@ describe('get_consolidation_plan, optimize_database auditLedgerHealth & list_aud
             .all('repo-a', '2026-12-01T00:00:00.000Z') as { detail: string }[]
         const details = plan.map((r) => r.detail).join(' | ')
         expect(details).toContain('idx_audit_runs_ws_at')
+    })
+
+    it('uses relaxed .partial().loose() MCP schema and strict handler schema, skips project_number injection on project alias healing, and throws QueryError when adapter lacks getConsolidationPlan', async () => {
+        // 1. Relaxed MCP schema accepts unknown keys so they reach formatHandlerError
+        expect(GetConsolidationPlanSchemaMcp.safeParse({ unknown_key: 1 }).success).toBe(true)
+        // Strict handler schema rejects unknown keys (including project_number)
+        expect(GetConsolidationPlanSchema.safeParse({ workspace_id: 'repo-a', project_number: 5 }).success).toBe(false)
+
+        // 2. Direct MCP call-arg-normalizer resolves workspace_id from project alias WITHOUT injecting project_number
+        const reqParams = {
+            name: 'get_consolidation_plan',
+            arguments: { project: 'repo-a' } as Record<string, unknown>,
+        }
+        normalizeAndAliasToolCall(reqParams, REGISTRY, true)
+        expect(reqParams.arguments['workspace_id']).toBe('repo-a')
+        expect(reqParams.arguments['project_number']).toBeUndefined()
+
+        // 3. Code Mode generic-field-aliases resolves workspace_id without injecting project_number
+        const snapshot = captureActiveProjectRegistryState()
+        setActiveProjectRegistry(REGISTRY)
+        try {
+            const cmArgs: Record<string, unknown> = { project: 'repo-a' }
+            const cmErr = normalizeGenericFieldAliases(cmArgs, 'getConsolidationPlan')
+            expect(cmErr).toBeUndefined()
+            expect(cmArgs['workspace_id']).toBe('repo-a')
+            expect(cmArgs['project_number']).toBeUndefined()
+
+            // 3b. Direct MCP numeric project hint does not inject project_number
+            const numericHintParams = {
+                name: 'get_consolidation_plan',
+                arguments: { project: '5' } as Record<string, unknown>,
+            }
+            normalizeAndAliasToolCall(numericHintParams, REGISTRY, true)
+            expect(numericHintParams.arguments['project_number']).toBeUndefined()
+
+            // 3c. Code Mode extractMetadataContextAliases skips hoisting project_number when opted out
+            const metaArgs: Record<string, unknown> = { metadata: { project_number: 5, workspace_id: 'repo-a' } }
+            extractMetadataContextAliases(metaArgs, true, true)
+            expect(metaArgs['project_number']).toBeUndefined()
+            expect(metaArgs['workspace_id']).toBe('repo-a')
+
+            // 3d. Code Mode coerceNumericStringIds does not inject numeric project_number for registered name
+            const coerceArgs: Record<string, unknown> = { project_number: 'repo-a' }
+            const coerceErr = coerceNumericStringIds(coerceArgs, 'getConsolidationPlan')
+            expect(coerceErr).toBeUndefined()
+            expect(coerceArgs['project_number']).toBeUndefined()
+            expect(coerceArgs['workspace_id']).toBe('repo-a')
+        } finally {
+            restoreActiveProjectRegistryState(snapshot)
+        }
+
+        // 4. Explicit project_number still fails closed with VALIDATION_ERROR
+        const tool = getConsolidationTools(makeContext()).find((t) => t.name === 'get_consolidation_plan')!
+        const explicitProj = (await tool.handler({ workspace_id: 'repo-a', project_number: 5 })) as {
+            success: boolean
+            code: string
+        }
+        expect(explicitProj.success).toBe(false)
+        expect(explicitProj.code).toBe('VALIDATION_ERROR')
+
+        // 5. Missing db.getConsolidationPlan throws QueryError (QUERY_ERROR, not INTERNAL_ERROR)
+        const noOpCtx = {
+            db: {},
+            config: { projectRegistry: REGISTRY },
+        } as unknown as ToolContext
+        const noOpTool = getConsolidationTools(noOpCtx).find((t) => t.name === 'get_consolidation_plan')!
+        const noOpRes = (await noOpTool.handler({ workspace_id: 'repo-a' })) as {
+            success: boolean
+            code: string
+        }
+        expect(noOpRes.success).toBe(false)
+        expect(noOpRes.code).toBe('QUERY_FAILED')
     })
 })

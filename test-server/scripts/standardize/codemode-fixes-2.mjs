@@ -456,11 +456,11 @@ export function applyCodemodeFixes2(file, fixedContent) {
       )
       .replace(
         /\| List audit runs\s*\|[^\n]+/,
-        '| List audit runs       | `mj.git.listAuditRuns({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", model: "Gemini 4 Neon (Medium)", limit: 5 })` | Lists recorded audit runs matching `model` sorted `audited_at DESC, id DESC` (`runs`, `total`) |'
+        '| List audit runs       | `mj.git.listAuditRuns({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", model: "Gemini 4 Neon (Medium)", since: "2026-01-01", limit: 5 })` | Lists recorded audit runs matching `model` and `audited_at >= since` sorted `audited_at DESC, id DESC` (`runs`, `total`) |'
       )
       .replace(
         /- \*\*Numeric & monotonic bounds:\*\* [^\n]+/,
-        '- **Numeric & monotonic bounds:** `maxCount` rejects `0`, `-1`, `\'abc\'`, and `> 10000` (`> 5000` for `getUnreleasedCommits`); `checkEntryStaleness` rejects `entry_id <= 0`, non-integer `entry_id`, `limit <= 0`, and `limit > 50`; `recordAuditRun` rejects `outcome: "converged"` with `pass_count: 1` or non-zero `open_counts` (including `low`), `outcome: "findings_open"` with zero `open_counts`, and foreign/missing `entry_id` (`RESOURCE_NOT_FOUND`), auto-infers `tier: "domain"` for built-in `KNOWN_DOMAIN_AUDIT_SET` slugs (`test-audit`, `dynamic-test`, `fuzz-test`, etc.), and normalizes `open_counts.medium` → `moderate`; `listAuditRuns` rejects `limit: 0` / `501`.'
+        '- **Numeric & monotonic bounds:** `maxCount` rejects `0`, `-1`, `\'abc\'`, and `> 10000` (`> 5000` for `getUnreleasedCommits`); `checkEntryStaleness` rejects `entry_id <= 0`, non-integer `entry_id`, `entry_ids: []` / `> 25`, invalid `status_filter`, mutual-exclusion combos (`entry_id` + `entry_ids` or `status_filter`, `entry_ids` + `status_filter`), `limit <= 0`, and `limit > 50`; `recordAuditRun` rejects `outcome: "converged"` with `pass_count: 1` or non-zero `open_counts` (including `low`), `outcome: "findings_open"` with zero `open_counts`, and foreign/missing `entry_id` (`RESOURCE_NOT_FOUND`), auto-infers `tier: "domain"` for built-in `KNOWN_DOMAIN_AUDIT_SET` slugs (`test-audit`, `dynamic-test`, `fuzz-test`, etc.), and normalizes `open_counts.medium` → `moderate`; `listAuditRuns` rejects `limit: 0` / `501` and invalid `since` values (`"2026-02-30"`, `"bad-date"`).'
       )
       .replace(
         /- \*\*String & git safety guards:\*\* [^\n]+/,

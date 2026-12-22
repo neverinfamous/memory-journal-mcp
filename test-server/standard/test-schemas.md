@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Output Schemas
 
-**Scope:** Verify all 115 outputSchema tools return `structuredContent` (not raw text). `mj_execute_code` is intentionally excluded (116 total tools) — its dynamic return type produces a bare `{}` JSON Schema that crashes clients processing `structuredContent`.
+**Scope:** Verify all 116 outputSchema tools return `structuredContent` (not raw text). `mj_execute_code` is intentionally excluded (117 total tools) — its dynamic return type produces a bare `{}` JSON Schema that crashes clients processing `structuredContent`.
 
 **Prerequisites:**
 
@@ -22,7 +22,7 @@
 
 ## Phase 9: outputSchema Validation
 
-> **Efficiency Update:** Instead of manually testing 115 outputSchema tools sequentially, use the dedicated programmatic verification script.
+> **Efficiency Update:** Instead of manually testing 116 outputSchema tools sequentially, use the dedicated programmatic verification script.
 
 Run the automated Vitest and Playwright schema verification checks to ensure all exported tools (except `mj_execute_code`) define strict `outputSchema` and advertise them over `tools/list`:
 

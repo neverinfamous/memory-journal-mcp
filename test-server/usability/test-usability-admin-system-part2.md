@@ -15,6 +15,7 @@ Use the following tools in this test pass:
 - Do not perfectly structure your initial calls. Act intuitively as an agent.
 - Try natural, ambiguous scripting (e.g., guessing property names, forgetting `await`, assuming incorrect return types like arrays instead of objects).
 - Explicitly test alias mappings if applicable (e.g., passing `keep`, `path`, `q`, `mode`, `text`, `message`, or `description`).
+- For `get_consolidation_plan`, fuzz numeric bounds (`older_than_days: 0/366`, `orphan_window_days: 0/91`, `sample_limit: 0/51`), blank `workspace_id: "   "`, `project`/`repo` aliases (verifying no `project_number` injection), camelCase keys (`olderThanDays`, `sampleLimit`), and explicit `project_number` rejection with `use_test_db: true`.
 - Try to execute MCP Prompts as if they were tools to verify that the server heals this.
 - For mutation/destructive tools, call them without expected constraints (like omitting `expected_version`) to test optimistic concurrency and explicit traps.
 - Do not try to bypass the sandbox, simply test the API surface.

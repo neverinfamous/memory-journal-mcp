@@ -111,7 +111,7 @@ Control which tools and tool groups are exposed using `MEMORY_JOURNAL_MCP_TOOL_F
 | `analytics` | Statistics, cross-project insights |
 | `relationships` | Link/unlink entries, visualize graphs (`include_content: false` default, `source: "team"`) |
 | `io` | JSON/Markdown export, Markdown directory import/export, and external import (Notion, Obsidian, Logseq) |
-| `admin` | Update configuration, project registry, update, delete, restore, rebuild/add to vector index, merge tags, audit log, auto-prune, optimize_database, bulk ops |
+| `admin` | Update configuration, project registry, update, delete, restore, rebuild/add to vector index, merge tags, audit log, auto-prune, optimize_database, get_consolidation_plan, bulk ops |
 | `github` | Issues, PRs, context, Kanban & **Project creation**, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews** |
 | `git` | Commit history, search, release info, patterns, staleness, audit-driven trust |
 | `backup` | Backup, list, restore, cleanup |
