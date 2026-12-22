@@ -416,6 +416,7 @@ export const agentExecCliArgsSchema = z.object({
   payload: NON_BLANK_CLI_STRING.optional(),
   base64: NON_BLANK_CLI_STRING.optional(),
   payloadPath: NON_BLANK_CLI_PATH.optional(),
+  'stdin-json': z.boolean().optional(),
   target: safeString.max(1024).optional(),
   cwd: safePathString.refine(val => val.trim().length > 0, "cwd must not be empty").optional(),
   timeout: z.union([z.string(), z.number()]).optional(),
