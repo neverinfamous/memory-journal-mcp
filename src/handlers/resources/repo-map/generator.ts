@@ -131,6 +131,15 @@ async function validateRepoRootPathAsync(params: GenerateRepoMapParams): Promise
     }
 }
 
+function buildAllowedRootsCacheKey(allowedIoRoots?: readonly string[]): string {
+    if (allowedIoRoots === undefined || allowedIoRoots.length === 0) return ''
+    const isWin = process.platform === 'win32'
+    const normalized = allowedIoRoots
+        .filter((r) => r.length > 0)
+        .map((r) => (isWin ? r.replace(/\\/g, '/').toLowerCase() : r))
+    return [...new Set(normalized)].sort().join('\x1f')
+}
+
 export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Promise<string> {
     const canonicalRoot = await validateRepoRootPathAsync(params)
 
@@ -138,7 +147,9 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
     if (!sub.ok) throw new ProtocolError(ProtocolErrorCode.InvalidParams, sub.error)
 
     const rootKey = process.platform === 'win32' ? canonicalRoot.toLowerCase() : canonicalRoot
-    const cacheKey = `${rootKey}\0${sub.relPosix}\0${String(params.options.depth)}`
+    const rootsKey = buildAllowedRootsCacheKey(params.allowedIoRoots)
+    const gitCacheKey = `${rootKey}\0${rootsKey}`
+    const cacheKey = `${rootKey}\0${sub.relPosix}\0${String(params.options.depth)}\0${rootsKey}`
     const skipCache = params.skipCache === true
     const cached = skipCache ? undefined : getCachedScan(cacheKey)
 
@@ -147,7 +158,7 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
     if (cached !== undefined) {
         scan = cached.scan
         gitRecency = await resolveGitRecencyCached(
-            rootKey,
+            gitCacheKey,
             canonicalRoot,
             params.options.includeGit,
             skipCache,
@@ -174,7 +185,7 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
                 return { tree: treeRes, staticRoot: staticRes, headerLabelsUsed: used }
             })(),
             resolveGitRecencyCached(
-                rootKey,
+                gitCacheKey,
                 canonicalRoot,
                 params.options.includeGit,
                 skipCache,
