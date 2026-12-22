@@ -8,7 +8,7 @@ This prompt instructs you to organically test the structural boundaries, data in
 
 Use the following tools in this test pass:
 
-`search_audit_log`, `update_configuration`
+`get_consolidation_plan`, `search_audit_log`, `update_configuration`
 
 **Instructions:**
 

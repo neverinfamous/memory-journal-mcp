@@ -582,7 +582,8 @@
     ],
     "get_consolidation_plan": [
       "test-cm-admin-core.md",
-      "test-tool-group-admin-part4.md"
+      "test-tool-group-admin-part4.md",
+      "test-usability-admin-system-part2.md"
     ],
     "optimize_database": [
       "test-cm-admin-core.md",
