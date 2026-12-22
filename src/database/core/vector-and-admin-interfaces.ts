@@ -180,10 +180,28 @@ export interface DataLifecycleResult {
     }
 }
 
+import type { RegistryEntry } from '../../utils/workspace-registry-match.js'
+import type {
+    AuditLedgerAnomaly,
+    AuditLedgerHealth,
+    ConsolidationPlanOptions,
+    ConsolidationPlanResult,
+    WorkspaceBacklogSummary,
+} from '../sqlite-adapter/consolidation-plan.js'
+
+export type {
+    AuditLedgerAnomaly,
+    AuditLedgerHealth,
+    ConsolidationPlanOptions,
+    ConsolidationPlanResult,
+    WorkspaceBacklogSummary,
+}
+
 export interface OptimizeDatabaseOptions {
     vacuum?: 'auto' | 'always' | 'never' | undefined
     freelistThreshold?: number | undefined
     dryRun?: boolean | undefined
+    projectRegistry?: Record<string, RegistryEntry | undefined> | undefined
 }
 
 export interface OptimizeDatabaseResult {
@@ -209,6 +227,7 @@ export interface OptimizeDatabaseResult {
     freelistCountBefore: number
     freelistCountAfter: number
     dryRun: boolean
+    auditLedgerHealth?: AuditLedgerHealth | undefined
 }
 
 export interface RelationshipHubRow {
@@ -282,6 +301,7 @@ export interface IDatabaseVectorAndAdminAdapter {
     // Auto-Prune & Maintenance
     executeDataLifecycle(options: DataLifecycleOptions): DataLifecycleResult
     optimizeDatabase?(options?: OptimizeDatabaseOptions): OptimizeDatabaseResult
+    getConsolidationPlan?(options?: ConsolidationPlanOptions): ConsolidationPlanResult
     executeInTransaction<T>(cb: () => T): T
     getRelationshipHubs(limit: number, workspaceId?: string): RelationshipHubRow[]
     getOrphanCount(workspaceId?: string): number

@@ -167,6 +167,23 @@ export const RunAutoPruneSchemaMcp = z
     })
     .strict()
 
+export const AuditLedgerAnomalySchema = z.object({
+    workspaceId: z.string(),
+    projectNumber: z.number().nullable(),
+    expectedProjectNumber: z.number().nullable(),
+    auditKind: z.string(),
+    runCount: z.number(),
+    kind: z.enum(['rogue_slug', 'scope_mismatch', 'unregistered_workspace']),
+})
+
+export const AuditLedgerHealthSchema = z.object({
+    checked: z.boolean(),
+    rogueSlugCount: z.number(),
+    scopeMismatchCount: z.number(),
+    openCriticalRunCount: z.number(),
+    anomalies: z.array(AuditLedgerAnomalySchema),
+})
+
 const DatabaseOptimizeMetricsSchema = z.object({
     integrityOk: z.boolean(),
     integrityErrors: z.array(z.string()).optional(),
@@ -190,6 +207,7 @@ const DatabaseOptimizeMetricsSchema = z.object({
     freelistCountBefore: z.number(),
     freelistCountAfter: z.number(),
     dryRun: z.boolean(),
+    auditLedgerHealth: AuditLedgerHealthSchema.optional(),
 })
 
 export const OptimizeDatabaseSchema = z
@@ -250,6 +268,7 @@ export const OptimizeDatabaseOutputSchema = z
         freelistCountBefore: z.number().optional(),
         freelistCountAfter: z.number().optional(),
         dryRun: z.boolean().optional(),
+        auditLedgerHealth: AuditLedgerHealthSchema.optional(),
         error: z.string().optional(),
     })
     .extend(ErrorFieldsMixin.shape)

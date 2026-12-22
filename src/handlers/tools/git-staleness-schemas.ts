@@ -28,6 +28,24 @@ export const CheckEntryStalenessInputSchemaMcp = z
         entryId: relaxedNumber()
             .optional()
             .describe('The ID of the journal entry to check (alias for entry_id)'),
+        entry_ids: z
+            .array(relaxedNumber())
+            .max(25)
+            .optional()
+            .describe('Explicit batch of entry IDs to check (1-25; mutually exclusive with entry_id and status_filter).'),
+        entryIds: z
+            .array(relaxedNumber())
+            .max(25)
+            .optional()
+            .describe('Alias for entry_ids (explicit batch of 1-25 entry IDs to check).'),
+        status_filter: z
+            .enum(['pending', 'stale', 'all'])
+            .optional()
+            .describe("Filter anchor statuses during workspace scans when entry_id/entry_ids are omitted ('pending' | 'stale' | 'all', default: 'all')."),
+        statusFilter: z
+            .enum(['pending', 'stale', 'all'])
+            .optional()
+            .describe('Alias for status_filter.'),
         workspace_id: z
             .string()
             .optional()
@@ -77,6 +95,10 @@ export const CheckEntryStalenessParseSchema = z
     .object({
         entry_id: coercedPositiveInt.optional(),
         entryId: coercedPositiveInt.optional(),
+        entry_ids: z.array(coercedPositiveInt).min(1).max(25).optional(),
+        entryIds: z.array(coercedPositiveInt).min(1).max(25).optional(),
+        status_filter: z.enum(['pending', 'stale', 'all']).optional(),
+        statusFilter: z.enum(['pending', 'stale', 'all']).optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
         workspaceId: strictNonBlankString('workspaceId', 255).optional(),
         project_number: coercedPositiveInt.optional(),
@@ -105,6 +127,32 @@ export function assertNoStalenessAliasConflicts(
         parsed.entry_id !== parsed.entryId
     ) {
         throw new ValidationError("Conflicting values provided for 'entry_id' and 'entryId'.")
+    }
+    if (
+        parsed.entry_ids !== undefined &&
+        parsed.entryIds !== undefined &&
+        (parsed.entry_ids.length !== parsed.entryIds.length ||
+            parsed.entry_ids.some((id, idx) => id !== parsed.entryIds?.[idx]))
+    ) {
+        throw new ValidationError("Conflicting values provided for 'entry_ids' and 'entryIds'.")
+    }
+    const hasSingleId = parsed.entry_id !== undefined || parsed.entryId !== undefined
+    const hasBatchIds = parsed.entry_ids !== undefined || parsed.entryIds !== undefined
+    if (hasSingleId && hasBatchIds) {
+        throw new ValidationError("Cannot specify both 'entry_id' and 'entry_ids' in the same call.")
+    }
+    if (
+        parsed.status_filter !== undefined &&
+        parsed.statusFilter !== undefined &&
+        parsed.status_filter !== parsed.statusFilter
+    ) {
+        throw new ValidationError("Conflicting values provided for 'status_filter' and 'statusFilter'.")
+    }
+    const resolvedStatusFilter = parsed.status_filter ?? parsed.statusFilter
+    if (resolvedStatusFilter !== undefined && (hasSingleId || hasBatchIds)) {
+        throw new ValidationError(
+            "'status_filter' applies only to workspace scans when 'entry_id' and 'entry_ids' are omitted."
+        )
     }
     if (
         parsed.project_number !== undefined &&

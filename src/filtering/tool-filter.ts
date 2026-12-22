@@ -327,6 +327,7 @@ const READONLY_ADMIN_TOOLS = new Set<string>([
     'get_project',
     'list_projects',
     'search_audit_log',
+    'get_consolidation_plan',
 ])
 
 // [INVARIANT] Must stay in sync with every `readOnlyHint: false` tool (excluding `ALWAYS_ENABLED_TOOLS`),

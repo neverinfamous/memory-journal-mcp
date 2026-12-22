@@ -1,0 +1,229 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import type { Database as BetterSqliteDb } from 'better-sqlite3'
+import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+
+function getNativeDb(db: DatabaseAdapter): BetterSqliteDb {
+    return (db as unknown as { connection: { getNativeDb(): BetterSqliteDb } }).connection.getNativeDb()
+}
+import { getConsolidationTools } from '../../src/handlers/tools/admin/consolidation-tools.js'
+import { getLifecycleTools } from '../../src/handlers/tools/admin/lifecycle-tools.js'
+import { getAuditTrustTools } from '../../src/handlers/tools/audit-trust.js'
+import type { ToolContext } from '../../src/types/index.js'
+import type { RegistryEntry } from '../../src/utils/workspace-registry-match.js'
+
+const REGISTRY: Record<string, RegistryEntry> = {
+    'repo-a': {
+        path: '/tmp/secret-local-path/repo-a',
+        project_number: 5,
+        audit_profile: ['doc-audit', 'test-audit'],
+    },
+    'repo-b': {
+        path: '/tmp/secret-local-path/repo-b',
+        project_number: 9,
+        audit_profile: ['doc-audit'],
+    },
+}
+
+describe('get_consolidation_plan, optimize_database auditLedgerHealth & list_audit_runs since', () => {
+    let db: DatabaseAdapter
+
+    beforeEach(async () => {
+        db = new DatabaseAdapter(':memory:')
+        await db.initialize()
+    })
+
+    afterEach(() => {
+        db.close()
+    })
+
+    function makeContext(): ToolContext {
+        return {
+            db,
+            config: {
+                projectRegistry: REGISTRY,
+                defaultWorkspaceId: 'repo-a',
+                defaultProjectNumber: 5,
+            },
+        } as unknown as ToolContext
+    }
+
+    it('detects scope mismatches, non-primary types, failed trust, >14d compaction, 14d orphans, synonym tags, and audit ledger anomalies without leaking paths', async () => {
+        const nativeDb = getNativeDb(db)
+        const oldTs = new Date(Date.now() - 20 * 86_400_000).toISOString()
+        const recentTs = new Date(Date.now() - 2 * 86_400_000).toISOString()
+
+        // 1. Default workspace + wrong project_number
+        const e1 = db.createEntry({
+            content: 'Unassigned default entry',
+            entryType: 'other',
+            workspaceId: 'default',
+            projectNumber: 1,
+            validationStatus: 'failed',
+            trustScore: 0.75,
+            tags: ['My_Tag'],
+        })
+        // 2. Wrong project_number on registered repo-a (expected 5, got 99) + synonym tag
+        db.createEntry({
+            content: 'Misattributed repo-a entry',
+            entryType: 'technical_note',
+            workspaceId: 'repo-a',
+            projectNumber: 99,
+            tags: ['my-tags'],
+        })
+        // 3. Old compaction candidate (>14d, not protected)
+        const oldCandidate = db.createEntry({
+            content: 'Old episodic note',
+            entryType: 'technical_note',
+            workspaceId: 'repo-a',
+            projectNumber: 5,
+            tags: ['feature-x'],
+        })
+        nativeDb.prepare('UPDATE memory_journal SET timestamp = ? WHERE id = ?').run(oldTs, oldCandidate.id)
+
+        // 4. Old protected entry (>14d, tagged keep -> excluded from compaction)
+        const oldKept = db.createEntry({
+            content: 'Old kept note',
+            entryType: 'technical_note',
+            workspaceId: 'repo-a',
+            projectNumber: 5,
+            tags: ['keep'],
+        })
+        nativeDb.prepare('UPDATE memory_journal SET timestamp = ? WHERE id = ?').run(oldTs, oldKept.id)
+
+        // 5. Recent linked pair vs recent orphan
+        const linkedA = db.createEntry({
+            content: 'Linked A',
+            entryType: 'technical_note',
+            workspaceId: 'repo-a',
+            projectNumber: 5,
+        })
+        const linkedB = db.createEntry({
+            content: 'Linked B',
+            entryType: 'technical_note',
+            workspaceId: 'repo-a',
+            projectNumber: 5,
+        })
+        nativeDb.prepare('UPDATE memory_journal SET timestamp = ? WHERE id IN (?, ?)').run(recentTs, linkedA.id, linkedB.id)
+        db.linkEntries(linkedA.id, linkedB.id, 'references', undefined, 'repo-a')
+
+        // 6. Seed audit_runs with 1 valid run, 1 rogue slug, and 1 scope mismatch
+        db.recordAuditRun({
+            workspaceId: 'repo-a',
+            projectNumber: 5,
+            auditKind: 'doc-audit',
+            tier: 'supplementary',
+            scopePaths: ['README.md'],
+            headSha: 'aaaa1111',
+            passCount: 2,
+            outcome: 'converged',
+            openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+            auditedAt: '2026-12-10T00:00:00.000Z',
+        })
+        db.recordAuditRun({
+            workspaceId: 'repo-a',
+            projectNumber: 5,
+            auditKind: 'rogue-audit-slug',
+            tier: 'domain',
+            scopePaths: ['src/index.ts'],
+            headSha: 'bbbb2222',
+            passCount: 1,
+            outcome: 'findings_open',
+            openCounts: { critical: 1, high: 0, moderate: 0, low: 0 },
+            auditedAt: '2026-12-20T00:00:00.000Z',
+        })
+        db.recordAuditRun({
+            workspaceId: 'repo-b',
+            projectNumber: 77,
+            auditKind: 'doc-audit',
+            tier: 'supplementary',
+            scopePaths: ['README.md'],
+            headSha: 'cccc3333',
+            passCount: 1,
+            outcome: 'passed',
+            openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+            auditedAt: '2026-12-21T00:00:00.000Z',
+        })
+
+        const ctx = makeContext()
+        const planTool = getConsolidationTools(ctx).find((t) => t.name === 'get_consolidation_plan')!
+        const res = (await planTool.handler({ workspace_id: '*' })) as Record<string, unknown>
+
+        expect(res['success']).toBe(true)
+        expect(JSON.stringify(res)).not.toContain('secret-local-path')
+
+        const scopeMismatches = res['scopeMismatches'] as { count: number }
+        expect(scopeMismatches.count).toBe(2)
+
+        const nonPrimary = res['nonPrimaryTypes'] as { count: number; byType: Record<string, number> }
+        expect(nonPrimary.count).toBe(1)
+        expect(nonPrimary.byType['other']).toBe(1)
+
+        const failedTrust = res['failedNonZeroTrust'] as { count: number; sample: { id: number }[] }
+        expect(failedTrust.count).toBe(1)
+        expect(failedTrust.sample[0]?.id).toBe(e1.id)
+
+        const compaction = res['compactionBacklog'] as {
+            totalCandidates: number
+            byWorkspace: { workspaceId: string; count: number; sampleIds: number[] }[]
+        }
+        expect(compaction.totalCandidates).toBe(1)
+        expect(compaction.byWorkspace[0]?.sampleIds).toContain(oldCandidate.id)
+        expect(compaction.byWorkspace[0]?.sampleIds).not.toContain(oldKept.id)
+
+        const synonyms = res['synonymTagGroups'] as { totalGroups: number }
+        expect(synonyms.totalGroups).toBe(1)
+
+        const ledger = res['auditLedgerHealth'] as {
+            checked: boolean
+            rogueSlugCount: number
+            scopeMismatchCount: number
+            openCriticalRunCount: number
+        }
+        expect(ledger.checked).toBe(true)
+        expect(ledger.rogueSlugCount).toBe(1)
+        expect(ledger.scopeMismatchCount).toBe(1)
+        expect(ledger.openCriticalRunCount).toBe(1)
+
+        // Verify optimize_database surfaces advisory auditLedgerHealth without failing integrityOk
+        const optTool = getLifecycleTools(ctx).find((t) => t.name === 'optimize_database')!
+        const optRes = (await optTool.handler({ target: 'personal', dry_run: true })) as Record<string, unknown>
+        expect(optRes['success']).toBe(true)
+        expect(optRes['integrityOk']).toBe(true)
+        const optLedger = optRes['auditLedgerHealth'] as typeof ledger
+        expect(optLedger.rogueSlugCount).toBe(1)
+        expect(optLedger.scopeMismatchCount).toBe(1)
+
+        // Verify list_audit_runs since filter (ISO-8601)
+        const listTool = getAuditTrustTools(ctx).find((t) => t.name === 'list_audit_runs')!
+        const sinceRes = (await listTool.handler({
+            workspace_id: '*',
+            since: '2026-12-19T00:00:00Z',
+        })) as { success: boolean; total: number; runs: { head_sha: string }[] }
+        expect(sinceRes.success).toBe(true)
+        expect(sinceRes.total).toBe(2)
+        expect(sinceRes.runs.map((r) => r.head_sha)).toEqual(['cccc3333', 'bbbb2222'])
+
+        // Invalid since timestamp fails closed
+        const badSince = (await listTool.handler({
+            workspace_id: '*',
+            since: 'not-a-date',
+        })) as { success: boolean; code: string }
+        expect(badSince.success).toBe(false)
+        expect(badSince.code).toBe('VALIDATION_ERROR')
+    })
+
+    it('uses idx_audit_runs_ws_at index for list_audit_runs with workspace_id + since', () => {
+        const nativeDb = getNativeDb(db)
+        const plan = nativeDb
+            .prepare(
+                `EXPLAIN QUERY PLAN
+                 SELECT id FROM audit_runs
+                 WHERE workspace_id = ? AND audited_at >= ?
+                 ORDER BY audited_at DESC, id DESC
+                 LIMIT 50 OFFSET 0`
+            )
+            .all('repo-a', '2026-12-01T00:00:00.000Z') as { detail: string }[]
+        const details = plan.map((r) => r.detail).join(' | ')
+        expect(details).toContain('idx_audit_runs_ws_at')
+    })
+})

@@ -3,7 +3,13 @@ import type {
     Relationship,
     RelationshipType,
 } from '../../types/index.js'
-import type { IDatabaseAdapter, OptimizeDatabaseOptions, OptimizeDatabaseResult } from '../core/interfaces.js'
+import type {
+    ConsolidationPlanOptions,
+    ConsolidationPlanResult,
+    IDatabaseAdapter,
+    OptimizeDatabaseOptions,
+    OptimizeDatabaseResult,
+} from '../core/interfaces.js'
 import type {
     ActiveThreadRow,
     DecisionConflictPair,
@@ -338,6 +344,10 @@ export class AdapterDelegates extends AdapterBaseDelegates {
 
     optimizeDatabase(options?: OptimizeDatabaseOptions): OptimizeDatabaseResult {
         return this.maintenanceOps.optimizeDatabase(options)
+    }
+
+    getConsolidationPlan(options?: ConsolidationPlanOptions): ConsolidationPlanResult {
+        return this.maintenanceOps.getConsolidationPlan(options)
     }
 
     // Insights & Analytics

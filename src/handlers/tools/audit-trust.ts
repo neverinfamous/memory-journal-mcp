@@ -384,6 +384,7 @@ function executeListAuditRuns(
             ...(parsed.tier !== undefined ? { tier: parsed.tier } : {}),
             ...(parsed.outcome !== undefined ? { outcome: parsed.outcome } : {}),
             ...(parsed.model !== undefined ? { model: parsed.model } : {}),
+            ...(parsed.since !== undefined ? { since: parsed.since } : {}),
             limit,
             offset,
         })

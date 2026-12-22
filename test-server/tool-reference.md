@@ -127,7 +127,8 @@ Entry mutations, vector index management, tag maintenance, and audit log search.
 | `batch_update_entries` | Update multiple existing journal entries in a single transaction (Max 50 per batch; supports per-item `anchors` replacement with vector re-indexing and optional per-item `auto_index` override default `true`). Pass `expected_version` per entry for optimistic locking. |
 | `batch_delete_entries` | Delete multiple existing journal entries in a single transaction (Max 50 per batch).                                                                                    |
 | `run_auto_prune`       | Manually trigger the auto-prune background job to soft-delete or hard-delete stale entries based on importance thresholds and configured intervals (`target`: `'personal'` \| `'team'` \| `'both'`). Supports `dry_run` preview mode; concurrent live calls on the same adapter return fail-fast `CONFLICT` (`alreadyInProgress: true`; `dry_run: true` skips the guard). |
-| `optimize_database`    | Run physical SQLite integrity/foreign-key checks, prune dead zero-usage tags, clean stale vectors, compact FTS5 indexes, refresh query planner stats, checkpoint WAL, and conditionally `VACUUM`. |
+| `optimize_database`    | Run physical SQLite integrity/foreign-key checks, prune dead zero-usage tags, clean stale vectors, compact FTS5 indexes, refresh query planner stats, checkpoint WAL, and conditionally `VACUUM` (plus advisory `auditLedgerHealth` on Personal DB). |
+| `get_consolidation_plan` | Run a deterministic, read-only SQLite scan returning scope mismatches, non-primary entry types, failed non-zero trust rows, `>14d` compaction backlogs, recent `14d` orphans, synonym tag clusters, and `audit_runs` ledger anomalies. |
 | `search_audit_log`     | Search operational telemetry audit logs by tool name, user, date range, status, or category. Returns the most recent matches up to the limit.                          |
 
 ---

@@ -1,5 +1,5 @@
 /**
- * Snippet builders for the optimize-journal prompt (database health stats, unverified entries).
+ * Snippet and section builders for the optimize-journal prompt (database health stats, unverified entries, workflow body, and standards/scripts).
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
@@ -365,11 +365,22 @@ An entry is considered incomplete and worthy of auditing/enrichment if it lacks 
 
 ---
 
-## Code Mode Inspection & Graph Dump Scripts
-Do NOT use \`search_entries\` to dump the database. Use these pre-optimized Code Mode scripts in \`mj_execute_code\` for fast, sandboxed execution:
+## Code Mode Contract & Consolidation Scripts
+Do NOT use \`search_entries\` to dump the database. Follow these Code Mode contracts:
+- Pass \`readonly: true\` on wildcard (\`workspace_id: '*'\`) read scans; pass concrete \`workspace_id\` + \`project_number\` on mutating calls (\`checkEntryStaleness\` is mutating — run outside \`readonly: true\`; supports batch \`entry_ids\` \`1..25\` or scan \`status_filter: 'pending' | 'stale'\`; \`listProjects({}).projects\` is a workspace-keyed object map; \`getEntryById\` takes \`include_relationships\`; \`getRecentEntries\` uses \`cursor: res.next_cursor\` with \`limit <= 500\` and \`max_content_chars >= 50\`; \`batchUpdateEntries\` caps at 30 with \`auto_index: false\` for metadata/archive; \`linkEntries\`/\`unlinkEntries\` require concrete scope).
 
-### 1. Scan for Unassigned / Default Workspace Entries (Automated Option A)
-> Pass \`readonly: true\` on the outer \`mj_execute_code\` call for wildcard (\`workspace_id: '*'\`) read scans. Keep \`limit <= 500\` on \`getRecentEntries\`, keep \`max_content_chars >= 50\` / \`max_content_bytes >= 50\` when passing \`compact: true\`, and paginate \`getRecentEntries\` / \`searchByDateRange\` with \`cursor: res.next_cursor\` (never \`offset\`).
+### 1. Deterministic Consolidation Plan (Preferred Phase 1–2 Discovery)
+\`\`\`javascript
+const plan = await mj.admin.getConsolidationPlan({
+  workspace_id: '*',
+  older_than_days: 14,
+  orphan_window_days: 14,
+  sample_limit: 20,
+});
+return plan;
+\`\`\`
+
+### 2. Fallback Cursor Scan (When Inspecting Archived History)
 \`\`\`javascript
 const { projects = {} } = await mj.admin.listProjects({});
 const unassigned = [];
@@ -394,7 +405,7 @@ ${scanLoopCondition} {
 return { processed, unassignedCount: unassigned.length, unassigned };
 \`\`\`
 
-### 2. Inspect Full Relationship Graph Structure for a Project Domain
+### 3. Inspect Full Relationship Graph Structure for a Project Domain
 (Prefer reading \`memory://graph/{repo}\` first for the compact Markdown recent neighborhood and \`getStatistics({ project_breakdown: true, workspace_id: '*' }).relationshipComplexity.density\` for global linked ratio; \`visualizeRelationships\` walks the top \`limit\` entries — pass \`format: 'edges'\` | \`'mermaid'\` | \`'both'\`, never \`'json'\`.)
 \`\`\`javascript
 const graph = await mj.relationships.visualizeRelationships({

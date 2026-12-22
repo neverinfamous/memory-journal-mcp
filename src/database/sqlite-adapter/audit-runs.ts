@@ -370,6 +370,10 @@ export class AuditRunsManager {
             conds.push('model = ?')
             params.push(options.model.trim())
         }
+        if (options?.since !== undefined && options.since.trim() !== '') {
+            conds.push('audited_at >= ?')
+            params.push(options.since.trim())
+        }
         const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : ''
         return { limit, offset, whereSql, params }
     }
@@ -431,7 +435,7 @@ export class AuditRunsManager {
                             WHERE audit_kind = ? AND workspace_id IN (SELECT value FROM json_each(?))
                         ) WHERE rn = 1
                     )
-                    SELECT ${AUDIT_RUN_COLUMNS.split(',').map((c) => `a.${c.trim()}`).join(', ')}
+                    SELECT ${AUDIT_RUN_COLUMNS_A}
                     FROM top_ids t
                     CROSS JOIN audit_runs a ON a.id = t.id
                     ORDER BY a.workspace_id ASC`

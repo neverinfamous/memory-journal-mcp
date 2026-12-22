@@ -1,7 +1,7 @@
 {
   "coverage": {
-    "totalTools": 116,
-    "testedTools": 116,
+    "totalTools": 117,
+    "testedTools": 117,
     "missingTools": 0,
     "percentage": "100.00%"
   },
@@ -579,6 +579,10 @@
       "test-kanban-lifecycle.md",
       "test-tool-group-github-part1.md",
       "test-usability-github-kanban-part2.md"
+    ],
+    "get_consolidation_plan": [
+      "test-cm-admin-core.md",
+      "test-tool-group-admin-part4.md"
     ],
     "optimize_database": [
       "test-cm-admin-core.md",

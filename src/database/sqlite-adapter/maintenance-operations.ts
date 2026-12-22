@@ -5,6 +5,12 @@ import type { OptimizeDatabaseOptions, OptimizeDatabaseResult } from '../core/in
 import type { NativeConnectionManager } from './native-connection.js'
 import type { VectorOperations } from './vector-operations.js'
 import { isMissingTableError } from './schema-errors.js'
+import {
+    buildConsolidationPlan,
+    checkAuditLedgerAnomalies,
+    type ConsolidationPlanOptions,
+    type ConsolidationPlanResult,
+} from './consolidation-plan.js'
 import { runImmediateWriteTx } from './row-helpers.js'
 import { logger } from '../../utils/logger.js'
 
@@ -370,9 +376,20 @@ export class MaintenanceOperations {
         )
 
         if (dryRun) {
-            return buildDryRunResult(db, before, vacuumPlan.skippedReason)
+            const dryResult = buildDryRunResult(db, before, vacuumPlan.skippedReason)
+            return options.projectRegistry !== undefined
+                ? { ...dryResult, auditLedgerHealth: checkAuditLedgerAnomalies(db, options.projectRegistry) }
+                : dryResult
         }
 
-        return executeLiveOptimize(db, this.vectorOps, dbPath, isMemoryDb, before, vacuumPlan)
+        const liveResult = executeLiveOptimize(db, this.vectorOps, dbPath, isMemoryDb, before, vacuumPlan)
+        return options.projectRegistry !== undefined
+            ? { ...liveResult, auditLedgerHealth: checkAuditLedgerAnomalies(db, options.projectRegistry) }
+            : liveResult
+    }
+
+    getConsolidationPlan(options?: ConsolidationPlanOptions): ConsolidationPlanResult {
+        const db = this.connection.getNativeDb()
+        return buildConsolidationPlan(db, options)
     }
 }

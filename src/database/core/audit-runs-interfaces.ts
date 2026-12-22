@@ -49,6 +49,7 @@ export interface ListAuditRunsOptions {
     tier?: AuditRunTier | undefined
     outcome?: AuditRunOutcome | undefined
     model?: string | undefined
+    since?: string | undefined
     limit?: number | undefined
     offset?: number | undefined
 }

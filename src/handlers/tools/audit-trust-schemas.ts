@@ -33,7 +33,6 @@ import {
     omitPromotedAliasKeys,
     promoteAliasField,
 } from './audit-trust-paths.js'
-import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { relaxedNumber } from './schemas.js'
 
 export {
@@ -362,10 +361,33 @@ export const ListAuditRunsSchemaMcp = z
         model: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Optional exact model provenance filter.'),
         model_id: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Alias for model.'),
         modelId: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Alias for model.'),
+        since: z
+            .string()
+            .max(64)
+            .optional()
+            .describe('Optional ISO-8601 timestamp lower bound (inclusive: audited_at >= since).'),
         limit: relaxedNumber().optional().describe('Maximum runs to return (1..500, default: 50).'),
         offset: relaxedNumber().optional().describe('Pagination offset (0..100000, default: 0).'),
     })
     .strict()
+
+const ISO_SINCE_RE =
+    /^(\d{4})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2}))?$/
+
+function isValidIsoSince(raw: string): boolean {
+    if (AUDIT_MODEL_CONTROL_RE.test(raw)) return false
+    const trimmed = raw.trim()
+    const match = ISO_SINCE_RE.exec(trimmed)
+    if (match === null) return false
+    const y = Number(match[1])
+    const m = Number(match[2])
+    const d = Number(match[3])
+    const cal = new Date(Date.UTC(y, m - 1, d))
+    if (cal.getUTCFullYear() !== y || cal.getUTCMonth() + 1 !== m || cal.getUTCDate() !== d) {
+        return false
+    }
+    return Number.isFinite(Date.parse(trimmed))
+}
 
 export const ListAuditRunsStrictSchema = z
     .object({
@@ -379,6 +401,15 @@ export const ListAuditRunsStrictSchema = z
         tier: z.enum(['core', 'supplementary', 'domain']).optional(),
         outcome: z.enum(['converged', 'passed', 'findings_open']).optional(),
         model: StrictAuditModelSchema.optional(),
+        since: z
+            .string()
+            .min(1)
+            .max(64)
+            .refine(isValidIsoSince, {
+                error: 'since must be a valid ISO-8601 date (YYYY-MM-DD) or UTC/offset timestamp.',
+            })
+            .transform((v) => new Date(v.trim()).toISOString())
+            .optional(),
         limit: coercedPosInt.refine((n) => n <= 500, {
             error: 'limit must be between 1 and 500.',
         }).optional(),
@@ -417,66 +448,9 @@ export function normalizeAuditReadAliases(
     return omitPromotedAliasKeys(out, omitted)
 }
 
-export const AuditRunOutputRecordSchema = z.object({
-    id: z.number(),
-    workspace_id: z.string(),
-    project_number: z.number().nullable(),
-    audit_kind: z.string(),
-    tier: z.enum(['core', 'supplementary', 'domain']),
-    scope_paths: z.array(z.string()),
-    head_sha: z.string(),
-    pass_count: z.number(),
-    outcome: z.enum(['converged', 'passed', 'findings_open']),
-    open_counts: z.object({ critical: z.number(), high: z.number(), moderate: z.number(), low: z.number() }),
-    fixed_counts: z
-        .object({ critical: z.number(), high: z.number(), moderate: z.number(), low: z.number() })
-        .nullable(),
-    entry_id: z.number().nullable(),
-    model: z.string().nullable(),
-    audited_at: z.string(),
-})
-
-export const RecordAuditRunOutputSchema = z
-    .object({
-        success: z.boolean().optional(),
-        run: AuditRunOutputRecordSchema.optional(),
-        error: z.string().optional(),
-    })
-    .extend(ErrorFieldsMixin.shape)
-
-export const GetAuditTrustOutputSchema = z
-    .object({
-        success: z.boolean().optional(),
-        workspace_id: z.string().optional(),
-        project_number: z.number().nullable().optional(),
-        mode: z.enum(['git', 'db_only']).optional(),
-        git_available: z.boolean().optional(),
-        head_sha: z.string().nullable().optional(),
-        trust_score: z.number().optional(),
-        baseline_score: z.number().optional(),
-        core_score: z.number().optional(),
-        supplementary_score: z.number().optional(),
-        critical_blocker: z.boolean().optional(),
-        audit_profile: z.array(z.string()).optional(),
-        evaluated_files_count: z.number().optional(),
-        drifted_files_count: z.number().optional(),
-        drifted_files: z.array(z.string()).optional(),
-        by_audit_kind: z.record(z.string(), z.unknown()).optional(),
-        file_scores: z
-            .array(z.object({ path: z.string(), trust_score: z.number(), critical_blocker: z.boolean() }))
-            .optional(),
-        error: z.string().optional(),
-    })
-    .extend(ErrorFieldsMixin.shape)
-
-export const ListAuditRunsOutputSchema = z
-    .object({
-        success: z.boolean().optional(),
-        workspace_id: z.string().optional(),
-        runs: z.array(AuditRunOutputRecordSchema).optional(),
-        total: z.number().optional(),
-        limit: z.number().optional(),
-        offset: z.number().optional(),
-        error: z.string().optional(),
-    })
-    .extend(ErrorFieldsMixin.shape)
+export {
+    AuditRunOutputRecordSchema,
+    RecordAuditRunOutputSchema,
+    GetAuditTrustOutputSchema,
+    ListAuditRunsOutputSchema,
+} from './audit-trust-output-schemas.js'

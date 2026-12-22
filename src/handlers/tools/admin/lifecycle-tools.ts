@@ -239,11 +239,18 @@ function executeOptimizeDatabase(
             : {}),
     }
 
-    const optimizeTarget = (targetDb: ToolContext['db']): OptimizeDatabaseResult => {
+    const optimizeTarget = (
+        targetDb: ToolContext['db'],
+        includeRegistry: boolean
+    ): OptimizeDatabaseResult => {
         if (typeof targetDb.optimizeDatabase !== 'function') {
             throw new Error('optimizeDatabase is not supported by this database adapter.')
         }
-        return targetDb.optimizeDatabase(opts)
+        return targetDb.optimizeDatabase(
+            includeRegistry && context.config?.projectRegistry !== undefined
+                ? { ...opts, projectRegistry: context.config.projectRegistry }
+                : opts
+        )
     }
 
     if (parsed.target === 'team') {
@@ -257,10 +264,10 @@ function executeOptimizeDatabase(
                 recoverable: false,
             }
         }
-        return formatSingleTargetOptimizeResponse('team', optimizeTarget(context.teamDb))
+        return formatSingleTargetOptimizeResponse('team', optimizeTarget(context.teamDb, false))
     }
 
-    const personalRes = optimizeTarget(context.db)
+    const personalRes = optimizeTarget(context.db, true)
     if (parsed.target === 'personal') {
         return formatSingleTargetOptimizeResponse('personal', personalRes)
     }
@@ -274,7 +281,7 @@ function executeOptimizeDatabase(
         }
     }
 
-    const teamRes = optimizeTarget(context.teamDb)
+    const teamRes = optimizeTarget(context.teamDb, false)
     const healthy = personalHealthy && teamRes.integrityOk && teamRes.foreignKeysOk
     return {
         success: healthy,

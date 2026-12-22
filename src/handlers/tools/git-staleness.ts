@@ -19,6 +19,13 @@ import {
     CheckEntryStalenessParseSchema,
 } from './git-schemas.js'
 import {
+    awaitAllSettledOrThrow,
+    filterAnchorJobsByStatus,
+    resolveBatchTargetsByWorkspace,
+    runAnchorChunksSequentially,
+    type StalenessStatusFilter,
+} from './git-staleness-batch.js'
+import {
     assertAnchorWithinRealWorkspaceRoot,
     buildAnchorJobsForTargets,
     buildCachedCommitCounter,
@@ -245,72 +252,29 @@ function collectStalenessTargetsForWorkspace(
     return filtered.map((r) => ({ id: r.id, timestamp: r.timestamp }))
 }
 
-async function awaitAllSettledOrThrow<T>(tasks: readonly Promise<T>[]): Promise<T[]> {
-    const settled = await Promise.allSettled(tasks)
-    const values: T[] = []
-    for (const outcome of settled) {
-        if (outcome.status === 'rejected') {
-            throw outcome.reason instanceof Error
-                ? outcome.reason
-                : new Error(String(outcome.reason))
-        }
-        values.push(outcome.value)
-    }
-    return values
-}
-
-async function runAnchorChunkSettled(
-    db: IDatabaseAdapter,
-    chunk: readonly { anchor: { id?: number; anchorPath: string; status: AnchorStatus }; entryTimestamp: string }[],
-    registryPath: string,
-    cachedCountCommits: (anchorPath: string, since: string) => Promise<number>,
+async function resolveStalenessWorkspaceRoot(
     wsId: string,
-    precomputedRealRoot: string,
-    pendingUpdates: { anchorId: number; status: AnchorStatus }[],
-    wikiFallback?: CompanionWikiFallback
-): Promise<StalenessCheckRow[]> {
-    return awaitAllSettledOrThrow(
-        chunk.map(({ anchor, entryTimestamp }) =>
-            evaluateAnchorStaleness(
-                db, anchor, entryTimestamp, registryPath, cachedCountCommits,
-                wsId, precomputedRealRoot, pendingUpdates, wikiFallback
-            )
+    rawWs: string | undefined,
+    registry: ToolHandlerConfig['projectRegistry'] | undefined,
+    networkTransport: boolean
+): Promise<{ registryPath: string; precomputedRealRoot: string } | null> {
+    const canonicalWs = findCanonicalRegistryKey(wsId, registry) ?? wsId
+    const registryPath = registry?.[canonicalWs]?.path
+    const precomputedRealRoot =
+        registryPath !== undefined && registryPath.length > 0
+            ? await tryRealpathAsync(path.resolve(registryPath))
+            : undefined
+    if (registryPath === undefined || registryPath.length === 0 || precomputedRealRoot === undefined) {
+        if (rawWs?.trim() === '*') return null
+        throw new ValidationError(
+            registryPath !== undefined && registryPath.length > 0
+                ? networkTransport
+                    ? `Registered repository path for workspace '${wsId}' does not exist.`
+                    : `Registered repository path for workspace '${wsId}' does not exist: ${registryPath}`
+                : `No registered repository path for workspace '${wsId}'. Register the project path before checking its anchors.`
         )
-    )
-}
-
-async function runAnchorChunksSequentially(
-    db: IDatabaseAdapter,
-    anchorJobs: readonly { anchor: { id?: number; anchorPath: string; status: AnchorStatus }; entryTimestamp: string }[],
-    registryPath: string,
-    cachedCountCommits: (anchorPath: string, since: string) => Promise<number>,
-    wsId: string,
-    precomputedRealRoot: string,
-    pendingUpdates: { anchorId: number; status: AnchorStatus }[],
-    wikiFallback?: CompanionWikiFallback
-): Promise<StalenessCheckRow[]> {
-    const STALENESS_CONCURRENCY = 8
-    const chunks: (typeof anchorJobs)[] = []
-    for (let i = 0; i < anchorJobs.length; i += STALENESS_CONCURRENCY) {
-        chunks.push(anchorJobs.slice(i, i + STALENESS_CONCURRENCY))
     }
-    const rows: StalenessCheckRow[] = []
-    await chunks.reduce(async (prev, chunk) => {
-        await prev
-        rows.push(
-            ...(await runAnchorChunkSettled(
-                db,
-                chunk,
-                registryPath,
-                cachedCountCommits,
-                wsId,
-                precomputedRealRoot,
-                pendingUpdates,
-                wikiFallback
-            ))
-        )
-    }, Promise.resolve())
-    return rows
+    return { registryPath, precomputedRealRoot }
 }
 
 /** Evaluate all anchors in a single workspace and report whether it was skipped for missing a path. */
@@ -320,6 +284,8 @@ export async function evaluateWorkspaceAnchors(options: {
     rawWs: string | undefined
     rawProj: number | undefined
     resolvedEntryId: number | undefined
+    preResolvedTargets?: readonly { id: number; timestamp: string }[] | undefined
+    statusFilter?: StalenessStatusFilter | undefined
     sessionId?: string | undefined
     includeInvalidated?: boolean | undefined
     includeDownstreamImpact?: boolean | undefined
@@ -338,31 +304,24 @@ export async function evaluateWorkspaceAnchors(options: {
     impactedEntries?: DownstreamImpactEntry[] | undefined
 }> {
     const {
-        db, wsId, rawWs, rawProj, resolvedEntryId, sessionId, includeInvalidated = false,
+        db, wsId, rawWs, rawProj, resolvedEntryId, preResolvedTargets, statusFilter, sessionId, includeInvalidated = false,
         includeDownstreamImpact = false, registry, allowedIoRoots, networkTransport = false, maxRecentEntries,
         maxCommitsPerAnchor = 25, countCommitsSince, prefetchCommitsSince,
     } = options
-    const canonicalWs = findCanonicalRegistryKey(wsId, registry) ?? wsId
-    const registryPath = registry?.[canonicalWs]?.path
-    const precomputedRealRoot =
-        registryPath !== undefined && registryPath.length > 0
-            ? await tryRealpathAsync(path.resolve(registryPath))
-            : undefined
-    if (registryPath === undefined || registryPath.length === 0 || precomputedRealRoot === undefined) {
-        if (rawWs?.trim() === '*') return { rows: [], skipped: true }
-        throw new ValidationError(
-            registryPath !== undefined && registryPath.length > 0
-                ? networkTransport
-                    ? `Registered repository path for workspace '${wsId}' does not exist.`
-                    : `Registered repository path for workspace '${wsId}' does not exist: ${registryPath}`
-                : `No registered repository path for workspace '${wsId}'. Register the project path before checking its anchors.`
-        )
-    }
+    const rootInfo = await resolveStalenessWorkspaceRoot(wsId, rawWs, registry, networkTransport)
+    if (rootInfo === null) return { rows: [], skipped: true }
+    const { registryPath, precomputedRealRoot } = rootInfo
 
-    const targets = collectStalenessTargetsForWorkspace(
-        db, wsId, rawWs, rawProj, resolvedEntryId, maxRecentEntries ?? 20, sessionId
+    const targets =
+        preResolvedTargets !== undefined
+            ? [...preResolvedTargets]
+            : collectStalenessTargetsForWorkspace(
+                  db, wsId, rawWs, rawProj, resolvedEntryId, maxRecentEntries ?? 20, sessionId
+              )
+    const anchorJobs = filterAnchorJobsByStatus(
+        buildAnchorJobsForTargets(db, wsId, targets, includeInvalidated),
+        statusFilter
     )
-    const anchorJobs = buildAnchorJobsForTargets(db, wsId, targets, includeInvalidated)
     const [companionSettled, lookupSettled] = await Promise.allSettled([
         anchorJobs.length > 0
             ? resolveCompanionWikiRoot(path.resolve(registryPath), allowedIoRoots)
@@ -384,7 +343,12 @@ export async function evaluateWorkspaceAnchors(options: {
             : undefined
     const pendingUpdates: { anchorId: number; status: AnchorStatus }[] = []
     const rows = await runAnchorChunksSequentially(
-        db, anchorJobs, registryPath, cachedCountCommits, wsId, precomputedRealRoot, pendingUpdates, wikiFallback
+        anchorJobs,
+        ({ anchor, entryTimestamp }) =>
+            evaluateAnchorStaleness(
+                db, anchor, entryTimestamp, registryPath, cachedCountCommits,
+                wsId, precomputedRealRoot, pendingUpdates, wikiFallback
+            )
     )
     flushPendingAnchorUpdates(db, wsId, pendingUpdates)
     const impactedEntries = collectWorkspaceDownstreamImpact(
@@ -410,12 +374,21 @@ export async function runCheckEntryStaleness(
         )
         assertNoStalenessAliasConflicts(parsed, registry)
         const resolvedEntryId = parsed.entry_id ?? parsed.entryId
+        const resolvedEntryIds = parsed.entry_ids ?? parsed.entryIds
+        const statusFilter = parsed.status_filter ?? parsed.statusFilter
         const rawWs = (parsed.workspace_id ?? parsed.workspaceId)?.trim()
         const rawProj = parsed.project_number ?? parsed.projectNumber
         const includeInvalidated = parsed.include_invalidated ?? parsed.includeInvalidated ?? false
         const includeDownstreamImpact =
             parsed.include_downstream_impact ?? parsed.includeDownstreamImpact ?? false
-        const targetWorkspaces = resolveStalenessTargetWorkspaces(context.db, rawWs, rawProj, resolvedEntryId, registry, context.config)
+        const batchPlan =
+            resolvedEntryIds !== undefined
+                ? resolveBatchTargetsByWorkspace(context.db, resolvedEntryIds, rawWs, rawProj, context.config)
+                : undefined
+        const targetWorkspaces =
+            batchPlan !== undefined
+                ? batchPlan.workspaces
+                : resolveStalenessTargetWorkspaces(context.db, rawWs, rawProj, resolvedEntryId, registry, context.config)
 
         const defaultMaxRecentEntries = targetWorkspaces.length > 1 ? 8 : 20
         const maxPerWorkspace = targetWorkspaces.length > 1 ? 20 : 50
@@ -437,6 +410,10 @@ export async function runCheckEntryStaleness(
                         rawWs,
                         rawProj,
                         resolvedEntryId,
+                        ...(batchPlan !== undefined
+                            ? { preResolvedTargets: batchPlan.targetsByWorkspace.get(wsId) }
+                            : {}),
+                        ...(statusFilter !== undefined ? { statusFilter } : {}),
                         includeInvalidated,
                         includeDownstreamImpact,
                         ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),

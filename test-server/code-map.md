@@ -153,7 +153,7 @@ src/
 │   └── tool-constants.ts           # Tool group & shortcut metadata constants
 │
 ├── utils/
-│   ├── annotations.ts                    # Centralized frozen tool annotation presets (all 116 MCP tools)
+│   ├── annotations.ts                    # Centralized frozen tool annotation presets (all 117 MCP tools)
 │   ├── config-manager.ts                 # Runtime configuration manager (hot-reload, event emitter, capability queries)
 │   ├── config-manager-deriver.ts         # Pure memoized ConfigState selector & zero-egress hidden-registry queries
 │   ├── config-manager-helpers.ts         # Public type/parser facade & reload compatibility adapters
@@ -321,6 +321,7 @@ src/
 │       ├── lifecycle-operations.ts       # Auto-prune SQL CTE lifecycle execution
 │       ├── lifecycle-query-builders.ts   # Lifecycle CTE & importance filter SQL builders
 │       ├── maintenance-operations.ts     # Physical SQLite maintenance (integrity/FK, dead tags, FTS5, WAL, VACUUM)
+│       ├── consolidation-plan.ts         # Deterministic read-only NREM consolidation planner & audit_runs ledger health
 │       ├── repo-map-anchors.ts           # Indexed entry_anchors aggregation for memory://repo-map
 │       ├── schema-errors.ts              # SQLite constraint/schema error mapping
 │       ├── vector-operations.ts          # sqlite-vec storage & lookup operations
@@ -467,12 +468,14 @@ src/
     │   ├── audit-trust-git.ts            # Single-pass 501-commit SHA-ancestry scanner, rename tracker & git ls-tree new-file guard
     │   ├── audit-trust-git-helpers.ts    # Pure LRU, ref-segment validation, loose/packed HEAD probe & sanitized spawn helpers
     │   ├── audit-trust-paths.ts          # Big Four / domain audit constants, monotonic outcome guards & POSIX path validators
-    │   ├── audit-trust-schemas.ts        # Audit-trust dual Zod input/output schemas & alias normalizers
+    │   ├── audit-trust-schemas.ts        # Audit-trust dual Zod input schemas & alias normalizers
+    │   ├── audit-trust-output-schemas.ts # Audit-trust Zod output schemas (record/get/list)
     │   ├── audit-trust-scoring.ts        # Git-anchored & DB-only audit trust scoring engine (0.25 baseline + 0.55 Big Four + 0.20 audit_profile)
     │   ├── audit-trust-ancestry-index.ts # Commit-history ancestry index & path-touch cache helpers for audit summaries
     │   ├── audit-trust-summary.ts        # Per-kind audit freshness & coverage summary builders
     │   ├── git-commit-helpers.ts         # Commit history formatting, trailer & range helpers
     │   ├── git-staleness.ts              # Anchor staleness resolution & evaluation helpers
+    │   ├── git-staleness-batch.ts        # Batch entry_ids target resolution & status_filter helpers
     │   ├── git-staleness-noise.ts        # Non-semantic commit classifier, fail-closed counter & review baseline
     │   ├── git-staleness-prefetch.ts     # Batched git staleness pre-fetch & workspace downstream impact helpers
     │   ├── git-staleness-schemas.ts      # check_entry_staleness Zod schemas & alias conflict guard
@@ -520,6 +523,7 @@ src/
     │   │   ├── batch-update-helpers.ts   # Batch update scope & vector helpers
     │   │   ├── batch-vector-helpers.ts   # Workspace-scoped batch delete & vector cleanup helpers
     │   │   ├── lifecycle-tools.ts        # run_auto_prune and optimize_database handlers
+    │   │   ├── consolidation-tools.ts    # get_consolidation_plan read-only admin handler
     │   │   ├── project-tools.ts          # Project registry CRUD handlers
     │   │   ├── project-registry-merge.ts # Precedence-preserving registry merge, validation & path redaction helpers
     │   │   ├── project-read-tools.ts     # list_projects, get_project & registry defaults helpers
@@ -672,7 +676,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 <!-- BEGIN: TOOL_MAPPING -->
 | Group | Tools |
 | ----- | ----- |
-| **Admin** | `update_entry`, `delete_entry`, `restore_entry`, `batch_create_entries`, `batch_update_entries`, `batch_delete_entries`, `rebuild_vector_index`, `add_to_vector_index`, `merge_tags`, `search_audit_log`, `run_auto_prune`, `optimize_database`, `register_project`, `update_project`, `delete_project`, `list_projects`, `get_project`, `update_configuration` |
+| **Admin** | `update_entry`, `delete_entry`, `restore_entry`, `batch_create_entries`, `batch_update_entries`, `batch_delete_entries`, `rebuild_vector_index`, `add_to_vector_index`, `merge_tags`, `search_audit_log`, `run_auto_prune`, `optimize_database`, `register_project`, `update_project`, `delete_project`, `list_projects`, `get_project`, `get_consolidation_plan`, `update_configuration` |
 | **Analytics** | `get_statistics`, `get_cross_project_insights` |
 | **Backup** | `backup_journal`, `list_backups`, `restore_backup`, `cleanup_backups` |
 | **Code Mode** | `mj_execute_code` |
@@ -896,7 +900,7 @@ catch (error) {
 | Server instructions (agent prompt) | `src/constants/server-instructions.ts` | Filter-aware composable segments; `HELP_CONTENT` map + `generateStandardInstructions()` (`essential`, `detailed`, `full`, optional `enabledGroups`)                                                                                                                      |
 | Tool filter logic                  | `src/filtering/tool-filter.ts`         | Filter parser/evaluator functions (`parseToolFilter`, `filterTools`, `getEnabledGroups`, `ALWAYS_ENABLED_TOOLS`) — shortcuts, groups, tool-level whitelist/blacklist + instruction section gating                                                                                                                                             |
 | Tool group icon mapping            | `src/constants/icons.ts`               | Inline SVG data URIs per tool group (used in `tools/list` responses)                                                                                                                                                                                                      |
-| Tool annotation presets            | `src/utils/annotations.ts`             | Centralized frozen annotation presets (`readOnly`, `mutating`, `destructive`, `sensitive`, etc.) for all 116 MCP tools                                                                                                                                                  |
+| Tool annotation presets            | `src/utils/annotations.ts`             | Centralized frozen annotation presets (`readOnly`, `mutating`, `destructive`, `sensitive`, etc.) for all 117 MCP tools                                                                                                                                                  |
 | Resource annotation presets        | `src/utils/resource-annotations.ts`    | Centralized presets (`HIGH_PRIORITY`, `MEDIUM_PRIORITY`, `LOW_PRIORITY`, `ASSISTANT_FOCUSED`) + helpers (`withPriority`, `withAutoRead`, `withSessionInit`, `withCacheHints`)                                                                                                              |
 | Runtime metrics accumulator        | `src/observability/metrics.ts`         | `MetricsAccumulator` instance on `ServerRuntime.metrics` — per-tool call counts, error counts, total/avg duration, input/output token estimates, latency percentiles (p50/p95/p99); exposes `getSummary()`, `getTokenBreakdown()`, `getSystemMetrics()`, `getUserBreakdown()`, `getLatencySummary()` |
 | Audit logger                       | `src/audit/audit-logger.ts`            | `AuditLogger` (async-buffered JSONL, 50-entry HWM, 100ms auto-flush, 10 MB rotation, 5 archives, configurable arg redaction via `AUDIT_REDACT`, stderr mode via `--audit-log stderr`) with graceful `close()` lifecycle and `recent()` streaming tail-read (64KB window) |
@@ -1015,7 +1019,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | File / Directory                                       | Purpose                                                                                                                                              |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `test-server/README.md`                                | Agent testing orchestration doc                                                                                                                      |
-| `test-server/tool-reference.md`                        | Categorized 116-tool inventory                                                                                                                       |
+| `test-server/tool-reference.md`                        | Categorized 117-tool inventory                                                                                                                       |
 | `test-server/code-map.md`                              | This file — agent-optimized codebase navigation                                                                                                      |
 | `test-server/test-preflight.md`                        | Pre-test verification checklist                                                                                                                      |
 | `test-server/standard/`                                | Deterministic Direct MCP test track (66 modular `test-*.md` files / 69 `.md` total incl. `coordinator-workflow.md`)                                  |
