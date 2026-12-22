@@ -60,7 +60,7 @@ ${languageSection}
      6. **End-to-End Backstop Verification**: Trace ingress, dispatch, RBAC/importer, and storage pairing with concrete reproducers before reporting Critical or High findings.
 2. **External Validation (Copilot — Opt-In)**: ${ctx.copilotInstruction}
 3. Present findings table alongside ${buildClosedLoopProposalGuidance('adversarial-audit-security')}
-4. Await approval before editing project files or adding an audit plan file to the repository (diagnostic scans are read-only).
+4. Await approval before editing project files or adding an audit plan file to the repository (diagnostic scans are read-only; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes).
 5. After approval, apply fixes in phased stages:
    - *Implementation & hygiene*: prefer single-pass lexers/IRs, \`argv[]\` scanners, or AST/standard parsers over multi-token regexes; update or prune adjacent comments/JSDoc (\`[INTENT]\`/\`[INVARIANT]\`/\`[BOUNDARY]\`/\`[SIDE-EFFECT]\` AOC notes; path-neutral public/vendored files; \`<= 500\` lines).
    - *Validation & docs*: run sequential lint, typecheck, and targeted security tests (full suite at \`3/3\` convergence), and update \`SECURITY.md\` if controls changed.

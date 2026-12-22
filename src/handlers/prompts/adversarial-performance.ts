@@ -56,7 +56,7 @@ ${languageSection}
      - Never parallelize sequential model/ONNX init; never replace deterministic state-machine lexers, typed IRs, declarative \`argv[]\` scanners, or standard URL/path parsers with fragile multi-token regexes; preserve schema validation, path/symlink confinement, transaction isolation, fencing, RBAC, and storage scope backstops.
 2. **External Validation (Copilot — Opt-In)**: ${ctx.copilotInstruction}
 3. Present findings table grouped by partition and severity with quantified latency/allocation impact, alongside ${buildClosedLoopProposalGuidance('adversarial-audit-performance')}
-4. Await approval before applying fixes. Diagnostic scans are part of the audit; do not edit project files or add an audit plan file to the repository until the user approves the plan.
+4. Await approval before applying fixes. Diagnostic scans are part of the audit; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes; do not edit project files or add an audit plan file to the repository until the user approves the plan.
 5. After approval, apply fixes in phased stages:
    - *Hygiene & checks*: update or prune adjacent comments/JSDoc/docstrings (\`[INTENT]\`/\`[INVARIANT]\`/\`[BOUNDARY]\`/\`[SIDE-EFFECT]\`; path-neutral public/vendored files; \`<= 500\` lines). Run sequential linter, type/compiler check, and—on single-pass fixes or after \`3/3\` convergence—serial benchmark suite (targeted tests between passes), comparing before/after telemetry.
    - *Cross-axis guard*: ${buildUnifiedCrossAxisSentence()}
