@@ -78,9 +78,9 @@ function isCanonicalAutoContextValue(ac: unknown): boolean {
     if (
         trimmed.startsWith('{') &&
         (trimmed.includes('commit_sha') ||
-            /\bshas\s*:/.test(trimmed) ||
+            /"?shas"?\s*:/.test(trimmed) ||
             trimmed.includes('commitShas') ||
-            /\bcommits\s*:\s*"/.test(trimmed))
+            /"?commits"?\s*:\s*"/.test(trimmed))
     ) {
         return false
     }

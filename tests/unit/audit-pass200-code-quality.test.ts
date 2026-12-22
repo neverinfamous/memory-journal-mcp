@@ -159,8 +159,11 @@ describe('Pass 200 code-quality audit regressions (M1-M6)', () => {
         expect(isCanonicalDirectAgentRecord({ ...base, tags: ['commit_narrative'] }, true)).toBe(false)
         expect(isCanonicalDirectAgentRecord({ ...base, tags: ['commit narrative'] }, true)).toBe(false)
         expect(isCanonicalDirectAgentRecord({ ...base, auto_context: '{ shas: ["abc1234"] }' }, true)).toBe(false)
+        expect(isCanonicalDirectAgentRecord({ ...base, auto_context: '{"shas":["abc1234"]}' }, true)).toBe(false)
         expect(isCanonicalDirectAgentRecord({ ...base, auto_context: '{ commits: "abc1234" }' }, true)).toBe(false)
+        expect(isCanonicalDirectAgentRecord({ ...base, auto_context: '{"commits":"abc1234"}' }, true)).toBe(false)
         expect(isCanonicalDirectAgentRecord({ ...base, auto_context: '{ commits: [] }' }, true)).toBe(false)
+        expect(isCanonicalDirectAgentRecord({ ...base, auto_context: '{"commits":[]}' }, true)).toBe(false)
         expect(
             isCanonicalDirectAgentRecord({ ...base, auto_context: '{"commits":["abc1234"]}' }, true)
         ).toBe(true)
