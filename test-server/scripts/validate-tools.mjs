@@ -322,9 +322,59 @@ function checkPlaceholderStubRows() {
     return true
 }
 
+const STANDARD_TEST_WS_WRITE_CALL_RE =
+    /\b(?:create_entry|batch_create_entries|team_create_entry|team_batch_create_entries|record_search_feedback)\s*\(/g
+
+function checkStandardTestWsProjectNumber() {
+    const violations = []
+    const dir = join(projectDir, 'test-server', 'standard')
+    const files = readdirSync(dir).filter(
+        (f) =>
+            f.startsWith('test-') &&
+            f.endsWith('.md') &&
+            !f.includes('error-matrix') &&
+            !f.includes('-errors-')
+    )
+    for (const file of files) {
+        const content = readFileSync(join(dir, file), 'utf8')
+        const lines = content.split(/\r?\n/)
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i]
+            if (
+                line.startsWith('| Invalid ') ||
+                line.includes('missing project_number') ||
+                line.includes('VALIDATION_ERROR')
+            ) {
+                continue
+            }
+            const colText = line.startsWith('|') ? (line.split('|')[2] ?? '') : line
+            for (const match of colText.matchAll(STANDARD_TEST_WS_WRITE_CALL_RE)) {
+                const openIdx = match.index + match[0].length - 1
+                const body = extractParenBody(colText, openIdx)
+                if (
+                    body !== null &&
+                    /workspace_id\s*:\s*["']test-ws["']/.test(body) &&
+                    !/\bproject_number\s*:/.test(body)
+                ) {
+                    violations.push(`standard/${file}:${i + 1}`)
+                }
+            }
+        }
+    }
+    if (violations.length > 0) {
+        console.error(
+            'Standard "test-ws" happy-path call missing project_number: 999:',
+            violations
+        )
+        return false
+    }
+    return true
+}
+
 const githubKanbanParamsOk = checkGithubKanbanWorkspaceParamDrift()
 const successCriteriaOk = checkEmptySuccessCriteria()
 const codemodeTestWsProjectOk = checkCodemodeTestWsProjectNumber()
+const standardTestWsProjectOk = checkStandardTestWsProjectNumber()
 const placeholderStubRowsOk = checkPlaceholderStubRows()
 
 console.log(`Live TOOL_GROUPS tools: ${liveTools.length}`)
@@ -376,6 +426,7 @@ if (
     !githubKanbanParamsOk ||
     !successCriteriaOk ||
     !codemodeTestWsProjectOk ||
+    !standardTestWsProjectOk ||
     !placeholderStubRowsOk
 ) {
     process.exit(1)
