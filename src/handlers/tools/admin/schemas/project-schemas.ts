@@ -91,8 +91,20 @@ export const DeleteProjectSchemaMcp = z
     })
     .strict()
 
+const PROJECT_NAME_ALIAS_KEYS = [
+    'project_name',
+    'project',
+    'repo',
+    'repo_name',
+    'workspace_id',
+    'workspaceId',
+    'workspace',
+] as const
+
+const PROJECT_ALIAS_CLEANUP_KEYS = [...PROJECT_NAME_ALIAS_KEYS, 'id'] as const
+
 function resolveProjectNameAlias(obj: Record<string, unknown>): string | undefined {
-    for (const key of ['project_name', 'project', 'repo', 'repo_name'] as const) {
+    for (const key of PROJECT_NAME_ALIAS_KEYS) {
         if (Object.hasOwn(obj, key) && typeof obj[key] === 'string') return obj[key]
     }
     for (const key of ['project_number', 'id'] as const) {
@@ -109,11 +121,7 @@ export const GetProjectSchemaMcp = z.preprocess(
             if (
                 !Array.isArray(val) &&
                 typeof Reflect.get(val, 'name') === 'string' &&
-                !Object.hasOwn(val, 'project_name') &&
-                !Object.hasOwn(val, 'project') &&
-                !Object.hasOwn(val, 'repo') &&
-                !Object.hasOwn(val, 'repo_name') &&
-                !Object.hasOwn(val, 'id')
+                !PROJECT_ALIAS_CLEANUP_KEYS.some((key) => Object.hasOwn(val, key))
             ) {
                 return val
             }
@@ -129,7 +137,7 @@ export const GetProjectSchemaMcp = z.preprocess(
                 !PROJECT_KEY_CONTROL_CHAR_RE.test(obj['name'])
             ) {
                 const canonicalNorm = obj['name'].trim().toLowerCase()
-                for (const aliasKey of ['project_name', 'project', 'repo', 'repo_name', 'id'] as const) {
+                for (const aliasKey of PROJECT_ALIAS_CLEANUP_KEYS) {
                     const aliasVal = obj[aliasKey]
                     const isUntaintedAlias =
                         typeof aliasVal === 'number' ||

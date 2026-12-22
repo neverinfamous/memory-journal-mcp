@@ -1102,6 +1102,7 @@ describe('ConfigManager & Configuration Tools', () => {
                 { name: 'bad\nproj' },
                 { project_number: 'abc' },
                 { name: 'memory-journal-mcp', unknown_key_xyz: 123 },
+                { name: 'memory-journal-mcp', workspace_id: 'other-repo' },
             ] as Record<string, unknown>[]) {
                 const res = (await callTool(
                     'get_project',
@@ -1113,6 +1114,24 @@ describe('ConfigManager & Configuration Tools', () => {
                 )) as { success: boolean; code?: string }
                 expect(res.success).toBe(false)
                 expect(res.code).toBe('VALIDATION_ERROR')
+            }
+
+            for (const healedProjArgs of [
+                { workspace_id: 'memory-journal-mcp' },
+                { workspaceId: 'memory-journal-mcp' },
+                { workspace: 'memory-journal-mcp' },
+                { name: 'memory-journal-mcp', workspace_id: 'memory-journal-mcp' },
+            ] as Record<string, unknown>[]) {
+                const res = (await callTool(
+                    'get_project',
+                    healedProjArgs,
+                    db,
+                    undefined,
+                    undefined,
+                    toolCfg
+                )) as { success: boolean; project?: { name?: string } }
+                expect(res.success).toBe(true)
+                expect(res.project?.name).toBe('memory-journal-mcp')
             }
         })
     })
