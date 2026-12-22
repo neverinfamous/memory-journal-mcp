@@ -12,6 +12,7 @@ import {
     buildClosedLoopApplySentence,
     buildClosedLoopProposalGuidance,
     buildSharedAuditPreamble,
+    buildUnifiedCrossAxisSentence,
     type AuditPromptBodyContext,
 } from './adversarial-audit-factory.js'
 import { buildSubagentProtocolGuidance } from './adversarial-helpers.js'
@@ -32,16 +33,16 @@ ${buildSharedAuditPreamble(ctx.target, 'file or module')}
 1. Perform a focused comment, docstring, AOC tag, suppression-rationale, and stale-documentation audit on the target.
    - **Parent Baseline Scan**: ${COMMENT_SCAN_CONTRACT}
 ${languageSection}
-   - **Orchestration & Large Targets**: For large targets, run parent-owned \`COMMENT_SCAN_OK\` first, then partition read-only subagents by subsystem/language (passing scan counts, active language gates, and parent conversation ID). For focused/changed-file audits (\`<= 20\` files), audit directly without subagents.
+   - **Orchestration & Large Targets**: For large targets, run parent-owned \`COMMENT_SCAN_OK\` first, then split into file-bounded **partitions** across read-only subagents (passing scan counts, active language gates, and parent conversation ID). For focused/changed-file audits (\`<= 20\` files), audit directly without subagents.
    ${buildSubagentProtocolGuidance('comments')}
    - **Mandatory Comment Detectors**:
 ${DETECTORS}
    - **Invariants**: Make **zero runtime logic changes**; aim for a net-neutral or net-negative line delta; keep non-test source files \`<= 500\` lines; preserve SPDX license headers, compiler/linter pragmas (\`//go:build\`, \`#Requires\`, \`/// <reference>\`, \`// SAFETY:\`), and public API doc contracts.
-   - **Severity & Convergence**: Cap parent table at 12 Moderate, 8 Low. Record \`open_counts.critical: 0\` (comments audits are non-logic). In multi-pass loops, stop after **2 consecutive passes with \`0\` High/Moderate** (max **3** passes total); defer or skip Low-only polish passes.
+   - **Severity & Convergence**: Cap parent table at 12 Moderate, 8 Low. Record \`open_counts.critical: 0\` (comments audits are non-logic). In multi-pass loops, mark a partition permanently passed after **3 consecutive passes with \`0\` High/Moderate** (max **5** passes total); default to fixing **High** and **Moderate** findings only (ignoring **Low** by default, while always presenting **Low** findings and offering the user the choice to fix **Low** issues at approval).
 2. **External Validation (Copilot — Opt-In)**: ${ctx.copilotInstruction}
 3. Present findings grouped by detector and severity (**High**, **Moderate**, **Low**; zero High is valid), alongside ${buildClosedLoopProposalGuidance('adversarial-audit-comments')}
 4. **HITL Approval**: Await user approval before editing files. Diagnostic scans are part of the audit; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes. Do not edit project files or add an audit plan file to the repository until approved.
-5. **Post-Approval Verification**: Apply approved comment/docstring edits only (zero logic changes), run the target repository's linter and typecheck (run tests only if doc/codegen inputs changed), and verify files stay \`<= 500\` lines. ${buildClosedLoopApplySentence()}
+5. **Post-Approval Verification**: Apply approved comment/docstring edits only (zero logic changes), run the target repository's linter and typecheck (run tests only if doc/codegen inputs changed), and verify files stay \`<= 500\` lines. ${buildUnifiedCrossAxisSentence()} ${buildClosedLoopApplySentence()}
 ${buildAuditCommitAndRunStep(6, 'comments')}
 
 ${ctx.priorAuditSection}`

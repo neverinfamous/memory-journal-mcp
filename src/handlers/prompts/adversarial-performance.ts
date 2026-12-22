@@ -12,6 +12,7 @@ import {
     buildClosedLoopApplySentence,
     buildClosedLoopProposalGuidance,
     buildSharedAuditPreamble,
+    buildUnifiedCrossAxisSentence,
     type AuditPromptBodyContext,
 } from './adversarial-audit-factory.js'
 import { buildSubagentProtocolGuidance } from './adversarial-helpers.js'
@@ -25,7 +26,7 @@ function buildPerformanceAuditBody(ctx: AuditPromptBodyContext): string {
     return `# Adversarial Performance Audit
 ${buildSharedAuditPreamble(ctx.target, 'file or module')}
 
-1. Perform a multi-pass performance audit looking for N+1 queries, unnecessary allocations, query-plan regressions, blocking-in-async stalls, contention, and hot-path bottlenecks. For large/full-repo audits, run parent-owned baseline scans ${SHARED_BASELINE_SCAN_CONTRACT}, read-only \`EXPLAIN\`/\`EXPLAIN QUERY PLAN\` probes (when DB queries exist), and an initial Pass 1 serial benchmark capture before spawning parallel read-only subagents partitioned by architectural domain. For focused modules (\`<= 20\` source files), audit directly without domain subagents. In multi-pass loops, run only targeted tests on intermediate passes and defer full suites and final benchmarks until after the final converged pass.
+1. Perform a multi-pass performance audit looking for N+1 queries, unnecessary allocations, query-plan regressions, blocking-in-async stalls, contention, and hot-path bottlenecks. For large/full-repo audits, run parent-owned baseline scans ${SHARED_BASELINE_SCAN_CONTRACT}, read-only \`EXPLAIN\`/\`EXPLAIN QUERY PLAN\` probes (when DB queries exist), and an initial Pass 1 serial benchmark capture before spawning parallel read-only subagents across file-bounded **partitions** (in multi-pass loops, \`3\` consecutive clean passes [\`3/3\`] mark a partition permanently passed). For focused modules (\`<= 20\` source files), audit directly without partition subagents. In multi-pass loops, run only targeted tests on intermediate passes and defer full suites and final benchmarks until after the final converged pass.
 ${languageSection}
    ${buildSubagentProtocolGuidance('performance')}
    - **Mandatory Deep-Performance Gates (Always Run)**:
@@ -49,14 +50,14 @@ ${languageSection}
         - *Isolation*: Require serial, isolated benchmark runs with quiet logging and post-seed planner stats (per-language tools and flags in \`memory://help/audit/{lang}\`).
         - *Validity*: Verify real source imports, realistic cardinality, warm-up before sampling, dispersion reporting (\`median\`/\`mean\`, \`CV%\`/\`p\`-value), in-benchmark error assertions, fixture rotation against cache contamination, and temp cleanup.
    - **Severity Calibration & Intentional Architecture Guardrails**:
-     - Require quantified evidence (\`EXPLAIN\`, asymptotic complexity, byte/allocation math, escape analysis, or serial benchmark delta) before marking **Critical** or **High** (zero Critical/High is valid; cold-path/CLI micro-allocations are **Moderate** or **Low**). In multi-pass loops, focus convergence on Critical, High, and Moderate findings; defer or skip Low-only polish passes.
+     - Require quantified evidence (\`EXPLAIN\`, asymptotic complexity, byte/allocation math, escape analysis, or serial benchmark delta) before marking **Critical** or **High** (zero Critical/High is valid; cold-path/CLI micro-allocations are **Moderate** or **Low**). Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default, while always presenting **Low** findings and offering the user the choice to fix **Low** issues at approval).
      - Never parallelize sequential model/ONNX init; never replace deterministic state-machine lexers, typed IRs, declarative \`argv[]\` scanners, or standard URL/path parsers with fragile multi-token regexes; preserve schema validation, path/symlink confinement, transaction isolation, fencing, RBAC, and storage scope backstops.
 2. **External Validation (Copilot — Opt-In)**: ${ctx.copilotInstruction}
-3. Present findings table grouped by subsystem and severity with quantified latency/allocation impact, alongside ${buildClosedLoopProposalGuidance('adversarial-audit-performance')}
+3. Present findings table grouped by partition and severity with quantified latency/allocation impact, alongside ${buildClosedLoopProposalGuidance('adversarial-audit-performance')}
 4. Await approval before applying fixes. Diagnostic scans are part of the audit; do not edit project files or add an audit plan file to the repository until the user approves the plan.
 5. After approval, apply fixes in phased stages:
-   - *Hygiene & checks*: update or prune adjacent comments/JSDoc/docstrings (\`[INTENT]\`/\`[INVARIANT]\`/\`[BOUNDARY]\`/\`[SIDE-EFFECT]\`; path-neutral public/vendored files; \`<= 500\` lines). Run sequential linter, type/compiler check, and—on single-pass fixes or after final convergence—serial benchmark suite (targeted tests between passes), comparing before/after telemetry.
-   - *Cross-axis guard*: If fixes modify \`>= 3\` source files or \`>= 100\` source lines (or touch schemas/auth/sandboxes), run one parallel changed-file pass of the other 3 Big Four axes (\`Critical\`/\`High\`/\`Moderate\` only, no recursive cascade) before final commit.
+   - *Hygiene & checks*: update or prune adjacent comments/JSDoc/docstrings (\`[INTENT]\`/\`[INVARIANT]\`/\`[BOUNDARY]\`/\`[SIDE-EFFECT]\`; path-neutral public/vendored files; \`<= 500\` lines). Run sequential linter, type/compiler check, and—on single-pass fixes or after \`3/3\` convergence—serial benchmark suite (targeted tests between passes), comparing before/after telemetry.
+   - *Cross-axis guard*: ${buildUnifiedCrossAxisSentence()}
    - ${buildClosedLoopApplySentence()}
 ${buildAuditCommitAndRunStep(6, 'performance')}
 

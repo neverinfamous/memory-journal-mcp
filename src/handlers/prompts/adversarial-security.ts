@@ -12,6 +12,7 @@ import {
     buildClosedLoopApplySentence,
     buildClosedLoopProposalGuidance,
     buildSharedAuditPreamble,
+    buildUnifiedCrossAxisSentence,
     type AuditPromptBodyContext,
 } from './adversarial-audit-factory.js'
 import { buildSubagentProtocolGuidance } from './adversarial-helpers.js'
@@ -26,13 +27,13 @@ function buildSecurityAuditBody(ctx: AuditPromptBodyContext): string {
 ${buildSharedAuditPreamble(ctx.target, 'file or module')}
 
 1. Run a multi-pass security audit treating external inputs as untrusted. For focused/changed-file scopes (\`<= 20\` source files), audit directly without subagents.
-   - *Large-scope baseline*: Run scans ${SHARED_BASELINE_SCAN_CONTRACT} before spawning read-only subagents by trust boundary.
+   - *Large-scope baseline*: Run scans ${SHARED_BASELINE_SCAN_CONTRACT} before spawning read-only subagents across trust-boundary **partitions** (in multi-pass loops, \`3\` consecutive clean passes [\`3/3\`] mark a partition permanently passed).
    - *Large-scope probes*: Run a worker/chunk-graph probe for bundled sandboxes (zero host-only or CJS \`__require\` shims) and an auth-surface probe (scope/RBAC maps, tool/route filters, \`openWorldHint\`).
 ${languageSection}
    ${buildSubagentProtocolGuidance('code')}
    - **Severity Calibration**:
      - *Tiers*: Unblocked authz/tenant bypass, RCE/injection, secret leak, or path escape past backstops is **Critical**; missing ingress cap/auth ordering, SSRF/confinement flaw, sandbox escape, or RBAC parity gap is **High**; defense-in-depth hardening when backstops already hold is **Moderate** or **Low** (zero Critical/High is valid).
-     - *Caps & convergence*: Cap parent table at 12 Moderate, 8 Low (never cap Critical/High). In multi-pass loops, focus convergence on Critical, High, and Moderate findings; defer or skip Low-only polish passes.
+     - *Caps & convergence*: Cap parent table at 12 Moderate, 8 Low (never cap Critical/High). Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default, while always presenting **Low** findings and offering the user the choice to fix **Low** issues at approval).
    - **General Code**: SQL/command/template/deserialization injection, authN/authZ, memory/FFI soundness, secret redaction (CLI, logs, tracebacks, DB/cipher errors), and boundary validation.
    - **Agent Skills / MCP Tools**: Excessive agency, indirect prompt injection, tool poisoning / supply-chain (\`build.rs\`, proc-macros, \`go:generate\`, hooks), and cross-plugin attacks.
    - **External Integrations & \`SECURITY.md\`**: SSRF/DNS rebinding, redirect smuggling, excessive scopes, and \`SECURITY.md\` parity with live controls.
@@ -62,8 +63,8 @@ ${languageSection}
 4. Await approval before editing project files or adding an audit plan file to the repository (diagnostic scans are read-only).
 5. After approval, apply fixes in phased stages:
    - *Implementation & hygiene*: prefer single-pass lexers/IRs, \`argv[]\` scanners, or AST/standard parsers over multi-token regexes; update or prune adjacent comments/JSDoc (\`[INTENT]\`/\`[INVARIANT]\`/\`[BOUNDARY]\`/\`[SIDE-EFFECT]\` AOC notes; path-neutral public/vendored files; \`<= 500\` lines).
-   - *Validation & docs*: run sequential lint, typecheck, and targeted security tests (full suite at final convergence), and update \`SECURITY.md\` if controls changed.
-   - *Cross-axis guard*: If fixes modify \`>= 3\` source files or \`>= 100\` source lines (or touch schemas/auth/sandboxes), run one parallel changed-file pass of the other 3 Big Four axes (\`Critical\`/\`High\`/\`Moderate\` only, no recursive cascade) before final commit.
+   - *Validation & docs*: run sequential lint, typecheck, and targeted security tests (full suite at \`3/3\` convergence), and update \`SECURITY.md\` if controls changed.
+   - *Cross-axis guard*: ${buildUnifiedCrossAxisSentence()}
    - ${buildClosedLoopApplySentence()}
 ${buildAuditCommitAndRunStep(6, 'security')}
 

@@ -31,7 +31,7 @@ const seoAudit = buildAuditPromptDefinition({
     body: ({ target, copilotInstruction, priorAuditSection }) => `# Adversarial SEO Audit
 ${buildSharedAuditPreamble(target, 'file or module')}
 
-1. Perform a **deep multi-pass SEO audit** (converge after 2 consecutive clean passes, max 3 passes total). For a large site, partition parallel read-only subagents by route/subsystem using the host's read-only subagent tool.
+1. Perform a **deep multi-pass SEO audit** (mark a partition permanently passed after 3 consecutive clean passes [\`3/3\`], max 5 passes total). For a large site, split parallel read-only subagents into route/section **partitions** using the host's read-only subagent tool.
 ${buildSubagentProtocolGuidance('general')}
    - **Technical SEO & Crawlability/Indexability**: Meta tags, Open Graph/Twitter cards, canonicals, viewport, hreflang, \`robots.txt\`, XML sitemaps, HTTP status/redirect chains, and duplicate/thin routes.
    - **Semantic HTML & Accessibility (a11y)**: Landmark/heading hierarchy, ARIA roles/labels, alt text, keyboard focus order, and form labels.
@@ -67,7 +67,7 @@ ${buildSubagentProtocolGuidance('general')}
    - **\`AP1\`–\`APn\` (\`adversarial-audit-skill\` & companion \`adversarial-build-skill\`)**: Concise, net-compact, strictly portable refinements (no machine-local paths or host-specific tool names; prune stale guidance; note \`AUDIT_PROMPT_REVISION\` and prompt-coverage test updates whenever applied).
    - **\`SK1\`–\`SKn\` (Skill Authoring & Validation Tooling)**: Portable improvements to the target repository's skill-builder reference, skill manifest, or automated skill validator when recurring structural, link, or trigger-eval gaps appear.
 6. **Presentation**: Present the findings table (incorporating Copilot structural findings if applicable and new research gaps) alongside the **\`AP*\` / \`SK*\` Self-Improvement Proposals** table.
-7. **HITL Approval**: Await approval before applying fixes to the target skill or approved \`AP*\`/\`SK*\` self-improvements. Diagnostic scans are part of the audit. Do not edit project files or add an audit plan file to the repository until the user approves the plan.
+7. **HITL Approval**: Await approval before applying fixes to the target skill or approved \`AP*\`/\`SK*\` self-improvements (default to fixing **Critical**, **High**, and **Moderate** findings only while ignoring **Low** by default, and always offer the user the choice to fix **Low** findings too). Diagnostic scans are part of the audit. Do not edit project files or add an audit plan file to the repository until the user approves the plan.
 8. **Post-Approval Verification**: Apply approved target-skill fixes and approved \`AP*\`/\`SK*\` refinements sequentially, run the target repository's own skill validator/linter and prompt-coverage tests, and rebuild/refresh the targeted MCP server if prompt handlers changed.
 9. **Commit**: Commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path. If \`'skill-audit'\` is registered in the repo's \`audit_profile\`, call \`mj.git.recordAuditRun\` with post-commit \`head_sha\`, \`scope_paths\`, \`pass_count\`, \`outcome\`, and \`open_counts\`/\`fixed_counts\`.
 **Rule**: If you don't make changes, do not commit.
