@@ -132,7 +132,7 @@ When you run automated testing (e.g., `pnpm run test:e2e` or `vitest`), the test
 The `memory-journal-mcp` uses `better-sqlite3` (native SQLite) in WAL mode. Lock errors are uncommon but can occur if multiple processes access the same `.db` file:
 
 1. Stop all MCP server instances accessing the database
-2. Delete any `*.db-journal` or `*.db-wal` files alongside the database
+2. Ensure all instances are stopped and checkpoint cleanly with `PRAGMA wal_checkpoint(TRUNCATE)` (do **not** delete `*.db-wal` files, which can discard committed transactions or corrupt the database; restore from a backup if recovery fails)
 3. Restart a single server instance
 
 ### GitHub tools return "Could not auto-detect repository"

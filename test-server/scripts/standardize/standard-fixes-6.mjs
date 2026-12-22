@@ -176,10 +176,15 @@ export function applyStandardFixes6(file, fixedContent) {
     fixedContent = fixedContent.replace(/## 1\. Zod Boundary & Type Mismatch Matrix[\s\S]*$/, gitPart3Body);
   }
   if (file === 'test-schemas.md') {
-    fixedContent = fixedContent.replace(
-      /\*\*Scope:\*\* Verify all (?:108|109|111|114|115) outputSchema tools return `structuredContent` \(not raw text\)\. `mj_execute_code` is intentionally excluded \((?:109|110|112|115|116) total tools\)/,
-      '**Scope:** Verify all 115 outputSchema tools return `structuredContent` (not raw text). `mj_execute_code` is intentionally excluded (116 total tools)'
-    );
+    fixedContent = fixedContent
+      .replace(
+        /\*\*Scope:\*\* Verify all (?:108|109|111|114|115) outputSchema tools return `structuredContent` \(not raw text\)\. `mj_execute_code` is intentionally excluded \((?:109|110|112|115|116) total tools\)/,
+        '**Scope:** Verify all 115 outputSchema tools return `structuredContent` (not raw text). `mj_execute_code` is intentionally excluded (116 total tools)'
+      )
+      .replace(
+        /Instead of manually testing 70\+ tools sequentially,/g,
+        'Instead of manually testing 115 outputSchema tools sequentially,'
+      );
   }
   if (file === 'test-tool-group-github-part2.md') {
     fixedContent = fixedContent.replace(

@@ -154,9 +154,9 @@ function normalizeAuditKindSlug(obj: Record<string, unknown>): void {
     if ((hasSnakeKind ? 1 : 0) + (hasCamelKind ? 1 : 0) + (hasShortKind ? 1 : 0) !== 1) return
     const kindKey = hasSnakeKind ? 'audit_kind' : hasCamelKind ? 'auditKind' : 'kind'
     const rawKind = obj[kindKey]
-    if (typeof rawKind === 'string' && rawKind.includes('_')) {
+    if (typeof rawKind === 'string') {
         const candidate = rawKind.trim().toLowerCase().replace(/_/g, '-')
-        if (AUDIT_KIND_SLUG_RE.test(candidate)) obj[kindKey] = candidate
+        if (candidate !== rawKind && AUDIT_KIND_SLUG_RE.test(candidate)) obj[kindKey] = candidate
     }
 }
 

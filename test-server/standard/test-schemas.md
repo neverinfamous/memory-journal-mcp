@@ -22,7 +22,7 @@
 
 ## Phase 9: outputSchema Validation
 
-> **Efficiency Update:** Instead of manually testing 70+ tools sequentially, use the dedicated programmatic verification script.
+> **Efficiency Update:** Instead of manually testing 115 outputSchema tools sequentially, use the dedicated programmatic verification script.
 
 Run the automated Vitest and Playwright schema verification checks to ensure all exported tools (except `mj_execute_code`) define strict `outputSchema` and advertise them over `tools/list`:
 

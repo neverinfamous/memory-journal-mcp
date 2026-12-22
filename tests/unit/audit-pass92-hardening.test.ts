@@ -481,13 +481,20 @@ describe('Pass 92 Audit — Pass 13 Remediations', () => {
         ).toThrow()
     })
 
-    it('normalizes underscore audit kind alias on kind when sole key', () => {
+    it('normalizes underscore and uppercase audit kind aliases when sole key', () => {
         const res = applyArgInterceptions('record_audit_run', [
             { workspace_id: 'memory-journal-mcp', project_number: 5, kind: 'doc_audit' },
         ])
         expect('args' in res).toBe(true)
         if ('args' in res) {
             expect((res.args[0] as Record<string, unknown>)['kind']).toBe('doc-audit')
+        }
+        const upper = applyArgInterceptions('record_audit_run', [
+            { workspace_id: 'memory-journal-mcp', project_number: 5, audit_kind: 'Code-Quality' },
+        ])
+        expect('args' in upper).toBe(true)
+        if ('args' in upper) {
+            expect((upper.args[0] as Record<string, unknown>)['audit_kind']).toBe('code-quality')
         }
     })
 })
