@@ -1,5 +1,7 @@
 /**
  * Memory Journal MCP Server - CMS REM Meta-Cognitive Supervisor Prompt Definitions
+ * [BOUNDARY] Requires admin scope (`requiresAdminScope: true`) and strict argument validation;
+ * intentionally performs cross-workspace (`'*'`) reads with graceful fallback on DB errors.
  *
  * Prompts: cms-rem-supervisor
  */
