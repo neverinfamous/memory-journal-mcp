@@ -18,17 +18,134 @@ import { promisify } from 'node:util'
 
 import { logger } from '../../../utils/logger.js'
 import { getSanitizedGitEnv } from '../../tools/git-workdir.js'
+import { isPathContained } from './scanner.js'
 
 const execFileAsync = promisify(execFile)
 
 const GIT_LS_FILES_TIMEOUT_MS = 3_000
 const GIT_LS_FILES_MAX_BUFFER = 4 * 1024 * 1024
+const GIT_DIR_FILE_MAX_BYTES = 4_096
 const IS_WIN32 = process.platform === 'win32'
+const GIT_DIR_PREFIX_RE = /^gitdir:[ \t]*([^\r\n]+)$/
+const GIT_DIR_CONTROL_RE = /\p{Cc}/u
+const WIN_DEVICE_PREFIX_RE = /^[\\/]{2}[.?][\\/]/
+const WIN_DRIVE_ABS_RE = /^[A-Za-z]:[\\/]/
+const WIN_RESERVED_GIT_SEG_RE =
+    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
 
 export interface GitAllowedPathSet {
     readonly files: ReadonlySet<string>
     readonly dirs: ReadonlySet<string>
     readonly caseInsensitive: boolean
+}
+
+function parseSafeGitDirTarget(content: string): string | null {
+    let firstNonEmpty: string | undefined
+    for (const line of content.split(/\r?\n/)) {
+        const trimmedEnd = line.replace(/[ \t]+$/, '')
+        if (trimmedEnd.length > 0) {
+            firstNonEmpty = trimmedEnd
+            break
+        }
+    }
+    if (firstNonEmpty === undefined) return null
+    const match = GIT_DIR_PREFIX_RE.exec(firstNonEmpty)
+    const rawTarget = match?.[1]?.trim()
+    if (rawTarget === undefined || rawTarget.length === 0) return null
+    if (GIT_DIR_CONTROL_RE.test(rawTarget)) return null
+    if (
+        WIN_DEVICE_PREFIX_RE.test(rawTarget) ||
+        rawTarget.startsWith('\\\\') ||
+        rawTarget.startsWith('//')
+    ) {
+        return null
+    }
+    const afterDrive = WIN_DRIVE_ABS_RE.test(rawTarget) ? rawTarget.slice(2) : rawTarget
+    if (afterDrive.includes(':')) return null
+    for (const seg of afterDrive.split(/[\\/]+/)) {
+        if (seg.length > 0 && WIN_RESERVED_GIT_SEG_RE.test(seg)) return null
+    }
+    return rawTarget
+}
+
+async function readBoundedGitDirFileAsync(dotGitPath: string): Promise<string | null> {
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
+    let fh: fs.promises.FileHandle | undefined
+    try {
+        fh = await fs.promises.open(dotGitPath, flags)
+        const stat = await fh.stat()
+        if (!stat.isFile() || stat.size > GIT_DIR_FILE_MAX_BYTES) return null
+        const buf = Buffer.alloc(stat.size)
+        const { bytesRead } = await fh.read(buf, 0, stat.size, 0)
+        return buf.subarray(0, bytesRead).toString('utf8')
+    } catch {
+        return null
+    } finally {
+        if (fh !== undefined) await fh.close().catch(() => undefined)
+    }
+}
+
+async function isGitDirTargetContainedAsync(
+    canonicalRoot: string,
+    rawTarget: string,
+    allowedIoRoots?: readonly string[]
+): Promise<boolean> {
+    const resolvedTarget = path.resolve(canonicalRoot, rawTarget)
+    let realGitDir: string
+    try {
+        const targetStat = await fs.promises.stat(resolvedTarget)
+        if (!targetStat.isDirectory()) return false
+        realGitDir = await fs.promises.realpath(resolvedTarget)
+    } catch {
+        return false
+    }
+    if (isPathContained(canonicalRoot, realGitDir)) return true
+    if (allowedIoRoots === undefined || allowedIoRoots.length === 0) return false
+    const settled = await Promise.allSettled(
+        allowedIoRoots.filter((root) => root.length > 0).map((root) => fs.promises.realpath(root))
+    )
+    return settled.some(
+        (res) => res.status === 'fulfilled' && isPathContained(res.value, realGitDir)
+    )
+}
+
+/**
+ * [BOUNDARY] Verify `<repoRoot>/.git` is a non-symlink directory or a safe `.git` file
+ * whose `gitdir:` target passes Win32 UNC/device/ADS/DOS-name checks and resolves inside
+ * `repoRoot` (or an explicitly allowed IO root).
+ */
+export async function verifySafeLocalGitDirAsync(
+    repoRoot: string,
+    allowedIoRoots?: readonly string[]
+): Promise<boolean> {
+    if (repoRoot.length === 0) return false
+    let canonicalRoot: string
+    let st: fs.Stats
+    try {
+        canonicalRoot = await fs.promises.realpath(repoRoot)
+        st = await fs.promises.lstat(path.join(canonicalRoot, '.git'))
+    } catch {
+        return false
+    }
+    if (st.isSymbolicLink()) return false
+    if (st.isDirectory()) return true
+    if (!st.isFile() || st.size > GIT_DIR_FILE_MAX_BYTES) return false
+    const content = await readBoundedGitDirFileAsync(path.join(canonicalRoot, '.git'))
+    if (content === null) return false
+    const rawTarget = parseSafeGitDirTarget(content)
+    if (rawTarget === null) return false
+    return isGitDirTargetContainedAsync(canonicalRoot, rawTarget, allowedIoRoots)
+}
+
+/**
+ * Build sanitized Git environment with `GIT_CEILING_DIRECTORIES` confining discovery to `repoRoot`.
+ */
+export function buildRepoMapGitEnv(repoRoot: string): NodeJS.ProcessEnv {
+    const parent = path.dirname(repoRoot)
+    return {
+        ...getSanitizedGitEnv(),
+        ...(parent !== repoRoot ? { GIT_CEILING_DIRECTORIES: parent } : {}),
+    }
 }
 
 /**
@@ -64,22 +181,29 @@ export function parseGitAllowedPathsOutput(
  */
 export async function loadGitAllowedPathsAsync(
     repoRoot: string,
-    relSubpath: string
+    relSubpath: string,
+    allowedIoRoots?: readonly string[]
 ): Promise<GitAllowedPathSet | null> {
-    if (repoRoot.length === 0) return null
-    try {
-        await fs.promises.lstat(path.join(repoRoot, '.git'))
-    } catch {
+    if (!(await verifySafeLocalGitDirAsync(repoRoot, allowedIoRoots))) {
         return null
     }
-    const args = ['--no-optional-locks', 'ls-files', '-z', '--cached', '--others', '--exclude-standard']
+    const args = [
+        '--no-optional-locks',
+        '-c',
+        'core.fsmonitor=false',
+        'ls-files',
+        '-z',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+    ]
     if (relSubpath.length > 0) {
         args.push('--', relSubpath)
     }
     try {
         const { stdout } = await execFileAsync('git', args, {
             cwd: repoRoot,
-            env: getSanitizedGitEnv(),
+            env: buildRepoMapGitEnv(repoRoot),
             windowsHide: true,
             timeout: GIT_LS_FILES_TIMEOUT_MS,
             maxBuffer: GIT_LS_FILES_MAX_BUFFER,

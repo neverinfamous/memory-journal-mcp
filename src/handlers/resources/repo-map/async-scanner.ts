@@ -434,7 +434,8 @@ export async function scanRepositoryTreeAsync(
     targetDir: string,
     relSubpath: string,
     maxDepth: number,
-    canonicalRoot?: string
+    canonicalRoot?: string,
+    allowedIoRoots?: readonly string[]
 ): Promise<{ nodes: RepoMapNode[]; totalFiles: number; walkTruncated: boolean }> {
     if (
         canonicalRoot !== undefined &&
@@ -443,7 +444,7 @@ export async function scanRepositoryTreeAsync(
         return { nodes: [], totalFiles: 0, walkTruncated: true }
     }
     const gitRoot = canonicalRoot ?? (relSubpath === '' ? targetDir : '')
-    const gitAllowed = await loadGitAllowedPathsAsync(gitRoot, relSubpath)
+    const gitAllowed = await loadGitAllowedPathsAsync(gitRoot, relSubpath, allowedIoRoots)
     const budget: WalkBudget = {
         visited: 0,
         truncated: false,

@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 import { logger } from '../../../utils/logger.js'
-import { getSanitizedGitEnv } from '../../tools/git-workdir.js'
+import { buildRepoMapGitEnv, verifySafeLocalGitDirAsync } from './git-files.js'
 import { trimLeadingAndTrailingSlashes } from './scanner.js'
 import type { GitRecencyEntry, GitRecencyResult } from './types.js'
 
@@ -69,12 +69,24 @@ export function parseGitRecencyOutput(stdout: string): GitRecencyResult {
     return { gitAvailable: true, byFile, byDirDate }
 }
 
-export async function fetchGitRecencyAsync(repoRoot: string): Promise<GitRecencyResult> {
+export async function fetchGitRecencyAsync(
+    repoRoot: string,
+    allowedIoRoots?: readonly string[]
+): Promise<GitRecencyResult> {
+    if (!(await verifySafeLocalGitDirAsync(repoRoot, allowedIoRoots))) {
+        return {
+            gitAvailable: false,
+            byFile: new Map<string, GitRecencyEntry>(),
+            byDirDate: new Map<string, string>(),
+        }
+    }
     try {
         const { stdout } = await execFileAsync(
             'git',
             [
                 '--no-optional-locks',
+                '-c',
+                'core.fsmonitor=false',
                 '-c',
                 'diff.orderFile=/dev/null',
                 '-c',
@@ -94,7 +106,7 @@ export async function fetchGitRecencyAsync(repoRoot: string): Promise<GitRecency
                 timeout: GIT_TIMEOUT_MS,
                 maxBuffer: GIT_MAX_BUFFER_BYTES,
                 windowsHide: true,
-                env: getSanitizedGitEnv(),
+                env: buildRepoMapGitEnv(repoRoot),
             }
         )
         return parseGitRecencyOutput(stdout)

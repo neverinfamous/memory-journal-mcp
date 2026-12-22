@@ -80,19 +80,20 @@ async function resolveGitRecencyCached(
     rootKey: string,
     canonicalRoot: string,
     includeGit: boolean,
-    skipCache: boolean
+    skipCache: boolean,
+    allowedIoRoots?: readonly string[]
 ): Promise<GitRecencyResult | null> {
     if (!includeGit) return null
     if (!skipCache) {
         const cached = getCachedGitRecency(rootKey)
         if (cached !== undefined) return cached.value
         const resolved = await getOrCreateInflightGitRecency(rootKey, () =>
-            fetchGitRecencyAsync(canonicalRoot)
+            fetchGitRecencyAsync(canonicalRoot, allowedIoRoots)
         )
         setCachedGitRecency(rootKey, resolved)
         return resolved
     }
-    return fetchGitRecencyAsync(canonicalRoot)
+    return fetchGitRecencyAsync(canonicalRoot, allowedIoRoots)
 }
 
 async function validateRepoRootPathAsync(params: GenerateRepoMapParams): Promise<string> {
@@ -149,13 +150,20 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
             rootKey,
             canonicalRoot,
             params.options.includeGit,
-            skipCache
+            skipCache,
+            params.allowedIoRoots
         )
     } else {
         const [scanSettled, gitSettled] = await Promise.allSettled([
             (async () => {
                 const [treeRes, staticRes] = await Promise.all([
-                    scanRepositoryTreeAsync(sub.targetDir, sub.relPosix, params.options.depth, canonicalRoot),
+                    scanRepositoryTreeAsync(
+                        sub.targetDir,
+                        sub.relPosix,
+                        params.options.depth,
+                        canonicalRoot,
+                        params.allowedIoRoots
+                    ),
                     resolveStaticRootMetadata(rootKey, canonicalRoot, skipCache),
                 ])
                 const used = await hydrateNodeLabelsAsync(
@@ -165,7 +173,13 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
                 )
                 return { tree: treeRes, staticRoot: staticRes, headerLabelsUsed: used }
             })(),
-            resolveGitRecencyCached(rootKey, canonicalRoot, params.options.includeGit, skipCache),
+            resolveGitRecencyCached(
+                rootKey,
+                canonicalRoot,
+                params.options.includeGit,
+                skipCache,
+                params.allowedIoRoots
+            ),
         ])
         if (scanSettled.status === 'rejected') throw scanSettled.reason
         if (gitSettled.status === 'rejected') throw gitSettled.reason

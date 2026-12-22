@@ -27,7 +27,12 @@ import {
 } from '../../../src/handlers/resources/repo-map/labels.js'
 import { buildPromptsMarkdownTable, buildResourcesMarkdownTable } from '../../../scripts/update-code-map.js'
 import { getOrCreateInflightGitRecency } from '../../../src/handlers/resources/repo-map/cache.js'
-import { parseGitAllowedPathsOutput } from '../../../src/handlers/resources/repo-map/git-files.js'
+import {
+    buildRepoMapGitEnv,
+    loadGitAllowedPathsAsync,
+    parseGitAllowedPathsOutput,
+    verifySafeLocalGitDirAsync,
+} from '../../../src/handlers/resources/repo-map/git-files.js'
 import * as gitRecencyModule from '../../../src/handlers/resources/repo-map/git-recency.js'
 import { parseGitRecencyOutput } from '../../../src/handlers/resources/repo-map/git-recency.js'
 import {
@@ -1841,6 +1846,88 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             expect(scanned.totalFiles).toBe(2)
         } finally {
             fs.rmSync(gitRepo, { recursive: true, force: true })
+        }
+    })
+
+    it('rejects symlinked .git, malicious gitdir: targets, and parent .git traversal (H1/M1)', async () => {
+        const base = fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-h1-${crypto.randomUUID()}-`))
+        try {
+            const parentRepo = path.join(base, 'parent-repo')
+            const nestedNonGit = path.join(parentRepo, 'sub')
+            const outsideGit = path.join(base, 'outside-git')
+            const symlinkRepo = path.join(base, 'symlink-repo')
+            const uncRepo = path.join(base, 'unc-repo')
+            const escapeRepo = path.join(base, 'escape-repo')
+            const worktreeRepo = path.join(base, 'wt-repo')
+            const validWtTarget = path.join(base, 'allowed-root', 'wt-gitdir')
+            const allowedRoot = path.join(base, 'allowed-root')
+
+            fs.mkdirSync(nestedNonGit, { recursive: true })
+            fs.mkdirSync(outsideGit, { recursive: true })
+            fs.mkdirSync(symlinkRepo, { recursive: true })
+            fs.mkdirSync(uncRepo, { recursive: true })
+            fs.mkdirSync(escapeRepo, { recursive: true })
+            fs.mkdirSync(worktreeRepo, { recursive: true })
+            fs.mkdirSync(validWtTarget, { recursive: true })
+
+            // Parent repo has .git and a commit; nested non-git sub must NOT walk upward.
+            runFastGit(parentRepo, ['init', '--quiet'])
+            runFastGit(parentRepo, ['config', 'user.email', 'test@example.com'])
+            runFastGit(parentRepo, ['config', 'user.name', 'Test'])
+            fs.writeFileSync(path.join(nestedNonGit, 'file.ts'), 'export const x = 1\n', 'utf8')
+            runFastGit(parentRepo, ['add', '.'])
+            runFastGit(parentRepo, ['commit', '--quiet', '-m', 'init'])
+
+            expect(await verifySafeLocalGitDirAsync(nestedNonGit)).toBe(false)
+            expect(await loadGitAllowedPathsAsync(nestedNonGit, '')).toBeNull()
+            const subRecency = await gitRecencyModule.fetchGitRecencyAsync(nestedNonGit)
+            expect(subRecency.gitAvailable).toBe(false)
+            expect(buildRepoMapGitEnv(nestedNonGit).GIT_CEILING_DIRECTORIES).toBe(path.dirname(nestedNonGit))
+
+            // Symlinked .git directory must be rejected.
+            const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+            fs.symlinkSync(outsideGit, path.join(symlinkRepo, '.git'), linkType)
+            expect(await verifySafeLocalGitDirAsync(symlinkRepo)).toBe(false)
+
+            // Regular .git file with UNC, device prefix, ADS, or escaping relative gitdir: must be rejected.
+            fs.writeFileSync(
+                path.join(uncRepo, '.git'),
+                'gitdir: \\\\attacker.example\\share\\git\n',
+                'utf8'
+            )
+            expect(await verifySafeLocalGitDirAsync(uncRepo, [allowedRoot])).toBe(false)
+
+            fs.writeFileSync(path.join(escapeRepo, '.git'), 'gitdir: ../outside-git\n', 'utf8')
+            expect(await verifySafeLocalGitDirAsync(escapeRepo)).toBe(false)
+            expect(await verifySafeLocalGitDirAsync(escapeRepo, [allowedRoot])).toBe(false)
+
+            fs.writeFileSync(path.join(escapeRepo, '.git'), 'gitdir: file.txt:stream\n', 'utf8')
+            expect(await verifySafeLocalGitDirAsync(escapeRepo, [allowedRoot])).toBe(false)
+
+            // Valid worktree gitdir inside allowedIoRoots passes; without allowedIoRoots it fails closed.
+            fs.writeFileSync(path.join(worktreeRepo, '.git'), `gitdir: ${validWtTarget}\n`, 'utf8')
+            expect(await verifySafeLocalGitDirAsync(worktreeRepo)).toBe(false)
+            expect(await verifySafeLocalGitDirAsync(worktreeRepo, [allowedRoot])).toBe(true)
+
+            // Valid local .git directory passes.
+            expect(await verifySafeLocalGitDirAsync(parentRepo)).toBe(true)
+            const validRecency = await gitRecencyModule.fetchGitRecencyAsync(parentRepo)
+            expect(validRecency.gitAvailable).toBe(true)
+            expect(validRecency.byFile.size).toBeGreaterThanOrEqual(1)
+
+            // Static source contract check: both git-files.ts and git-recency.ts disable core.fsmonitor.
+            const gitFilesSrc = fs.readFileSync(
+                path.resolve(process.cwd(), 'src/handlers/resources/repo-map/git-files.ts'),
+                'utf8'
+            )
+            const gitRecencySrc = fs.readFileSync(
+                path.resolve(process.cwd(), 'src/handlers/resources/repo-map/git-recency.ts'),
+                'utf8'
+            )
+            expect(gitFilesSrc).toContain("'core.fsmonitor=false'")
+            expect(gitRecencySrc).toContain("'core.fsmonitor=false'")
+        } finally {
+            fs.rmSync(base, { recursive: true, force: true })
         }
     })
 })
