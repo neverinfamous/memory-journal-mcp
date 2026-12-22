@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { NUMERIC_ID_KEY_SET } from '../../src/codemode/normalizers/generic-field-alias-tables.js'
 import { isCleanCanonicalGenericRecord } from '../../src/codemode/normalizers/generic-interceptions-fastpath.js'
+import { applyGenericInterceptions } from '../../src/codemode/normalizers/generic-interceptions.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import {
     buildPrefetchedCommitCounter,
@@ -171,5 +172,16 @@ describe('Pass 201 code-quality audit regressions (H1, M1, M2)', () => {
                 `Expected fast-path to return false for string ${key}`
             ).toBe(false)
         }
+    })
+
+    it('M3: grep_search bypasses generic fast-path so include/regex/path aliases are promoted', () => {
+        const raw = { query: 'foo.*bar', path: 'src/', include: '*.ts', regex: true }
+        expect(isCleanCanonicalGenericRecord(raw, 'grep_search')).toBe(false)
+
+        const { args } = applyGenericInterceptions('grep_search', [{ ...raw }])
+        const first = args[0] as Record<string, unknown>
+        expect(first['search_path']).toBe('src/')
+        expect(first['file_pattern']).toBe('*.ts')
+        expect(first['is_regex']).toBe(true)
     })
 })

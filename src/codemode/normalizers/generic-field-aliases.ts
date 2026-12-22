@@ -166,7 +166,7 @@ export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
     }
 }
 
-const FILE_GREP_SEARCH_METHODS = new Set([
+export const FILE_GREP_SEARCH_METHODS = new Set([
     'grep_search', 'grepSearch', 'grep', 'file_search', 'fileSearch', 'find_in_files', 'findInFiles', 'search_files', 'searchFiles',
 ])
 const NON_QUERY_SEARCH_METHODS = new Set([

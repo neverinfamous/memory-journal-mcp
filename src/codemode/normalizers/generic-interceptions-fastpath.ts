@@ -1,5 +1,5 @@
 import { ENTRY_TYPE_ALIASES } from './shared-utils.js'
-import { getActiveProjectRegistry } from './generic-field-aliases.js'
+import { FILE_GREP_SEARCH_METHODS, getActiveProjectRegistry } from './generic-field-aliases.js'
 import { DUMMY_SQL_EXECUTION_TOOL_NAMES } from '../../handlers/tools/core/dummy-healing/alias-catalog.js'
 
 export const EXECUTE_METHODS = new Set([
@@ -118,7 +118,13 @@ export function isCleanCanonicalGenericRecord(obj: Record<string, unknown>, meth
     if (EXECUTE_METHODS.has(methodName)) return isCleanCanonicalExecuteRecord(obj)
     if (CREATE_ENTRY_METHODS.has(methodName)) return isCleanCanonicalMutationRecord(obj, false)
     if (UPDATE_ENTRY_METHODS.has(methodName)) return isCleanCanonicalMutationRecord(obj, true)
-    if (BATCH_CREATE_ENTRY_METHODS.has(methodName) || IMPORT_EXTERNAL_METHODS.has(methodName)) return false
+    if (
+        BATCH_CREATE_ENTRY_METHODS.has(methodName) ||
+        IMPORT_EXTERNAL_METHODS.has(methodName) ||
+        FILE_GREP_SEARCH_METHODS.has(methodName)
+    ) {
+        return false
+    }
     for (const key in obj) {
         if (!Object.hasOwn(obj, key)) continue
         if (!isValidGenericKey(key, obj[key], NON_CANONICAL_GENERIC_KEYS)) return false
