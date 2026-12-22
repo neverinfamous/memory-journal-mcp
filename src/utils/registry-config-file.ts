@@ -219,7 +219,7 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
                 registryFileCache.clear()
             }
             registryFileCache.set(resolved, {
-                mtimeMs: stat.mtimeMs,
+                mtimeMs: Math.trunc(stat.mtimeMs),
                 size: stat.size,
                 checkedAtMs: Date.now(),
                 parsed: deepFreezeRecord(structuredClone(config)),

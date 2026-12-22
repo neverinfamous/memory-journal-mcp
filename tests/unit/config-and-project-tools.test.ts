@@ -1157,5 +1157,60 @@ describe('ConfigManager & Configuration Tools', () => {
             })
             expect(loaded?.content).toBe('{"ok":true}')
         })
+        it('M2: writeProjectRegistryFile caches Math.trunc(mtimeMs) for post-TTL cache parity', async () => {
+            const cfgPath = path.join(tmpDir, 'mtime-parity.json')
+            const resolvedCfgPath = path.resolve(cfgPath)
+            const baseNow = Date.now()
+            const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow)
+            let openCallsAfterWrite = 0
+            let countingOpens = false
+            vi.resetModules()
+            vi.doMock('node:fs', async () => {
+                const actual = await vi.importActual<typeof import('node:fs')>('node:fs')
+                return {
+                    ...actual,
+                    statSync: ((p: fs.PathLike, opts?: fs.StatSyncOptions) => {
+                        const st = actual.statSync(p, opts)
+                        if (
+                            typeof p === 'string' &&
+                            path.resolve(p) === resolvedCfgPath &&
+                            st instanceof actual.Stats
+                        ) {
+                            Object.defineProperty(st, 'mtimeMs', {
+                                value: Math.trunc(st.mtimeMs) + 0.75,
+                                configurable: true,
+                            })
+                        }
+                        return st
+                    }) as typeof fs.statSync,
+                    openSync: ((p: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode | null) => {
+                        if (
+                            countingOpens &&
+                            typeof p === 'string' &&
+                            path.resolve(p) === resolvedCfgPath
+                        ) {
+                            openCallsAfterWrite++
+                        }
+                        return actual.openSync(p, flags, mode)
+                    }) as typeof fs.openSync,
+                }
+            })
+            try {
+                const mod = await import('../../src/utils/registry-config-file.js')
+                mod.writeProjectRegistryFile(cfgPath, {
+                    projectRegistry: { alpha: { path: tmpDir, project_number: 1 } },
+                })
+                countingOpens = true
+                // Advance past REGISTRY_STAT_TTL_MS so readCachedConfigObject validates against lstatSync(bigint: true).
+                nowSpy.mockReturnValue(baseNow + 60_000)
+                const loaded = mod.readProjectRegistryFile(cfgPath)
+                expect(loaded.registry['alpha']).toEqual({ path: tmpDir, project_number: 1 })
+                expect(openCallsAfterWrite).toBe(0)
+            } finally {
+                vi.doUnmock('node:fs')
+                vi.resetModules()
+                nowSpy.mockRestore()
+            }
+        })
     })
 })

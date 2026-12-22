@@ -289,7 +289,9 @@ async function collectCandidates(
             candidates.push({
                 entryId: item.entry.id,
                 workspaceId: item.ws,
-                ...(typeof item.entry.projectNumber === 'number'
+                ...(typeof item.entry.projectNumber === 'number' &&
+                Number.isSafeInteger(item.entry.projectNumber) &&
+                item.entry.projectNumber > 0
                     ? { projectNumber: item.entry.projectNumber }
                     : {}),
                 auditKind,

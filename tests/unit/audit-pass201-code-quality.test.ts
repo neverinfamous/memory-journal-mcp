@@ -184,4 +184,21 @@ describe('Pass 201 code-quality audit regressions (H1, M1, M2)', () => {
         expect(first['file_pattern']).toBe('*.ts')
         expect(first['is_regex']).toBe(true)
     })
+
+    it('M1/L1: fast-path rejects non-string/oversized/control-char workspace_id and overpadded readonly aliases', () => {
+        expect(isCleanCanonicalGenericRecord({ workspace_id: 42 }, 'search_entries')).toBe(false)
+        expect(
+            isCleanCanonicalGenericRecord({ workspace_id: 'a'.repeat(256) }, 'search_entries')
+        ).toBe(false)
+        expect(isCleanCanonicalGenericRecord({ workspace_id: 'ws\n' }, 'search_entries')).toBe(
+            false
+        )
+        expect(isCleanCanonicalGenericRecord({ workspace_id: '\r\n' }, 'create_entry')).toBe(false)
+        expect(
+            isCleanCanonicalGenericRecord({ code: 'return 1', read__only: true }, 'mj_execute_code')
+        ).toBe(false)
+        expect(
+            isCleanCanonicalGenericRecord({ code: 'return 1', readonly_: true }, 'mj_execute_code')
+        ).toBe(false)
+    })
 })

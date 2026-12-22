@@ -107,6 +107,7 @@ export function extractCandidateSha(autoContextRaw: unknown, content: string): s
                   try {
                       return JSON.parse(autoContextRaw)
                   } catch {
+                      // Intentional fallback: malformed auto_context JSON falls through to content-body SHA extraction.
                       return null
                   }
               })()

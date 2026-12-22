@@ -1,3 +1,4 @@
+import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
 import { ENTRY_TYPE_ALIASES } from './shared-utils.js'
 import { FILE_GREP_SEARCH_METHODS, getActiveProjectRegistry } from './generic-field-aliases.js'
 import { DUMMY_SQL_EXECUTION_TOOL_NAMES } from '../../handlers/tools/core/dummy-healing/alias-catalog.js'
@@ -63,9 +64,20 @@ function isValidValidationStatusField(val: unknown): boolean {
     return val === undefined || val === null || val === 'none' || val === 'passed' || val === 'failed'
 }
 
+const WORKSPACE_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+
 function isValidGenericKey(key: string, val: unknown, disallowedKeys: ReadonlySet<string>): boolean {
     if (key.charCodeAt(0) === 95 && key !== '_journal') return false
     if (isUpperAsciiKey(key) || disallowedKeys.has(key)) return false
+    const flagInfo = classifyControlFlagAlias(key)
+    if (flagInfo !== 'none' && (flagInfo === 'overpadded' || key !== flagInfo.canonical)) {
+        return false
+    }
+    if (key === 'workspace_id' && val !== undefined) {
+        if (typeof val !== 'string' || val.length > 255 || WORKSPACE_CONTROL_CHAR_RE.test(val)) {
+            return false
+        }
+    }
     if (typeof val === 'string' && (NUMERIC_COERCE_KEYS.has(key) || (!GENERIC_STRING_ID_KEYS.has(key) && key.endsWith('_id')))) {
         return false
     }
