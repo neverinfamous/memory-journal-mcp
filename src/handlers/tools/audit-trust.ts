@@ -4,8 +4,6 @@
  * [BOUNDARY] Gates repo paths against `allowedIoRoots` under `networkTransport`, calls
  * `clearBriefingAssuranceCache()`, and egress-fences non-canonical values via `fenceNonCanonicalRefOrKey`.
  */
-import * as fsPromises from 'node:fs/promises'
-import * as path from 'node:path'
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import type { ErrorResponse } from '../../types/error-types.js'
 import { QueryError, ValidationError } from '../../types/errors.js'
@@ -43,6 +41,7 @@ import {
     type AuditKindEvaluation,
 } from './audit-trust-scoring.js'
 import { clearBriefingAssuranceCache } from '../resources/core/briefing/audit-section.js'
+import { resolveSafeLocalGitRootAsync } from '../resources/repo-map/git-files.js'
 import { formatRegisteredReposHint } from './git-workdir.js'
 import { resolveGitWorkingDirAsync } from './git-workdir-async.js'
 import { READ_ONLY, WRITE } from '../../utils/annotations.js'
@@ -97,14 +96,6 @@ function serializeByAuditKindMap(
     return out
 }
 
-async function hasLocalGitDirAsync(dirPath: string | undefined): Promise<boolean> {
-    if (dirPath === undefined || dirPath.trim() === '') return false
-    return fsPromises.access(path.join(dirPath, '.git')).then(
-        () => true,
-        () => false
-    )
-}
-
 function resolveAuditToolRegistry(
     context: ToolContext
 ): Record<string, ProjectRegistryEntry> | undefined {
@@ -152,8 +143,14 @@ async function executeRecordAuditRun(
         }
 
         let headSha = validated.headSha
-        if (isUsableAuditRepoPath(regEntry.path, context) && (await hasLocalGitDirAsync(regEntry.path))) {
-            headSha = await verifyGitCommitShaAsync(regEntry.path, validated.headSha)
+        if (isUsableAuditRepoPath(regEntry.path, context)) {
+            const safeGitRoot = await resolveSafeLocalGitRootAsync(
+                regEntry.path,
+                context.config?.allowedIoRoots
+            )
+            if (safeGitRoot !== null) {
+                headSha = await verifyGitCommitShaAsync(safeGitRoot, validated.headSha)
+            }
         }
         if (typeof context.db.recordAuditRun !== 'function') {
             throw new QueryError('Database adapter does not support recordAuditRun.')
@@ -234,9 +231,8 @@ async function resolveOptionalLocalGitRepoAsync(
     context: ToolContext
 ): Promise<string | null> {
     if (regEntry !== undefined) {
-        return isUsableAuditRepoPath(regEntry.path, context) &&
-            (await hasLocalGitDirAsync(regEntry.path))
-            ? regEntry.path
+        return isUsableAuditRepoPath(regEntry.path, context)
+            ? resolveSafeLocalGitRootAsync(regEntry.path, context.config?.allowedIoRoots)
             : null
     }
     if (isEffectiveNetworkTransport(context.config?.runtime)) {
@@ -250,7 +246,7 @@ async function resolveOptionalLocalGitRepoAsync(
             },
             context.config
         )
-        return (await hasLocalGitDirAsync(cwd)) ? cwd : null
+        return await resolveSafeLocalGitRootAsync(cwd, context.config?.allowedIoRoots)
     } catch (err: unknown) {
         logger.debug('Falling back to db_only audit trust after Git working dir resolution error', {
             module: 'AuditTrust',

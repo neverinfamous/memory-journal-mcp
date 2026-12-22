@@ -74,10 +74,13 @@ function isCanonicalAutoContextValue(ac: unknown): boolean {
     const trimmed = ac.trim()
     if (trimmed === '' || trimmed.includes("'")) return false
     const lower = trimmed.toLowerCase()
-    if (lower === 'none' || /^\{\s*(?:"commits"\s*:\s*\[\s*\]\s*)?\}$/.test(trimmed)) return false
+    if (lower === 'none' || /^\{\s*(?:"?commits"?\s*:\s*\[\s*\]\s*)?\}$/.test(trimmed)) return false
     if (
         trimmed.startsWith('{') &&
-        (trimmed.includes('commit_sha') || trimmed.includes('"shas"') || trimmed.includes('commitShas') || /"commits"\s*:\s*"/.test(trimmed))
+        (trimmed.includes('commit_sha') ||
+            /\bshas\s*:/.test(trimmed) ||
+            trimmed.includes('commitShas') ||
+            /\bcommits\s*:\s*"/.test(trimmed))
     ) {
         return false
     }
@@ -135,7 +138,13 @@ function hasCleanTagList(tags: unknown): boolean {
             return false
         }
         const trimmed = t.trim().toLowerCase()
-        if (trimmed !== t || trimmed === 'session-summary' || mapKnownEntryTypeAlias(trimmed) !== undefined) {
+        if (
+            trimmed !== t ||
+            trimmed === 'session-summary' ||
+            trimmed === 'commit_narrative' ||
+            trimmed === 'commit narrative' ||
+            mapKnownEntryTypeAlias(trimmed) !== undefined
+        ) {
             return false
         }
     }

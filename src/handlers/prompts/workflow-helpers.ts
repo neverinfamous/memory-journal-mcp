@@ -6,7 +6,10 @@ import type { IDatabaseAdapter, TeamRole } from '../../database/core/interfaces.
 import type { PromptMessage } from './index.js'
 import { ConfigurationError, ValidationError } from '../../types/errors.js'
 import { logger } from '../../utils/logger.js'
-import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
+import {
+    resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
+} from '../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
     sameWorkspaceScope,
@@ -41,25 +44,26 @@ function enforceWorkflowTeamPromptRbac(
     runtime?: PromptTeamRuntime | null
 ): void {
     if (teamDb?.isTeamRbacActive?.() !== true) return
+    const safeConfig = sanitizeScopeConfigForNetwork(briefingConfig, runtime)
     const effReg = resolveEffectiveProjectRegistry(
-        briefingConfig?.projectRegistry,
+        safeConfig?.projectRegistry,
         runtime,
-        briefingConfig?.allowedIoRoots
+        safeConfig?.allowedIoRoots
     )
     enforceTeamRbac(
         {
             db: teamDb,
             teamDb,
             config: {
-                ...(briefingConfig?.defaultWorkspaceId !== undefined
-                    ? { defaultWorkspaceId: briefingConfig.defaultWorkspaceId }
+                ...(safeConfig?.defaultWorkspaceId !== undefined
+                    ? { defaultWorkspaceId: safeConfig.defaultWorkspaceId }
                     : {}),
-                ...(briefingConfig?.defaultProjectNumber !== undefined
-                    ? { defaultProjectNumber: briefingConfig.defaultProjectNumber }
+                ...(safeConfig?.defaultProjectNumber !== undefined
+                    ? { defaultProjectNumber: safeConfig.defaultProjectNumber }
                     : {}),
                 ...(effReg !== undefined ? { projectRegistry: effReg } : {}),
-                ...(briefingConfig?.allowedIoRoots !== undefined
-                    ? { allowedIoRoots: briefingConfig.allowedIoRoots }
+                ...(safeConfig?.allowedIoRoots !== undefined
+                    ? { allowedIoRoots: safeConfig.allowedIoRoots }
                     : {}),
                 ...(runtime instanceof ServerRuntime ? { runtime } : {}),
                 teamDefaultRole: runtime?.teamDefaultRole ?? 'denied',
@@ -226,10 +230,11 @@ function resolveWorkflowEffectiveProjectNumber(
     runtime?: PromptTeamRuntime | null
 ): number | undefined {
     if (explicitProjectNumber !== undefined) return explicitProjectNumber
+    const safeConfig = sanitizeScopeConfigForNetwork(briefingConfig, runtime)
     const registry = resolveEffectiveProjectRegistry(
-        briefingConfig?.projectRegistry,
+        safeConfig?.projectRegistry,
         runtime,
-        briefingConfig?.allowedIoRoots
+        safeConfig?.allowedIoRoots
     )
     const canonical = exactRegistryKey(workspaceId, registry)
     if (
@@ -248,11 +253,11 @@ function resolveWorkflowEffectiveProjectNumber(
         return undefined
     }
     const targetWs = canonical ?? workspaceId
-    const ownedDefault = resolveOwnedDefaultProjectNumber(briefingConfig, targetWs, registry)
+    const ownedDefault = resolveOwnedDefaultProjectNumber(safeConfig, targetWs, registry)
     if (ownedDefault !== undefined) return ownedDefault
     return resourceProjectNumber(
         {
-            ...(briefingConfig !== undefined ? { briefingConfig } : {}),
+            ...(safeConfig !== undefined ? { briefingConfig: safeConfig } : {}),
             ...(runtime !== undefined ? { runtime } : {}),
         },
         targetWs
@@ -267,17 +272,18 @@ function assertTeamWorkflowProjectScope(
     runtime?: PromptTeamRuntime | null
 ): void {
     if (effectiveProjectNumber !== undefined) return
+    const safeConfig = sanitizeScopeConfigForNetwork(briefingConfig, runtime)
     const registry = resolveEffectiveProjectRegistry(
-        briefingConfig?.projectRegistry,
+        safeConfig?.projectRegistry,
         runtime,
-        briefingConfig?.allowedIoRoots
+        safeConfig?.allowedIoRoots
     )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     if (
         explicitDefaultRequested ||
         workspaceId.toLowerCase() !== 'default' ||
         hasRegistry ||
-        briefingConfig?.defaultProjectNumber !== undefined
+        safeConfig?.defaultProjectNumber !== undefined
     ) {
         throw new ValidationError(
             'Missing project_number for team workflow prompt on shared or unregistered workspace. Pass project_number or target a registered workspace.'

@@ -104,7 +104,10 @@ function normalizeStalenessRepoKey(
     }
     if (resolvedWs === undefined) return undefined
 
-    const existingWsRaw = obj['workspace_id'] ?? obj['workspaceId']
+    const existingWsRaw =
+        Object.hasOwn(obj, 'workspace_id') && obj['workspace_id'] !== undefined
+            ? obj['workspace_id']
+            : obj['workspaceId']
     if (existingWsRaw === undefined) {
         obj['workspace_id'] = resolvedWs
         for (const key of STALENESS_REPO_KEYS) Reflect.deleteProperty(obj, key)

@@ -277,9 +277,10 @@ function handleLoadBriefingPrompt(
     if (firstResolvedUri?.startsWith('memory://briefing/')) {
         const primaryKey = firstResolvedUri.slice('memory://briefing/'.length)
         if (primaryKey.length > 0) {
+            const safeConfig = sanitizeScopeConfigForNetwork(briefingConfig, runtime)
             const primaryProjNum =
                 getProjectNumber(registry[primaryKey]) ??
-                resolveOwnedDefaultProjectNumber(briefingConfig, primaryKey, registry)
+                resolveOwnedDefaultProjectNumber(safeConfig, primaryKey, registry)
             // [INTENT] `null` clears a stale project number on unnumbered repos.
             setActiveSessionProject(primaryKey, primaryProjNum ?? null, runtime)
         }

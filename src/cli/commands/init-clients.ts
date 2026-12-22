@@ -1,7 +1,21 @@
+import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { parseToolFilter } from '../../filtering/tool-filter.js'
 import { ConfigurationError, ValidationError } from '../../types/errors.js'
+import { assertSafeConfigWriteTargetSync } from '../../utils/config-file-safety.js'
+import {
+    hasTrailingDotOrSpaceSegment,
+    hasUncOrWinDevicePrefix,
+    hasUnsafeAdsColon,
+    hasWinReservedDeviceSegment,
+    isWithinAllowedRoots,
+    PathTraversalError,
+    WIN_DRIVE_RELATIVE_RE,
+} from '../../utils/path-safety.js'
 import { isRecord } from '../../utils/type-guards.js'
+
+const CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
 
 const SAFE_TOOL_FILTER_CHARS_RE = /^[A-Za-z0-9_+, -]+$/
 const WIN_CMD_METACHAR_RE = /[&|<>^%!"\r\n\0();]/
@@ -361,5 +375,93 @@ export function mergeJsonMcpConfig(
         content: `${JSON.stringify(mergedRoot, null, 2).replace(/\n/g, eol)}${eol}`,
         snippet,
         hasLegacySibling,
+    }
+}
+
+export function assertNonBlankCleanOption(
+    flagLabel: string,
+    rawValue: string | undefined
+): string | undefined {
+    if (rawValue === undefined) return undefined
+    if (rawValue.trim() === '' || CONTROL_CHAR_RE.test(rawValue)) {
+        throw new ValidationError(
+            `Invalid ${flagLabel}: value cannot be empty, whitespace-only, or contain control characters.`
+        )
+    }
+    return rawValue.trim()
+}
+
+export function assertSafeUserProvidedPathFlag(flagLabel: string, rawPath: string): void {
+    if (
+        rawPath.includes('\0') ||
+        WIN_DRIVE_RELATIVE_RE.test(rawPath) ||
+        hasUncOrWinDevicePrefix(rawPath, []) ||
+        hasUnsafeAdsColon(rawPath) ||
+        hasWinReservedDeviceSegment(rawPath) ||
+        hasTrailingDotOrSpaceSegment(rawPath)
+    ) {
+        throw new PathTraversalError(`Unsafe ${flagLabel} path '${rawPath}'.`)
+    }
+}
+
+/**
+ * [BOUNDARY] Verify existing ancestor directories via `lstatSync` (rejecting symlinks and non-directories;
+ * default paths walk below canonicalized `realRoot`, custom `--config-path` walks from root downward, and
+ * `darwin` exempts OS root aliases `/var`, `/tmp`, `/etc`), verify `realpathSync.native` containment within
+ * `cwd`/`homeDir` for default paths, and verify the target leaf is not a symlink or non-regular file.
+ */
+export function assertSafeInitTargetPathSync(params: {
+    targetPath: string
+    scope: InitScope
+    customConfigPath: boolean
+    cwd: string
+    homeDir: string
+}): void {
+    assertSafeUserProvidedPathFlag('target config', params.targetPath)
+    const resolvedTarget = path.resolve(params.targetPath)
+    const resolvedRoot = !params.customConfigPath
+        ? path.resolve(params.scope === 'user' ? params.homeDir : params.cwd)
+        : undefined
+    const realRoot =
+        resolvedRoot !== undefined ? fs.realpathSync.native(resolvedRoot) : undefined
+    const walkBase =
+        resolvedRoot !== undefined && realRoot !== undefined
+            ? path.resolve(realRoot, path.relative(resolvedRoot, resolvedTarget))
+            : resolvedTarget
+    const startDir = realRoot ?? path.parse(walkBase).root
+    const relRemainder =
+        realRoot !== undefined ? path.relative(realRoot, walkBase) : walkBase.slice(startDir.length)
+    if (realRoot !== undefined && (relRemainder.startsWith('..') || path.isAbsolute(relRemainder))) {
+        throw new PathTraversalError(
+            `Target configuration path escapes expected ${params.scope} root: ${resolvedTarget}`
+        )
+    }
+
+    const parts = relRemainder.split(/[\\/]/).filter((s) => s.length > 0)
+    let cur = startDir
+    let deepestExistingDir = startDir
+    for (let i = 0; i < parts.length - 1; i++) {
+        cur = path.join(cur, parts[i] ?? '')
+        const st = fs.lstatSync(cur, { throwIfNoEntry: false })
+        if (st === undefined) continue
+        const isDarwinRootAlias =
+            process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
+        if (!isDarwinRootAlias && (st.isSymbolicLink() || !st.isDirectory())) {
+            throw new PathTraversalError(
+                `Refusing to write MCP configuration under symlink or non-directory ancestor: ${cur}`
+            )
+        }
+        deepestExistingDir = cur
+    }
+
+    assertSafeConfigWriteTargetSync(resolvedTarget)
+
+    if (realRoot !== undefined) {
+        const realDeepest = fs.realpathSync.native(deepestExistingDir)
+        if (!isWithinAllowedRoots(realDeepest, [realRoot])) {
+            throw new PathTraversalError(
+                `Target configuration path escapes expected ${params.scope} root: ${resolvedTarget}`
+            )
+        }
     }
 }
