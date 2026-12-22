@@ -192,6 +192,8 @@ export function buildExplicitAttributionArgs(
     return `, workspace_id: ${JSON.stringify(canonicalWs)}, project_number: ${String(explicitProjectNumber)}`
 }
 
+const SAFE_CLI_WORKSPACE_RE = /^[A-Za-z0-9._\-/@]+$/
+
 export function buildCliAttributionFlags(
     workspaceId: string,
     briefingConfig?: Partial<BriefingConfig>,
@@ -212,9 +214,10 @@ export function buildCliAttributionFlags(
     const parts: string[] = []
     if (wsMatch?.[1] !== undefined) {
         const parsedWs: unknown = JSON.parse(wsMatch[1])
-        if (typeof parsedWs === 'string') {
-            parts.push(`--workspace ${JSON.stringify(parsedWs)}`)
+        if (typeof parsedWs !== 'string' || !SAFE_CLI_WORKSPACE_RE.test(parsedWs)) {
+            return ''
         }
+        parts.push(`--workspace ${JSON.stringify(parsedWs)}`)
     }
     if (projMatch?.[1] !== undefined) {
         parts.push(`--project-number ${projMatch[1]}`)

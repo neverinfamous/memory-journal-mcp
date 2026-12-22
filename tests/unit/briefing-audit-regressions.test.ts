@@ -7,6 +7,8 @@ import { findMemoryUriInArgs } from '../../src/audit/audit-line-parser.js'
 import { extractAuditScopeFromUriDetails, hasUriScopeFallbackSuppression } from '../../src/audit/audit-query-helpers.js'
 import { resolveToolCallAuditScope } from '../../src/audit/audit-file-helpers.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
+import { buildCliAttributionFlags } from '../../src/handlers/prompts/workflow-helpers.js'
+import { loadBriefingAuditAssuranceAsync } from '../../src/handlers/resources/core/briefing/audit-section.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/index.js'
 import { readLooseGitHeadOidAsync } from '../../src/handlers/tools/audit-trust-git-helpers.js'
 import { handleViewFile } from '../../src/handlers/tools/core/dummy-healing/fs-fallbacks.js'
@@ -291,5 +293,56 @@ describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
         expect(
             findMemoryUriInArgs({ target: 'decoy', name: 'memory://briefing/epsilon' }, true)
         ).toBe('memory://briefing/epsilon')
+    })
+
+    it('H1-security: loadBriefingAuditAssuranceAsync degrades to db_only when .git points outside allowedIoRoots', async () => {
+        const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'mj-briefing-git-sec-'))
+        try {
+            const fakeRepo = path.join(tmpRoot, 'untrusted-repo')
+            await mkdir(fakeRepo, { recursive: true })
+            await writeFile(path.join(fakeRepo, '.git'), 'gitdir: //attacker.invalid/share/repo\n', 'utf-8')
+            const fakeDb = {
+                getLatestAuditRunId: () => 42,
+                getRecentAuditRunsByKind: () => [
+                    {
+                        id: 42,
+                        workspaceId: 'untrusted-ws',
+                        projectNumber: 1,
+                        auditKind: 'security',
+                        tier: 'core',
+                        scopePaths: ['src/index.ts'],
+                        headSha: 'a'.repeat(40),
+                        passCount: 1,
+                        outcome: 'passed',
+                        openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                        fixedCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                        auditedAt: new Date().toISOString(),
+                    },
+                ],
+                getDbPath: () => ':memory:',
+            }
+            const assurance = await loadBriefingAuditAssuranceAsync({
+                db: fakeDb as unknown as Parameters<typeof loadBriefingAuditAssuranceAsync>[0]['db'],
+                workspaceId: 'untrusted-ws',
+                config: { ...DEFAULT_BRIEFING_CONFIG, allowedIoRoots: [tmpRoot] },
+                repoRoot: fakeRepo,
+            })
+            expect(assurance).toBeDefined()
+            expect(assurance?.mode).toBe('db_only')
+        } finally {
+            await rm(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('D2-security: buildCliAttributionFlags omits --workspace when workspace contains shell metacharacters', () => {
+        const reg = {
+            'safe-ws': { path: process.cwd(), project_number: 5 },
+            'ws$(id)': { path: process.cwd(), project_number: 6 },
+        }
+        const safe = buildCliAttributionFlags('safe-ws', { projectRegistry: reg }, 5)
+        expect(safe).toContain('--workspace "safe-ws"')
+        expect(safe).toContain('--project-number 5')
+        const unsafe = buildCliAttributionFlags('ws$(id)', { projectRegistry: reg }, 6)
+        expect(unsafe).toBe('')
     })
 })

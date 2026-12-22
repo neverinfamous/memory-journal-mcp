@@ -1,4 +1,3 @@
-import * as fsPromises from 'node:fs/promises'
 import * as path from 'node:path'
 import type { IDatabaseAdapter } from '../../../../database/core/interfaces.js'
 import { readFastGitHeadTokenAsync } from '../../../tools/audit-trust-git.js'
@@ -18,6 +17,7 @@ import {
     findCanonicalRegistryKey,
     resolveEffectiveProjectRegistry,
 } from '../../../../utils/workspace-resolver.js'
+import { resolveSafeLocalGitRootAsync } from '../../repo-map/git-files.js'
 import { resolveProjectRootAsync } from './system-section-helpers.js'
 
 export interface BriefingAuditAssurance {
@@ -63,14 +63,6 @@ function normalizeRootKey(root: string | null | undefined): string {
     if (root === null || root === undefined || root === '') return 'no-root'
     const resolved = path.resolve(root)
     return process.platform === 'win32' ? resolved.toLowerCase() : resolved
-}
-
-async function hasGitDirAsync(root: string): Promise<boolean> {
-    if (root.trim() === '') return false
-    return fsPromises.access(path.join(root, '.git')).then(
-        () => true,
-        () => false
-    )
 }
 
 function getCachedAssurance(db: object, key: string): BriefingAuditAssurance | undefined {
@@ -140,18 +132,17 @@ function resolveConfiguredAuditSettings(
 async function computeBriefingAuditAssuranceAsync(
     db: IDatabaseAdapter,
     ws: string,
-    effectiveRoot: string | null,
+    safeGitRoot: string | null,
     configuredProfile: readonly string[] | undefined,
     effectiveProfile: readonly string[],
     auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
 ): Promise<{ assurance: BriefingAuditAssurance; gitProbeFailed: boolean }> {
     const runs = db.getRecentAuditRunsByKind?.(ws, 16) ?? []
-    const canUseGit = effectiveRoot !== null && (await hasGitDirAsync(effectiveRoot))
     let snapshot: Awaited<ReturnType<typeof buildGitAncestrySnapshotAsync>> | null = null
     let gitProbeFailed = false
-    if (canUseGit && effectiveRoot !== null) {
+    if (safeGitRoot !== null) {
         try {
-            snapshot = await buildGitAncestrySnapshotAsync(effectiveRoot, runs)
+            snapshot = await buildGitAncestrySnapshotAsync(safeGitRoot, runs)
         } catch (err: unknown) {
             gitProbeFailed = true
             logger.warning('Briefing Assurance git ancestry probe failed; degrading to db_only', {
@@ -215,6 +206,7 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
     effectiveProfile: readonly string[]
     auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
     repoRoot: string | null | undefined
+    allowedIoRoots: readonly string[] | undefined
     headHashHint: string | undefined
     networkTransport: boolean | undefined
     signalStarted: () => void
@@ -223,14 +215,19 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
         params.repoRoot,
         params.networkTransport
     )
-    const headToken =
+    // [BOUNDARY] Gate git HEAD and ancestry subprocess probes behind canonical `.git` containment.
+    const safeGitRoot =
         effectiveRoot !== null
-            ? (await readFastGitHeadTokenAsync(effectiveRoot)) || (params.headHashHint ?? '')
+            ? await resolveSafeLocalGitRootAsync(effectiveRoot, params.allowedIoRoots)
+            : null
+    const headToken =
+        safeGitRoot !== null
+            ? (await readFastGitHeadTokenAsync(safeGitRoot)) || (params.headHashHint ?? '')
             : (params.headHashHint ?? '')
     const lane = getRequestContext()?.useTestDb === true ? 'test' : 'primary'
     const dbPathKey = params.db.getDbPath?.() ?? ''
     const matchersKey = serializeAuditMatchersCacheKey(params.auditMatchers)
-    const cacheKey = `${lane}\0${dbPathKey}\0${normalizeRootKey(effectiveRoot)}\0${params.ws}\0${String(params.latestRunId)}\0${params.effectiveProfile.join(',')}\0${matchersKey}\0${headToken}`
+    const cacheKey = `${lane}\0${dbPathKey}\0${normalizeRootKey(safeGitRoot)}\0${params.ws}\0${String(params.latestRunId)}\0${params.effectiveProfile.join(',')}\0${matchersKey}\0${headToken}`
     const cached = getCachedAssurance(params.db, cacheKey)
     if (cached !== undefined) {
         params.signalStarted()
@@ -247,7 +244,7 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
     const loader = computeBriefingAuditAssuranceAsync(
         params.db,
         params.ws,
-        effectiveRoot,
+        safeGitRoot,
         params.configuredProfile,
         params.effectiveProfile,
         params.auditMatchers
@@ -314,6 +311,7 @@ export async function loadBriefingAuditAssuranceAsync(params: {
             effectiveProfile,
             auditMatchers,
             repoRoot: params.repoRoot,
+            allowedIoRoots: params.config?.allowedIoRoots,
             headHashHint: params.headHashHint,
             networkTransport: params.networkTransport,
             signalStarted,

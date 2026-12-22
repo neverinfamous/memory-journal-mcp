@@ -153,6 +153,7 @@ export const RunAutoPruneSchemaMcp = z
             ),
         workspace_id: z
             .string()
+            .max(255)
             .optional()
             .describe(
                 "Optional workspace ID to scope pruning (defaults to active/configured workspace; pass '*' to prune all workspaces)."

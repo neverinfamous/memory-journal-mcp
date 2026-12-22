@@ -7,6 +7,7 @@ const execFileAsync = promisify(execFile)
 import type { AnchorStatus, ToolContext, ToolHandlerConfig } from '../../types/index.js'
 import type { DownstreamImpactEntry, IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { ValidationError, ResourceNotFoundError } from '../../types/errors.js'
 import {
     findCanonicalRegistryKey,
@@ -173,7 +174,7 @@ export async function evaluateAnchorStaleness(
 
         return {
             anchorId: anchor.id ?? 0,
-            path: anchor.anchorPath,
+            path: fenceNonCanonicalRefOrKey(anchor.anchorPath),
             oldStatus: anchor.status,
             newStatus,
             commitsSince,

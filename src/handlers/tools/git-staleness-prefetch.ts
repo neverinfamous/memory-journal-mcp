@@ -9,6 +9,8 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { mcpLogger } from '../../utils/mcp-logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { assertSafeDirectoryPathAsync } from '../../utils/path-safety-async.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
+import { resolveSafeLocalGitRootAsync } from '../resources/repo-map/git-files.js'
 import { normalizeSqliteUtcTimestamp, resolveStalenessBaseline } from './git-staleness-noise.js'
 
 export interface CompanionWikiFallback {
@@ -119,8 +121,9 @@ export async function resolveCompanionWikiRoot(
     try {
         const stat = await fs.promises.lstat(wikiRoot)
         if (stat.isSymbolicLink() || !stat.isDirectory()) return undefined
-        await fs.promises.access(path.join(wikiRoot, '.git'))
-        const wikiRealRoot = await fs.promises.realpath(wikiRoot).catch(() => wikiRoot)
+        const safeWikiRoot = await resolveSafeLocalGitRootAsync(wikiRoot, allowedIoRoots)
+        if (safeWikiRoot === null) return undefined
+        const wikiRealRoot = await fs.promises.realpath(safeWikiRoot).catch(() => safeWikiRoot)
         if (allowedIoRoots !== undefined && allowedIoRoots.length > 0) {
             await assertSafeDirectoryPathAsync(wikiRealRoot, [...allowedIoRoots])
         }
@@ -167,7 +170,7 @@ export function stalenessFailure(
             persistUnresolvable: anchor.status !== 'unresolvable' && anchor.id !== undefined,
             row: {
                 anchorId: anchor.id ?? 0,
-                path: anchor.anchorPath,
+                path: fenceNonCanonicalRefOrKey(anchor.anchorPath),
                 oldStatus: anchor.status,
                 newStatus: 'unresolvable',
                 commitsSince: 0,
@@ -184,7 +187,7 @@ export function stalenessFailure(
         persistUnresolvable: false,
         row: {
             anchorId: anchor.id ?? 0,
-            path: anchor.anchorPath,
+            path: fenceNonCanonicalRefOrKey(anchor.anchorPath),
             oldStatus: anchor.status,
             newStatus: anchor.status,
             commitsSince: 0,
@@ -237,7 +240,7 @@ export function formatStalenessResponse(
         const outcome = outcomes[i]
         if (wsId === undefined || outcome === undefined) continue
         if (outcome.skipped) {
-            skippedWorkspaces.push(wsId)
+            skippedWorkspaces.push(fenceNonCanonicalRefOrKey(wsId))
             continue
         }
         results.push(...outcome.rows)

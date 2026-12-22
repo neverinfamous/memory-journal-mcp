@@ -16,18 +16,24 @@ function readFsCode(err: unknown): string | undefined {
 export function readSafeRegularConfigTextSync(
     filePath: string,
     maxBytes = MAX_CONFIG_FILE_BYTES,
-    options?: { skipPreLstat?: boolean }
+    options?: { skipPreLstat?: boolean; preLstat?: fs.BigIntStats }
 ): { content: string; stat: fs.Stats } | undefined {
-    if (options?.skipPreLstat !== true && (fsConstants.O_NOFOLLOW ?? 0) === 0) {
-        let linkStat: fs.Stats
-        try {
-            linkStat = fs.lstatSync(filePath)
-        } catch (err: unknown) {
-            if (readFsCode(err) === 'ENOENT') return undefined
-            throw err
-        }
-        if (linkStat.isSymbolicLink() || !linkStat.isFile()) {
-            throw new Error(`Refusing to read symlink or non-regular config file: ${filePath}`)
+    let preBigStat: fs.BigIntStats | undefined
+    if ((fsConstants.O_NOFOLLOW ?? 0) === 0) {
+        if (options?.preLstat !== undefined) {
+            preBigStat = options.preLstat
+        } else if (options?.skipPreLstat !== true) {
+            let linkStat: fs.BigIntStats
+            try {
+                linkStat = fs.lstatSync(filePath, { bigint: true })
+            } catch (err: unknown) {
+                if (readFsCode(err) === 'ENOENT') return undefined
+                throw err
+            }
+            if (linkStat.isSymbolicLink() || !linkStat.isFile()) {
+                throw new Error(`Refusing to read symlink or non-regular config file: ${filePath}`)
+            }
+            preBigStat = linkStat
         }
     }
 
@@ -48,6 +54,16 @@ export function readSafeRegularConfigTextSync(
         const stat = fs.fstatSync(fd)
         if (!stat.isFile()) {
             throw new Error(`Refusing to read non-regular config file: ${filePath}`)
+        }
+        if (preBigStat !== undefined) {
+            // [INVARIANT] On platforms where O_NOFOLLOW is a no-op (win32), pair pre-open lstat
+            // dev/ino with fstat using 64-bit bigint stats to reject symlink/file swaps during open.
+            const fdBigStat = fs.fstatSync(fd, { bigint: true })
+            if (fdBigStat.dev !== preBigStat.dev || fdBigStat.ino !== preBigStat.ino) {
+                throw new Error(
+                    `Refusing to read config file changed during open (TOCTOU symlink/file swap): ${filePath}`
+                )
+            }
         }
         if (stat.size > maxBytes) {
             throw new Error(`Config file exceeds maximum allowed size (${String(maxBytes)} bytes)`)

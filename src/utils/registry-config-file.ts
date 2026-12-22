@@ -97,7 +97,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
         return preCached.parsed
     }
 
-    const preStat = fs.lstatSync(resolved, { throwIfNoEntry: false })
+    const preStat = fs.lstatSync(resolved, { throwIfNoEntry: false, bigint: true })
     if (preStat === undefined) {
         if (registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
             registryFileCache.clear()
@@ -113,8 +113,8 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     }
     if (
         preCached?.parsed !== undefined &&
-        preCached.mtimeMs === preStat.mtimeMs &&
-        preCached.size === preStat.size
+        preCached.mtimeMs === Number(preStat.mtimeMs) &&
+        preCached.size === Number(preStat.size)
     ) {
         preCached.checkedAtMs = now
         return preCached.parsed
@@ -122,7 +122,10 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
 
     let safe: { content: string; stat: fs.Stats } | undefined
     try {
-        safe = readSafeRegularConfigTextSync(resolved, undefined, { skipPreLstat: true })
+        safe = readSafeRegularConfigTextSync(resolved, undefined, {
+            skipPreLstat: true,
+            preLstat: preStat,
+        })
     } catch (err) {
         throw new RegistryConfigError(
             `Refusing to load project registry from ${resolved}: ${err instanceof Error ? err.message : String(err)}`,
@@ -138,9 +141,10 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     }
     const { content: raw, stat } = safe
     const cached = registryFileCache.get(resolved)
+    const statMtimeMs = Math.trunc(stat.mtimeMs)
     if (
         cached?.parsed !== undefined &&
-        cached.mtimeMs === stat.mtimeMs &&
+        cached.mtimeMs === statMtimeMs &&
         cached.size === stat.size
     ) {
         cached.checkedAtMs = now
@@ -156,7 +160,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     if (registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
         registryFileCache.clear()
     }
-    registryFileCache.set(resolved, { mtimeMs: stat.mtimeMs, size: stat.size, checkedAtMs: now, parsed })
+    registryFileCache.set(resolved, { mtimeMs: statMtimeMs, size: stat.size, checkedAtMs: now, parsed })
     return parsed
 }
 

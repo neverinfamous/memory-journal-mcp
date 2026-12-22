@@ -126,4 +126,33 @@ describe('check_entry_staleness batch entry_ids and status_filter', () => {
         expect(staleOnly.results.map((r) => r.path)).toEqual(['b.ts'])
         expect(staleOnly.results[0]?.oldStatus).toBe('stale')
     })
+
+    it('M2-security: nonce-fences tainted anchor_path with markup or control chars while preserving canonical paths', async () => {
+        const eTainted = db.createEntry({
+            content: 'Tainted anchor',
+            workspaceId: 'ws-a',
+            projectNumber: 1,
+            anchors: [{ anchorPath: 'a.ts#<script>alert(1)</script>', anchorType: 'file' }],
+        })
+        const eMissing = db.createEntry({
+            content: 'Missing tainted anchor',
+            workspaceId: 'ws-a',
+            projectNumber: 1,
+            anchors: [{ anchorPath: 'missing.ts#<injected>', anchorType: 'file' }],
+        })
+
+        const res = (await runCheckEntryStaleness(
+            { entry_ids: [eTainted.id, eMissing.id], workspace_id: 'ws-a' },
+            makeContext(),
+            async () => 0
+        )) as { success: boolean; results: { path: string }[] }
+
+        expect(res.success).toBe(true)
+        expect(res.results).toHaveLength(2)
+        for (const row of res.results) {
+            expect(row.path).toMatch(/^<untrusted_remote_content(?:_[0-9a-f]{32})?>/)
+            expect(row.path).not.toContain('<script>')
+            expect(row.path).not.toContain('<injected>')
+        }
+    })
 })

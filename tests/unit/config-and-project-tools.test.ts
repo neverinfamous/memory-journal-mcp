@@ -7,6 +7,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { ConfigManager } from '../../src/utils/config-manager.js'
+import { readSafeRegularConfigTextSync } from '../../src/utils/config-file-safety.js'
 import { RegistryConfigError } from '../../src/utils/registry-config-file.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import {
@@ -1133,6 +1134,28 @@ describe('ConfigManager & Configuration Tools', () => {
                 expect(res.success).toBe(true)
                 expect(res.project?.name).toBe('memory-journal-mcp')
             }
+        })
+
+        it('M1-security: readSafeRegularConfigTextSync rejects mismatched bigint dev/ino on Win32 TOCTOU swap', () => {
+            const cfgPath = path.join(tmpDir, 'toctou.json')
+            fs.writeFileSync(cfgPath, '{"ok":true}', 'utf-8')
+            const realStat = fs.lstatSync(cfgPath, { bigint: true })
+            if ((fs.constants.O_NOFOLLOW ?? 0) === 0) {
+                const swappedPreStat = Object.assign(Object.create(Object.getPrototypeOf(realStat)), realStat, {
+                    ino: realStat.ino + 1n,
+                }) as fs.BigIntStats
+                expect(() =>
+                    readSafeRegularConfigTextSync(cfgPath, undefined, {
+                        skipPreLstat: true,
+                        preLstat: swappedPreStat,
+                    })
+                ).toThrow(/TOCTOU/i)
+            }
+            const loaded = readSafeRegularConfigTextSync(cfgPath, undefined, {
+                skipPreLstat: true,
+                preLstat: realStat,
+            })
+            expect(loaded?.content).toBe('{"ok":true}')
         })
     })
 })

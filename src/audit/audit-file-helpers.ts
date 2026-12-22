@@ -3,7 +3,7 @@
  * plus tool-call audit scope resolution (`resolveToolCallAuditScope`) for `interceptor.ts`.
  */
 
-import { constants as fsConstants, type Stats } from 'node:fs'
+import { constants as fsConstants, type BigIntStats } from 'node:fs'
 import { lstat, open, rename } from 'node:fs/promises'
 import { logger } from '../utils/logger.js'
 import type { getRequestContext } from '../utils/request-context.js'
@@ -55,9 +55,9 @@ export async function isUnsafeSymlinkOrSpecialFile(filePath: string): Promise<bo
     }
 }
 
-async function statRegularFileNoFollow(filePath: string): Promise<Stats | null | 'unsafe'> {
+async function statRegularFileNoFollow(filePath: string): Promise<BigIntStats | null | 'unsafe'> {
     try {
-        const info = await lstat(filePath)
+        const info = await lstat(filePath, { bigint: true })
         return info.isSymbolicLink() || !info.isFile() ? 'unsafe' : info
     } catch (err: unknown) {
         return getErrnoCode(err) === 'ENOENT' ? null : 'unsafe'
@@ -197,18 +197,20 @@ export async function searchAuditFileBackward(
     }
 
     try {
-        const info = await fh.stat()
+        // [INVARIANT] Use 64-bit bigint stats on Win32 NTFS so dev/ino TOCTOU pairing never truncates in float64.
+        const info = await fh.stat({ bigint: true })
         if (preStat !== undefined && (preStat.dev !== info.dev || preStat.ino !== info.ino)) {
             return { skippedLines: 0, limitReached: false }
         }
-        if (info.size === 0 || !info.isFile()) return { skippedLines: 0, limitReached: false }
+        const fileSize = Number(info.size)
+        if (fileSize === 0 || !info.isFile()) return { skippedLines: 0, limitReached: false }
 
         const compiled =
             'filters' in filters && 'startRaw' in filters
                 ? filters
                 : compileAuditSearchFilters(filters)
-        const buf = Buffer.alloc(Math.min(AUDIT_SEARCH_CHUNK_BYTES, info.size))
-        return await readAuditChunksBackward(fh, buf, info.size, compiled, remainingLimit, results)
+        const buf = Buffer.alloc(Math.min(AUDIT_SEARCH_CHUNK_BYTES, fileSize))
+        return await readAuditChunksBackward(fh, buf, fileSize, compiled, remainingLimit, results)
     } finally {
         await Promise.resolve(fh.close()).catch(() => undefined)
     }
@@ -242,7 +244,7 @@ export async function appendRegularFileNoFollow(filePath: string, payload: strin
     }
     let closed = false
     try {
-        const info = await fh.stat()
+        const info = await fh.stat({ bigint: true })
         if (!info.isFile()) {
             throw new Error(`Refusing to write log to non-regular file: ${filePath}`)
         }
@@ -250,7 +252,7 @@ export async function appendRegularFileNoFollow(filePath: string, payload: strin
             throw new Error(`Refusing to write log to swapped file target: ${filePath}`)
         }
         await fh.writeFile(payload, 'utf-8')
-        if (process.platform !== 'win32' && (info.mode & 0o777) !== 0o600) {
+        if (process.platform !== 'win32' && (Number(info.mode) & 0o777) !== 0o600) {
             await fh.chmod(0o600).catch(() => undefined)
         }
         await fh.close()
