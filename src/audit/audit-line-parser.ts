@@ -8,6 +8,7 @@ import { isRecord } from '../utils/type-guards.js'
 import { hasInvalidRepoPathSegments } from '../utils/workspace-registry-paths.js'
 import type { AuditCategory, AuditEntry } from './types.js'
 import { sanitizeSandboxAuditMetrics } from '../observability/sandbox-metrics.js'
+import { MAX_AUDIT_LINE_BYTES } from './audit-entry-serializer.js'
 
 function normalizeAuditCategory(raw: unknown): AuditCategory {
     if (raw === 'read' || raw === 'write' || raw === 'admin' || raw === 'team' || raw === 'audit') {
@@ -58,9 +59,17 @@ function buildParsedAuditEntry(rec: Record<string, unknown>): AuditEntry | null 
     }
 }
 
-/** Parse one JSONL audit line; returns null for empty, unparseable, or malformed lines. */
+/** Parse one JSONL audit line; returns null for empty, oversized (> MAX_AUDIT_LINE_BYTES UTF-8 bytes), unparseable, or malformed lines. */
 export function parseAuditLine(line: string | undefined): AuditEntry | null {
-    if (!line || line.trim().length === 0) return null
+    if (!line) return null
+    if (
+        line.length > MAX_AUDIT_LINE_BYTES ||
+        (line.length * 3 > MAX_AUDIT_LINE_BYTES &&
+            Buffer.byteLength(line, 'utf8') > MAX_AUDIT_LINE_BYTES)
+    ) {
+        return null
+    }
+    if (line.trim().length === 0) return null
     try {
         const parsed: unknown = JSON.parse(line)
         return isRecord(parsed) ? buildParsedAuditEntry(parsed) : null

@@ -215,16 +215,18 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
         assertSafeRegistryWriteTarget(resolved)
         fs.renameSync(tmpPath, resolved)
         try {
-            const stat = fs.statSync(resolved)
-            if (registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
-                registryFileCache.clear()
+            const stat = fs.lstatSync(resolved)
+            if (!stat.isSymbolicLink() && stat.isFile()) {
+                if (registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
+                    registryFileCache.clear()
+                }
+                registryFileCache.set(resolved, {
+                    mtimeMs: Math.trunc(stat.mtimeMs),
+                    size: stat.size,
+                    checkedAtMs: Date.now(),
+                    parsed: deepFreezeRecord(structuredClone(config)),
+                })
             }
-            registryFileCache.set(resolved, {
-                mtimeMs: Math.trunc(stat.mtimeMs),
-                size: stat.size,
-                checkedAtMs: Date.now(),
-                parsed: deepFreezeRecord(structuredClone(config)),
-            })
         } catch {
             // Cache remains cleared if post-rename stat fails.
         }

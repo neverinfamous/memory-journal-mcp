@@ -1,7 +1,7 @@
 import type { AuditEntry } from './types.js'
 import { bigintReplacer } from '../observability/token-estimator.js'
 
-const MAX_AUDIT_LINE_BYTES = 262_144
+export const MAX_AUDIT_LINE_BYTES = 262_144
 
 function capAuditString(value: string | undefined, maxLen: number): string | undefined {
     if (value === undefined) return undefined

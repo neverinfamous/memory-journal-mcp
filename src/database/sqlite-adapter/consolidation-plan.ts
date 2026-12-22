@@ -212,7 +212,7 @@ export function checkAuditLedgerAnomalies(
              FROM audit_runs
              ${whereSql}
              GROUP BY workspace_id, project_number, audit_kind
-             ORDER BY workspace_id ASC, audit_kind ASC`
+             ORDER BY workspace_id ASC, project_number ASC, audit_kind ASC`
         )
         const rows = scoped ? stmt.all(trimmedWs) : stmt.all()
         const hasRegistry = projectRegistry !== undefined && Object.keys(projectRegistry).length > 0

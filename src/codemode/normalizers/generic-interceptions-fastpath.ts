@@ -68,15 +68,26 @@ const WORKSPACE_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
 
 function isValidGenericKey(key: string, val: unknown, disallowedKeys: ReadonlySet<string>): boolean {
     if (key.charCodeAt(0) === 95 && key !== '_journal') return false
+    if (key === 'constructor' || key === 'prototype') return false
     if (isUpperAsciiKey(key) || disallowedKeys.has(key)) return false
     const flagInfo = classifyControlFlagAlias(key)
     if (flagInfo !== 'none' && (flagInfo === 'overpadded' || key !== flagInfo.canonical)) {
         return false
     }
-    if (key === 'workspace_id' && val !== undefined) {
-        if (typeof val !== 'string' || val.length > 255 || WORKSPACE_CONTROL_CHAR_RE.test(val)) {
+    if ((key === 'workspace_id' || key === 'target_workspace_id') && val !== undefined) {
+        if (
+            typeof val !== 'string' ||
+            val.length > 255 ||
+            val !== val.trim() ||
+            WORKSPACE_CONTROL_CHAR_RE.test(val) ||
+            (key === 'target_workspace_id' && val === '')
+        ) {
             return false
         }
+    }
+    if (key === 'entry_type' && typeof val === 'string') {
+        const etNorm = val.toLowerCase().trim()
+        if (val !== etNorm || Object.hasOwn(ENTRY_TYPE_ALIASES, etNorm)) return false
     }
     if (typeof val === 'string' && (NUMERIC_COERCE_KEYS.has(key) || (!GENERIC_STRING_ID_KEYS.has(key) && key.endsWith('_id')))) {
         return false
@@ -95,9 +106,15 @@ function isCleanCanonicalExecuteRecord(obj: Record<string, unknown>): boolean {
 
 function isCleanCreateWorkspaceScope(obj: Record<string, unknown>): boolean {
     const rawWs = obj['workspace_id']
-    if (rawWs === undefined) return true
-    if (typeof rawWs !== 'string') return false
-    const wsTrim = rawWs.trim()
+    if (rawWs === undefined) {
+        return (
+            obj['project_number'] === undefined &&
+            (process.env['MCP_WORKSPACE_ID'] === undefined ||
+                process.env['MCP_WORKSPACE_ID'].trim() === '')
+        )
+    }
+    if (typeof rawWs !== 'string' || rawWs !== rawWs.trim()) return false
+    const wsTrim = rawWs
     if (wsTrim === '' || wsTrim === '*') return true
     if (wsTrim.toLowerCase() === 'default') return obj['project_number'] === undefined
     const proj = obj['project_number']
@@ -117,8 +134,6 @@ function isCleanCanonicalMutationRecord(obj: Record<string, unknown>, isUpdate: 
         return false
     }
     if (typeof obj['content'] === 'string' && obj['content'].includes('\\')) return false
-    const et = obj['entry_type']
-    if (typeof et === 'string' && Object.hasOwn(ENTRY_TYPE_ALIASES, et.toLowerCase().trim())) return false
     for (const key in obj) {
         if (!Object.hasOwn(obj, key)) continue
         if (CREATE_UPDATE_SYNTHESIS_KEYS.has(key) || !isValidGenericKey(key, obj[key], NON_CANONICAL_GENERIC_KEYS)) return false
@@ -128,6 +143,8 @@ function isCleanCanonicalMutationRecord(obj: Record<string, unknown>, isUpdate: 
 
 // [INVARIANT] Conservatively return false whenever any slow-path alias rewrite, scope pairing, anchor healing, or validation error applies.
 export function isCleanCanonicalGenericRecord(obj: Record<string, unknown>, methodName: string): boolean {
+    const proto: unknown = Object.getPrototypeOf(obj)
+    if (proto !== Object.prototype && proto !== null) return false
     if (EXECUTE_METHODS.has(methodName)) return isCleanCanonicalExecuteRecord(obj)
     if (CREATE_ENTRY_METHODS.has(methodName)) return isCleanCanonicalMutationRecord(obj, false)
     if (UPDATE_ENTRY_METHODS.has(methodName)) return isCleanCanonicalMutationRecord(obj, true)

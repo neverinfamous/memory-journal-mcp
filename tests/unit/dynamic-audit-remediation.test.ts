@@ -34,6 +34,18 @@ import {
     relaxInputSchemaForMcp,
 } from '../../src/server/mcp-server/tool-registration/schema-relaxation.js'
 import { logger } from '../../src/utils/logger.js'
+import Database from 'better-sqlite3'
+import { checkAuditLedgerAnomalies } from '../../src/database/sqlite-adapter/consolidation-plan.js'
+import {
+    captureActiveProjectRegistryState,
+    restoreActiveProjectRegistryState,
+    setActiveProjectRegistry,
+} from '../../src/codemode/worker/registry-state.js'
+import { healAgentHallucinations, healSearchPayload } from '../../src/handlers/tools/schemas/hallucination-healer.js'
+import * as workspaceResolver from '../../src/utils/workspace-resolver.js'
+import { parseAuditLine } from '../../src/audit/audit-line-parser.js'
+import { MAX_AUDIT_LINE_BYTES } from '../../src/audit/audit-entry-serializer.js'
+import { isCleanCanonicalGenericRecord } from '../../src/codemode/normalizers/generic-interceptions-fastpath.js'
 
 describe('Dynamic Audit Remediation (2026-11-26)', () => {
     it('B-L1: normalizes continues/evolves synonyms and rejects from_entry_id with directional guidance', () => {
@@ -460,6 +472,172 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
                 expect(caught.code).toBe(ProtocolErrorCode.InvalidParams)
                 expect(caught.message).toContain('not found')
             }
+        })
+    })
+
+    describe('Dynamic Audit 2026-12-22 (M1, L1, Passes 2–13)', () => {
+        it('M1: unbound active registry does not bypass healAgentHallucinations fast-path for registered workspace_id', () => {
+            const prevSnapshot = captureActiveProjectRegistryState()
+            const spy = vi.spyOn(workspaceResolver, 'loadProjectRegistryFromConfig').mockReturnValue({
+                'alpha-repo': { path: '/tmp/alpha-repo', project_number: 42 },
+            })
+            try {
+                setActiveProjectRegistry(undefined, false)
+                const healed = healAgentHallucinations({
+                    content: 'note',
+                    workspace_id: 'alpha-repo',
+                }) as Record<string, unknown>
+                expect(spy).toHaveBeenCalled()
+                expect(healed['project_number']).toBe(42)
+            } finally {
+                spy.mockRestore()
+                restoreActiveProjectRegistryState(prevSnapshot)
+            }
+        })
+
+        it('L1: checkAuditLedgerAnomalies orders grouped anomalies deterministically by (workspace_id, project_number, audit_kind)', () => {
+            const db = new Database(':memory:')
+            try {
+                db.exec(`
+                    CREATE TABLE audit_runs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        workspace_id TEXT NOT NULL,
+                        project_number INTEGER,
+                        audit_kind TEXT NOT NULL,
+                        open_critical INTEGER NOT NULL DEFAULT 0
+                    );
+                    INSERT INTO audit_runs (workspace_id, project_number, audit_kind) VALUES
+                        ('alpha-repo', 9, 'code-quality'),
+                        ('alpha-repo', 3, 'code-quality'),
+                        ('alpha-repo', 7, 'code-quality');
+                `)
+                const result = checkAuditLedgerAnomalies(db, {
+                    'alpha-repo': { path: '/tmp/alpha-repo', project_number: 1 },
+                })
+                expect(result.checked).toBe(true)
+                expect(result.anomalies.map((a) => a.projectNumber)).toEqual([3, 7, 9])
+            } finally {
+                db.close()
+            }
+        })
+
+        it('Pass 2/3: parseAuditLine rejects lines > MAX_AUDIT_LINE_BYTES before trimming or JSON.parse', () => {
+            const huge = ' '.repeat(MAX_AUDIT_LINE_BYTES + 1)
+            expect(parseAuditLine(huge)).toBeNull()
+            const hugeJson = JSON.stringify({
+                timestamp: '2026-12-22T00:00:00.000Z',
+                tool: 'x',
+                success: true,
+                error: 'a'.repeat(MAX_AUDIT_LINE_BYTES),
+            })
+            expect(parseAuditLine(hugeJson)).toBeNull()
+        })
+
+        it('Pass 2/3: healAgentHallucinations trims padded entry_type and preserves conflicting/forbidden nested entry', () => {
+            const trimmed = healAgentHallucinations({
+                content: 'note',
+                workspace_id: 'default',
+                entry_type: '  Technical_Note  ',
+            }) as Record<string, unknown>
+            expect(trimmed['entry_type']).toBe('technical_note')
+
+            const searchTrimmed = healSearchPayload({
+                query: 'x',
+                entry_type: '  Technical_Note  ',
+            }) as Record<string, unknown>
+            expect(searchTrimmed['entry_type']).toBe('technical_note')
+
+            const searchAlias = healSearchPayload({
+                query: 'x',
+                entry_type: '  adr  ',
+            }) as Record<string, unknown>
+            expect(searchAlias['entry_type']).toBe('project_decision')
+
+            const filterConflict = healAgentHallucinations({
+                workspace_id: 'alpha-repo',
+                filters: { workspace_id: 'beta-repo', query: 'x' },
+            }) as Record<string, unknown>
+            expect(filterConflict['filters']).toBeDefined()
+            expect(filterConflict['query']).toBeUndefined()
+
+            const filterForbiddenPayload: Record<string, unknown> = { workspace_id: 'default' }
+            const filterNested: Record<string, unknown> = {}
+            Object.defineProperty(filterNested, 'constructor', { value: { evil: true }, enumerable: true })
+            filterNested['query'] = 'blocked'
+            filterForbiddenPayload['filters'] = filterNested
+            const healedFilterForbidden = healAgentHallucinations(filterForbiddenPayload) as Record<string, unknown>
+            expect(healedFilterForbidden['filters']).toBeDefined()
+            expect(healedFilterForbidden['query']).toBeUndefined()
+
+            const conflict = healAgentHallucinations({
+                workspace_id: 'alpha-repo',
+                entry: { workspace_id: 'beta-repo', content: 'from nested' },
+            }) as Record<string, unknown>
+            expect(conflict['entry']).toBeDefined()
+            expect(conflict['content']).toBeUndefined()
+
+            const forbiddenPayload: Record<string, unknown> = { workspace_id: 'default' }
+            const nested: Record<string, unknown> = {}
+            Object.defineProperty(nested, 'constructor', { value: { evil: true }, enumerable: true })
+            nested['content'] = 'blocked'
+            forbiddenPayload['entry'] = nested
+            const healedForbidden = healAgentHallucinations(forbiddenPayload) as Record<string, unknown>
+            expect(healedForbidden['entry']).toBeDefined()
+            expect(healedForbidden['content']).toBeUndefined()
+        })
+
+        it('Pass 2/3: isCleanCanonicalGenericRecord rejects forbidden keys, bad target_workspace_id, and padded workspace_id/entry_type', () => {
+            const ctorPayload: Record<string, unknown> = { content: 'ok', workspace_id: 'default' }
+            Object.defineProperty(ctorPayload, 'constructor', { value: 'x', enumerable: true })
+            expect(isCleanCanonicalGenericRecord(ctorPayload, 'createEntry')).toBe(false)
+
+            const protoPayload: Record<string, unknown> = { content: 'ok', workspace_id: 'default' }
+            Object.defineProperty(protoPayload, 'prototype', { value: 'x', enumerable: true })
+            expect(isCleanCanonicalGenericRecord(protoPayload, 'createEntry')).toBe(false)
+
+            expect(
+                isCleanCanonicalGenericRecord(
+                    { content: 'ok', workspace_id: 'default', target_workspace_id: 'bad\nws' },
+                    'createEntry'
+                )
+            ).toBe(false)
+            expect(
+                isCleanCanonicalGenericRecord(
+                    { content: 'ok', workspace_id: '  default  ' },
+                    'createEntry'
+                )
+            ).toBe(false)
+            expect(
+                isCleanCanonicalGenericRecord(
+                    { content: 'ok', workspace_id: 'default', entry_type: 'Technical_Note' },
+                    'createEntry'
+                )
+            ).toBe(false)
+            for (const method of ['updateEntry', 'searchEntries'] as const) {
+                expect(
+                    isCleanCanonicalGenericRecord({ workspace_id: '  default  ' }, method)
+                ).toBe(false)
+                expect(
+                    isCleanCanonicalGenericRecord({ target_workspace_id: '  alpha  ' }, method)
+                ).toBe(false)
+                expect(
+                    isCleanCanonicalGenericRecord({ target_workspace_id: '' }, method)
+                ).toBe(false)
+                expect(
+                    isCleanCanonicalGenericRecord({ entry_type: '  technical_note  ' }, method)
+                ).toBe(false)
+                expect(
+                    isCleanCanonicalGenericRecord({ entry_type: 'Technical_Note' }, method)
+                ).toBe(false)
+            }
+            expect(
+                isCleanCanonicalGenericRecord({ content: 'ok', project_number: 5 }, 'createEntry')
+            ).toBe(false)
+            const nonPlain = Object.assign(
+                Object.create({ content: 'inherited' }) as Record<string, unknown>,
+                { workspace_id: 'default' }
+            )
+            expect(isCleanCanonicalGenericRecord(nonPlain, 'createEntry')).toBe(false)
         })
     })
 })

@@ -165,6 +165,8 @@ export function isCanonicalDirectAgentRecord(
     obj: Record<string, unknown>,
     hasRegistry: boolean
 ): boolean {
+    const proto: unknown = Object.getPrototypeOf(obj)
+    if (proto !== Object.prototype && proto !== null) return false
     for (const k in obj) {
         if (!Object.hasOwn(obj, k)) continue
         if (!CANONICAL_AGENT_ENTRY_KEYS.has(k)) return false
@@ -205,7 +207,22 @@ export function isCanonicalDirectAgentRecord(
         ) {
             return false
         }
-    } else if (typeof rawWs !== 'string' || rawWs.trim() === '') {
+    } else if (
+        typeof rawWs !== 'string' ||
+        rawWs.trim() === '' ||
+        rawWs !== rawWs.trim() ||
+        TAG_CONTROL_CHAR_RE.test(rawWs)
+    ) {
+        return false
+    }
+    const rawTargetWs = obj['target_workspace_id']
+    if (
+        rawTargetWs !== undefined &&
+        (typeof rawTargetWs !== 'string' ||
+            rawTargetWs.trim() === '' ||
+            rawTargetWs !== rawTargetWs.trim() ||
+            TAG_CONTROL_CHAR_RE.test(rawTargetWs))
+    ) {
         return false
     }
     const pNum = obj['project_number']
