@@ -24,7 +24,7 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | `test-github-kanban.md` | `github` |
 | `test-github-milestones.md` | `github` |
 | `test-github-read.md` | `github` |
-| `test-integrity-part1.md` | `admin`, `analytics`, `core`, `io`, `relationships`, `search` |
+| `test-integrity-part1.md` | `admin`, `core`, `search` |
 | `test-integrity-part2.md` | `admin`, `analytics`, `core`, `io`, `relationships`, `search` |
 | `test-kanban-lifecycle.md` | `github` |
 | `test-payload-optimization-body.md` | `github` |
