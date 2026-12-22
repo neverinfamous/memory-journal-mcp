@@ -367,8 +367,6 @@ async function runStdinJsonCli(): Promise<void> {
 function directCliMode(): 'probe' | 'record' | 'query' | null {
     const argv1 = process.argv[1]
     if (argv1 === undefined) return null
-    const args = process.argv.slice(2)
-    if (args.length === 0) return null
     try {
         const selfPath = path.resolve(fileURLToPath(import.meta.url))
         const targetPath = path.resolve(argv1)
@@ -380,6 +378,7 @@ function directCliMode(): 'probe' | 'record' | 'query' | null {
     } catch {
         return null
     }
+    const args = process.argv.slice(2)
 
     const modeFlags: ('probe' | 'record' | 'query')[] = []
     for (const arg of args) {

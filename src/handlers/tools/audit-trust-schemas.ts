@@ -52,6 +52,23 @@ export {
 const GIT_SHA_HEX_RE = /^[0-9a-f]{7,40}$/i
 const AUDIT_MODEL_CONTROL_RE = /[\p{Cc}\u2028\u2029]/u
 const MAX_AUDIT_MODEL_LEN = 128
+const ISO_TIMESTAMP_RE =
+    /^(\d{4})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2}))?$/
+
+function isValidIsoTimestamp(raw: string): boolean {
+    if (AUDIT_MODEL_CONTROL_RE.test(raw)) return false
+    const trimmed = raw.trim()
+    const match = ISO_TIMESTAMP_RE.exec(trimmed)
+    if (match === null) return false
+    const y = Number(match[1])
+    const m = Number(match[2])
+    const d = Number(match[3])
+    const cal = new Date(Date.UTC(y, m - 1, d))
+    if (cal.getUTCFullYear() !== y || cal.getUTCMonth() + 1 !== m || cal.getUTCDate() !== d) {
+        return false
+    }
+    return Number.isFinite(Date.parse(trimmed))
+}
 
 const eqScalar = (a: unknown, b: unknown): boolean =>
     (typeof a === 'string' || typeof a === 'number') &&
@@ -204,7 +221,7 @@ const RecordAuditRunStrictObjectSchema = z
         audited_at: z
             .string()
             .max(64)
-            .refine((v) => v.trim() !== '' && Number.isFinite(Date.parse(v)), {
+            .refine(isValidIsoTimestamp, {
                 error: 'audited_at must be a valid ISO-8601 timestamp.',
             })
             .optional(),
@@ -310,7 +327,7 @@ export function parseRecordAuditRunInput(
         ...(parsed.fixed_counts !== undefined ? { fixedCounts: toFullCounts(parsed.fixed_counts) } : {}),
         ...(parsed.entry_id !== undefined ? { entryId: parsed.entry_id } : {}),
         ...(parsed.model !== undefined ? { model: parsed.model.trim() } : {}),
-        ...(parsed.audited_at !== undefined ? { auditedAt: new Date(parsed.audited_at).toISOString() } : {}),
+        ...(parsed.audited_at !== undefined ? { auditedAt: new Date(parsed.audited_at.trim()).toISOString() } : {}),
     }
 }
 
@@ -371,24 +388,6 @@ export const ListAuditRunsSchemaMcp = z
     })
     .strict()
 
-const ISO_SINCE_RE =
-    /^(\d{4})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2}))?$/
-
-function isValidIsoSince(raw: string): boolean {
-    if (AUDIT_MODEL_CONTROL_RE.test(raw)) return false
-    const trimmed = raw.trim()
-    const match = ISO_SINCE_RE.exec(trimmed)
-    if (match === null) return false
-    const y = Number(match[1])
-    const m = Number(match[2])
-    const d = Number(match[3])
-    const cal = new Date(Date.UTC(y, m - 1, d))
-    if (cal.getUTCFullYear() !== y || cal.getUTCMonth() + 1 !== m || cal.getUTCDate() !== d) {
-        return false
-    }
-    return Number.isFinite(Date.parse(trimmed))
-}
-
 export const ListAuditRunsStrictSchema = z
     .object({
         workspace_id: z.string().min(1).max(255).refine((s) => s.trim() !== '', {
@@ -405,7 +404,7 @@ export const ListAuditRunsStrictSchema = z
             .string()
             .min(1)
             .max(64)
-            .refine(isValidIsoSince, {
+            .refine(isValidIsoTimestamp, {
                 error: 'since must be a valid ISO-8601 date (YYYY-MM-DD) or UTC/offset timestamp.',
             })
             .transform((v) => new Date(v.trim()).toISOString())

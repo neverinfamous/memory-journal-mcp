@@ -17,6 +17,7 @@ import {
     hasUnsafeAdsColon,
     hasWinReservedDeviceSegment,
 } from '../../utils/path-safety.js'
+import { ValidationError } from '../../types/errors.js'
 import type { ProjectRegistryEntry } from '../../types/index.js'
 import {
     isForbiddenProjectKey,
@@ -179,7 +180,7 @@ export function discoverDefaultConfigPath(cwd: string, env: NodeJS.ProcessEnv = 
     const envCfg = env['MEMORY_JOURNAL_CONFIG']?.trim()
     if (envCfg !== undefined && envCfg !== '') {
         if (!isSafeCliPath(envCfg)) {
-            throw new Error('Invalid MEMORY_JOURNAL_CONFIG path.')
+            throw new ValidationError('Invalid MEMORY_JOURNAL_CONFIG path.')
         }
         return path.resolve(cwd, envCfg)
     }

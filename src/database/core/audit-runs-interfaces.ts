@@ -57,6 +57,7 @@ export interface ListAuditRunsOptions {
 export interface IDatabaseAuditRunsAdapter {
     recordAuditRun?(input: RecordAuditRunInput): AuditRunRecord
     getRecentAuditRunsByKind?(workspaceId: string, perKindLimit?: number): AuditRunRecord[]
+    getLatestAuditRunsByWorkspaces?(auditKind: string, workspaces: readonly string[]): Map<string, AuditRunRecord>
     getLatestAuditRunId?(workspaceId: string): number | null
     listAuditRuns?(options?: ListAuditRunsOptions): { runs: AuditRunRecord[]; total: number }
 }

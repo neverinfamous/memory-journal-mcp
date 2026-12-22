@@ -37,6 +37,7 @@ import {
 } from '../../src/handlers/tools/audit-trust-paths.js'
 import { applyStalenessRepoInterception } from '../../src/codemode/normalizers/staleness-repo-interceptions.js'
 import { readFastGitHeadTokenAsync } from '../../src/handlers/tools/audit-trust-git.js'
+import { parseRecordAuditRunInput } from '../../src/handlers/tools/audit-trust-schemas.js'
 import { getGitTools } from '../../src/handlers/tools/git.js'
 import type { ToolContext } from '../../src/types/index.js'
 
@@ -699,6 +700,11 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(applyStalenessRepoInterception('getAuditTrust', scopeArgs, false)).toBeUndefined()
         expect(scopeArgs[0]).toEqual({ workspace_id: 'test-ws', paths: ['src/auth.ts'] })
 
+        // Batch check_entry_staleness entry_ids passes through to strict handler schema
+        const batchStalenessArgs: unknown[] = [{ workspace_id: 'test-ws', entry_ids: [1, 2] }]
+        expect(applyStalenessRepoInterception('checkEntryStaleness', batchStalenessArgs, false)).toBeUndefined()
+        expect(batchStalenessArgs[0]).toEqual({ workspace_id: 'test-ws', entry_ids: [1, 2] })
+
         // Conflicting scope_paths + paths stays intact so strict schema fails closed
         const conflictArgs: unknown[] = [
             { workspace_id: 'test-ws', paths: ['src/a.ts'], scope_paths: ['src/b.ts'] },
@@ -967,31 +973,34 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         fs.mkdirSync(tmpDir, { recursive: true })
         const dbFile = path.join(tmpDir, 'q.db')
         const cfgFile = path.join(tmpDir, 'cfg.json')
-        const adapter = new DatabaseAdapter(dbFile)
-        await adapter.initialize()
-        adapter.recordAuditRun({
-            workspaceId: 'alpha-repo',
-            projectNumber: 11,
-            auditKind: 'test-audit',
-            tier: 'domain',
-            scopePaths: ['*'],
-            headSha: 'b'.repeat(40),
-            passCount: 2,
-            outcome: 'converged',
-        })
-        adapter.close()
-        fs.writeFileSync(
-            cfgFile,
-            JSON.stringify({
-                db: dbFile,
-                projectRegistry: {
-                    'alpha-repo': { path: tmpDir, project_number: 11, audit_profile: ['doc-audit', 'test-audit'] },
-                    'beta-repo': { path: tmpDir, project_number: 12 },
-                },
-            }),
-            'utf8'
-        )
         try {
+            const adapter = new DatabaseAdapter(dbFile)
+            try {
+                await adapter.initialize()
+                adapter.recordAuditRun({
+                    workspaceId: 'alpha-repo',
+                    projectNumber: 11,
+                    auditKind: 'test-audit',
+                    tier: 'domain',
+                    scopePaths: ['*'],
+                    headSha: 'b'.repeat(40),
+                    passCount: 2,
+                    outcome: 'converged',
+                })
+            } finally {
+                adapter.close()
+            }
+            fs.writeFileSync(
+                cfgFile,
+                JSON.stringify({
+                    db: dbFile,
+                    projectRegistry: {
+                        'alpha-repo': { path: tmpDir, project_number: 11, audit_profile: ['doc-audit', 'test-audit'] },
+                        'beta-repo': { path: tmpDir, project_number: 12 },
+                    },
+                }),
+                'utf8'
+            )
             const res = (await queryAuditRunsFromPayload({
                 cwd: tmpDir,
                 config_path: cfgFile,
@@ -1282,5 +1291,22 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true })
         }
+    })
+
+    it('rejects non-ISO, rollover calendar, and control-char audited_at values fail-closed', () => {
+        const base = {
+            workspace_id: 'memory-journal-mcp',
+            project_number: 5,
+            audit_kind: 'code-quality',
+            scope_paths: ['src/index.ts'],
+            head_sha: 'a'.repeat(40),
+            pass_count: 1,
+            outcome: 'passed',
+        }
+        expect(() => parseRecordAuditRunInput({ ...base, audited_at: '1' })).toThrow(/ISO-8601/i)
+        expect(() => parseRecordAuditRunInput({ ...base, audited_at: '2026-02-31' })).toThrow(/ISO-8601/i)
+        expect(() => parseRecordAuditRunInput({ ...base, audited_at: '2026-12-22T00:00:00Z\n' })).toThrow(/ISO-8601/i)
+        const ok = parseRecordAuditRunInput({ ...base, audited_at: ' 2026-12-22T05:00:00Z ' })
+        expect(ok.auditedAt).toBe('2026-12-22T05:00:00.000Z')
     })
 })

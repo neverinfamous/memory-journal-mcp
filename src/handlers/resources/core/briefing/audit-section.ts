@@ -37,6 +37,7 @@ interface TtlEntry {
 
 const ASSURANCE_CACHE_TTL_MS = 60_000
 const ASSURANCE_CACHE_MAX = 32
+let cacheEpoch = 0
 let assuranceCacheByDb = new WeakMap<object, Map<string, TtlEntry>>()
 let assuranceInflightByDb = new WeakMap<object, Map<string, Promise<BriefingAuditAssurance>>>()
 
@@ -108,6 +109,7 @@ function setCachedAssurance(
 }
 
 export function clearBriefingAssuranceCache(): void {
+    cacheEpoch += 1
     assuranceCacheByDb = new WeakMap<object, Map<string, TtlEntry>>()
     assuranceInflightByDb = new WeakMap<object, Map<string, Promise<BriefingAuditAssurance>>>()
 }
@@ -241,6 +243,7 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
         return inflight
     }
     params.signalStarted()
+    const requestEpoch = cacheEpoch
     const loader = computeBriefingAuditAssuranceAsync(
         params.db,
         params.ws,
@@ -250,7 +253,7 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
         params.auditMatchers
     )
         .then((res) =>
-            res.gitProbeFailed
+            res.gitProbeFailed || requestEpoch !== cacheEpoch
                 ? res.assurance
                 : setCachedAssurance(params.db, cacheKey, res.assurance)
         )

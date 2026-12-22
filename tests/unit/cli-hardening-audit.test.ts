@@ -39,6 +39,7 @@ import { writeSafeCliOutputFile } from '../../src/cli/commands/db-helper.js'
 import { collectExternalMarkdownFiles } from '../../src/cli/commands/io-external-helpers.js'
 import { validateProjectRegistryObject } from '../../src/cli/server-options-parsers.js'
 import { resolveNonBlankStringOption } from '../../src/cli/server-options-groups.js'
+import { ValidationError } from '../../src/types/errors.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import { readSafeRegularConfigTextSync } from '../../src/utils/config-file-safety.js'
 
@@ -369,5 +370,19 @@ describe('CLI Hardening Audit Regression Tests', () => {
         const nestedRes = await recordAuditRunFromPayload(nestedPayload)
         expect(nestedRes['success']).toBe(false)
         expect(String(nestedRes['error'] ?? '')).toMatch(/forbidden nested key/i)
+    })
+
+    it('discoverDefaultConfigPath throws ValidationError on unsafe MEMORY_JOURNAL_CONFIG', () => {
+        const dir = makeTempDir()
+        expect(() =>
+            discoverDefaultConfigPath(dir, {
+                MEMORY_JOURNAL_CONFIG: '\\\\server\\share\\config.json',
+            })
+        ).toThrow(ValidationError)
+        expect(() =>
+            discoverDefaultConfigPath(dir, {
+                MEMORY_JOURNAL_CONFIG: 'bad\x00config.json',
+            })
+        ).toThrow(ValidationError)
     })
 })
