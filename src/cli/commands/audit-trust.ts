@@ -381,8 +381,22 @@ function directCliMode(): 'probe' | 'record' | 'query' | null {
     const args = process.argv.slice(2)
 
     const modeFlags: ('probe' | 'record' | 'query')[] = []
-    for (const arg of args) {
-        if (arg === '--') break
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i]
+        if (arg === '--') {
+            if (i < args.length - 1) {
+                process.stderr.write(
+                    `${JSON.stringify({
+                        success: false,
+                        error: 'Unexpected positional argument passed after -- to audit-trust CLI.',
+                        code: 'VALIDATION_ERROR',
+                    })}\n`
+                )
+                process.exitCode = 1
+                return null
+            }
+            break
+        }
         if (arg === '--record-stdin-json') {
             modeFlags.push('record')
         } else if (arg === '--query-runs-stdin-json') {

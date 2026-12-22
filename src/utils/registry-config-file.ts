@@ -53,6 +53,13 @@ const REGISTRY_FILE_CACHE_MAX = 32
 const REGISTRY_STAT_TTL_MS = 1000
 const registryFileCache = new Map<string, CachedRegistryFile>()
 
+function deepFreezeRecord<T>(value: T, seen = new WeakSet()): T {
+    if (typeof value !== 'object' || value === null || seen.has(value)) return value
+    seen.add(value)
+    for (const child of Object.values(value)) deepFreezeRecord(child, seen)
+    return Object.freeze(value)
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -79,7 +86,8 @@ export function parseConfigObjectContent(configPath: string, raw: string): unkno
 }
 
 /**
- * Read and parse a config file object with `(mtimeMs, size)` caching; returns `undefined` on `ENOENT`.
+ * Read and parse a config file object with `(mtimeMs, size)` and 1,000 ms stat-TTL caching;
+ * returns a deeply frozen object (`deepFreezeRecord` — clone before mutating) or `undefined` on `ENOENT`.
  */
 export function readCachedConfigObject(configPath: string): Record<string, unknown> | undefined {
     const resolved = path.resolve(configPath)
@@ -144,6 +152,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
             `Refusing to load project registry from ${resolved}: config root must be an object`
         )
     }
+    deepFreezeRecord(parsed)
     if (registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
         registryFileCache.clear()
     }
@@ -209,7 +218,7 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
                 mtimeMs: stat.mtimeMs,
                 size: stat.size,
                 checkedAtMs: Date.now(),
-                parsed: structuredClone(config),
+                parsed: deepFreezeRecord(structuredClone(config)),
             })
         } catch {
             // Cache remains cleared if post-rename stat fails.

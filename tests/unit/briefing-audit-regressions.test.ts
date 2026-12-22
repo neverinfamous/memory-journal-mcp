@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { extractMemoryUriFromFileViewArgs, extractSensitiveTargetFromArgs } from '../../src/audit/audit-filter-helpers.js'
+import { findMemoryUriInArgs } from '../../src/audit/audit-line-parser.js'
 import { extractAuditScopeFromUriDetails, hasUriScopeFallbackSuppression } from '../../src/audit/audit-query-helpers.js'
 import { resolveToolCallAuditScope } from '../../src/audit/audit-file-helpers.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
@@ -11,8 +12,10 @@ import { readLooseGitHeadOidAsync } from '../../src/handlers/tools/audit-trust-g
 import { handleViewFile } from '../../src/handlers/tools/core/dummy-healing/fs-fallbacks.js'
 import { resolvePromptOrResourceAccessTargets } from '../../src/server/mcp-server/tool-registration/call-interceptor-helpers.js'
 import { handleUnknownTool } from '../../src/server/mcp-server/tool-registration/call-unknown-fallback.js'
+import { handleSubscribeRequest } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
 import type { ServerContext, ServerOptions } from '../../src/server/mcp-server/types.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
+import { invalidateRegistryFileCache, readCachedConfigObject } from '../../src/utils/registry-config-file.js'
 import { requestContextStorage } from '../../src/utils/request-context.js'
 import { isRecord } from '../../src/utils/type-guards.js'
 import { resolveProjectContext } from '../../src/utils/workspace-resolver.js'
@@ -212,5 +215,81 @@ describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
         // CONFLICT_SCOPE intentionally suppresses both workspaceId and projectNumber when any top-level scope field is invalid/blank
         expect(invalidWs.workspaceId).toBeUndefined()
         expect(invalidWs.projectNumber).toBeUndefined()
+    })
+
+    it('A2-cache: readCachedConfigObject deep-freezes cached objects so callers cannot poison shared state', async () => {
+        const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'mj-reg-freeze-'))
+        const cfgPath = path.join(tmpDir, 'config.json')
+        try {
+            await writeFile(
+                cfgPath,
+                JSON.stringify({ projectRegistry: { alpha: { path: tmpDir, project_number: 1, audit_profile: ['doc-audit'] } } }),
+                'utf8'
+            )
+            const cached = readCachedConfigObject(cfgPath)
+            expect(cached).toBeDefined()
+            expect(Object.isFrozen(cached)).toBe(true)
+            const reg = cached?.['projectRegistry']
+            expect(Object.isFrozen(reg)).toBe(true)
+            const alpha = isRecord(reg) ? reg['alpha'] : undefined
+            expect(Object.isFrozen(alpha)).toBe(true)
+            const profile = isRecord(alpha) ? alpha['audit_profile'] : undefined
+            expect(Object.isFrozen(profile)).toBe(true)
+        } finally {
+            invalidateRegistryFileCache(cfgPath)
+            await rm(tmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('D1-subscribe: handleSubscribeRequest rejects sessionless HTTP before validateResourceSubscription', () => {
+        const manager = new ConfigManager({
+            toolFilterConfig: null,
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+        })
+        try {
+            const fakeContext = {
+                configManager: manager,
+                runtime: { networkTransport: true },
+                allowedIoRoots: [],
+            } as unknown as ServerContext
+            expect(() =>
+                handleSubscribeRequest(
+                    {} as Parameters<typeof handleSubscribeRequest>[0],
+                    fakeContext,
+                    { transport: 'http' } as ServerOptions,
+                    'memory://does-not-exist?unknown=1',
+                    {}
+                )
+            ).toThrow(/active stateful MCP session/)
+        } finally {
+            manager.close()
+        }
+    })
+
+    it('D2-uri: findMemoryUriInArgs stops on higher-precedence non-URI strings and recognizes file_name', () => {
+        expect(
+            findMemoryUriInArgs({ path: '/allowed/root/a.txt', file: 'memory://audit' }, false)
+        ).toBeUndefined()
+        expect(
+            findMemoryUriInArgs({ target: '/allowed/root/a.txt', target_file: 'memory://audit' }, false)
+        ).toBeUndefined()
+        expect(
+            findMemoryUriInArgs({ target_file: '/allowed/root/a.txt', file: 'memory://audit' }, false)
+        ).toBeUndefined()
+        expect(findMemoryUriInArgs({ file_name: 'memory://briefing/alpha' }, false)).toBe(
+            'memory://briefing/alpha'
+        )
+        expect(
+            findMemoryUriInArgs({ ServerName: 'memory-journal-mcp', uri: 'memory://briefing/beta' }, true)
+        ).toBe('memory://briefing/beta')
+        expect(
+            findMemoryUriInArgs({ uri: '   ', resource_uri: 'memory://briefing/gamma' }, false)
+        ).toBe('memory://briefing/gamma')
+        expect(
+            findMemoryUriInArgs({ url: 'decoy', resource: 'memory://briefing/delta' }, true)
+        ).toBe('memory://briefing/delta')
+        expect(
+            findMemoryUriInArgs({ target: 'decoy', name: 'memory://briefing/epsilon' }, true)
+        ).toBe('memory://briefing/epsilon')
     })
 })

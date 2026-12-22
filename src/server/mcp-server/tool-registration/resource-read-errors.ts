@@ -57,6 +57,16 @@ export function handleSubscribeRequest(
     const transportSessionId =
         sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
 
+    if (
+        (options.transport === 'http' || options.statelessHttp === true) &&
+        (sessionId === undefined || sessionId === '')
+    ) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidRequest,
+            'Resource subscriptions require an active stateful MCP session'
+        )
+    }
+
     const liveBriefing = resolveActiveBriefingConfig(
         context.configManager.getConfig().briefingConfig,
         context.allowedIoRoots,
@@ -74,16 +84,6 @@ export function handleSubscribeRequest(
         )
     } catch (error) {
         mapResourceReadError(error)
-    }
-
-    if (
-        (options.transport === 'http' || options.statelessHttp === true) &&
-        (sessionId === undefined || sessionId === '')
-    ) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidRequest,
-            'Resource subscriptions require an active stateful MCP session'
-        )
     }
 
     if (!globalSubscriptionManager.subscribe(uri, transportSessionId)) {

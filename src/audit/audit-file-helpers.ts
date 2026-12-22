@@ -3,7 +3,7 @@
  * plus tool-call audit scope resolution (`resolveToolCallAuditScope`) for `interceptor.ts`.
  */
 
-import { constants as fsConstants } from 'node:fs'
+import { constants as fsConstants, type Stats } from 'node:fs'
 import { lstat, open, rename } from 'node:fs/promises'
 import { logger } from '../utils/logger.js'
 import type { getRequestContext } from '../utils/request-context.js'
@@ -52,6 +52,15 @@ export async function isUnsafeSymlinkOrSpecialFile(filePath: string): Promise<bo
     } catch (err: unknown) {
         if (getErrnoCode(err) === 'ENOENT') return false
         return true
+    }
+}
+
+async function statRegularFileNoFollow(filePath: string): Promise<Stats | null | 'unsafe'> {
+    try {
+        const info = await lstat(filePath)
+        return info.isSymbolicLink() || !info.isFile() ? 'unsafe' : info
+    } catch (err: unknown) {
+        return getErrnoCode(err) === 'ENOENT' ? null : 'unsafe'
     }
 }
 
@@ -171,7 +180,9 @@ export async function searchAuditFileBackward(
     if (remainingLimit <= 0) {
         return { skippedLines: 0, limitReached: true }
     }
-    if ((fsConstants.O_NOFOLLOW ?? 0) === 0 && (await isUnsafeSymlinkOrSpecialFile(filePath))) {
+    const useWin32StatPair = (fsConstants.O_NOFOLLOW ?? 0) === 0
+    const preStat = useWin32StatPair ? await statRegularFileNoFollow(filePath) : undefined
+    if (preStat === 'unsafe' || preStat === null) {
         return { skippedLines: 0, limitReached: false }
     }
     let fh: Awaited<ReturnType<typeof open>>
@@ -187,6 +198,9 @@ export async function searchAuditFileBackward(
 
     try {
         const info = await fh.stat()
+        if (preStat !== undefined && (preStat.dev !== info.dev || preStat.ino !== info.ino)) {
+            return { skippedLines: 0, limitReached: false }
+        }
         if (info.size === 0 || !info.isFile()) return { skippedLines: 0, limitReached: false }
 
         const compiled =
@@ -205,18 +219,21 @@ export async function searchAuditFileBackward(
  * preventing symlink TOCTOU races between `lstat` and path-based `appendFile`/`chmod`.
  */
 export async function appendRegularFileNoFollow(filePath: string, payload: string): Promise<void> {
-    if ((fsConstants.O_NOFOLLOW ?? 0) === 0 && (await isUnsafeSymlinkOrSpecialFile(filePath))) {
+    const useWin32StatPair = (fsConstants.O_NOFOLLOW ?? 0) === 0
+    const preStat = useWin32StatPair ? await statRegularFileNoFollow(filePath) : undefined
+    if (preStat === 'unsafe') {
         throw new Error(`Refusing to write log to symlink or non-regular file: ${filePath}`)
     }
+    const openFlags =
+        useWin32StatPair && preStat === null
+            ? fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL
+            : fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | (fsConstants.O_NOFOLLOW ?? 0)
     let fh: Awaited<ReturnType<typeof open>>
     try {
-        fh = await open(
-            filePath,
-            fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | (fsConstants.O_NOFOLLOW ?? 0),
-            0o600
-        )
+        fh = await open(filePath, openFlags, 0o600)
     } catch (err: unknown) {
-        if (getErrnoCode(err) === 'ELOOP') {
+        const errCode = getErrnoCode(err)
+        if (errCode === 'ELOOP' || (useWin32StatPair && preStat === null && errCode === 'EEXIST')) {
             throw new Error(`Refusing to write log to symlink or non-regular file: ${filePath}`, {
                 cause: err,
             })
@@ -228,6 +245,9 @@ export async function appendRegularFileNoFollow(filePath: string, payload: strin
         const info = await fh.stat()
         if (!info.isFile()) {
             throw new Error(`Refusing to write log to non-regular file: ${filePath}`)
+        }
+        if (preStat !== undefined && preStat !== null && (preStat.dev !== info.dev || preStat.ino !== info.ino)) {
+            throw new Error(`Refusing to write log to swapped file target: ${filePath}`)
         }
         await fh.writeFile(payload, 'utf-8')
         if (process.platform !== 'win32' && (info.mode & 0o777) !== 0o600) {

@@ -70,10 +70,11 @@ export function parseAuditLine(line: string | undefined): AuditEntry | null {
 }
 
 export const AUDIT_URI_KEYS = [
-    'uri', 'Uri', '_uri', 'resourceUri', 'resource_uri', 'url', 'Url', 'resource',
-    'Resource', 'path', 'Path', 'target', 'Target', 'name', 'Name', 'ServerName', 'server_name',
+    'uri', 'Uri', '_uri', 'resourceUri', 'resource_uri', 'resource', 'Resource',
+    'url', 'Url', 'path', 'Path', 'name', 'Name',
+    'target', 'Target', 'ServerName', 'server_name',
     'target_file', 'targetFile', 'absolute_path', 'AbsolutePath', 'file', 'File',
-    'filename', 'fileName',
+    'filename', 'file_name', 'fileName',
 ] as const
 
 export const AUDIT_URI_KEY_PAIRS: readonly { key: string; baseKey: string }[] = (() => {
@@ -455,12 +456,13 @@ export function findMemoryUriInArgs(args: unknown, allowBareBriefing = false): s
     if (!isRecord(args)) return undefined
     for (const { baseKey, val } of iterAuditUriEntries(args)) {
         if (typeof val !== 'string') continue
+        const trimmed = val.trim()
+        if (trimmed === '') continue
         if (baseKey === 'ServerName' || baseKey === 'server_name') {
-            const lower = val.trim().toLowerCase()
+            const lower = trimmed.toLowerCase()
             if (lower === 'memory-journal-mcp' || lower === 'memory-journal') continue
         }
-        const normalized = canonicalizeMemorySchemeUri(val, allowBareBriefing)
-        if (normalized !== undefined) return normalized
+        return canonicalizeMemorySchemeUri(val, allowBareBriefing)
     }
     return undefined
 }
