@@ -136,7 +136,7 @@ describe('Pass 201 code-quality audit regressions (H1, M1, M2)', () => {
                 {
                     from_entry_id: 1,
                     to_entry_id: 2,
-                    target_workspace_id: 'adamic',
+                    target_workspace_id: 'beta-repo',
                     target_project_number: 'p16',
                 },
                 'link_entries'
@@ -147,7 +147,7 @@ describe('Pass 201 code-quality audit regressions (H1, M1, M2)', () => {
                 {
                     from_entry_id: 1,
                     to_entry_id: 2,
-                    target_workspace_id: 'adamic',
+                    target_workspace_id: 'beta-repo',
                     target_project_number: '0',
                 },
                 'link_entries'
@@ -158,7 +158,7 @@ describe('Pass 201 code-quality audit regressions (H1, M1, M2)', () => {
                 {
                     from_entry_id: 1,
                     to_entry_id: 2,
-                    target_workspace_id: 'adamic',
+                    target_workspace_id: 'beta-repo',
                     target_project_number: '16',
                 },
                 'link_entries'
