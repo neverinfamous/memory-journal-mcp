@@ -198,7 +198,8 @@ export function parseLastReleaseAge(content: string): number | null {
 
 async function loadCachedGitHistoryAsync(
     commitCount: number,
-    targetPath?: string | null
+    targetPath?: string | null,
+    allowedIoRoots?: readonly string[]
 ): Promise<GitHistorySummary | null> {
     if (commitCount <= 0 || targetPath === null) return null
     const root =
@@ -209,7 +210,7 @@ async function loadCachedGitHistoryAsync(
     const summary = await loadWithTtlAndInFlight(cachedGitHistory, inflightGitHistory, cacheKey, async () => {
         try {
             if (process.env['VITEST']) return null
-            return await fetchGitHistoryFromRepoAsync(root, commitCount, false)
+            return await fetchGitHistoryFromRepoAsync(root, commitCount, false, allowedIoRoots)
         } catch (err: unknown) {
             logger.debug('Failed to get git history via child_process (non-critical)', {
                 module: 'BRIEFING',
@@ -351,7 +352,7 @@ export async function buildBriefingSystemSummary(
     if (options?.lite === true) {
         // [INTENT] Skip localTime/toolCount/filterSummary in lite briefing mode: never rendered.
         const litePromise = Promise.all([
-            loadCachedGitHistoryAsync(config?.commitCount ?? 3, root),
+            loadCachedGitHistoryAsync(config?.commitCount ?? 3, root, config?.allowedIoRoots),
             loadCachedCodeMapPathAsync(root),
         ])
         // [SIDE-EFFECT] Signal the briefing fan-out gate once `git log`/fs probes are in flight.
@@ -388,7 +389,7 @@ export async function buildBriefingSystemSummary(
     const fullPromise = Promise.all([
         loadCachedCodeMapPathAsync(root),
         readLocalCheckAsync(root),
-        loadCachedGitHistoryAsync(config?.commitCount ?? 3, root),
+        loadCachedGitHistoryAsync(config?.commitCount ?? 3, root, config?.allowedIoRoots),
         loadCachedTestHealthAsync(root),
         loadCachedLastReleaseDaysAgoAsync(root),
     ])
