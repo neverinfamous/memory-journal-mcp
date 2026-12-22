@@ -104,14 +104,14 @@ const AMBIENT_PROJECT_CONFIG_ENV_KEYS = CANONICAL_SERVER_ENV_KEYS
 
 function assertSafeCustomRegistryPath(rawPath: string): void {
     if (
-        rawPath.includes('\0') ||
+        PROJECT_KEY_CONTROL_CHAR_RE.test(rawPath) ||
         WIN_DRIVE_RELATIVE_RE.test(rawPath) ||
         hasUncOrWinDevicePrefix(rawPath, []) ||
         hasUnsafeAdsColon(rawPath) ||
         hasWinReservedDeviceSegment(rawPath) ||
         hasTrailingDotOrSpaceSegment(rawPath)
     ) {
-        throw new PathTraversalError(`Unsafe project registry config path '${rawPath}'.`)
+        throw new PathTraversalError('Unsafe project registry config path.')
     }
 }
 

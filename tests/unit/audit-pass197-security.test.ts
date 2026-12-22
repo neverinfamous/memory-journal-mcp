@@ -136,6 +136,26 @@ describe('audit-pass197-security', () => {
         expect(compose).toContain('/sys/kernel/debug:/sys/kernel/debug:ro')
     })
 
+    it('D1-delta M1: sanitizes C0, C1, and Unicode line/paragraph separators in PROJECT_REGISTRY stderr warnings', () => {
+        const writes: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+            writes.push(String(chunk))
+            return true
+        })
+        const res = parseEnvProjectRegistry({
+            PROJECT_REGISTRY: '{"__proto__\\u001b[31m\\n\\u009b[32m\\u2028\\u2029":{"path":"/tmp"}}',
+        })
+        expect(res).toBeUndefined()
+        expect(writes.length).toBe(1)
+        const msg = writes[0] ?? ''
+        expect(msg).toContain('forbidden key')
+        expect(msg).not.toContain('\x1b')
+        expect(msg).not.toContain('\u009b')
+        expect(msg).not.toContain('\u2028')
+        expect(msg).not.toContain('\u2029')
+        expect(msg.trimEnd().includes('\n')).toBe(false)
+    })
+
     it('worker-sandbox: execute() resolves { success: false } instead of rejecting when initWorker throws', async () => {
         const sandbox = new WorkerSandbox({ workerScriptPath: '/nonexistent/path/worker.js' })
         try {

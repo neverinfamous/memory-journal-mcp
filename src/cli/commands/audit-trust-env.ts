@@ -124,7 +124,8 @@ function readCipherKeyFromEnvFiles(candidates: readonly string[]): string | unde
  * [BOUNDARY] When `dbPath` has an encrypted SQLCipher header and neither `MJ_DB_ENCRYPTION_KEY`
  * nor `DB_ENCRYPTION_KEY` is present in `process.env`, temporarily loads the cipher key from
  * `dirname(dbPath)`, `dirname(dbPath)/..`, the user config directory, or `cwd` `.env`/`secrets.env`
- * (checking DB/user locations before `cwd` so an untrusted repository `.env` cannot shadow a central DB key)
+ * (checking DB/user locations before `cwd` so an untrusted repository `.env` cannot shadow a central DB key,
+ * and skipping `cwd` `.env`/`secrets.env` when `hasSymlinkAncestorSync(path.resolve(cwd, '.env'))` is `true`)
  * and restores `process.env` via the returned cleanup callback. Plaintext SQLite files (`"SQLite format 3\0"`) are never touched.
  */
 export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void {
@@ -139,20 +140,23 @@ export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void 
     const dbDir = path.dirname(path.resolve(dbPath))
     const dbParentDir = path.dirname(dbDir)
     const home = os.homedir()
-    const found = readCipherKeyFromEnvFiles(
-        Array.from(
-            new Set([
-                path.resolve(dbDir, 'secrets.env'),
-                path.resolve(dbDir, '.env'),
-                path.resolve(dbParentDir, 'secrets.env'),
-                path.resolve(dbParentDir, '.env'),
-                path.resolve(home, '.gemini', 'config', 'secrets.env'),
-                path.resolve(home, '.gemini', 'config', '.env'),
-                path.resolve(cwd, '.env'),
-                path.resolve(cwd, 'secrets.env'),
-            ])
-        )
+    const primaryCandidates = Array.from(
+        new Set([
+            path.resolve(dbDir, 'secrets.env'),
+            path.resolve(dbDir, '.env'),
+            path.resolve(dbParentDir, 'secrets.env'),
+            path.resolve(dbParentDir, '.env'),
+            path.resolve(home, '.gemini', 'config', 'secrets.env'),
+            path.resolve(home, '.gemini', 'config', '.env'),
+        ])
     )
+    let found = readCipherKeyFromEnvFiles(primaryCandidates)
+    if (found === undefined) {
+        const cwdEnvPath = path.resolve(cwd, '.env')
+        if (!primaryCandidates.includes(cwdEnvPath) && !hasSymlinkAncestorSync(cwdEnvPath)) {
+            found = readCipherKeyFromEnvFiles([cwdEnvPath, path.resolve(cwd, 'secrets.env')])
+        }
+    }
     if (found === undefined) {
         return () => undefined
     }
@@ -221,7 +225,10 @@ function sanitizeEnvWarning(value: string): string {
     const limit = Math.min(value.length, 200)
     for (let i = 0; i < limit; i++) {
         const c = value.charCodeAt(i)
-        out += c < 0x20 || c === 0x7f ? ' ' : value.charAt(i)
+        out +=
+            c < 0x20 || c === 0x7f || (c >= 0x80 && c <= 0x9f) || c === 0x2028 || c === 0x2029
+                ? ' '
+                : value.charAt(i)
     }
     return out
 }
