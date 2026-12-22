@@ -147,7 +147,7 @@ export const RecordAuditRunSchemaMcp = z
         headSha: z.string().max(64).optional().describe('Alias for head_sha.'),
         pass_count: relaxedNumber()
             .optional()
-            .describe('Number of sequential audit passes completed (>= 1; converged requires >= 2).'),
+            .describe('Number of sequential audit passes completed (1..100; converged requires >= 2).'),
         passCount: relaxedNumber().optional().describe('Alias for pass_count.'),
         outcome: z
             .enum(['converged', 'passed', 'findings_open'])
@@ -363,7 +363,7 @@ export const ListAuditRunsSchemaMcp = z
         model_id: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Alias for model.'),
         modelId: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Alias for model.'),
         limit: relaxedNumber().optional().describe('Maximum runs to return (1..500, default: 50).'),
-        offset: relaxedNumber().optional().describe('Pagination offset (>= 0, default: 0).'),
+        offset: relaxedNumber().optional().describe('Pagination offset (0..100000, default: 0).'),
     })
     .strict()
 

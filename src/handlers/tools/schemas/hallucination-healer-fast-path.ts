@@ -56,6 +56,7 @@ const CANONICAL_AGENT_ENTRY_KEYS = new Set([
     'project_owner',
     'is_archived',
     'author',
+    'auto_index',
 ])
 
 const ANCHOR_ALIAS_KEYS_FOR_FAST_PATH = new Set([
@@ -165,6 +166,7 @@ export function isCanonicalDirectAgentRecord(
     const hasEntryIds = rawEntryIds !== undefined
     if (hasEntryIds && !hasValidPositiveIntArray(rawEntryIds)) return false
     if (obj['permanent'] !== undefined && typeof obj['permanent'] !== 'boolean') return false
+    if (obj['auto_index'] !== undefined && typeof obj['auto_index'] !== 'boolean') return false
     const srcTag = obj['source_tag']
     const dstTag = obj['target_tag']
     if (srcTag !== undefined && (typeof srcTag !== 'string' || srcTag.trim() === '')) return false

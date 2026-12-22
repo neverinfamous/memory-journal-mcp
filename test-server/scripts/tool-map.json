@@ -296,7 +296,6 @@
       "test-cm-payload-optimization-part-2.md",
       "test-github-read.md",
       "test-payload-optimization-limits.md",
-      "test-resources-template.md",
       "test-tool-group-github-part1.md",
       "test-usability-github-read-part2.md"
     ],
@@ -1075,7 +1074,6 @@
       "test-cm-hallucination-smoothing-part-2.md",
       "test-cm-config-reload.md",
       "test-config-reload.md",
-      "test-core-admin-backup.md",
       "test-tool-group-admin-part2.md",
       "test-usability-admin-system-part2.md"
     ],

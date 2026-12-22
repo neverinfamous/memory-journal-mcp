@@ -5,7 +5,7 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | Test Prompt | Required Tool Groups |
 | ----------- | -------------------- |
 | `test-config-reload.md` | `full` |
-| `test-core-admin-backup.md` | `admin`, `backup`, `core`, `search` |
+| `test-core-admin-backup.md` | `backup`, `core` |
 | `test-core-admin-batch.md` | `admin`, `core` |
 | `test-core-admin-system.md` | `admin`, `core`, `search` |
 | `test-core-crud-create.md` | `admin`, `core`, `github`, `team` |
