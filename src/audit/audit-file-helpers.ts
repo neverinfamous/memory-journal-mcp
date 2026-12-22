@@ -55,6 +55,7 @@ export async function isUnsafeSymlinkOrSpecialFile(filePath: string): Promise<bo
     }
 }
 
+// [BOUNDARY] Concatenates reverse-ordered chunks and skips newline-less lines exceeding 1_048_576 bytes (1 MiB) to bound memory.
 function decodeReversedAuditChunk(
     chunkSlice: Buffer,
     trailingChunks: Buffer[],

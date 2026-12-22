@@ -322,6 +322,7 @@ export class AuditRunsManager {
         }
     }
 
+    // [BOUNDARY] Fails soft (returns null -> empty page) on invalid limit/offset/projectNumber; recordAuditRun throws ValidationError.
     private buildListQuery(
         options?: ListAuditRunsOptions
     ): { limit: number; offset: number; whereSql: string; params: unknown[] } | null {

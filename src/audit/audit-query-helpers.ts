@@ -293,6 +293,7 @@ export function hasUriScopeFallbackSuppression(details: UriAuditScopeDetails): b
     )
 }
 
+// [INVARIANT] URI-path project_number beats valid query overrides; repo-map ignores query params; blank/invalid/?project_number=0 suppresses pathProject.
 function resolveUriProjectParamScope(
     parsed: URL,
     resourceHost: string,

@@ -333,6 +333,7 @@ export function isProjectRegistryNamedCall(
     )
 }
 
+// [BOUNDARY] Requires cross-alias agreement, case-insensitive new_name/newName equality, and propagates overlong flags.
 export function extractProjectRegistryNamedWorkspace(
     rec: Record<string, unknown>
 ):

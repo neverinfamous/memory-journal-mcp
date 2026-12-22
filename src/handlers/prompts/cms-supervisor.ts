@@ -96,6 +96,7 @@ function fetchDeletedEntriesSnapshot(db: IDatabaseAdapter, lookbackHours: number
                 (e.impactScore !== undefined && e.impactScore >= 0.5)
             const deletedMs =
                 e.deletedAt !== undefined && e.deletedAt !== null ? Date.parse(e.deletedAt) : NaN
+            // [INVARIANT] Unparseable/missing deletedAt fails open into the lookback window so high-value deletions are never silently skipped.
             const inWindow = Number.isNaN(deletedMs) || deletedMs >= cutoffMs
             if (isHighValue && inWindow) flaggedDeletionsCount++
             const flag = isHighValue

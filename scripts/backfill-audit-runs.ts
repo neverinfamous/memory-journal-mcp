@@ -136,7 +136,7 @@ function extractCandidateSha(autoContextRaw: unknown, content: string): string |
     return fallback?.[1] ?? null
 }
 
-function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoPaths: Map<string, string> } {
+function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoPaths: Map<string, string> } { // [INVARIANT] dbPath: explicitConfig > DB_PATH > default config > defaultDbPath; skips symlink/invalid registry paths.
     const cfgFile = explicitConfig ?? resolveRegistryConfigPath()
     if (!isSafeCliPath(cfgFile) || hasSymlinkAncestorSync(cfgFile)) throw new Error(`Unsafe config path: ${cfgFile}`)
     let cfgObj: Record<string, unknown> | undefined
