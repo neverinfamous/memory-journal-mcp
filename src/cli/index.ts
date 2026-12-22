@@ -272,6 +272,7 @@ sessionCmd.action(withValidation(() => import('./schemas.js').then((m) => m.sear
     await searchAction(query, rest, command);
 }))
 
+// [INVARIANT] normalizeCliArgv must run after subcommand registration; the commit action closure reads the reassigned normalizedArgv to forward raw flags verbatim.
 let normalizedArgv: string[] = process.argv
 program
     .command('commit [args...]')

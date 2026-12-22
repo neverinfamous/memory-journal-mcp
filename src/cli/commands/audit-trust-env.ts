@@ -1,8 +1,8 @@
 /**
  * Shared environment, SQLCipher key-discovery, config-discovery, and bounded-stdin helpers
- * for the standalone Audit Trust CLI (`audit-trust.ts` & `audit-trust-record.ts`).
+ * for the standalone Audit Trust CLI (`audit-trust.ts`, `audit-trust-record.ts`, & `audit-trust-query.ts`).
  *
- * [BOUNDARY] Kept in a dedicated leaf module so `audit-trust-record.ts` does not import
+ * [BOUNDARY] Kept in a dedicated leaf module so `audit-trust-record.ts` and `audit-trust-query.ts` do not import
  * `audit-trust.ts`, preventing `tsup` from hoisting `audit-trust.ts`'s `import.meta.url`
  * direct-execution check into a shared `dist/chunk-*.js` file.
  */

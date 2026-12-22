@@ -424,6 +424,7 @@ export function registerDynamicMemoryUriRoots(
     }
 }
 
+// [BOUNDARY] Preserves raw \t/\r/\n chars on return after collapsed classification so downstream hasRawUriTraversalSegments rejects control-char URI smuggling.
 function canonicalizeMemorySchemeUri(raw: string, allowBareBriefing = false): string | undefined {
     const collapsed = raw.replace(/[\t\r\n]+/g, '').trim()
     if (collapsed === '') return undefined

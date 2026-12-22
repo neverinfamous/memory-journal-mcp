@@ -2,7 +2,7 @@
  * Lightweight standalone `--query-runs-stdin-json` reader for `dist/cli/commands/audit-trust.js`.
  *
  * [BOUNDARY] Zero ONNX, Commander, or MCP SDK imports so Bun/external CLI orchestrators
- * (`run-delta-tests.ts`) can query latest `audit_runs` + `projectRegistry` metadata across
+ * can query latest `audit_runs` + `projectRegistry` metadata across
  * multiple registered workspaces in a single Node SQLCipher subprocess.
  */
 

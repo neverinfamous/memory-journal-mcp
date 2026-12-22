@@ -148,6 +148,7 @@ export function resolveProjectConfigPath(
 /**
  * Isolate an explicit `--config` path from ambient env vars, `.env` defaults,
  * and fallback config discovery (user config directories, `.memory-journal/config.json`).
+ * [SIDE-EFFECT] `fn` must be synchronous; `process.env` restoration and temp-dir cleanup run synchronously in `finally`.
  */
 export function withIsolatedProjectConfigEnv<T>(
     options: Record<string, unknown>,

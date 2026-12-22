@@ -363,6 +363,7 @@ async function runStdinJsonCli(): Promise<void> {
     }
 }
 
+// [INVARIANT] Sibling handlers (audit-trust-record.ts, audit-trust-query.ts) must not statically import this module or tsup hoists directCliMode() into a shared chunk, breaking import.meta.url === argv[1].
 function directCliMode(): 'probe' | 'record' | 'query' | null {
     const argv1 = process.argv[1]
     if (argv1 === undefined) return null
