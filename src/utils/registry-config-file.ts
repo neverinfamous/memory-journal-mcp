@@ -100,7 +100,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     const resolved = path.resolve(configPath)
     const now = Date.now()
     const preCached = registryFileCache.get(resolved)
-    if (preCached !== undefined && now - preCached.checkedAtMs < REGISTRY_STAT_TTL_MS) {
+    if (preCached !== undefined && now >= preCached.checkedAtMs && now - preCached.checkedAtMs < REGISTRY_STAT_TTL_MS) {
         return preCached.parsed
     }
 
@@ -159,8 +159,15 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
         cached.checkedAtMs = now
         return cached.parsed
     }
-    const parsed = parseConfigObjectContent(resolved, raw)
+    let parsed: unknown
+    try {
+        parsed = parseConfigObjectContent(resolved, raw)
+    } catch (err: unknown) {
+        registryFileCache.delete(resolved)
+        throw err
+    }
     if (!isRecord(parsed)) {
+        registryFileCache.delete(resolved)
         throw new RegistryConfigError(
             `Refusing to load project registry from ${resolved}: config root must be an object`
         )

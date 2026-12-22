@@ -7,7 +7,6 @@
  */
 
 import * as fs from 'node:fs'
-import * as fsPromises from 'node:fs/promises'
 import * as path from 'node:path'
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import { DatabaseAdapter } from '../../database/sqlite-adapter/database-adapter.js'
@@ -16,6 +15,7 @@ import {
     type ValidatedRecordAuditRun,
 } from '../../handlers/tools/audit-trust-schemas.js'
 import { verifyGitCommitShaAsync } from '../../handlers/tools/audit-trust-git.js'
+import { resolveSafeLocalGitRootAsync } from '../../handlers/resources/repo-map/git-files.js'
 import { ValidationError } from '../../types/errors.js'
 import type { ProjectRegistryEntry } from '../../types/index.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
@@ -100,14 +100,6 @@ function resolveRecordDbAndRegistry(
     return { dbPath: candidateDb, registry: normalizeAuditProjectRegistry(rawReg) }
 }
 
-async function hasLocalGitDirAsync(dirPath: string | undefined): Promise<boolean> {
-    if (dirPath === undefined || dirPath.trim() === '') return false
-    return fsPromises.access(path.join(dirPath, '.git')).then(
-        () => true,
-        () => false
-    )
-}
-
 async function resolveVerifiedRegistryTargetAsync(
     validated: ValidatedRecordAuditRun,
     registry: Record<string, ProjectRegistryEntry> | undefined
@@ -136,8 +128,11 @@ async function resolveVerifiedRegistryTargetAsync(
         )
     }
     let headSha = validated.headSha
-    if (isValidProjectPath(regEntry.path) && (await hasLocalGitDirAsync(regEntry.path))) {
-        headSha = await verifyGitCommitShaAsync(regEntry.path, validated.headSha)
+    if (isValidProjectPath(regEntry.path)) {
+        const safeGitRoot = await resolveSafeLocalGitRootAsync(regEntry.path)
+        if (safeGitRoot !== null) {
+            headSha = await verifyGitCommitShaAsync(safeGitRoot, validated.headSha)
+        }
     }
     return { canonicalKey, headSha }
 }

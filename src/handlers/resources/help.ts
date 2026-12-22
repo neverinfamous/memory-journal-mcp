@@ -199,6 +199,30 @@ function formatGroupToolDetails(
     })
 }
 
+function throwUnknownHelpGroupError(
+    groupName: string,
+    context: ResourceContext,
+    availableGroups?: readonly string[]
+): never {
+    const staticKeys = [
+        ...[...HELP_CONTENT.keys()].filter((k) => !Object.hasOwn(GROUP_DESCRIPTIONS, k)),
+        'audit',
+    ]
+    let availableGroupsHint: string
+    if (availableGroups !== undefined) {
+        availableGroupsHint = ` Available groups: ${availableGroups.join(', ')}.`
+    // Do not advertise potentially filtered-out tool groups when a tool filter is active.
+    } else if (context.filterConfig !== undefined) {
+        availableGroupsHint = ' Read memory://help for available groups.'
+    } else {
+        availableGroupsHint = ` Available groups: ${Object.keys(GROUP_DESCRIPTIONS).sort().join(', ')}.`
+    }
+    throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        `Group "${sanitizeDisplayIdentifier(groupName, 64)}" not found.${availableGroupsHint} Static help: ${staticKeys.join(', ')}.`
+    )
+}
+
 async function handleHelpGroupResource(
     uri: string,
     context: ResourceContext
@@ -232,19 +256,7 @@ async function handleHelpGroupResource(
         groupName === '*' ||
         (staticContent === undefined && !Object.hasOwn(GROUP_DESCRIPTIONS, groupName))
     ) {
-        const staticKeys = [
-            ...[...HELP_CONTENT.keys()].filter((k) => !Object.hasOwn(GROUP_DESCRIPTIONS, k)),
-            'audit',
-        ]
-        // Do not advertise potentially filtered-out tool groups when a tool filter is active.
-        const availableGroupsHint =
-            context.filterConfig !== undefined
-                ? ' Read memory://help for available groups.'
-                : ` Available groups: ${Object.keys(GROUP_DESCRIPTIONS).sort().join(', ')}.`
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            `Group "${sanitizeDisplayIdentifier(groupName, 64)}" not found.${availableGroupsHint} Static help: ${staticKeys.join(', ')}.`
-        )
+        throwUnknownHelpGroupError(groupName, context)
     }
 
     let rawTools: MinimalToolDef[]
@@ -278,15 +290,7 @@ async function handleHelpGroupResource(
         return { data: staticContent, mimeType: 'text/markdown' }
     }
 
-    const availableGroups = [...new Set(tools.map((t) => t.group))].sort()
-    const staticKeys = [
-        ...[...HELP_CONTENT.keys()].filter((k) => !Object.hasOwn(GROUP_DESCRIPTIONS, k)),
-        'audit',
-    ]
-    throw new ProtocolError(
-        ProtocolErrorCode.InvalidParams,
-        `Group "${sanitizeDisplayIdentifier(groupName, 64)}" not found. Available groups: ${availableGroups.join(', ')}. Static help: ${staticKeys.join(', ')}.`
-    )
+    throwUnknownHelpGroupError(groupName, context, [...new Set(tools.map((t) => t.group))].sort())
 }
 
 function handleHelpAuditLanguageResource(uri: string): ResourceResult {

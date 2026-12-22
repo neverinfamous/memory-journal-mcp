@@ -283,7 +283,7 @@ describe('buildBriefingSystemSummary', () => {
             )
             expect(result.testHealth).toBeNull()
             expect(debugSpy).toHaveBeenCalledWith(
-                'Failed to load briefing test health summary',
+                'Failed to parse coverage-summary.json; falling back to README badges',
                 expect.objectContaining({
                     module: 'BRIEFING',
                     error: expect.any(String),

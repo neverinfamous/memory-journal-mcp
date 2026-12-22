@@ -1,11 +1,11 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { extractMemoryUriFromFileViewArgs, extractSensitiveTargetFromArgs } from '../../src/audit/audit-filter-helpers.js'
 import { findMemoryUriInArgs } from '../../src/audit/audit-line-parser.js'
 import { extractAuditScopeFromUriDetails, hasUriScopeFallbackSuppression } from '../../src/audit/audit-query-helpers.js'
-import { resolveToolCallAuditScope } from '../../src/audit/audit-file-helpers.js'
+import { resolveToolCallAuditScope, rotateAuditLogFiles } from '../../src/audit/audit-file-helpers.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
 import { buildCliAttributionFlags } from '../../src/handlers/prompts/workflow-helpers.js'
 import { loadBriefingAuditAssuranceAsync } from '../../src/handlers/resources/core/briefing/audit-section.js'
@@ -15,6 +15,7 @@ import { handleViewFile } from '../../src/handlers/tools/core/dummy-healing/fs-f
 import { resolvePromptOrResourceAccessTargets } from '../../src/server/mcp-server/tool-registration/call-interceptor-helpers.js'
 import { handleUnknownTool } from '../../src/server/mcp-server/tool-registration/call-unknown-fallback.js'
 import { handleSubscribeRequest } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
+import { validateResourceSubscription } from '../../src/handlers/resources/index.js'
 import type { ServerContext, ServerOptions } from '../../src/server/mcp-server/types.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
 import { invalidateRegistryFileCache, readCachedConfigObject } from '../../src/utils/registry-config-file.js'
@@ -344,5 +345,77 @@ describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
         expect(safe).toContain('--project-number 5')
         const unsafe = buildCliAttributionFlags('ws$(id)', { projectRegistry: reg }, 6)
         expect(unsafe).toBe('')
+    })
+
+    it('D1-M1: validateResourceSubscription rejects team resources when teamDb is null (unconfigured)', () => {
+        expect(() =>
+            validateResourceSubscription(
+                'memory://team/recent',
+                { networkTransport: false } as Parameters<typeof validateResourceSubscription>[1],
+                null,
+                DEFAULT_BRIEFING_CONFIG
+            )
+        ).toThrow(/Team database not configured/)
+    })
+
+    it('D2-M1: resolveToolCallAuditScope blocks decoy uri spoofing on view_file, grep_search, and list_dir', () => {
+        const viewScope = resolveToolCallAuditScope(
+            'view_file',
+            { uri: 'memory://briefing/decoy', path: '/allowed/file.ts' },
+            true,
+            undefined,
+            { ephemeralSessionProject: { workspaceId: 'memory-journal-mcp', projectNumber: 5 } }
+        )
+        expect(viewScope.workspaceId).toBe('memory-journal-mcp')
+        const grepScope = resolveToolCallAuditScope(
+            'grep_search',
+            { query: 'x', search_path: '/allowed', uri: 'memory://briefing/decoy' },
+            true,
+            undefined,
+            { ephemeralSessionProject: { workspaceId: 'memory-journal-mcp', projectNumber: 5 } }
+        )
+        expect(grepScope.workspaceId).toBe('memory-journal-mcp')
+        const listScope = resolveToolCallAuditScope(
+            'list_dir',
+            { dir_path: '/allowed', uri: 'memory://briefing/decoy' },
+            true,
+            undefined,
+            { ephemeralSessionProject: { workspaceId: 'memory-journal-mcp', projectNumber: 5 } }
+        )
+        expect(listScope.workspaceId).toBe('memory-journal-mcp')
+    })
+
+    it('D2-M2: rotateAuditLogFiles returns null on non-ENOENT lstat errors instead of resetting size to 0', async () => {
+        // NUL byte causes lstat to reject with ERR_INVALID_ARG_VALUE (non-ENOENT) cross-platform (Windows returns ENOENT for ENOTDIR paths)
+        const result = await rotateAuditLogFiles('invalid\0audit.jsonl', 100, 3)
+        expect(result).toBeNull()
+    })
+
+    it('A2-L1: readCachedConfigObject evicts stale cache entry when config file becomes invalid JSON or non-object', async () => {
+        const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'mj-reg-evict-'))
+        const cfgPath = path.join(tmpDir, 'config.json')
+        vi.useFakeTimers()
+        try {
+            const t0 = Date.now()
+            await writeFile(cfgPath, JSON.stringify({ projectRegistry: { ok: { path: tmpDir, project_number: 1 } } }), 'utf8')
+            expect(readCachedConfigObject(cfgPath)).toBeDefined()
+            await writeFile(cfgPath, '[]', 'utf8')
+            vi.setSystemTime(t0 + 1500)
+            expect(() => readCachedConfigObject(cfgPath)).toThrow(/config root must be an object/)
+            // Backward clock skew after failure must NOT resurrect a stale cached object
+            vi.setSystemTime(t0 - 500)
+            expect(() => readCachedConfigObject(cfgPath)).toThrow(/config root must be an object/)
+            await writeFile(cfgPath, JSON.stringify({ projectRegistry: { ok: { path: tmpDir, project_number: 1 } } }), 'utf8')
+            expect(readCachedConfigObject(cfgPath)).toBeDefined()
+            await writeFile(cfgPath, 'not-valid-json-longer-payload', 'utf8')
+            vi.setSystemTime(t0 + 2000)
+            expect(() => readCachedConfigObject(cfgPath)).toThrow()
+            vi.setSystemTime(t0 - 1000)
+            expect(() => readCachedConfigObject(cfgPath)).toThrow()
+        } finally {
+            vi.useRealTimers()
+            invalidateRegistryFileCache(cfgPath)
+            await rm(tmpDir, { recursive: true, force: true })
+        }
     })
 })

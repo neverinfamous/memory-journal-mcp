@@ -39,6 +39,74 @@ function loadToolsCatalogDeps(): Promise<
     return cachedToolsCatalogDeps
 }
 
+async function handleToolsCatalogResource(uri: string, context: ResourceContext): Promise<string> {
+    parseAllowedResourceQuery(uri, EMPTY_CATALOG_QUERY_KEYS, 'memory://tools/available')
+    const [{ getTools }, { getRuntimeWrapperConfig }] = await loadToolsCatalogDeps()
+    const { db, vectorManager, github, teamDb, filterConfig } = context
+
+    // Pass null for filterConfig to get ALL tools regardless of active filter.
+    // Exclude unregistered hallucination-trap dummy tools from the catalog.
+    const allTools = getTools(
+        db,
+        null,
+        vectorManager,
+        github ?? undefined,
+        getRuntimeWrapperConfig(context.runtime),
+        teamDb,
+        undefined
+    ).filter((t) => CANONICAL_TOOL_NAMES.has(t.name))
+
+    const activeFilterRaw = filterConfig?.raw ?? 'full'
+    const codemodeFull =
+        (filterConfig?.enabledTools.has('mj_execute_code') ?? false) &&
+        hasCodemodeFullAccess(context)
+
+    // [INTENT] Group by the canonical TOOL_GROUPS membership; icon titles are
+    // display metadata and drift from group names.
+    const toolsByGroup = new Map<string, typeof allTools>()
+    for (const tool of allTools) {
+        const group = TOOL_GROUP_BY_NAME.get(tool.name) ?? 'other'
+        let list = toolsByGroup.get(group)
+        if (list === undefined) {
+            list = []
+            toolsByGroup.set(group, list)
+        }
+        list.push(tool)
+    }
+
+    const groups = Array.from(toolsByGroup.keys()).sort()
+
+    const lines: string[] = [
+        '## Available Tools\n',
+        '### Currently Enabled',
+        `Active filter: \`${activeFilterRaw}\`\n`,
+    ]
+
+    for (const group of groups) {
+        const toolsInGroup = toolsByGroup.get(group) ?? []
+        let enabledCount = 0
+        const toolLines: string[] = []
+        for (const tool of toolsInGroup) {
+            const isEnabled =
+                (!filterConfig || codemodeFull || filterConfig.enabledTools.has(tool.name)) &&
+                isToolVisibleForFilter(tool.name, tool.annotations?.readOnlyHint, filterConfig?.raw)
+            if (isEnabled) enabledCount++
+            toolLines.push(`- ${tool.name}: ${tool.description}${isEnabled ? '' : ' (disabled)'}`)
+        }
+        const statusEmoji = enabledCount > 0 ? '✅ enabled' : '❌ disabled'
+        lines.push(`### ${group} (${String(toolsInGroup.length)} tools) ${statusEmoji}`)
+        lines.push(...toolLines)
+        lines.push('')
+    }
+
+    lines.push('### Quick Reference')
+    lines.push('To enable specific tools: `update_configuration({ tool_filter: "starter,+get_github_issues,+get_github_prs" })`')
+    lines.push('To enable a group: `update_configuration({ tool_filter: "starter,github" })`')
+    lines.push('To switch to minimal: `update_configuration({ tool_filter: "create_entry,search_entries" })`\n')
+
+    return lines.join('\n')
+}
+
 export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
     return [
         {
@@ -49,75 +117,7 @@ export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
             mimeType: 'text/markdown',
             icons: [ICON_TOOLS_CATALOG],
             annotations: withCacheHints(300_000, 'session', withPriority(0.8, ASSISTANT_FOCUSED)),
-            handler: async (uri: string, context: ResourceContext) => {
-                parseAllowedResourceQuery(uri, EMPTY_CATALOG_QUERY_KEYS, 'memory://tools/available')
-                const [{ getTools }, { getRuntimeWrapperConfig }] = await loadToolsCatalogDeps()
-                const { db, vectorManager, github, teamDb, filterConfig } = context
-
-                // Pass null for filterConfig to get ALL tools regardless of active filter.
-                // Exclude unregistered hallucination-trap dummy tools from the catalog.
-                const allTools = getTools(
-                    db,
-                    null,
-                    vectorManager,
-                    github ?? undefined,
-                    getRuntimeWrapperConfig(context.runtime),
-                    teamDb,
-                    undefined
-                ).filter((t) => CANONICAL_TOOL_NAMES.has(t.name))
-
-                const activeFilterRaw = filterConfig?.raw ?? 'full'
-                const codemodeFull =
-                    (filterConfig?.enabledTools.has('mj_execute_code') ?? false) &&
-                    hasCodemodeFullAccess(context)
-                
-                // [INTENT] Group by the canonical TOOL_GROUPS membership; icon titles are
-                // display metadata and drift from group names.
-                const toolsByGroup = new Map<string, typeof allTools>()
-                for (const tool of allTools) {
-                    const group = TOOL_GROUP_BY_NAME.get(tool.name) ?? 'other'
-                    let list = toolsByGroup.get(group)
-                    if (list === undefined) {
-                        list = []
-                        toolsByGroup.set(group, list)
-                    }
-                    list.push(tool)
-                }
-
-                const groups = Array.from(toolsByGroup.keys()).sort()
-
-                const lines: string[] = [
-                    '## Available Tools\n',
-                    '### Currently Enabled',
-                    `Active filter: \`${activeFilterRaw}\`\n`,
-                ]
-
-                for (const group of groups) {
-                    const toolsInGroup = toolsByGroup.get(group) ?? []
-                    let enabledCount = 0
-                    const toolLines: string[] = []
-                    for (const tool of toolsInGroup) {
-                        const isEnabled =
-                            (!filterConfig ||
-                                codemodeFull ||
-                                filterConfig.enabledTools.has(tool.name)) &&
-                            isToolVisibleForFilter(tool.name, tool.annotations?.readOnlyHint, filterConfig?.raw)
-                        if (isEnabled) enabledCount++
-                        toolLines.push(`- ${tool.name}: ${tool.description}${isEnabled ? '' : ' (disabled)'}`)
-                    }
-                    const statusEmoji = enabledCount > 0 ? '✅ enabled' : '❌ disabled'
-                    lines.push(`### ${group} (${String(toolsInGroup.length)} tools) ${statusEmoji}`)
-                    lines.push(...toolLines)
-                    lines.push('')
-                }
-
-                lines.push('### Quick Reference')
-                lines.push('To enable specific tools: `update_configuration({ tool_filter: "starter,+get_github_issues,+get_github_prs" })`')
-                lines.push('To enable a group: `update_configuration({ tool_filter: "starter,github" })`')
-                lines.push('To switch to minimal: `update_configuration({ tool_filter: "create_entry,search_entries" })`\n')
-
-                return lines.join('\n')
-            },
+            handler: handleToolsCatalogResource,
         },
     ]
 }

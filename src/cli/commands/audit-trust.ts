@@ -3,7 +3,7 @@
  *
  * [BOUNDARY] Loaded in-process via `import()` on Node.js (`commit.ts`) and via a bounded `15s`
  * `node .../dist/cli/commands/audit-trust.js --stdin-json` subprocess under Bun (since Bun cannot
- * load Node's native SQLCipher addon in-process). Zero ONNX, Commander, Zod, or MCP SDK imports.
+ * load Node's native SQLCipher addon in-process). Zero ONNX, Commander, or MCP SDK imports.
  */
 
 import * as fs from 'node:fs'
@@ -11,6 +11,7 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseAdapter } from '../../database/sqlite-adapter/database-adapter.js'
 import { normalizeAuditRepoPath } from '../../handlers/tools/audit-trust-paths.js'
+import { resolveSafeLocalGitRootAsync } from '../../handlers/resources/repo-map/git-files.js'
 import {
     BASELINE_TRUST_SCORE,
     buildGitAncestrySnapshotAsync,
@@ -261,8 +262,10 @@ export async function resolveStagedAuditTrustInProcess(
                 const runs = db.getRecentAuditRunsByKind(workspaceId, 16)
                 const stagedPaths = safeNormalizeRelPaths(request.stagedPaths)
                 const modifiedPaths = safeNormalizeRelPaths(request.modifiedPaths)
+                const safeGitRoot = await resolveSafeLocalGitRootAsync(cwd)
+                if (safeGitRoot === null) return fallbackResult()
                 const snapshot = await buildGitAncestrySnapshotAsync(
-                    cwd,
+                    safeGitRoot,
                     runs,
                     undefined,
                     stagedPaths.length > 0 ? stagedPaths : undefined

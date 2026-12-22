@@ -1026,7 +1026,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | `test-server/codemode/`                                | Deterministic Code Mode (`mj_execute_code`) test track (52 modular `test-*.md` files / 57 `.md` total incl. `coordinator-workflow.md` + `part-{1,2,3}`) |
 | `test-server/usability/`                               | Organic fuzzing & anti-hallucination test track (68 `test-usability-*.md` files / 70 `.md` total incl. `coordinator-workflow.md`)                    |
 | `test-server/scripts/`                                 | Testing SSoT (`tool-map.json`, `prompt-template.md`, `standardize-prompts.mjs`, `validate-tools.mjs`, `check-counts.mjs`, `check-coverage.mjs`)       |
-| `tests/`                                               | Vitest unit/integration tests (19 subdirectories)                                                                                                    |
+| `tests/`                                               | Vitest unit/integration tests (20 subdirectories)                                                                                                    |
 | `tests/e2e/`                                           | Playwright E2E tests — HTTP/SSE transport                                                                                                            |
 
 ### Test Subdirectories (`tests/`)
@@ -1043,6 +1043,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | `filtering/`     | Tool filter parsing, group/shortcut resolution                                                                                                                                                                         |
 | `github/`        | GitHub integration, issues, PRs, milestones, kanban                                                                                                                                                                    |
 | `handlers/`      | Tool handlers, resource handlers, prompt handlers                                                                                                                                                                      |
+| `helpers/`       | Shared test setup, fixture, and assertion helpers                                                                                                                                                                      |
 | `integration/`   | End-to-end multi-component integration tests                                                                                                                                                                           |
 | `markdown/`      | Markdown frontmatter, importer, exporter, and external format converter tests                                                                                                                                          |
 | `observability/` | Token estimator, metrics accumulator, interceptor — Phase 2 coverage                                                                                                                                                   |

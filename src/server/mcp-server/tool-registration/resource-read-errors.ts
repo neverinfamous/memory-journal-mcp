@@ -79,7 +79,7 @@ export function handleSubscribeRequest(
         validateResourceSubscription(
             uri,
             context.runtime,
-            context.teamDb,
+            context.teamDb ?? null,
             liveBriefing
         )
     } catch (error) {

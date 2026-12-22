@@ -10,9 +10,12 @@ import type { getRequestContext } from '../utils/request-context.js'
 import { getErrnoCode, isRecord } from '../utils/type-guards.js'
 import type { AuditEntry, AuditSearchFilters } from './types.js'
 import { isGetPromptToolName } from './audit-prompt-codemode-scope.js'
+import { DUMMY_FS_TOOL_SET } from '../auth/scope-map.js'
+import { DUMMY_FILE_VIEW_TOOL_NAMES } from '../handlers/tools/core/dummy-healing/alias-catalog.js'
 import {
     compileAuditSearchFilters,
     extractEntryToResourceRewriteTarget,
+    extractMemoryUriFromFileViewArgs,
     matchesAuditFilters,
     type CompiledAuditSearchFilters,
 } from './audit-filter-helpers.js'
@@ -38,6 +41,7 @@ import {
 export { registerDynamicMemoryUriRoots }
 
 const AUDIT_SEARCH_CHUNK_BYTES = 65_536
+const DUMMY_FILE_VIEW_TOOL_SET = new Set<string>(DUMMY_FILE_VIEW_TOOL_NAMES)
 
 export { getErrnoCode as nodeErrorCode }
 
@@ -318,13 +322,8 @@ export async function rotateAuditLogFiles(
 ): Promise<number | null> {
     try {
         const info = await lstat(logPath).catch((err: unknown) => {
-            if (getErrnoCode(err) !== 'ENOENT') {
-                const message = err instanceof Error ? err.message : String(err)
-                logger.debug(`Audit log stat failed before rotation: ${message}`, {
-                    module: 'Audit',
-                })
-            }
-            return null
+            if (getErrnoCode(err) === 'ENOENT') return null
+            throw err
         })
         if (info !== null && (info.isSymbolicLink() || !info.isFile())) {
             logger.error('Refusing to rotate symlink or non-regular audit log file', { module: 'Audit' })
@@ -362,6 +361,12 @@ function resolveTargetMemoryUri(
 ): string | undefined {
     if (toolName === 'get_entry_by_id') {
         return extractEntryToResourceRewriteTarget(toolName, args, agentHealing)
+    }
+    if (DUMMY_FILE_VIEW_TOOL_SET.has(toolName)) {
+        return isRecord(args) ? extractMemoryUriFromFileViewArgs(args) : undefined
+    }
+    if (DUMMY_FS_TOOL_SET.has(toolName)) {
+        return undefined
     }
     const allowBareBriefing = !isNamedProj && resourceFallbackToolNames.has(toolName)
     const rawArgUri =

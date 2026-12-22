@@ -467,9 +467,11 @@ export function findMemoryUriInArgs(args: unknown, allowBareBriefing = false): s
         if (typeof val !== 'string') continue
         const trimmed = val.trim()
         if (trimmed === '') continue
-        if (baseKey === 'ServerName' || baseKey === 'server_name') {
-            const lower = trimmed.toLowerCase()
-            if (lower === 'memory-journal-mcp' || lower === 'memory-journal') continue
+        if (
+            (baseKey === 'ServerName' || baseKey === 'server_name') &&
+            (trimmed === 'memory-journal-mcp' || trimmed === 'memory-journal')
+        ) {
+            continue
         }
         // [BOUNDARY] Return on the first non-empty string URI key (even if undefined) so decoy lower-precedence keys cannot override primary-key precedence.
         return canonicalizeMemorySchemeUri(val, allowBareBriefing)

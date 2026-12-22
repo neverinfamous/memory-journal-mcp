@@ -248,46 +248,68 @@ async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<Te
             ? targetPath
             : await resolveProjectRootAsync()
     const cacheKey = normalizeCacheRoot(root)
-    return loadWithTtlAndInFlight(cachedTestHealth, inflightTestHealth, cacheKey, async () => {
-        try {
-            const raw = await readContainedBoundedFileAsync(
-                root,
-                ['.test-output', 'coverage', 'coverage-summary.json'],
-                262_144,
-                'exact'
-            )
-            if (raw !== null) {
-                const summary: unknown = JSON.parse(raw)
-                const total = isRecord(summary) ? summary['total'] : undefined
-                const lines = isRecord(total) ? total['lines'] : undefined
-                const pct = isRecord(lines) ? lines['pct'] : undefined
-                const coverage = typeof pct === 'number' ? pct : 0
-                let unitTests = 0
-                let e2eTests = 0
-                try {
-                    const badge = await readReadmeBadgeChunkAsync(root)
-                    const unitMatch = UNIT_TESTS_BADGE_RE.exec(badge)
-                    const e2eMatch = E2E_TESTS_BADGE_RE.exec(badge)
-                    unitTests = unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0
-                    e2eTests = e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0
-                } catch (error: unknown) {
-                    logger.debug('Failed to read README badges during test-health check', {
-                        module: 'BRIEFING',
-                        error: error instanceof Error ? error.message : String(error),
-                    })
+    let hadError = false
+    return loadWithTtlAndInFlight(
+        cachedTestHealth,
+        inflightTestHealth,
+        cacheKey,
+        async () => {
+            try {
+                const raw = await readContainedBoundedFileAsync(
+                    root,
+                    ['.test-output', 'coverage', 'coverage-summary.json'],
+                    262_144,
+                    'exact'
+                )
+                if (raw !== null) {
+                    let summary: unknown = null
+                    let parseFailed = false
+                    try {
+                        summary = JSON.parse(raw)
+                    } catch (error: unknown) {
+                        parseFailed = true
+                        logger.debug('Failed to parse coverage-summary.json; falling back to README badges', {
+                            module: 'BRIEFING',
+                            error: error instanceof Error ? error.message : String(error),
+                        })
+                    }
+                    if (!parseFailed) {
+                        const total = isRecord(summary) ? summary['total'] : undefined
+                        const lines = isRecord(total) ? total['lines'] : undefined
+                        const pct = isRecord(lines) ? lines['pct'] : undefined
+                        const coverage = typeof pct === 'number' ? pct : 0
+                        let unitTests = 0
+                        let e2eTests = 0
+                        try {
+                            const badge = await readReadmeBadgeChunkAsync(root)
+                            const unitMatch = UNIT_TESTS_BADGE_RE.exec(badge)
+                            const e2eMatch = E2E_TESTS_BADGE_RE.exec(badge)
+                            unitTests = unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0
+                            e2eTests = e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0
+                        } catch (error: unknown) {
+                            hadError = true
+                            logger.debug('Failed to read README badges during test-health check', {
+                                module: 'BRIEFING',
+                                error: error instanceof Error ? error.message : String(error),
+                            })
+                        }
+                        return { unitTests, e2eTests, coverage }
+                    }
+                    hadError = true
                 }
-                return { unitTests, e2eTests, coverage }
+                const readmeBadge = await readReadmeBadgeChunkAsync(root)
+                return readmeBadge === '' ? null : parseTestHealth(readmeBadge)
+            } catch (error: unknown) {
+                hadError = true
+                logger.debug('Failed to load briefing test health summary', {
+                    module: 'BRIEFING',
+                    error: error instanceof Error ? error.message : String(error),
+                })
+                return null
             }
-            const readmeBadge = await readReadmeBadgeChunkAsync(root)
-            return readmeBadge === '' ? null : parseTestHealth(readmeBadge)
-        } catch (error: unknown) {
-            logger.debug('Failed to load briefing test health summary', {
-                module: 'BRIEFING',
-                error: error instanceof Error ? error.message : String(error),
-            })
-            return null
-        }
-    })
+        },
+        () => !hadError
+    )
 }
 
 async function loadCachedLastReleaseDaysAgoAsync(
@@ -323,14 +345,21 @@ async function loadCachedCodeMapPathAsync(targetPath?: string | null): Promise<s
             ? targetPath
             : await resolveProjectRootAsync()
     const cacheKey = normalizeCacheRoot(root)
-    return loadWithTtlAndInFlight(cachedCodeMapPath, inflightCodeMapPath, cacheKey, () =>
-        readCodeMapPathAsync(root).catch((error: unknown) => {
-            logger.debug('Failed to probe briefing code-map path', {
-                module: 'BRIEFING',
-                error: error instanceof Error ? error.message : String(error),
-            })
-            return null
-        })
+    let hadError = false
+    return loadWithTtlAndInFlight(
+        cachedCodeMapPath,
+        inflightCodeMapPath,
+        cacheKey,
+        () =>
+            readCodeMapPathAsync(root).catch((error: unknown) => {
+                hadError = true
+                logger.debug('Failed to probe briefing code-map path', {
+                    module: 'BRIEFING',
+                    error: error instanceof Error ? error.message : String(error),
+                })
+                return null
+            }),
+        () => !hadError
     )
 }
 

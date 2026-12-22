@@ -13,7 +13,7 @@ const execFileAsync = promisify(execFile)
 
 import { logger } from '../../../../utils/logger.js'
 import { fenceNonCanonicalRefOrKey } from '../../../../utils/security-utils.js'
-import { isRecord } from '../../../../utils/type-guards.js'
+import { getErrnoCode, isRecord } from '../../../../utils/type-guards.js'
 import { sliceUntrustedInline } from '../../fencing-helpers.js'
 import { buildRepoMapGitEnv, resolveSafeLocalGitRootAsync } from '../../repo-map/git-files.js'
 import { clipPreview } from './preview-helpers.js'
@@ -236,6 +236,23 @@ export async function fetchGitHistoryFromRepoAsync(
     return parseGitCommitLines(stdout, commitCount, fence)
 }
 
+function isMissingPathError(error: unknown): boolean {
+    const code = getErrnoCode(error)
+    return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
+function isUnsafeRelSegment(seg: string | undefined): boolean {
+    return (
+        seg === undefined ||
+        seg === '' ||
+        seg === '.' ||
+        seg === '..' ||
+        seg.includes('/') ||
+        seg.includes('\\') ||
+        seg.includes('\0')
+    )
+}
+
 async function isSafeCodeMapCandidateAsync(
     canonicalRoot: string,
     relPath: string
@@ -245,8 +262,8 @@ async function isSafeCodeMapCandidateAsync(
     try {
         for (let i = 0; i < segments.length; i++) {
             const seg = segments[i]
-            if (seg === undefined) return null
-            currentPath = path.join(currentPath, seg)
+            if (isUnsafeRelSegment(seg)) return null
+            currentPath = path.join(currentPath, seg ?? '')
             // eslint-disable-next-line no-await-in-loop -- sequential prefix walk rejects intermediate symlinked dirs before leaf check
             const stat = await fsPromises.lstat(currentPath)
             if (stat.isSymbolicLink()) return null
@@ -255,16 +272,22 @@ async function isSafeCodeMapCandidateAsync(
         }
         const realCandidate = await fsPromises.realpath(currentPath)
         return isPathContained(canonicalRoot, realCandidate) ? relPath : null
-    } catch {
-        return null
+    } catch (error: unknown) {
+        if (isMissingPathError(error)) return null
+        throw error
     }
 }
 
 /** Probe standard code-map locations under `root`, returning the first matching relative POSIX path. */
 export async function readCodeMapPathAsync(root: string | null): Promise<string | null> {
     if (root === null) return null
-    const canonicalRoot = await fsPromises.realpath(root).catch(() => null)
-    if (canonicalRoot === null) return null
+    let canonicalRoot: string
+    try {
+        canonicalRoot = await fsPromises.realpath(root)
+    } catch (error: unknown) {
+        if (isMissingPathError(error)) return null
+        throw error
+    }
     const checks = await Promise.all(
         CODE_MAP_CANDIDATES.map((relPath) => isSafeCodeMapCandidateAsync(canonicalRoot, relPath))
     )
@@ -289,15 +312,15 @@ export async function readContainedBoundedFileAsync(
     let curDir = canonicalRoot
     for (let i = 0; i < relSegments.length - 1; i++) {
         const seg = relSegments[i]
-        if (seg === undefined || seg === '' || seg === '.' || seg === '..') return null
-        curDir = path.join(curDir, seg)
+        if (isUnsafeRelSegment(seg)) return null
+        curDir = path.join(curDir, seg ?? '')
         // eslint-disable-next-line no-await-in-loop -- sequential segment lstat verifies symlink-free parent chain
         const dirStat = await fsPromises.lstat(curDir).catch(() => null)
         if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return null
     }
 
     const fileSeg = relSegments[relSegments.length - 1]
-    if (fileSeg === undefined || fileSeg === '' || fileSeg === '.' || fileSeg === '..') return null
+    if (fileSeg === undefined || isUnsafeRelSegment(fileSeg)) return null
     const targetPath = path.join(curDir, fileSeg)
     if (!isPathContained(canonicalRoot, targetPath)) return null
 
