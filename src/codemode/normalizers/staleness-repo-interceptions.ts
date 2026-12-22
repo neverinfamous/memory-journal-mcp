@@ -62,7 +62,7 @@ function isPathOrSlugCandidate(val: string): { isPath: boolean; slugLeaf: string
 function normalizeStalenessRepoKey(
     obj: Record<string, unknown>
 ): { error: Record<string, unknown> } | undefined {
-    const presentKeys = STALENESS_REPO_KEYS.filter((k) => k in obj && obj[k] !== undefined)
+    const presentKeys = STALENESS_REPO_KEYS.filter((k) => Object.hasOwn(obj, k) && obj[k] !== undefined)
     if (presentKeys.length === 0) return undefined
 
     const registry = hasActiveProjectRegistry()

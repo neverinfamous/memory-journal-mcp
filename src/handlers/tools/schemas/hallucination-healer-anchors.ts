@@ -55,7 +55,7 @@ function normalizeAnchorContainer(obj: Record<string, unknown>): boolean {
             modified = true
         }
     }
-    if (!('anchors' in obj) || obj['anchors'] === undefined || obj['anchors'] === null) {
+    if (!Object.hasOwn(obj, 'anchors') || obj['anchors'] === undefined || obj['anchors'] === null) {
         return modified
     }
     if (typeof obj['anchors'] === 'string') {
