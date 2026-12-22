@@ -292,14 +292,18 @@ export function invalidateRegistryFileCache(configPath: string): void {
 }
 
 /** Resolve the authoritative project-registry config file path from ConfigManager, env override, or default location. */
-export function resolveRegistryConfigPath(configuredPath?: string): string {
+export function resolveRegistryConfigPath(
+    configuredPath?: string,
+    env: NodeJS.ProcessEnv = process.env,
+    homeDir: string = os.homedir()
+): string {
     const trimmed = configuredPath?.trim()
     if (trimmed !== undefined && trimmed !== '') {
         return path.resolve(trimmed)
     }
-    const envPath = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
+    const envPath = env['MEMORY_JOURNAL_CONFIG']?.trim()
     if (envPath !== undefined && envPath !== '') {
         return path.resolve(envPath)
     }
-    return path.resolve(os.homedir(), '.gemini', 'config', 'memory-journal.config.json')
+    return path.resolve(homeDir, '.gemini', 'config', 'memory-journal.config.json')
 }

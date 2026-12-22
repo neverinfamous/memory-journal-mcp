@@ -52,8 +52,14 @@ export interface ExecuteInitContext {
     readonly env?: NodeJS.ProcessEnv | undefined
 }
 
-function writeAtomicRegularFileSync(targetPath: string, content: string, mode: number): void {
+function writeAtomicRegularFileSync(
+    targetPath: string,
+    content: string,
+    mode: number,
+    assertTargetSafe?: () => void
+): void {
     assertSafeConfigWriteTargetSync(targetPath)
+    assertTargetSafe?.()
     const tmpPath = `${targetPath}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
     let wroteTemp = false
     try {
@@ -63,6 +69,7 @@ function writeAtomicRegularFileSync(targetPath: string, content: string, mode: n
             fs.chmodSync(tmpPath, mode)
         }
         assertSafeConfigWriteTargetSync(targetPath)
+        assertTargetSafe?.()
         fs.renameSync(tmpPath, targetPath)
     } catch (err) {
         if (wroteTemp) {
@@ -113,24 +120,27 @@ function persistMergedInitConfig(params: {
     if (params.status === 'created' || params.status === 'updated') {
         const parentDir = path.dirname(params.targetPath)
         fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 })
-        assertSafeInitTargetPathSync({
-            targetPath: params.targetPath,
-            scope: params.scope,
-            customConfigPath: params.customConfigPath,
-            cwd: params.cwd,
-            homeDir: params.homeDir,
-        })
+        const assertTargetSafe = (): void => {
+            assertSafeInitTargetPathSync({
+                targetPath: params.targetPath,
+                scope: params.scope,
+                customConfigPath: params.customConfigPath,
+                cwd: params.cwd,
+                homeDir: params.homeDir,
+            })
+        }
+        assertTargetSafe()
 
         if (params.existing !== undefined) {
             // [INVARIANT] Fail closed if `.bak` creation fails: never overwrite an existing user config without a verified backup.
             const candidateBak = `${params.targetPath}.bak`
-            writeAtomicRegularFileSync(candidateBak, params.existing.content, 0o600)
+            writeAtomicRegularFileSync(candidateBak, params.existing.content, 0o600, assertTargetSafe)
             backupPath = candidateBak
         }
 
         const targetMode =
             params.existing !== undefined ? params.existing.stat.mode & 0o777 || 0o600 : 0o600
-        writeAtomicRegularFileSync(params.targetPath, params.mergedContent, targetMode)
+        writeAtomicRegularFileSync(params.targetPath, params.mergedContent, targetMode, assertTargetSafe)
     }
 
     if (params.projectPlan !== undefined) {
@@ -356,6 +366,7 @@ async function resolveAgentSelection(
     const canPrompt =
         process.stdin.isTTY &&
         process.stdout.isTTY &&
+        process.stderr.isTTY &&
         !explicitJson &&
         !process.env['CI'] &&
         !process.env['NonInteractive']

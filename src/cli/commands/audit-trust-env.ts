@@ -25,7 +25,7 @@ import {
     parseAuditProfileArray,
 } from '../../utils/project-registry-guards.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
-import { formatCliError } from './cli-output.js'
+import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 
 const MAX_STDIN_JSON_BYTES = 262_144
 export const MAX_CLI_PATH_LENGTH = 4096
@@ -234,16 +234,7 @@ export function hasSymlinkAncestorSync(targetPath: string, cache?: Map<string, b
 }
 
 function sanitizeEnvWarning(value: string): string {
-    let out = ''
-    const limit = Math.min(value.length, 200)
-    for (let i = 0; i < limit; i++) {
-        const c = value.charCodeAt(i)
-        out +=
-            c < 0x20 || c === 0x7f || (c >= 0x80 && c <= 0x9f) || c === 0x2028 || c === 0x2029
-                ? ' '
-                : value.charAt(i)
-    }
-    return out
+    return stripAnsiAndControlChars(value, { preserveNewlines: false }).slice(0, 200)
 }
 
 /**

@@ -148,7 +148,10 @@ function resolveProbeWorkspaceFromRegistry(
     return matched !== undefined ? fromKey(matched.workspaceId) : EMPTY_PROBE_WORKSPACE
 }
 
-function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
+function resolveProbeDbAndWorkspace(
+    request: StagedAuditTrustRequest,
+    env: NodeJS.ProcessEnv = process.env
+): {
     dbPath: string | null
     workspaceId: string | null
     auditProfile: readonly string[] | undefined
@@ -167,7 +170,7 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     }
     const resolvedConfigFile = hasExplicitConfig
         ? path.resolve(request.cwd, rawConfigPath)
-        : discoverDefaultConfigPath(request.cwd)
+        : discoverDefaultConfigPath(request.cwd, env)
     if (!isSafeCliPath(resolvedConfigFile) || hasSymlinkAncestorSync(resolvedConfigFile)) {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
     }
@@ -181,7 +184,7 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     if (hasExplicitConfig && configObj === undefined) {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
     }
-    const envDb = process.env['DB_PATH']?.trim()
+    const envDb = env['DB_PATH']?.trim()
     const rawCfgDb =
         (typeof configObj?.['db'] === 'string' && configObj['db'].trim() !== ''
             ? configObj['db'].trim()
@@ -216,7 +219,7 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     }
 
     const rawReg =
-        (!hasExplicitConfig ? parseEnvProjectRegistry() : undefined) ??
+        (!hasExplicitConfig ? parseEnvProjectRegistry(env) : undefined) ??
         (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
     const { workspaceId, auditProfile, auditMatchers } = resolveProbeWorkspaceFromRegistry(request, rawReg)
     return { dbPath, workspaceId, auditProfile, auditMatchers }

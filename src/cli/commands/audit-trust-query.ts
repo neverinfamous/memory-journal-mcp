@@ -29,6 +29,7 @@ import {
     readBoundedStdin,
     withScopedSqlCipherEnv,
 } from './audit-trust-env.js'
+import { stripAnsiAndControlChars } from './cli-output.js'
 
 const MAX_QUERY_WORKSPACES = 64
 
@@ -131,10 +132,11 @@ function parseQueryRunsInput(raw: unknown): ParsedQueryRunsInput {
 
 function resolveQueryDbAndRegistry(
     cwd: string,
-    configPath?: string
+    configPath?: string,
+    env: NodeJS.ProcessEnv = process.env
 ): { dbPath: string; registry: Record<string, ProjectRegistryEntry> | undefined } {
     const hasExplicitConfig = configPath !== undefined
-    const resolvedConfigFile = hasExplicitConfig ? path.resolve(cwd, configPath) : discoverDefaultConfigPath(cwd)
+    const resolvedConfigFile = hasExplicitConfig ? path.resolve(cwd, configPath) : discoverDefaultConfigPath(cwd, env)
     if (!isSafeCliPath(resolvedConfigFile) || hasSymlinkAncestorSync(resolvedConfigFile)) {
         throw new ValidationError('Unsafe resolved config path rejected.')
     }
@@ -150,7 +152,7 @@ function resolveQueryDbAndRegistry(
     if (hasExplicitConfig && configObj === undefined) {
         throw new ValidationError(`Config file not found: '${resolvedConfigFile}'.`)
     }
-    const envDb = process.env['DB_PATH']?.trim()
+    const envDb = env['DB_PATH']?.trim()
     const pickStr = (k: string): string | undefined =>
         typeof configObj?.[k] === 'string' && configObj[k].trim() !== '' ? configObj[k].trim() : undefined
     const rawCfgDb = pickStr('db') ?? pickStr('database') ?? pickStr('dbPath')
@@ -171,9 +173,20 @@ function resolveQueryDbAndRegistry(
         throw new ValidationError(`Database file not found or unsafe: '${candidateDb}'.`)
     }
     const rawReg =
-        (!hasExplicitConfig ? parseEnvProjectRegistry() : undefined) ??
+        (!hasExplicitConfig ? parseEnvProjectRegistry(env) : undefined) ??
         (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
     return { dbPath: candidateDb, registry: normalizeAuditProjectRegistry(rawReg) }
+}
+
+function formatQueryError(err: unknown): ReturnType<typeof formatHandlerError> {
+    const formatted = formatHandlerError(err)
+    return {
+        ...formatted,
+        error: stripAnsiAndControlChars(formatted.error, { preserveNewlines: true }),
+        ...(typeof formatted.suggestion === 'string'
+            ? { suggestion: stripAnsiAndControlChars(formatted.suggestion, { preserveNewlines: true }) }
+            : {}),
+    }
 }
 
 export async function queryAuditRunsFromPayload(
@@ -237,7 +250,7 @@ export async function queryAuditRunsFromPayload(
             db.close()
         }
     } catch (err: unknown) {
-        return formatHandlerError(err)
+        return formatQueryError(err)
     } finally {
         logger.setLevel(prevLevel)
     }
@@ -251,7 +264,7 @@ export async function runQueryRunsStdinJsonCli(): Promise<void> {
         process.stdout.write(`${JSON.stringify(res)}\n`)
         if (!res.success) process.exitCode = 1
     } catch (err: unknown) {
-        process.stdout.write(`${JSON.stringify(formatHandlerError(err))}\n`)
+        process.stdout.write(`${JSON.stringify(formatQueryError(err))}\n`)
         process.exitCode = 1
     }
 }

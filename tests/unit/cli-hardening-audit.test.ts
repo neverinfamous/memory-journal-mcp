@@ -17,6 +17,7 @@ import {
     withScopedSqlCipherEnv,
 } from '../../src/cli/commands/audit-trust-env.js'
 import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
+import { queryAuditRunsFromPayload } from '../../src/cli/commands/audit-trust-query.js'
 import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-record.js'
 import { redactConfig } from '../../src/cli/dump-config.js'
 import { addServerOptions } from '../../src/cli/option-groups.js'
@@ -42,6 +43,7 @@ import { resolveNonBlankStringOption } from '../../src/cli/server-options-groups
 import { ValidationError } from '../../src/types/errors.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import { readSafeRegularConfigTextSync } from '../../src/utils/config-file-safety.js'
+import { resolveRegistryConfigPath } from '../../src/utils/registry-config-file.js'
 
 const tempDirs: string[] = []
 
@@ -384,5 +386,79 @@ describe('CLI Hardening Audit Regression Tests', () => {
                 MEMORY_JOURNAL_CONFIG: 'bad\x00config.json',
             })
         ).toThrow(ValidationError)
+    })
+
+    it('initAction fails closed without prompting when stderr.isTTY is false even if stdin/stdout are TTY', async () => {
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((c) => {
+            stderrChunks.push(typeof c === 'string' ? c : Buffer.from(c).toString())
+            return true
+        })
+        vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            throw new Error(`EXIT_${String(code ?? 0)}`)
+        }) as never)
+        const stdinDesc = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
+        const stdoutDesc = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+        const stderrDesc = Object.getOwnPropertyDescriptor(process.stderr, 'isTTY')
+        const prevCi = process.env['CI']
+        const prevNonInteractive = process.env['NonInteractive']
+        try {
+            Reflect.deleteProperty(process.env, 'CI')
+            Reflect.deleteProperty(process.env, 'NonInteractive')
+            Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true })
+            Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true })
+            Object.defineProperty(process.stderr, 'isTTY', { value: false, configurable: true })
+            const cmd = new Command('init').option('--json')
+            await expect(initAction({}, cmd)).rejects.toThrow('EXIT_1')
+            expect(stderrChunks.join('')).toContain('Missing required --agent')
+        } finally {
+            if (stdinDesc) Object.defineProperty(process.stdin, 'isTTY', stdinDesc)
+            else Reflect.deleteProperty(process.stdin, 'isTTY')
+            if (stdoutDesc) Object.defineProperty(process.stdout, 'isTTY', stdoutDesc)
+            else Reflect.deleteProperty(process.stdout, 'isTTY')
+            if (stderrDesc) Object.defineProperty(process.stderr, 'isTTY', stderrDesc)
+            else Reflect.deleteProperty(process.stderr, 'isTTY')
+            if (prevCi !== undefined) process.env['CI'] = prevCi
+            if (prevNonInteractive !== undefined) process.env['NonInteractive'] = prevNonInteractive
+        }
+    })
+
+    it('resolveRegistryConfigPath honors injected env and homeDir ignoring global process.env', () => {
+        const dir = makeTempDir()
+        const decoyConfigPath = path.join(dir, 'decoy-global.json')
+        const envConfigPath = path.join(dir, 'custom-registry.json')
+        const fakeHome = path.join(dir, 'fake-home')
+        const prevEnv = process.env['MEMORY_JOURNAL_CONFIG']
+        try {
+            process.env['MEMORY_JOURNAL_CONFIG'] = decoyConfigPath
+            expect(
+                resolveRegistryConfigPath(undefined, { MEMORY_JOURNAL_CONFIG: envConfigPath }, fakeHome)
+            ).toBe(path.resolve(envConfigPath))
+            expect(resolveRegistryConfigPath(undefined, {}, fakeHome)).toBe(
+                path.resolve(fakeHome, '.gemini', 'config', 'memory-journal.config.json')
+            )
+            const explicitPath = path.join(dir, 'explicit.json')
+            expect(
+                resolveRegistryConfigPath(explicitPath, { MEMORY_JOURNAL_CONFIG: envConfigPath }, fakeHome)
+            ).toBe(path.resolve(explicitPath))
+        } finally {
+            if (prevEnv === undefined) Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
+            else process.env['MEMORY_JOURNAL_CONFIG'] = prevEnv
+        }
+    })
+
+    it('queryAuditRunsFromPayload strips ANSI/C0/C1 sequences from error responses unconditionally', async () => {
+        const dir = makeTempDir()
+        const res = await queryAuditRunsFromPayload({
+            cwd: dir,
+            audit_kind: '\x1b[31mbad\x00kind\x9b\x1b[0m',
+        })
+        expect(res.success).toBe(false)
+        if (!res.success) {
+            expect(res.error).not.toContain('\x1b')
+            expect(res.error).not.toContain('\x00')
+            expect(res.error).not.toContain('\x9b')
+            expect(res.error).toContain('badkind')
+        }
     })
 })
