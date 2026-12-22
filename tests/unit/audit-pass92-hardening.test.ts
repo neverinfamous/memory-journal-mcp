@@ -497,4 +497,23 @@ describe('Pass 92 Audit — Pass 13 Remediations', () => {
             expect((upper.args[0] as Record<string, unknown>)['audit_kind']).toBe('code-quality')
         }
     })
+
+    it('promotes sole scope alias on get_audit_trust and classifies http(s) anchors as url', () => {
+        const scopeRes = applyArgInterceptions('get_audit_trust', [
+            { workspace_id: 'memory-journal-mcp', scope: 'src/index.ts' },
+        ])
+        expect('args' in scopeRes).toBe(true)
+        if ('args' in scopeRes) {
+            expect((scopeRes.args[0] as Record<string, unknown>)['paths']).toEqual(['src/index.ts'])
+            expect((scopeRes.args[0] as Record<string, unknown>)['scope']).toBeUndefined()
+        }
+        const urlAnchor: Record<string, unknown> = {
+            anchors: ['https://example.com/docs#section', { path: 'http://example.com/a' }],
+        }
+        expect(healAnchorsField(urlAnchor)).toBe(true)
+        expect(urlAnchor['anchors']).toEqual([
+            { anchor_path: 'https://example.com/docs#section', anchor_type: 'url', status: 'pending' },
+            { anchor_path: 'http://example.com/a', anchor_type: 'url' },
+        ])
+    })
 })

@@ -232,6 +232,7 @@ Object.assign(METHOD_ALIASES, {
             prune: 'runAutoPrune',
             autoPrune: 'runAutoPrune',
             auto_prune: 'runAutoPrune',
+            run_auto_prune: 'runAutoPrune',
             optimize: 'optimizeDatabase',
             vacuum: 'optimizeDatabase',
             optimize_database: 'optimizeDatabase',

@@ -18,8 +18,8 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | `test-core-search-filters-part2.md` | `full` |
 | `test-core-search-fts.md` | `admin`, `analytics`, `core`, `search` |
 | `test-core-semantic.md` | `admin`, `analytics`, `search` |
-| `test-errors-boundaries.md` | `admin`, `analytics`, `backup`, `core`, `full`, `github`, `relationships`, `search`, `team` |
-| `test-errors-prompts.md` | `admin`, `analytics`, `backup`, `core`, `full`, `github`, `relationships`, `search`, `team` |
+| `test-errors-boundaries.md` | `full` |
+| `test-errors-prompts.md` | `full` |
 | `test-github-issue-cycle.md` | `github` |
 | `test-github-kanban.md` | `github` |
 | `test-github-milestones.md` | `github` |

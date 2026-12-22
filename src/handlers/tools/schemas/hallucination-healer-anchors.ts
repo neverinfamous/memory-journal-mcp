@@ -169,6 +169,11 @@ function copyNormalizedAnchorFields(
     }
 }
 
+function inferAnchorTypeFromPath(p: string): 'url' | 'symbol' | 'file' {
+    if (/^https?:\/\//i.test(p)) return 'url'
+    return p.includes('#') ? 'symbol' : 'file'
+}
+
 function normalizeSingleAnchorItem(
     item: unknown
 ): { drop?: boolean; value?: unknown; changed: boolean } {
@@ -179,7 +184,7 @@ function normalizeSingleAnchorItem(
         return {
             value: {
                 anchor_path: normalizedAnchor,
-                anchor_type: normalizedAnchor.includes('#') ? 'symbol' : 'file',
+                anchor_type: inferAnchorTypeFromPath(normalizedAnchor),
                 status: 'pending',
             },
             changed: true,
@@ -216,7 +221,7 @@ function normalizeSingleAnchorItem(
     const normalizedType =
         canFoldSymbol && (baseType === undefined || baseType === 'file')
             ? 'symbol'
-            : (baseType ?? (normalizedPath.includes('#') ? 'symbol' : 'file'))
+            : (baseType ?? inferAnchorTypeFromPath(normalizedPath))
     const mappedStatus =
         rawStatus !== undefined ? (coerceAnchorStatusAlias(rawStatus) ?? rawStatus) : undefined
     const rebuilt = createNullProtoRecord()

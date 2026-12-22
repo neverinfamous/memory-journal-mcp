@@ -182,15 +182,14 @@ function normalizeAuditTrustArgs(
     if (GET_AUDIT_TRUST_METHODS.has(methodName)) {
         const hasSnakeScope = Object.hasOwn(obj, 'scope_paths') && obj['scope_paths'] !== undefined
         const hasCamelScope = Object.hasOwn(obj, 'scopePaths') && obj['scopePaths'] !== undefined
-        if (
-            (hasSnakeScope !== hasCamelScope) &&
-            obj['paths'] === undefined &&
-            obj['path'] === undefined
-        ) {
-            const rawScope = hasSnakeScope ? obj['scope_paths'] : obj['scopePaths']
+        const hasShortScope = Object.hasOwn(obj, 'scope') && obj['scope'] !== undefined
+        const scopeCount = (hasSnakeScope ? 1 : 0) + (hasCamelScope ? 1 : 0) + (hasShortScope ? 1 : 0)
+        if (scopeCount === 1 && obj['paths'] === undefined && obj['path'] === undefined) {
+            const rawScope = hasSnakeScope ? obj['scope_paths'] : hasCamelScope ? obj['scopePaths'] : obj['scope']
             obj['paths'] = Array.isArray(rawScope) ? rawScope : [rawScope]
             Reflect.deleteProperty(obj, 'scope_paths')
             Reflect.deleteProperty(obj, 'scopePaths')
+            Reflect.deleteProperty(obj, 'scope')
         }
         if (Object.hasOwn(obj, 'include_drifted_files') && obj['include_drifted_files'] === true) {
             Reflect.deleteProperty(obj, 'include_drifted_files')
