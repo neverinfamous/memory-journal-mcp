@@ -80,6 +80,7 @@ const CODE_TARGET_EXT_RE = /\.(?:ts|js|tsx|jsx|json|mjs|cjs)$/i;
 const LINT_CODE_EXT_RE = /\.(?:ts|js|tsx|jsx|json|mjs|cjs|mts|cts)$/i;
 const TEST_SPEC_FILE_RE = /\.(?:test|spec)\.[a-zA-Z0-9]+$/i;
 const LARGE_FILE_HINT_RE = /(?:api\.ts|codemode|bundle|generated)/i;
+const DELTA_TEST_SCRIPT_RE = /(?:^|[/\\])run-delta-tests\.[cm]?[jt]s$/i;
 const TEST_DIR_SEGMENT_SET: ReadonlySet<string> = new Set(['test', 'tests', '__tests__']);
 const FILE_EXT_TAIL_RE = /\.[a-zA-Z0-9_-]+$/i;
 const TEST_RUNNER_ARG_PAT_RE = /(?:vitest|jest|pytest|playwright|cypress|^test(?::.*|-.*)?$|^coverage(?::.*)?$)/i;
@@ -278,6 +279,17 @@ function isHugeSingleTestDir(testDirs: readonly string[], hostCwd?: string): boo
   return isHuge;
 }
 
+function isDeltaTestExecute(nonInlineArgs: readonly string[]): boolean {
+  let hasScript = false;
+  let hasExecute = false;
+  for (const arg of nonInlineArgs) {
+    if (!hasScript && DELTA_TEST_SCRIPT_RE.test(arg)) hasScript = true;
+    else if (!hasExecute && arg === '--execute') hasExecute = true;
+    if (hasScript && hasExecute) return true;
+  }
+  return false;
+}
+
 export function wslQualityTimeout(
   cmdBasename: string,
   nonInlineArgs: readonly string[],
@@ -290,7 +302,7 @@ export function wslQualityTimeout(
   const totalDirTargets = gate.testDirCount + gate.colocatedDirCount;
   const isLargeTestBatch = totalDirTargets > 1 || (totalDirTargets >= 1 && gate.testFileCount >= 1) || gate.testFileCount >= 5;
   if (gate.isFullLintOrCheck || gate.hasLargeFile || isBuildCommand) return 360000;
-  if (isCoverage || isLargeTestBatch || isHugeSingleTestDir(gate.testDirs, hostCwd)) return 300000;
+  if (isCoverage || isLargeTestBatch || isDeltaTestExecute(nonInlineArgs) || isHugeSingleTestDir(gate.testDirs, hostCwd)) return 300000;
   if (gate.testFileCount > 1 || gate.testDirCount > 0 || gate.isFullSuite) return 180000;
   return 90000;
 }
@@ -307,7 +319,7 @@ export function windowsQualityTimeout(
   const gate = qualityGate(cmdBasename, nonInlineArgs, underlyingScript);
   const totalDirTargets = gate.testDirCount + gate.colocatedDirCount;
   const isLargeTestBatch = totalDirTargets > 1 || (totalDirTargets >= 1 && gate.testFileCount >= 1) || gate.testFileCount >= 5;
-  if (gate.isFullLintOrCheck || gate.hasLargeFile || isCoverage || gate.isFullSuite || isBuildCommand || isHugeSingleTestDir(gate.testDirs, hostCwd)) return 600000;
+  if (gate.isFullLintOrCheck || gate.hasLargeFile || isCoverage || gate.isFullSuite || isBuildCommand || isDeltaTestExecute(nonInlineArgs) || isHugeSingleTestDir(gate.testDirs, hostCwd)) return 600000;
   if (isLargeTestBatch) return 480000;
   if (gate.testDirCount > 0) return 360000;
   if (gate.testFileCount > 1 || gate.targetFileCount > 1) return 300000;

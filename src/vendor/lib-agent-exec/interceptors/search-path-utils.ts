@@ -2,7 +2,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { endsWithUnescapedBackslash } from '../quote-fragment-match.js';
-import { convertToWindowsPath } from '../command-utils.js';
+import {
+  FLAGS_WITH_ARG_SET_BY_TOOL,
+  convertToWindowsPath,
+  findPatternExprIndex,
+  inspectCombinedShortFlag,
+} from '../command-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
@@ -288,4 +293,122 @@ export function formatFragmentedSearchPatternError(toolName: string): string {
     `\n${ANSI_WARN}   💡 AGENT HINT: '${safeTool}' received unhealed PowerShell quote-fragmented pattern tokens (a non-final token ends with an unescaped '\\'). Joining with spaces would silently corrupt the regex (e.g., '[\\ ]').\n` +
     `   🛠️ AUTONOMOUS HEALING: Blocking fragmented pattern to prevent silent false negatives. Wrap the regex in single quotes ('...') or use \\x22 / \\x27 escapes instead of \\" / \\' inside double quotes.${ANSI_RESET}`
   );
+}
+
+/**
+ * [INTENT]: Recombine multi-token search pattern fragments with single spaces normally, while omitting
+ * inter-token spaces inside unclosed `[...]` character classes split by PowerShell quote tokenization
+ * (e.g. `["workspace_id\\s*:\\s*[\"", "'", "]test-ws[\"", "'", "]"]` -> `"workspace_id\\s*:\\s*[\"']test-ws[\"']"`).
+ */
+export function joinRecombinedSearchPatternParts(parts: readonly string[]): string {
+  if (parts.length <= 1) return parts[0] ?? '';
+  let out = '';
+  let inCharClass = false;
+  let charClassStart = false;
+  let negatedStart = false;
+  let posixDelim = '';
+  for (let p = 0; p < parts.length; p++) {
+    const part = parts[p] ?? '';
+    if (p > 0) out += inCharClass ? '' : ' ';
+    out += part;
+    if (p === parts.length - 1 || (!inCharClass && !part.includes('['))) continue;
+    let escaped = false;
+    for (let i = 0; i < part.length; i++) {
+      const ch = part[i];
+      if (escaped) {
+        escaped = false;
+        charClassStart = false;
+        negatedStart = false;
+        continue;
+      }
+      if (ch === '\\') {
+        escaped = true;
+        charClassStart = false;
+        negatedStart = false;
+        continue;
+      }
+      if (!inCharClass) {
+        if (ch === '[') {
+          inCharClass = true;
+          charClassStart = true;
+          negatedStart = false;
+        }
+      } else if (posixDelim.length > 0) {
+        if (ch === posixDelim && part[i + 1] === ']') {
+          posixDelim = '';
+          i++;
+        }
+      } else if (ch === '[' && (part[i + 1] === ':' || part[i + 1] === '.' || part[i + 1] === '=')) {
+        posixDelim = part[i + 1] ?? '';
+        charClassStart = false;
+        negatedStart = false;
+        i++;
+      } else if (charClassStart && ch === '^') {
+        charClassStart = false;
+        negatedStart = true;
+      } else if (ch === ']' && !charClassStart && !negatedStart) {
+        inCharClass = false;
+      } else {
+        charClassStart = false;
+        negatedStart = false;
+      }
+    }
+  }
+  return out;
+}
+
+const RG_NO_PRUNE_META_FLAGS = new Set(['-h', '--help', '-V', '--version', '--type-list', '--pcre2-version']);
+
+/**
+ * [INTENT]: After in-process Win32 `rg` glob expansion or unmatched-glob `-g` rewrites materialize concrete target paths,
+ * prune sibling non-existent path-like targets when at least one concrete target exists so `rg` does not fail with exit code 2.
+ */
+export function pruneMissingRgTargetsAfterGlob(
+  args: string[],
+  globCwd: string,
+  knownExisting?: ReadonlySet<string>,
+): string[] | null {
+  const toolFlags = FLAGS_WITH_ARG_SET_BY_TOOL['rg'];
+  let hasFilesFlag = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined) continue;
+    if (a === '--') break;
+    if (!a.startsWith('-')) continue;
+    if (RG_NO_PRUNE_META_FLAGS.has(a)) return null;
+    if (a === '--files') hasFilesFlag = true;
+    if (inspectCombinedShortFlag('rg', a, toolFlags).takesSeparateValue) i++;
+  }
+  const patternIdx = hasFilesFlag ? -1 : findPatternExprIndex('rg', args);
+  let kindCache: Map<string, 'dir' | 'file' | 'none'> | undefined;
+  let existingCount = 0;
+  let missingSet: Set<number> | undefined;
+  let missingNames: string[] | undefined;
+  let seenDoubleDash = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined || a.length === 0) continue;
+    if (!seenDoubleDash && a === '--') { seenDoubleDash = true; continue; }
+    if (!seenDoubleDash && inspectCombinedShortFlag('rg', a, toolFlags).takesSeparateValue) { i++; continue; }
+    if (!seenDoubleDash && a.startsWith('-')) continue;
+    if (i === patternIdx) continue;
+    if (knownExisting !== undefined && knownExisting.has(a)) { existingCount += 1; continue; }
+    if (a.includes('*') || a.includes('?') || a === '~' || a.startsWith('~/')) continue;
+    if (hasFilesFlag && hasUnambiguousRegexMeta(a)) continue;
+    if (process.platform === 'win32' && a.startsWith('/') && !MNT_PREFIX_RE.test(a)) continue;
+    const isPathLike = a.includes('/') || a.includes('\\') || FILE_EXT_ALNUM_RE.test(a);
+    if (!isPathLike) continue;
+    const cache = (kindCache ??= new Map<string, 'dir' | 'file' | 'none'>());
+    if (statPathKindOnDisk(a, globCwd, cache) !== 'none') existingCount += 1;
+    else {
+      (missingSet ??= new Set<number>()).add(i);
+      (missingNames ??= []).push(a);
+    }
+  }
+  if (existingCount === 0 || missingSet === undefined || missingNames === undefined) return null;
+  if (statPathKindOnDisk(globCwd, undefined, kindCache) === 'none') return null;
+  const kept = args.filter((_a, idx) => !missingSet.has(idx));
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Search target(s) ${missingNames.map(n => `'${sanitizeBannerToken(n)}'`).join(', ')} do not exist on disk.${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Skipping non-existent 'rg' target(s) so search proceeds cleanly against ${existingCount} existing target(s)... (Frictionless Recovery)${ANSI_RESET}`);
+  return kept;
 }

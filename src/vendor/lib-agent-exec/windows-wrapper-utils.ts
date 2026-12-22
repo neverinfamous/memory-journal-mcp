@@ -11,6 +11,7 @@ import {
   findPatternExprIndex,
   inspectCombinedShortFlag,
 } from './command-utils.js';
+import { pruneMissingRgTargetsAfterGlob } from './interceptors/search-path-utils.js';
 import type { ExecPayload } from './schema.js';
 
 const UNIX_GLOB_UTILS = new Set(['grep', 'ls', 'rm', 'cp', 'mv', 'cat', 'rg']);
@@ -162,10 +163,11 @@ const GLOB_FILTER_PREV_FLAGS = new Set([
 function collectGlobScanIndices(
   cmdBase: string,
   args: readonly string[],
-): { globIdxs: number[] | null; getExemptIndices: () => ReadonlySet<number> } {
+): { globIdxs: number[] | null; hasConcreteTarget: boolean; getExemptIndices: () => ReadonlySet<number> } {
   const patternExprIdx = findPatternExprIndex(cmdBase, args);
   const toolFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, cmdBase) ? FLAGS_WITH_ARG_SET_BY_TOOL[cmdBase] : undefined;
   let globIdxs: number[] | null = null;
+  let hasConcreteTarget = false;
   let exemptIndices: Set<number> | null = null;
   let skippedNextIndices: number[] | null = null;
   let seenDoubleDash = false;
@@ -188,6 +190,8 @@ function collectGlobScanIndices(
     if (a.includes('*') || a.includes('?')) {
       globIdxs ??= [];
       globIdxs.push(i);
+    } else if (a.length > 0) {
+      hasConcreteTarget = true;
     }
   }
   const getExemptIndices = (): ReadonlySet<number> => {
@@ -196,7 +200,7 @@ function collectGlobScanIndices(
     if (patternExprIdx !== -1) exemptIndices.add(patternExprIdx);
     return exemptIndices;
   };
-  return { globIdxs, getExemptIndices };
+  return { globIdxs, hasConcreteTarget, getExemptIndices };
 }
 
 function formatFindArgsForWsl(args: readonly string[]): string {
@@ -317,7 +321,7 @@ export function handleWindowsUnixCommandWrappers(
   if (!UNIX_GLOB_UTILS.has(cmdBasenameForGlob)) return { cmd: resolvedCmd, args: resolvedArgs };
   if (!resolvedArgs.some((a) => a.includes('*') || a.includes('?'))) return { cmd: resolvedCmd, args: resolvedArgs };
 
-  const { globIdxs, getExemptIndices } = collectGlobScanIndices(cmdBasenameForGlob, resolvedArgs);
+  const { globIdxs, hasConcreteTarget, getExemptIndices } = collectGlobScanIndices(cmdBasenameForGlob, resolvedArgs);
   if (globIdxs === null) return { cmd: resolvedCmd, args: resolvedArgs };
 
   const rawPayloadCwd = typeof payload.cwd === 'string' && payload.cwd.length > 0 ? payload.cwd : undefined;
@@ -345,11 +349,13 @@ export function handleWindowsUnixCommandWrappers(
   const reserveChars = resolvedCmd.length + 128;
   const preExpansionArgs = resolvedArgs;
   const abortOnOverflow = cmdBasenameForGlob !== 'rg' || payload.target === 'wsl2';
-  const expansion = expandGlobArgsInProcess(resolvedArgs, globIdxs, globCwd, payload.target === 'wsl2', reserveChars, abortOnOverflow);
+  const collectKnownExisting = cmdBasenameForGlob === 'rg' && payload.target !== 'wsl2' && hasConcreteTarget;
+  const expansion = expandGlobArgsInProcess(resolvedArgs, globIdxs, globCwd, payload.target === 'wsl2', reserveChars, abortOnOverflow, collectKnownExisting);
   resolvedArgs = expansion.args;
   if (expansion.overflowed && abortOnOverflow) {
     return wrapUnixGlobThroughShell(cmdBasenameForGlob, preExpansionArgs, getExemptIndices(), payload);
   }
+  let rewrittenRgGlobs = false;
   if (expansion.expandedCount > 0) {
     if (payload.type === 'command') payload.args = resolvedArgs;
     console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Expanded glob argument(s) in-process for '${cmdBasenameForGlob}' (${expansion.expandedCount} glob(s), ${expansion.matchCount} match(es)); unmatched globs kept literal... (Frictionless Recovery)${ANSI_RESET}`);
@@ -360,6 +366,7 @@ export function handleWindowsUnixCommandWrappers(
       return wrapUnixGlobThroughShell(cmdBasenameForGlob, preExpansionArgs, getExemptIndices(), payload);
     }
     if (rewritten.rewrittenCount > 0 || rewritten.droppedCount > 0) {
+      if (rewritten.rewrittenCount > 0) rewrittenRgGlobs = true;
       resolvedArgs = rewritten.args;
       if (payload.type === 'command') payload.args = resolvedArgs;
       if (rewritten.rewrittenCount > 0) {
@@ -368,6 +375,13 @@ export function handleWindowsUnixCommandWrappers(
       if (rewritten.droppedCount > 0) {
         console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Dropped ${rewritten.droppedCount} unmatched Win32 rg target glob(s) matching 0 files so search proceeds cleanly across remaining targets... (Frictionless Recovery)${ANSI_RESET}`);
       }
+    }
+  }
+  if (cmdBasenameForGlob === 'rg' && payload.target !== 'wsl2' && ((hasConcreteTarget && expansion.expandedCount > 0) || rewrittenRgGlobs)) {
+    const prunedArgs = pruneMissingRgTargetsAfterGlob(resolvedArgs, globCwd, expansion.expandedMatches);
+    if (prunedArgs !== null) {
+      resolvedArgs = prunedArgs;
+      if (payload.type === 'command') payload.args = resolvedArgs;
     }
   }
   return { cmd: resolvedCmd, args: resolvedArgs };
@@ -394,13 +408,15 @@ export function expandGlobArgsInProcess(
   toWsl = false,
   reserveChars = 128,
   abortOnOverflow = false,
-): { args: string[]; expandedCount: number; matchCount: number; overflowed?: boolean; overflowedGlobs?: Set<string> } {
+  collectExpandedSet = false,
+): { args: string[]; expandedCount: number; matchCount: number; overflowed?: boolean; overflowedGlobs?: Set<string>; expandedMatches?: Set<string> } {
   const idxSet = new Set(globIdxs);
   const out: string[] = [];
   let expandedCount = 0;
   let matchCount = 0;
   let overflowed = false;
   let overflowedGlobs: Set<string> | undefined;
+  let expandedMatches: Set<string> | undefined;
   let runningChars = estimateCommandChars('', args.filter((_, idx) => !idxSet.has(idx))) + reserveChars;
   for (let idx = 0; idx < args.length; idx++) {
     const arg = args[idx] ?? '';
@@ -440,9 +456,19 @@ export function expandGlobArgsInProcess(
     runningChars += addedChars;
     expandedCount++;
     matchCount += matches.length;
+    if (collectExpandedSet) {
+      const set = (expandedMatches ??= new Set<string>());
+      for (const m of mapped) set.add(m);
+    }
     out.push(...mapped);
   }
-  return { args: out, expandedCount, matchCount, ...(overflowed && overflowedGlobs !== undefined ? { overflowed: true, overflowedGlobs } : {}) };
+  return {
+    args: out,
+    expandedCount,
+    matchCount,
+    ...(overflowed && overflowedGlobs !== undefined ? { overflowed: true, overflowedGlobs } : {}),
+    ...(expandedMatches !== undefined ? { expandedMatches } : {}),
+  };
 }
 
 export {

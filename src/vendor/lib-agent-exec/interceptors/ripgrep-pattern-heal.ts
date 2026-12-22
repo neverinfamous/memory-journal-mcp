@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { convertToWindowsPath, extractLeadingShortFlags, inspectCombinedShortFlag } from '../command-utils.js';
+import { convertToWindowsPath, extractLeadingShortFlags, hasSearchFixedStringsFlag, inspectCombinedShortFlag } from '../command-utils.js';
 import {
   KNOWN_RG_LONG_FLAGS,
   RG_VALUE_FLAG_SET,
@@ -8,7 +8,7 @@ import {
   unquoteRgArg,
 } from './ripgrep-hyphen-heal.js';
 import { type ExecutionContext } from './types.js';
-import { KNOWN_POSIX_ROOT_DIRS_REGEX, formatFragmentedSearchPatternError, hasBackslashRegexEscape, hasFragmentedBackslashPatternParts, hasUnambiguousRegexMeta, hasUnmistakableStructuredPathPrefix, hasUriOrNonDriveColon, isGlobPathArg, isLikelyDirectoryArg, isObviousDirectoryArg, isSecondExistingTargetOnly, statPathKindOnDisk } from './search-path-utils.js';
+import { KNOWN_POSIX_ROOT_DIRS_REGEX, formatFragmentedSearchPatternError, hasBackslashRegexEscape, hasFragmentedBackslashPatternParts, hasUnambiguousRegexMeta, hasUnmistakableStructuredPathPrefix, hasUriOrNonDriveColon, isGlobPathArg, isLikelyDirectoryArg, isObviousDirectoryArg, isSecondExistingTargetOnly, joinRecombinedSearchPatternParts, statPathKindOnDisk } from './search-path-utils.js';
 import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export { KNOWN_RG_LONG_FLAGS };
@@ -258,7 +258,7 @@ function recombineIndexedPattern(ctx: ExecutionContext, candidateIdxs: readonly 
     console.error(formatFragmentedSearchPatternError('rg'));
     process.exit(1);
   }
-  const combinedPattern = patternParts.join(' ');
+  const combinedPattern = hasSearchFixedStringsFlag('rg', ctx.args) ? patternParts.join(' ') : joinRecombinedSearchPatternParts(patternParts);
   const firstIdx = candidateIdxs[0];
   const removeSet = new Set(candidateIdxs.slice(1));
   ctx.args = ctx.args.map((arg, idx) => (idx === firstIdx ? combinedPattern : arg)).filter((_arg, idx) => !removeSet.has(idx));
