@@ -15,8 +15,8 @@ Execute all usability tests in `test-server/usability/` to fuzz the `memory-jour
    - Use the `invoke_subagent` tool to spawn a `self` subagent for each test file.
    - Provide the exact path to the test file as the subagent's prompt.
 3. **Local Verification**:
-   - If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally, and ensure they all pass completely cleanly **BEFORE** committing.
-   - **Quality Gates**: Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all `pnpm run lint` and `pnpm run typecheck` validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+   - If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm exec eslint <modified-files>` and `pnpm run typecheck`) locally, and ensure they all pass completely cleanly **BEFORE** committing.
+   - **Quality Gates**: Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all `pnpm exec eslint <modified-files>` and `pnpm run typecheck` validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - **WARNING**: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
    - The user will verify the live fixes in a completely new run/pass in a separate thread.
@@ -107,4 +107,4 @@ Execute all usability tests in `test-server/usability/` to fuzz the `memory-jour
 
 ## Finalization
 
-Once all subagents have completed their tests, run `pnpm run lint` and `pnpm run typecheck` to ensure no type errors or formatting issues were introduced by the optimization layers. If any subagent created disposable GitHub test project(s) via `create_github_project`, include a prominent **GitHub UI Cleanup Reminder** in the final report listing every created project (`title`, `#projectNumber`, `url`) and reminding the user to delete them in the GitHub UI.
+Once all subagents have completed their tests, run `pnpm exec eslint <modified-files>` and `pnpm run typecheck` to ensure no type errors or formatting issues were introduced by the optimization layers. If any subagent created disposable GitHub test project(s) via `create_github_project`, include a prominent **GitHub UI Cleanup Reminder** in the final report listing every created project (`title`, `#projectNumber`, `url`) and reminding the user to delete them in the GitHub UI.
