@@ -17,7 +17,7 @@ import {
     resourceProjectNumber,
     type BriefingConfig,
 } from '../resources/shared.js'
-import { sliceUntrustedInline } from '../resources/uri-and-fencing.js'
+import { sanitizeUntrustedInlineInner } from '../../utils/security-utils.js'
 import { extractPreview } from '../resources/core/briefing/preview-helpers.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
 import {
@@ -332,7 +332,7 @@ export function generateSummaryPrompt(
             ? recent
                   .map(
                       (e) =>
-                          `- #${String(e.id)} (${e.entryType}) ${sliceUntrustedInline(extractPreview(e.content, 80), 81)}`
+                          `- #${String(e.id)} (${e.entryType}) ${sanitizeUntrustedInlineInner(extractPreview(e.content, 80))}`
                   )
                   .join('\n')
             : '- No entries yet'

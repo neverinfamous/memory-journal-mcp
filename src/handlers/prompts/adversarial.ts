@@ -101,7 +101,7 @@ ${buildSubagentProtocolGuidance('general')}
 7. **Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SK1\`–\`SKn\`)**: Include a brief **Self-Improvement Proposals** table (or \`None needed\`) capturing any portable refinements to \`adversarial-build-skill\` / \`adversarial-audit-skill\` or the target's skill validator surfaced during authoring (bump \`AUDIT_PROMPT_REVISION\` and prompt-coverage tests when applied).
 8. **Presentation**: Present the proposed skill (or the findings table for a refined skill) with the frontmatter, trigger-eval set, validator results, and \`AP*\`/\`SK*\` notes in the chat.
 9. **HITL Approval**: Await approval before creating or editing skill files or applying approved \`AP*\`/\`SK*\` self-improvements. Do not add an audit plan file to the repository.
-10. **Post-Approval Verification & Commit**: Apply approved skill changes and ${buildClosedLoopApplySentence()} Then commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path.
+10. **Post-Approval Verification & Commit**: Apply approved skill changes. ${buildClosedLoopApplySentence({ proposalTags: '`AP*`/`SK*`' })} Then commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path.
 **Rule**: If you don't make changes, do not commit.
 
 ${priorAuditSection}`,

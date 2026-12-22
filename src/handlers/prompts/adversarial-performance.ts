@@ -26,7 +26,9 @@ function buildPerformanceAuditBody(ctx: AuditPromptBodyContext): string {
     return `# Adversarial Performance Audit
 ${buildSharedAuditPreamble(ctx.target, 'file or module')}
 
-1. Perform a multi-pass performance audit looking for N+1 queries, unnecessary allocations, query-plan regressions, blocking-in-async stalls, contention, and hot-path bottlenecks. For large/full-repo audits, run parent-owned baseline scans ${SHARED_BASELINE_SCAN_CONTRACT}, read-only \`EXPLAIN\`/\`EXPLAIN QUERY PLAN\` probes (when DB queries exist), and an initial Pass 1 serial benchmark capture before spawning parallel read-only subagents across file-bounded **partitions** (in multi-pass loops, \`3\` consecutive passes with \`0\` Critical/High/Moderate [\`3/3\`] mark a partition permanently passed). For focused modules (\`<= 20\` source files), audit directly without partition subagents. In multi-pass loops, run only targeted tests on intermediate passes and defer full suites and final benchmarks until after the final converged pass.
+1. Perform a multi-pass performance audit looking for N+1 queries, unnecessary allocations, query-plan regressions, blocking-in-async stalls, contention, and hot-path bottlenecks.
+   - *Large/full-repo audits*: Run parent-owned baseline scans ${SHARED_BASELINE_SCAN_CONTRACT}, read-only \`EXPLAIN\`/\`EXPLAIN QUERY PLAN\` probes (when DB queries exist), and an initial Pass 1 serial benchmark capture before spawning parallel read-only subagents across file-bounded **partitions** (in multi-pass loops, \`3\` consecutive passes with \`0\` Critical/High/Moderate [\`3/3\`] mark a partition permanently passed).
+   - *Focused scope & test deferral*: For focused modules (\`<= 20\` source files), audit directly without partition subagents. In multi-pass loops, run only targeted tests on intermediate passes and defer full suites and final benchmarks until after the final converged pass.
 ${languageSection}
    ${buildSubagentProtocolGuidance('performance')}
    - **Mandatory Deep-Performance Gates (Always Run)**:

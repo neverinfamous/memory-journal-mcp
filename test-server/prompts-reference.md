@@ -26,7 +26,7 @@ These prompts are used to initialize sessions, manage entries, and handle core j
   - `workspace_id` (optional) - Target workspace ID (rejects `*`).
   - `project_number` (optional) - Target GitHub project number.
 
-### `team-session-summary`
+### `team-session-summary` *(Team)*
 **Description**: Create a formatted team session summary entry.
 - **Arguments**:
   - `workspace_id` (optional) - Target workspace ID.
@@ -38,7 +38,7 @@ These prompts are used to initialize sessions, manage entries, and handle core j
   - `workspace_id` (optional) - Target workspace ID.
   - `project_number` (optional) - Target GitHub project number.
 
-### `create-team-entry`
+### `create-team-entry` *(Team)*
 **Description**: Create a structured mid-thread team journal entry.
 - **Arguments**:
   - `workspace_id` (optional) - Target workspace ID.
@@ -50,13 +50,13 @@ These prompts are used to initialize sessions, manage entries, and handle core j
   - `workspace_id` (optional) - Target workspace ID.
   - `project_number` (optional) - Target GitHub project number.
 
-### `update-team-entry`
+### `update-team-entry` *(Team)*
 **Description**: Safely update an existing team entry or team session summary.
 - **Arguments**:
   - `workspace_id` (optional) - Target workspace ID.
   - `project_number` (optional) - Target GitHub project number.
 
-### `project-setup`
+### `project-setup` *(Admin)*
 **Description**: Guide for initializing and registering a new project in the memory-journal-mcp global registry
 - **Arguments**: None
 
@@ -241,7 +241,7 @@ These prompts focus on maintaining system health, consolidating memory (`CMS-02`
   - `workspace_id` (optional) - Exact registered `workspace_id` in `projectRegistry`.
   - `project_number` (optional) - GitHub/registry project number pair-validated with `workspace_id`.
 
-### `optimize-journal`
+### `optimize-journal` *(Admin)*
 **Description**: Guided database pruning, graph verification, episodic-to-semantic compaction, and multi-agent audit workflow (`CMS-02` NREM Consolidation).
 - **Arguments**:
   - `lookback` (optional): Number of recent entries to inspect for unverified status (default: `10`)
@@ -251,7 +251,7 @@ These prompts focus on maintaining system health, consolidating memory (`CMS-02`
   - `mode` (optional): `'quick'` | `'targeted'` | `'full'` (default: `'full'`; `'full'` runs full-depth curation across all history, pair with `autoRun: 'true'` for unattended file edits)
   - `targetDimension` (optional): `'unassigned'` | `'relationships'` | `'scores'` | `'tags'` | `'legacy-commits'` | `'all'` (default: `'all'`)
 
-### `cms-rem-supervisor`
+### `cms-rem-supervisor` *(Admin)*
 **Description**: REM Meta-Cognitive Supervisor & Self-Adaptation workflow (`CMS-04`). Audits recent NREM consolidation (`CMS-02`) mutations and soft-deletions, mines cross-run telemetry and unresolved blockers, and enforces the Targeted Code-vs-Docs Single-Pass Validation Gate.
 - **Arguments**:
   - `lookbackHours` (optional): Hours to look back for `CMS-02` maintenance entries and soft-deleted entries (default: `24`)

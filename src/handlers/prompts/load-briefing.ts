@@ -172,8 +172,9 @@ function resolveActiveBriefingLabel(
     const resolvedWs = resourceWorkspace(scopeCtx)
     if (resolvedWs !== '' && (resolvedWs !== 'default' || Object.hasOwn(registry, resolvedWs))) {
         const projNum =
-            getProjectNumber(registry[resolvedWs]) ??
-            resourceProjectNumber(scopeCtx, resolvedWs)
+            (Object.hasOwn(registry, resolvedWs)
+                ? getProjectNumber(registry[resolvedWs])
+                : undefined) ?? resourceProjectNumber(scopeCtx, resolvedWs)
         return projNum !== undefined ? `${resolvedWs} (#${String(projNum)})` : resolvedWs
     }
     const defaultWs = briefingConfig?.defaultWorkspaceId?.trim()

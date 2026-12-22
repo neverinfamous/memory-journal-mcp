@@ -107,7 +107,9 @@ describe('Prompt Handlers - Coverage', () => {
                     expect(defaultText).not.toContain('memory://help/audit/{lang}')
                 }
                 if (name === 'adversarial-build-skill') {
-                    expect(defaultText).toContain('At wrap-up, apply any user-approved')
+                    expect(defaultText).toContain('At wrap-up, apply any user-approved `AP*`/`SK*`')
+                    expect(defaultText).not.toContain('`AP*`/`SP*`')
+                    expect(defaultText).not.toContain('and At wrap-up')
                 }
 
                 const enabledRes = await getPrompt(name, { copilot: 'true' }, db)
