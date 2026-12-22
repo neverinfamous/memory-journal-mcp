@@ -404,4 +404,40 @@ describe('buildBriefingSystemSummary', () => {
             }
         }
     })
+
+    it('does not negative-cache null when fetchGitHistoryFromRepoAsync fails transiently', async () => {
+        const prevVitest = process.env['VITEST']
+        delete process.env['VITEST']
+        const uniqueRoot = path.join(os.tmpdir(), `mj-no-neg-cache-${crypto.randomUUID()}`)
+        const fetchSpy = vi
+            .spyOn(systemSectionHelpers, 'fetchGitHistoryFromRepoAsync')
+            .mockRejectedValueOnce(new Error('git timeout'))
+            .mockResolvedValueOnce({
+                stats: { total: 1, highImpact: 1, lowImpact: 0, avgConfidence: 1.0 },
+                commits: [{ hash: 'def67890', type: 'fix', isBreaking: false, message: 'fix: recovered' }],
+            })
+        try {
+            const cfg = {
+                commitCount: 3,
+                entryCount: 3,
+                includeTeam: false,
+                issueCount: 0,
+                prCount: 0,
+                prStatusBreakdown: false,
+                workflowCount: 0,
+                workflowStatusBreakdown: false,
+                copilotReviews: false,
+            }
+            const r1 = await buildBriefingSystemSummary(cfg, null, uniqueRoot, 0, 'ws', { lite: true })
+            const r2 = await buildBriefingSystemSummary(cfg, null, uniqueRoot, 0, 'ws', { lite: true })
+            expect(r1.gitHistory).toBeNull()
+            expect(r2.gitHistory?.commits[0]?.hash).toBe('def67890')
+            expect(fetchSpy).toHaveBeenCalledTimes(2)
+        } finally {
+            fetchSpy.mockRestore()
+            if (prevVitest !== undefined) {
+                process.env['VITEST'] = prevVitest
+            }
+        }
+    })
 })

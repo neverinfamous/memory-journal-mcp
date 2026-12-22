@@ -170,14 +170,15 @@ function loadWithTtlAndInFlight<T>(
     cache: Map<string, TtlCacheEntry<T>>,
     inflight: Map<string, Promise<T>>,
     key: string,
-    loader: () => Promise<T>
+    loader: () => Promise<T>,
+    shouldCache: (value: T) => boolean = () => true
 ): Promise<T> {
     const cached = getCached(cache, key)
     if (cached.hit) return Promise.resolve(cached.value)
     const pending = inflight.get(key)
     if (pending !== undefined) return pending
     const promise = loader()
-        .then((value) => setCached(cache, key, value))
+        .then((value) => (shouldCache(value) ? setCached(cache, key, value) : value))
         .finally(() => {
             inflight.delete(key)
         })
@@ -213,19 +214,26 @@ async function loadCachedGitHistoryAsync(
                   .join('\0')
             : ''
     const cacheKey = `${normalizeCacheRoot(root)}::${String(commitCount)}::${rootsKey}`
-    const summary = await loadWithTtlAndInFlight(cachedGitHistory, inflightGitHistory, cacheKey, async () => {
-        try {
-            if (process.env['VITEST']) return null
-            return await fetchGitHistoryFromRepoAsync(root, commitCount, false, allowedIoRoots)
-        } catch (err: unknown) {
-            logger.debug('Failed to get git history via child_process (non-critical)', {
-                module: 'BRIEFING',
-                operation: 'git-history',
-                error: err instanceof Error ? err.message : String(err),
-            })
-            return null
-        }
-    })
+    const summary = await loadWithTtlAndInFlight(
+        cachedGitHistory,
+        inflightGitHistory,
+        cacheKey,
+        async () => {
+            try {
+                if (process.env['VITEST']) return null
+                return await fetchGitHistoryFromRepoAsync(root, commitCount, false, allowedIoRoots)
+            } catch (err: unknown) {
+                logger.debug('Failed to get git history via child_process (non-critical)', {
+                    module: 'BRIEFING',
+                    operation: 'git-history',
+                    error: err instanceof Error ? err.message : String(err),
+                })
+                return null
+            }
+        },
+        // [INVARIANT] Do not negative-cache transient git probe failures (matching repo-map/cache.ts and audit-section.ts).
+        (value) => value !== null
+    )
     return summary !== null ? fenceGitHistorySummary(summary) : null
 }
 
