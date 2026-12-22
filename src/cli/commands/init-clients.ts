@@ -219,10 +219,10 @@ export function buildMcpServerEntry(params: {
     if (params.dbPath !== undefined && params.dbPath !== '') {
         if (params.runner !== 'global' && platform === 'win32' && WIN_CMD_METACHAR_RE.test(params.dbPath)) {
             throw new ValidationError(
-                'Refusing to emit Windows cmd /c npx entry with cmd.exe metacharacters (& | < > ^ % ! ") in --db-path. Move the database to a metacharacter-free path or pass --runner global.'
+                'Refusing to emit Windows cmd /c npx entry with cmd.exe metacharacters (& | < > ^ % ! " ( ) ;) in --db-path. Move the database to a metacharacter-free path or pass --runner global.'
             )
         }
-        extraArgs.push('--db-path', params.dbPath)
+        extraArgs.push('--db', params.dbPath)
     }
 
     let command: string

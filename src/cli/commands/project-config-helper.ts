@@ -93,12 +93,9 @@ export function extractStoredProjectRegistry(raw: unknown): Record<string, Store
     return out
 }
 
-const DEFAULT_PROJECT_CONFIG_PATH = path.resolve(
-    os.homedir(),
-    '.gemini',
-    'config',
-    'memory-journal.config.json'
-)
+function getDefaultProjectConfigPath(homeDir: string = os.homedir()): string {
+    return path.resolve(homeDir, '.gemini', 'config', 'memory-journal.config.json')
+}
 
 const AMBIENT_PROJECT_CONFIG_ENV_KEYS = CANONICAL_SERVER_ENV_KEYS
 
@@ -131,7 +128,8 @@ function pathsMatchForPlatform(pathA: string, pathB: string): boolean {
 export function resolveProjectConfigPath(
     options?: Record<string, unknown>,
     env: NodeJS.ProcessEnv = process.env,
-    cwd: string = process.cwd()
+    cwd: string = process.cwd(),
+    homeDir: string = os.homedir()
 ): string {
     const rawOpt = options?.['config']
     if (typeof rawOpt === 'string' && rawOpt.trim() === '') {
@@ -144,7 +142,7 @@ export function resolveProjectConfigPath(
         assertSafeCustomRegistryPath(custom)
         return path.resolve(cwd, custom)
     }
-    return DEFAULT_PROJECT_CONFIG_PATH
+    return getDefaultProjectConfigPath(homeDir)
 }
 
 /**
@@ -369,12 +367,15 @@ export function planProjectRegistration(params: {
     projectPath?: string | undefined
     projectNumber?: number | undefined
     configOption?: string | undefined
+    homeDir?: string | undefined
+    env?: NodeJS.ProcessEnv | undefined
 }): PlannedProjectRegistration {
     const { resolvedPath, trimmedName } = validateRegistrationInputs(params)
     const configPath = resolveProjectConfigPath(
         params.configOption !== undefined ? { config: params.configOption } : undefined,
-        process.env,
-        resolvedPath
+        params.env ?? process.env,
+        resolvedPath,
+        params.homeDir
     )
     const { config } = readProjectRegistryFile(configPath)
     const validatedExisting =

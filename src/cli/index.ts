@@ -73,7 +73,7 @@ withGroup(initCmd, 'Onboarding Options', (cmd: Command) => {
         .option('--scope <scope>', 'Configuration scope: project or user (client-specific default)')
         .option('--runner <runner>', 'Command runner: npx (default) or global')
         .option('--tool-filter <filter>', 'Optional --tool-filter value (e.g. codemode, starter)')
-        .option('--db-path <path>', 'Optional explicit --db-path forwarded to the server entry')
+        .option('--db-path <path>', 'Optional explicit database path forwarded as --db <path> to the server entry')
         .option('--config-path <path>', 'Explicit MCP configuration file path override')
         .option('--register-project', 'Also register the current repository in memory-journal.config.json')
         .option('--project-name <name>', 'Optional workspace name for --register-project (defaults to current folder name)')

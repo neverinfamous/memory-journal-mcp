@@ -2,9 +2,24 @@ import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { Command } from 'commander'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { colorizeStderrError, formatCliError } from '../../src/cli/commands/cli-output.js'
+import {
+    assertSafeInitTargetPathSync,
+    executeInitOnboarding,
+    initAction,
+} from '../../src/cli/commands/init.js'
+import { buildMcpServerEntry } from '../../src/cli/commands/init-clients.js'
+import {
+    discoverDefaultConfigPath,
+    parseEnvProjectRegistry,
+    withScopedSqlCipherEnv,
+} from '../../src/cli/commands/audit-trust-env.js'
+import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
+import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-record.js'
 import { redactConfig } from '../../src/cli/dump-config.js'
+import { addServerOptions } from '../../src/cli/option-groups.js'
 import { normalizeCliArgv } from '../../src/cli/program-argv-helpers.js'
 import {
     adminRepoMapOptionsSchema,
@@ -178,5 +193,181 @@ describe('CLI Hardening Audit Regression Tests', () => {
         await expect(collectExternalMarkdownFiles(dir, 'obsidian', -1)).rejects.toThrow(
             /Invalid external import limit/
         )
+    })
+
+    it('AG1: every CLI flag emitted by buildMcpServerEntry parses cleanly through serve Commander options', () => {
+        const serveCmd = new Command('serve')
+        serveCmd.exitOverride()
+        addServerOptions(serveCmd)
+
+        for (const runner of ['global', 'npx'] as const) {
+            for (const platform of ['win32', 'linux'] as const) {
+                const entry = buildMcpServerEntry({
+                    agent: 'claude-code',
+                    runner,
+                    platform,
+                    toolFilter: 'codemode',
+                    dbPath: path.join(os.tmpdir(), 'mj-parity.db'),
+                })
+                const rawArgs = entry.args ?? []
+                const serverArgs =
+                    runner === 'global'
+                        ? rawArgs
+                        : rawArgs.slice(rawArgs.indexOf('memory-journal-mcp') + 1)
+                expect(serverArgs).toContain('--db')
+                expect(serverArgs).not.toContain('--db-path')
+                expect(() => serveCmd.parse(['node', 'cli', ...serverArgs], { from: 'node' })).not.toThrow()
+            }
+        }
+    })
+
+    it('init --register-project respects injected ctx.homeDir and ctx.env without leaking process.env', () => {
+        const root = makeTempDir()
+        const cwdDir = path.join(root, 'repo')
+        const fakeHome = path.join(root, 'home')
+        fs.mkdirSync(cwdDir, { recursive: true })
+        fs.mkdirSync(fakeHome, { recursive: true })
+        const res = executeInitOnboarding(
+            'cursor',
+            { registerProject: true, projectName: 'isolated-proj', projectNumber: 77 },
+            { cwd: cwdDir, homeDir: fakeHome, platform: 'linux', env: {} }
+        )
+        expect(res.projectRegistration?.configPath).toBe(
+            path.resolve(fakeHome, '.gemini', 'config', 'memory-journal.config.json')
+        )
+        expect(fs.existsSync(res.projectRegistration?.configPath ?? '')).toBe(true)
+    })
+
+    it('initAction fast-fails with missing --agent when NonInteractive is set', async () => {
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((c) => {
+            stderrChunks.push(typeof c === 'string' ? c : Buffer.from(c).toString())
+            return true
+        })
+        vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            throw new Error(`EXIT_${String(code)}`)
+        }) as never)
+        const prevCi = process.env['CI']
+        const prevNi = process.env['NonInteractive']
+        try {
+            Reflect.deleteProperty(process.env, 'CI')
+            process.env['NonInteractive'] = '1'
+            await expect(initAction({}, new Command('init'))).rejects.toThrow('EXIT_1')
+            expect(stderrChunks.join('')).toContain('Missing required --agent')
+        } finally {
+            if (prevCi === undefined) Reflect.deleteProperty(process.env, 'CI')
+            else process.env['CI'] = prevCi
+            if (prevNi === undefined) Reflect.deleteProperty(process.env, 'NonInteractive')
+            else process.env['NonInteractive'] = prevNi
+        }
+    })
+
+    it('assertSafeInitTargetPathSync accepts default path under canonicalized root and rejects escaping target', () => {
+        const root = makeTempDir()
+        const cwdDir = path.join(root, 'repo')
+        const homeDir = path.join(root, 'home')
+        fs.mkdirSync(cwdDir, { recursive: true })
+        fs.mkdirSync(homeDir, { recursive: true })
+        expect(() =>
+            assertSafeInitTargetPathSync({
+                targetPath: path.join(cwdDir, '.mcp.json'),
+                scope: 'project',
+                customConfigPath: false,
+                cwd: cwdDir,
+                homeDir,
+            })
+        ).not.toThrow()
+        expect(() =>
+            assertSafeInitTargetPathSync({
+                targetPath: path.join(homeDir, 'escape.json'),
+                scope: 'project',
+                customConfigPath: false,
+                cwd: cwdDir,
+                homeDir,
+            })
+        ).toThrow()
+    })
+
+    it('discoverDefaultConfigPath with explicit empty env ignores global MEMORY_JOURNAL_CONFIG', () => {
+        const dir = makeTempDir()
+        const prev = process.env['MEMORY_JOURNAL_CONFIG']
+        try {
+            process.env['MEMORY_JOURNAL_CONFIG'] = path.join(dir, 'should-not-leak.json')
+            const found = discoverDefaultConfigPath(dir, {})
+            expect(found).not.toContain('should-not-leak.json')
+            expect(found).toBe(path.resolve(os.homedir(), '.gemini', 'config', 'memory-journal.config.json'))
+        } finally {
+            if (prev === undefined) Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
+            else process.env['MEMORY_JOURNAL_CONFIG'] = prev
+        }
+    })
+
+    it('parseEnvProjectRegistry redacts inline secrets in malformed JSON stderr warning', () => {
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((c) => {
+            stderrChunks.push(typeof c === 'string' ? c : Buffer.from(c).toString())
+            return true
+        })
+        const res = parseEnvProjectRegistry({
+            PROJECT_REGISTRY: '{bad ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890}',
+        })
+        expect(res).toBeUndefined()
+        const output = stderrChunks.join('')
+        expect(output).toContain('malformed PROJECT_REGISTRY')
+        expect(output).not.toContain('ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890')
+    })
+
+    it('withScopedSqlCipherEnv cleanup callback is idempotent across duplicate calls', () => {
+        const dir = makeTempDir()
+        const fakeDb = path.join(dir, 'enc.db')
+        fs.writeFileSync(fakeDb, Buffer.alloc(64, 0xaa))
+        fs.writeFileSync(path.join(dir, '.env'), 'MJ_DB_ENCRYPTION_KEY=temp_test_key\n', 'utf-8')
+        const prevEnc = process.env['DB_ENCRYPTION_KEY']
+        const prevMj = process.env['MJ_DB_ENCRYPTION_KEY']
+        try {
+            Reflect.deleteProperty(process.env, 'DB_ENCRYPTION_KEY')
+            Reflect.deleteProperty(process.env, 'MJ_DB_ENCRYPTION_KEY')
+            const restore = withScopedSqlCipherEnv(fakeDb, dir)
+            expect(process.env['MJ_DB_ENCRYPTION_KEY']).toBe('temp_test_key')
+            restore()
+            expect(process.env['MJ_DB_ENCRYPTION_KEY']).toBeUndefined()
+            process.env['MJ_DB_ENCRYPTION_KEY'] = 'subsequent_key'
+            restore()
+            expect(process.env['MJ_DB_ENCRYPTION_KEY']).toBe('subsequent_key')
+        } finally {
+            if (prevEnc === undefined) Reflect.deleteProperty(process.env, 'DB_ENCRYPTION_KEY')
+            else process.env['DB_ENCRYPTION_KEY'] = prevEnc
+            if (prevMj === undefined) Reflect.deleteProperty(process.env, 'MJ_DB_ENCRYPTION_KEY')
+            else process.env['MJ_DB_ENCRYPTION_KEY'] = prevMj
+        }
+    })
+
+    it('resolveStagedAuditTrustInProcess fails closed on blank explicit configPath', async () => {
+        const dir = makeTempDir()
+        const res = await resolveStagedAuditTrustInProcess({
+            cwd: dir,
+            configPath: '   ',
+            workspaceId: 'test-ws',
+            projectNumber: 1,
+            stagedPaths: [],
+        })
+        expect(res.mode).toBe('fallback')
+        expect(res.trustScore).toBe(res.baselineScore)
+        expect(res.criticalBlocker).toBe(false)
+    })
+
+    it('recordAuditRunFromPayload rejects forbidden prototype keys before copying payload', async () => {
+        const dir = makeTempDir()
+        const payload = JSON.parse(`{"__proto__":{"polluted":true},"cwd":${JSON.stringify(dir)}}`) as unknown
+        const res = await recordAuditRunFromPayload(payload)
+        expect(res['success']).toBe(false)
+        expect(String(res['error'] ?? '')).toMatch(/forbidden payload key/i)
+
+        const nestedPayload = JSON.parse(
+            `{"cwd":${JSON.stringify(dir)},"open_counts":{"__proto__":{"critical":99}}}`
+        ) as unknown
+        const nestedRes = await recordAuditRunFromPayload(nestedPayload)
+        expect(nestedRes['success']).toBe(false)
+        expect(String(nestedRes['error'] ?? '')).toMatch(/forbidden nested key/i)
     })
 })

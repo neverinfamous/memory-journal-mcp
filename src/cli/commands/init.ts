@@ -49,6 +49,7 @@ import {
 } from './project-config-helper.js'
 
 const CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
 
 export type InitCommandOptions = z.infer<typeof initOptionsSchema>
 
@@ -56,6 +57,7 @@ export interface ExecuteInitContext {
     readonly cwd?: string | undefined
     readonly homeDir?: string | undefined
     readonly platform?: NodeJS.Platform | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
 }
 
 function assertNonBlankCleanOption(flagLabel: string, rawValue: string | undefined): string | undefined {
@@ -82,9 +84,10 @@ function assertSafeUserProvidedPathFlag(flagLabel: string, rawPath: string): voi
 }
 
 /**
- * [BOUNDARY] Verify every existing ancestor directory via `lstatSync` (rejecting symlinks and non-directories)
- * across all target paths (including `--config-path`), verify `realpathSync.native` containment within `cwd`/`homeDir`
- * for default paths, and verify the target leaf is not a symlink or non-regular file.
+ * [BOUNDARY] Verify existing ancestor directories via `lstatSync` (rejecting symlinks and non-directories;
+ * default paths walk below canonicalized `realRoot`, custom `--config-path` walks from root downward, and
+ * `darwin` exempts OS root aliases `/var`, `/tmp`, `/etc`), verify `realpathSync.native` containment within
+ * `cwd`/`homeDir` for default paths, and verify the target leaf is not a symlink or non-regular file.
  */
 export function assertSafeInitTargetPathSync(params: {
     targetPath: string
@@ -95,18 +98,35 @@ export function assertSafeInitTargetPathSync(params: {
 }): void {
     assertSafeUserProvidedPathFlag('target config', params.targetPath)
     const resolvedTarget = path.resolve(params.targetPath)
-    const parsedRoot = path.parse(resolvedTarget).root
+    const resolvedRoot = !params.customConfigPath
+        ? path.resolve(params.scope === 'user' ? params.homeDir : params.cwd)
+        : undefined
+    const realRoot =
+        resolvedRoot !== undefined ? fs.realpathSync.native(resolvedRoot) : undefined
+    const walkBase =
+        resolvedRoot !== undefined && realRoot !== undefined
+            ? path.resolve(realRoot, path.relative(resolvedRoot, resolvedTarget))
+            : resolvedTarget
+    const startDir = realRoot ?? path.parse(walkBase).root
+    const relRemainder =
+        realRoot !== undefined ? path.relative(realRoot, walkBase) : walkBase.slice(startDir.length)
+    if (realRoot !== undefined && (relRemainder.startsWith('..') || path.isAbsolute(relRemainder))) {
+        throw new PathTraversalError(
+            `Target configuration path escapes expected ${params.scope} root: ${resolvedTarget}`
+        )
+    }
 
-    // Walk every ancestor segment from root downward so nested symlinks are detected deterministically.
-    const relativeRemainder = resolvedTarget.slice(parsedRoot.length)
-    const parts = relativeRemainder.split(/[\\/]/).filter((s) => s.length > 0)
-    let cur = parsedRoot
-    let deepestExistingDir = parsedRoot
+    // Walk ancestor segments below startDir (canonicalized root for default paths tolerates OS symlinks like /var -> /private/var).
+    const parts = relRemainder.split(/[\\/]/).filter((s) => s.length > 0)
+    let cur = startDir
+    let deepestExistingDir = startDir
     for (let i = 0; i < parts.length - 1; i++) {
         cur = path.join(cur, parts[i] ?? '')
         const st = fs.lstatSync(cur, { throwIfNoEntry: false })
         if (st === undefined) continue
-        if (st.isSymbolicLink() || !st.isDirectory()) {
+        const isDarwinRootAlias =
+            process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
+        if (!isDarwinRootAlias && (st.isSymbolicLink() || !st.isDirectory())) {
             throw new PathTraversalError(
                 `Refusing to write MCP configuration under symlink or non-directory ancestor: ${cur}`
             )
@@ -116,9 +136,7 @@ export function assertSafeInitTargetPathSync(params: {
 
     assertSafeConfigWriteTargetSync(resolvedTarget)
 
-    if (!params.customConfigPath) {
-        const expectedRoot = params.scope === 'user' ? params.homeDir : params.cwd
-        const realRoot = fs.realpathSync.native(path.resolve(expectedRoot))
+    if (realRoot !== undefined) {
         const realDeepest = fs.realpathSync.native(deepestExistingDir)
         if (!isWithinAllowedRoots(realDeepest, [realRoot])) {
             throw new PathTraversalError(
@@ -210,6 +228,14 @@ function persistMergedInitConfig(params: {
     }
 
     if (params.projectPlan !== undefined) {
+        const defaultRegPath = path.resolve(params.homeDir, '.gemini', 'config', 'memory-journal.config.json')
+        const resolvedReg = path.resolve(params.projectPlan.configPath)
+        const isDefaultReg = process.platform === 'win32'
+            ? resolvedReg.toLowerCase() === defaultRegPath.toLowerCase()
+            : resolvedReg === defaultRegPath
+        assertSafeInitTargetPathSync({
+            targetPath: resolvedReg, scope: 'user', customConfigPath: !isDefaultReg, cwd: params.cwd, homeDir: params.homeDir,
+        })
         applyProjectRegistration(params.projectPlan)
     }
     return backupPath
@@ -218,7 +244,8 @@ function persistMergedInitConfig(params: {
 function validateInitFlagsAndPlanProject(
     options: InitCommandOptions,
     cwd: string,
-    homeDir: string
+    homeDir: string,
+    env: NodeJS.ProcessEnv
 ): {
     runner: InitRunner
     toolFilter: string | undefined
@@ -250,11 +277,12 @@ function validateInitFlagsAndPlanProject(
     if (options.registerProject === true) {
         const candidateRegPath = resolveProjectConfigPath(
             coreConfigOpt !== undefined ? { config: coreConfigOpt } : undefined,
-            process.env,
-            cwd
+            env,
+            cwd,
+            homeDir
         )
         const hasCustomRegPath =
-            coreConfigOpt !== undefined || Boolean(process.env['MEMORY_JOURNAL_CONFIG']?.trim())
+            coreConfigOpt !== undefined || Boolean(env['MEMORY_JOURNAL_CONFIG']?.trim())
         assertSafeInitTargetPathSync({
             targetPath: candidateRegPath,
             scope: 'user',
@@ -267,6 +295,8 @@ function validateInitFlagsAndPlanProject(
             projectPath: cwd,
             projectNumber: options.projectNumber,
             configOption: coreConfigOpt,
+            homeDir,
+            env,
         })
     }
     return { runner, toolFilter, dbPath, configPathOpt, projectPlan }
@@ -332,8 +362,9 @@ export function executeInitOnboarding(
     const cwd = path.resolve(ctx?.cwd ?? process.cwd())
     const homeDir = path.resolve(ctx?.homeDir ?? os.homedir())
     const platform = ctx?.platform ?? process.platform
+    const env = ctx?.env ?? process.env
     const { runner, toolFilter, dbPath, configPathOpt, projectPlan } =
-        validateInitFlagsAndPlanProject(options, cwd, homeDir)
+        validateInitFlagsAndPlanProject(options, cwd, homeDir, env)
 
     const target = resolveClientConfigTarget({
         agent,
@@ -415,7 +446,8 @@ async function resolveAgentSelection(
         process.stdin.isTTY &&
         process.stdout.isTTY &&
         !explicitJson &&
-        !Object.hasOwn(process.env, 'CI')
+        !process.env['CI'] &&
+        !process.env['NonInteractive']
     if (!canPrompt) {
         throw new ValidationError(
             `Missing required --agent <client> flag in non-interactive or --json mode. Valid targets: ${INIT_AGENT_CLIENTS.join(', ')}.`

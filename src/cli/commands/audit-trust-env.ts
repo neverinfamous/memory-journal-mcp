@@ -23,8 +23,8 @@ import {
     parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../../utils/project-registry-guards.js'
-import { resolveRegistryConfigPath } from '../../utils/registry-config-file.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
+import { formatCliError } from './cli-output.js'
 
 const MAX_STDIN_JSON_BYTES = 262_144
 export const MAX_CLI_PATH_LENGTH = 4096
@@ -163,7 +163,10 @@ export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void 
     const hadMjKey = Object.hasOwn(process.env, 'MJ_DB_ENCRYPTION_KEY')
     const prevMjVal = process.env['MJ_DB_ENCRYPTION_KEY']
     process.env['MJ_DB_ENCRYPTION_KEY'] = found
+    let restored = false
     return () => {
+        if (restored) return
+        restored = true
         if (hadMjKey) {
             process.env['MJ_DB_ENCRYPTION_KEY'] = prevMjVal
         } else {
@@ -193,7 +196,7 @@ export function discoverDefaultConfigPath(cwd: string, env: NodeJS.ProcessEnv = 
         const stat = fs.lstatSync(cand, { throwIfNoEntry: false })
         if (stat !== undefined && !stat.isSymbolicLink() && stat.isFile()) return cand
     }
-    return resolveRegistryConfigPath()
+    return path.resolve(home, '.gemini', 'config', 'memory-journal.config.json')
 }
 
 export function hasSymlinkAncestorSync(targetPath: string, cache?: Map<string, boolean>): boolean {
@@ -296,7 +299,7 @@ export function parseEnvProjectRegistry(env: NodeJS.ProcessEnv = process.env): R
         }
         return out
     } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err)
+        const msg = formatCliError(err)
         process.stderr.write(`Warning: ignoring malformed PROJECT_REGISTRY env JSON: ${sanitizeEnvWarning(msg)}\n`)
         return undefined
     }

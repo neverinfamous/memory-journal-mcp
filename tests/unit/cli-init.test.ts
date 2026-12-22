@@ -213,7 +213,7 @@ describe('CLI Onboarding (`memory-journal-mcp init`) & Structural TOML Merger', 
         const forced = mergeCodexTomlConfig(existingToml, {
             entry: {
                 command: 'cmd',
-                args: ['/c', 'npx', '-y', 'memory-journal-mcp', '--db-path', winDbPath],
+                args: ['/c', 'npx', '-y', 'memory-journal-mcp', '--db', winDbPath],
             },
             force: true,
         })

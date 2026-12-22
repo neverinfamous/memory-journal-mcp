@@ -22,6 +22,7 @@ import { formatHandlerError } from '../../utils/error-helpers.js'
 import { logger } from '../../utils/logger.js'
 import {
     findProjectNumberConflict,
+    isForbiddenProjectKey,
     isValidProjectPath,
 } from '../../utils/project-registry-guards.js'
 import { readCachedConfigObject } from '../../utils/registry-config-file.js'
@@ -207,6 +208,17 @@ function resolveRecordPayloadLocation(rawPayload: Record<string, unknown>): {
     return { cwd, configPath: snakeCfg ?? camelCfg }
 }
 
+const COUNT_OBJECT_KEYS = new Set(['open_counts', 'openCounts', 'fixed_counts', 'fixedCounts'])
+
+function assertNoForbiddenNestedCountKeys(key: string, value: unknown): void {
+    if (!COUNT_OBJECT_KEYS.has(key) || !isRecord(value)) return
+    for (const nestedKey of Object.keys(value)) {
+        if (isForbiddenProjectKey(nestedKey)) {
+            throw new ValidationError(`Forbidden nested key '${nestedKey}' in '${key}'.`)
+        }
+    }
+}
+
 export async function recordAuditRunFromPayload(
     rawPayload: unknown
 ): Promise<Record<string, unknown>> {
@@ -220,6 +232,10 @@ export async function recordAuditRunFromPayload(
 
         const runInputObj = createNullProtoRecord()
         for (const [k, v] of Object.entries(rawPayload)) {
+            if (isForbiddenProjectKey(k)) {
+                throw new ValidationError(`Forbidden payload key '${k}'.`)
+            }
+            assertNoForbiddenNestedCountKeys(k, v)
             if (k === 'cwd' || k === 'config_path' || k === 'configPath') continue
             runInputObj[k] = v
         }

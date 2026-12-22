@@ -31,6 +31,7 @@ import {
     readBoundedStdin,
     withScopedSqlCipherEnv,
 } from './audit-trust-env.js'
+import { formatCliError } from './cli-output.js'
 
 export { withScopedSqlCipherEnv } from './audit-trust-env.js'
 
@@ -157,7 +158,10 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
     }
     const rawConfigPath = request.configPath?.trim()
-    const hasExplicitConfig = rawConfigPath !== undefined && rawConfigPath !== ''
+    if (rawConfigPath === '') {
+        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
+    }
+    const hasExplicitConfig = rawConfigPath !== undefined
     if (hasExplicitConfig && !isSafeCliPath(rawConfigPath)) {
         return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
     }
@@ -279,7 +283,7 @@ export async function resolveStagedAuditTrustInProcess(
         }
     } catch (err: unknown) {
         logger.error(
-            `[audit-trust] Probe failed; falling back to baseline trust: ${err instanceof Error ? err.message : String(err)}`
+            `[audit-trust] Probe failed; falling back to baseline trust: ${formatCliError(err)}`
         )
         return fallbackResult()
     } finally {
@@ -362,10 +366,8 @@ async function runStdinJsonCli(): Promise<void> {
 function directCliMode(): 'probe' | 'record' | 'query' | null {
     const argv1 = process.argv[1]
     if (argv1 === undefined) return null
-    const isRecordMode = process.argv.includes('--record-stdin-json')
-    const isQueryMode = process.argv.includes('--query-runs-stdin-json')
-    const isProbeMode = process.argv.includes('--stdin-json')
-    if (!isRecordMode && !isQueryMode && !isProbeMode) return null
+    const args = process.argv.slice(2)
+    if (args.length === 0) return null
     try {
         const selfPath = path.resolve(fileURLToPath(import.meta.url))
         const targetPath = path.resolve(argv1)
@@ -374,12 +376,43 @@ function directCliMode(): 'probe' | 'record' | 'query' | null {
                 ? selfPath.toLowerCase() === targetPath.toLowerCase()
                 : selfPath === targetPath
         if (!same) return null
-        if (isRecordMode) return 'record'
-        if (isQueryMode) return 'query'
-        return 'probe'
     } catch {
         return null
     }
+
+    const modeFlags: ('probe' | 'record' | 'query')[] = []
+    for (const arg of args) {
+        if (arg === '--') break
+        if (arg === '--record-stdin-json') {
+            modeFlags.push('record')
+        } else if (arg === '--query-runs-stdin-json') {
+            modeFlags.push('query')
+        } else if (arg === '--stdin-json') {
+            modeFlags.push('probe')
+        } else {
+            process.stderr.write(
+                `${JSON.stringify({
+                    success: false,
+                    error: 'Unknown argument passed to audit-trust CLI.',
+                    code: 'VALIDATION_ERROR',
+                })}\n`
+            )
+            process.exitCode = 1
+            return null
+        }
+    }
+    if (modeFlags.length !== 1) {
+        process.stderr.write(
+            `${JSON.stringify({
+                success: false,
+                error: 'Expected exactly one mode flag (--stdin-json, --record-stdin-json, or --query-runs-stdin-json).',
+                code: 'VALIDATION_ERROR',
+            })}\n`
+        )
+        process.exitCode = 1
+        return null
+    }
+    return modeFlags[0] ?? null
 }
 
 const cliMode = directCliMode()

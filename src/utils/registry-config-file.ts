@@ -151,13 +151,22 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     return parsed
 }
 
-/**
- * Atomically persist a JSON or YAML registry config file via temp file + rename.
- */
-export function writeProjectRegistryFile(configPath: string, config: Record<string, unknown>): void {
-    const resolved = path.resolve(configPath)
-    registryFileCache.delete(resolved)
+const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
+
+function assertSafeRegistryWriteTarget(resolved: string): void {
     try {
+        let cur = path.dirname(resolved)
+        while (true) {
+            const st = fs.lstatSync(cur, { throwIfNoEntry: false })
+            const isDarwinRootAlias =
+                process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
+            if (st !== undefined && !isDarwinRootAlias && (st.isSymbolicLink() || !st.isDirectory())) {
+                throw new Error(`Ancestor directory is a symlink or non-directory: ${cur}`)
+            }
+            const parent = path.dirname(cur)
+            if (parent === cur) break
+            cur = parent
+        }
         assertSafeConfigWriteTargetSync(resolved)
     } catch (err) {
         throw new RegistryConfigError(
@@ -165,7 +174,17 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
             { cause: err }
         )
     }
+}
+
+/**
+ * Atomically persist a JSON or YAML registry config file via temp file + rename.
+ */
+export function writeProjectRegistryFile(configPath: string, config: Record<string, unknown>): void {
+    const resolved = path.resolve(configPath)
+    registryFileCache.delete(resolved)
+    assertSafeRegistryWriteTarget(resolved)
     fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 })
+    assertSafeRegistryWriteTarget(resolved)
     const serialized = isYamlPath(resolved)
         ? getYamlModule().stringify(config)
         : JSON.stringify(config, null, 4)
@@ -178,6 +197,8 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
             fs.chmodSync(tmpPath, 0o600)
         }
         registryFileCache.delete(resolved)
+        // [BOUNDARY] Re-verify ancestor directories and target leaf immediately before rename to narrow TOCTOU symlink-swap windows.
+        assertSafeRegistryWriteTarget(resolved)
         fs.renameSync(tmpPath, resolved)
         try {
             const stat = fs.statSync(resolved)
