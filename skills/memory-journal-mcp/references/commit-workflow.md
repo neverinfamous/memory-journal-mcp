@@ -45,7 +45,7 @@ memory-journal-mcp commit \
 
 ## 3. Scoring Guide
 
-Omit `--confidence` on standard commits so audit-driven dynamic trust (`0.25` baseline + `0.55` Big Four + `0.20` `audit_profile` SHA-ancestry freshness) scores staged files automatically. Do not rubber-stamp `1.0` without full verification:
+Omit `--confidence` on standard commits so audit-driven dynamic trust (`0.25` baseline + `0.55` Big Four + `0.20` `audit_profile` SHA-ancestry freshness by default; reweighted across 4 modes when `dynamic-test`/`test-audit` are enabled in `audit_profile`) scores staged files automatically. Do not rubber-stamp `1.0` without full verification:
 
 - **`--impact`**: `0.1–0.2` trivial docs/chores | `0.3–0.5` standard fixes/features | `0.6–0.8` cross-module features | `0.9–1.0` core architecture, breaking changes, or security fixes (score user-visible `feat`/`perf` commits `>= 0.4` so release notes include them).
 - **`--confidence` (when overriding manually)**:
