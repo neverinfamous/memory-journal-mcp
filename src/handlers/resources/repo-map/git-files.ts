@@ -28,7 +28,7 @@ const GIT_DIR_FILE_MAX_BYTES = 4_096
 const IS_WIN32 = process.platform === 'win32'
 const GIT_DIR_PREFIX_RE = /^gitdir:[ \t]*([^\r\n]+)$/
 const GIT_DIR_CONTROL_RE = /\p{Cc}/u
-const WIN_DEVICE_PREFIX_RE = /^[\\/]{2}[.?][\\/]/
+const WIN_UNC_OR_DEVICE_PREFIX_RE = /^[\\/]{2}/
 const WIN_DRIVE_ABS_RE = /^[A-Za-z]:[\\/]/
 const WIN_RESERVED_GIT_SEG_RE =
     /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
@@ -53,11 +53,7 @@ function parseSafeGitDirTarget(content: string): string | null {
     const rawTarget = match?.[1]?.trim()
     if (rawTarget === undefined || rawTarget.length === 0) return null
     if (GIT_DIR_CONTROL_RE.test(rawTarget)) return null
-    if (
-        WIN_DEVICE_PREFIX_RE.test(rawTarget) ||
-        rawTarget.startsWith('\\\\') ||
-        rawTarget.startsWith('//')
-    ) {
+    if (WIN_UNC_OR_DEVICE_PREFIX_RE.test(rawTarget)) {
         return null
     }
     const afterDrive = WIN_DRIVE_ABS_RE.test(rawTarget) ? rawTarget.slice(2) : rawTarget
@@ -112,29 +108,40 @@ async function isGitDirTargetContainedAsync(
 /**
  * [BOUNDARY] Verify `<repoRoot>/.git` is a non-symlink directory or a safe `.git` file
  * whose `gitdir:` target passes Win32 UNC/device/ADS/DOS-name checks and resolves inside
- * `repoRoot` (or an explicitly allowed IO root).
+ * `repoRoot` (or an explicitly allowed IO root). Returns the canonical root path or `null`.
  */
-export async function verifySafeLocalGitDirAsync(
+export async function resolveSafeLocalGitRootAsync(
     repoRoot: string,
     allowedIoRoots?: readonly string[]
-): Promise<boolean> {
-    if (repoRoot.length === 0) return false
+): Promise<string | null> {
+    if (repoRoot.length === 0) return null
     let canonicalRoot: string
     let st: fs.Stats
     try {
         canonicalRoot = await fs.promises.realpath(repoRoot)
         st = await fs.promises.lstat(path.join(canonicalRoot, '.git'))
     } catch {
-        return false
+        return null
     }
-    if (st.isSymbolicLink()) return false
-    if (st.isDirectory()) return true
-    if (!st.isFile() || st.size > GIT_DIR_FILE_MAX_BYTES) return false
+    if (st.isSymbolicLink()) return null
+    if (st.isDirectory()) return canonicalRoot
+    if (!st.isFile() || st.size > GIT_DIR_FILE_MAX_BYTES) return null
     const content = await readBoundedGitDirFileAsync(path.join(canonicalRoot, '.git'))
-    if (content === null) return false
+    if (content === null) return null
     const rawTarget = parseSafeGitDirTarget(content)
-    if (rawTarget === null) return false
-    return isGitDirTargetContainedAsync(canonicalRoot, rawTarget, allowedIoRoots)
+    if (rawTarget === null) return null
+    const contained = await isGitDirTargetContainedAsync(canonicalRoot, rawTarget, allowedIoRoots)
+    return contained ? canonicalRoot : null
+}
+
+/**
+ * Boolean wrapper around `resolveSafeLocalGitRootAsync`.
+ */
+export async function verifySafeLocalGitDirAsync(
+    repoRoot: string,
+    allowedIoRoots?: readonly string[]
+): Promise<boolean> {
+    return (await resolveSafeLocalGitRootAsync(repoRoot, allowedIoRoots)) !== null
 }
 
 /**
@@ -184,7 +191,8 @@ export async function loadGitAllowedPathsAsync(
     relSubpath: string,
     allowedIoRoots?: readonly string[]
 ): Promise<GitAllowedPathSet | null> {
-    if (!(await verifySafeLocalGitDirAsync(repoRoot, allowedIoRoots))) {
+    const canonicalRoot = await resolveSafeLocalGitRootAsync(repoRoot, allowedIoRoots)
+    if (canonicalRoot === null) {
         return null
     }
     const args = [
@@ -202,8 +210,8 @@ export async function loadGitAllowedPathsAsync(
     }
     try {
         const { stdout } = await execFileAsync('git', args, {
-            cwd: repoRoot,
-            env: buildRepoMapGitEnv(repoRoot),
+            cwd: canonicalRoot,
+            env: buildRepoMapGitEnv(canonicalRoot),
             windowsHide: true,
             timeout: GIT_LS_FILES_TIMEOUT_MS,
             maxBuffer: GIT_LS_FILES_MAX_BUFFER,

@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 import { logger } from '../../../utils/logger.js'
-import { buildRepoMapGitEnv, verifySafeLocalGitDirAsync } from './git-files.js'
+import { buildRepoMapGitEnv, resolveSafeLocalGitRootAsync } from './git-files.js'
 import { trimLeadingAndTrailingSlashes } from './scanner.js'
 import type { GitRecencyEntry, GitRecencyResult } from './types.js'
 
@@ -73,7 +73,8 @@ export async function fetchGitRecencyAsync(
     repoRoot: string,
     allowedIoRoots?: readonly string[]
 ): Promise<GitRecencyResult> {
-    if (!(await verifySafeLocalGitDirAsync(repoRoot, allowedIoRoots))) {
+    const canonicalRoot = await resolveSafeLocalGitRootAsync(repoRoot, allowedIoRoots)
+    if (canonicalRoot === null) {
         return {
             gitAvailable: false,
             byFile: new Map<string, GitRecencyEntry>(),
@@ -101,12 +102,12 @@ export async function fetchGitRecencyAsync(
                 GIT_LOG_COMMIT_WINDOW,
             ],
             {
-                cwd: repoRoot,
+                cwd: canonicalRoot,
                 encoding: 'utf8',
                 timeout: GIT_TIMEOUT_MS,
                 maxBuffer: GIT_MAX_BUFFER_BYTES,
                 windowsHide: true,
-                env: buildRepoMapGitEnv(repoRoot),
+                env: buildRepoMapGitEnv(canonicalRoot),
             }
         )
         return parseGitRecencyOutput(stdout)

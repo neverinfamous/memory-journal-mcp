@@ -15,7 +15,7 @@ import { logger } from '../../../../utils/logger.js'
 import { fenceNonCanonicalRefOrKey } from '../../../../utils/security-utils.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 import { sliceUntrustedInline } from '../../fencing-helpers.js'
-import { getSanitizedGitEnv } from '../../../tools/git-workdir.js'
+import { buildRepoMapGitEnv, resolveSafeLocalGitRootAsync } from '../../repo-map/git-files.js'
 import { clipPreview } from './preview-helpers.js'
 import { isPathContained } from '../../repo-map/scanner.js'
 import { CODE_MAP_CANDIDATES } from '../../repo-map/types.js'
@@ -205,13 +205,20 @@ export function formatBriefingLocalTime(now = new Date()): string {
 export async function fetchGitHistoryFromRepoAsync(
     root: string,
     commitCount: number,
-    fence = true
+    fence = true,
+    allowedIoRoots?: readonly string[]
 ): Promise<GitHistorySummary> {
+    const canonicalRoot = await resolveSafeLocalGitRootAsync(root, allowedIoRoots)
+    if (canonicalRoot === null) {
+        throw new Error('Repository .git directory failed safety verification.')
+    }
     const fetchLimit = Math.max(1, commitCount) + BADGE_NOISE_FETCH_BUFFER
     const { stdout } = await execFileAsync(
         'git',
         [
             '--no-optional-locks',
+            '-c',
+            'core.fsmonitor=false',
             'log',
             '-n',
             String(fetchLimit),
@@ -219,11 +226,11 @@ export async function fetchGitHistoryFromRepoAsync(
             '--format=%h%x1f%s%x1f%(trailers:key=History-Impact,valueonly=true,separator=,)',
         ],
         {
-            cwd: root,
+            cwd: canonicalRoot,
             encoding: 'utf-8',
             timeout: 3000,
             windowsHide: true,
-            env: getSanitizedGitEnv(),
+            env: buildRepoMapGitEnv(canonicalRoot),
         }
     )
     return parseGitCommitLines(stdout, commitCount, fence)

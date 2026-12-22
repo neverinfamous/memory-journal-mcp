@@ -1889,10 +1889,24 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             fs.symlinkSync(outsideGit, path.join(symlinkRepo, '.git'), linkType)
             expect(await verifySafeLocalGitDirAsync(symlinkRepo)).toBe(false)
 
-            // Regular .git file with UNC, device prefix, ADS, or escaping relative gitdir: must be rejected.
+            // Regular .git file with UNC, mixed-slash UNC, device prefix, ADS, or escaping relative gitdir: must be rejected.
             fs.writeFileSync(
                 path.join(uncRepo, '.git'),
                 'gitdir: \\\\attacker.example\\share\\git\n',
+                'utf8'
+            )
+            expect(await verifySafeLocalGitDirAsync(uncRepo, [allowedRoot])).toBe(false)
+
+            fs.writeFileSync(
+                path.join(uncRepo, '.git'),
+                'gitdir: \\/attacker.example/share/git\n',
+                'utf8'
+            )
+            expect(await verifySafeLocalGitDirAsync(uncRepo, [allowedRoot])).toBe(false)
+
+            fs.writeFileSync(
+                path.join(uncRepo, '.git'),
+                'gitdir: /\\attacker.example/share/git\n',
                 'utf8'
             )
             expect(await verifySafeLocalGitDirAsync(uncRepo, [allowedRoot])).toBe(false)
