@@ -452,7 +452,7 @@ function queryCompactionAndOrphans(
     }
 }
 
-/** Build a deterministic, bounded NREM consolidation plan in a single read-only pass. */
+/** Build a deterministic, bounded NREM consolidation plan via bounded read-only queries. */
 export function buildConsolidationPlan(
     db: Database,
     options: ConsolidationPlanOptions = {}

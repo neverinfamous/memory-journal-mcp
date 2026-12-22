@@ -1,5 +1,5 @@
 /**
- * Repo Map — Single-Pass Cached Git Recency Overlay
+ * Repo Map — Single-Pass Git Recency Overlay
  *
  * [INTENT] Computes latest commit SHA + short date per file and newest date per
  * ancestor directory in a single bounded `git log` invocation (zero per-file forks).
@@ -82,6 +82,7 @@ export async function fetchGitRecencyAsync(
         }
     }
     try {
+        // [INVARIANT] Neutralize diff.orderFile/quotepath/renames so parseGitRecencyOutput receives unescaped paths newest-commit-first.
         const { stdout } = await execFileAsync(
             'git',
             [

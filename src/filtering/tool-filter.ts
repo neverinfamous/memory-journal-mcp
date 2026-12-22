@@ -88,7 +88,6 @@ function isGroup(name: string): boolean {
     return resolveToolGroup(name) !== undefined
 }
 
-/** Check if a string is a valid meta-group name. */
 function isMetaGroup(name: string): name is MetaGroup {
     return Object.hasOwn(META_GROUPS, name)
 }

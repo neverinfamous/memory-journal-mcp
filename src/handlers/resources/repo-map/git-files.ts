@@ -134,9 +134,7 @@ export async function resolveSafeLocalGitRootAsync(
     return contained ? canonicalRoot : null
 }
 
-/**
- * Boolean wrapper around `resolveSafeLocalGitRootAsync`.
- */
+/** Boolean wrapper around `resolveSafeLocalGitRootAsync`. */
 export async function verifySafeLocalGitDirAsync(
     repoRoot: string,
     allowedIoRoots?: readonly string[]

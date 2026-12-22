@@ -150,6 +150,7 @@ function extractParenBody(source, openParenIdx) {
             if (ch === quote) quote = null
             continue
         }
+        // [BOUNDARY] Abort at closing Markdown code fences so unclosed calls do not scan into prose.
         if (ch === '`' && next === '`' && source[i + 2] === '`') {
             return null
         }

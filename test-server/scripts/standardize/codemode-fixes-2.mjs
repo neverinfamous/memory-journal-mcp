@@ -127,6 +127,7 @@ export function applyCodemodeFixes2(file, fixedContent) {
     );
   }
   if (file === 'test-cm-admin-projects.md') {
+    // [INVARIANT] Must run before the next replace, which matches the normalized register.project?.name assignment.
     fixedContent = fixedContent.replace(/const pNum = register\.projectNumber/g, "const pNum = register.project?.name");
     fixedContent = fixedContent.replace(
       /\/\/ Test code \(if ALLOWED_IO_ROOTS excludes \/tmp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root\):\r?\n\/\/ 1\. Register project\r?\nconst register = await mj\.admin\.registerProject\(\{\r?\n {2}name: 'test-codemode-project',\r?\n {2}absolute_path: '\/tmp\/test-codemode-project',\r?\n {2}project_number: 99991\r?\n\}\)\r?\nconst pNum = register\.project\?\.name/,

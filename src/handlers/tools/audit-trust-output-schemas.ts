@@ -1,6 +1,5 @@
 /**
  * Output Zod schemas for `record_audit_run`, `get_audit_trust`, and `list_audit_runs`.
- * Extracted from `audit-trust-schemas.ts` to keep schema modules below the 470-line watch list.
  */
 
 import { z } from 'zod'

@@ -70,11 +70,11 @@ export interface SystemContext {
     testHealth: TestHealth | null
     /** Compact filter summary, e.g. "codemode (1/70)", or null when all tools exposed */
     filterSummary: string | null
-    /** Whether the system is in a read-only state (admin tools disabled) */
+    /** Whether the active tool filter permits zero mutating operations */
     isReadonly: boolean
     /** Count of ALLOWED_IO_ROOTS entries */
     ioRootCount: number
-    /** Whether code-map.md exists in the project root */
+    /** Whether a standard code-map.md candidate exists under the project root */
     hasCodeMap: boolean
     /** Relative POSIX path to detected code-map.md, if any */
     codeMapPath: string | null
@@ -340,9 +340,7 @@ async function resolveTargetRootForSummary(
     }
 }
 
-/**
- * Build system-level context asynchronously for briefing reads.
- */
+/** Build system-level context asynchronously for briefing reads. */
 export async function buildBriefingSystemSummary(
     config?: BriefingConfig,
     filterConfig?: ToolFilterConfig | null,

@@ -98,6 +98,7 @@ async function resolveGitRecencyCached(
 
 async function validateRepoRootPathAsync(params: GenerateRepoMapParams): Promise<string> {
     const roots = params.allowedIoRoots ?? []
+    // [BOUNDARY] Never self-authorize UNC/Win32 device paths when enforceAllowedRoots is false; require explicit allowedIoRoots membership.
     const safeRoots =
         params.enforceAllowedRoots === true
             ? [...roots]

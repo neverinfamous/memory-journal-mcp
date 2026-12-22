@@ -297,6 +297,7 @@ export function parseRecordAuditRunInput(
     promoteAliasField(params, out, 'audited_at', 'auditedAt', undefined, omitted)
     if (typeof out['head_sha'] === 'string') out['head_sha'] = out['head_sha'].trim()
     if (typeof out['audit_kind'] === 'string') out['audit_kind'] = out['audit_kind'].trim()
+    // [INVARIANT] Skip trim when control chars are present so leading/trailing \n or \t cannot be stripped before StrictAuditModelSchema rejects them (shared guard at list_audit_runs).
     if (typeof out['model'] === 'string' && !AUDIT_MODEL_CONTROL_RE.test(out['model'])) {
         out['model'] = out['model'].trim()
     }

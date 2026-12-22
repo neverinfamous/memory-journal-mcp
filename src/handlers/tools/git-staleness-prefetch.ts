@@ -61,6 +61,7 @@ export function resolveSafeStalenessAnchorFile(
     return { relAnchorFile, fullPath }
 }
 
+// [INTENT] Returns true if the anchor is missing (ENOENT), false if it exists inside realRoot; throws on symlink or root escape.
 export async function assertAnchorWithinRealWorkspaceRoot(
     resolvedRoot: string,
     fullPath: string,
@@ -338,6 +339,7 @@ export function buildPrefetchedCommitCounter(
             if (c.paths.has(target)) hits++
             else if (c.truncated) sawTruncated = true
         }
+        // [INVARIANT] Fall back to per-anchor git only when 0 hits may be a truncation false negative; hits > 0 already proves staleness.
         if (hits === 0 && (sawTruncated || (windowTruncated && sinceMs <= oldestMs))) return undefined
         return Math.min(hits, maxCommitsPerAnchor)
     }

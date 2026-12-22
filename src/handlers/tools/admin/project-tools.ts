@@ -138,6 +138,7 @@ function buildRegisteredProjectMutation(params: {
     return { projectRef, keyChange }
 }
 
+// [BOUNDARY] Network transport partitions out-of-root registry entries into hidden* maps so callers cannot discover or wipe them while keeping collision checks.
 function resolveMutatingProjectRegistries(context: ToolContext): {
     diskConfig: Record<string, unknown>
     visibleDiskRegistry: RegistryMap

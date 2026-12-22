@@ -19,9 +19,6 @@ import { isRecord } from '../../utils/type-guards.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { sanitizePromptTarget } from './adversarial-helpers.js'
 
-/**
- * Extract the configured `project_number` from a registry entry, if present
- */
 function getProjectNumber(entry: unknown): number | undefined {
     if (
         typeof entry === 'object' &&

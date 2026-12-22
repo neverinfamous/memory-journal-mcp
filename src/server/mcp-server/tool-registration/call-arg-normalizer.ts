@@ -355,6 +355,7 @@ function runArgInterceptionForCall(
         return undefined
     }
 
+    // [BOUNDARY] applyArgInterceptions must remain synchronous while the module-global registry slot is bound; forceBindRegistry blocks host fallback on network transports.
     const prevRegistryState = captureActiveProjectRegistryState()
     setActiveProjectRegistry(projectRegistry, forceBindRegistry)
     let intercept: ReturnType<typeof applyArgInterceptions>

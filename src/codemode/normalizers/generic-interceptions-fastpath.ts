@@ -126,6 +126,7 @@ function isCleanCanonicalMutationRecord(obj: Record<string, unknown>, isUpdate: 
     return isValidSortByValue(obj['sort_by']) && isValidValidationStatusField(obj['validation_status'])
 }
 
+// [INVARIANT] Conservatively return false whenever any slow-path alias rewrite, scope pairing, anchor healing, or validation error applies.
 export function isCleanCanonicalGenericRecord(obj: Record<string, unknown>, methodName: string): boolean {
     if (EXECUTE_METHODS.has(methodName)) return isCleanCanonicalExecuteRecord(obj)
     if (CREATE_ENTRY_METHODS.has(methodName)) return isCleanCanonicalMutationRecord(obj, false)

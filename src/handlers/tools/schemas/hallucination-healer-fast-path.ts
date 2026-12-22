@@ -138,6 +138,7 @@ function hasCleanTagList(tags: unknown): boolean {
             return false
         }
         const trimmed = t.trim().toLowerCase()
+        // [INTENT] Special tags and entry-type aliases bail out of fast path so healAgentHallucinations runs normalization/routing.
         if (
             trimmed !== t ||
             trimmed === 'session-summary' ||
@@ -195,6 +196,7 @@ export function isCanonicalDirectAgentRecord(
     }
 
     const rawWs = obj['workspace_id']
+    // [INVARIANT] Omitting workspace_id bypasses healing only for ID-scoped calls when project_number and MCP_WORKSPACE_ID are both unset so scope injection/reconciliation is never skipped.
     if (rawWs === undefined) {
         if (
             !(hasEntryId || hasEntryIds) ||

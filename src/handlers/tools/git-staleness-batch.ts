@@ -1,6 +1,5 @@
 /**
  * Batch target resolution and anchor status filtering helpers for `check_entry_staleness`.
- * Extracted to keep `git-staleness.ts` well below the 470-line watch-list ceiling.
  */
 
 import type { AnchorStatus, ToolHandlerConfig } from '../../types/index.js'
@@ -68,7 +67,7 @@ export function resolveBatchTargetsByWorkspace(
     }
 }
 
-/** Filter pre-built anchor jobs by requested `status_filter` (`'pending'` or `'stale'`). */
+/** Filter pre-built anchor jobs by `status_filter` (`'pending'`, `'stale'`, or `'all'`/`undefined` for an unfiltered copy). */
 export function filterAnchorJobsByStatus<
     T extends { anchor: { status: AnchorStatus } },
 >(jobs: readonly T[], statusFilter: StalenessStatusFilter | undefined): T[] {

@@ -88,7 +88,7 @@ export const AUDIT_URI_KEY_PAIRS: readonly { key: string; baseKey: string }[] = 
     return pairs
 })()
 
-/** Lazily yield `(rawKey, canonicalKey, value)` entries in canonical `AUDIT_URI_KEY_PAIRS` precedence order. */
+/** Lazily yield `{ key, baseKey, val }` entries in canonical `AUDIT_URI_KEY_PAIRS` precedence order. */
 export function* iterAuditUriEntries(
     rec: Record<string, unknown>
 ): IterableIterator<{ key: string; baseKey: string; val: unknown }> {
@@ -462,6 +462,7 @@ export function findMemoryUriInArgs(args: unknown, allowBareBriefing = false): s
             const lower = trimmed.toLowerCase()
             if (lower === 'memory-journal-mcp' || lower === 'memory-journal') continue
         }
+        // [BOUNDARY] Return on the first non-empty string URI key (even if undefined) so decoy lower-precedence keys cannot override primary-key precedence.
         return canonicalizeMemorySchemeUri(val, allowBareBriefing)
     }
     return undefined

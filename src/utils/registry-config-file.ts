@@ -141,6 +141,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     }
     const { content: raw, stat } = safe
     const cached = registryFileCache.get(resolved)
+    // [INVARIANT] Truncate to integer ms to match Number(preStat.mtimeMs) from BigIntStats so stat-cache hits stay aligned.
     const statMtimeMs = Math.trunc(stat.mtimeMs)
     if (
         cached?.parsed !== undefined &&

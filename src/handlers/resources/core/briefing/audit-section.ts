@@ -240,6 +240,7 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
         return inflight
     }
     params.signalStarted()
+    // [INVARIANT] Skip caching if clearBriefingAssuranceCache() bumps cacheEpoch in flight or the git probe degrades.
     const requestEpoch = cacheEpoch
     const loader = computeBriefingAuditAssuranceAsync(
         params.db,
