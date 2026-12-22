@@ -6,7 +6,7 @@ import { resourceWorkspace, sliceUntrustedInline, type BriefingConfig } from '..
 import { extractPreview } from '../resources/core/briefing/preview-helpers.js'
 
 /**
- * Build a concise analytics signal string for injection into standup/retro prompts.
+ * Build a concise analytics signal string for injection into standup/retro/weekly-digest prompts.
  * Returns empty string when no digest is available (graceful degradation).
  */
 export function buildDigestSignalForPrompt(db: IDatabaseAdapter, workspaceId?: string): string {

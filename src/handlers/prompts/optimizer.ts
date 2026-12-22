@@ -1,5 +1,7 @@
 /**
  * Memory Journal MCP Server - Optimizer Prompt Definitions
+ * [BOUNDARY] Requires admin scope (`requiresAdminScope: true`) and defaults to
+ * cross-workspace (`'*'`) reads when `project` is omitted.
  *
  * Prompts: optimize-journal, cms-rem-supervisor
  */
