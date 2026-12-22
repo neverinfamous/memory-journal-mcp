@@ -17,7 +17,10 @@ import {
     evaluateGitAuditTrust,
 } from '../../handlers/tools/audit-trust-scoring.js'
 import { logger } from '../../utils/logger.js'
-import { findProjectNumberConflict } from '../../utils/project-registry-guards.js'
+import {
+    findProjectNumberConflict,
+    isForbiddenProjectKey,
+} from '../../utils/project-registry-guards.js'
 import { readCachedConfigObject } from '../../utils/registry-config-file.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { findBestMatchingPathEntry, findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
@@ -321,7 +324,14 @@ export function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustReque
     if (cwd.length === 0 || cwd.length > 4096) return null
     const out: StagedAuditTrustRequest = { cwd }
     if (raw['workspaceId'] !== undefined) {
-        if (typeof raw['workspaceId'] !== 'string' || raw['workspaceId'].length > 255) return null
+        if (
+            typeof raw['workspaceId'] !== 'string' ||
+            raw['workspaceId'].length > 255 ||
+            isForbiddenProjectKey(raw['workspaceId']) ||
+            raw['workspaceId'].trim() === '*'
+        ) {
+            return null
+        }
         out.workspaceId = raw['workspaceId']
     }
     if (raw['projectNumber'] !== undefined) {

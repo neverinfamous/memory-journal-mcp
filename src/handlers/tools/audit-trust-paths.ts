@@ -92,8 +92,9 @@ function buildWeightAlloc(
 
 /**
  * Resolve deterministic trust weights from the effective `audit_profile`.
- * Preserves `dynamic-test > coreEach > test-audit > otherSuppEach` across all profile
- * cardinalities `N >= 1` while keeping Modes 1 & 2 100% backward-compatible:
+ * Preserves `dynamic-test > coreEach > test-audit > otherSuppEach` across Modes 3–4 and larger
+ * cardinalities while keeping Modes 1 & 2 backward-compatible (Mode 1 `N=1`: `0.20 > 0.1375`,
+ * Mode 2 `N=2`: `0.15 > 0.10` intentionally invert `otherSuppEach > coreEach`):
  * - Mode 1 (`!dyn && !test`): `0.25 + 0.55 Big4 + 0.20 / N`
  * - Mode 2 (`dyn && !test`): `0.25 + 0.40 Big4 + 0.20 dynamic-test + 0.15 / (N-1)` (`0.35` if `N=1`)
  * - Mode 3 (`!dyn && test`): `0.25 + 0.52 Big4 + 0.12 test-audit + 0.11 / (N-1)` (`0.61 + 0.14` if `N=1`)
@@ -104,10 +105,12 @@ export function resolveAuditWeightAllocation(profile: readonly string[]): AuditW
     const hasDyn = profileSet.has(RUNTIME_DYNAMIC_TEST_AUDIT)
     const hasTest = profileSet.has(AUTOMATED_TEST_AUDIT)
     if (!hasDyn && !hasTest) {
+        // [INVARIANT] Mode 1 preserves backward-compatible 0.20/N supplementary allocation (0 when N === 0).
         const n = profileSet.size
         return buildWeightAlloc(false, false, CORE_AUDIT_TOTAL_WEIGHT, 0, 0, n > 0 ? SUPPLEMENTARY_TOTAL_WEIGHT : 0, n, profileSet)
     }
     if (hasDyn && !hasTest) {
+        // [INVARIANT] Mode 2 preserves backward-compatible 0.15/(N-1) supplementary allocation (0.35 runtime when N === 1).
         const other = profileSet.size - 1
         const rt = other > 0 ? RUNTIME_TEST_WEIGHT : RUNTIME_TEST_WEIGHT + SUPPLEMENTARY_WITH_RUNTIME_TOTAL_WEIGHT
         return buildWeightAlloc(true, false, CORE_AUDIT_WITH_RUNTIME_TOTAL_WEIGHT, rt, 0, other > 0 ? SUPPLEMENTARY_WITH_RUNTIME_TOTAL_WEIGHT : 0, other, profileSet)

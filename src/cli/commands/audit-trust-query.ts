@@ -29,7 +29,7 @@ import {
     readBoundedStdin,
     withScopedSqlCipherEnv,
 } from './audit-trust-env.js'
-import { stripAnsiAndControlChars } from './cli-output.js'
+import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 
 const MAX_QUERY_WORKSPACES = 64
 
@@ -144,9 +144,7 @@ function resolveQueryDbAndRegistry(
     try {
         configObj = readCachedConfigObject(resolvedConfigFile)
     } catch (err: unknown) {
-        throw new ValidationError(
-            `Failed to read config file '${resolvedConfigFile}': ${err instanceof Error ? err.message : String(err)}`
-        )
+        throw new ValidationError(`Failed to read config file: ${formatCliError(err)}`)
     }
     // [INVARIANT] readCachedConfigObject returns undefined on ENOENT; fail closed for explicit configs.
     if (hasExplicitConfig && configObj === undefined) {

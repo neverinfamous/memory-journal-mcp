@@ -20,6 +20,7 @@ import {
 import { ValidationError } from '../../types/errors.js'
 import type { ProjectRegistryEntry } from '../../types/index.js'
 import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
     isForbiddenProjectKey,
     parseAuditMatchersRecord,
     parseAuditProfileArray,
@@ -32,19 +33,11 @@ export const MAX_CLI_PATH_LENGTH = 4096
 const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
 const WIN_NT_OBJ_PREFIX_RE = /^[\\/]\?\?[\\/]/
 
-function hasAsciiControlChar(value: string): boolean {
-    for (let i = 0; i < value.length; i++) {
-        const c = value.charCodeAt(i)
-        if (c < 0x20 || c === 0x7f) return true
-    }
-    return false
-}
-
 export function isSafeCliPath(p: string): boolean {
     return (
         p.length > 0 &&
         p.length <= MAX_CLI_PATH_LENGTH &&
-        !hasAsciiControlChar(p) &&
+        !PROJECT_KEY_CONTROL_CHAR_RE.test(p) &&
         !WIN_DRIVE_RELATIVE_RE.test(p) &&
         !WIN_NT_OBJ_PREFIX_RE.test(p) &&
         !hasUncOrWinDevicePrefix(p, []) &&

@@ -20,10 +20,15 @@ export function findForbiddenRawAuditMatcherKey(params: unknown): string | undef
     return undefined
 }
 
-const AuditMatchersRecordSchemaMcp = z.record(
-    z.string().max(64),
-    z.array(z.string().max(512)).max(32)
-)
+const AuditMatchersRecordSchemaMcp = z
+    .record(z.string().max(64), z.array(z.string().max(512)).max(32))
+    .refine(
+        (obj) => {
+            const n = Object.keys(obj).length
+            return n >= 1 && n <= 32
+        },
+        { error: 'audit_matchers must contain between 1 and 32 entries.' }
+    )
 
 /**
  * [INVARIANT] Reject own `__proto__`/`constructor`/`prototype` keys before Zod v4

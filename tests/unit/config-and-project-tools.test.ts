@@ -17,6 +17,10 @@ import {
 import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
 import { getLifecycleTools } from '../../src/handlers/tools/admin/lifecycle-tools.js'
 import { getMiscTools } from '../../src/handlers/tools/admin/misc-tools.js'
+import {
+    RegisterProjectSchemaMcp,
+    UpdateProjectSchemaMcp,
+} from '../../src/handlers/tools/admin/schemas/project-schemas.js'
 import { SearchAuditLogSchema } from '../../src/handlers/tools/admin/schemas/project-and-ops-schemas.js'
 import { callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
@@ -1211,6 +1215,39 @@ describe('ConfigManager & Configuration Tools', () => {
                 vi.resetModules()
                 nowSpy.mockRestore()
             }
+        })
+
+        it('rejects empty and oversized audit_matchers maps in MCP schemas (1..32 keys)', () => {
+            expect(
+                RegisterProjectSchemaMcp.safeParse({
+                    name: 'alpha',
+                    absolute_path: tmpDir,
+                    audit_matchers: {},
+                }).success
+            ).toBe(false)
+            expect(
+                UpdateProjectSchemaMcp.safeParse({
+                    name: 'alpha',
+                    audit_matchers: {},
+                }).success
+            ).toBe(false)
+            const tooMany: Record<string, string[]> = {}
+            for (let i = 0; i < 33; i++) {
+                tooMany[`custom-audit-${String(i)}`] = ['src']
+            }
+            expect(
+                RegisterProjectSchemaMcp.safeParse({
+                    name: 'alpha',
+                    absolute_path: tmpDir,
+                    audit_matchers: tooMany,
+                }).success
+            ).toBe(false)
+            expect(
+                UpdateProjectSchemaMcp.safeParse({
+                    name: 'alpha',
+                    audit_matchers: { 'doc-audit': ['docs'] },
+                }).success
+            ).toBe(true)
         })
     })
 })

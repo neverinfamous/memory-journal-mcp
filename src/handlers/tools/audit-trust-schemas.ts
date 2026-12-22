@@ -82,6 +82,28 @@ const eqModel = (a: unknown, b: unknown): boolean =>
     !AUDIT_MODEL_CONTROL_RE.test(b) &&
     a.trim() === b.trim()
 
+const FINDING_COUNT_KEYS = ['critical', 'high', 'moderate', 'low'] as const
+
+const eqFindingCounts = (a: unknown, b: unknown): boolean => {
+    if (!isRecord(a) || !isRecord(b)) return false
+    try {
+        const na = normalizeFindingCountsAliases(a)
+        const nb = normalizeFindingCountsAliases(b)
+        for (const k of [...Object.keys(na), ...Object.keys(nb)]) {
+            if (!(FINDING_COUNT_KEYS as readonly string[]).includes(k)) return false
+        }
+        for (const k of FINDING_COUNT_KEYS) {
+            const va = na[k]
+            const vb = nb[k]
+            if (va === undefined && vb === undefined) continue
+            if (!eqScalar(va, vb)) return false
+        }
+        return true
+    } catch {
+        return false
+    }
+}
+
 const StrictAuditModelSchema = z
     .string()
     .max(MAX_AUDIT_MODEL_LEN)
@@ -283,8 +305,8 @@ export function parseRecordAuditRunInput(
     promoteAliasField(params, out, 'head_sha', 'commit', eqSha, omitted)
     promoteAliasField(params, out, 'pass_count', 'passCount', eqScalar, omitted)
     promoteAliasField(params, out, 'pass_count', 'passes', eqScalar, omitted)
-    promoteAliasField(params, out, 'open_counts', 'openCounts', undefined, omitted)
-    promoteAliasField(params, out, 'fixed_counts', 'fixedCounts', undefined, omitted)
+    promoteAliasField(params, out, 'open_counts', 'openCounts', eqFindingCounts, omitted)
+    promoteAliasField(params, out, 'fixed_counts', 'fixedCounts', eqFindingCounts, omitted)
     if (isRecord(out['open_counts'])) {
         out['open_counts'] = normalizeFindingCountsAliases(out['open_counts'])
     }

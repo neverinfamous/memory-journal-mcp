@@ -38,6 +38,7 @@ import {
     readBoundedStdin,
     withScopedSqlCipherEnv,
 } from './audit-trust-env.js'
+import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 
 function resolveRecordDbAndRegistry(
     cwd: string,
@@ -57,9 +58,7 @@ function resolveRecordDbAndRegistry(
     try {
         configObj = readCachedConfigObject(resolvedConfigFile)
     } catch (err: unknown) {
-        throw new ValidationError(
-            `Failed to read config file '${resolvedConfigFile}': ${err instanceof Error ? err.message : String(err)}`
-        )
+        throw new ValidationError(`Failed to read config file: ${formatCliError(err)}`)
     }
     // [INVARIANT] readCachedConfigObject returns undefined on ENOENT; fail closed for explicit configs.
     if (hasExplicitConfig && configObj === undefined) {
@@ -219,6 +218,17 @@ function assertNoForbiddenNestedCountKeys(key: string, value: unknown): void {
     }
 }
 
+function formatRecordError(err: unknown): ReturnType<typeof formatHandlerError> {
+    const formatted = formatHandlerError(err)
+    return {
+        ...formatted,
+        error: stripAnsiAndControlChars(formatted.error, { preserveNewlines: true }),
+        ...(typeof formatted.suggestion === 'string'
+            ? { suggestion: stripAnsiAndControlChars(formatted.suggestion, { preserveNewlines: true }) }
+            : {}),
+    }
+}
+
 export async function recordAuditRunFromPayload(
     rawPayload: unknown
 ): Promise<Record<string, unknown>> {
@@ -277,7 +287,7 @@ export async function recordAuditRunFromPayload(
             restoreCipherEnv()
         }
     } catch (err: unknown) {
-        return { ...formatHandlerError(err) }
+        return { ...formatRecordError(err) }
     } finally {
         logger.setLevel(prevLevel)
     }
@@ -293,7 +303,7 @@ export async function runRecordStdinJsonCli(): Promise<void> {
             process.exitCode = 1
         }
     } catch (err: unknown) {
-        process.stdout.write(`${JSON.stringify(formatHandlerError(err))}\n`)
+        process.stdout.write(`${JSON.stringify(formatRecordError(err))}\n`)
         process.exitCode = 1
     }
 }

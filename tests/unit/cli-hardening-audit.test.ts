@@ -13,10 +13,14 @@ import {
 import { buildMcpServerEntry } from '../../src/cli/commands/init-clients.js'
 import {
     discoverDefaultConfigPath,
+    isSafeCliPath,
     parseEnvProjectRegistry,
     withScopedSqlCipherEnv,
 } from '../../src/cli/commands/audit-trust-env.js'
-import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
+import {
+    parseStdinAuditTrustRequest,
+    resolveStagedAuditTrustInProcess,
+} from '../../src/cli/commands/audit-trust.js'
 import { queryAuditRunsFromPayload } from '../../src/cli/commands/audit-trust-query.js'
 import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-record.js'
 import { redactConfig } from '../../src/cli/dump-config.js'
@@ -470,5 +474,29 @@ describe('CLI Hardening Audit Regression Tests', () => {
             expect(res.error).not.toContain('\x9b')
             expect(res.error).toContain('badkind')
         }
+    })
+
+    it('rejects forbidden/wildcard workspaceId in parseStdinAuditTrustRequest and C1/line-separator chars in isSafeCliPath', () => {
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: '__proto__' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: 'constructor' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: 'prototype' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: '*' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: 'bad\x1bws' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: 'valid-ws' })).not.toBeNull()
+        expect(isSafeCliPath('/repo/bad\u0085path')).toBe(false)
+        expect(isSafeCliPath('/repo/bad\u2028path')).toBe(false)
+        expect(isSafeCliPath('/repo/bad\u2029path')).toBe(false)
+    })
+
+    it('recordAuditRunFromPayload strips ANSI/C0/C1 sequences from error responses', async () => {
+        const dir = makeTempDir()
+        const payload = Object.create(null) as Record<string, unknown>
+        payload['cwd'] = dir
+        payload['bad\x1b[31mkey\x9b'] = 'x'
+        const res = await recordAuditRunFromPayload(payload)
+        expect(res['success']).toBe(false)
+        const errText = String(res['error'] ?? '')
+        expect(errText).not.toContain('\x1b')
+        expect(errText).not.toContain('\x9b')
     })
 })

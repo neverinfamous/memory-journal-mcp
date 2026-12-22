@@ -242,6 +242,7 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
                     mtimeMs: Math.trunc(stat.mtimeMs),
                     size: stat.size,
                     checkedAtMs: Date.now(),
+                    // [INVARIANT] structuredClone normalizes nested null-proto maps to plain objects (matching JSON.parse); consumers guard prototype keys.
                     parsed: deepFreezeRecord(structuredClone(config)),
                 })
             }

@@ -1309,4 +1309,29 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         const ok = parseRecordAuditRunInput({ ...base, audited_at: ' 2026-12-22T05:00:00Z ' })
         expect(ok.auditedAt).toBe('2026-12-22T05:00:00.000Z')
     })
+
+    it('accepts semantically identical open_counts/openCounts aliases regardless of key order or medium alias', () => {
+        const base = {
+            workspace_id: 'memory-journal-mcp',
+            project_number: 5,
+            audit_kind: 'code-quality',
+            scope_paths: ['src/index.ts'],
+            head_sha: 'a'.repeat(40),
+            pass_count: 1,
+            outcome: 'findings_open',
+        }
+        const ok = parseRecordAuditRunInput({
+            ...base,
+            open_counts: { low: 1, moderate: 2, high: 0, critical: 0 },
+            openCounts: { critical: 0, high: 0, medium: 2, low: 1 },
+        })
+        expect(ok.openCounts).toEqual({ critical: 0, high: 0, moderate: 2, low: 1 })
+        expect(() =>
+            parseRecordAuditRunInput({
+                ...base,
+                open_counts: { moderate: 2 },
+                openCounts: { medium: 3 },
+            })
+        ).toThrow(/Conflicting values/i)
+    })
 })
