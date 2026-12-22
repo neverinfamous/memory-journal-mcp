@@ -10,7 +10,6 @@ import { spawn } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseArgs } from 'node:util'
 import {
     hasSymlinkAncestorSync,
     isSafeCliPath,
@@ -20,121 +19,18 @@ import { isForbiddenProjectKey, isValidProjectPath } from '../src/utils/project-
 import { formatCliError, stripAnsiAndControlChars } from '../src/cli/commands/cli-output.js'
 import { defaultDbPath } from '../src/cli/default-paths.js'
 import { DatabaseAdapter } from '../src/database/sqlite-adapter/database-adapter.js'
-import {
-    BIG_FOUR_CORE_AUDIT_SET,
-    KNOWN_DOMAIN_AUDIT_SET,
-    inferAndValidateTier,
-} from '../src/handlers/tools/audit-trust-paths.js'
+import { inferAndValidateTier } from '../src/handlers/tools/audit-trust-paths.js'
 import { getSanitizedGitEnv } from '../src/handlers/tools/git-workdir.js'
 import { readCachedConfigObject, resolveRegistryConfigPath } from '../src/utils/registry-config-file.js'
-import { parseCanonicalPositiveInt } from '../src/utils/safe-positive-int.js'
 import { isRecord } from '../src/utils/type-guards.js'
-
-interface CliOptions {
-    apply: boolean
-    json: boolean
-    help: boolean
-    configPath?: string | undefined
-    dbPath?: string | undefined
-    workspaceId?: string | undefined
-    limit: number
-}
-
-interface CandidateBackfillRun {
-    entryId: number
-    workspaceId: string
-    projectNumber?: number | undefined
-    auditKind: string
-    tier: 'core' | 'supplementary' | 'domain'
-    scopePaths: string[]
-    headSha: string
-    passCount: number
-    outcome: 'converged'
-    auditedAt: string
-}
-
-const COMMIT_SHA_TOKEN_RE = /\b([0-9a-f]{7,40})\b/i
-
-function parseCliArgs(rawArgv: readonly string[]): CliOptions {
-    const parsed = parseArgs({
-        args: [...rawArgv],
-        options: {
-            apply: { type: 'boolean', default: false },
-            json: { type: 'boolean', default: false },
-            help: { type: 'boolean', short: 'h', default: false },
-            config: { type: 'string' },
-            db: { type: 'string' },
-            workspace: { type: 'string' },
-            limit: { type: 'string' },
-        },
-        strict: true,
-        allowPositionals: false,
-    })
-    const v = parsed.values
-    if (v.config !== undefined && v.config.trim() === '') throw new Error('Flag --config cannot be empty.')
-    if (v.db !== undefined && v.db.trim() === '') throw new Error('Flag --db cannot be empty.')
-    if (v.workspace !== undefined && v.workspace.trim() === '') throw new Error('Flag --workspace cannot be empty.')
-    let limit = 500
-    if (v.limit !== undefined) {
-        const parsedLimit = parseCanonicalPositiveInt(v.limit)
-        if (parsedLimit === undefined || parsedLimit > 5000) throw new Error('Flag --limit must be a positive integer between 1 and 5000.')
-        limit = parsedLimit
-    }
-    const resolveSafe = (raw: string, flag: string): string => {
-        const trimmed = raw.trim()
-        if (!isSafeCliPath(trimmed)) throw new Error(`Unsafe ${flag} path rejected.`)
-        return path.resolve(trimmed)
-    }
-    return {
-        apply: v.apply, json: v.json, help: v.help,
-        ...(v.config !== undefined ? { configPath: resolveSafe(v.config, '--config') } : {}),
-        ...(v.db !== undefined ? { dbPath: resolveSafe(v.db, '--db') } : {}),
-        ...(v.workspace !== undefined ? { workspaceId: v.workspace.trim() } : {}),
-        limit,
-    }
-}
-
-const AUDIT_KIND_SLUG_RE = /^[a-z][a-z0-9-]{1,63}$/
-const HEX_SHA_7_40_RE = /^[0-9a-f]{7,40}$/i
-const COMMIT_PREFIX_SHA_RE = /(?:commit|head|sha)[:\s]+`?([0-9a-f]{7,40})`?/i
-const HEX_SHA_40_RE = /^[0-9a-f]{40}$/
-
-function mapTagToAuditKind(tag: string): string | null {
-    const lower = tag.trim().toLowerCase()
-    if (!lower.endsWith('-audit')) return null
-    const stripped = lower.slice(0, -'-audit'.length)
-    if (BIG_FOUR_CORE_AUDIT_SET.has(stripped)) {
-        return stripped
-    }
-    if (KNOWN_DOMAIN_AUDIT_SET.has(lower) || lower === 'doc-audit') {
-        return lower
-    }
-    return AUDIT_KIND_SLUG_RE.test(lower) ? lower : null
-}
-
-function extractCandidateSha(autoContextRaw: unknown, content: string): string | null {
-    const parsedObj: unknown =
-        typeof autoContextRaw === 'string' && autoContextRaw.trim() !== ''
-            ? (() => {
-                  try {
-                      return JSON.parse(autoContextRaw)
-                  } catch {
-                      return null
-                  }
-              })()
-            : autoContextRaw
-    if (isRecord(parsedObj) && Array.isArray(parsedObj['commits'])) {
-        for (const item of parsedObj['commits']) {
-            if (typeof item === 'string' && HEX_SHA_7_40_RE.test(item.trim())) {
-                return item.trim()
-            }
-        }
-    }
-    const commitMatch = COMMIT_PREFIX_SHA_RE.exec(content)
-    if (commitMatch?.[1] !== undefined) return commitMatch[1]
-    const fallback = COMMIT_SHA_TOKEN_RE.exec(content)
-    return fallback?.[1] ?? null
-}
+import {
+    type CandidateBackfillRun,
+    type CliOptions,
+    HEX_SHA_40_RE,
+    extractCandidateSha,
+    mapTagToAuditKind,
+    parseCliArgs,
+} from './backfill-audit-runs-helpers.js'
 
 function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoPaths: Map<string, string> } { // [INVARIANT] dbPath: explicitConfig > DB_PATH > default config > defaultDbPath; skips symlink/invalid registry paths.
     const cfgFile = explicitConfig ?? resolveRegistryConfigPath()
@@ -348,7 +244,8 @@ async function collectCandidates(
         entryType: 'project_decision',
         tags: ['convergence'],
         limit: options.limit,
-        ...(options.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
+        // [INVARIANT] Omit --workspace -> scan all workspaces ('*'), never silently narrow to 'default'.
+        workspaceId: options.workspaceId ?? '*',
     })
     const getExisting = createExistingWorkspaceLookup(adapter)
     const validRepoRoots = new Map<string, string>()

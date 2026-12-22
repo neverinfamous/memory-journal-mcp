@@ -1,0 +1,175 @@
+import { execFileSync } from 'node:child_process'
+import * as crypto from 'node:crypto'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { NUMERIC_ID_KEY_SET } from '../../src/codemode/normalizers/generic-field-alias-tables.js'
+import { isCleanCanonicalGenericRecord } from '../../src/codemode/normalizers/generic-interceptions-fastpath.js'
+import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import {
+    buildPrefetchedCommitCounter,
+    resolveSafeStalenessAnchorFile,
+} from '../../src/handlers/tools/git-staleness-prefetch.js'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix: string): string {
+    const dir = path.join(os.tmpdir(), `${prefix}${crypto.randomUUID()}`)
+    fs.mkdirSync(dir, { recursive: true })
+    tempDirs.push(dir)
+    return dir
+}
+
+function initTempGitRepo(repoDir: string): string {
+    execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore' })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir, stdio: 'ignore' })
+    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: repoDir, stdio: 'ignore' })
+    fs.writeFileSync(path.join(repoDir, 'README.md'), '# temp repo\n', 'utf8')
+    execFileSync('git', ['add', 'README.md'], { cwd: repoDir, stdio: 'ignore' })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir, stdio: 'ignore' })
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim()
+}
+
+afterEach(() => {
+    for (const dir of tempDirs.splice(0, tempDirs.length)) {
+        fs.rmSync(dir, { recursive: true, force: true })
+    }
+})
+
+describe('Pass 201 code-quality audit regressions (H1, M1, M2)', () => {
+    it('H1: backfill-audit-runs scans all concrete workspaces when --workspace is omitted', async () => {
+        const root = makeTempDir('mj-p201-backfill-')
+        const repoDir = path.join(root, 'alpha-repo')
+        fs.mkdirSync(repoDir, { recursive: true })
+        const headSha = initTempGitRepo(repoDir)
+
+        const dbPath = path.join(root, 'test.db')
+        const configPath = path.join(root, 'config.json')
+        fs.writeFileSync(
+            configPath,
+            JSON.stringify({
+                db: dbPath,
+                projectRegistry: {
+                    'alpha-repo': { path: repoDir, project_number: 7 },
+                },
+            }),
+            'utf8'
+        )
+
+        const db = new DatabaseAdapter(dbPath)
+        await db.initialize()
+        try {
+            db.createEntry({
+                content: `Pass 3/3 convergence verified at ${headSha}`,
+                entryType: 'project_decision',
+                tags: ['code-quality-audit', 'convergence'],
+                workspaceId: 'alpha-repo',
+                projectNumber: 7,
+                autoContext: JSON.stringify({ commits: [headSha] }),
+            })
+        } finally {
+            db.close()
+        }
+
+        const childEnv: NodeJS.ProcessEnv = { ...process.env }
+        childEnv['DB_ENCRYPTION_KEY'] = ''
+        childEnv['MJ_DB_ENCRYPTION_KEY'] = ''
+        childEnv['PROJECT_REGISTRY'] = '{}'
+
+        const tsxBin = path.resolve(
+            process.cwd(),
+            'node_modules',
+            '.bin',
+            process.platform === 'win32' ? 'tsx.cmd' : 'tsx'
+        )
+        const scriptPath = path.resolve(process.cwd(), 'scripts', 'backfill-audit-runs.ts')
+        const rawAll = execFileSync(
+            process.platform === 'win32' ? 'cmd.exe' : tsxBin,
+            process.platform === 'win32'
+                ? ['/c', tsxBin, scriptPath, '--config', configPath, '--db', dbPath, '--json']
+                : [scriptPath, '--config', configPath, '--db', dbPath, '--json'],
+            { cwd: process.cwd(), env: childEnv, encoding: 'utf8' }
+        )
+        const parsedAll = JSON.parse(rawAll) as { candidateCount: number; candidates: Array<{ workspaceId: string; headSha: string; auditKind: string }> }
+        expect(parsedAll.candidateCount).toBe(1)
+        expect(parsedAll.candidates[0]?.workspaceId).toBe('alpha-repo')
+        expect(parsedAll.candidates[0]?.headSha).toBe(headSha)
+        expect(parsedAll.candidates[0]?.auditKind).toBe('code-quality')
+
+        const rawScoped = execFileSync(
+            process.platform === 'win32' ? 'cmd.exe' : tsxBin,
+            process.platform === 'win32'
+                ? ['/c', tsxBin, scriptPath, '--config', configPath, '--db', dbPath, '--workspace', 'alpha-repo', '--json']
+                : [scriptPath, '--config', configPath, '--db', dbPath, '--workspace', 'alpha-repo', '--json'],
+            { cwd: process.cwd(), env: childEnv, encoding: 'utf8' }
+        )
+        const parsedScoped = JSON.parse(rawScoped) as { candidateCount: number }
+        expect(parsedScoped.candidateCount).toBe(1)
+    })
+
+    it('M1: resolveSafeStalenessAnchorFile normalizes unnormalized relative and absolute paths for prefetch lookup', () => {
+        const repoRoot = makeTempDir('mj-p201-staleness-')
+        const counter = buildPrefetchedCommitCounter(
+            [{ date: '2026-12-22T10:00:00.000Z', files: [{ file: 'src/a.ts' }] }],
+            500,
+            20
+        )
+
+        const variants = [
+            'src/./a.ts',
+            'src/sub/../a.ts',
+            'src//a.ts',
+            path.join(repoRoot, 'src', 'a.ts'),
+        ]
+        for (const variant of variants) {
+            const { relAnchorFile } = resolveSafeStalenessAnchorFile(variant, repoRoot)
+            expect(relAnchorFile).toBe('src/a.ts')
+            expect(counter(relAnchorFile, '2026-12-21T00:00:00.000Z')).toBe(1)
+        }
+    })
+
+    it('M2: isCleanCanonicalGenericRecord rejects string target_project_number and covers all snake_case numeric ID keys', () => {
+        expect(
+            isCleanCanonicalGenericRecord(
+                {
+                    from_entry_id: 1,
+                    to_entry_id: 2,
+                    target_workspace_id: 'adamic',
+                    target_project_number: 'p16',
+                },
+                'link_entries'
+            )
+        ).toBe(false)
+        expect(
+            isCleanCanonicalGenericRecord(
+                {
+                    from_entry_id: 1,
+                    to_entry_id: 2,
+                    target_workspace_id: 'adamic',
+                    target_project_number: '0',
+                },
+                'link_entries'
+            )
+        ).toBe(false)
+        expect(
+            isCleanCanonicalGenericRecord(
+                {
+                    from_entry_id: 1,
+                    to_entry_id: 2,
+                    target_workspace_id: 'adamic',
+                    target_project_number: '16',
+                },
+                'link_entries'
+            )
+        ).toBe(false)
+
+        for (const key of NUMERIC_ID_KEY_SET) {
+            if (/[A-Z]/.test(key)) continue
+            expect(
+                isCleanCanonicalGenericRecord({ [key]: '123' }, 'link_entries'),
+                `Expected fast-path to return false for string ${key}`
+            ).toBe(false)
+        }
+    })
+})

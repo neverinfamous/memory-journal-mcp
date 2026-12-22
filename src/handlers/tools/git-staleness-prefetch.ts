@@ -57,9 +57,7 @@ export function resolveSafeStalenessAnchorFile(
         hasWinDrivePrefix && /^[A-Za-z]:/.test(resolvedRoot) && /^[A-Za-z]:/.test(fullPath)
             ? fullPath.charAt(0) + resolvedRoot.slice(1)
             : resolvedRoot
-    const relAnchorFile = hasWinDrivePrefix
-        ? path.relative(alignedRoot, fullPath).replace(/\\/g, '/')
-        : candidatePath
+    const relAnchorFile = path.relative(alignedRoot, fullPath).replace(/\\/g, '/') || '.'
     return { relAnchorFile, fullPath }
 }
 
