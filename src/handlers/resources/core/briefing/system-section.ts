@@ -206,7 +206,13 @@ async function loadCachedGitHistoryAsync(
         targetPath !== undefined && targetPath.length > 0
             ? targetPath
             : await resolveProjectRootAsync()
-    const cacheKey = `${normalizeCacheRoot(root)}::${String(commitCount)}`
+    const rootsKey =
+        allowedIoRoots !== undefined && allowedIoRoots.length > 0
+            ? [...new Set(allowedIoRoots.filter((r) => r.length > 0).map(normalizeCacheRoot))]
+                  .sort()
+                  .join('\0')
+            : ''
+    const cacheKey = `${normalizeCacheRoot(root)}::${String(commitCount)}::${rootsKey}`
     const summary = await loadWithTtlAndInFlight(cachedGitHistory, inflightGitHistory, cacheKey, async () => {
         try {
             if (process.env['VITEST']) return null
