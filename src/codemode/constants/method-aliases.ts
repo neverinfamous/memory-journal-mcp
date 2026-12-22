@@ -30,7 +30,7 @@ function nullProtoRecord<T = string>(
 const SHARED_PROJECT_ALIASES: Record<string, string> = nullProtoRecord(
     mapToTarget(
         [
-            'getProject', 'getProjectByName', 'get_project_by_name', 'getProjectByNumber',
+            'getProject', 'get_project', 'getProjectByName', 'get_project_by_name', 'getProjectByNumber',
             'get_project_by_number', 'findProject', 'find_project', 'mj_get_project', 'mjGetProject',
         ],
         'getProject'

@@ -153,11 +153,11 @@ export const RecordAuditRunSchemaMcp = z
             .enum(['converged', 'passed', 'findings_open'])
             .describe("Run outcome: 'converged' (>= 2 passes, 0 open including low), 'passed' (>= 1 pass, 0 open including low), or 'findings_open' (>= 1 open finding, including unfixed low)."),
         open_counts: FindingCountsMcpSchema.optional().describe(
-            'Unresolved open finding counts ({ critical, high, moderate, low }). Defaults to all 0 on converged/passed.'
+            'Unresolved open finding counts ({ critical, high, moderate, low }; accepts medium as alias for moderate). Defaults to all 0 on converged/passed.'
         ),
         openCounts: FindingCountsMcpSchema.optional().describe('Alias for open_counts.'),
         fixed_counts: FindingCountsMcpSchema.optional().describe(
-            'Optional telemetry counts of findings remediated during the run ({ critical, high, moderate, low }; never penalized).'
+            'Optional telemetry counts of findings remediated during the run ({ critical, high, moderate, low }; accepts medium as alias for moderate; never penalized).'
         ),
         fixedCounts: FindingCountsMcpSchema.optional().describe('Alias for fixed_counts.'),
         entry_id: relaxedNumber()
@@ -256,8 +256,10 @@ export function parseRecordAuditRunInput(
     promoteAliasField(params, out, 'workspace_id', 'repo', eqWs, omitted)
     promoteAliasField(params, out, 'workspace_id', 'repo_name', eqWs, omitted)
     promoteAliasField(params, out, 'project_number', 'projectNumber', eqScalar, omitted)
-    promoteAliasField(params, out, 'audit_kind', 'auditKind', undefined, omitted)
-    promoteAliasField(params, out, 'audit_kind', 'kind', undefined, omitted)
+    const eqTrim = (a: unknown, b: unknown): boolean =>
+        typeof a === 'string' && typeof b === 'string' ? a.trim() === b.trim() : a === b
+    promoteAliasField(params, out, 'audit_kind', 'auditKind', eqTrim, omitted)
+    promoteAliasField(params, out, 'audit_kind', 'kind', eqTrim, omitted)
     promoteAliasField(params, out, 'scope_paths', 'scopePaths', undefined, omitted)
     promoteAliasField(params, out, 'scope_paths', 'scope', undefined, omitted)
     promoteAliasField(params, out, 'head_sha', 'headSha', eqSha, omitted)
@@ -400,8 +402,10 @@ export function normalizeAuditReadAliases(
     promoteAliasField(raw, out, 'workspace_id', 'repo', sameWs, omitted)
     promoteAliasField(raw, out, 'workspace_id', 'repo_name', sameWs, omitted)
     promoteAliasField(raw, out, 'project_number', 'projectNumber', eqScalar, omitted)
-    promoteAliasField(raw, out, 'audit_kind', 'auditKind', undefined, omitted)
-    promoteAliasField(raw, out, 'audit_kind', 'kind', undefined, omitted)
+    const eqTrim = (a: unknown, b: unknown): boolean =>
+        typeof a === 'string' && typeof b === 'string' ? a.trim() === b.trim() : a === b
+    promoteAliasField(raw, out, 'audit_kind', 'auditKind', eqTrim, omitted)
+    promoteAliasField(raw, out, 'audit_kind', 'kind', eqTrim, omitted)
     promoteAliasField(raw, out, 'model', 'model_id', eqModel, omitted)
     promoteAliasField(raw, out, 'model', 'modelId', eqModel, omitted)
     if (typeof out['audit_kind'] === 'string' && out['audit_kind'].trim() !== '') {

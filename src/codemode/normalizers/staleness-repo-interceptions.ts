@@ -186,6 +186,12 @@ function normalizeAuditTrustArgs(
         const scopeCount = (hasSnakeScope ? 1 : 0) + (hasCamelScope ? 1 : 0) + (hasShortScope ? 1 : 0)
         if (scopeCount === 1 && obj['paths'] === undefined && obj['path'] === undefined) {
             const rawScope = hasSnakeScope ? obj['scope_paths'] : hasCamelScope ? obj['scopePaths'] : obj['scope']
+            if (typeof rawScope !== 'string' && !Array.isArray(rawScope)) {
+                return stalenessRepoErr(
+                    "🛠️ AUTONOMOUS HEALING: get_audit_trust 'paths' (or 'scope_paths'/'scope') must be a string or string array.",
+                    "Pass paths: ['src/foo.ts'] using repo-relative POSIX paths."
+                )
+            }
             obj['paths'] = Array.isArray(rawScope) ? rawScope : [rawScope]
             Reflect.deleteProperty(obj, 'scope_paths')
             Reflect.deleteProperty(obj, 'scopePaths')

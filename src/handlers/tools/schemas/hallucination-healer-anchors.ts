@@ -44,7 +44,7 @@ const ANCHOR_CONTAINER_ALIAS_KEYS = ['anchor', 'file_anchors', 'fileAnchors'] as
 function normalizeAnchorContainer(obj: Record<string, unknown>): boolean {
     let modified = false
     for (const aliasKey of ANCHOR_CONTAINER_ALIAS_KEYS) {
-        if (!(aliasKey in obj)) continue
+        if (!Object.hasOwn(obj, aliasKey)) continue
         const aliasVal = obj[aliasKey]
         if (obj['anchors'] === undefined && aliasVal !== undefined) {
             obj['anchors'] = aliasVal

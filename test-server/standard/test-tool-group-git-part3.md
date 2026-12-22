@@ -34,7 +34,7 @@
 
 ### Specific Domain Checks
 
-- **Monotonic Outcome & Tier Rules**: `outcome: "converged"` requires `pass_count >= 2` and `0` open findings (including `low`); `outcome: "passed"` requires `0` open findings (including `low`); `outcome: "findings_open"` requires `>= 1` open finding (including unfixed `low`); Big Four (`code-quality`, `comments`, `performance`, `security`) enforce `tier: "core"` while built-in `KNOWN_DOMAIN_AUDIT_SET` slugs (including non-`-audit` slugs `dynamic-test` and `fuzz-test` alongside `test-audit`) auto-infer `tier: "domain"` or `"supplementary"`, and `open_counts.medium` / `fixed_counts.medium` normalize to `moderate`.
+- **Monotonic Outcome & Tier Rules**: `outcome: "converged"` requires `pass_count >= 2` and `0` open findings (including `low`); `outcome: "passed"` requires `0` open findings (including `low`); `outcome: "findings_open"` requires `>= 1` open finding (including unfixed `low`); Big Four (`code-quality`, `comments`, `performance`, `security`) enforce `tier: "core"`, built-in `KNOWN_DOMAIN_AUDIT_SET` slugs (including non-`-audit` slugs `dynamic-test` and `fuzz-test` alongside `test-audit`) auto-infer `tier: "domain"` (while custom non-built-in slugs auto-infer `tier: "supplementary"`), and `open_counts.medium` / `fixed_counts.medium` normalize to `moderate`.
 - **Same-Workspace `entry_id` Ownership & Path Safety**: Passing a nonexistent, soft-deleted, or cross-workspace `entry_id` fails closed with `RESOURCE_NOT_FOUND` inside the `.immediate()` transaction; `scope_paths` and `paths` reject `..`, leading `/`, backslashes, drive letters, UNC prefixes, ADS colons, and control characters with `VALIDATION_ERROR`.
 
 ## 2. Integrity & Boundary Testing
