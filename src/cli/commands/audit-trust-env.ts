@@ -170,12 +170,18 @@ export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void 
 }
 
 export function discoverDefaultConfigPath(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
-    const envCfg = env['MEMORY_JOURNAL_CONFIG']?.trim()
-    if (envCfg !== undefined && envCfg !== '') {
-        if (!isSafeCliPath(envCfg)) {
+    const rawEnvCfg = env['MEMORY_JOURNAL_CONFIG']
+    if (rawEnvCfg !== undefined) {
+        if (rawEnvCfg.length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(rawEnvCfg)) {
             throw new ValidationError('Invalid MEMORY_JOURNAL_CONFIG path.')
         }
-        return path.resolve(cwd, envCfg)
+        const envCfg = rawEnvCfg.trim()
+        if (envCfg !== '') {
+            if (!isSafeCliPath(envCfg)) {
+                throw new ValidationError('Invalid MEMORY_JOURNAL_CONFIG path.')
+            }
+            return path.resolve(cwd, envCfg)
+        }
     }
     const home = os.homedir()
     const candidates = [

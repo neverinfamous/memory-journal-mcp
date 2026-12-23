@@ -10,6 +10,7 @@ import { addPlainTextOutputOptions } from '../../src/cli/option-groups.js'
 import { parseStdinAuditTrustRequest } from '../../src/cli/commands/audit-trust-stdin.js'
 import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
 import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-record.js'
+import { discoverDefaultConfigPath } from '../../src/cli/commands/audit-trust-env.js'
 import { resolveRegistryConfigPath } from '../../src/utils/registry-config-file.js'
 import { searchAction } from '../../src/cli/commands/search.js'
 import { analyticsStatsAction, analyticsInsightsAction } from '../../src/cli/commands/analytics.js'
@@ -216,5 +217,12 @@ describe('CLI Audit Hardening Regressions', () => {
         const recCfg = await recordAuditRunFromPayload({ cwd: dir, config_path: `\t${dir}/cfg.json` })
         expect(recCfg['success']).toBe(false)
         expect(String(recCfg['error'])).toMatch(/unsafe config_path/i)
+
+        expect(() =>
+            discoverDefaultConfigPath(dir, { MEMORY_JOURNAL_CONFIG: '\t/cfg.json' })
+        ).toThrow(/Invalid MEMORY_JOURNAL_CONFIG path/i)
+        expect(() =>
+            discoverDefaultConfigPath(dir, { MEMORY_JOURNAL_CONFIG: `C:\\${'a'.repeat(4100)}.json` })
+        ).toThrow(/Invalid MEMORY_JOURNAL_CONFIG path/i)
     })
 })

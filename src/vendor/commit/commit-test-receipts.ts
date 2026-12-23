@@ -35,10 +35,15 @@ const ReceiptSchema = z
   .strict();
 
 function getSanitizedGitEnv(): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env, GIT_OPTIONAL_LOCKS: '0' };
-  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) {
-    Reflect.deleteProperty(env, k);
+  const env: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|CONFIG_PARAMETERS|CONFIG_GLOBAL|CONFIG_SYSTEM)$/i.test(k)) {
+      env[k] = v;
+    }
   }
+  env['GIT_OPTIONAL_LOCKS'] = '0';
+  env['GIT_TERMINAL_PROMPT'] = '0';
+  env['GIT_CONFIG_NOSYSTEM'] = '1';
   return env;
 }
 
@@ -177,18 +182,50 @@ function hasForbiddenDirtyKey(rawObj: unknown): boolean {
   return false;
 }
 
-function writePromotedLinesAtomically(ledgerPath: string, existingSize: number, existingText: string, promotedLines: readonly string[]): boolean {
+function tryCompactLedgerAtomically(
+  ledgerPath: string,
+  expectedStat: { dev: number; ino: number; size: number },
+  existingText: string,
+  promotedLines: readonly string[],
+): 'compacted' | 'fallback' | 'failed' {
+  const kept = existingText.trim().split('\n').slice(-Math.max(1, KEEP_COMPACT_LINES - promotedLines.length));
+  kept.push(...promotedLines);
+  const tmpPath = `${ledgerPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmpPath, `${kept.join('\n')}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  const currentStat = fs.lstatSync(ledgerPath, { throwIfNoEntry: false });
+  const snapshotStillCurrent =
+    currentStat !== undefined &&
+    !currentStat.isSymbolicLink() &&
+    currentStat.isFile() &&
+    currentStat.dev === expectedStat.dev &&
+    currentStat.ino === expectedStat.ino &&
+    currentStat.size === expectedStat.size;
+  if (!snapshotStillCurrent) {
+    // Concurrent writer changed the ledger since snapshot; discard compaction temp and fall back to O_APPEND.
+    try { fs.unlinkSync(tmpPath); } catch { /* best-effort temp cleanup */ }
+    return 'fallback';
+  }
   try {
-    if (existingSize >= MAX_LEDGER_COMPACT_BYTES) {
-      const kept = existingText.trim().split('\n').slice(-Math.max(1, KEEP_COMPACT_LINES - promotedLines.length));
-      kept.push(...promotedLines);
-      const tmpPath = `${ledgerPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-      fs.writeFileSync(tmpPath, `${kept.join('\n')}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-      try { fs.renameSync(tmpPath, ledgerPath); } catch {
-        try { fs.unlinkSync(tmpPath); } catch { /* best-effort temp cleanup */ }
-        return false;
-      }
-      return true;
+    fs.renameSync(tmpPath, ledgerPath);
+    return 'compacted';
+  } catch {
+    try { fs.unlinkSync(tmpPath); } catch { /* best-effort temp cleanup */ }
+    return 'failed';
+  }
+}
+
+/** [SIDE-EFFECT]: Compacts ledgers >= 2 MiB to 1,000 lines via 0o600 `wx` temp+rename; smaller ledgers append via `O_APPEND|O_NOFOLLOW` with `dev`/`ino` checks. */
+function writePromotedLinesAtomically(
+  ledgerPath: string,
+  expectedStat: { dev: number; ino: number; size: number },
+  existingText: string,
+  promotedLines: readonly string[],
+): boolean {
+  try {
+    if (expectedStat.size >= MAX_LEDGER_COMPACT_BYTES) {
+      const compactRes = tryCompactLedgerAtomically(ledgerPath, expectedStat, existingText, promotedLines);
+      if (compactRes === 'compacted') return true;
+      if (compactRes === 'failed') return false;
     }
     const existingStat = fs.lstatSync(ledgerPath, { throwIfNoEntry: false });
     if (existingStat === undefined || existingStat.isSymbolicLink() || !existingStat.isFile()) return false;
@@ -266,8 +303,11 @@ export function promoteTestReceiptsAfterCommit(options: {
   if (!isRealPathInside(infoDir, commonReal)) return 0;
 
   const ledgerPath = path.join(infoDir, 'test-receipts.jsonl');
+  const initialStat = fs.lstatSync(ledgerPath, { throwIfNoEntry: false });
+  if (initialStat === undefined || initialStat.isSymbolicLink() || !initialStat.isFile()) return 0;
   const rawBuf = readRegularFileNoFollowBounded(ledgerPath, MAX_LEDGER_READ_BYTES);
   if (rawBuf === null) return 0;
+  const expectedStat = { dev: initialStat.dev, ino: initialStat.ino, size: rawBuf.length };
   const rawText = rawBuf.toString('utf8');
 
   const nowMs = Date.now();
@@ -315,5 +355,5 @@ export function promoteTestReceiptsAfterCommit(options: {
   }
 
   if (promotedLines.length === 0) return 0;
-  return writePromotedLinesAtomically(ledgerPath, rawBuf.length, rawText, promotedLines) ? promotedLines.length : 0;
+  return writePromotedLinesAtomically(ledgerPath, expectedStat, rawText, promotedLines) ? promotedLines.length : 0;
 }
