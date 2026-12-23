@@ -241,6 +241,43 @@ async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
     return (await readContainedBoundedFileAsync(root, ['README.md'], 2048, 'prefix')) ?? ''
 }
 
+async function parseCoverageSummaryHealthAsync(
+    root: string,
+    raw: string
+): Promise<{ health: TestHealth | null; hadError: boolean }> {
+    let summary: unknown
+    try {
+        summary = JSON.parse(raw)
+    } catch (error: unknown) {
+        logger.debug('Failed to parse coverage-summary.json; falling back to README badges', {
+            module: 'BRIEFING',
+            error: error instanceof Error ? error.message : String(error),
+        })
+        return { health: null, hadError: true }
+    }
+    const total = isRecord(summary) ? summary['total'] : undefined
+    const lines = isRecord(total) ? total['lines'] : undefined
+    const pct = isRecord(lines) ? lines['pct'] : undefined
+    const coverage = typeof pct === 'number' ? pct : 0
+    let unitTests = 0
+    let e2eTests = 0
+    let hadError = false
+    try {
+        const badge = await readReadmeBadgeChunkAsync(root)
+        const unitMatch = UNIT_TESTS_BADGE_RE.exec(badge)
+        const e2eMatch = E2E_TESTS_BADGE_RE.exec(badge)
+        unitTests = unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0
+        e2eTests = e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0
+    } catch (error: unknown) {
+        hadError = true
+        logger.debug('Failed to read README badges during test-health check', {
+            module: 'BRIEFING',
+            error: error instanceof Error ? error.message : String(error),
+        })
+    }
+    return { health: { unitTests, e2eTests, coverage }, hadError }
+}
+
 async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<TestHealth | null> {
     if (targetPath === null) return null
     const root =
@@ -262,40 +299,9 @@ async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<Te
                     'exact'
                 )
                 if (raw !== null) {
-                    let summary: unknown = null
-                    let parseFailed = false
-                    try {
-                        summary = JSON.parse(raw)
-                    } catch (error: unknown) {
-                        parseFailed = true
-                        logger.debug('Failed to parse coverage-summary.json; falling back to README badges', {
-                            module: 'BRIEFING',
-                            error: error instanceof Error ? error.message : String(error),
-                        })
-                    }
-                    if (!parseFailed) {
-                        const total = isRecord(summary) ? summary['total'] : undefined
-                        const lines = isRecord(total) ? total['lines'] : undefined
-                        const pct = isRecord(lines) ? lines['pct'] : undefined
-                        const coverage = typeof pct === 'number' ? pct : 0
-                        let unitTests = 0
-                        let e2eTests = 0
-                        try {
-                            const badge = await readReadmeBadgeChunkAsync(root)
-                            const unitMatch = UNIT_TESTS_BADGE_RE.exec(badge)
-                            const e2eMatch = E2E_TESTS_BADGE_RE.exec(badge)
-                            unitTests = unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0
-                            e2eTests = e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0
-                        } catch (error: unknown) {
-                            hadError = true
-                            logger.debug('Failed to read README badges during test-health check', {
-                                module: 'BRIEFING',
-                                error: error instanceof Error ? error.message : String(error),
-                            })
-                        }
-                        return { unitTests, e2eTests, coverage }
-                    }
-                    hadError = true
+                    const parsed = await parseCoverageSummaryHealthAsync(root, raw)
+                    if (parsed.hadError) hadError = true
+                    if (parsed.health !== null) return parsed.health
                 }
                 const readmeBadge = await readReadmeBadgeChunkAsync(root)
                 return readmeBadge === '' ? null : parseTestHealth(readmeBadge)
@@ -321,20 +327,31 @@ async function loadCachedLastReleaseDaysAgoAsync(
             ? targetPath
             : await resolveProjectRootAsync()
     const cacheKey = normalizeCacheRoot(root)
+    let hadError = false
     return loadWithTtlAndInFlight(
         cachedLastReleaseDaysAgo,
         inflightLastReleaseDaysAgo,
         cacheKey,
         async () => {
-            const content = await readContainedBoundedFileAsync(
-                root,
-                ['CHANGELOG.md'],
-                8192,
-                'prefix',
-                'changelog'
-            )
-            return content !== null ? parseLastReleaseAge(content) : null
-        }
+            try {
+                const content = await readContainedBoundedFileAsync(
+                    root,
+                    ['CHANGELOG.md'],
+                    8192,
+                    'prefix',
+                    'changelog'
+                )
+                return content !== null ? parseLastReleaseAge(content) : null
+            } catch (error: unknown) {
+                hadError = true
+                logger.debug('Failed to read CHANGELOG.md for briefing release age', {
+                    module: 'BRIEFING',
+                    error: error instanceof Error ? error.message : String(error),
+                })
+                return null
+            }
+        },
+        () => !hadError
     )
 }
 
@@ -377,6 +394,39 @@ async function resolveTargetRootForSummary(
     }
 }
 
+async function buildLiteBriefingSystemSummary(
+    root: string | null,
+    config: BriefingConfig | undefined,
+    params: { isReadonly: boolean; ioRootCount: number; resourceCount: number; workspaceId: string | undefined; onFanOutStarted?: (() => void) | undefined }
+): Promise<SystemContext> {
+    // [INTENT] Skip localTime/toolCount/filterSummary in lite briefing mode: never rendered.
+    const litePromise = Promise.all([
+        loadCachedGitHistoryAsync(config?.commitCount ?? 3, root, config?.allowedIoRoots),
+        loadCachedCodeMapPathAsync(root),
+    ])
+    // [SIDE-EFFECT] Signal the briefing fan-out gate once `git log`/fs probes are in flight.
+    params.onFanOutStarted?.()
+    const [gitHistory, codeMapPath] = await litePromise
+    return {
+        version: VERSION,
+        toolCount: 0,
+        resourceCount: params.resourceCount,
+        promptCount: 0,
+        localTime: '',
+        gitHistory,
+        testHealth: null,
+        filterSummary: null,
+        isReadonly: params.isReadonly,
+        ioRootCount: params.ioRootCount,
+        hasCodeMap: codeMapPath !== null,
+        codeMapPath,
+        hasLocalRepo: root !== null,
+        lastReleaseDaysAgo: null,
+        localCheck: null,
+        workspaceId: params.workspaceId,
+    }
+}
+
 /** Build system-level context asynchronously for briefing reads. */
 export async function buildBriefingSystemSummary(
     config?: BriefingConfig,
@@ -389,44 +439,22 @@ export async function buildBriefingSystemSummary(
     const isReadonly = filterConfig ? isFilterEffectivelyReadOnly(filterConfig) : false
     const ioRootCount = config?.allowedIoRoots?.length ?? 0
     const root = await resolveTargetRootForSummary(targetRepoPath, options?.onFanOutStarted)
-    const hasLocalRepo = root !== null
+    const workspaceId = activeWorkspaceId ?? config?.defaultWorkspaceId
     if (options?.lite === true) {
-        // [INTENT] Skip localTime/toolCount/filterSummary in lite briefing mode: never rendered.
-        const litePromise = Promise.all([
-            loadCachedGitHistoryAsync(config?.commitCount ?? 3, root, config?.allowedIoRoots),
-            loadCachedCodeMapPathAsync(root),
-        ])
-        // [SIDE-EFFECT] Signal the briefing fan-out gate once `git log`/fs probes are in flight.
-        options.onFanOutStarted?.()
-        const [gitHistory, codeMapPath] = await litePromise
-        return {
-            version: VERSION,
-            toolCount: 0,
-            resourceCount: resourceCount ?? 0,
-            promptCount: 0,
-            localTime: '',
-            gitHistory,
-            testHealth: null,
-            filterSummary: null,
+        return buildLiteBriefingSystemSummary(root, config, {
             isReadonly,
             ioRootCount,
-            hasCodeMap: codeMapPath !== null,
-            codeMapPath,
-            hasLocalRepo,
-            lastReleaseDaysAgo: null,
-            localCheck: null,
-            workspaceId: activeWorkspaceId ?? config?.defaultWorkspaceId,
-        }
+            resourceCount: resourceCount ?? 0,
+            workspaceId,
+            onFanOutStarted: options.onFanOutStarted,
+        })
     }
     const localTime = formatBriefingLocalTime()
     const totalTools = getAllToolNames().length
-    let filterSummary: string | null = null
-    if (filterConfig) {
-        const enabled = filterConfig.enabledTools.size
-        if (enabled < totalTools) {
-            filterSummary = `${filterConfig.raw} (${String(enabled)}/${String(totalTools)})`
-        }
-    }
+    const filterSummary =
+        filterConfig && filterConfig.enabledTools.size < totalTools
+            ? `${filterConfig.raw} (${String(filterConfig.enabledTools.size)}/${String(totalTools)})`
+            : null
     const fullPromise = Promise.all([
         loadCachedCodeMapPathAsync(root),
         readLocalCheckAsync(root),
@@ -449,9 +477,9 @@ export async function buildBriefingSystemSummary(
         ioRootCount,
         hasCodeMap: codeMapPath !== null,
         codeMapPath,
-        hasLocalRepo,
+        hasLocalRepo: root !== null,
         lastReleaseDaysAgo,
         localCheck,
-        workspaceId: activeWorkspaceId ?? config?.defaultWorkspaceId,
+        workspaceId,
     }
 }

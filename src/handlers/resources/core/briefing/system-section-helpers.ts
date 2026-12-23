@@ -306,17 +306,28 @@ export async function readContainedBoundedFileAsync(
     label?: string
 ): Promise<string | null> {
     if (relSegments.length === 0) return null
-    const canonicalRoot = await fsPromises.realpath(root).catch(() => null)
-    if (canonicalRoot === null) return null
+    let canonicalRoot: string
+    try {
+        canonicalRoot = await fsPromises.realpath(root)
+    } catch (error: unknown) {
+        if (isMissingPathError(error)) return null
+        throw error
+    }
 
     let curDir = canonicalRoot
     for (let i = 0; i < relSegments.length - 1; i++) {
         const seg = relSegments[i]
         if (isUnsafeRelSegment(seg)) return null
         curDir = path.join(curDir, seg ?? '')
-        // eslint-disable-next-line no-await-in-loop -- sequential segment lstat verifies symlink-free parent chain
-        const dirStat = await fsPromises.lstat(curDir).catch(() => null)
-        if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return null
+        let dirStat: fs.Stats
+        try {
+            // eslint-disable-next-line no-await-in-loop -- sequential segment lstat verifies symlink-free parent chain
+            dirStat = await fsPromises.lstat(curDir)
+        } catch (error: unknown) {
+            if (isMissingPathError(error)) return null
+            throw error
+        }
+        if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return null
     }
 
     const fileSeg = relSegments[relSegments.length - 1]
@@ -324,9 +335,15 @@ export async function readContainedBoundedFileAsync(
     const targetPath = path.join(curDir, fileSeg)
     if (!isPathContained(canonicalRoot, targetPath)) return null
 
-    const fileStat = await fsPromises.lstat(targetPath).catch(() => null)
-    if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) {
-        if (fileStat && !fileStat.isFile() && label !== undefined) {
+    let fileStat: fs.Stats
+    try {
+        fileStat = await fsPromises.lstat(targetPath)
+    } catch (error: unknown) {
+        if (isMissingPathError(error)) return null
+        throw error
+    }
+    if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+        if (!fileStat.isFile() && label !== undefined) {
             logger.debug('Failed to read optional briefing file', {
                 module: 'BRIEFING',
                 operation: label,
@@ -336,12 +353,23 @@ export async function readContainedBoundedFileAsync(
         return null
     }
 
-    const realTarget = await fsPromises.realpath(targetPath).catch(() => null)
-    if (realTarget === null || !isPathContained(canonicalRoot, realTarget)) return null
+    let realTarget: string
+    try {
+        realTarget = await fsPromises.realpath(targetPath)
+    } catch (error: unknown) {
+        if (isMissingPathError(error)) return null
+        throw error
+    }
+    if (!isPathContained(canonicalRoot, realTarget)) return null
 
     const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
-    const handle = await fsPromises.open(realTarget, fs.constants.O_RDONLY | noFollow).catch(() => null)
-    if (!handle) return null
+    let handle: fsPromises.FileHandle
+    try {
+        handle = await fsPromises.open(realTarget, fs.constants.O_RDONLY | noFollow)
+    } catch (error: unknown) {
+        if (isMissingPathError(error)) return null
+        throw error
+    }
     try {
         const openedStat = await handle.stat()
         if (!openedStat.isFile()) return null
@@ -351,8 +379,6 @@ export async function readContainedBoundedFileAsync(
         const buf = Buffer.allocUnsafe(readLen)
         const { bytesRead } = await handle.read(buf, 0, readLen, 0)
         return buf.toString('utf-8', 0, bytesRead)
-    } catch {
-        return null
     } finally {
         await Promise.resolve(handle.close()).catch(() => undefined)
     }
@@ -361,17 +387,21 @@ export async function readContainedBoundedFileAsync(
 /** Read `.test-output/health-status.json` `ok` flag (null when absent/invalid). */
 export async function readLocalCheckAsync(root: string | null): Promise<boolean | null> {
     if (root === null) return null
-    const content = await readContainedBoundedFileAsync(
-        root,
-        ['.test-output', 'health-status.json'],
-        16_384,
-        'exact'
-    )
-    if (content === null) return null
     try {
+        const content = await readContainedBoundedFileAsync(
+            root,
+            ['.test-output', 'health-status.json'],
+            16_384,
+            'exact'
+        )
+        if (content === null) return null
         const parsed: unknown = JSON.parse(content)
         return isRecord(parsed) && typeof parsed['ok'] === 'boolean' ? parsed['ok'] : null
-    } catch {
+    } catch (error: unknown) {
+        logger.debug('Failed to read or parse .test-output/health-status.json', {
+            module: 'BRIEFING',
+            error: error instanceof Error ? error.message : String(error),
+        })
         return null
     }
 }

@@ -191,7 +191,7 @@ memory-journal-mcp/
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
 │   ├── codemode/ (57 files)                 # Code Mode manual test prompts and coordinator workflow
 │   ├── infrastructure/ (31 files)           # Docker Compose observability stack (:3002/:9091/:3102/:8082)
-│   ├── scripts/ (22 files)                  # Prompt standardization generator and tool-map.json
+│   ├── scripts/ (23 files)                  # Prompt standardization generator and tool-map.json
 │   ├── standard/ (69 files)                 # Direct MCP tool manual test prompts and coordinator workflow
 │   ├── usability/ (70 files)                # Hallucination/fuzzing prompts and coordinator workflow
 │   ├── code-map.md                          # Auto-regenerated architecture and tool/resource/prompt map
@@ -217,7 +217,7 @@ memory-journal-mcp/
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (7 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (282 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
+│   ├── unit/ (283 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test

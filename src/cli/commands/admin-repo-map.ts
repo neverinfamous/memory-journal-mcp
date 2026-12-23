@@ -58,6 +58,7 @@ function resolveDefaultCliRepoTarget(
             if (entry?.path === undefined || entry.path.trim() === '') {
                 throw new Error(`Registered project '${uniqueWs}' has no local 'path' configured.`)
             }
+            assertMatchingDefaultProject(explicitDefaultProject, uniqueWs, defaultProj, registry)
             return { workspaceId: uniqueWs, projectNumber: defaultProj, repoPath: entry.path }
         }
     }
@@ -132,7 +133,6 @@ export function assertMatchingDefaultProject(
 function normalizeCliRepoAndWorkspaceOptions(options: RepoMapCliOptions): {
     repoArg: string | undefined
     wsArg: string | undefined
-    rawRequested: string | undefined
     requested: string | undefined
 } {
     if (options.repo !== undefined && (options.repo.length > 255 || PROJECT_KEY_CONTROL_CHAR_RE.test(options.repo))) {
@@ -145,7 +145,6 @@ function normalizeCliRepoAndWorkspaceOptions(options: RepoMapCliOptions): {
     const wsArg = options.workspace?.trim()
     if (repoArg === '') throw new Error("Invalid --repo '': expected a non-empty repository name.")
     if (wsArg === '') throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
-    const rawRequested = options.repo ?? options.workspace
     const requested = repoArg ?? wsArg
     for (const [label, rawVal, trimmedVal] of [
         ['repository name', options.repo, repoArg],
@@ -164,7 +163,7 @@ function normalizeCliRepoAndWorkspaceOptions(options: RepoMapCliOptions): {
             )
         }
     }
-    return { repoArg, wsArg, rawRequested, requested }
+    return { repoArg, wsArg, requested }
 }
 
 export function resolveCliRepoTarget(
