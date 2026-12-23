@@ -87,6 +87,7 @@ function executeCommit(
 }
 
 let didRunCliMain = false;
+let didAutoRunCli = false;
 
 function resolveHistoryContent(args: ReturnType<typeof parseArguments>, cwd: string): string {
   let historyContent = args.history ? args.history.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n') : '';
@@ -190,8 +191,14 @@ export async function main(rawArgv?: readonly string[]): Promise<void> {
   }
 }
 
+export function runCliEntry(rawArgv?: readonly string[]): void {
+  if (didAutoRunCli) return;
+  didAutoRunCli = true;
+  void main(rawArgv);
+}
+
 function shouldAutoRunMain(): boolean {
-  if (didRunCliMain) return false;
+  if (didRunCliMain || didAutoRunCli) return false;
   if (typeof import.meta.main === 'boolean' && import.meta.main) {
     return true;
   }
@@ -200,6 +207,9 @@ function shouldAutoRunMain(): boolean {
   const resolved = path.resolve(entryArg).replace(/\\/g, '/');
   const normalized = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
   return (
+    normalized.endsWith('/dist/commit.js') ||
+    normalized.endsWith('/bin/commit.ts') ||
+    normalized.endsWith('/src/commit.ts') ||
     normalized.endsWith('/dist/vendor/commit/commit.js') ||
     normalized.endsWith('/src/vendor/commit/commit.ts') ||
     normalized.endsWith('/.agents/scripts/commit.ts')
@@ -207,5 +217,5 @@ function shouldAutoRunMain(): boolean {
 }
 
 if (shouldAutoRunMain()) {
-  void main();
+  runCliEntry();
 }

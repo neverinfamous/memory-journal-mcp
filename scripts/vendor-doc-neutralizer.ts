@@ -11,11 +11,14 @@
 /** `bun [test] .\.agents\scripts\<path> <args>` (any slash style) wrapped in a single backtick span. */
 const BUN_WRAPPER_SPAN = /`bun\s+(?:(test)\s+)?(?:\.[\\/])?\.agents[\\/]scripts[\\/]([^`\s]+)([^`]*)`/g;
 
+/** Standalone `bun ./dist/commit.js ...` or `bun ./bin/commit.ts ...` backtick spans in upstream `commit/src/AGENT_README.md`. */
+const STANDALONE_COMMIT_SPAN = /`bun\s+(?:\.[\\/])?(?:dist[\\/]commit\.js|bin[\\/]commit\.ts)([^`]*)`/g;
+
 /** Bare backticked `.agents/scripts/<file>.<ext>` or directory-trailing `.agents/scripts/<dir>/` references. */
 const BARE_SCRIPT_SPAN = /`(?:\.[\\/])?\.agents[\\/]scripts[\\/]([\w./\\-]+\.(?:ts|mts|mjs|md)|[\w./\\-]+[/\\])`/g;
 
 /** Detects any remaining rewritable form (used by `sync-vendor.ts --check`). */
-const REWRITABLE_FORM = /`bun\s+(?:test\s+)?(?:\.[\\/])?\.agents[\\/]scripts[\\/]|`(?:\.[\\/])?\.agents[\\/]scripts[\\/](?:[\w./\\-]+\.(?:ts|mts|mjs|md)|[\w./\\-]+[/\\])`/;
+const REWRITABLE_FORM = /`bun\s+(?:test\s+)?(?:\.[\\/])?\.agents[\\/]|`bun\s+(?:\.[\\/])?(?:dist[\\/]commit\.js|bin[\\/]commit\.ts)|`(?:\.[\\/])?\.agents[\\/]scripts[\\/](?:[\w./\\-]+\.(?:ts|mts|mjs|md)|[\w./\\-]+[/\\])`/;
 
 const COMMIT_WRAPPER = 'commit.ts';
 const LOCAL_COMMIT_COMMAND = 'pnpm exec tsx scripts/commit.ts';
@@ -39,6 +42,7 @@ export function neutralizeVendoredDoc(content: string): string {
       if (scriptPath === COMMIT_WRAPPER) return `\`${LOCAL_COMMIT_COMMAND}${rest}\``;
       return `the host's \`${scriptPath}${rest}\` wrapper`;
     })
+    .replace(STANDALONE_COMMIT_SPAN, (_match: string, rest: string) => `\`${LOCAL_COMMIT_COMMAND}${rest}\``)
     .replace(BARE_SCRIPT_SPAN, (_match: string, rawPath: string) => `the host's \`${toForwardSlashes(rawPath)}\``);
 }
 

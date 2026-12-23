@@ -1,13 +1,10 @@
 // @ts-nocheck
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import { assertSafeCliPath, readBoundedFdUtf8, redactSensitiveText } from './commit-security.js';
-
-const requireFromHere = createRequire(import.meta.url);
-let cachedYamlParse: ((content: string, opts: { maxAliasCount: number }) => unknown) | undefined;
 
 const FORBIDDEN_REGISTRY_KEYS: ReadonlySet<string> = new Set([
   '__proto__',
@@ -221,16 +218,7 @@ function readEnvProjectRegistryEntry(cwd?: string): CachedConfigEntry | undefine
 
 function parseConfigText(cleanContent: string, effectiveConfigPath: string): unknown {
   if (YAML_CONFIG_EXT_RE.test(effectiveConfigPath)) {
-    if (cachedYamlParse === undefined) {
-      const yamlMod: unknown = requireFromHere('yaml');
-      if (typeof yamlMod !== 'object' || yamlMod === null || !('parse' in yamlMod) || typeof yamlMod.parse !== 'function') {
-        throw new Error('YAML parser module did not export a parse function.');
-      }
-      const parseFn = yamlMod.parse;
-      cachedYamlParse = (content: string, opts: { maxAliasCount: number }): unknown =>
-        Reflect.apply(parseFn, yamlMod, [content, opts]);
-    }
-    return cachedYamlParse(cleanContent, { maxAliasCount: 25 });
+    return parseYaml(cleanContent, { maxAliasCount: 25 });
   }
   return JSON.parse(cleanContent);
 }

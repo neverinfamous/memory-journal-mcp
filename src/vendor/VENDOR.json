@@ -198,12 +198,14 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-23T13:07:37.742Z",
-      "syncedFromCommit": "e5350c60364567f129205f721775fc7d00980c23"
+      "syncedAt": "2026-12-23T19:39:36.519Z",
+      "syncedFromCommit": "a70ddb898a17cd2a057707015f7589ed9f3dec42"
     },
     "commit": {
-      "source": ".agents/scripts",
+      "source": "src",
+      "upstreamHint": "commit",
       "files": [
+        "AGENT_README.md",
         "commit-audit-trust.ts",
         "commit-changelog-advisory.ts",
         "commit-cli-help.ts",
@@ -220,8 +222,8 @@
         "commit-win-cmd.ts",
         "commit.ts"
       ],
-      "syncedAt": "2026-12-23T17:23:02.642Z",
-      "syncedFromCommit": "d600a674837ad04b591540dbae367d9cb4a84a29"
+      "syncedAt": "2026-12-23T19:37:58.480Z",
+      "syncedFromCommit": "35f47e850a08b13f7e4e6ef9c95e82ddbe7b55d1"
     }
   }
 }

@@ -19,6 +19,11 @@ const AGENT_SCRIPT_REF_RE = /^(?:(?:\.[\\/])?\.agents|.*[\\/]\.agents)[\\/]scrip
 const TSX_COMMIT_SCRIPT_RE = /^(?:pnpm(?:\s+exec)?\s+|bun(?:x)?\s+|npx\s+|node\s+\S*?)?\b(?:tsx|cli\.mjs)\s+['"]?(?:\.[\\/])?scripts[\\/]commit\.ts['"]?\s*$/i;
 const MAX_PACKAGE_JSON_BYTES = 1 * 1024 * 1024;
 
+export function isCommitUseSourceEnabled(payloadEnv?: Record<string, string | undefined>): boolean {
+  const raw = payloadEnv?.['COMMIT_USE_SOURCE'] ?? process.env['COMMIT_USE_SOURCE'];
+  return raw !== undefined && raw.trim().length > 0 && raw.trim() !== '0';
+}
+
 // [BOUNDARY]: Env overrides require absolute, NUL-free, Win32-safe, non-symlink .ts/.js paths; bundled candidates require non-symlink dirs and real-root containment.
 function resolveBundledOrEnvScript(scriptName: string): string | null {
   const envOverrideKey =
@@ -57,6 +62,19 @@ function resolveBundledOrEnvScript(scriptName: string): string | null {
       : []),
     ...(scriptName === 'commit.ts'
       ? [
+          ...(isCommitUseSourceEnabled()
+            ? [
+                path.resolve(thisDir, '..', '..', 'commit', 'bin', 'commit.ts'),
+                path.resolve(thisDir, '..', 'commit', 'bin', 'commit.ts'),
+                path.resolve(thisDir, '..', '..', 'commit', 'dist', 'commit.js'),
+                path.resolve(thisDir, '..', 'commit', 'dist', 'commit.js'),
+              ]
+            : [
+                path.resolve(thisDir, '..', '..', 'commit', 'dist', 'commit.js'),
+                path.resolve(thisDir, '..', 'commit', 'dist', 'commit.js'),
+                path.resolve(thisDir, '..', '..', 'commit', 'bin', 'commit.ts'),
+                path.resolve(thisDir, '..', 'commit', 'bin', 'commit.ts'),
+              ]),
           path.join(bundledScriptsDir, 'commit', 'commit.ts'),
           path.join(bundledScriptsDir, 'commit', 'commit.js'),
           path.join(distScriptsDir, 'commit', 'commit.ts'),
@@ -363,4 +381,36 @@ export function isCanonicalAgentExecPath(arg: string, cwd: string): boolean {
   if (!isRegularNonSymlinkFile(resolved)) return false;
   const rp = tryRealpathNative(resolved);
   return rp !== null && getCanonicalAgentExecPaths().has(process.platform === 'win32' ? rp.toLowerCase() : rp);
+}
+
+const STANDALONE_COMMIT_DIST_RE = /(?:^|[/\\])dist[/\\]commit\.js$/i;
+
+/**
+ * [INTENT]: Routes `bun .../commit/dist/commit.js` to sibling `bin/commit.ts` whenever
+ * `COMMIT_USE_SOURCE=1` is set or `dist/commit.js` has not yet been built on a fresh clone.
+ */
+export function normalizeStandaloneCommitEntrypointArgs(
+  args: string[],
+  projectDir: string,
+  payloadEnv?: Record<string, string | undefined>,
+): void {
+  const useSource = isCommitUseSourceEnabled(payloadEnv);
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i];
+    if (tok === undefined || tok === '--') break;
+    if (tok.startsWith('-') || !STANDALONE_COMMIT_DIST_RE.test(tok)) continue;
+    if (tok.includes('\0') || hasUnsafeWin32PathSyntax(tok)) return;
+    const absDist = path.isAbsolute(tok) ? path.resolve(tok) : path.resolve(projectDir, tok);
+    if (!useSource && isRegularNonSymlinkFile(absDist)) return;
+    const repoRoot = path.resolve(path.dirname(absDist), '..');
+    const binDir = path.join(repoRoot, 'bin');
+    const binCommit = path.join(binDir, 'commit.ts');
+    if (isNonSymlinkDir(repoRoot) && isNonSymlinkDir(binDir) && isRegularNonSymlinkFile(binCommit)) {
+      const realRepo = tryRealpathNative(repoRoot);
+      if (realRepo !== null && isContainedInRealRoot(binCommit, realRepo)) {
+        args[i] = binCommit;
+      }
+    }
+    return;
+  }
 }

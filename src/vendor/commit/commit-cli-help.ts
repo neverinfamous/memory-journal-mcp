@@ -70,6 +70,12 @@ export function resolveCommitInvocationLabel(argv1: string | undefined = process
   ) {
     return 'pnpm exec tsx scripts/commit.ts';
   }
+  if (normalized.endsWith('/dist/commit.js')) {
+    return 'bun dist/commit.js';
+  }
+  if (normalized.endsWith('/bin/commit.ts')) {
+    return 'bun bin/commit.ts';
+  }
   return 'bun commit.ts';
 }
 

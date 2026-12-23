@@ -27,15 +27,15 @@ function buildCommitInvocationBody(includeValidationParamNote: boolean): string 
 
 **\`memory-journal-mcp commit\` CLI Reference:**
 \`\`\`bash
-memory-journal-mcp commit --msg "type(scope): subject" --impact <0.0-1.0> [--confidence <0.0-1.0>] [--validation <passed|none|failed>] --add <path> [--add <path2>] [--no-history | --history "<summary>" | --history-file <path>] [--journal]
+memory-journal-mcp commit --msg "type(scope): subject" --impact <0.0-1.0> [--confidence <0.0-1.0>] [--validation <passed|none|failed>] --add <path> [--add <path2> | --add-file <path>] [--no-history | --history "<summary>" | --history-file <path>] [--journal]
 \`\`\`
 
 Key flags:
 - \`--msg\` / \`-m\` / \`--message\` **(Required)**: Conventional commit subject (\`type(scope): subject\`). Also accepted as the first positional argument.
-- \`--impact <0.0-1.0>\` **(Required)**: Blast radius score. Must be provided explicitly (no default).
+- \`--impact <0.0-1.0>\` **(Required)**: Blast radius score. Must be provided explicitly (no default). Score user-visible \`feat\`/\`perf\` commits \`>= 0.4\` so release notes include them (\`CHANGELOG ADVISORY\` warns below \`0.4\`).
 - \`--confidence <0.0-1.0>\` *(Optional)*: Verification rigor score (\`--trust\` is a deprecated alias). When omitted, \`memory-journal-mcp commit\` automatically computes audit-driven dynamic trust from \`audit_runs\` + staged SHA-ancestry freshness (\`0.25\` baseline/new-file fallback, \`+1\` pending edit decay, \`0.00\` on \`--validation failed\` or open Critical findings).
 - \`--validation <passed|none|failed>\` *(Optional, default: \`passed\`)*: Validation outcome (\`passed\`, \`none\`, or \`failed\`; aliases \`pass\`→\`passed\`, \`fail\`→\`failed\`, \`skip\`→\`none\`).${validationParamNote}
-- \`--add <path>\`: Explicit file path to stage (repeatable, or pass as additional positional arguments after the subject).
+- \`--add <path>\` / \`--add-file <path>\`: Explicit file path(s) to stage (repeatable \`--add\`, positional arguments after the subject, or newline-delimited \`--add-file\` outside the repo for large diffs).
 - \`--history "<text>"\` / \`--history-file <path>\` / \`--no-history\`: Narrative for the \`History-Entry\` trailer and journal body. For multi-line text, write to a temp file outside the repo and pass \`--history-file\`; pass \`--no-history\` on trivial changes to avoid missing-history warnings.
 - \`--journal\`: Create an automated \`commit-narrative\` journal entry with committed file \`anchors\` and \`auto_link: true\` (\`workspace_id\` and \`project_number\` auto-resolve from config/CWD).
 - \`--journal-project <id>\`: Optionally assert/override the numeric project ID for the journal entry (auto-enables \`--journal\` and rejects cross-workspace conflicts).

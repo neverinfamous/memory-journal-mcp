@@ -419,7 +419,9 @@ export function getVendorSelfTestFiles(rawLib?: string): string[] {
     'tests/unit/vendor-doc-neutralizer.test.ts',
     'tests/unit/vendor-agent-exec-smoke.test.ts',
   ];
-  return rawLib === 'lib-agent-exec' ? base : ['tests/unit/git-tools.test.ts', ...base];
+  return rawLib === 'lib-agent-exec' || rawLib === 'commit'
+    ? base
+    : ['tests/unit/git-tools.test.ts', ...base];
 }
 
 export function runVendorVerifyGates(cwd: string): void {

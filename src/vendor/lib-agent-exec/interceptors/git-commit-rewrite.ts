@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isCommitUseSourceEnabled } from '../commit-script-resolver.js';
 import { AUTONOMOUS_HEALING_MSG, findEcosystemScript, resolveFreshCompiledCommitBundle, safeLstatSync } from '../utils.js';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
@@ -73,7 +74,21 @@ function normalizeHostSearchDir(dir: string): string {
 }
 
 function scanSiblingCommitScripts(): string | null {
+  const useSource = isCommitUseSourceEnabled();
   for (const parentRoot of SIBLING_COMMIT_ROOTS) {
+    const commitRoot = path.join(parentRoot, 'commit');
+    if (isNonSymlinkDir(commitRoot)) {
+      const distDir = path.join(commitRoot, 'dist');
+      const binDir = path.join(commitRoot, 'bin');
+      const distCommit = path.join(distDir, 'commit.js');
+      const binCommit = path.join(binDir, 'commit.ts');
+      const ordered = useSource
+        ? [{ dir: binDir, file: binCommit }, { dir: distDir, file: distCommit }]
+        : [{ dir: distDir, file: distCommit }, { dir: binDir, file: binCommit }];
+      for (const cand of ordered) {
+        if (isNonSymlinkDir(cand.dir) && isRegularNonSymlinkFile(cand.file)) return cand.file;
+      }
+    }
     try {
       for (const entry of fs.readdirSync(parentRoot, { withFileTypes: true })) {
         if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
@@ -228,7 +243,8 @@ function isPathInsideDir(childDir: string, parentDir: string, isWsl2: boolean): 
 }
 
 export function resolveCommitRunnerBasename(entryScript: string, target: string | undefined): string {
-  if (entryScript.endsWith('.js')) {
+  const norm = entryScript.replace(/\\/g, '/').toLowerCase();
+  if (norm.endsWith('/dist/vendor/commit/commit.js')) {
     return process.platform === 'win32' && target !== 'wsl2' ? 'node.exe' : 'node';
   }
   return 'bun';

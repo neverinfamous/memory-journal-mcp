@@ -2,6 +2,7 @@
 import path from 'node:path';
 import { classifyShortInlineFlag } from '../argv/shell-cli-parsers.js';
 import { PM_RUNNER_DIR_FLAGS, normalizeToolBasename } from '../argv/tool-specs.js';
+import { normalizeStandaloneCommitEntrypointArgs } from '../commit-script-resolver.js';
 import { convertToWindowsPath } from '../command-utils.js';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import { type ExecutionContext } from './types.js';
@@ -478,6 +479,7 @@ export function packageManagerInterceptor(ctx: ExecutionContext): void {
     const targetProjectDir = hints.hasLeadingFlag ? toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir, cmdLower)) : toHostFsPathIfWin32(projectDir);
     const isAgentExecSelfCall = hints.hasAgentExec && nestedAgentExec(args, 0, cmdLower);
     if (!isAgentExecSelfCall && hints.hasAgentsScript) healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload, cmdLower);
+    if (cmdLower.startsWith('bun') && hints.hasCommit) normalizeStandaloneCommitEntrypointArgs(args, targetProjectDir, ctx.payload.env);
     if (!cmdLower.startsWith('bun') && hints.hasCommit && tryAccelerateCommitForPm(ctx, cmdLower, args, targetProjectDir)) return;
     if (hints.hasHelpOrVer && hasPackageManagerHelpFlag(args, cmdLower)) return;
     if (CORE_JS_PM_CMDS.has(cmdLower)) { handleCoreJsPm(ctx, cmdLower, args, projectDir, targetProjectDir, isAgentExecSelfCall); return; }
