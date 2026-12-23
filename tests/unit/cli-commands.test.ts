@@ -80,10 +80,16 @@ describe('CLI Program & Commands', () => {
         stderrOutput = []
         stdoutSpy = vi
             .spyOn(process.stdout, 'write')
-            .mockImplementation((chunk: string | Uint8Array) => {
+            .mockImplementation(((
+                chunk: string | Uint8Array,
+                encodingOrCb?: unknown,
+                cb?: unknown
+            ) => {
                 stdoutOutput.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString())
+                const done = typeof encodingOrCb === 'function' ? encodingOrCb : typeof cb === 'function' ? cb : undefined
+                if (typeof done === 'function') (done as () => void)()
                 return true
-            })
+            }) as typeof process.stdout.write)
         stderrSpy = vi
             .spyOn(process.stderr, 'write')
             .mockImplementation((chunk: string | Uint8Array) => {

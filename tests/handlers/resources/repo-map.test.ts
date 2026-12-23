@@ -1419,10 +1419,16 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             configPath: undefined,
         } as unknown as ReturnType<typeof dbHelperModule.resolveCliServerOptions>)
         const stdoutChunks: string[] = []
-        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+            chunk: string | Uint8Array,
+            encodingOrCb?: unknown,
+            cb?: unknown
+        ) => {
             stdoutChunks.push(String(chunk))
+            const done = typeof encodingOrCb === 'function' ? encodingOrCb : typeof cb === 'function' ? cb : undefined
+            if (typeof done === 'function') (done as () => void)()
             return true
-        })
+        }) as typeof process.stdout.write)
         const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
         const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code) => {
             throw new Error(`EXIT:${String(code ?? 0)}`)

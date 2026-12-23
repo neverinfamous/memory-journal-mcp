@@ -28,7 +28,11 @@ describe('Pass 152 Pass 2 Code-Quality Remediation', () => {
     })
 
     it('P2-M1: repoMapAction honors --dump-config when --no-anchors is passed', async () => {
-        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((_chunk: unknown, encodingOrCb?: unknown, cb?: unknown) => {
+            const done = typeof encodingOrCb === 'function' ? encodingOrCb : typeof cb === 'function' ? cb : undefined
+            if (typeof done === 'function') (done as () => void)()
+            return true
+        }) as typeof process.stdout.write)
         const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
             throw new Error(`EXIT:${String(code ?? 0)}`)
         }) as never)
@@ -38,7 +42,10 @@ describe('Pass 152 Pass 2 Code-Quality Remediation', () => {
             repoMapAction({ anchors: false, dumpConfig: true } as never, fakeCmd)
         ).rejects.toThrow('EXIT:0')
         expect(exitSpy).toHaveBeenCalledWith(0)
-        expect(stdoutSpy).toHaveBeenCalledWith(expect.stringContaining('"dbPath"'))
+        expect(stdoutSpy).toHaveBeenCalledWith(
+            expect.stringContaining('"dbPath"'),
+            expect.any(Function)
+        )
     })
 
     it('P2-M2: repoMapAction rejects conflicting --default-project on a registered --repo', async () => {

@@ -405,10 +405,16 @@ describe('CLI Onboarding (`memory-journal-mcp init`) & Structural TOML Merger', 
         const stdoutChunks: string[] = []
         const stderrChunks: string[] = []
         const exitCodes: number[] = []
-        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation((c) => {
+        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+            c: string | Uint8Array,
+            encodingOrCb?: unknown,
+            cb?: unknown
+        ) => {
             stdoutChunks.push(typeof c === 'string' ? c : Buffer.from(c).toString())
+            const done = typeof encodingOrCb === 'function' ? encodingOrCb : typeof cb === 'function' ? cb : undefined
+            if (typeof done === 'function') (done as () => void)()
             return true
-        })
+        }) as typeof process.stdout.write)
         const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation((c) => {
             stderrChunks.push(typeof c === 'string' ? c : Buffer.from(c).toString())
             return true
