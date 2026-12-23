@@ -118,10 +118,23 @@ function redactSecrets(text) {
     .replace(/\b(?:sk|ghp|gho|ghu|ghs|ghr|xox[baprs])[-_][A-Za-z0-9_-]{8,}\b/g, '[REDACTED]');
 }
 
+function sanitizeContextValue(value) {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x22 || code === 0x5c) continue;
+    out += value[i];
+  }
+  return out.trim();
+}
+
 function handleSessionStart(event) {
-  const sessionId = typeof event.conversation_id === 'string' ? event.conversation_id : 'unknown';
-  const workspace = getWorkspaceName(event);
-  if (workspace === null) return {};
+  const rawSessionId = typeof event.conversation_id === 'string' ? event.conversation_id : 'unknown';
+  const sessionId = sanitizeContextValue(rawSessionId) || 'unknown';
+  const rawWorkspace = getWorkspaceName(event);
+  if (rawWorkspace === null) return {};
+  const workspace = sanitizeContextValue(rawWorkspace);
+  if (workspace === '') return {};
   return {
     additionalContext: `[Session Context Anchor] session_id: "${sessionId}" | workspace_id: "${workspace}" | briefing_uri: "memory://briefing/${workspace}" | repo_map_uri: "memory://repo-map/${workspace}"`,
   };
@@ -266,6 +279,8 @@ async function main() {
   process.stdout.write(`${JSON.stringify(out)}\n`);
 }
 
-main().catch(() => {
+main().catch((err) => {
+  const name = err instanceof Error ? err.name : 'unknown';
+  process.stderr.write(`[lifecycle-hook] Unexpected error: ${name}\n`);
   process.stdout.write('{}\n');
 });
