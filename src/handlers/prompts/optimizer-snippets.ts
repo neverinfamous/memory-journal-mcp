@@ -136,12 +136,23 @@ export function buildStatsSnippet(
     return statsSnippet
 }
 
+// [INVARIANT] Docs/config commit-narrative entries intentionally record validationStatus: 'none'
+// at the 0.25 baseline; exempt only that exact baseline so inflated 'none' scores or unverified
+// non-commit entries still surface for verification.
 function isUnverifiedEntry(entry: unknown): entry is Record<string, unknown> {
     if (!isRecord(entry)) return false
     const status = entry['validationStatus']
     const trust = entry['trustScore']
-    if (status !== 'passed' && status !== 'failed') return true
     if (typeof trust !== 'number' || !Number.isFinite(trust)) return true
+    if (status === 'none') {
+        const tags = entry['tags']
+        const isCommitNarrative =
+            entry['entryType'] === 'technical_note' &&
+            Array.isArray(tags) &&
+            tags.includes('commit-narrative')
+        return !(isCommitNarrative && trust === 0.25)
+    }
+    if (status !== 'passed' && status !== 'failed') return true
     return status === 'failed' ? trust !== 0 : trust < 0.25 || trust > 1
 }
 
@@ -283,7 +294,7 @@ export function buildOptimizeWorkflowBody(input: OptimizeWorkflowBodyInput): str
 ### Option A: Quick Health & Priority Workspace Unassigned Audit (Executed Automatically)
 1. **Safety Backup & Retention**: Inspect \`memory://health\` first to check whether \`teamDatabase.configured\` is \`true\`. Call \`backup_journal\` and \`cleanup_backups({ keep_count: 15 })\` before any mutations (abort if backup creation fails); when \`teamDatabase.configured\` is \`true\`, also call \`team_backup\` (\`mj.team.teamBackup({})\`).
 2. **Priority Zero-Tolerance Unassigned & Default Scan & Auto-Repair**:
-   - Run the Unassigned Scan script across all workspaces (\`workspace_id: '*'\`).
+   - Run \`mj.admin.getConsolidationPlan({ workspace_id: '*', older_than_days: 14, orphan_window_days: 14, sample_limit: 20 })\` in a \`readonly: true\` wildcard call first to surface \`scopeMismatches\`, \`nonPrimaryTypes\`, \`failedNonZeroTrust\`, \`compactionBacklog\`, \`recentOrphans\`, \`synonymTagGroups\`, \`anchorBacklog\`, and \`auditLedgerHealth\` in a single SQL pass (reserve the 200-page \`getRecentEntries\` cursor scan below strictly for archived-history inspection).
    - **Auto-repair personal entries**: For \`workspaceId: 'default'\`, missing/invalid \`projectNumber\`, or misattributed projects, migrate immediately inside a concrete source-scoped \`mj_execute_code\` call (or direct \`update_entry\`; top-level \`workspace_id: '*'\` requires \`readonly: true\`) via \`mj.admin.updateEntry({ entry_id: id, workspace_id: '*', target_workspace_id: correctWorkspace })\`.
      - *Registered destination*: **Omit \`project_number\`** so \`projectRegistry\` resolves the destination project without triggering source-project ownership rejection.
      - *Unregistered / missing prior project*: Pass \`project_number: correctProject\`.
@@ -293,15 +304,15 @@ export function buildOptimizeWorkflowBody(input: OptimizeWorkflowBodyInput): str
 ### Option B: Ground-Truth Verification, Staleness Sweep & Targeted Quality Audit (Executed Automatically)
 1. **Ground-Truth Verification & Staleness Sweep**:
    - Cross-check recent \`session-summary\`, \`bug_fix\`, \`project_decision\`, and \`planning\` entries against Git/GitHub truth (\`mj.git.getCommitHistory\`, \`mj.github.getGithubIssues\`, \`mj.github.getGithubPrs\`). Reconcile unresolved 14-day \`Decision conflicts:\` (\`project_decision\` pairs sharing \`valid\`/\`pending\` anchors in \`memory://briefing/*\`) by linking genuinely superseding decisions via \`evolves_from\` (or \`resolved\`), leaving distinct co-existing decisions separate.
-   - **Staleness checks**: Run \`mj.git.checkEntryStaleness({ entry_id: id, workspace_id: '*', include_downstream_impact: true })\` (or workspace-scoped scans with \`limit <= 50\`, capped at \`20\` single-workspace / \`8\` multi-workspace; resolves \`'pending'\`, \`'stale'\`, and \`'invalidated'\` anchors).
-     - *Chunking & timeouts*: Chunk \`{ entry_id }\` sweeps to \`5–8\` entries per call (\`4–5\` for anchor-heavy entries and \`'pending'\`-anchored \`impacted_entries\`); never call \`checkEntryStaleness({ workspace_id: '*' })\` more than once without \`entry_id\` per script (30s worker cap).
-     - *Downstream & recovery flags*: Pass \`include_downstream_impact: true\` to recalibrate 1-hop \`impacted_entries\` (\`implements\`, \`evolves_from\`, \`references\`, \`blocked_by\`, \`caused\`), and \`include_invalidated: true\` to heal restored/companion-wiki anchors back to \`'valid'\`. Reserve \`mj.core.markAnchorsStale\` for explicit overrides.
+   - **Staleness checks**: Run batch \`mj.git.checkEntryStaleness\` **only** on workspaces where \`anchorBacklog\` reports \`pendingCount > 0\` or \`staleCount > 0\`, passing \`transitions_only: true\`, \`include_downstream_impact: true\`, \`include_invalidated: true\`, and either \`status_filter: 'pending' | 'stale'\` (workspace-scoped scans with \`limit <= 50\`, capped at \`20\` single-workspace / \`8\` multi-workspace) or batch \`entry_ids\` (\`1..25\`).
+     - *Chunking & timeouts*: Chunk \`{ entry_ids }\` / \`{ entry_id }\` sweeps to \`5–8\` entries per call (\`4–5\` for anchor-heavy entries and \`'pending'\`-anchored \`impacted_entries\`); never call \`checkEntryStaleness({ workspace_id: '*' })\` more than once without \`entry_id\`/\`entry_ids\` per script (30s worker cap).
+     - *Downstream, recovery & IO roots*: \`include_downstream_impact: true\` recalibrates 1-hop \`impacted_entries\` (\`implements\`, \`evolves_from\`, \`references\`, \`blocked_by\`, \`caused\`), and \`include_invalidated: true\` heals restored/companion-wiki anchors back to \`'valid'\`. Concrete workspace calls require the registered repository path to sit inside \`allowedIoRoots\` (wildcard \`'*'\` scans skip out-of-root workspaces). Reserve \`mj.core.markAnchorsStale\` for explicit overrides.
      - *Scope rules*: Do **NOT** pass \`readonly: true\` on \`mj_execute_code\` when calling \`checkEntryStaleness\` (it persists refreshed statuses). Pass \`workspace_id: '*'\` on inner \`getEntryById\`, and concrete \`workspace_id\` + \`project_number\` on \`linkEntries\` (never \`'*'\`).
    - **Audit-Trust Ledger Hygiene**: Run \`mj.git.listAuditRuns({ workspace_id: '*', limit: 500 })\` alongside \`mj.admin.listProjects({})\` to detect and repair (a) rogue/unconfigured \`audit_kind\` slugs outside Big Four + each repo's \`audit_profile\` (canonicalize \`audit_kind\` and \`tier\` when an unambiguous registered slug exists) and (b) runs with drifted \`project_number\` or unregistered \`workspace_id\`, while flagging configured \`audit_profile\` slugs with \`0\` runs and workspaces where \`mj.git.getAuditTrust\` reports \`critical_blocker: true\` in Part 5 (\`CMS-04\` Handoff).
 2. **Quality Dimension Audit (\`${targetDimension}\`)**:
    - \`unassigned\`: Audit only unassigned or default workspace entries.
    - \`relationships\`: Audit only orphan entries lacking graph anchors.
-   - \`scores\`: Audit only entries with missing/out-of-range \`trust_score\`, \`validation_status: 'failed'\` with non-zero or invalid \`trust_score\` (\`trust_score !== 0\`), or unrated \`impact_score\` (preserving live audit-driven \`0.25\`–\`1.00\` \`trust_score\` values computed by \`commit.ts\` / \`mj.git.getAuditTrust\`).
+   - \`scores\`: Audit only entries with missing/out-of-range \`trust_score\`, \`validation_status: 'failed'\` with non-zero or invalid \`trust_score\` (\`trust_score !== 0\`), or unrated \`impact_score\` (preserving live audit-driven \`0.25\`–\`1.00\` \`trust_score\` values computed by \`memory-journal-mcp commit\` / \`mj.git.getAuditTrust\`).
    - \`tags\`: Audit entries with generic or empty tag arrays.
    - \`legacy-commits\`: Audit legacy commit narratives (\`autoContext\` containing \`session-commits\` or non-canonical \`entryType\`) lacking the \`commit-narrative\` tag or canonical \`technical_note\` type.
 3. Process entries in sequential single-batch calls of **\`<= 25–30\`** entries per concrete \`workspace_id\` + \`project_number\` \`mj_execute_code\` invocation (1 batch per call; chunk any \`Promise.all\` fan-outs to \`<= 16\` concurrent \`mj.*\` calls under the 32 in-flight RPC cap).
@@ -312,7 +323,7 @@ ${optionCHeading}
 2. **Full Content, Episodic Compaction & 5-Dimension Single-Pass Optimization**:
    - Instruct subagents (or execute directly in Code Mode batches) to optimize all core entry dimensions while compacting and pruning noise simultaneously:
      - 🔗 **Graph Anchors**: Link related entries within the same project via \`mj.relationships.linkEntries({ from_entry_id, to_entry_id, relationship_type, workspace_id: domainWorkspaceId, project_number: domainProjectNumber })\` (never \`workspace_id: '*'\`) using canonical types (\`references\`, \`implements\`, \`evolves_from\`, \`resolved\`, \`blocked_by\`, \`caused\`, \`clarifies\`, \`response_to\`); pass \`relationships: [{ targetId, relationType }]\` on same-DB \`mj.core.createEntry\` calls.
-       - *Pruning edges*: Remove stale/noise edges via \`mj.relationships.unlinkEntries\` (concrete scope only; omit \`relationship_type\` to drop all edges between the pair). Migration 035 normalizes 9 aliases and deduplicates atomically. Leave ephemeral auto-prune breadcrumbs (e.g., \`cms-01-episodic-backup\`) unlinked so they rotate out cleanly.
+       - *Pruning edges*: Remove stale/noise edges via \`mj.relationships.unlinkEntries\` (concrete scope only; omit \`relationship_type\` to drop all edges between the pair). Migration 035 normalizes 9 aliases and deduplicates atomically. Leave ephemeral auto-prune breadcrumbs (e.g., episodic-backup breadcrumbs) unlinked so they rotate out cleanly.
      - 🧠 **Episodic-to-Semantic Compaction**: When \`>10\` non-commit, non-summary entries older than \`14 days\` exist for the same feature, audit campaign, or recurring log stream (preserving protected tags like \`keep\`), synthesize a single semantic \`retrospective\` or \`project_decision\` entry linked via \`evolves_from\` (tagged \`semantic-summary\`, **NOT** \`session-summary\`) and archive raw fragments (\`is_archived: true\`, \`auto_index: false\`).
        - *Payload & conflict hygiene*: Pass multi-line Markdown via plain-object \`context: { content }\` (never serialized JSON strings). Omit raw historical file \`anchors\` and \`auto_context\` (or clear via \`updateEntry({ entry_id: id, anchors: [], auto_index: false })\`) so summaries never trigger false 14-day \`Decision conflicts:\`.
      - 🛡️ **Trust Calibration**: Preserve live audit-driven \`trust_score\` values (\`0.25\` baseline scaling toward \`1.00\` via \`mj.git.getAuditTrust\`, \`0.00\` on failed validation or open Critical findings); zero out \`validation_status: 'failed'\` entries with non-zero or invalid \`trust_score\` (\`trust_score !== 0\`), backfill missing/out-of-range \`trust_score\` when \`validation_status !== 'failed'\` against \`mj.git.getAuditTrust({ workspace_id })\`, and never inflate unaudited \`0.25\`–\`0.89\` commit narratives to \`0.90\`–\`1.00\`.
@@ -346,7 +357,7 @@ export function buildOptimizeStandardsAndScripts(
 An entry is considered incomplete and worthy of auditing/enrichment if it lacks any of the following:
 1. **Workspace & Project Binding (TOP PRIORITY #1)**: Explicit \`workspace_id\` and \`project_number\` matching a registered workspace (MUST NOT be \`default\` or \`0\`).
 2. **Significance Classification**: \`significance_type\` (e.g., \`architecture\`, \`decision\`, \`milestone\`, \`breakthrough\`, \`lesson_learned\`, \`blocker_resolved\`, \`release\`, \`security\`) and non-zero \`importance\` score (0.0 to 1.0).
-3. **Trust & Validation**: \`trust_score\` (0.0 to 1.0) and non-\`none\` \`validation_status\` (\`passed\` or \`failed\`).
+3. **Trust & Validation**: \`trust_score\` (0.0 to 1.0) and non-\`none\` \`validation_status\` (\`passed\` or \`failed\`; docs/config \`commit-narrative\` entries may stay \`none\` at the \`0.25\` baseline).
 4. **Impact Assessment**: \`impact_score\` (0.0 to 1.0) reflecting downstream code or architecture impact.
 5. **Relationships & Graph Anchors**: Inter-entry graph links (\`evolves_from\`, \`references\`, \`implements\`, \`resolved\`, \`blocked_by\`, \`caused\`, \`clarifies\`, \`response_to\`).
 6. **Domain & Activity Tags**: Specific, searchable tags categorizing tech stack, subsystem, and activity type.

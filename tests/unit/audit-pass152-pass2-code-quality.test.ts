@@ -261,18 +261,48 @@ describe('Pass 152 Pass 2 Code-Quality Remediation', () => {
                         validationStatus: 'unknown' as unknown as 'none',
                         content: null as unknown as string,
                     },
+                    {
+                        id: 9,
+                        entryType: 'technical_note',
+                        tags: ['commit-narrative', 'docs'],
+                        trustScore: 0.25,
+                        impactScore: 0.1,
+                        validationStatus: 'none',
+                        content: 'Valid docs/config commit-narrative baseline',
+                    },
+                    {
+                        id: 10,
+                        entryType: 'technical_note',
+                        tags: ['commit-narrative'],
+                        trustScore: 0.5,
+                        impactScore: 0.3,
+                        validationStatus: 'none',
+                        content: 'Inflated commit-narrative with validationStatus none',
+                    },
+                    {
+                        id: 11,
+                        entryType: 'project_decision',
+                        tags: ['architecture'],
+                        trustScore: 0.25,
+                        impactScore: 0.5,
+                        validationStatus: 'none',
+                        content: 'Unverified non-commit decision at 0.25 baseline',
+                    },
                 ],
             }),
         }
         const out = buildUnverifiedSnippet(
             fakeDb as unknown as Parameters<typeof buildUnverifiedSnippet>[0],
-            10,
+            15,
             'ws',
             5
         )
         expect(out).not.toContain('Valid audit-driven trust entry')
         expect(out).not.toContain('Valid failed entry calibrated at 0.00')
+        expect(out).not.toContain('Valid docs/config commit-narrative baseline')
         expect(out).toContain('Unverified entry with validationStatus none')
+        expect(out).toContain('Inflated commit-narrative with validationStatus none')
+        expect(out).toContain('Unverified non-commit decision at 0.25 baseline')
         expect(out).toContain('Out-of-range low trust score below 0.25 baseline')
         expect(out).toContain('Contradictory failed validation with positive trust')
         expect(out).toContain('Negative failed trust anomaly')
