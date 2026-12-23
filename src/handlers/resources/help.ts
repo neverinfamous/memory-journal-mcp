@@ -10,6 +10,7 @@
  * stays in sync when tools are added or modified.
  */
 
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_BRIEFING } from '../../constants/icons.js'
 import { HELP_CONTENT } from '../../constants/server-instructions.js'
 import { ASSISTANT_FOCUSED, withCacheHints } from '../../utils/resource-annotations.js'
@@ -28,8 +29,8 @@ import {
     type ResourceResult,
 } from './shared.js'
 import { hasCodemodeFullAccess } from './core/instructions.js'
+import { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
 import type { getTools } from '../../handlers/tools/index.js'
-import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import {
     extractParameters,
     GROUP_DESCRIPTIONS,
@@ -124,7 +125,7 @@ async function handleHelpRootResource(
         .sort(([a], [b]) => HELP_GROUP_COLLATOR.compare(a, b))
         .map(([name, info]) => ({
             name,
-            description: GROUP_DESCRIPTIONS[name] ?? name,
+            description: Object.hasOwn(GROUP_DESCRIPTIONS, name) ? GROUP_DESCRIPTIONS[name] : name,
             toolCount: info.names.length,
             readOnly: info.readOnly,
             tools: info.names.sort(),
@@ -210,9 +211,12 @@ function throwUnknownHelpGroupError(
     ]
     let availableGroupsHint: string
     if (availableGroups !== undefined) {
-        availableGroupsHint = ` Available groups: ${availableGroups.join(', ')}.`
+        availableGroupsHint =
+            availableGroups.length > 0
+                ? ` Available groups: ${availableGroups.join(', ')}.`
+                : ' Available groups: none.'
     // Do not advertise potentially filtered-out tool groups when a tool filter is active.
-    } else if (context.filterConfig !== undefined) {
+    } else if (context.filterConfig !== undefined && context.filterConfig !== null) {
         availableGroupsHint = ' Read memory://help for available groups.'
     } else {
         availableGroupsHint = ` Available groups: ${Object.keys(GROUP_DESCRIPTIONS).sort().join(', ')}.`
@@ -276,7 +280,9 @@ async function handleHelpGroupResource(
         const toolDetails = formatGroupToolDetails(groupTools, context)
         const result: Record<string, unknown> = {
             group: groupName,
-            description: GROUP_DESCRIPTIONS[groupName] ?? groupName,
+            description: Object.hasOwn(GROUP_DESCRIPTIONS, groupName)
+                ? GROUP_DESCRIPTIONS[groupName]
+                : groupName,
             toolCount: toolDetails.length,
             tools: toolDetails,
         }
@@ -369,8 +375,6 @@ interface MinimalToolDef {
         sensitiveHint?: boolean
     }
 }
-
-import { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
 
 /**
  * Cached reference to handlers/tools/index.js to avoid per-import overhead.

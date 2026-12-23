@@ -3,8 +3,6 @@ import {
     type InternalResourceDef,
     type ResourceContext,
 } from './shared.js'
-
-const EMPTY_CATALOG_QUERY_KEYS = new Set<string>()
 import type { getTools } from '../tools/index.js'
 import type { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
 import { TOOL_GROUPS } from '../../filtering/tool-constants.js'
@@ -12,6 +10,9 @@ import { getAllToolNames, isToolVisibleForFilter } from '../../filtering/tool-fi
 import { ICON_TOOLS_CATALOG } from '../../constants/icons.js'
 import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../utils/resource-annotations.js'
 import { hasCodemodeFullAccess } from './core/instructions.js'
+
+const EMPTY_CATALOG_QUERY_KEYS = new Set<string>()
+const ACTIVE_FILTER_CONTROL_RE = /[\r\n\p{Cc}\u2028\u2029]+/gu
 
 const CANONICAL_TOOL_NAMES = new Set(getAllToolNames())
 const TOOL_GROUP_BY_NAME: ReadonlyMap<string, string> = (() => {
@@ -76,10 +77,13 @@ async function handleToolsCatalogResource(uri: string, context: ResourceContext)
 
     const groups = Array.from(toolsByGroup.keys()).sort()
 
+    const safeActiveFilter =
+        activeFilterRaw.replace(ACTIVE_FILTER_CONTROL_RE, ' ').replaceAll('`', "'").trim() || 'full'
+
     const lines: string[] = [
         '## Available Tools\n',
         '### Currently Enabled',
-        `Active filter: \`${activeFilterRaw}\`\n`,
+        `Active filter: \`${safeActiveFilter}\`\n`,
     ]
 
     for (const group of groups) {
