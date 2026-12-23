@@ -68,6 +68,7 @@
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
+      "fullScopeAllowed": false,
       "secret": "dev-local-client-secret-replace-me",
       "serviceAccountsEnabled": true,
       "standardFlowEnabled": true,
