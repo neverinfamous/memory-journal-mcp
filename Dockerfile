@@ -6,7 +6,8 @@
 #   0 critical / 0 high / 0 medium / 0 low (178 packages). node:26.13.1/26.14.0 carry unpatched Node CVEs;
 #   26.15.0 is only published for alpine3.24/3.25 (no alpine3.23 tag).
 #   Previously accepted unfixed Alpine findings (git CVE-2025-66413, busybox CVE-2025-60876, nghttp2) are gone on this base.
-#   Re-check with `docker scout cves` on each base image or Alpine package update.#   CI gates already ignore unfixed findings (Scout `only-fixed: true`, Trivy `ignore-unfixed: true`).
+#   Re-check with `docker scout cves` on each base image or Alpine package update.
+#   CI gates already ignore unfixed findings (Scout `only-fixed: true`, Trivy `ignore-unfixed: true`).
 # - Runtime vs bundled: the production stage contains only the app (dist/), production node_modules
 #   (`pnpm install --prod`), git/curl/ca-certificates and the Alpine libs upgraded below.
 #   npm and npx are removed from the runtime image; pnpm exists only in the

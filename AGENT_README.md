@@ -138,7 +138,7 @@ memory-journal-mcp/
 │   ├── benchmarks.jsonl                     # Vitest benchmark regression history (JSONL)
 │   └── setup-prompt.md                      # Zero-Friction Agent Setup Prompt (`memory-journal-mcp`)
 ├── examples/                                # Portable monitoring, Keycloak OAuth, YAML config, and CMS automation templates
-│   ├── automations/ (7 files)               # Portable Antigravity CMS sidecar and Antigravity/Cursor hook starter templates
+│   ├── automations/ (8 files)               # Portable Antigravity CMS sidecar and Antigravity/Cursor hook starter templates
 │   ├── configs/ (2 files)                   # Annotated YAML configuration example and precedence guide
 │   ├── oauth-keycloak/ (3 files)            # Local Keycloak OAuth 2.1 Compose stack and realm export
 │   ├── observability/ (15 files)            # Prometheus, Grafana, Loki, Alloy, and Datadog AD templates

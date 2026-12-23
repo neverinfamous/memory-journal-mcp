@@ -2,8 +2,9 @@
 /**
  * Portable, zero-dependency Antigravity lifecycle hook starter for Memory Journal MCP.
  *
- * Handles SessionStart, PreToolUse, PostToolUse, and Stop events wired in
- * `examples/automations/antigravity/hooks.json`.
+ * Handles SessionStart, PreToolUse, and PostToolUse events wired in
+ * `examples/automations/antigravity/hooks.json` (`Stop` is wired as a no-op
+ * extension point returning `{}` by default).
  *
  * [INVARIANT] 100% path-neutral; bounds stdin reads to 256 KiB and never echoes secrets.
  */
@@ -30,14 +31,17 @@ function readStdinBounded() {
     const chunks = [];
     let total = 0;
     let settled = false;
+    let truncated = false;
     const finish = () => {
       if (settled) return;
       settled = true;
-      resolve(Buffer.concat(chunks).toString('utf8'));
+      resolve({ raw: Buffer.concat(chunks, total).toString('utf8'), truncated });
     };
     process.stdin.on('data', (chunk) => {
+      if (settled) return;
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
       if (total + buf.byteLength > MAX_STDIN_BYTES) {
+        truncated = true;
         process.stdin.destroy();
         finish();
         return;
@@ -50,18 +54,68 @@ function readStdinBounded() {
   });
 }
 
+function trimTrailingSeparators(value) {
+  let end = value.length;
+  while (end > 0) {
+    const ch = value[end - 1];
+    if (ch !== '/' && ch !== '\\') break;
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 function getWorkspaceName(event) {
-  const candidates = [
-    ...(Array.isArray(event.workspace_paths) ? event.workspace_paths : []),
-    ...(Array.isArray(event.workspacePaths) ? event.workspacePaths : []),
-    event.cwd,
-  ];
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim() !== '') {
-      return path.basename(candidate.trim().replace(/[\\/]+$/, ''));
+  const lists = [event.workspace_paths, event.workspacePaths];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const candidate of list) {
+      const name = extractWorkspaceBasename(candidate);
+      if (name !== null) return name;
     }
   }
-  return null;
+  return extractWorkspaceBasename(event.cwd);
+}
+
+function extractWorkspaceBasename(candidate) {
+  if (typeof candidate !== 'string') return null;
+  const trimmed = trimTrailingSeparators(candidate.trim());
+  if (trimmed === '' || /^[a-zA-Z]:$/.test(trimmed)) return null;
+  const lastSlash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+  const base = lastSlash >= 0 ? trimmed.slice(lastSlash + 1) : trimmed;
+  if (base === '' || /^[a-zA-Z]:$/.test(base)) return null;
+  return base;
+}
+
+function isSecretBasename(targetPath) {
+  const trimmed = targetPath.trim();
+  if (trimmed === '') return { blocked: false, label: '' };
+  const lastSlash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+  let base = (lastSlash >= 0 ? trimmed.slice(lastSlash + 1) : trimmed).toLowerCase();
+  const adsIdx = base.indexOf(':');
+  if (adsIdx !== -1) base = base.slice(0, adsIdx);
+  let end = base.length;
+  while (end > 0 && (base[end - 1] === '.' || base[end - 1] === ' ')) end -= 1;
+  base = base.slice(0, end);
+  if (base === '') return { blocked: false, label: '' };
+  if (SECRET_BASENAMES.has(base)) return { blocked: true, label: base };
+  if (base.startsWith('mcp_config.') && base.endsWith('.json')) return { blocked: true, label: base };
+  if (
+    base.startsWith('.env.') &&
+    base !== '.env.example' &&
+    base !== '.env.sample' &&
+    base !== '.env.template'
+  ) {
+    return { blocked: true, label: base };
+  }
+  return { blocked: false, label: '' };
+}
+
+function redactSecrets(text) {
+  return text
+    .replace(/Bearer\s+[^\s"']+/gi, 'Bearer [REDACTED]')
+    .replace(/(authorization["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[REDACTED]')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^@\s/]+@/gi, '$1[REDACTED]@')
+    .replace(/\b(?:sk|ghp|gho|ghu|ghs|ghr|xox[baprs])[-_][A-Za-z0-9_-]{8,}\b/g, '[REDACTED]');
 }
 
 function handleSessionStart(event) {
@@ -79,11 +133,11 @@ function handlePreToolUse(event) {
 
   if (toolName === 'write_file' || toolName === 'edit_file') {
     const targetPath = typeof input.Path === 'string' ? input.Path : typeof input.path === 'string' ? input.path : '';
-    const base = path.basename(targetPath).toLowerCase();
-    if (SECRET_BASENAMES.has(base)) {
+    const check = isSecretBasename(targetPath);
+    if (check.blocked) {
       return {
         decision: 'deny',
-        reason: `Direct edits to secret/config file '${base}' are blocked by lifecycle-hook.mjs.`,
+        reason: `Direct edits to secret/config file '${check.label}' are blocked by lifecycle-hook.mjs.`,
       };
     }
     return {};
@@ -91,10 +145,12 @@ function handlePreToolUse(event) {
 
   if (toolName === 'read_resource') {
     const uri = typeof input.Uri === 'string' ? input.Uri : typeof input.uri === 'string' ? input.uri : '';
-    const [baseUri, query] = uri.split('?');
+    const qIdx = uri.indexOf('?');
+    const baseUri = qIdx === -1 ? uri : uri.slice(0, qIdx);
+    const query = qIdx === -1 ? '' : uri.slice(qIdx + 1);
     const workspace = getWorkspaceName(event);
     if (BARE_RESOURCES.has(baseUri) && workspace !== null) {
-      const target = `${baseUri}/${workspace}${query ? `?${query}` : ''}`;
+      const target = `${baseUri}/${workspace}${query !== '' ? `?${query}` : ''}`;
       return {
         decision: 'deny',
         reason: `Bare resource '${baseUri}' is ambiguous in multi-repo setups. Use '${target}' instead.`,
@@ -145,25 +201,45 @@ function handlePostToolUse(event) {
     result && typeof result === 'object' && (result.isError === true || result.success === false);
   if (!isFailure) return {};
 
+  let fd = null;
   try {
-    const resolved = path.resolve(logPath);
-    const st = fs.lstatSync(resolved, { throwIfNoEntry: false });
-    if (st !== undefined && (st.isSymbolicLink() || !st.isFile())) return {};
+    const resolved = path.resolve(logPath.trim());
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    const flags =
+      fs.constants.O_WRONLY |
+      fs.constants.O_CREAT |
+      fs.constants.O_APPEND |
+      (fs.constants.O_NOFOLLOW ?? 0);
+    fd = fs.openSync(resolved, flags, 0o600);
+    if (!fs.fstatSync(fd).isFile()) return {};
     const record = JSON.stringify({
       timestamp: new Date().toISOString(),
       tool: typeof event.tool_name === 'string' ? event.tool_name : 'unknown',
-      error: typeof result.error === 'string' ? result.error.slice(0, 300) : 'tool_failure',
+      error: typeof result.error === 'string' ? redactSecrets(result.error).slice(0, 300) : 'tool_failure',
     });
-    fs.appendFileSync(resolved, `${record}\n`, { encoding: 'utf8', mode: 0o600 });
+    fs.writeSync(fd, `${record}\n`, undefined, 'utf8');
   } catch {
     // Non-fatal telemetry logging; never block the host tool response
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close errors during non-fatal telemetry teardown
+      }
+    }
   }
   return {};
 }
 
 async function main() {
-  const raw = await readStdinBounded();
+  const { raw, truncated } = await readStdinBounded();
+  if (truncated) {
+    process.stdout.write(
+      `${JSON.stringify({ decision: 'deny', reason: 'Hook payload exceeded 256 KiB limit.' })}\n`,
+    );
+    return;
+  }
   if (raw.trim() === '') {
     process.stdout.write('{}\n');
     return;
@@ -175,11 +251,18 @@ async function main() {
     process.stdout.write('{}\n');
     return;
   }
+  if (!event || typeof event !== 'object' || Array.isArray(event)) {
+    process.stdout.write('{}\n');
+    return;
+  }
   const hookEvent = typeof event.hook_event_name === 'string' ? event.hook_event_name : '';
   let out = {};
   if (hookEvent === 'SessionStart') out = handleSessionStart(event);
   else if (hookEvent === 'PreToolUse') out = handlePreToolUse(event);
   else if (hookEvent === 'PostToolUse') out = handlePostToolUse(event);
+  else if (hookEvent === 'Stop') {
+    // No-op extension point; add scratch-hygiene or summary checks here if needed.
+  }
   process.stdout.write(`${JSON.stringify(out)}\n`);
 }
 
