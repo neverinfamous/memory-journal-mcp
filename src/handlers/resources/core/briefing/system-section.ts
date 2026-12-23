@@ -33,87 +33,18 @@ import {
     resolveProjectRootAsync,
 } from './system-section-helpers.js'
 
-export { parseGitCommitLines }
+import {
+    E2E_TESTS_BADGE_RE,
+    parseLastReleaseAge,
+    parseTestHealth,
+    UNIT_TESTS_BADGE_RE,
+    type GitHistorySummary,
+    type SystemContext,
+    type TestHealth,
+} from './system-section-parsers.js'
 
-export interface GitHistorySummary {
-    stats?: {
-        total: number;
-        highImpact: number;
-        lowImpact: number;
-        avgConfidence: number;
-    }
-    commits: { 
-        hash: string; 
-        type?: string;
-        size?: string;
-        significance?: number | string;
-        confidence?: number | string;
-        isBreaking?: boolean;
-        message: string; 
-        associatedIssues?: string[];
-    }[]
-}
-
-export interface TestHealth {
-    unitTests: number
-    e2eTests: number
-    coverage: number
-}
-
-export interface SystemContext {
-    version: string
-    toolCount: number
-    resourceCount: number
-    promptCount: number
-    localTime: string
-    gitHistory: GitHistorySummary | null
-    testHealth: TestHealth | null
-    /** Compact filter summary, e.g. "codemode (1/70)", or null when all tools exposed */
-    filterSummary: string | null
-    /** Whether the active tool filter permits zero mutating operations */
-    isReadonly: boolean
-    /** Count of ALLOWED_IO_ROOTS entries */
-    ioRootCount: number
-    /** Whether a standard code-map.md candidate exists under the project root */
-    hasCodeMap: boolean
-    /** Relative POSIX path to detected code-map.md, if any */
-    codeMapPath: string | null
-    /** Whether a local repository root was resolved for this workspace */
-    hasLocalRepo: boolean
-    /** Days elapsed since the last tagged release in CHANGELOG.md */
-    lastReleaseDaysAgo: number | null
-    /** Status of the local lint/tsc check, if available */
-    localCheck: boolean | null
-    /** The active workspace ID if configured */
-    workspaceId?: string | undefined
-}
-
-const UNIT_TESTS_BADGE_RE = /(?<!E2E[_ ]|E2E%20|E2E)Tests-(\d+)[_ %]*(passed|%20passed)/i
-const E2E_TESTS_BADGE_RE = /E2E(?:[_ ]|%20)*Tests-(\d+)[_ %]*(passed|%20passed)/i
-const COVERAGE_BADGE_RE = /Coverage-(\d+(?:\.\d+)?)%25/i
-
-/**
- * Parse README.md badge lines for test counts and coverage.
- *
- * Looks for shields.io badge patterns:
- * - `Tests-(\d+)_passed` or `Tests-(\d+)%20passed`
- * - `E2E_Tests-(\d+)_passed` or `E2E%20Tests-(\d+)_passed`
- * - `Coverage-(\d+(?:\.\d+)?)%25`
- */
-export function parseTestHealth(content: string): TestHealth | null {
-    const unitMatch = UNIT_TESTS_BADGE_RE.exec(content)
-    const e2eMatch = E2E_TESTS_BADGE_RE.exec(content)
-    const coverageMatch = COVERAGE_BADGE_RE.exec(content)
-
-    if (!unitMatch?.[1] && !e2eMatch?.[1] && !coverageMatch?.[1]) return null
-
-    const parsedCov = coverageMatch?.[1] ? parseFloat(coverageMatch[1]) : 0
-    return {
-        unitTests: unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0,
-        e2eTests: e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0,
-        coverage: Number.isFinite(parsedCov) ? parsedCov : 0,
-    }
-}
+export { parseGitCommitLines, parseLastReleaseAge, parseTestHealth }
+export type { GitHistorySummary, SystemContext, TestHealth }
 
 interface TtlCacheEntry<T> {
     value: T
@@ -188,15 +119,6 @@ function loadWithTtlAndInFlight<T>(
 }
 
 const cachedLastReleaseDaysAgo = new Map<string, TtlCacheEntry<number | null>>()
-
-export function parseLastReleaseAge(content: string): number | null {
-    const match = /^## \[[\d.]+\].*?-\s*(\d{4}-\d{2}-\d{2})/m.exec(content)
-    if (!match?.[1]) return null
-    const releaseDate = new Date(match[1] + 'T00:00:00Z')
-    const elapsed = Date.now() - releaseDate.getTime()
-    if (!Number.isFinite(elapsed)) return null
-    return Math.max(0, Math.floor(elapsed / 86_400_000))
-}
 
 async function loadCachedGitHistoryAsync(
     commitCount: number,

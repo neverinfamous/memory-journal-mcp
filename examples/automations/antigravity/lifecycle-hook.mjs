@@ -165,7 +165,9 @@ function handlePreToolUse(event) {
     else if (qIdx !== -1) splitIdx = qIdx;
     else if (hIdx !== -1) splitIdx = hIdx;
     const rawBaseUri = splitIdx === -1 ? uri : uri.slice(0, splitIdx);
-    const baseUri = rawBaseUri.endsWith('/') ? rawBaseUri.slice(0, -1) : rawBaseUri;
+    let baseEnd = rawBaseUri.length;
+    while (baseEnd > 0 && rawBaseUri.charCodeAt(baseEnd - 1) === 47) baseEnd -= 1;
+    const baseUri = baseEnd === rawBaseUri.length ? rawBaseUri : rawBaseUri.slice(0, baseEnd);
     const suffix = splitIdx === -1 ? '' : uri.slice(splitIdx);
     const workspace = getWorkspaceName(event);
     if (BARE_RESOURCES.has(baseUri) && workspace !== null) {

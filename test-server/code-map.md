@@ -91,7 +91,7 @@ src/
 │   ├── server-options-paths.ts           # Path-list and audit-log server option builders
 │   ├── server-options-scope.ts           # Workspace/project startup scope resolution helpers
 │   ├── server-options-parsers.ts         # Structured option parsers (project registry, team DBs, IO roots)
-│   └── commands/                         # CLI subcommand handlers (admin.ts, admin-repo-map.ts, analytics.ts, audit-trust.ts, audit-trust-env.ts, audit-trust-query.ts, audit-trust-record.ts, audit-trust-stdin.ts, cli-input-reader.ts, cli-output.ts, db-core.ts, db-helper.ts, entry.ts, entry-link-helpers.ts, entry-payload.ts, entry-payload-helpers.ts, entry-payload-parsers.ts, entry-update-action.ts, entry-update-helpers.ts, exec.ts, init.ts, init-clients.ts, init-toml.ts, io.ts, io-external-helpers.ts, project.ts, project-config-helper.ts, search.ts, serve.ts, visualize.ts)
+│   └── commands/                         # CLI subcommand handlers (admin.ts, admin-rebuild-index.ts, admin-repo-map.ts, analytics.ts, audit-trust.ts, audit-trust-env.ts, audit-trust-query.ts, audit-trust-record.ts, audit-trust-stdin.ts, cli-input-reader.ts, cli-output.ts, db-core.ts, db-helper.ts, entry.ts, entry-link-helpers.ts, entry-payload.ts, entry-payload-helpers.ts, entry-payload-parsers.ts, entry-update-action.ts, entry-update-helpers.ts, exec.ts, init.ts, init-clients.ts, init-toml.ts, io.ts, io-external-helpers.ts, io-import-scope.ts, project.ts, project-config-helper.ts, search.ts, serve.ts, visualize.ts)
 ├── index.ts                              # Barrel re-export for library consumers
 ├── version.ts                            # Version SSoT — reads package.json, exports VERSION
 │
@@ -616,6 +616,7 @@ src/
     │           ├── graph-lines.ts        # Graph row formatter (hubs, active threads, decision conflicts, 14d linkage)
     │           ├── system-section.ts     # System section (server config, registry, workspace context, git history)
     │           ├── system-section-helpers.ts # Git history log parsing & unreleased commit helpers
+    │           ├── system-section-parsers.ts # System context types & README/CHANGELOG badge parsers
     │           ├── insights-section.ts   # Insights section (digest summary, orphan stats, graph hubs)
     │           ├── github-section.ts     # GitHub context section (repo, CI, issues, PRs, milestones)
     │           ├── github-section-settle.ts # Bounded async settlement helpers for GitHub briefing data
@@ -812,6 +813,7 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | `vector-notice.ts`                | Stale v1 vector index upgrade notice & 60s probe cache                                               |
 | `system-section.ts`               | System context (version, tool/resource/prompt counts, git history, LRU caches)                       |
 | `system-section-helpers.ts`  | Git history log parsing, badge-noise filtering & repository indicator probes                         |
+| `system-section-parsers.ts`  | System context interfaces (`GitHistorySummary`, `TestHealth`, `SystemContext`) & pure badge parsers  |
 
 ---
 

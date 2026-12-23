@@ -2,10 +2,22 @@
  * Batch target resolution and anchor status filtering helpers for `check_entry_staleness`.
  */
 
+import { execFile } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { promisify } from 'node:util'
 import type { AnchorStatus, ToolHandlerConfig } from '../../types/index.js'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
-import { ResourceNotFoundError } from '../../types/errors.js'
-import { resolveWorkspaceId } from '../../utils/workspace-resolver.js'
+import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
+import { isEffectiveNetworkTransport, resolveWorkspaceId } from '../../utils/workspace-resolver.js'
+import { getSanitizedGitEnv } from './git-workdir.js'
+import {
+    assertAnchorWithinRealWorkspaceRoot,
+    isOutsideRoot,
+    type CompanionWikiFallback,
+} from './git-staleness-prefetch.js'
+
+const execFileAsync = promisify(execFile)
 
 export type StalenessStatusFilter = 'pending' | 'stale' | 'all'
 
@@ -105,4 +117,79 @@ export async function runAnchorChunksSequentially<TJob, TRow>(
         rows.push(...(await awaitAllSettledOrThrow(chunk.map((job) => evaluateOne(job)))))
     }, Promise.resolve())
     return rows
+}
+
+function stderrText(err: unknown): string {
+    if (typeof err !== 'object' || err === null || !('stderr' in err)) return ''
+    const stderr = err.stderr
+    if (typeof stderr === 'string') return stderr
+    if (stderr instanceof Uint8Array) return new TextDecoder().decode(stderr)
+    return ''
+}
+
+/** Read the latest git tag, returning `null` when `git describe` finds no tags; other errors propagate. */
+export async function readLatestGitTag(cwd: string): Promise<string | null> {
+    try {
+        const { stdout } = await execFileAsync('git', ['--no-optional-locks', 'describe', '--tags', '--abbrev=0'], {
+            cwd,
+            encoding: 'utf-8',
+            windowsHide: true,
+            timeout: 5000,
+            env: getSanitizedGitEnv(),
+        })
+        const described = stdout.trim()
+        return described === '' || described.startsWith('-') ? null : described
+    } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err)
+        const combined = `${message}\n${stderrText(err)}`
+        if (combined.includes('No names found')) return null
+        if (/not a git repository/i.test(combined)) {
+            throw new ValidationError(
+                isEffectiveNetworkTransport(undefined)
+                    ? 'Git command failed because the target path is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.'
+                    : `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
+            )
+        }
+        throw err
+    }
+}
+
+export async function tryRealpathAsync(targetPath: string): Promise<string | undefined> {
+    try {
+        return await fs.promises.realpath(targetPath)
+    } catch {
+        return undefined
+    }
+}
+
+export async function resolveAnchorExistenceWithWikiFallback(
+    resolvedRoot: string,
+    fullPath: string,
+    relAnchorFile: string,
+    rawAnchorPath: string,
+    precomputedRealRoot: string | undefined,
+    countCommitsSince: (anchorPath: string, since: string) => Promise<number>,
+    wikiFallback: CompanionWikiFallback | undefined
+): Promise<{ isDeleted: boolean; activeCountCommits: (anchorPath: string, since: string) => Promise<number> }> {
+    const isDeleted = await assertAnchorWithinRealWorkspaceRoot(
+        resolvedRoot,
+        fullPath,
+        rawAnchorPath,
+        precomputedRealRoot
+    )
+    if (isDeleted && wikiFallback !== undefined) {
+        const wikiFullPath = path.resolve(wikiFallback.wikiRoot, relAnchorFile)
+        if (!isOutsideRoot(wikiFallback.wikiRoot, wikiFullPath)) {
+            const wikiDeleted = await assertAnchorWithinRealWorkspaceRoot(
+                wikiFallback.wikiRoot,
+                wikiFullPath,
+                rawAnchorPath,
+                wikiFallback.wikiRealRoot
+            )
+            if (!wikiDeleted) {
+                return { isDeleted: false, activeCountCommits: wikiFallback.countCommitsSince }
+            }
+        }
+    }
+    return { isDeleted, activeCountCommits: countCommitsSince }
 }

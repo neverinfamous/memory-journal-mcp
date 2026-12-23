@@ -1,9 +1,5 @@
-import { execFile } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { promisify } from 'node:util'
-
-const execFileAsync = promisify(execFile)
 import type { AnchorStatus, ToolContext, ToolHandlerConfig } from '../../types/index.js'
 import type { DownstreamImpactEntry, IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
@@ -23,18 +19,19 @@ import {
 import {
     awaitAllSettledOrThrow,
     filterAnchorJobsByStatus,
+    resolveAnchorExistenceWithWikiFallback,
     resolveBatchTargetsByWorkspace,
     runAnchorChunksSequentially,
+    tryRealpathAsync,
     type StalenessStatusFilter,
 } from './git-staleness-batch.js'
+export { readLatestGitTag } from './git-staleness-batch.js'
 import {
-    assertAnchorWithinRealWorkspaceRoot,
     buildAnchorJobsForTargets,
     buildCachedCommitCounter,
     collectWorkspaceDownstreamImpact,
     flushPendingAnchorUpdates,
     formatStalenessResponse,
-    isOutsideRoot,
     resolveCompanionWikiRoot,
     resolvePrefetchedLookup,
     resolveSafeStalenessAnchorFile,
@@ -47,82 +44,6 @@ import {
 export { stalenessFailure, type PrefetchedCommitFiles, type StalenessCheckRow } from './git-staleness-prefetch.js'
 export { resolveGitWorkingDir, type GitWorkingDirInput } from './git-workdir.js'
 export { resolveGitWorkingDirAsync } from './git-workdir-async.js'
-import { getSanitizedGitEnv } from './git-workdir.js'
-
-function stderrText(err: unknown): string {
-    if (typeof err !== 'object' || err === null || !('stderr' in err)) return ''
-    const stderr = err.stderr
-    if (typeof stderr === 'string') return stderr
-    if (stderr instanceof Uint8Array) return new TextDecoder().decode(stderr)
-    return ''
-}
-
-/** Read the latest git tag, returning `null` when `git describe` finds no tags; other errors propagate. */
-export async function readLatestGitTag(cwd: string): Promise<string | null> {
-    try {
-        const { stdout } = await execFileAsync('git', ['--no-optional-locks', 'describe', '--tags', '--abbrev=0'], {
-            cwd,
-            encoding: 'utf-8',
-            windowsHide: true,
-            timeout: 5000,
-            env: getSanitizedGitEnv(),
-        })
-        const described = stdout.trim()
-        return described === '' || described.startsWith('-') ? null : described
-    } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err)
-        const combined = `${message}\n${stderrText(err)}`
-        if (combined.includes('No names found')) return null
-        if (/not a git repository/i.test(combined)) {
-            throw new ValidationError(
-                isEffectiveNetworkTransport(undefined)
-                    ? 'Git command failed because the target path is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.'
-                    : `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
-            )
-        }
-        throw err
-    }
-}
-
-async function tryRealpathAsync(targetPath: string): Promise<string | undefined> {
-    try {
-        return await fs.promises.realpath(targetPath)
-    } catch {
-        return undefined
-    }
-}
-
-async function resolveAnchorExistenceWithWikiFallback(
-    resolvedRoot: string,
-    fullPath: string,
-    relAnchorFile: string,
-    rawAnchorPath: string,
-    precomputedRealRoot: string | undefined,
-    countCommitsSince: (anchorPath: string, since: string) => Promise<number>,
-    wikiFallback: CompanionWikiFallback | undefined
-): Promise<{ isDeleted: boolean; activeCountCommits: (anchorPath: string, since: string) => Promise<number> }> {
-    const isDeleted = await assertAnchorWithinRealWorkspaceRoot(
-        resolvedRoot,
-        fullPath,
-        rawAnchorPath,
-        precomputedRealRoot
-    )
-    if (isDeleted && wikiFallback !== undefined) {
-        const wikiFullPath = path.resolve(wikiFallback.wikiRoot, relAnchorFile)
-        if (!isOutsideRoot(wikiFallback.wikiRoot, wikiFullPath)) {
-            const wikiDeleted = await assertAnchorWithinRealWorkspaceRoot(
-                wikiFallback.wikiRoot,
-                wikiFullPath,
-                rawAnchorPath,
-                wikiFallback.wikiRealRoot
-            )
-            if (!wikiDeleted) {
-                return { isDeleted: false, activeCountCommits: wikiFallback.countCommitsSince }
-            }
-        }
-    }
-    return { isDeleted, activeCountCommits: countCommitsSince }
-}
 
 export async function evaluateAnchorStaleness(
     db: Pick<IDatabaseAdapter, 'updateAnchorStatus'>,
