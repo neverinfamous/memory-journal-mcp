@@ -114,13 +114,15 @@ export function createScopedAuthorCanonicalizer(
         authors.add(rawAuthor)
     }
 
-    const resolvedCache = new Map<string, string>()
+    const resolvedCache = new Map<string, Map<string, string>>()
     if (typeof teamDb.resolveAuthors === 'function') {
         for (const [ws, authors] of byWs) {
             const batchMap = teamDb.resolveAuthors([...authors], ws)
+            const wsCache = new Map<string, string>()
             for (const author of authors) {
-                resolvedCache.set(JSON.stringify([ws, author]), batchMap.get(author) ?? author)
+                wsCache.set(author, batchMap.get(author) ?? author)
             }
+            resolvedCache.set(ws, wsCache)
         }
     }
 
@@ -129,11 +131,15 @@ export function createScopedAuthorCanonicalizer(
         if (trimmedWs === undefined || trimmedWs === '' || trimmedWs === '*') {
             return author
         }
-        const key = JSON.stringify([trimmedWs, author])
-        const cached = resolvedCache.get(key)
+        let wsCache = resolvedCache.get(trimmedWs)
+        const cached = wsCache?.get(author)
         if (cached !== undefined) return cached
         const canonical = canonicalizeTeamAuthor(teamDb, author, trimmedWs)
-        resolvedCache.set(key, canonical)
+        if (wsCache === undefined) {
+            wsCache = new Map<string, string>()
+            resolvedCache.set(trimmedWs, wsCache)
+        }
+        wsCache.set(author, canonical)
         return canonical
     }
 }

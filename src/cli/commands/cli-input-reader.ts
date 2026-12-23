@@ -22,14 +22,20 @@ const WIN32_DRIVE_REL_RE = /^[a-zA-Z]:(?![\\/])/
 const WIN_NT_OBJ_PREFIX_RE = /^[\\/]\?\?[\\/]/
 
 /** Reject oversized paths, null bytes, control chars, and Unicode line/paragraph separators (`\u2028`/`\u2029`) before `.trim()`. */
-export function assertRawCliPathBounds(rawPath: string, flagName: string): void {
+export function assertRawCliPathBounds(
+    rawPath: string,
+    flagName: string,
+    nullByteMessage?: string
+): void {
     if (rawPath.length > MAX_CLI_PATH_LENGTH) {
         throw new ValidationError(
             `Invalid ${flagName} path: exceeds maximum length of ${String(MAX_CLI_PATH_LENGTH)} characters.`
         )
     }
     if (rawPath.includes('\0')) {
-        throw new ValidationError(`Invalid ${flagName} path: null bytes are not allowed.`)
+        throw new ValidationError(
+            nullByteMessage ?? `Invalid ${flagName} path: null bytes are not allowed.`
+        )
     }
     if (PROJECT_KEY_CONTROL_CHAR_RE.test(rawPath)) {
         throw new ValidationError(`Invalid ${flagName} path: control characters are not allowed.`)

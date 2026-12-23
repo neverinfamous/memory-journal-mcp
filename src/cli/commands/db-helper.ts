@@ -111,12 +111,12 @@ export async function assertNonSymlinkCliAncestors(dirPath: string): Promise<voi
         if (parent === current) break
         current = parent
     }
-    await ancestors.reduce<Promise<void>>(async (prev, ancestor) => {
-        await prev
+    for (const ancestor of ancestors) {
         if (process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(ancestor)) {
-            return
+            continue
         }
         try {
+            // eslint-disable-next-line no-await-in-loop -- sequential upward ancestor check for fail-fast symlink rejection
             const stats = await fsPromises.lstat(ancestor)
             if (stats.isSymbolicLink()) {
                 throw new Error(`Symlinks are forbidden for CLI directory paths: ${ancestor}`)
@@ -126,7 +126,7 @@ export async function assertNonSymlinkCliAncestors(dirPath: string): Promise<voi
                 throw err
             }
         }
-    }, Promise.resolve())
+    }
 }
 
 /** Validate a CLI directory flag against null bytes, ancestor symlinks, and path traversal. */
@@ -134,10 +134,7 @@ export async function assertSafeCliDir(dir: string | undefined, label: string): 
     if (dir === undefined) {
         throw new Error(`--dir is required for ${label}`)
     }
-    if (dir.includes('\0')) {
-        throw new Error('Invalid directory path: null bytes are not allowed')
-    }
-    assertRawCliPathBounds(dir, '--dir')
+    assertRawCliPathBounds(dir, '--dir', 'Invalid directory path: null bytes are not allowed')
     const trimmed = dir.trim()
     if (trimmed === '') {
         throw new Error(`--dir is required for ${label}`)
@@ -154,10 +151,7 @@ export async function assertSafeCliOutputFile(
     rawPath: string,
     flagName: string
 ): Promise<string> {
-    if (rawPath.includes('\0')) {
-        throw new Error('Invalid destination path: null bytes are not allowed')
-    }
-    assertRawCliPathBounds(rawPath, flagName)
+    assertRawCliPathBounds(rawPath, flagName, 'Invalid destination path: null bytes are not allowed')
     const trimmed = rawPath.trim()
     if (trimmed === '') {
         throw new Error(`${flagName} path cannot be empty`)
