@@ -54,7 +54,7 @@ test.describe('Configuration File Parsing', () => {
         })
 
         const initial = await client.listTools(undefined, { cacheMode: 'refresh' })
-        expect(initial.tools).toHaveLength(116)
+        expect(initial.tools).toHaveLength(117)
 
         await client.callTool({
             name: 'update_configuration',
@@ -62,7 +62,7 @@ test.describe('Configuration File Parsing', () => {
         })
 
         const afterUpdate = await client.listTools(undefined, { cacheMode: 'refresh' })
-        expect(afterUpdate.tools).toHaveLength(97)
+        expect(afterUpdate.tools).toHaveLength(98)
 
         const diskConfig = JSON.parse(fs.readFileSync(testConfigPath, 'utf-8')) as Record<string, unknown>
         expect(diskConfig['briefingEntries']).toBe(5)
