@@ -11,6 +11,10 @@ import {
     hasUnsafeAdsColon,
     hasWinReservedDeviceSegment,
 } from './path-safety.js'
+import { PROJECT_KEY_CONTROL_CHAR_RE } from './workspace-registry-paths.js'
+
+const MAX_REGISTRY_CONFIG_PATH_LENGTH = 4096
+const WIN_NT_OBJECT_PREFIX_RE = /^[\\/]\?\?[\\/]/
 
 interface YamlModule {
     parse: (text: string) => unknown
@@ -31,7 +35,11 @@ function getYamlModule(): YamlModule {
             throw new RegistryConfigError('Failed to load yaml module.')
         }
         cachedYamlModule = {
-            parse: (text: string): unknown => Reflect.apply(parseFn, mod, [text]),
+            parse: (text: string): unknown =>
+                Reflect.apply(parseFn, mod, [
+                    text,
+                    { maxAliasCount: 0, uniqueKeys: true, schema: 'core', prettyErrors: false },
+                ]),
             stringify: (value: unknown): string => String(Reflect.apply(stringifyFn, mod, [value])),
         }
     }
@@ -92,6 +100,19 @@ export function parseConfigObjectContent(configPath: string, raw: string): unkno
     }
 }
 
+function setRegistryFileCacheEntry(
+    resolved: string,
+    entry: { mtimeMs: number; size: number; checkedAtMs: number; parsed: Record<string, unknown> | undefined }
+): void {
+    if (!registryFileCache.has(resolved) && registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
+        const oldestKey = registryFileCache.keys().next().value
+        if (oldestKey !== undefined) {
+            registryFileCache.delete(oldestKey)
+        }
+    }
+    registryFileCache.set(resolved, entry)
+}
+
 /**
  * Read and parse a config file object with `(mtimeMs, size)` and 1,000 ms stat-TTL caching;
  * returns a deeply frozen object (`deepFreezeRecord` — clone before mutating) or `undefined` on `ENOENT`.
@@ -106,10 +127,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
 
     const preStat = fs.lstatSync(resolved, { throwIfNoEntry: false, bigint: true })
     if (preStat === undefined) {
-        if (registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
-            registryFileCache.clear()
-        }
-        registryFileCache.set(resolved, { mtimeMs: -1, size: -1, checkedAtMs: now, parsed: undefined })
+        setRegistryFileCacheEntry(resolved, { mtimeMs: -1, size: -1, checkedAtMs: now, parsed: undefined })
         return undefined
     }
     if (preStat.isSymbolicLink() || !preStat.isFile()) {
@@ -141,10 +159,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
         )
     }
     if (safe === undefined) {
-        if (registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
-            registryFileCache.clear()
-        }
-        registryFileCache.set(resolved, { mtimeMs: -1, size: -1, checkedAtMs: now, parsed: undefined })
+        setRegistryFileCacheEntry(resolved, { mtimeMs: -1, size: -1, checkedAtMs: now, parsed: undefined })
         return undefined
     }
     const { content: raw, stat } = safe
@@ -173,10 +188,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
         )
     }
     deepFreezeRecord(parsed)
-    if (registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
-        registryFileCache.clear()
-    }
-    registryFileCache.set(resolved, { mtimeMs: statMtimeMs, size: stat.size, checkedAtMs: now, parsed })
+    setRegistryFileCacheEntry(resolved, { mtimeMs: statMtimeMs, size: stat.size, checkedAtMs: now, parsed })
     return parsed
 }
 
@@ -242,10 +254,7 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
         try {
             const stat = fs.lstatSync(resolved)
             if (!stat.isSymbolicLink() && stat.isFile()) {
-                if (registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
-                    registryFileCache.clear()
-                }
-                registryFileCache.set(resolved, {
+                setRegistryFileCacheEntry(resolved, {
                     mtimeMs: Math.trunc(stat.mtimeMs),
                     size: stat.size,
                     checkedAtMs: Date.now(),
@@ -315,17 +324,11 @@ export function invalidateRegistryFileCache(configPath: string): void {
     registryFileCache.delete(path.resolve(configPath))
 }
 
-function hasAsciiControlChar(value: string): boolean {
-    for (let i = 0; i < value.length; i++) {
-        const c = value.charCodeAt(i)
-        if (c < 0x20 || c === 0x7f) return true
-    }
-    return false
-}
-
 function assertSafeRegistryConfigPath(p: string, label: string): void {
     if (
-        hasAsciiControlChar(p) ||
+        p.length > MAX_REGISTRY_CONFIG_PATH_LENGTH ||
+        PROJECT_KEY_CONTROL_CHAR_RE.test(p) ||
+        WIN_NT_OBJECT_PREFIX_RE.test(p) ||
         hasUncOrWinDevicePrefix(p, []) ||
         hasUnsafeAdsColon(p) ||
         hasWinReservedDeviceSegment(p) ||
@@ -342,7 +345,10 @@ export function resolveRegistryConfigPath(
     homeDir: string = os.homedir()
 ): string {
     if (configuredPath !== undefined) {
-        if (hasAsciiControlChar(configuredPath)) {
+        if (
+            configuredPath.length > MAX_REGISTRY_CONFIG_PATH_LENGTH ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(configuredPath)
+        ) {
             throw new ValidationError('Unsafe config path rejected.')
         }
         const trimmed = configuredPath.trim()
@@ -354,7 +360,10 @@ export function resolveRegistryConfigPath(
     }
     const rawEnvPath = env['MEMORY_JOURNAL_CONFIG']
     if (rawEnvPath !== undefined) {
-        if (hasAsciiControlChar(rawEnvPath)) {
+        if (
+            rawEnvPath.length > MAX_REGISTRY_CONFIG_PATH_LENGTH ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(rawEnvPath)
+        ) {
             throw new ValidationError('Unsafe MEMORY_JOURNAL_CONFIG rejected.')
         }
         const envPath = rawEnvPath.trim()

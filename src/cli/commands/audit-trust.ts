@@ -21,6 +21,8 @@ import {
 import { logger } from '../../utils/logger.js'
 import {
     findProjectNumberConflict,
+    isForbiddenProjectKey,
+    PROJECT_KEY_CONTROL_CHAR_RE,
 } from '../../utils/project-registry-guards.js'
 import { readCachedConfigObject } from '../../utils/registry-config-file.js'
 import { isRecord } from '../../utils/type-guards.js'
@@ -83,6 +85,9 @@ function resolveProbeWorkspaceFromRegistry(
     auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
 } {
     const trimmedWorkspaceId = request.workspaceId?.trim()
+    if (request.workspaceId !== undefined && isForbiddenProjectKey(request.workspaceId)) {
+        return EMPTY_PROBE_WORKSPACE
+    }
     const workspaceId =
         trimmedWorkspaceId !== undefined && trimmedWorkspaceId !== '' ? trimmedWorkspaceId : null
     if (
@@ -138,6 +143,43 @@ function resolveProbeWorkspaceFromRegistry(
     return matched !== undefined ? fromKey(matched.workspaceId) : EMPTY_PROBE_WORKSPACE
 }
 
+const EMPTY_PROBE_LOCATION = {
+    dbPath: null,
+    workspaceId: null,
+    auditProfile: undefined,
+    auditMatchers: undefined,
+} as const
+
+function isSafeRawProbePath(value: string): boolean {
+    return value.length <= 4096 && !PROJECT_KEY_CONTROL_CHAR_RE.test(value)
+}
+
+function resolveProbeCandidateDb(
+    configObj: Record<string, unknown> | undefined,
+    env: NodeJS.ProcessEnv,
+    hasExplicitConfig: boolean
+): { ok: true; rawCandidateDb: string; fromConfig: boolean } | { ok: false } {
+    const rawEnvDb = env['DB_PATH']
+    if (rawEnvDb !== undefined && !isSafeRawProbePath(rawEnvDb)) return { ok: false }
+    const envDb = rawEnvDb?.trim()
+    let rawCfgDb: string | undefined
+    for (const key of ['db', 'database', 'dbPath'] as const) {
+        const val = configObj?.[key]
+        if (typeof val !== 'string') continue
+        if (!isSafeRawProbePath(val)) return { ok: false }
+        const trimmed = val.trim()
+        if (trimmed !== '') {
+            rawCfgDb = trimmed
+            break
+        }
+    }
+    const nonEmptyEnvDb = envDb !== undefined && envDb !== '' ? envDb : undefined
+    if (rawCfgDb !== undefined && (hasExplicitConfig || nonEmptyEnvDb === undefined)) {
+        return { ok: true, rawCandidateDb: rawCfgDb, fromConfig: true }
+    }
+    return { ok: true, rawCandidateDb: nonEmptyEnvDb ?? defaultDbPath, fromConfig: false }
+}
+
 function resolveProbeDbAndWorkspace(
     request: StagedAuditTrustRequest,
     env: NodeJS.ProcessEnv = process.env
@@ -147,66 +189,45 @@ function resolveProbeDbAndWorkspace(
     auditProfile: readonly string[] | undefined
     auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
 } {
-    if (!isSafeCliPath(request.cwd)) {
-        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
+    if (!isSafeRawProbePath(request.cwd) || !isSafeCliPath(request.cwd)) {
+        return EMPTY_PROBE_LOCATION
+    }
+    if (request.configPath !== undefined && !isSafeRawProbePath(request.configPath)) {
+        return EMPTY_PROBE_LOCATION
     }
     const rawConfigPath = request.configPath?.trim()
-    if (rawConfigPath === '') {
-        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
-    }
+    if (rawConfigPath === '') return EMPTY_PROBE_LOCATION
     const hasExplicitConfig = rawConfigPath !== undefined
-    if (hasExplicitConfig && !isSafeCliPath(rawConfigPath)) {
-        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
-    }
+    if (hasExplicitConfig && !isSafeCliPath(rawConfigPath)) return EMPTY_PROBE_LOCATION
     const resolvedConfigFile = hasExplicitConfig
         ? path.resolve(request.cwd, rawConfigPath)
         : discoverDefaultConfigPath(request.cwd, env)
     if (!isSafeCliPath(resolvedConfigFile) || hasSymlinkAncestorSync(resolvedConfigFile)) {
-        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
+        return EMPTY_PROBE_LOCATION
     }
     let configObj: Record<string, unknown> | undefined
     try {
         configObj = readCachedConfigObject(resolvedConfigFile)
     } catch {
-        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
+        return EMPTY_PROBE_LOCATION
     }
     // [INVARIANT] readCachedConfigObject returns undefined on ENOENT; fail closed for explicit configs.
-    if (hasExplicitConfig && configObj === undefined) {
-        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
-    }
-    const envDb = env['DB_PATH']?.trim()
-    const rawCfgDb =
-        (typeof configObj?.['db'] === 'string' && configObj['db'].trim() !== ''
-            ? configObj['db'].trim()
-            : undefined) ??
-        (typeof configObj?.['database'] === 'string' && configObj['database'].trim() !== ''
-            ? configObj['database'].trim()
-            : undefined) ??
-        (typeof configObj?.['dbPath'] === 'string' && configObj['dbPath'].trim() !== ''
-            ? configObj['dbPath'].trim()
-            : undefined)
-    const nonEmptyEnvDb = envDb !== undefined && envDb !== '' ? envDb : undefined
-    const fromConfig =
-        rawCfgDb !== undefined && (hasExplicitConfig || nonEmptyEnvDb === undefined)
-    const rawCandidateDb = fromConfig
-        ? rawCfgDb
-        : (nonEmptyEnvDb ?? defaultDbPath)
-    if (!isSafeCliPath(rawCandidateDb)) {
-        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
-    }
+    if (hasExplicitConfig && configObj === undefined) return EMPTY_PROBE_LOCATION
+    const dbChoice = resolveProbeCandidateDb(configObj, env, hasExplicitConfig)
+    if (!dbChoice.ok) return EMPTY_PROBE_LOCATION
+    const { rawCandidateDb, fromConfig } = dbChoice
+    if (!isSafeCliPath(rawCandidateDb)) return EMPTY_PROBE_LOCATION
     const resolveCfgDb = (p: string): string =>
         path.isAbsolute(p) ? p : path.resolve(path.dirname(resolvedConfigFile), p)
     const candidateDb = fromConfig
         ? resolveCfgDb(rawCandidateDb)
         : path.resolve(request.cwd, rawCandidateDb)
     if (!isSafeCliPath(candidateDb) || hasSymlinkAncestorSync(candidateDb)) {
-        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
+        return EMPTY_PROBE_LOCATION
     }
     const dbStat = fs.lstatSync(candidateDb, { throwIfNoEntry: false })
     const dbPath = dbStat !== undefined && !dbStat.isSymbolicLink() && dbStat.isFile() ? candidateDb : null
-    if (dbPath === null) {
-        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
-    }
+    if (dbPath === null) return EMPTY_PROBE_LOCATION
 
     const rawReg =
         (!hasExplicitConfig ? parseEnvProjectRegistry(env) : undefined) ??
@@ -221,7 +242,9 @@ export async function resolveStagedAuditTrustInProcess(
     const prevLevel = logger.getLevel()
     logger.setLevel('error')
     try {
-        if (request.cwd.trim() === '' || !isSafeCliPath(request.cwd)) return fallbackResult()
+        if (!isSafeRawProbePath(request.cwd) || !isSafeCliPath(request.cwd) || request.cwd.trim() === '') {
+            return fallbackResult()
+        }
         const cwd = path.resolve(request.cwd)
         const { dbPath, workspaceId, auditProfile, auditMatchers } = resolveProbeDbAndWorkspace({ ...request, cwd })
         if (dbPath === null || workspaceId === null || workspaceId === '' || workspaceId === '*') {

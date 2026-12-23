@@ -6,7 +6,7 @@
  */
 
 import { BASELINE_TRUST_SCORE } from '../../handlers/tools/audit-trust-scoring.js'
-import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
+import { isForbiddenProjectKey, PROJECT_KEY_CONTROL_CHAR_RE } from '../../utils/project-registry-guards.js'
 import { isRecord } from '../../utils/type-guards.js'
 
 export interface StagedAuditTrustRequest {
@@ -57,8 +57,9 @@ export function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustReque
         if (!STDIN_ALLOWED_KEYS.has(key)) return null
     }
     if (typeof raw['cwd'] !== 'string') return null
+    if (raw['cwd'].length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(raw['cwd'])) return null
     const cwd = raw['cwd'].trim()
-    if (cwd.length === 0 || cwd.length > 4096) return null
+    if (cwd.length === 0) return null
     const out: StagedAuditTrustRequest = { cwd }
     if (raw['workspaceId'] !== undefined) {
         if (
@@ -79,8 +80,9 @@ export function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustReque
     if (raw['configPath'] !== undefined) {
         if (
             typeof raw['configPath'] !== 'string' ||
-            raw['configPath'].trim() === '' ||
-            raw['configPath'].length > 4096
+            raw['configPath'].length > 4096 ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(raw['configPath']) ||
+            raw['configPath'].trim() === ''
         ) {
             return null
         }

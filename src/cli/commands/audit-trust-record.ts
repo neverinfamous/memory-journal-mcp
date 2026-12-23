@@ -24,6 +24,7 @@ import {
     findProjectNumberConflict,
     isForbiddenProjectKey,
     isValidProjectPath,
+    PROJECT_KEY_CONTROL_CHAR_RE,
 } from '../../utils/project-registry-guards.js'
 import { readCachedConfigObject } from '../../utils/registry-config-file.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
@@ -39,6 +40,15 @@ import {
     withScopedSqlCipherEnv,
 } from './audit-trust-env.js'
 import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
+
+function readSafeOptionalDbPath(value: unknown): string | undefined {
+    if (typeof value !== 'string') return undefined
+    if (value.length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(value)) {
+        throw new ValidationError('Unsafe database path rejected.')
+    }
+    const trimmed = value.trim()
+    return trimmed !== '' ? trimmed : undefined
+}
 
 function resolveRecordDbAndRegistry(
     cwd: string,
@@ -64,18 +74,11 @@ function resolveRecordDbAndRegistry(
     if (hasExplicitConfig && configObj === undefined) {
         throw new ValidationError(`Config file not found: '${resolvedConfigFile}'.`)
     }
-    const envDb = process.env['DB_PATH']?.trim()
+    const nonEmptyEnvDb = readSafeOptionalDbPath(process.env['DB_PATH'])
     const rawCfgDb =
-        (typeof configObj?.['db'] === 'string' && configObj['db'].trim() !== ''
-            ? configObj['db'].trim()
-            : undefined) ??
-        (typeof configObj?.['database'] === 'string' && configObj['database'].trim() !== ''
-            ? configObj['database'].trim()
-            : undefined) ??
-        (typeof configObj?.['dbPath'] === 'string' && configObj['dbPath'].trim() !== ''
-            ? configObj['dbPath'].trim()
-            : undefined)
-    const nonEmptyEnvDb = envDb !== undefined && envDb !== '' ? envDb : undefined
+        readSafeOptionalDbPath(configObj?.['db']) ??
+        readSafeOptionalDbPath(configObj?.['database']) ??
+        readSafeOptionalDbPath(configObj?.['dbPath'])
     const fromConfig =
         rawCfgDb !== undefined && (hasExplicitConfig || nonEmptyEnvDb === undefined)
     const rawCandidateDb = fromConfig ? rawCfgDb : (nonEmptyEnvDb ?? defaultDbPath)
@@ -156,46 +159,37 @@ function serializeCliAuditRunRecord(created: AuditRunRecord): Record<string, unk
     }
 }
 
+function readSafePayloadPath(
+    rawPayload: Record<string, unknown>,
+    key: 'cwd' | 'config_path' | 'configPath'
+): string | undefined {
+    if (!Object.hasOwn(rawPayload, key) || rawPayload[key] === undefined) return undefined
+    const v = rawPayload[key]
+    if (typeof v !== 'string') {
+        throw new ValidationError(`record-stdin-json requires a non-empty string ${key} when provided.`)
+    }
+    const label = key === 'cwd' ? 'cwd path' : key
+    if (v.length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(v)) {
+        throw new ValidationError(`record-stdin-json received an unsafe ${label}.`)
+    }
+    const trimmed = v.trim()
+    if (trimmed === '') {
+        throw new ValidationError(`record-stdin-json requires a non-empty string ${key} when provided.`)
+    }
+    if (!isSafeCliPath(trimmed)) {
+        throw new ValidationError(`record-stdin-json received an unsafe ${label}.`)
+    }
+    return trimmed
+}
+
 function resolveRecordPayloadLocation(rawPayload: Record<string, unknown>): {
     cwd: string
     configPath: string | undefined
 } {
-    let cwd = process.cwd()
-    if (Object.hasOwn(rawPayload, 'cwd') && rawPayload['cwd'] !== undefined) {
-        const rawCwd = rawPayload['cwd']
-        if (typeof rawCwd !== 'string' || rawCwd.trim() === '') {
-            throw new ValidationError('record-stdin-json requires a non-empty string cwd when provided.')
-        }
-        const trimmedCwd = rawCwd.trim()
-        if (!isSafeCliPath(trimmedCwd)) {
-            throw new ValidationError('record-stdin-json received an unsafe cwd path.')
-        }
-        cwd = path.resolve(trimmedCwd)
-    }
-    const hasSnakeCfg = Object.hasOwn(rawPayload, 'config_path') && rawPayload['config_path'] !== undefined
-    const hasCamelCfg = Object.hasOwn(rawPayload, 'configPath') && rawPayload['configPath'] !== undefined
-    let snakeCfg: string | undefined
-    if (hasSnakeCfg) {
-        const v = rawPayload['config_path']
-        if (typeof v !== 'string' || v.trim() === '') {
-            throw new ValidationError('record-stdin-json requires a non-empty string config_path when provided.')
-        }
-        snakeCfg = v.trim()
-        if (!isSafeCliPath(snakeCfg)) {
-            throw new ValidationError('record-stdin-json received an unsafe config_path.')
-        }
-    }
-    let camelCfg: string | undefined
-    if (hasCamelCfg) {
-        const v = rawPayload['configPath']
-        if (typeof v !== 'string' || v.trim() === '') {
-            throw new ValidationError('record-stdin-json requires a non-empty string configPath when provided.')
-        }
-        camelCfg = v.trim()
-        if (!isSafeCliPath(camelCfg)) {
-            throw new ValidationError('record-stdin-json received an unsafe configPath.')
-        }
-    }
+    const cwdValue = readSafePayloadPath(rawPayload, 'cwd')
+    const cwd = cwdValue !== undefined ? path.resolve(cwdValue) : process.cwd()
+    const snakeCfg = readSafePayloadPath(rawPayload, 'config_path')
+    const camelCfg = readSafePayloadPath(rawPayload, 'configPath')
     if (snakeCfg !== undefined && camelCfg !== undefined && snakeCfg !== camelCfg) {
         throw new ValidationError("Conflicting values provided for 'config_path' and 'configPath'.")
     }

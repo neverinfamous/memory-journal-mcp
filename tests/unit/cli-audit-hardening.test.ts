@@ -8,6 +8,9 @@ import { redactConfig, dumpConfigAndExit } from '../../src/cli/dump-config.js'
 import { createProgram } from '../../src/cli/program.js'
 import { addPlainTextOutputOptions } from '../../src/cli/option-groups.js'
 import { parseStdinAuditTrustRequest } from '../../src/cli/commands/audit-trust-stdin.js'
+import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
+import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-record.js'
+import { resolveRegistryConfigPath } from '../../src/utils/registry-config-file.js'
 import { searchAction } from '../../src/cli/commands/search.js'
 import { analyticsStatsAction, analyticsInsightsAction } from '../../src/cli/commands/analytics.js'
 import { visualizeAction } from '../../src/cli/commands/visualize.js'
@@ -179,5 +182,39 @@ describe('CLI Audit Hardening Regressions', () => {
             expect(parsed.success).toBe(false)
             expect(parsed.code).toBe('VALIDATION_ERROR')
         }
+    })
+
+    it('M1: resolveRegistryConfigPath rejects C1 control chars, line separators, NT object prefix, and >4096-char paths', () => {
+        expect(() => resolveRegistryConfigPath('C:\\cfg\\\x9bbad.json')).toThrow(/Unsafe config path/i)
+        expect(() => resolveRegistryConfigPath('C:\\cfg\\\u2028bad.json')).toThrow(/Unsafe config path/i)
+        expect(() => resolveRegistryConfigPath('\\??\\UNC\\server\\share\\cfg.json')).toThrow(/Unsafe config path/i)
+        expect(() => resolveRegistryConfigPath(`C:\\${'a'.repeat(4100)}.json`)).toThrow(/Unsafe config path/i)
+    })
+
+    it('L1: resolveStagedAuditTrustInProcess rejects forbidden workspaceId keys', async () => {
+        const dir = makeTempDir()
+        for (const badId of ['__proto__', 'constructor', 'prototype']) {
+            const res = await resolveStagedAuditTrustInProcess({ cwd: dir, workspaceId: badId })
+            expect(res.mode).toBe('fallback')
+        }
+    })
+
+    it('L2: stdin/probe/record reject leading/trailing control whitespace on cwd and config paths before trimming', async () => {
+        expect(parseStdinAuditTrustRequest({ cwd: '\t/repo' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo\n' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', configPath: '\r/cfg.json' })).toBeNull()
+
+        const dir = makeTempDir()
+        const probeRes = await resolveStagedAuditTrustInProcess({ cwd: `\t${dir}` })
+        expect(probeRes.mode).toBe('fallback')
+        const probeCfgRes = await resolveStagedAuditTrustInProcess({ cwd: dir, configPath: `\n${dir}/cfg.json` })
+        expect(probeCfgRes.mode).toBe('fallback')
+
+        const recCwd = await recordAuditRunFromPayload({ cwd: `\n${dir}` })
+        expect(recCwd['success']).toBe(false)
+        expect(String(recCwd['error'])).toMatch(/unsafe cwd/i)
+        const recCfg = await recordAuditRunFromPayload({ cwd: dir, config_path: `\t${dir}/cfg.json` })
+        expect(recCfg['success']).toBe(false)
+        expect(String(recCfg['error'])).toMatch(/unsafe config_path/i)
     })
 })
