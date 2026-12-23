@@ -315,6 +315,6 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
         db?.close()
     }
     if (exitCode !== 0) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }

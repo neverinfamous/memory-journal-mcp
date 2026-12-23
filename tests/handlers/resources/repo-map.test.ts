@@ -1433,6 +1433,7 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code) => {
             throw new Error(`EXIT:${String(code ?? 0)}`)
         })
+        const prevExitCode = process.exitCode
         try {
             await expect(
                 repoMapAction({ dumpConfig: true, anchors: true }, dummyCmd)
@@ -1440,11 +1441,12 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             expect(stdoutChunks.join('')).toContain('remote-only-default')
             expect(getDbSpy).not.toHaveBeenCalled()
 
-            await expect(
-                repoMapAction({ repo: 'nonexistent-repo', anchors: true }, dummyCmd)
-            ).rejects.toThrow('EXIT:1')
+            process.exitCode = undefined
+            await repoMapAction({ repo: 'nonexistent-repo', anchors: true }, dummyCmd)
+            expect(process.exitCode).toBe(1)
             expect(getDbSpy).not.toHaveBeenCalled()
         } finally {
+            process.exitCode = prevExitCode
             exitSpy.mockRestore()
             stdoutSpy.mockRestore()
             stderrSpy.mockRestore()
@@ -1745,34 +1747,34 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
             throw new Error(`EXIT:${String(code ?? 0)}`)
         }) as never)
+        const prevExitCode = process.exitCode
         const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
         try {
             await expect(
                 repoMapAction({ repo: 'demo-repo', path: '../outside', anchors: true }, new Command())
             ).rejects.toThrow('EXIT:1')
-            await expect(
-                repoMapAction({ repo: 'foo/../bar', anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
-            await expect(
-                repoMapAction({ repo: 'demo-repo', workspace: 'foo/../bar', anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
-            await expect(
-                repoMapAction({ repo: 'demo-repo', depth: Number.NaN, anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
-            await expect(
-                repoMapAction({ repo: 'demo-repo', depth: 2.5, anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
-            await expect(
-                repoMapAction({ repo: 'demo-repo', maxEntries: Number.NaN, anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
-            await expect(
-                repoMapAction({ repo: 'demo-repo', maxEntries: 10.5, anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
+            for (const opts of [
+                { repo: 'foo/../bar', anchors: true },
+                { repo: 'demo-repo', workspace: 'foo/../bar', anchors: true },
+            ]) {
+                process.exitCode = undefined
+                await repoMapAction(opts as never, new Command())
+                expect(process.exitCode).toBe(1)
+            }
+            for (const opts of [
+                { repo: 'demo-repo', depth: Number.NaN, anchors: true },
+                { repo: 'demo-repo', depth: 2.5, anchors: true },
+                { repo: 'demo-repo', maxEntries: Number.NaN, anchors: true },
+                { repo: 'demo-repo', maxEntries: 10.5, anchors: true },
+            ]) {
+                await expect(repoMapAction(opts as never, new Command())).rejects.toThrow('EXIT:1')
+            }
             expect(() =>
                 resolveCliRepoTarget({}, { defaultWorkspaceId: 'foo/../bar', projectRegistry: {} })
             ).toThrow(/Invalid default workspace/)
             expect(getDbSpy).not.toHaveBeenCalled()
         } finally {
+            process.exitCode = prevExitCode
             exitSpy.mockRestore()
             stderrSpy.mockRestore()
             getDbSpy.mockRestore()

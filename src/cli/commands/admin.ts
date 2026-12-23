@@ -21,6 +21,7 @@ import { AuditLogger } from '../../audit/audit-logger.js'
 import type { AuditEntry } from '../../audit/types.js'
 import { DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES } from '../../audit/types.js'
 import { formatCliError, stripAnsiAndControlChars, writeCliResult } from './cli-output.js'
+import { assertRawCliPathBounds, assertSyntacticallySafeCliPath } from './cli-input-reader.js'
 
 export const backupSchema = adminBackupOptionsSchema
 export const restoreSchema = adminRestoreOptionsSchema
@@ -30,9 +31,18 @@ export const auditSchema = adminAuditSearchOptionsSchema
 export const rebuildIndexSchema = adminRebuildIndexOptionsSchema
 
 export async function backupAction(options: z.infer<typeof backupSchema>, command: Command): Promise<void> {
-    if (options.dest?.trim() === '') {
-        process.stderr.write("Backup failed: Invalid --dest '': path cannot be empty or whitespace.\n")
-        process.exit(1)
+    if (options.dumpConfig !== true && options.dest !== undefined) {
+        try {
+            assertRawCliPathBounds(options.dest, '--dest')
+            const trimmedDest = options.dest.trim()
+            if (trimmedDest === '') {
+                throw new Error("Invalid --dest '': path cannot be empty or whitespace.")
+            }
+            assertSyntacticallySafeCliPath(trimmedDest, '--dest')
+        } catch (e) {
+            process.stderr.write(`Backup failed: ${formatCliError(e)}\n`)
+            process.exit(1)
+        }
     }
     const { db } = await getDb(options, command)
     const trimmedDest = options.dest?.trim()
@@ -52,19 +62,28 @@ export async function backupAction(options: z.infer<typeof backupSchema>, comman
         db.close()
     }
     if (exitCode !== 0) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }
 
 export async function restoreAction(file: string, options: z.infer<typeof restoreSchema>, command: Command): Promise<void> {
-    if (options.dumpConfig !== true && file.trim() === '') {
-        process.stderr.write('Restore failed: backup file path cannot be blank.\n')
-        process.exit(1)
+    const trimmedFile = file.trim()
+    if (options.dumpConfig !== true) {
+        try {
+            assertRawCliPathBounds(file, 'backup file')
+            if (trimmedFile === '') {
+                throw new Error('backup file path cannot be blank.')
+            }
+            assertSyntacticallySafeCliPath(trimmedFile, 'backup file')
+        } catch (e) {
+            process.stderr.write(`Restore failed: ${formatCliError(e)}\n`)
+            process.exit(1)
+        }
     }
     const { db } = await getDb(options, command)
     let exitCode = 0
     try {
-        const result = await db.restoreFromFile(file)
+        const result = await db.restoreFromFile(trimmedFile)
         if (options.json !== false) {
             process.stdout.write(JSON.stringify(result) + '\n')
         } else {
@@ -77,7 +96,7 @@ export async function restoreAction(file: string, options: z.infer<typeof restor
         db.close()
     }
     if (exitCode !== 0) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }
 
@@ -99,7 +118,7 @@ export async function vacuumAction(options: z.infer<typeof vacuumSchema>, comman
         db.close()
     }
     if (exitCode !== 0) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }
 

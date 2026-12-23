@@ -228,7 +228,7 @@ function registerAdminRepoMapCommand(adminCmd: Command): void {
             .option('--anchors', 'Include SQLite entry_anchors overlay (default)')
             .option('--no-anchors', 'Skip SQLite entry_anchors overlay')
     })
-    addOutputOptions(repoMapCmd)
+    addPlainTextOutputOptions(repoMapCmd)
     addCoreOptions(repoMapCmd)
     addDatabaseOptions(repoMapCmd)
     addWorkspaceScopeOptions(repoMapCmd)

@@ -52,7 +52,8 @@ function readSafeOptionalDbPath(value: unknown): string | undefined {
 
 function resolveRecordDbAndRegistry(
     cwd: string,
-    configPath?: string
+    configPath?: string,
+    env: NodeJS.ProcessEnv = process.env
 ): { dbPath: string; registry: Record<string, ProjectRegistryEntry> | undefined } {
     const hasExplicitConfig = configPath !== undefined && configPath.trim() !== ''
     if (hasExplicitConfig && !isSafeCliPath(configPath.trim())) {
@@ -60,7 +61,7 @@ function resolveRecordDbAndRegistry(
     }
     const resolvedConfigFile = hasExplicitConfig
         ? path.resolve(cwd, configPath.trim())
-        : discoverDefaultConfigPath(cwd)
+        : discoverDefaultConfigPath(cwd, env)
     if (!isSafeCliPath(resolvedConfigFile) || hasSymlinkAncestorSync(resolvedConfigFile)) {
         throw new ValidationError('Unsafe resolved config path rejected.')
     }
@@ -74,7 +75,7 @@ function resolveRecordDbAndRegistry(
     if (hasExplicitConfig && configObj === undefined) {
         throw new ValidationError(`Config file not found: '${resolvedConfigFile}'.`)
     }
-    const nonEmptyEnvDb = readSafeOptionalDbPath(process.env['DB_PATH'])
+    const nonEmptyEnvDb = readSafeOptionalDbPath(env['DB_PATH'])
     const rawCfgDb =
         readSafeOptionalDbPath(configObj?.['db']) ??
         readSafeOptionalDbPath(configObj?.['database']) ??
@@ -98,7 +99,7 @@ function resolveRecordDbAndRegistry(
         throw new ValidationError(`Database file not found or unsafe: '${candidateDb}'.`)
     }
     const rawReg =
-        (!hasExplicitConfig ? parseEnvProjectRegistry() : undefined) ??
+        (!hasExplicitConfig ? parseEnvProjectRegistry(env) : undefined) ??
         (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
     return { dbPath: candidateDb, registry: normalizeAuditProjectRegistry(rawReg) }
 }
@@ -219,7 +220,8 @@ function formatRecordError(err: unknown): ReturnType<typeof formatHandlerError> 
 }
 
 export async function recordAuditRunFromPayload(
-    rawPayload: unknown
+    rawPayload: unknown,
+    env: NodeJS.ProcessEnv = process.env
 ): Promise<Record<string, unknown>> {
     const prevLevel = logger.getLevel()
     logger.setLevel('error')
@@ -239,11 +241,11 @@ export async function recordAuditRunFromPayload(
             runInputObj[k] = v
         }
 
-        const { dbPath, registry } = resolveRecordDbAndRegistry(cwd, configPath)
+        const { dbPath, registry } = resolveRecordDbAndRegistry(cwd, configPath, env)
         const validated = parseRecordAuditRunInput(runInputObj, registry)
         const { canonicalKey, headSha } = await resolveVerifiedRegistryTargetAsync(validated, registry)
 
-        const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, cwd)
+        const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, cwd, env)
         try {
             const db = new DatabaseAdapter(dbPath)
             try {

@@ -62,21 +62,22 @@ describe('Pass 152 Pass 2 Code-Quality Remediation', () => {
             'utf8'
         )
         const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-            throw new Error(`EXIT:${String(code ?? 0)}`)
-        }) as never)
+        const prevExitCode = process.exitCode
+        process.exitCode = undefined
         const fakeCmd = { name: () => 'repo-map', optsWithGlobals: () => ({}) } as unknown as Parameters<typeof repoMapAction>[1]
 
-        await expect(
-            repoMapAction(
+        try {
+            await repoMapAction(
                 { repo: 'my-repo', defaultProject: 99, anchors: false, config: cfgPath } as never,
                 fakeCmd
             )
-        ).rejects.toThrow('EXIT:1')
-        expect(exitSpy).toHaveBeenCalledWith(1)
-        expect(stderrSpy).toHaveBeenCalledWith(
-            expect.stringContaining("Conflicting --default-project 99 for registered project 'my-repo'")
-        )
+            expect(process.exitCode).toBe(1)
+            expect(stderrSpy).toHaveBeenCalledWith(
+                expect.stringContaining("Conflicting --default-project 99 for registered project 'my-repo'")
+            )
+        } finally {
+            process.exitCode = prevExitCode
+        }
     })
 
     it('P2-M3: resolveTopLevelScopeAliases accepts numeric project and detects numeric/name conflicts', () => {

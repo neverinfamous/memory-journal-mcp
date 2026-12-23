@@ -52,39 +52,49 @@ function fetchAllWorkspaceEntries(
     return entries
 }
 
+function resolvePreDbExportScope(
+    options: z.infer<typeof exportJsonSchema> | z.infer<typeof exportMarkdownSchema>,
+    command: Command,
+    modeLabel: 'single-file' | 'single-directory'
+): { preResolved: ReturnType<typeof resolveCliServerOptions>; workspaceId: string | undefined; projectNumber: number | undefined } {
+    if (options.workspace?.trim() === '') throw new Error('Workspace cannot be blank.')
+    if (
+        options.workspace?.trim() === '*' ||
+        (options.workspace === undefined && options.defaultWorkspaceId?.trim() === '*')
+    ) {
+        throw new Error(`Workspace '*' cannot be used for a ${modeLabel} export.`)
+    }
+    const preResolved = resolveCliServerOptions(options, command)
+    const { workspaceId, projectNumber } = resolveCliQueryScope(
+        options.workspace,
+        options.defaultProject,
+        preResolved.serverOptions
+    )
+    if (workspaceId === '*') throw new Error(`Workspace '*' cannot be used for a ${modeLabel} export.`)
+    return { preResolved, workspaceId, projectNumber }
+}
+
 export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>, command: Command): Promise<void> {
+    let preResolvedScope: ReturnType<typeof resolvePreDbExportScope> | undefined
     if (options.dumpConfig !== true) {
-        if (options.workspace?.trim() === '') {
-            process.stderr.write('JSON export failed: Workspace cannot be blank.\n')
+        try {
+            preResolvedScope = resolvePreDbExportScope(options, command, 'single-file')
+            if (options.dest !== undefined) await assertSafeCliOutputFile(options.dest, '--dest')
+        } catch (e) {
+            process.stderr.write(`JSON export failed: ${formatCliError(e)}\n`)
             process.exit(1)
-        }
-        if (
-            options.workspace?.trim() === '*' ||
-            (options.workspace === undefined && options.defaultWorkspaceId?.trim() === '*')
-        ) {
-            process.stderr.write("JSON export failed: Workspace '*' cannot be used for a single-file export.\n")
-            process.exit(1)
-        }
-        if (options.dest !== undefined) {
-            try {
-                await assertSafeCliOutputFile(options.dest, '--dest')
-            } catch (e) {
-                process.stderr.write(`JSON export failed: ${formatCliError(e)}\n`)
-                process.exit(1)
-            }
         }
     }
-    const { db, serverOptions } = await getDb(options, command)
+    const { db, serverOptions } = await getDb(
+        options,
+        command,
+        preResolvedScope !== undefined ? { preResolved: preResolvedScope.preResolved } : undefined
+    )
     let exitCode = 0
     try {
-        const { workspaceId, projectNumber } = resolveCliQueryScope(
-            options.workspace,
-            options.defaultProject,
-            serverOptions
-        )
-        if (workspaceId === '*') {
-            throw new Error("Workspace '*' cannot be used for a single-file export.")
-        }
+        const { workspaceId, projectNumber } =
+            preResolvedScope ?? resolveCliQueryScope(options.workspace, options.defaultProject, serverOptions)
+        if (workspaceId === '*') throw new Error("Workspace '*' cannot be used for a single-file export.")
         const entries = fetchAllWorkspaceEntries(db, workspaceId, projectNumber)
 
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
@@ -114,37 +124,27 @@ export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>
 
 export async function exportMarkdownAction(options: z.infer<typeof exportMarkdownSchema>, command: Command): Promise<void> {
     let preResolvedDir: string | undefined
+    let preResolvedScope: ReturnType<typeof resolvePreDbExportScope> | undefined
     if (options.dumpConfig !== true) {
-        if (options.workspace?.trim() === '') {
-            process.stderr.write('Markdown export failed: Workspace cannot be blank.\n')
-            process.exit(1)
-        }
-        if (
-            options.workspace?.trim() === '*' ||
-            (options.workspace === undefined && options.defaultWorkspaceId?.trim() === '*')
-        ) {
-            process.stderr.write("Markdown export failed: Workspace '*' cannot be used for a single-directory export.\n")
-            process.exit(1)
-        }
         try {
+            preResolvedScope = resolvePreDbExportScope(options, command, 'single-directory')
             preResolvedDir = await assertSafeCliDir(options.dir, 'markdown export')
         } catch (e) {
             process.stderr.write(`Markdown export failed: ${formatCliError(e)}\n`)
             process.exit(1)
         }
     }
-    const { db, serverOptions } = await getDb(options, command)
+    const { db, serverOptions } = await getDb(
+        options,
+        command,
+        preResolvedScope !== undefined ? { preResolved: preResolvedScope.preResolved } : undefined
+    )
     let exitCode = 0
     try {
         const resolvedDir = preResolvedDir ?? (await assertSafeCliDir(options.dir, 'markdown export'))
-        const { workspaceId, projectNumber } = resolveCliQueryScope(
-            options.workspace,
-            options.defaultProject,
-            serverOptions
-        )
-        if (workspaceId === '*') {
-            throw new Error("Workspace '*' cannot be used for a single-directory export.")
-        }
+        const { workspaceId, projectNumber } =
+            preResolvedScope ?? resolveCliQueryScope(options.workspace, options.defaultProject, serverOptions)
+        if (workspaceId === '*') throw new Error("Workspace '*' cannot be used for a single-directory export.")
         const entries = fetchAllWorkspaceEntries(db, workspaceId, projectNumber)
         
         const exportable = entries.map(e => ({

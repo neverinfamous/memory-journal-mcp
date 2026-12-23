@@ -15,7 +15,10 @@ import { resolveRegistryConfigPath } from '../../src/utils/registry-config-file.
 import { searchAction } from '../../src/cli/commands/search.js'
 import { analyticsStatsAction, analyticsInsightsAction } from '../../src/cli/commands/analytics.js'
 import { visualizeAction } from '../../src/cli/commands/visualize.js'
-import { importMarkdownAction } from '../../src/cli/commands/io.js'
+import { exportJsonAction, exportMarkdownAction, importMarkdownAction } from '../../src/cli/commands/io.js'
+import { backupAction, restoreAction } from '../../src/cli/commands/admin.js'
+import { repoMapAction } from '../../src/cli/commands/admin-repo-map.js'
+import { registerAdminCommands } from '../../src/cli/register-admin-commands.js'
 import { Command } from 'commander'
 
 describe('CLI Audit Hardening Regressions', () => {
@@ -224,5 +227,136 @@ describe('CLI Audit Hardening Regressions', () => {
         expect(() =>
             discoverDefaultConfigPath(dir, { MEMORY_JOURNAL_CONFIG: `C:\\${'a'.repeat(4100)}.json` })
         ).toThrow(/Invalid MEMORY_JOURNAL_CONFIG path/i)
+    })
+
+    it('M1: admin repo-map --no-json documents plain-text summary as default', () => {
+        const program = createProgram()
+        registerAdminCommands(program)
+        const adminCmd = program.commands.find((c) => c.name() === 'admin')
+        const repoMapCmd = adminCmd?.commands.find((c) => c.name() === 'repo-map')
+        const noJsonOpt = repoMapCmd?.options.find((o) => o.long === '--no-json')
+        expect(noJsonOpt?.description).toBe('Output plain-text summary (default)')
+    })
+
+    it('M2: exportJsonAction and exportMarkdownAction reject invalid/conflicting scope before DB creation', async () => {
+        const dir = makeTempDir()
+        const exportDir = path.join(dir, 'md-out')
+        fs.mkdirSync(exportDir, { recursive: true })
+        const dbPath = path.join(dir, 'should-not-exist.db')
+        const configPath = path.join(dir, 'mj.config.json')
+        fs.writeFileSync(
+            configPath,
+            JSON.stringify({ projectRegistry: { 'repo-a': { path: exportDir, project_number: 1 } } }),
+            'utf-8'
+        )
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+            stderrChunks.push(String(chunk))
+            return true
+        })
+        vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            throw new Error(`EXIT:${String(code)}`)
+        }) as never)
+
+        await expect(
+            exportJsonAction(
+                { workspace: 'repo-a', defaultProject: 999, db: dbPath, config: configPath } as never,
+                new Command('export-json')
+            )
+        ).rejects.toThrow('EXIT:1')
+        await expect(
+            exportMarkdownAction(
+                { dir: exportDir, workspace: 'repo-a', defaultProject: 999, db: dbPath, config: configPath } as never,
+                new Command('export-markdown')
+            )
+        ).rejects.toThrow('EXIT:1')
+        expect(fs.existsSync(dbPath)).toBe(false)
+        expect(stderrChunks.join('')).toContain('JSON export failed:')
+        expect(stderrChunks.join('')).toContain('Markdown export failed:')
+    })
+
+    it('L1/L2: backupAction/restoreAction validate paths before DB creation and set exitCode instead of exit() on post-open failure', async () => {
+        const dir = makeTempDir()
+        const dbPath = path.join(dir, 'should-not-exist.db')
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+            stderrChunks.push(String(chunk))
+            return true
+        })
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            throw new Error(`EXIT:${String(code)}`)
+        }) as never)
+
+        // L2: unsafe --dest / <file> rejected before DB open
+        await expect(
+            backupAction({ dest: 'bad\u0000path.db', db: dbPath } as never, new Command('backup'))
+        ).rejects.toThrow('EXIT:1')
+        await expect(
+            restoreAction('bad\u0000backup.db', { db: dbPath } as never, new Command('restore'))
+        ).rejects.toThrow('EXIT:1')
+        expect(fs.existsSync(dbPath)).toBe(false)
+
+        // L2: --dump-config skips blank --dest pre-check and dumps config instead of rejecting --dest ""
+        const stdoutChunks: string[] = []
+        vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+            stdoutChunks.push(String(chunk))
+            return true
+        })
+        await expect(
+            backupAction({ dest: '', dumpConfig: true, db: dbPath } as never, new Command('backup'))
+        ).rejects.toThrow('EXIT:0')
+        expect(stdoutChunks.join('')).toContain('dbPath')
+
+        // L1: post-DB-open error in restoreAction sets process.exitCode = 1 without calling process.exit()
+        exitSpy.mockClear()
+        const missingBackup = path.join(dir, 'nonexistent-backup.db')
+        await restoreAction(missingBackup, { db: dbPath } as never, new Command('restore'))
+        expect(exitSpy).not.toHaveBeenCalled()
+        expect(process.exitCode).toBe(1)
+
+        // L1: post-open error in repoMapAction sets process.exitCode = 1 without calling process.exit()
+        process.exitCode = undefined
+        exitSpy.mockClear()
+        const badConfig = path.join(dir, 'cfg.json')
+        fs.writeFileSync(
+            badConfig,
+            JSON.stringify({ projectRegistry: { 'my-repo': { path: path.join(dir, 'missing-repo-dir') } } }),
+            'utf-8'
+        )
+        await repoMapAction(
+            { repo: 'my-repo', anchors: false, config: badConfig } as never,
+            new Command('repo-map')
+        )
+        expect(exitSpy).not.toHaveBeenCalled()
+        expect(process.exitCode).toBe(1)
+    })
+
+    it('L3: recordAuditRunFromPayload honors injected env instead of global process.env', async () => {
+        const dir = makeTempDir()
+        const existingDb = path.join(dir, 'real.db')
+        fs.writeFileSync(existingDb, '', 'utf-8')
+        const missingDb = path.join(dir, 'injected-missing.db')
+        const prevDbPath = process.env['DB_PATH']
+        process.env['DB_PATH'] = existingDb
+        try {
+            const res = await recordAuditRunFromPayload(
+                {
+                    cwd: dir,
+                    workspace_id: 'demo-repo',
+                    project_number: 1,
+                    audit_kind: 'cli-audit',
+                    scope_paths: ['src/cli'],
+                    pass_count: 1,
+                    outcome: 'passed',
+                    open_counts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                },
+                { DB_PATH: missingDb }
+            )
+            expect(res['success']).toBe(false)
+            expect(String(res['error'])).toMatch(/Database file not found or unsafe/i)
+        } finally {
+            if (prevDbPath === undefined) delete process.env['DB_PATH']
+            else process.env['DB_PATH'] = prevDbPath
+        }
     })
 })

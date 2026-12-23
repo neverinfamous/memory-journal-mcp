@@ -115,40 +115,51 @@ function readCipherKeyFromEnvFiles(candidates: readonly string[]): string | unde
 }
 
 /**
- * [BOUNDARY] When `dbPath` has an encrypted SQLCipher header and neither `MJ_DB_ENCRYPTION_KEY`
- * nor `DB_ENCRYPTION_KEY` is present in `process.env`, temporarily loads the cipher key from
- * `dirname(dbPath)`, `dirname(dbPath)/..`, the user config directory, or `cwd` `.env`/`secrets.env`
- * (checking DB/user locations before `cwd` so an untrusted repository `.env` cannot shadow a central DB key,
- * and skipping `cwd` `.env`/`secrets.env` when `hasSymlinkAncestorSync(path.resolve(cwd, '.env'))` is `true`)
- * and restores `process.env` via the returned cleanup callback. Plaintext SQLite files (`"SQLite format 3\0"`) are never touched.
+ * [BOUNDARY] When `dbPath` has an encrypted SQLCipher header, checks `env` (defaulting to
+ * `process.env`) for `MJ_DB_ENCRYPTION_KEY`/`DB_ENCRYPTION_KEY`: a key supplied via a custom
+ * `env !== process.env` is temporarily bridged into `process.env['MJ_DB_ENCRYPTION_KEY']`;
+ * otherwise loads the cipher key from `dirname(dbPath)`, `dirname(dbPath)/..`, the user config
+ * directory, or `cwd` `.env`/`secrets.env` (checking DB/user locations before `cwd` and skipping
+ * `cwd` when `hasSymlinkAncestorSync(path.resolve(cwd, '.env'))` is `true`). Returns an idempotent
+ * restore callback; plaintext SQLite files (`"SQLite format 3\0"`) are never touched.
  */
-export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void {
-    const existingMj = process.env['MJ_DB_ENCRYPTION_KEY']?.trim()
-    const existingDb = process.env['DB_ENCRYPTION_KEY']?.trim()
-    if ((existingMj !== undefined && existingMj !== '') || (existingDb !== undefined && existingDb !== '')) {
+export function withScopedSqlCipherEnv(
+    dbPath: string,
+    cwd: string,
+    env: NodeJS.ProcessEnv = process.env
+): () => void {
+    const existingMj = env['MJ_DB_ENCRYPTION_KEY']?.trim()
+    const existingDb = env['DB_ENCRYPTION_KEY']?.trim()
+    const envProvidedKey =
+        (existingMj !== undefined && existingMj !== '' ? existingMj : undefined) ??
+        (existingDb !== undefined && existingDb !== '' ? existingDb : undefined)
+    if (envProvidedKey !== undefined && env === process.env) {
         return () => undefined
     }
     if (!isEncryptedSqliteFile(dbPath)) {
         return () => undefined
     }
-    const dbDir = path.dirname(path.resolve(dbPath))
-    const dbParentDir = path.dirname(dbDir)
-    const home = os.homedir()
-    const primaryCandidates = Array.from(
-        new Set([
-            path.resolve(dbDir, 'secrets.env'),
-            path.resolve(dbDir, '.env'),
-            path.resolve(dbParentDir, 'secrets.env'),
-            path.resolve(dbParentDir, '.env'),
-            path.resolve(home, '.gemini', 'config', 'secrets.env'),
-            path.resolve(home, '.gemini', 'config', '.env'),
-        ])
-    )
-    let found = readCipherKeyFromEnvFiles(primaryCandidates)
+    let found: string | undefined = envProvidedKey
     if (found === undefined) {
-        const cwdEnvPath = path.resolve(cwd, '.env')
-        if (!primaryCandidates.includes(cwdEnvPath) && !hasSymlinkAncestorSync(cwdEnvPath)) {
-            found = readCipherKeyFromEnvFiles([cwdEnvPath, path.resolve(cwd, 'secrets.env')])
+        const dbDir = path.dirname(path.resolve(dbPath))
+        const dbParentDir = path.dirname(dbDir)
+        const home = os.homedir()
+        const primaryCandidates = Array.from(
+            new Set([
+                path.resolve(dbDir, 'secrets.env'),
+                path.resolve(dbDir, '.env'),
+                path.resolve(dbParentDir, 'secrets.env'),
+                path.resolve(dbParentDir, '.env'),
+                path.resolve(home, '.gemini', 'config', 'secrets.env'),
+                path.resolve(home, '.gemini', 'config', '.env'),
+            ])
+        )
+        found = readCipherKeyFromEnvFiles(primaryCandidates)
+        if (found === undefined) {
+            const cwdEnvPath = path.resolve(cwd, '.env')
+            if (!primaryCandidates.includes(cwdEnvPath) && !hasSymlinkAncestorSync(cwdEnvPath)) {
+                found = readCipherKeyFromEnvFiles([cwdEnvPath, path.resolve(cwd, 'secrets.env')])
+            }
         }
     }
     if (found === undefined) {
