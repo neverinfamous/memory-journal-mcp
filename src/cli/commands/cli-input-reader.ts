@@ -6,17 +6,35 @@ import {
     hasUnsafeAdsColon,
     hasWinReservedDeviceSegment,
 } from '../../utils/path-safety.js'
+import { PROJECT_KEY_CONTROL_CHAR_RE } from '../../utils/workspace-registry-paths.js'
 import { CliExitError } from './db-core.js'
 import { formatCliError } from './cli-output.js'
 
 /** Maximum CLI input file / stdin size (2 MiB) to prevent memory exhaustion or device hangs. */
 export const MAX_CLI_INPUT_BYTES = 2 * 1024 * 1024
+/** Maximum raw CLI path length (UTF-16 code units) checked before trimming or filesystem syscalls. */
+export const MAX_CLI_PATH_LENGTH = 4096
 const STDIN_TIMEOUT_MS = 3000
 const STDIN_TOTAL_TIMEOUT_MS = 15_000
 
 const UNC_OR_WIN_DEVICE_PREFIX_RE = /^[\\/]{2}/
 const WIN32_DRIVE_REL_RE = /^[a-zA-Z]:(?![\\/])/
 const WIN_NT_OBJ_PREFIX_RE = /^[\\/]\?\?[\\/]/
+
+/** Reject oversized paths, null bytes, control chars, and Unicode line/paragraph separators (`\u2028`/`\u2029`) before `.trim()`. */
+export function assertRawCliPathBounds(rawPath: string, flagName: string): void {
+    if (rawPath.length > MAX_CLI_PATH_LENGTH) {
+        throw new ValidationError(
+            `Invalid ${flagName} path: exceeds maximum length of ${String(MAX_CLI_PATH_LENGTH)} characters.`
+        )
+    }
+    if (rawPath.includes('\0')) {
+        throw new ValidationError(`Invalid ${flagName} path: null bytes are not allowed.`)
+    }
+    if (PROJECT_KEY_CONTROL_CHAR_RE.test(rawPath)) {
+        throw new ValidationError(`Invalid ${flagName} path: control characters are not allowed.`)
+    }
+}
 
 /** Reject syntactically unsafe Win32/UNC/ADS/device paths before any filesystem syscall. */
 export function assertSyntacticallySafeCliPath(trimmedPath: string, flagName: string): void {
@@ -51,6 +69,7 @@ export function readBoundedCliInputFile(
     flagName: string,
     maxBytes = MAX_CLI_INPUT_BYTES
 ): string {
+    assertRawCliPathBounds(rawPath, flagName)
     const trimmed = rawPath.trim()
     assertSyntacticallySafeCliPath(trimmed, flagName)
 

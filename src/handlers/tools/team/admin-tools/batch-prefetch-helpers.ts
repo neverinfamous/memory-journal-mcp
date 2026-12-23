@@ -45,13 +45,12 @@ export function createScopedTeamRoleLookup(
     defaultRole: 'admin' | 'member' | 'viewer' | 'denied',
     rbacActive: boolean
 ): (workspaceId: string | undefined) => TeamRole | null {
-    const cache = new Map<string, TeamRole | null>()
+    const cache = new Map<string | undefined, TeamRole | null>()
     return (workspaceId: string | undefined): TeamRole | null => {
         if (!rbacActive) return null
-        const key = workspaceId ?? '__default__'
-        if (cache.has(key)) return cache.get(key) ?? null
+        if (cache.has(workspaceId)) return cache.get(workspaceId) ?? null
         const role = resolveScopedTeamRole(teamDb, currentUser, defaultRole, workspaceId, true)
-        cache.set(key, role)
+        cache.set(workspaceId, role)
         return role
     }
 }
@@ -120,7 +119,7 @@ export function createScopedAuthorCanonicalizer(
         for (const [ws, authors] of byWs) {
             const batchMap = teamDb.resolveAuthors([...authors], ws)
             for (const author of authors) {
-                resolvedCache.set(`${ws}\0${author}`, batchMap.get(author) ?? author)
+                resolvedCache.set(JSON.stringify([ws, author]), batchMap.get(author) ?? author)
             }
         }
     }
@@ -130,7 +129,7 @@ export function createScopedAuthorCanonicalizer(
         if (trimmedWs === undefined || trimmedWs === '' || trimmedWs === '*') {
             return author
         }
-        const key = `${trimmedWs}\0${author}`
+        const key = JSON.stringify([trimmedWs, author])
         const cached = resolvedCache.get(key)
         if (cached !== undefined) return cached
         const canonical = canonicalizeTeamAuthor(teamDb, author, trimmedWs)

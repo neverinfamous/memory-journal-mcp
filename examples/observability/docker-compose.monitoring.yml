@@ -78,6 +78,13 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 256m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
     logging:
       driver: json-file
       options:
@@ -107,6 +114,13 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 512m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
     logging:
       driver: json-file
       options:
@@ -127,10 +141,18 @@ services:
   alloy:
     image: grafana/alloy:v1.23.0
     container_name: mj-monitoring-alloy
-    command: run --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.alloy
+    command: run --server.http.listen-addr=0.0.0.0:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 128m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+      - /var/lib/alloy
     logging:
       driver: json-file
       options:
@@ -157,6 +179,13 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 512m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
     logging:
       driver: json-file
       options:

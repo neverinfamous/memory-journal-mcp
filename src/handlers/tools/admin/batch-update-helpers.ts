@@ -20,7 +20,7 @@ function resolveProjectContextCached(
     config: ToolContext['config']
 ): ResolvedProjectScope {
     if (cache === undefined) return resolveProjectContext(params, config)
-    const key = `${params.workspace_id ?? ''}\0${params.project_number !== undefined ? String(params.project_number) : ''}`
+    const key = JSON.stringify([params.workspace_id ?? null, params.project_number ?? null])
     let resolved = cache.get(key)
     if (resolved === undefined) {
         resolved = resolveProjectContext(params, config)

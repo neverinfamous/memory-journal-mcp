@@ -12,7 +12,7 @@ import {
 } from '../../handlers/tools/team/rbac.js'
 import { assertSafeDirectoryPath, assertSafeFilePath } from '../../utils/security-utils.js'
 import { getErrnoCode } from '../../utils/type-guards.js'
-import { assertSyntacticallySafeCliPath } from './cli-input-reader.js'
+import { assertRawCliPathBounds, assertSyntacticallySafeCliPath } from './cli-input-reader.js'
 import {
     findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
@@ -101,7 +101,7 @@ export function resolveCliReadScope(
 
 const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
 
-/** Walk `dirPath` and every existing ancestor upward, rejecting any symlink. */
+/** Walk `dirPath` and every existing ancestor upward, rejecting any symlink (exempting macOS `/var`, `/tmp`, `/etc`). */
 export async function assertNonSymlinkCliAncestors(dirPath: string): Promise<void> {
     const ancestors: string[] = []
     let current = path.resolve(dirPath)
@@ -131,13 +131,17 @@ export async function assertNonSymlinkCliAncestors(dirPath: string): Promise<voi
 
 /** Validate a CLI directory flag against null bytes, ancestor symlinks, and path traversal. */
 export async function assertSafeCliDir(dir: string | undefined, label: string): Promise<string> {
-    if (dir === undefined || dir.trim() === '') {
+    if (dir === undefined) {
         throw new Error(`--dir is required for ${label}`)
     }
     if (dir.includes('\0')) {
         throw new Error('Invalid directory path: null bytes are not allowed')
     }
+    assertRawCliPathBounds(dir, '--dir')
     const trimmed = dir.trim()
+    if (trimmed === '') {
+        throw new Error(`--dir is required for ${label}`)
+    }
     assertSyntacticallySafeCliPath(trimmed, '--dir')
     const resolvedDir = path.resolve(trimmed)
     await assertNonSymlinkCliAncestors(resolvedDir)
@@ -153,6 +157,7 @@ export async function assertSafeCliOutputFile(
     if (rawPath.includes('\0')) {
         throw new Error('Invalid destination path: null bytes are not allowed')
     }
+    assertRawCliPathBounds(rawPath, flagName)
     const trimmed = rawPath.trim()
     if (trimmed === '') {
         throw new Error(`${flagName} path cannot be empty`)
