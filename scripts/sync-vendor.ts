@@ -10,6 +10,7 @@ import {
   assertCleanUpstreamLibPaths,
   assertNoSymlinkInSubpath,
   assertSafeSyncWorktree,
+  findVendorContentDrift,
   writeBufferAtomicIfChanged,
 } from './sync-vendor-guards.js';
 import {
@@ -383,13 +384,13 @@ function runDriftMode(cwd: string, vendorJsonPath: string, rawLib: string | unde
 
 function runWriteMode(
   cwd: string, vendorJsonPath: string, rawLib: string | undefined, rawUpstream: string | undefined,
-  allowDirty: boolean, stage: boolean, jsonOutput: boolean, syncManifest: boolean
+  allowDirty: boolean, stage: boolean, jsonOutput: boolean, syncManifest: boolean, metadataOnly: boolean
 ): void {
   const releaseLock = acquireSyncVendorLock(cwd, rawLib !== undefined ? [rawLib] : ['*']);
   try {
     const vendorData = VendorManifestSchema.parse(JSON.parse(readFileSync(vendorJsonPath, 'utf8')));
     const libsToSync = resolveSelectedLibs(vendorData, rawLib);
-    assertSafeSyncWorktree(cwd, libsToSync, allowDirty);
+    assertSafeSyncWorktree(cwd, libsToSync, allowDirty, { vendorOnlyScope: metadataOnly });
     const upstreams = resolveLibUpstreams(cwd, libsToSync, vendorData, rawUpstream);
     const dirsByRoot = new Map<string, string[]>();
     for (const lib of libsToSync) {
@@ -404,6 +405,12 @@ function runWriteMode(
     const workingManifest = syncManifest ? structuredClone(vendorData) : vendorData;
     const reconciled = syncManifest ? reconcileManifestFiles(cwd, upstreams, libsToSync, workingManifest) : undefined;
     const staged = stageVendorWrites(cwd, upstreams, libsToSync, workingManifest, reconciled?.scannedSpecifiers);
+    if (metadataOnly) {
+      const drifted = findVendorContentDrift(staged.writes);
+      if (drifted.length > 0) {
+        throw new Error(`Refusing --metadata-only sync: vendored file content drift detected (${String(drifted.length)} file(s)); run full pnpm run sync:vendor -- --lib <lib> on a clean worktree.`);
+      }
+    }
     const uniqueRoots = [...dirsByRoot.keys()];
     validateAndAssertLibraries(cwd, libsToSync, staged.nextManifest, () => readUpstreamDepRanges(uniqueRoots), staged, reconciled?.scannedSpecifiers);
     commitStagedVendorWrites(cwd, vendorJsonPath, vendorData, libsToSync, upstreams, staged, { stage, json: jsonOutput, syncManifest }, reconciled);
@@ -421,18 +428,22 @@ export function runSyncVendor(rawArgv?: readonly string[], cwdOverride?: string)
       check: { type: 'boolean', default: false }, drift: { type: 'boolean', default: false },
       stage: { type: 'boolean', default: false }, json: { type: 'boolean', default: false },
       'allow-dirty': { type: 'boolean', default: false }, 'sync-manifest': { type: 'boolean', default: false },
+      'metadata-only': { type: 'boolean', default: false },
     },
   });
   const v = args.values;
   if ((v.drift || v.check) && (v.stage || v['sync-manifest'] || v.verify)) throw new Error('Cannot combine --drift/--check with --stage/--sync-manifest/--verify.');
   if (v.drift && v.check) throw new Error('Cannot combine --drift and --check.');
+  if (v['metadata-only'] && (v.drift || v.check || v.stage || v['sync-manifest'] || v.test || v.verify || v['allow-dirty'])) {
+    throw new Error('Cannot combine --metadata-only with --drift/--check/--stage/--sync-manifest/--test/--verify/--allow-dirty.');
+  }
   const cwd = cwdOverride ?? process.cwd(), vendorJsonPath = join(cwd, 'src', 'vendor', 'VENDOR.json');
   const rawLib = typeof v.lib === 'string' ? v.lib : undefined;
   const rawUpstream = typeof v['upstream-root'] === 'string' ? v['upstream-root'] : undefined;
   if (rawUpstream !== undefined && rawUpstream.trim() === '') throw new Error('Invalid blank --upstream-root path.');
   if (v.drift) runDriftMode(cwd, vendorJsonPath, rawLib, rawUpstream, v.json);
   else if (v.check) runCheckMode(cwd, vendorJsonPath, rawLib, rawUpstream);
-  else runWriteMode(cwd, vendorJsonPath, rawLib, rawUpstream, v['allow-dirty'], v.stage, v.json, v['sync-manifest']);
+  else runWriteMode(cwd, vendorJsonPath, rawLib, rawUpstream, v['allow-dirty'], v.stage, v.json, v['sync-manifest'], v['metadata-only']);
   if (v.test || v.verify) runVendorSelfTests(cwd, vendorJsonPath, rawLib, rawUpstream, v.check);
   if (v.verify) runVendorVerifyGates(cwd);
 }

@@ -322,4 +322,45 @@ describe('sync-vendor workflow enhancements', () => {
     expect(driftOut.drifted).toBe(false);
     expect(driftOut.libs.every((l) => l.commitMatches)).toBe(true);
   });
+
+  it('--metadata-only refreshes VENDOR.json HEAD alongside unrelated foreign WIP and fails closed on actual content drift or invalid flag combos', () => {
+    const { upstream, downstream } = cloneSeededRepos(makeTempDir);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((msg: unknown) => logs.push(String(msg)));
+
+    // Initial full sync so vendored files match upstream
+    runSyncVendor(['--upstream-root', upstream, '--json'], downstream);
+    commitAll(downstream, 'chore: sync vendor');
+
+    // Create a metadata-only upstream commit (outside src-lib)
+    writeFileSync(path.join(upstream, 'NOTES.md'), 'unrelated upstream change\n', 'utf8');
+    commitAll(upstream, 'docs: unrelated note');
+
+    // Dirty an unrelated file in downstream outside src/vendor/
+    writeFileSync(path.join(downstream, 'README.md'), '# unrelated foreign wip\n', 'utf8');
+
+    // Invalid flag combos must fail closed
+    expect(() => runSyncVendor(['--upstream-root', upstream, '--metadata-only', '--verify'], downstream)).toThrow(
+      /Cannot combine --metadata-only/i
+    );
+    expect(() => runSyncVendor(['--upstream-root', upstream, '--metadata-only', '--stage'], downstream)).toThrow(
+      /Cannot combine --metadata-only/i
+    );
+    expect(() => runSyncVendor(['--upstream-root', upstream, '--metadata-only', '--allow-dirty'], downstream)).toThrow(
+      /Cannot combine --metadata-only/i
+    );
+
+    // Metadata-only refresh succeeds cleanly alongside unrelated foreign WIP
+    runSyncVendor(['--upstream-root', upstream, '--lib', 'demo-lib', '--metadata-only', '--json'], downstream);
+    const metaOut = JSON.parse(logs[logs.length - 1] ?? '{}') as { writtenCount: number; manifestUpdated: boolean };
+    expect(metaOut.writtenCount).toBe(0);
+    expect(metaOut.manifestUpdated).toBe(true);
+
+    // Now introduce actual content drift in upstream src-lib and verify --metadata-only fails closed
+    writeFileSync(path.join(upstream, 'src-lib', 'index.ts'), 'export const val = 2;\n', 'utf8');
+    commitAll(upstream, 'feat: bump val');
+    expect(() =>
+      runSyncVendor(['--upstream-root', upstream, '--lib', 'demo-lib', '--metadata-only'], downstream)
+    ).toThrow(/Refusing --metadata-only sync: vendored file content drift detected/i);
+  });
 });

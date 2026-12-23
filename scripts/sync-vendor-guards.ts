@@ -253,8 +253,16 @@ export function assertCleanUpstreamLibPaths(
 /**
  * Refuse vendor writes while `.git/index.lock` is active or when uncommitted changes
  * touch files outside `src/vendor/VENDOR.json` and `src/vendor/<libsToSync>/`.
+ * When `options.vendorOnlyScope` is true (used by `--metadata-only`), only paths under
+ * `src/vendor` are checked for foreign dirty files so unrelated WIP outside `src/vendor/`
+ * does not block metadata-only `VENDOR.json` HEAD refreshes.
  */
-export function assertSafeSyncWorktree(cwd: string, libsToSync: readonly string[], allowDirty: boolean): void {
+export function assertSafeSyncWorktree(
+  cwd: string,
+  libsToSync: readonly string[],
+  allowDirty: boolean,
+  options?: { vendorOnlyScope?: boolean }
+): void {
   let gitDirRaw = resolveGitDirFast(cwd);
   if (gitDirRaw === null) {
     try {
@@ -288,7 +296,10 @@ export function assertSafeSyncWorktree(cwd: string, libsToSync: readonly string[
   }
   if (allowDirty) return;
 
-  const rawStatus = execFileSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], {
+  const statusArgs = options?.vendorOnlyScope === true
+    ? ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', 'src/vendor']
+    : ['status', '--porcelain=v1', '-z', '--untracked-files=all'];
+  const rawStatus = execFileSync('git', statusArgs, {
     cwd, encoding: 'utf8', maxBuffer: GIT_STATUS_MAX_BUFFER, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
   });
   const foreignSet = new Set(parseGitPorcelainZ(rawStatus).filter((p) => !isAllowedVendorSyncPath(p, libsToSync)));
@@ -299,6 +310,31 @@ export function assertSafeSyncWorktree(cwd: string, libsToSync: readonly string[
   throw new Error(
     `Refusing vendor sync for [${libsToSync.join(', ')}]: foreign uncommitted changes detected (${sorted.slice(0, MAX_FOREIGN_PREVIEW).join(', ')}${extra}). Another audit or editing session may be active; defer sync or pass --allow-dirty.`
   );
+}
+
+export type MetadataOnlyCheckItem =
+  | { kind: 'ts'; destFile: string; content: string }
+  | { kind: 'doc'; destFile: string; content: string }
+  | { kind: 'copy'; srcFile: string; destFile: string };
+
+/**
+ * [INVARIANT] Read-only content-drift probe for `--metadata-only`: returns any destination
+ * file that is missing, non-regular/symlinked, or byte-different from its staged upstream output.
+ */
+export function findVendorContentDrift(writes: readonly MetadataOnlyCheckItem[]): string[] {
+  const drifted: string[] = [];
+  for (const item of writes) {
+    const st = lstatSync(item.destFile, { throwIfNoEntry: false });
+    if (st === undefined || st.isSymbolicLink() || !st.isFile()) {
+      drifted.push(item.destFile);
+      continue;
+    }
+    const nextContent = item.kind === 'copy' ? readFileSync(item.srcFile) : Buffer.from(item.content, 'utf8');
+    if (st.size !== nextContent.byteLength || !readFileSync(item.destFile).equals(nextContent)) {
+      drifted.push(item.destFile);
+    }
+  }
+  return drifted;
 }
 
 /**

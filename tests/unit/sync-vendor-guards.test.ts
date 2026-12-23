@@ -539,5 +539,30 @@ describe('sync-vendor-guards', () => {
       }
       expect(checkedFiles).toBeGreaterThan(0);
     });
+
+    it('assertSafeSyncWorktree vendorOnlyScope allows unrelated foreign WIP outside src/vendor while still blocking dirty sibling vendor libs and index.lock', () => {
+      const dir = makeTempDir('sync-vendor-only-scope-');
+      initTempGitRepo(dir);
+      writeFileSync(path.join(dir, 'README.md'), '# foreign wip\n', 'utf8');
+
+      // Default mode rejects foreign WIP outside src/vendor
+      expect(() => assertSafeSyncWorktree(dir, ['lib-agent-exec'], false)).toThrow(/foreign uncommitted changes/i);
+      // vendorOnlyScope allows unrelated WIP outside src/vendor
+      expect(() => assertSafeSyncWorktree(dir, ['lib-agent-exec'], false, { vendorOnlyScope: true })).not.toThrow();
+
+      // Still rejects dirty files inside another vendor library
+      mkdirSync(path.join(dir, 'src', 'vendor', 'commit'), { recursive: true });
+      writeFileSync(path.join(dir, 'src', 'vendor', 'commit', 'commit.ts'), 'export {}\n', 'utf8');
+      expect(() => assertSafeSyncWorktree(dir, ['lib-agent-exec'], false, { vendorOnlyScope: true })).toThrow(
+        /foreign uncommitted changes/i
+      );
+
+      // Still rejects .git/index.lock
+      rmSync(path.join(dir, 'src', 'vendor', 'commit'), { recursive: true, force: true });
+      writeFileSync(path.join(dir, '.git', 'index.lock'), '', 'utf8');
+      expect(() => assertSafeSyncWorktree(dir, ['lib-agent-exec'], false, { vendorOnlyScope: true })).toThrow(
+        /Active git operation detected/i
+      );
+    });
   });
 });
