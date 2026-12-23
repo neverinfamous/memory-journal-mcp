@@ -92,6 +92,15 @@ export const CheckEntryStalenessOutputSchema = z
                 })
             )
             .optional(),
+        summary: z
+            .object({
+                checked: z.number(),
+                changed: z.number(),
+                invalidated: z.number(),
+                errors: z.number(),
+                unchangedOmitted: z.number(),
+            })
+            .optional(),
         skippedWorkspaces: z.array(z.string()).optional(),
         error: z.string().optional(),
     })

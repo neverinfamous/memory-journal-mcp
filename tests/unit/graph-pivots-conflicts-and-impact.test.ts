@@ -98,6 +98,28 @@ describe('Decision conflicts, downstream anchor impact, and EXPLAIN QUERY PLAN i
                 { anchorPath: 'src/auth/rate-limit.ts', anchorType: 'file' },
             ])
 
+            // Multi-domain audit convergence milestones touching shared files must NOT trigger Decision conflicts
+            const convAuditA = db.createEntry({
+                content: 'Briefing audit 3/3 convergence milestone',
+                entryType: 'project_decision',
+                tags: ['convergence', 'briefing-audit', 'security'],
+                workspaceId: 'ws-conflicts',
+                projectNumber: 5,
+            })
+            const convAuditB = db.createEntry({
+                content: 'Audit-trust audit 3/3 convergence milestone',
+                entryType: 'project_decision',
+                tags: ['convergence', 'audit-trust-audit', 'security'],
+                workspaceId: 'ws-conflicts',
+                projectNumber: 5,
+            })
+            insertAnchors({ db: nativeDb } as never, convAuditA.id, [
+                { anchorPath: 'src/auth/rate-limit.ts', anchorType: 'file' },
+            ])
+            insertAnchors({ db: nativeDb } as never, convAuditB.id, [
+                { anchorPath: 'src/auth/rate-limit.ts', anchorType: 'file' },
+            ])
+
             const oldDecision = db.createEntry({
                 content: 'Old decision outside 14d window',
                 entryType: 'project_decision',

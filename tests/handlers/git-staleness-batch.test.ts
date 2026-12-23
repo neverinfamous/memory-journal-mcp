@@ -155,4 +155,92 @@ describe('check_entry_staleness batch entry_ids and status_filter', () => {
             expect(row.path).not.toContain('<injected>')
         }
     })
+
+    it('transitions_only omits unchanged rows, returns accurate summary, preserves error rows, and rejects conflicting aliases', async () => {
+        const e1 = db.createEntry({
+            content: 'Already valid anchor',
+            workspaceId: 'ws-a',
+            projectNumber: 1,
+            anchors: [{ anchorPath: 'a.ts', anchorType: 'file' }],
+        })
+        const e2 = db.createEntry({
+            content: 'Pending anchor that transitions to stale',
+            workspaceId: 'ws-a',
+            projectNumber: 1,
+            anchors: [{ anchorPath: 'b.ts', anchorType: 'file' }],
+        })
+        const a1 = db.getAnchorsByEntryId(e1.id, 'ws-a')[0]!
+        db.updateAnchorStatus(a1.id, 'valid', 'ws-a')
+
+        // 1. Mixed unchanged + transitioned with transitions_only: true
+        const mixed = (await runCheckEntryStaleness(
+            { entry_ids: [e1.id, e2.id], workspace_id: 'ws-a', transitions_only: true },
+            makeContext(),
+            async (anchorPath) => (anchorPath === 'b.ts' ? 2 : 0)
+        )) as {
+            success: boolean
+            results: { path: string; oldStatus: string; newStatus: string }[]
+            summary: { checked: number; changed: number; invalidated: number; errors: number; unchangedOmitted: number }
+        }
+        expect(mixed.success).toBe(true)
+        expect(mixed.results).toHaveLength(1)
+        expect(mixed.results[0]?.path).toBe('b.ts')
+        expect(mixed.results[0]?.oldStatus).toBe('pending')
+        expect(mixed.results[0]?.newStatus).toBe('stale')
+        expect(mixed.summary).toEqual({
+            checked: 2,
+            changed: 1,
+            invalidated: 0,
+            errors: 0,
+            unchangedOmitted: 1,
+        })
+
+        // 2. All unchanged with transitions_only: true returns success: true with results: [] (not CONFIGURATION_ERROR)
+        const allUnchanged = (await runCheckEntryStaleness(
+            { entry_ids: [e1.id], workspace_id: 'ws-a', transitionsOnly: true },
+            makeContext(),
+            async () => 0
+        )) as {
+            success: boolean
+            results: unknown[]
+            summary: { checked: number; changed: number; invalidated: number; errors: number; unchangedOmitted: number }
+        }
+        expect(allUnchanged.success).toBe(true)
+        expect(allUnchanged.results).toEqual([])
+        expect(allUnchanged.summary).toEqual({
+            checked: 1,
+            changed: 0,
+            invalidated: 0,
+            errors: 0,
+            unchangedOmitted: 1,
+        })
+
+        // 3. Git error rows are NEVER hidden even when transitions_only: true
+        const withErr = (await runCheckEntryStaleness(
+            { entry_ids: [e1.id], workspace_id: 'ws-a', transitions_only: true },
+            makeContext(),
+            async () => {
+                throw new Error('git fatal: corrupt index')
+            }
+        )) as {
+            success: boolean
+            code: string
+            results: { path: string; error?: string }[]
+            summary: { checked: number; changed: number; invalidated: number; errors: number; unchangedOmitted: number }
+        }
+        expect(withErr.success).toBe(false)
+        expect(withErr.code).toBe('GIT_ERROR')
+        expect(withErr.results).toHaveLength(1)
+        expect(withErr.results[0]?.error).toContain('corrupt index')
+        expect(withErr.summary.errors).toBe(1)
+
+        // 4. Conflicting transitions_only and transitionsOnly aliases reject fail-closed
+        const conflict = (await runCheckEntryStaleness(
+            { entry_ids: [e1.id], workspace_id: 'ws-a', transitions_only: true, transitionsOnly: false },
+            makeContext(),
+            async () => 0
+        )) as { success: boolean; code: string }
+        expect(conflict.success).toBe(false)
+        expect(conflict.code).toBe('VALIDATION_ERROR')
+    })
 })

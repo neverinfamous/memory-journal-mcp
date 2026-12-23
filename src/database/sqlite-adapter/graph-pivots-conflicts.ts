@@ -20,6 +20,16 @@ import { BRIEFING_NOISE_TAGS_CTE_SQL, notInTagCteSql } from './graph-pivots-sign
 /** Recency horizon (days) for unresolved `project_decision` conflict detection in session briefings. */
 export const DECISION_CONFLICT_WINDOW_DAYS = 14
 
+/**
+ * [INVARIANT] Exclude `convergence`-tagged audit milestones from 14d Decision conflicts (alongside
+ * `commit-narrative` and `session-summary`) so multi-domain audit checkpoints touching shared files
+ * do not generate recurring false-positive conflicts, while `Stale anchors:` and `Dirty · touches`
+ * continue tracking them via `BRIEFING_NOISE_TAGS_CTE_SQL`.
+ */
+const CONFLICT_EXCLUDED_TAGS_CTE_SQL = `conflict_excluded_tags AS MATERIALIZED (
+    SELECT id AS tag_id FROM tags WHERE LOWER(name) IN ('commit-narrative', 'session-summary', 'convergence')
+)`
+
 /** Bucket sizes keeping 2x-referenced `IN (...)` binds safely `<= 304` parameters (`< 500`, third exclusion uses `json_each(?)`). */
 const IMPACT_IN_PARAM_BUCKETS = [1, 2, 4, 8, 16, 32, 64, 150] as const
 
@@ -50,7 +60,8 @@ export function buildDecisionConflictsSql(scoped: boolean): string {
     const ms1Ws = scoped ? ' AND ms1.workspace_id = ?' : ' AND ms1.workspace_id = m1.workspace_id'
     const ws2 = scoped ? ' AND m2.workspace_id = ?' : ' AND m2.workspace_id = m1.workspace_id'
     const ms2Ws = scoped ? ' AND ms2.workspace_id = ?' : ' AND ms2.workspace_id = m2.workspace_id'
-    return `WITH ${BRIEFING_NOISE_TAGS_CTE_SQL}
+    return `WITH ${BRIEFING_NOISE_TAGS_CTE_SQL},
+             ${CONFLICT_EXCLUDED_TAGS_CTE_SQL}
              SELECT ea2.entry_id AS newer_id,
                     ea1.entry_id AS older_id,
                     MIN(ea1.anchor_path) AS anchor_path,
@@ -70,7 +81,7 @@ export function buildDecisionConflictsSql(scoped: boolean): string {
                AND m1.entry_type = 'project_decision'
                AND m1.timestamp >= ?
                AND julianday(m1.timestamp) >= julianday(?)
-               AND ${notInTagCteSql('m1', 'noise_tags')}
+               AND ${notInTagCteSql('m1', 'conflict_excluded_tags')}
                AND NOT EXISTS (
                    SELECT 1 FROM relationships rs1
                    CROSS JOIN memory_journal ms1 ON ms1.id = rs1.from_entry_id AND ms1.deleted_at IS NULL AND ms1.is_archived = 0 AND ms1.entry_type != 'maintenance'${ms1Ws}
@@ -84,7 +95,7 @@ export function buildDecisionConflictsSql(scoped: boolean): string {
                AND m2.entry_type = 'project_decision'
                AND m2.timestamp >= ?
                AND julianday(m2.timestamp) >= julianday(?)
-               AND ${notInTagCteSql('m2', 'noise_tags')}
+               AND ${notInTagCteSql('m2', 'conflict_excluded_tags')}
                AND NOT EXISTS (
                    SELECT 1 FROM relationships rs2
                    CROSS JOIN memory_journal ms2 ON ms2.id = rs2.from_entry_id AND ms2.deleted_at IS NULL AND ms2.is_archived = 0 AND ms2.entry_type != 'maintenance'${ms2Ws}

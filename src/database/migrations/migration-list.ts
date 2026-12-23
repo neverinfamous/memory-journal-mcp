@@ -38,6 +38,7 @@ import { Migration037AddAuditRunsEntryIdIndex } from './037-add-audit-runs-entry
 import { Migration038AddAuditRunsModel } from './038-add-audit-runs-model.js'
 import { Migration039AddEntryFeedback } from './039-add-entry-feedback.js'
 import { Migration040NonPartialAuditRunsEntryIdIndex } from './040-non-partial-audit-runs-entry-id-index.js'
+import { Migration041AddEntryAnchorsPendingIndex } from './041-add-entry-anchors-pending-index.js'
 import type { Migration } from './migration.js'
 
 export const MIGRATIONS: Migration[] = [
@@ -81,4 +82,5 @@ export const MIGRATIONS: Migration[] = [
     Migration038AddAuditRunsModel,
     Migration039AddEntryFeedback,
     Migration040NonPartialAuditRunsEntryIdIndex,
+    Migration041AddEntryAnchorsPendingIndex,
 ]

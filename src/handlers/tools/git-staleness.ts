@@ -278,8 +278,7 @@ async function resolveStalenessWorkspaceRoot(
     return { registryPath, precomputedRealRoot }
 }
 
-/** Evaluate all anchors in a single workspace and report whether it was skipped for missing a path. */
-export async function evaluateWorkspaceAnchors(options: {
+export interface EvaluateWorkspaceAnchorsOptions {
     db: IDatabaseAdapter
     wsId: string
     rawWs: string | undefined
@@ -299,7 +298,12 @@ export async function evaluateWorkspaceAnchors(options: {
     prefetchCommitsSince?:
         | ((since: string, cwd: string, maxCount: number) => Promise<PrefetchedCommitFiles[]>)
         | undefined
-}): Promise<{
+}
+
+/** Evaluate all anchors in a single workspace and report whether it was skipped for missing a path. */
+export async function evaluateWorkspaceAnchors(
+    options: EvaluateWorkspaceAnchorsOptions
+): Promise<{
     rows: StalenessCheckRow[]
     skipped: boolean
     impactedEntries?: DownstreamImpactEntry[] | undefined
@@ -358,6 +362,23 @@ export async function evaluateWorkspaceAnchors(options: {
     return { rows, skipped: false, ...(impactedEntries !== undefined ? { impactedEntries } : {}) }
 }
 
+async function evaluateWorkspaceBatches(
+    targetWorkspaces: readonly string[],
+    buildOptions: (wsId: string) => EvaluateWorkspaceAnchorsOptions
+): Promise<Awaited<ReturnType<typeof evaluateWorkspaceAnchors>>[]> {
+    const WORKSPACE_STALENESS_CONCURRENCY = 4
+    const outcomes: Awaited<ReturnType<typeof evaluateWorkspaceAnchors>>[] = []
+    for (let i = 0; i < targetWorkspaces.length; i += WORKSPACE_STALENESS_CONCURRENCY) {
+        const batch = targetWorkspaces.slice(i, i + WORKSPACE_STALENESS_CONCURRENCY)
+        // eslint-disable-next-line no-await-in-loop -- bounded workspace concurrency prevents git subprocess thrashing on wildcard '*'
+        const batchOutcomes = await awaitAllSettledOrThrow(
+            batch.map((wsId) => evaluateWorkspaceAnchors(buildOptions(wsId)))
+        )
+        outcomes.push(...batchOutcomes)
+    }
+    return outcomes
+}
+
 /** Execute `check_entry_staleness` across target workspaces and format the aggregate result. */
 export async function runCheckEntryStaleness(
     params: unknown,
@@ -382,6 +403,7 @@ export async function runCheckEntryStaleness(
         const includeInvalidated = parsed.include_invalidated ?? parsed.includeInvalidated ?? false
         const includeDownstreamImpact =
             parsed.include_downstream_impact ?? parsed.includeDownstreamImpact ?? false
+        const transitionsOnly = parsed.transitions_only ?? parsed.transitionsOnly ?? false
         const batchPlan =
             resolvedEntryIds !== undefined
                 ? resolveBatchTargetsByWorkspace(context.db, resolvedEntryIds, rawWs, rawProj, context.config)
@@ -398,39 +420,28 @@ export async function runCheckEntryStaleness(
                 ? Math.min(parsed.limit, maxPerWorkspace)
                 : defaultMaxRecentEntries
         const maxCommitsPerAnchor = targetWorkspaces.length > 1 ? 5 : 25
-        const WORKSPACE_STALENESS_CONCURRENCY = 4
-        const outcomes: Awaited<ReturnType<typeof evaluateWorkspaceAnchors>>[] = []
-        for (let i = 0; i < targetWorkspaces.length; i += WORKSPACE_STALENESS_CONCURRENCY) {
-            const batch = targetWorkspaces.slice(i, i + WORKSPACE_STALENESS_CONCURRENCY)
-            // eslint-disable-next-line no-await-in-loop -- bounded workspace concurrency prevents git subprocess thrashing on wildcard '*'
-            const batchOutcomes = await awaitAllSettledOrThrow(
-                batch.map((wsId) =>
-                    evaluateWorkspaceAnchors({
-                        db: context.db,
-                        wsId,
-                        rawWs,
-                        rawProj,
-                        resolvedEntryId,
-                        ...(batchPlan !== undefined
-                            ? { preResolvedTargets: batchPlan.targetsByWorkspace.get(wsId) }
-                            : {}),
-                        ...(statusFilter !== undefined ? { statusFilter } : {}),
-                        includeInvalidated,
-                        includeDownstreamImpact,
-                        ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
-                        registry,
-                        ...(context.config?.allowedIoRoots !== undefined ? { allowedIoRoots: context.config.allowedIoRoots } : {}),
-                        networkTransport: isNetwork,
-                        maxRecentEntries,
-                        maxCommitsPerAnchor,
-                        countCommitsSince: (anchorPath, since, cwd) => countCommits(anchorPath, since, cwd, maxCommitsPerAnchor),
-                        ...(prefetchCommits !== undefined ? { prefetchCommitsSince: prefetchCommits } : {}),
-                    })
-                )
-            )
-            outcomes.push(...batchOutcomes)
-        }
-        return formatStalenessResponse(targetWorkspaces, outcomes)
+        const outcomes = await evaluateWorkspaceBatches(targetWorkspaces, (wsId) => ({
+            db: context.db,
+            wsId,
+            rawWs,
+            rawProj,
+            resolvedEntryId,
+            ...(batchPlan !== undefined
+                ? { preResolvedTargets: batchPlan.targetsByWorkspace.get(wsId) }
+                : {}),
+            ...(statusFilter !== undefined ? { statusFilter } : {}),
+            includeInvalidated,
+            includeDownstreamImpact,
+            ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
+            registry,
+            ...(context.config?.allowedIoRoots !== undefined ? { allowedIoRoots: context.config.allowedIoRoots } : {}),
+            networkTransport: isNetwork,
+            maxRecentEntries,
+            maxCommitsPerAnchor,
+            countCommitsSince: (anchorPath, since, cwd) => countCommits(anchorPath, since, cwd, maxCommitsPerAnchor),
+            ...(prefetchCommits !== undefined ? { prefetchCommitsSince: prefetchCommits } : {}),
+        }))
+        return formatStalenessResponse(targetWorkspaces, outcomes, transitionsOnly)
     } catch (err) {
         return formatHandlerError(err)
     }

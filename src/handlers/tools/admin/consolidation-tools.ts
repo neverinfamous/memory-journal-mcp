@@ -4,10 +4,13 @@
 
 import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
+import type { ConsolidationPlanResult } from '../../../database/sqlite-adapter/consolidation-plan.js'
 import { QueryError, ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { READ_ONLY_SENSITIVE } from '../../../utils/annotations.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
+import { fenceNonCanonicalRefOrKey } from '../../../utils/security-utils.js'
+import { createNullProtoRecord } from '../../../utils/type-guards.js'
 import { relaxedNumber } from '../schemas/constants-and-primitives.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { AuditLedgerHealthSchema } from './schemas/project-and-ops-schemas.js'
@@ -127,10 +130,89 @@ export const GetConsolidationPlanOutputSchema = z
                 ),
             })
             .optional(),
+        anchorBacklog: z
+            .object({
+                totalPending: z.number(),
+                totalStale: z.number(),
+                byWorkspace: z.array(
+                    z.object({
+                        workspaceId: z.string(),
+                        pendingCount: z.number(),
+                        staleCount: z.number(),
+                    })
+                ),
+            })
+            .optional(),
         auditLedgerHealth: AuditLedgerHealthSchema.optional(),
         error: z.string().optional(),
     })
     .extend(ErrorFieldsMixin.shape)
+
+function fenceConsolidationPlan(plan: ConsolidationPlanResult): ConsolidationPlanResult {
+    const fencedByType = createNullProtoRecord<number>()
+    for (const [entryType, count] of Object.entries(plan.nonPrimaryTypes.byType)) {
+        const fencedKey = fenceNonCanonicalRefOrKey(entryType, true)
+        fencedByType[fencedKey] = (fencedByType[fencedKey] ?? 0) + count
+    }
+    return {
+        ...plan,
+        workspaceId: plan.workspaceId === '*' ? '*' : fenceNonCanonicalRefOrKey(plan.workspaceId),
+        scopeMismatches: {
+            count: plan.scopeMismatches.count,
+            sample: plan.scopeMismatches.sample.map((s) => ({
+                ...s,
+                workspaceId: fenceNonCanonicalRefOrKey(s.workspaceId),
+            })),
+        },
+        nonPrimaryTypes: {
+            count: plan.nonPrimaryTypes.count,
+            byType: fencedByType,
+            sample: plan.nonPrimaryTypes.sample.map((s) => ({
+                ...s,
+                workspaceId: fenceNonCanonicalRefOrKey(s.workspaceId),
+                entryType: fenceNonCanonicalRefOrKey(s.entryType, true),
+            })),
+        },
+        failedNonZeroTrust: {
+            count: plan.failedNonZeroTrust.count,
+            sample: plan.failedNonZeroTrust.sample.map((s) => ({
+                ...s,
+                workspaceId: fenceNonCanonicalRefOrKey(s.workspaceId),
+            })),
+        },
+        compactionBacklog: {
+            ...plan.compactionBacklog,
+            byWorkspace: plan.compactionBacklog.byWorkspace.map((w) => ({
+                ...w,
+                workspaceId: fenceNonCanonicalRefOrKey(w.workspaceId),
+            })),
+        },
+        recentOrphans: {
+            ...plan.recentOrphans,
+            byWorkspace: plan.recentOrphans.byWorkspace.map((w) => ({
+                ...w,
+                workspaceId: fenceNonCanonicalRefOrKey(w.workspaceId),
+            })),
+        },
+        synonymTagGroups: {
+            totalGroups: plan.synonymTagGroups.totalGroups,
+            groups: plan.synonymTagGroups.groups.map((g) => ({
+                normalized: fenceNonCanonicalRefOrKey(g.normalized, true),
+                tags: g.tags.map((t) => ({
+                    name: fenceNonCanonicalRefOrKey(t.name, true),
+                    usageCount: t.usageCount,
+                })),
+            })),
+        },
+        anchorBacklog: {
+            ...plan.anchorBacklog,
+            byWorkspace: plan.anchorBacklog.byWorkspace.map((w) => ({
+                ...w,
+                workspaceId: fenceNonCanonicalRefOrKey(w.workspaceId),
+            })),
+        },
+    }
+}
 
 function executeGetConsolidationPlan(
     params: unknown,
@@ -155,7 +237,7 @@ function executeGetConsolidationPlan(
     })
     return {
         success: true,
-        ...plan,
+        ...fenceConsolidationPlan(plan),
     }
 }
 
@@ -165,7 +247,7 @@ export function getConsolidationTools(context: ToolContext): ToolDefinition[] {
             name: 'get_consolidation_plan',
             title: 'Get Consolidation Plan',
             description:
-                'Run a deterministic, read-only SQLite scan returning scope mismatches, non-primary entry types, failed non-zero trust rows, >14d compaction backlogs, recent 14d orphans, synonym tag clusters, and audit_runs ledger anomalies.',
+                'Run a deterministic, read-only SQLite scan returning scope mismatches, non-primary entry types, failed non-zero trust rows, >14d compaction backlogs, recent 14d orphans, synonym tag clusters, pending/stale anchor backlogs by workspace, and audit_runs ledger anomalies.',
             group: 'admin',
             inputSchema: GetConsolidationPlanSchemaMcp,
             outputSchema: GetConsolidationPlanOutputSchema,

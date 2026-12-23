@@ -223,15 +223,52 @@ export function collectWorkspaceDownstreamImpact(
     return impacted.length > 0 ? impacted : undefined
 }
 
+export interface StalenessSummary {
+    checked: number
+    changed: number
+    invalidated: number
+    errors: number
+    unchangedOmitted: number
+}
+
+function summarizeStalenessRows(
+    allResults: readonly StalenessCheckRow[],
+    transitionsOnly: boolean
+): { results: StalenessCheckRow[]; summary: StalenessSummary } {
+    let changed = 0
+    let invalidated = 0
+    let errors = 0
+    for (const row of allResults) {
+        if (row.error !== undefined) errors++
+        if (row.oldStatus !== row.newStatus) changed++
+        if (row.newStatus === 'invalidated') invalidated++
+    }
+    // [INVARIANT] Always retain error rows even when transitionsOnly is true so failures never hide.
+    const results = transitionsOnly
+        ? allResults.filter((row) => row.oldStatus !== row.newStatus || row.error !== undefined)
+        : [...allResults]
+    return {
+        results,
+        summary: {
+            checked: allResults.length,
+            changed,
+            invalidated,
+            errors,
+            unchangedOmitted: allResults.length - results.length,
+        },
+    }
+}
+
 export function formatStalenessResponse(
     targetWorkspaces: string[],
     outcomes: {
         rows: StalenessCheckRow[]
         skipped: boolean
         impactedEntries?: { entry_id: number; relationship_type: string; source_entry_id: number }[] | undefined
-    }[]
+    }[],
+    transitionsOnly = false
 ): Record<string, unknown> {
-    const results: StalenessCheckRow[] = []
+    const allResults: StalenessCheckRow[] = []
     const skippedWorkspaces: string[] = []
     const impactedSeen = new Set<string>()
     const mergedImpacted: { entry_id: number; relationship_type: string; source_entry_id: number }[] = []
@@ -243,7 +280,7 @@ export function formatStalenessResponse(
             skippedWorkspaces.push(fenceNonCanonicalRefOrKey(wsId))
             continue
         }
-        results.push(...outcome.rows)
+        allResults.push(...outcome.rows)
         for (const imp of outcome.impactedEntries ?? []) {
             const key = `${String(imp.entry_id)}:${imp.relationship_type}:${String(imp.source_entry_id)}`
             if (impactedSeen.has(key)) continue
@@ -258,8 +295,9 @@ export function formatStalenessResponse(
             a.relationship_type.localeCompare(b.relationship_type)
     )
     const impacted = mergedImpacted.length > 0 ? { impacted_entries: mergedImpacted.slice(0, 10) } : {}
+    const { results, summary } = summarizeStalenessRows(allResults, transitionsOnly)
 
-    const failureMessages = results
+    const failureMessages = allResults
         .filter((row) => row.error !== undefined)
         .map((row) => `${row.path}: ${row.error ?? ''}`)
     const skipped = skippedWorkspaces.length > 0 ? { skippedWorkspaces } : {}
@@ -267,6 +305,7 @@ export function formatStalenessResponse(
         return {
             success: false,
             results,
+            summary,
             error: failureMessages.join('; '),
             code: 'GIT_ERROR',
             category: 'internal',
@@ -276,13 +315,14 @@ export function formatStalenessResponse(
         }
     }
     if (
-        results.length === 0 &&
+        allResults.length === 0 &&
         skippedWorkspaces.length > 0 &&
         skippedWorkspaces.length === targetWorkspaces.length
     ) {
         return {
             success: false,
             results,
+            summary,
             error: 'No anchor check ran because no workspace had a registered repository path.',
             code: 'CONFIGURATION_ERROR',
             category: 'configuration',
@@ -291,7 +331,7 @@ export function formatStalenessResponse(
             skippedWorkspaces,
         }
     }
-    return { success: true, results, ...skipped, ...impacted }
+    return { success: true, results, summary, ...skipped, ...impacted }
 }
 
 export interface PrefetchedCommitFiles {

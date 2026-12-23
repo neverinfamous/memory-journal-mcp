@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import type { Database as BetterSqliteDb } from 'better-sqlite3'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { buildAnchorBacklogStatusSql } from '../../src/database/sqlite-adapter/consolidation-plan.js'
 
 function getNativeDb(db: DatabaseAdapter): BetterSqliteDb {
     return (db as unknown as { connection: { getNativeDb(): BetterSqliteDb } }).connection.getNativeDb()
@@ -323,5 +324,86 @@ describe('get_consolidation_plan, optimize_database auditLedgerHealth & list_aud
         }
         expect(noOpRes.success).toBe(false)
         expect(noOpRes.code).toBe('QUERY_FAILED')
+    })
+
+    it('reports pending/stale anchorBacklog per workspace (excluding archived/deleted) and probes partial indexes pre/post-ANALYZE', async () => {
+        const ePending = db.createEntry({
+            content: 'Entry with pending anchor in repo-b',
+            workspaceId: 'repo-b',
+            projectNumber: 9,
+            anchors: [
+                { anchorPath: 'src/p1.ts', anchorType: 'file' },
+                { anchorPath: 'src/p2.ts', anchorType: 'file' },
+            ],
+        })
+        const eStale = db.createEntry({
+            content: 'Entry with stale anchor in repo-a',
+            workspaceId: 'repo-a',
+            projectNumber: 5,
+            anchors: [{ anchorPath: 'src/s1.ts', anchorType: 'file' }],
+        })
+        const staleAnchors = db.getAnchorsByEntryId(eStale.id, 'repo-a')
+        db.updateAnchorStatus(staleAnchors[0]!.id, 'stale', 'repo-a')
+
+        // Archived entry with pending anchor must be excluded from anchorBacklog
+        const eArchived = db.createEntry({
+            content: 'Archived entry with pending anchor',
+            workspaceId: 'repo-a',
+            projectNumber: 5,
+            anchors: [{ anchorPath: 'src/arch.ts', anchorType: 'file' }],
+        })
+        const nativeDb = getNativeDb(db)
+        nativeDb.prepare('UPDATE memory_journal SET is_archived = 1 WHERE id = ?').run(eArchived.id)
+        expect(ePending.id).toBeGreaterThan(0)
+
+        const planTool = getConsolidationTools(makeContext()).find((t) => t.name === 'get_consolidation_plan')!
+        const allRes = (await planTool.handler({ workspace_id: '*' })) as {
+            success: boolean
+            anchorBacklog: {
+                totalPending: number
+                totalStale: number
+                byWorkspace: { workspaceId: string; pendingCount: number; staleCount: number }[]
+            }
+        }
+        expect(allRes.success).toBe(true)
+        expect(allRes.anchorBacklog).toEqual({
+            totalPending: 2,
+            totalStale: 1,
+            byWorkspace: [
+                { workspaceId: 'repo-b', pendingCount: 2, staleCount: 0 },
+                { workspaceId: 'repo-a', pendingCount: 0, staleCount: 1 },
+            ],
+        })
+
+        const scopedRes = (await planTool.handler({ workspace_id: 'repo-a' })) as {
+            success: boolean
+            anchorBacklog: {
+                totalPending: number
+                totalStale: number
+                byWorkspace: { workspaceId: string; pendingCount: number; staleCount: number }[]
+            }
+        }
+        expect(scopedRes.success).toBe(true)
+        expect(scopedRes.anchorBacklog).toEqual({
+            totalPending: 0,
+            totalStale: 1,
+            byWorkspace: [{ workspaceId: 'repo-a', pendingCount: 0, staleCount: 1 }],
+        })
+
+        // Verify EXPLAIN QUERY PLAN uses partial covering indexes pre- and post-ANALYZE
+        const assertPlans = (): void => {
+            const pendingPlan = nativeDb
+                .prepare(`EXPLAIN QUERY PLAN ${buildAnchorBacklogStatusSql('pending', false)}`)
+                .all() as { detail: string }[]
+            expect(pendingPlan.map((r) => r.detail).join(' | ')).toContain('idx_entry_anchors_pending')
+
+            const stalePlan = nativeDb
+                .prepare(`EXPLAIN QUERY PLAN ${buildAnchorBacklogStatusSql('stale', true)}`)
+                .all('repo-a') as { detail: string }[]
+            expect(stalePlan.map((r) => r.detail).join(' | ')).toContain('idx_entry_anchors_stale')
+        }
+        assertPlans()
+        nativeDb.exec('ANALYZE')
+        assertPlans()
     })
 })

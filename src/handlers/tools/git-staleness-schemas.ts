@@ -88,6 +88,16 @@ export const CheckEntryStalenessInputSchemaMcp = z
             .describe(
                 'Alias for include_downstream_impact (attach 1-hop active dependent entries when stale/invalidated entries are found).'
             ),
+        transitions_only: z
+            .boolean()
+            .optional()
+            .describe(
+                'When true, omit unchanged anchor rows from results (always retaining status transitions and error rows) while still returning full summary counts (default: false).'
+            ),
+        transitionsOnly: z
+            .boolean()
+            .optional()
+            .describe('Alias for transitions_only.'),
     })
     .strict()
 
@@ -108,6 +118,8 @@ export const CheckEntryStalenessParseSchema = z
         includeInvalidated: z.boolean().optional(),
         include_downstream_impact: z.boolean().optional(),
         includeDownstreamImpact: z.boolean().optional(),
+        transitions_only: z.boolean().optional(),
+        transitionsOnly: z.boolean().optional(),
         limit: z
             .preprocess(
                 (v) => (typeof v === 'string' ? (parseCanonicalPositiveInt(v) ?? v) : v),
@@ -117,17 +129,24 @@ export const CheckEntryStalenessParseSchema = z
     })
     .strict()
 
+function assertEqualIfBothDefined<T>(
+    snakeVal: T | undefined,
+    camelVal: T | undefined,
+    snakeName: string,
+    camelName: string
+): void {
+    if (snakeVal !== undefined && camelVal !== undefined && snakeVal !== camelVal) {
+        throw new ValidationError(
+            `Conflicting values provided for '${snakeName}' and '${camelName}'.`
+        )
+    }
+}
+
 export function assertNoStalenessAliasConflicts(
     parsed: z.infer<typeof CheckEntryStalenessParseSchema>,
     registry?: Record<string, RegistryEntry | undefined>
 ): void {
-    if (
-        parsed.entry_id !== undefined &&
-        parsed.entryId !== undefined &&
-        parsed.entry_id !== parsed.entryId
-    ) {
-        throw new ValidationError("Conflicting values provided for 'entry_id' and 'entryId'.")
-    }
+    assertEqualIfBothDefined(parsed.entry_id, parsed.entryId, 'entry_id', 'entryId')
     if (
         parsed.entry_ids !== undefined &&
         parsed.entryIds !== undefined &&
@@ -141,46 +160,22 @@ export function assertNoStalenessAliasConflicts(
     if (hasSingleId && hasBatchIds) {
         throw new ValidationError("Cannot specify both 'entry_id' and 'entry_ids' in the same call.")
     }
-    if (
-        parsed.status_filter !== undefined &&
-        parsed.statusFilter !== undefined &&
-        parsed.status_filter !== parsed.statusFilter
-    ) {
-        throw new ValidationError("Conflicting values provided for 'status_filter' and 'statusFilter'.")
-    }
+    assertEqualIfBothDefined(parsed.status_filter, parsed.statusFilter, 'status_filter', 'statusFilter')
     const resolvedStatusFilter = parsed.status_filter ?? parsed.statusFilter
     if (resolvedStatusFilter !== undefined && (hasSingleId || hasBatchIds)) {
         throw new ValidationError(
             "'status_filter' applies only to workspace scans when 'entry_id' and 'entry_ids' are omitted."
         )
     }
-    if (
-        parsed.project_number !== undefined &&
-        parsed.projectNumber !== undefined &&
-        parsed.project_number !== parsed.projectNumber
-    ) {
-        throw new ValidationError(
-            "Conflicting values provided for 'project_number' and 'projectNumber'."
-        )
-    }
-    if (
-        parsed.include_invalidated !== undefined &&
-        parsed.includeInvalidated !== undefined &&
-        parsed.include_invalidated !== parsed.includeInvalidated
-    ) {
-        throw new ValidationError(
-            "Conflicting values provided for 'include_invalidated' and 'includeInvalidated'."
-        )
-    }
-    if (
-        parsed.include_downstream_impact !== undefined &&
-        parsed.includeDownstreamImpact !== undefined &&
-        parsed.include_downstream_impact !== parsed.includeDownstreamImpact
-    ) {
-        throw new ValidationError(
-            "Conflicting values provided for 'include_downstream_impact' and 'includeDownstreamImpact'."
-        )
-    }
+    assertEqualIfBothDefined(parsed.project_number, parsed.projectNumber, 'project_number', 'projectNumber')
+    assertEqualIfBothDefined(parsed.include_invalidated, parsed.includeInvalidated, 'include_invalidated', 'includeInvalidated')
+    assertEqualIfBothDefined(
+        parsed.include_downstream_impact,
+        parsed.includeDownstreamImpact,
+        'include_downstream_impact',
+        'includeDownstreamImpact'
+    )
+    assertEqualIfBothDefined(parsed.transitions_only, parsed.transitionsOnly, 'transitions_only', 'transitionsOnly')
     const wsA = parsed.workspace_id?.trim()
     const wsB = parsed.workspaceId?.trim()
     if (

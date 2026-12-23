@@ -9,11 +9,13 @@ import type { Database } from 'better-sqlite3'
 import type { RegistryEntry } from '../../utils/workspace-registry-match.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import {
-    BIG_FOUR_CORE_AUDIT_SET,
-    KNOWN_DOMAIN_AUDIT_SET,
-    resolveEffectiveAuditProfile,
-} from '../../handlers/tools/audit-trust-paths.js'
+    checkAuditLedgerAnomalies,
+    type AuditLedgerAnomaly,
+    type AuditLedgerHealth,
+} from './consolidation-audit-ledger.js'
 import { isMissingTableError } from './schema-errors.js'
+
+export { checkAuditLedgerAnomalies, type AuditLedgerAnomaly, type AuditLedgerHealth }
 
 const PRIMARY_ENTRY_TYPES_SET = new Set<string>([
     'technical_note',
@@ -33,27 +35,15 @@ const COMPACTION_EXCLUDED_TAGS = [
     'session-commits',
 ] as const
 
-const MAX_LEDGER_ANOMALIES = 25
 const MAX_SYNONYM_GROUPS = 50
 const MAX_TAG_SCAN_ROWS = 5000
 const TAG_SEPARATOR_RE = /[_ ]+/g
 const TAG_TRAILING_S_RE = /s$/
 
-export interface AuditLedgerAnomaly {
+export interface AnchorBacklogWorkspaceSummary {
     workspaceId: string
-    projectNumber: number | null
-    expectedProjectNumber: number | null
-    auditKind: string
-    runCount: number
-    kind: 'rogue_slug' | 'scope_mismatch' | 'unregistered_workspace'
-}
-
-export interface AuditLedgerHealth {
-    checked: boolean
-    rogueSlugCount: number
-    scopeMismatchCount: number
-    openCriticalRunCount: number
-    anomalies: AuditLedgerAnomaly[]
+    pendingCount: number
+    staleCount: number
 }
 
 export interface ConsolidationPlanOptions {
@@ -101,6 +91,11 @@ export interface ConsolidationPlanResult {
         totalGroups: number
         groups: { normalized: string; tags: { name: string; usageCount: number }[] }[]
     }
+    anchorBacklog: {
+        totalPending: number
+        totalStale: number
+        byWorkspace: AnchorBacklogWorkspaceSummary[]
+    }
     auditLedgerHealth: AuditLedgerHealth
 }
 
@@ -112,136 +107,76 @@ function clampInt(raw: number | undefined, fallback: number, min: number, max: n
     return floored
 }
 
-function getAllowedKindsForWorkspace(
-    ws: string,
-    entry: RegistryEntry,
-    cache: Map<string, Set<string>>
-): Set<string> {
-    let allowed = cache.get(ws)
-    if (allowed !== undefined) return allowed
-    const effectiveProfile = resolveEffectiveAuditProfile(entry.audit_profile)
-    allowed = new Set<string>([
-        ...BIG_FOUR_CORE_AUDIT_SET,
-        ...KNOWN_DOMAIN_AUDIT_SET,
-        ...effectiveProfile,
-    ])
-    cache.set(ws, allowed)
-    return allowed
-}
-
-interface AuditLedgerAggRow {
-    workspace_id: string
-    project_number: number | null
-    audit_kind: string
-    cnt: number
-    open_crit: number | null
-}
-
-function accumulateLedgerRow(
-    row: AuditLedgerAggRow,
-    projectRegistry: Record<string, RegistryEntry | undefined>,
-    allowedCache: Map<string, Set<string>>,
-    totals: { rogueSlugCount: number; scopeMismatchCount: number },
-    anomalies: AuditLedgerAnomaly[]
-): void {
-    const regEntry = Object.hasOwn(projectRegistry, row.workspace_id)
-        ? projectRegistry[row.workspace_id]
-        : undefined
-    if (regEntry === undefined) {
-        totals.scopeMismatchCount += row.cnt
-        if (anomalies.length < MAX_LEDGER_ANOMALIES) {
-            anomalies.push({
-                workspaceId: row.workspace_id,
-                projectNumber: row.project_number,
-                expectedProjectNumber: null,
-                auditKind: row.audit_kind,
-                runCount: row.cnt,
-                kind: 'unregistered_workspace',
-            })
-        }
-        return
-    }
-
-    const expectedPn = typeof regEntry.project_number === 'number' ? regEntry.project_number : null
-    if (expectedPn !== null && row.project_number !== null && row.project_number !== expectedPn) {
-        totals.scopeMismatchCount += row.cnt
-        if (anomalies.length < MAX_LEDGER_ANOMALIES) {
-            anomalies.push({
-                workspaceId: row.workspace_id,
-                projectNumber: row.project_number,
-                expectedProjectNumber: expectedPn,
-                auditKind: row.audit_kind,
-                runCount: row.cnt,
-                kind: 'scope_mismatch',
-            })
-        }
-    }
-
-    const allowed = getAllowedKindsForWorkspace(row.workspace_id, regEntry, allowedCache)
-    if (!allowed.has(row.audit_kind)) {
-        totals.rogueSlugCount += row.cnt
-        if (anomalies.length < MAX_LEDGER_ANOMALIES) {
-            anomalies.push({
-                workspaceId: row.workspace_id,
-                projectNumber: row.project_number,
-                expectedProjectNumber: expectedPn,
-                auditKind: row.audit_kind,
-                runCount: row.cnt,
-                kind: 'rogue_slug',
-            })
-        }
-    }
-}
-
 /**
- * [INTENT] Single-query SQL integrity check over `audit_runs` against `projectRegistry`.
- * Shared between `get_consolidation_plan` and `optimize_database` (advisory, Personal DB only).
+ * SQL for per-status `anchorBacklog` aggregation; exported so `EXPLAIN QUERY PLAN` tests verify
+ * covering partial-index probes (`idx_entry_anchors_pending` / `idx_entry_anchors_stale`).
  */
-export function checkAuditLedgerAnomalies(
+export function buildAnchorBacklogStatusSql(status: 'pending' | 'stale', scoped: boolean): string {
+    const statusLiteral =
+        status === 'pending'
+            ? "'pending'"
+            : status === 'stale'
+              ? "'stale'"
+              : (() => {
+                    throw new RangeError(`Unsupported anchor backlog status: ${String(status)}`)
+                })()
+    const wsClause = scoped ? ' AND m.workspace_id = ?' : ''
+    return `SELECT m.workspace_id AS workspace_id, COUNT(*) AS cnt
+            FROM entry_anchors ea
+            CROSS JOIN memory_journal m
+              ON m.id = ea.entry_id
+             AND m.deleted_at IS NULL
+             AND m.is_archived = 0${wsClause}
+            WHERE ea.status = ${statusLiteral}
+            GROUP BY m.workspace_id`
+}
+
+function queryAnchorBacklog(
     db: Database,
-    projectRegistry?: Record<string, RegistryEntry | undefined>,
-    workspaceId = '*'
-): AuditLedgerHealth {
-    const trimmedWs = workspaceId.trim()
-    const scoped = trimmedWs !== '' && trimmedWs !== '*'
-    const whereSql = scoped ? 'WHERE workspace_id = ?' : ''
+    scopeId: string
+): ConsolidationPlanResult['anchorBacklog'] {
+    const scoped = scopeId !== '*'
+    const params = scoped ? [scopeId] : []
     try {
-        const stmt = db.prepare<unknown[], AuditLedgerAggRow>(
-            `SELECT workspace_id, project_number, audit_kind, COUNT(*) AS cnt,
-                    SUM(CASE WHEN open_critical > 0 THEN 1 ELSE 0 END) AS open_crit
-             FROM audit_runs
-             ${whereSql}
-             GROUP BY workspace_id, project_number, audit_kind
-             ORDER BY workspace_id ASC, project_number ASC, audit_kind ASC`
-        )
-        const rows = scoped ? stmt.all(trimmedWs) : stmt.all()
-        const hasRegistry = projectRegistry !== undefined && Object.keys(projectRegistry).length > 0
-        const allowedCache = new Map<string, Set<string>>()
-        const totals = { rogueSlugCount: 0, scopeMismatchCount: 0 }
-        let openCriticalRunCount = 0
-        const anomalies: AuditLedgerAnomaly[] = []
+        const pendingRows = db
+            .prepare<unknown[], { workspace_id: string; cnt: number }>(
+                buildAnchorBacklogStatusSql('pending', scoped)
+            )
+            .all(...params)
+        const staleRows = db
+            .prepare<unknown[], { workspace_id: string; cnt: number }>(
+                buildAnchorBacklogStatusSql('stale', scoped)
+            )
+            .all(...params)
 
-        for (const row of rows) {
-            openCriticalRunCount += row.open_crit ?? 0
-            if (hasRegistry) accumulateLedgerRow(row, projectRegistry, allowedCache, totals, anomalies)
+        const byWs = new Map<string, { pendingCount: number; staleCount: number }>()
+        let totalPending = 0
+        let totalStale = 0
+
+        for (const r of pendingRows) {
+            totalPending += r.cnt
+            byWs.set(r.workspace_id, { pendingCount: r.cnt, staleCount: 0 })
+        }
+        for (const r of staleRows) {
+            totalStale += r.cnt
+            const existing = byWs.get(r.workspace_id)
+            if (existing !== undefined) existing.staleCount = r.cnt
+            else byWs.set(r.workspace_id, { pendingCount: 0, staleCount: r.cnt })
         }
 
-        return {
-            checked: true,
-            rogueSlugCount: totals.rogueSlugCount,
-            scopeMismatchCount: totals.scopeMismatchCount,
-            openCriticalRunCount,
-            anomalies,
-        }
+        const byWorkspace = Array.from(byWs.entries())
+            .map(([workspaceId, counts]) => ({ workspaceId, ...counts }))
+            .sort(
+                (a, b) =>
+                    b.pendingCount - a.pendingCount ||
+                    b.staleCount - a.staleCount ||
+                    a.workspaceId.localeCompare(b.workspaceId)
+            )
+
+        return { totalPending, totalStale, byWorkspace }
     } catch (err: unknown) {
         if (isMissingTableError(err)) {
-            return {
-                checked: false,
-                rogueSlugCount: 0,
-                scopeMismatchCount: 0,
-                openCriticalRunCount: 0,
-                anomalies: [],
-            }
+            return { totalPending: 0, totalStale: 0, byWorkspace: [] }
         }
         throw err
     }
@@ -473,6 +408,7 @@ export function buildConsolidationPlan(
         sampleLimit
     )
     const synonymTagGroups = querySynonymTags(db, scopeId)
+    const anchorBacklog = queryAnchorBacklog(db, scopeId)
     const auditLedgerHealth = checkAuditLedgerAnomalies(db, options.projectRegistry, scopeId)
 
     return {
@@ -484,6 +420,7 @@ export function buildConsolidationPlan(
         compactionBacklog,
         recentOrphans,
         synonymTagGroups,
+        anchorBacklog,
         auditLedgerHealth,
     }
 }

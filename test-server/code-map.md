@@ -321,7 +321,8 @@ src/
 │       ├── lifecycle-operations.ts       # Auto-prune SQL CTE lifecycle execution
 │       ├── lifecycle-query-builders.ts   # Lifecycle CTE & importance filter SQL builders
 │       ├── maintenance-operations.ts     # Physical SQLite maintenance (integrity/FK, dead tags, FTS5, WAL, VACUUM)
-│       ├── consolidation-plan.ts         # Deterministic read-only NREM consolidation planner & audit_runs ledger health
+│       ├── consolidation-audit-ledger.ts # Shared read-only audit_runs ledger integrity checks for consolidation/optimize
+│       ├── consolidation-plan.ts         # Deterministic read-only NREM consolidation planner & anchor backlog aggregation
 │       ├── repo-map-anchors.ts           # Indexed entry_anchors aggregation for memory://repo-map
 │       ├── schema-errors.ts              # SQLite constraint/schema error mapping
 │       ├── vector-operations.ts          # sqlite-vec storage & lookup operations
