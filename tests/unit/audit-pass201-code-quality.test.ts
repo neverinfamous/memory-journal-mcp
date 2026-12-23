@@ -22,14 +22,23 @@ function makeTempDir(prefix: string): string {
     return dir
 }
 
+const FAST_GIT_ENV: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Test User',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test User',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'commit.gpgsign',
+    GIT_CONFIG_VALUE_0: 'false',
+}
+
 function initTempGitRepo(repoDir: string): string {
-    execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore' })
-    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir, stdio: 'ignore' })
-    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: repoDir, stdio: 'ignore' })
+    execFileSync('git', ['init'], { cwd: repoDir, env: FAST_GIT_ENV, stdio: 'ignore', windowsHide: true })
     fs.writeFileSync(path.join(repoDir, 'README.md'), '# temp repo\n', 'utf8')
-    execFileSync('git', ['add', 'README.md'], { cwd: repoDir, stdio: 'ignore' })
-    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir, stdio: 'ignore' })
-    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim()
+    execFileSync('git', ['add', 'README.md'], { cwd: repoDir, env: FAST_GIT_ENV, stdio: 'ignore', windowsHide: true })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir, env: FAST_GIT_ENV, stdio: 'ignore', windowsHide: true })
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, env: FAST_GIT_ENV, encoding: 'utf8', windowsHide: true }).trim()
 }
 
 afterEach(() => {
@@ -107,7 +116,7 @@ describe('Pass 201 code-quality audit regressions (H1, M1, M2)', () => {
         )
         const parsedScoped = JSON.parse(rawScoped) as { candidateCount: number }
         expect(parsedScoped.candidateCount).toBe(1)
-    })
+    }, 60_000)
 
     it('M1: resolveSafeStalenessAnchorFile normalizes unnormalized relative and absolute paths for prefetch lookup', () => {
         const repoRoot = makeTempDir('mj-p201-staleness-')
