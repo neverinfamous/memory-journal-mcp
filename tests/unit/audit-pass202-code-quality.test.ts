@@ -1,8 +1,7 @@
 /**
  * Regression tests for Pass 202 adversarial code-quality audit findings:
  * - M1: Win32 trailing-dot/space & NT object prefix guards in `assertSyntacticallySafeCliPath`
- * - L1: Concurrent ENOENT retry in `acquireSyncVendorLock` / `inspectAndClearStaleLock`
- * - L4: `Number.isFinite` guard on commit impact aggregation in `git_analyze_patterns`
+ * - L1: `acquireSyncVendorLock` stale-lock clearing and idempotent release
  * - L6: `TeamGetEntryByIdSchema.session_id` bounded to `.max(255)`
  * - FR1: `queryAuditRuns` / `query_audit_runs` alias resolving to `mj.git.listAuditRuns`
  */
@@ -43,14 +42,29 @@ describe('Pass 202 code-quality audit regressions', () => {
         })
     })
 
-    describe('L1: acquireSyncVendorLock stale-lock ENOENT safety', () => {
-        it('acquires lock cleanly when no stale lock exists and releases idempotently', () => {
+    describe('L1: acquireSyncVendorLock stale-lock clearing and idempotent release', () => {
+        it('clears a stale dead-PID lock, acquires cleanly, and releases idempotently', () => {
             const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `mj-p202-${randomUUID()}-`))
             try {
                 const lockPath = path.join(tempDir, '.test-output', 'sync-vendor.lock')
-                const release = acquireSyncVendorLock(tempDir, ['commit'])
+                fs.mkdirSync(path.dirname(lockPath), { recursive: true })
+                fs.writeFileSync(
+                    lockPath,
+                    JSON.stringify({
+                        pid: 999999,
+                        libs: ['commit'],
+                        createdAt: new Date(0).toISOString(),
+                    }),
+                    'utf8'
+                )
+                const release = acquireSyncVendorLock(tempDir, ['commit'], {
+                    isPidAlive: () => false,
+                })
                 expect(fs.existsSync(lockPath)).toBe(true)
                 release()
+                expect(fs.existsSync(lockPath)).toBe(false)
+                // Second release must remain a safe no-op.
+                expect(() => release()).not.toThrow()
                 expect(fs.existsSync(lockPath)).toBe(false)
             } finally {
                 fs.rmSync(tempDir, { recursive: true, force: true })
