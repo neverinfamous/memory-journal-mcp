@@ -12,7 +12,8 @@ Copyable, path-neutral starter configurations for running **Memory Journal MCP**
 | [`antigravity/cms-04-rem-supervisor.sidecar.json`](./antigravity/cms-04-rem-supervisor.sidecar.json) | Antigravity | Nightly (`04:45 AM`) `CMS-04` REM meta-cognitive supervisor auditing deletions, `agent-issues.jsonl`, and `audit_runs` trust health. |
 | [`antigravity/cms-08-maintain-code-map.sidecar.json`](./antigravity/cms-08-maintain-code-map.sidecar.json) | Antigravity | Optional twice-daily (`08:00 AM` & `08:00 PM`) `CMS-08` Structure-Plane drift check and refresh of `docs/code-map.md` (`ARCH_FLOW` & `BLAST_RADIUS`) via `maintain-code-map`. |
 | [`antigravity/cms-11-agent-friction.sidecar.json`](./antigravity/cms-11-agent-friction.sidecar.json) | Antigravity | Optional daily (`10:00 AM`) `CMS-11` Experience-Plane triage of entries tagged `agent-friction` (`<= 3` bounded root-cause fixes per run). |
-| [`antigravity/hooks.json`](./antigravity/hooks.json) | Antigravity | Minimal `SessionStart` / `PreToolUse` / `PostToolUse` / `Stop` lifecycle hook skeleton. |
+| [`antigravity/hooks.json`](./antigravity/hooks.json) | Antigravity | Minimal `SessionStart` / `PreToolUse` / `PostToolUse` / `Stop` lifecycle hook configuration wired to `lifecycle-hook.mjs`. |
+| [`antigravity/lifecycle-hook.mjs`](./antigravity/lifecycle-hook.mjs) | Antigravity | Working zero-dependency ESM starter hook (session context anchor, `mj_execute_code` scope/team guards, bare `memory://` redirect, secret-file edit block, optional `MEMORY_JOURNAL_ISSUES_LOG` failure logging). |
 | [`cursor/hooks.json`](./cursor/hooks.json) | Cursor | Minimal Cursor lifecycle hook skeleton (`sessionStart`, `beforeShellExecution`, `stop`). |
 
 ## Placeholder Substitution
@@ -28,7 +29,7 @@ Before copying a template into your local client configuration directory (for ex
 | `America/New_York` | Your local IANA timezone (`CRON_TZ=<tz>`). |
 
 > [!NOTE]
-> The hook scripts referenced by the skeleton `hooks.json` templates (`antigravity/lifecycle-hook.mjs` and Cursor's `session-start-hook.mjs`, `pre-shell-hook.mjs`, `stop-hook.mjs`) are user-authored placeholders; implement them for your workspace conventions following the [Automations Wiki Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations).
+> [`antigravity/lifecycle-hook.mjs`](./antigravity/lifecycle-hook.mjs) is a ready-to-run zero-dependency starter hook (set optional `MEMORY_JOURNAL_ISSUES_LOG` to enable `PostToolUse` failure logging). Cursor's `session-start-hook.mjs`, `pre-shell-hook.mjs`, and `stop-hook.mjs` remain user-authored placeholders; adapt them for your workspace conventions following the [Automations Wiki Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations).
 
 ## Windows `cmd.exe` Safety Note (Antigravity Sidecars)
 
