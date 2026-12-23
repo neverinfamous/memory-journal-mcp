@@ -19,7 +19,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(38) // 1 to 6, plus 8 through 19, 21 through 40 (7 and 20 are team-only)
+        expect(applied.length).toBe(39) // 1 to 6, plus 8 through 19, 21 through 41 (7 and 20 are team-only)
         expect(applied[0].version).toBe(1)
         expect(applied[0].name).toBe('001-init')
         expect(applied[12].version).toBe(14)
@@ -52,12 +52,15 @@ describe('Database Migration Framework', () => {
         expect(applied[34].name).toBe('037-add-audit-runs-entry-id-index')
         expect(applied[35].version).toBe(38)
         expect(applied[35].name).toBe('038-add-audit-runs-model')
+        expect(applied[38].version).toBe(41)
+        expect(applied[38].name).toBe('041-add-entry-anchors-pending-index')
         expect(applied[30].name).toBe('033-add-unscoped-workflow-and-significant-indexes')
 
         const indexes = db
-            .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_relationships_blocked_by', 'idx_entry_anchors_stale', 'idx_memory_journal_ws_deleted', 'idx_memory_journal_autocontext_id', 'idx_memory_journal_validation_recent', 'idx_memory_journal_workflow_recent', 'idx_memory_journal_significant_recent')")
+            .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_relationships_blocked_by', 'idx_entry_anchors_stale', 'idx_entry_anchors_pending', 'idx_memory_journal_ws_deleted', 'idx_memory_journal_autocontext_id', 'idx_memory_journal_validation_recent', 'idx_memory_journal_workflow_recent', 'idx_memory_journal_significant_recent')")
             .all() as { name: string }[]
         expect(indexes.map((i) => i.name).sort()).toEqual([
+            'idx_entry_anchors_pending',
             'idx_entry_anchors_stale',
             'idx_memory_journal_autocontext_id',
             'idx_memory_journal_significant_recent',
@@ -109,7 +112,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(40)
+        expect(applied.length).toBe(41)
         expect(applied[6].version).toBe(7)
         expect(applied[6].name).toBe('007-add-team-author')
         expect(applied[19].name).toBe('020-add-team-origin-personal-id')
@@ -216,7 +219,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(38)
+        expect(applied.length).toBe(39)
         expect(applied[0].version).toBe(1)
         expect(applied[1].version).toBe(2)
         expect(applied[2].version).toBe(3) // applied in run
@@ -255,8 +258,8 @@ describe('Database Migration Framework', () => {
             c: number
         }).c
 
-        expect(count1).toBe(38)
-        expect(count2).toBe(38)
+        expect(count1).toBe(39)
+        expect(count2).toBe(39)
 
         // Verify Migration 028 partial covering indexes are selected by SQLite query planner
         const blockerPlan = db
