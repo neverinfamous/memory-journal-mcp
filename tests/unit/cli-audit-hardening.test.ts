@@ -16,6 +16,7 @@ import { searchAction } from '../../src/cli/commands/search.js'
 import { analyticsStatsAction, analyticsInsightsAction } from '../../src/cli/commands/analytics.js'
 import { visualizeAction } from '../../src/cli/commands/visualize.js'
 import { exportJsonAction, exportMarkdownAction, importMarkdownAction } from '../../src/cli/commands/io.js'
+import { projectCreateAction, projectUpdateAction } from '../../src/cli/commands/project.js'
 import { backupAction, restoreAction } from '../../src/cli/commands/admin.js'
 import { repoMapAction } from '../../src/cli/commands/admin-repo-map.js'
 import { registerAdminCommands } from '../../src/cli/register-admin-commands.js'
@@ -358,5 +359,80 @@ describe('CLI Audit Hardening Regressions', () => {
             if (prevDbPath === undefined) delete process.env['DB_PATH']
             else process.env['DB_PATH'] = prevDbPath
         }
+    })
+
+    it('M2: exportJsonAction sets process.exitCode = 1 without calling process.exit on post-DB-open failure', async () => {
+        const dir = makeTempDir()
+        const dbPath = path.join(dir, 'test-export.db')
+        const configPath = path.join(dir, 'mj.config.json')
+        fs.writeFileSync(
+            configPath,
+            JSON.stringify({ projectRegistry: { 'repo-a': { path: dir, project_number: 1 } } }),
+            'utf-8'
+        )
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+            stderrChunks.push(String(chunk))
+            return true
+        })
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            throw new Error(`EXIT:${String(code)}`)
+        }) as never)
+        const blockerFile = path.join(dir, 'not-a-dir')
+        fs.writeFileSync(blockerFile, 'x', 'utf-8')
+        await exportJsonAction(
+            {
+                workspace: 'repo-a',
+                defaultProject: 1,
+                dest: path.join(blockerFile, 'out.json'),
+                db: dbPath,
+                config: configPath,
+            } as never,
+            new Command('export-json')
+        )
+        expect(exitSpy).not.toHaveBeenCalled()
+        expect(process.exitCode).toBe(1)
+        expect(stderrChunks.join('')).toContain('JSON export failed:')
+    })
+
+    it('M4: projectCreateAction and projectUpdateAction reject NUL-byte and oversized --path values', async () => {
+        const dir = makeTempDir()
+        const configPath = path.join(dir, 'mj.config.json')
+        fs.writeFileSync(
+            configPath,
+            JSON.stringify({ projectRegistry: { 'repo-a': { path: dir, project_number: 1 } } }),
+            'utf-8'
+        )
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+            stderrChunks.push(String(chunk))
+            return true
+        })
+        vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            throw new Error(`EXIT:${String(code)}`)
+        }) as never)
+
+        await expect(
+            projectCreateAction(
+                'repo-b',
+                { path: 'bad\u0000path', config: configPath, skipInit: true },
+                new Command('create')
+            )
+        ).rejects.toThrow('EXIT:1')
+        await expect(
+            projectCreateAction(
+                'repo-b',
+                { path: `C:\\${'a'.repeat(4100)}`, config: configPath, skipInit: true },
+                new Command('create')
+            )
+        ).rejects.toThrow('EXIT:1')
+        expect(() =>
+            projectUpdateAction(
+                'repo-a',
+                { path: 'bad\u0000path', config: configPath },
+                new Command('update')
+            )
+        ).toThrow('EXIT:1')
+        expect(stderrChunks.join('')).toContain('Invalid project path:')
     })
 })

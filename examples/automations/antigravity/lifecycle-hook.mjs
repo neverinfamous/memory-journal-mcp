@@ -159,11 +159,17 @@ function handlePreToolUse(event) {
   if (toolName === 'read_resource') {
     const uri = typeof input.Uri === 'string' ? input.Uri : typeof input.uri === 'string' ? input.uri : '';
     const qIdx = uri.indexOf('?');
-    const baseUri = qIdx === -1 ? uri : uri.slice(0, qIdx);
-    const query = qIdx === -1 ? '' : uri.slice(qIdx + 1);
+    const hIdx = uri.indexOf('#');
+    let splitIdx = -1;
+    if (qIdx !== -1 && hIdx !== -1) splitIdx = Math.min(qIdx, hIdx);
+    else if (qIdx !== -1) splitIdx = qIdx;
+    else if (hIdx !== -1) splitIdx = hIdx;
+    const rawBaseUri = splitIdx === -1 ? uri : uri.slice(0, splitIdx);
+    const baseUri = rawBaseUri.endsWith('/') ? rawBaseUri.slice(0, -1) : rawBaseUri;
+    const suffix = splitIdx === -1 ? '' : uri.slice(splitIdx);
     const workspace = getWorkspaceName(event);
     if (BARE_RESOURCES.has(baseUri) && workspace !== null) {
-      const target = `${baseUri}/${workspace}${query !== '' ? `?${query}` : ''}`;
+      const target = `${baseUri}/${workspace}${suffix}`;
       return {
         decision: 'deny',
         reason: `Bare resource '${baseUri}' is ambiguous in multi-repo setups. Use '${target}' instead.`,

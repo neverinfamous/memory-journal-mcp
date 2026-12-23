@@ -371,7 +371,8 @@ export async function auditAction(options: z.infer<typeof auditSchema>, command:
         writeCliResult(result, options.json, `Audit entries matched: ${String(result.length)}`)
     } catch (e) {
         process.stderr.write(`Audit search failed: ${formatCliError(e)}\n`)
-        process.exit(1)
+        process.exitCode = 1
+        return
     }
 }
 

@@ -19,6 +19,7 @@ import { validateProjectRegistryObject } from '../server-options-parsers.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
+import { assertRawCliPathBounds } from './cli-input-reader.js'
 import {
     assertValidCliProjectedFileScope,
     handleLightweightDumpConfig,
@@ -150,8 +151,13 @@ function validateAndRegisterProjectEntry(
         process.stderr.write('Project path is required (--path).\n')
         process.exit(1)
     }
-
-    const absPath = path.resolve(process.cwd(), rawPath)
+    try {
+        assertRawCliPathBounds(rawPath, '--path')
+    } catch (e) {
+        process.stderr.write(`Invalid project path: ${formatCliError(e)}\n`)
+        process.exit(1)
+    }
+    const absPath = path.resolve(process.cwd(), rawPath.trim())
     if (!isValidProjectPath(absPath)) {
         process.stderr.write(`Invalid or unsafe project path: '${formatCliError(absPath)}'.\n`)
         process.exit(1)
@@ -292,7 +298,13 @@ function applyProjectUpdateFields(
             process.stderr.write('Invalid project path (--path must be a non-empty string).\n')
             process.exit(1)
         }
-        const absPath = path.resolve(process.cwd(), rawPath)
+        try {
+            assertRawCliPathBounds(rawPath, '--path')
+        } catch (e) {
+            process.stderr.write(`Invalid project path: ${formatCliError(e)}\n`)
+            process.exit(1)
+        }
+        const absPath = path.resolve(process.cwd(), rawPath.trim())
         if (!isValidProjectPath(absPath)) {
             process.stderr.write(`Invalid or unsafe project path: '${formatCliError(absPath)}'.\n`)
             process.exit(1)

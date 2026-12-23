@@ -48,7 +48,7 @@ export function registerProjectCommands(program: Command): void {
         `
 🤖 AI AGENT INSTRUCTIONS:
 - Run this command first when initializing a new codebase.
-- The command will AUTOMATICALLY initialize the project in the database. You no longer need to run a secondary 'entry create' command.`
+- The command will AUTOMATICALLY initialize the project in the database when --number <n> is provided (and --skip-init is omitted). You no longer need to run a secondary 'entry create' command in that case.`
     )
     projectCreateCmd.action(
         withValidation(

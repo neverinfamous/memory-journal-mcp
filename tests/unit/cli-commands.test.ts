@@ -310,14 +310,15 @@ describe('CLI Program & Commands', () => {
             expect(results).toHaveLength(1)
             expect(results[0]?.tool).toBe('create_entry')
 
-            // Missing auditLog should exit(1)
+            // Missing auditLog should set process.exitCode = 1 (draining stderr cleanly)
             const origEnv = process.env['MEMORY_JOURNAL_AUDIT_LOG']
+            const origExitCode = process.exitCode
             delete process.env['MEMORY_JOURNAL_AUDIT_LOG']
             try {
-                await expect(auditAction({ db: dbPath }, dummyCmd)).rejects.toThrow(
-                    'PROCESS_EXIT_1'
-                )
+                await auditAction({ db: dbPath }, dummyCmd)
+                expect(process.exitCode).toBe(1)
             } finally {
+                process.exitCode = origExitCode
                 if (origEnv !== undefined) process.env['MEMORY_JOURNAL_AUDIT_LOG'] = origEnv
             }
         })

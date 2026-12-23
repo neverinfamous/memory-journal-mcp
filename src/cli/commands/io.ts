@@ -118,7 +118,7 @@ export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>
         db.close()
     }
     if (exitCode !== 0) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }
 
@@ -176,7 +176,7 @@ export async function exportMarkdownAction(options: z.infer<typeof exportMarkdow
         db.close()
     }
     if (exitCode !== 0) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }
 
@@ -391,7 +391,7 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
         db.close()
     }
     if (exitCode !== 0) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }
 
@@ -469,6 +469,6 @@ export async function importExternalAction(options: z.infer<typeof importExterna
         db.close()
     }
     if (exitCode !== 0) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }

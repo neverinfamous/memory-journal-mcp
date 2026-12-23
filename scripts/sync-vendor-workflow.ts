@@ -263,11 +263,6 @@ export function formatDriftReport(report: VendorDriftReport): string {
   return lines.join('\n');
 }
 
-export interface ManifestReconcileResult {
-  addedFiles: string[];
-  removedFiles: string[];
-}
-
 function tryEnqueueRelativeTarget(
   sourceDir: string,
   upstreamResolved: string,
