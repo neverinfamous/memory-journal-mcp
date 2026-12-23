@@ -1,7 +1,7 @@
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { ToolHandlerConfig } from '../../types/index.js'
 import { ValidationError, AuthorizationError } from '../../types/errors.js'
-import { CliExitError } from './db-core.js'
+import { CliExitError, resolveCliServerOptions } from './db-core.js'
 import {
     extractUpdateEntryCliOptions,
     prepareCliEntryUpdate,
@@ -109,6 +109,31 @@ async function enforceCliUpdateTeamPermissions(
     }
 }
 
+async function preValidateAndOpenUpdateDb(
+    options: HealedEntryOptions,
+    command: Parameters<typeof getDb>[1],
+    trimmedTargetWs: string | undefined,
+    rawWorkspaceOpt: string | undefined
+): Promise<{
+    db: IDatabaseAdapter
+    config: ToolHandlerConfig
+    preParsedContent: string | undefined
+}> {
+    const preResolved = resolveCliServerOptions(options, command, { throwOnExit: true })
+    const hasExplicitContent = options.file !== undefined || options.content !== undefined
+    const preParsedContent = hasExplicitContent ? await parseContent(options) : undefined
+    // Validate supplied payload/metadata/relationship/auto-context/type/significance/session-id flags before opening DB.
+    buildUpdatedEntryPayload(
+        options,
+        preResolved.serverOptions,
+        preParsedContent ?? 'placeholder',
+        trimmedTargetWs,
+        rawWorkspaceOpt
+    )
+    const opened = await getDb(options, command, { preResolved })
+    return { db: opened.db, config: opened.config, preParsedContent }
+}
+
 export async function updateEntryAction(...args: unknown[]): Promise<void> {
     const { command, rawOptions, restArgs } = extractCliCommandAndRawOptions(args, 'update')
     let db: IDatabaseAdapter | undefined
@@ -121,7 +146,7 @@ export async function updateEntryAction(...args: unknown[]): Promise<void> {
             return
         }
         const { entryId, version, rawWorkspaceOpt, trimmedTargetWs } = validateCliUpdateArgsAndTarget(options)
-        const opened = await getDb(options, command)
+        const opened = await preValidateAndOpenUpdateDb(options, command, trimmedTargetWs, rawWorkspaceOpt)
         db = opened.db
         const config = opened.config
 
@@ -133,12 +158,7 @@ export async function updateEntryAction(...args: unknown[]): Promise<void> {
             process.stderr.write(`Error: Entry #${String(entryId)} not found or version mismatch.\n`)
             throw new CliExitError(1)
         }
-        const rawContent =
-            options.file === undefined &&
-            options.content === undefined &&
-            existingEntry.content !== undefined
-                ? existingEntry.content
-                : await parseContent(options)
+        const rawContent = opened.preParsedContent ?? existingEntry.content ?? (await parseContent(options))
         const { content, payload, metaSourceWs } = buildUpdatedEntryPayload(
             options,
             config,

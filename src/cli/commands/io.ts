@@ -12,6 +12,7 @@ import {
     assertSafeCliDir,
     assertSafeCliOutputFile,
     getCliCommandDb as getDb,
+    resolveCliServerOptions,
     writeSafeCliOutputFile,
 } from './db-helper.js'
 import { formatCliError, stripAnsiAndControlChars, writeCliResult } from './cli-output.js'
@@ -317,6 +318,7 @@ export function resolveImportWriteScope(
 
 export async function importMarkdownAction(options: z.infer<typeof importMarkdownSchema>, command: Command): Promise<void> {
     let preResolvedDir: string | undefined
+    let preResolved: ReturnType<typeof resolveCliServerOptions> | undefined
     if (options.dumpConfig !== true) {
         if (options.workspace?.trim() === '') {
             process.stderr.write('Import markdown failed: Workspace cannot be blank.\n')
@@ -328,12 +330,14 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
         }
         try {
             preResolvedDir = await assertSafeCliDir(options.dir, 'markdown import')
+            preResolved = resolveCliServerOptions(options, command)
+            resolveImportWriteScope(options, preResolved.serverOptions)
         } catch (e) {
             process.stderr.write(`Import markdown failed: ${formatCliError(e)}\n`)
             process.exit(1)
         }
     }
-    const { db, serverOptions } = await getDb(options, command)
+    const { db, serverOptions } = await getDb(options, command, { preResolved })
     let exitCode = 0
     let vectorManager: VectorSearchManager | undefined
     try {
@@ -381,6 +385,7 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
 
 export async function importExternalAction(options: z.infer<typeof importExternalSchema>, command: Command): Promise<void> {
     let preResolvedDir: string | undefined
+    let preResolved: ReturnType<typeof resolveCliServerOptions> | undefined
     if (options.dumpConfig !== true) {
         if (!options.format) {
             process.stderr.write('Import external failed: --format is required for external import\n')
@@ -396,12 +401,14 @@ export async function importExternalAction(options: z.infer<typeof importExterna
         }
         try {
             preResolvedDir = await assertSafeCliDir(options.dir, 'external import')
+            preResolved = resolveCliServerOptions(options, command)
+            resolveImportWriteScope(options, preResolved.serverOptions)
         } catch (e) {
             process.stderr.write(`Import external failed: ${formatCliError(e)}\n`)
             process.exit(1)
         }
     }
-    const { db, serverOptions } = await getDb(options, command)
+    const { db, serverOptions } = await getDb(options, command, { preResolved })
     let exitCode = 0
     let vectorManager: VectorSearchManager | undefined
     try {

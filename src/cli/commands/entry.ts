@@ -293,7 +293,7 @@ async function runCreateEntry(
         const linkFailures = linkCliEntryRelationships(db, newEntry.id, payload, resolvedWs, effectiveProjectNumber)
         db.flushSave()
         writeCliEntryResult(newEntry, linkFailures, options.json, 'created', !inProcess)
-        if (linkFailures.length > 0) exitCode = 1
+        if (linkFailures.length > 0 && inProcess) exitCode = 1
     } catch (e) {
         exitCode = handleCliEntryError(e, 'create')
     } finally {

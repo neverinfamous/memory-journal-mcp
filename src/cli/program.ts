@@ -291,7 +291,10 @@ export function createProgram(): Command {
     const origParseAsync = program.parseAsync.bind(program)
     program.parseAsync = async (argv?: readonly string[], parseOptions?: Parameters<Command['parseAsync']>[1]) => {
         if (argv !== undefined) {
-            commandActiveArgv.set(program, argv)
+            commandActiveArgv.set(
+                program,
+                parseOptions?.from === 'user' ? ['node', program.name(), ...argv] : argv
+            )
         }
         try {
             return await origParseAsync(argv, parseOptions)
@@ -303,7 +306,10 @@ export function createProgram(): Command {
     const origParse = program.parse.bind(program)
     program.parse = (argv?: readonly string[], parseOptions?: Parameters<Command['parse']>[1]) => {
         if (argv !== undefined) {
-            commandActiveArgv.set(program, argv)
+            commandActiveArgv.set(
+                program,
+                parseOptions?.from === 'user' ? ['node', program.name(), ...argv] : argv
+            )
         }
         try {
             return origParse(argv, parseOptions)

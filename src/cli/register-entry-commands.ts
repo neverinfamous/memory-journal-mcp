@@ -4,7 +4,7 @@
 
 import type { Command } from 'commander'
 import { addAgentInstructions, withGroup, withValidation } from './program.js'
-import { addCoreOptions, addDatabaseOptions, addOutputOptions } from './option-groups.js'
+import { addCoreOptions, addDatabaseOptions, addPlainTextOutputOptions } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
 import { ENTRY_TYPES } from '../types/entities.js'
 
@@ -50,7 +50,7 @@ function addEntryFieldOptions(cmd: Command): void {
 }
 
 function finishEntryCommand(cmd: Command): void {
-    addOutputOptions(cmd)
+    addPlainTextOutputOptions(cmd)
     addCoreOptions(cmd)
     addDatabaseOptions(cmd)
     addAgentInstructions(cmd, ENTRY_AGENT_INSTRUCTIONS)
@@ -114,6 +114,6 @@ export function registerEntryCommands(program: Command): void {
         .allowUnknownOption()
         .action(() => {
             process.stderr.write(`🛠️ AUTONOMOUS HEALING: The 'entry delete' command does not exist in the CLI. Deleting entries is an admin-level operation. Please use the MCP tool 'mj_execute_code' with 'mj.admin.batchDeleteEntries({ entry_ids: [...] })' instead.\n`)
-            process.exit(1)
+            process.exitCode = 1
         })
 }

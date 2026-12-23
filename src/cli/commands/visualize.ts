@@ -53,6 +53,59 @@ function resolveVisualizeCliScope(
     return resolveCliReadScope(db, serverOptions, options)
 }
 
+function isVisualizeJsonOutput(options: z.infer<typeof visualizeSchema>, command: Command): boolean {
+    if (options.json === true) return true
+    if (options.json === false) return false
+    const globals = command.optsWithGlobals<Record<string, unknown>>()
+    return globals['json'] === true
+}
+
+function writeVisualizeOutput(
+    outPath: string | undefined,
+    jsonOutput: boolean,
+    mermaid: string,
+    graph: { nodes: unknown[]; edges: unknown[] }
+): void {
+    if (outPath !== undefined) {
+        if (jsonOutput) {
+            process.stdout.write(
+                JSON.stringify(
+                    {
+                        status: 'success',
+                        path: outPath,
+                        nodeCount: graph.nodes.length,
+                        edgeCount: graph.edges.length,
+                        mermaid,
+                    },
+                    null,
+                    2
+                ) + '\n'
+            )
+        } else {
+            process.stdout.write(`Visualization written to ${formatCliError(outPath)}\n`)
+        }
+        return
+    }
+    if (jsonOutput) {
+        process.stdout.write(
+            JSON.stringify(
+                {
+                    status: 'success',
+                    nodeCount: graph.nodes.length,
+                    edgeCount: graph.edges.length,
+                    nodes: graph.nodes,
+                    edges: graph.edges,
+                    mermaid,
+                },
+                null,
+                2
+            ) + '\n'
+        )
+        return
+    }
+    process.stdout.write(mermaid + '\n')
+}
+
 export async function visualizeAction(
     options: z.infer<typeof visualizeSchema>,
     command: Command
@@ -60,6 +113,9 @@ export async function visualizeAction(
     if (options.dumpConfig !== true) {
         try {
             assertCrossWorkspaceOnlyCliFlags(options)
+            if (options.crossWorkspaceOnly !== true && options.workspace?.trim() === '') {
+                throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
+            }
             if (options.out !== undefined) {
                 await assertSafeCliOutputFile(options.out, '--out')
             }
@@ -86,43 +142,11 @@ export async function visualizeAction(
             stripText: (raw) => stripAnsiAndControlChars(raw, { preserveNewlines: false }),
         })
 
-        if (options.out !== undefined) {
-            const outPath = await writeSafeCliOutputFile(options.out, '--out', mermaid)
-            if (options.json === true) {
-                process.stdout.write(
-                    JSON.stringify(
-                        {
-                            status: 'success',
-                            path: outPath,
-                            nodeCount: graph.nodes.length,
-                            edgeCount: graph.edges.length,
-                            mermaid,
-                        },
-                        null,
-                        2
-                    ) + '\n'
-                )
-            } else {
-                process.stdout.write(`Visualization written to ${formatCliError(outPath)}\n`)
-            }
-        } else if (options.json === true) {
-            process.stdout.write(
-                JSON.stringify(
-                    {
-                        status: 'success',
-                        nodeCount: graph.nodes.length,
-                        edgeCount: graph.edges.length,
-                        nodes: graph.nodes,
-                        edges: graph.edges,
-                        mermaid,
-                    },
-                    null,
-                    2
-                ) + '\n'
-            )
-        } else {
-            process.stdout.write(mermaid + '\n')
-        }
+        const outPath =
+            options.out !== undefined
+                ? await writeSafeCliOutputFile(options.out, '--out', mermaid)
+                : undefined
+        writeVisualizeOutput(outPath, isVisualizeJsonOutput(options, command), mermaid, graph)
     } catch (e) {
         failed = true
         process.stderr.write(`Visualize failed: ${formatCliError(e)}\n`)

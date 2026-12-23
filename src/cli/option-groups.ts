@@ -271,6 +271,13 @@ export function addOutputOptions(command: Command): Command {
     })
 }
 
+export function addPlainTextOutputOptions(command: Command): Command {
+    return withGroup(command, 'Command Options', (cmd) => {
+        cmd.option('--json', 'Output results as a structured JSON envelope')
+            .option('--no-json', 'Output plain-text summary (default)')
+    })
+}
+
 export function addServerOptions(command: Command): Command {
     addCoreOptions(command)
     addDatabaseOptions(command)

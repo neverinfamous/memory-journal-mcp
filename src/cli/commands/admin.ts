@@ -240,7 +240,7 @@ export async function pruneAction(options: z.infer<typeof pruneSchema>, command:
         db.close()
     }
     if (exitCode !== 0) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }
 
@@ -455,6 +455,6 @@ export async function rebuildIndexAction(options: z.infer<typeof rebuildIndexSch
         db.close()
     }
     if (exitCode !== 0) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }

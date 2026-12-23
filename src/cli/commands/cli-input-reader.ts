@@ -33,6 +33,8 @@ export function assertSyntacticallySafeCliPath(trimmedPath: string, flagName: st
     }
 }
 
+const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
+
 /**
  * Read a CLI input file safely with Win32 UNC/ADS/device checks, symlink rejection (`lstatSync` +
  * `O_NOFOLLOW`), regular-file verification, and a strict byte limit.
@@ -49,7 +51,9 @@ export function readBoundedCliInputFile(
     let cur = resolvedDir
     while (true) {
         const dirStat = fs.lstatSync(cur, { throwIfNoEntry: false })
-        if (dirStat?.isSymbolicLink()) {
+        const isDarwinRootAlias =
+            process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
+        if (!isDarwinRootAlias && dirStat?.isSymbolicLink()) {
             throw new ValidationError(`${flagName} ancestor directory cannot be a symlink: ${cur}`)
         }
         const parent = path.dirname(cur)
@@ -57,7 +61,7 @@ export function readBoundedCliInputFile(
         cur = parent
     }
 
-    const lstat = fs.lstatSync(trimmed, { throwIfNoEntry: false })
+    const lstat = fs.lstatSync(trimmed, { bigint: true, throwIfNoEntry: false })
     if (lstat === undefined) {
         throw new ValidationError(`File not found for ${flagName}: ${trimmed}`)
     }
@@ -66,7 +70,7 @@ export function readBoundedCliInputFile(
             `${flagName} must point to a regular non-symlink file: ${trimmed}`
         )
     }
-    if (lstat.size > maxBytes) {
+    if (lstat.size > BigInt(maxBytes)) {
         throw new ValidationError(
             `${flagName} exceeds maximum allowed size of ${String(maxBytes)} bytes.`
         )
@@ -80,13 +84,13 @@ export function readBoundedCliInputFile(
         throw new ValidationError(`Failed to open ${flagName}: ${formatCliError(err)}`)
     }
     try {
-        const fstat = fs.fstatSync(fd)
-        if (!fstat.isFile() || fstat.size > maxBytes) {
+        const fstat = fs.fstatSync(fd, { bigint: true })
+        if (!fstat.isFile() || fstat.size > BigInt(maxBytes)) {
             throw new ValidationError(
                 `${flagName} failed regular-file or ${String(maxBytes)}-byte size check.`
             )
         }
-        if (lstat.ino !== 0 && fstat.ino !== 0 && (lstat.dev !== fstat.dev || lstat.ino !== fstat.ino)) {
+        if (lstat.ino !== 0n && fstat.ino !== 0n && (lstat.dev !== fstat.dev || lstat.ino !== fstat.ino)) {
             throw new ValidationError(`${flagName} changed during open; aborting read.`)
         }
         const buf = Buffer.allocUnsafe(Math.min(maxBytes + 1, 16_384))
@@ -109,6 +113,10 @@ export function readBoundedCliInputFile(
     }
 }
 
+function makeStdinCloseError(): string {
+    return 'Error: Stdin stream closed before EOF. Use --file or --content.\n'
+}
+
 /** Read piped CLI stdin with idle stall timeout, overall deadline, and 2 MiB size cap. */
 export async function readPipedStdinWithTimeout(): Promise<string> {
     const chunks: Buffer[] = []
@@ -124,6 +132,7 @@ export async function readPipedStdinWithTimeout(): Promise<string> {
             process.stdin.off('data', onData)
             process.stdin.off('end', onEnd)
             process.stdin.off('error', onError)
+            process.stdin.off('close', onClose)
             process.stdin.pause()
         }
         const failStdin = (err: Error, stderrMsg?: string): void => {
@@ -135,14 +144,10 @@ export async function readPipedStdinWithTimeout(): Promise<string> {
         }
         const resetIdleTimer = (): void => {
             if (idleTimeoutId !== undefined) clearTimeout(idleTimeoutId)
-            idleTimeoutId = setTimeout(() => {
-                failStdin(
-                    new CliExitError(1),
-                    hasInput
-                        ? 'Error: Stdin stream stalled before EOF. Use --file or --content.\n'
-                        : 'Error: Timed out waiting for stdin. You must provide --file or --content when running in a non-interactive shell.\n'
-                )
-            }, STDIN_TIMEOUT_MS)
+            const msg = hasInput
+                ? 'Error: Stdin stream stalled before EOF. Use --file or --content.\n'
+                : 'Error: Timed out waiting for stdin. You must provide --file or --content when running in a non-interactive shell.\n'
+            idleTimeoutId = setTimeout(() => { failStdin(new CliExitError(1), msg) }, STDIN_TIMEOUT_MS)
             idleTimeoutId.unref()
         }
         const onData = (chunk: string | Buffer): void => {
@@ -151,11 +156,7 @@ export async function readPipedStdinWithTimeout(): Promise<string> {
             const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
             totalBytes += buf.length
             if (totalBytes > MAX_CLI_INPUT_BYTES) {
-                failStdin(
-                    new ValidationError(
-                        `Piped stdin exceeds maximum allowed size of ${String(MAX_CLI_INPUT_BYTES)} bytes.`
-                    )
-                )
+                failStdin(new ValidationError(`Piped stdin exceeds maximum allowed size of ${String(MAX_CLI_INPUT_BYTES)} bytes.`))
                 return
             }
             chunks.push(buf)
@@ -167,20 +168,17 @@ export async function readPipedStdinWithTimeout(): Promise<string> {
             cleanup()
             resolve(Buffer.concat(chunks, totalBytes).toString('utf8').replace(/^\uFEFF/, ''))
         }
-        const onError = (err: Error): void => {
-            failStdin(err)
-        }
+        const onError = (err: Error): void => { failStdin(err) }
+        const onClose = (): void => { if (!settled) failStdin(new CliExitError(1), makeStdinCloseError()) }
         resetIdleTimer()
         totalTimeoutId = setTimeout(() => {
-            failStdin(
-                new CliExitError(1),
-                'Error: Exceeded overall stdin read deadline. Use --file or --content.\n'
-            )
+            failStdin(new CliExitError(1), 'Error: Exceeded overall stdin read deadline. Use --file or --content.\n')
         }, STDIN_TOTAL_TIMEOUT_MS)
         totalTimeoutId.unref()
         process.stdin.on('data', onData)
         process.stdin.once('end', onEnd)
         process.stdin.once('error', onError)
+        process.stdin.once('close', onClose)
         process.stdin.resume()
     })
 }

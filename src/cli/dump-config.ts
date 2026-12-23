@@ -62,10 +62,15 @@ function cloneAndRedactValue(value: unknown, parentKeySensitive: boolean, depth:
             if (propVal === undefined || typeof propVal === 'function' || typeof propVal === 'symbol') {
                 continue
             }
-            const lowerKey = key.toLowerCase()
+            const strippedKey = stripAnsiAndControlChars(key, { preserveNewlines: false })
+            const safeKey = sanitizeErrorForLogging(
+                strippedKey.replace(REDACTED_FLAG_VALUE_RE, '$1[REDACTED]')
+            )
+            if (safeKey.length === 0 || FORBIDDEN_PROTO_KEYS.has(safeKey)) continue
+            const lowerKey = strippedKey.toLowerCase()
             const keySensitive =
                 parentKeySensitive || SENSITIVE_KEY_FRAGMENTS.some((f) => lowerKey.includes(f))
-            out[key] = cloneAndRedactValue(propVal, keySensitive, depth + 1)
+            out[safeKey] = cloneAndRedactValue(propVal, keySensitive, depth + 1)
         }
         return out
     }
@@ -78,10 +83,14 @@ export function redactConfig(config: unknown): unknown {
 }
 
 /** Write the redacted configuration to stdout and exit successfully. */
-export function dumpConfigAndExit(config: unknown, opts?: { exit?: (code: number) => never }): never {
-    process.stdout.write(JSON.stringify(redactConfig(config), null, 2) + '\n')
+export function dumpConfigAndExit(config: unknown, opts?: { exit?: (code: number) => never }): void {
+    const payload = JSON.stringify(redactConfig(config), null, 2) + '\n'
     if (opts?.exit !== undefined) {
+        process.stdout.write(payload)
         opts.exit(0)
     }
-    process.exit(0)
+    // Wait for stdout flush callback before exiting so large piped configs never truncate.
+    process.stdout.write(payload, () => {
+        process.exit(0)
+    })
 }

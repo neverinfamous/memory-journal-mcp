@@ -13,7 +13,8 @@ import {
     addServerOptions, addCoreOptions, addDatabaseOptions,
     addCodeModeOptions, addAuditOptions,
     addWorkspaceScopeOptions, addVectorOptions,
-    addOutputOptions
+    addOutputOptions,
+    addPlainTextOutputOptions
 } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
 import { colorizeStderrError, formatCliError } from './commands/cli-output.js'
@@ -202,7 +203,7 @@ withGroup(visualizeCmd, 'Command Options', (cmd: Command) => {
             'Include only cross-workspace bridge edges (Personal DB only; defaults omitted --workspace to "*")'
         )
 })
-addOutputOptions(visualizeCmd)
+addPlainTextOutputOptions(visualizeCmd)
 addCoreOptions(visualizeCmd)
 addDatabaseOptions(visualizeCmd)
 addWorkspaceScopeOptions(visualizeCmd)

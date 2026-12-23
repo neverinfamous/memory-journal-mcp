@@ -99,6 +99,8 @@ export function resolveCliReadScope(
     return scope
 }
 
+const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
+
 /** Walk `dirPath` and every existing ancestor upward, rejecting any symlink. */
 export async function assertNonSymlinkCliAncestors(dirPath: string): Promise<void> {
     const ancestors: string[] = []
@@ -111,6 +113,9 @@ export async function assertNonSymlinkCliAncestors(dirPath: string): Promise<voi
     }
     await ancestors.reduce<Promise<void>>(async (prev, ancestor) => {
         await prev
+        if (process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(ancestor)) {
+            return
+        }
         try {
             const stats = await fsPromises.lstat(ancestor)
             if (stats.isSymbolicLink()) {

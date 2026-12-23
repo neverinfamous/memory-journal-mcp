@@ -11,6 +11,7 @@ import {
     addPruningOptions,
     addWorkspaceScopeOptions,
     addOutputOptions,
+    addPlainTextOutputOptions,
 } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
 
@@ -23,7 +24,7 @@ export function registerProjectCommands(program: Command): void {
         .command('list')
         .description('List all registered projects')
     addCoreOptions(projectListCmd)
-    addOutputOptions(projectListCmd)
+    addPlainTextOutputOptions(projectListCmd)
     projectListCmd.action(
         withValidation(
             () => import('./schemas.js').then((m) => m.projectListOptionsSchema),
@@ -42,7 +43,7 @@ export function registerProjectCommands(program: Command): void {
     })
     addCoreOptions(projectCreateCmd)
     addDatabaseOptions(projectCreateCmd)
-    addOutputOptions(projectCreateCmd)
+    addPlainTextOutputOptions(projectCreateCmd)
     addAgentInstructions(projectCreateCmd,
         `
 🤖 AI AGENT INSTRUCTIONS:
@@ -65,7 +66,7 @@ export function registerProjectCommands(program: Command): void {
             .option('--number <number>', 'New GitHub Project number')
             .option('--rename <name>', 'Rename the project key (fails if the new key already exists)')
     })
-    addOutputOptions(projectUpdateCmd)
+    addPlainTextOutputOptions(projectUpdateCmd)
     addCoreOptions(projectUpdateCmd)
     projectUpdateCmd.action(
         withValidation(
@@ -78,7 +79,7 @@ export function registerProjectCommands(program: Command): void {
         .command('delete <name>')
         .alias('remove')
         .description('Remove a project from the global registry')
-    addOutputOptions(projectDeleteCmd)
+    addPlainTextOutputOptions(projectDeleteCmd)
     addCoreOptions(projectDeleteCmd)
     projectDeleteCmd.action(
         withValidation(

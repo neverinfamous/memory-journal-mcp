@@ -9,6 +9,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import { DatabaseAdapter } from '../../database/sqlite-adapter/database-adapter.js'
 import { normalizeAuditRepoPath } from '../../handlers/tools/audit-trust-paths.js'
 import { resolveSafeLocalGitRootAsync } from '../../handlers/resources/repo-map/git-files.js'
@@ -20,7 +21,6 @@ import {
 import { logger } from '../../utils/logger.js'
 import {
     findProjectNumberConflict,
-    isForbiddenProjectKey,
 } from '../../utils/project-registry-guards.js'
 import { readCachedConfigObject } from '../../utils/registry-config-file.js'
 import { isRecord } from '../../utils/type-guards.js'
@@ -35,34 +35,20 @@ import {
     readBoundedStdin,
     withScopedSqlCipherEnv,
 } from './audit-trust-env.js'
+import {
+    fallbackAuditTrustResult as fallbackResult,
+    parseStdinAuditTrustRequest,
+    type StagedAuditTrustRequest,
+    type StagedAuditTrustResult,
+} from './audit-trust-stdin.js'
 import { formatCliError } from './cli-output.js'
 
 export { withScopedSqlCipherEnv } from './audit-trust-env.js'
-
-export interface StagedAuditTrustRequest {
-    cwd: string
-    workspaceId?: string | undefined
-    projectNumber?: number | undefined
-    configPath?: string | undefined
-    stagedPaths?: readonly string[] | undefined
-    modifiedPaths?: readonly string[] | undefined
-}
-
-export interface StagedAuditTrustResult {
-    trustScore: number
-    baselineScore: number
-    criticalBlocker: boolean
-    mode: 'git' | 'fast_baseline' | 'fallback'
-}
-
-function fallbackResult(): StagedAuditTrustResult {
-    return {
-        trustScore: BASELINE_TRUST_SCORE,
-        baselineScore: BASELINE_TRUST_SCORE,
-        criticalBlocker: false,
-        mode: 'fallback',
-    }
-}
+export {
+    parseStdinAuditTrustRequest,
+    type StagedAuditTrustRequest,
+    type StagedAuditTrustResult,
+} from './audit-trust-stdin.js'
 
 function safeNormalizeRelPaths(paths: readonly string[] | undefined): string[] {
     if (paths === undefined || paths.length === 0) return []
@@ -300,69 +286,6 @@ export async function resolveStagedAuditTrustInProcess(
     }
 }
 
-const STDIN_ALLOWED_KEYS = new Set([
-    'cwd',
-    'workspaceId',
-    'projectNumber',
-    'configPath',
-    'stagedPaths',
-    'modifiedPaths',
-])
-
-function isBoundedStringArray(val: unknown): val is string[] {
-    if (!Array.isArray(val) || val.length > 5000) return false
-    for (const item of val) {
-        if (typeof item !== 'string' || item.length > 4096) return false
-    }
-    return true
-}
-
-export function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustRequest | null {
-    if (!isRecord(raw)) return null
-    for (const key of Object.keys(raw)) {
-        if (!STDIN_ALLOWED_KEYS.has(key)) return null
-    }
-    if (typeof raw['cwd'] !== 'string') return null
-    const cwd = raw['cwd'].trim()
-    if (cwd.length === 0 || cwd.length > 4096) return null
-    const out: StagedAuditTrustRequest = { cwd }
-    if (raw['workspaceId'] !== undefined) {
-        if (
-            typeof raw['workspaceId'] !== 'string' ||
-            raw['workspaceId'].length > 255 ||
-            isForbiddenProjectKey(raw['workspaceId']) ||
-            raw['workspaceId'].trim() === '*'
-        ) {
-            return null
-        }
-        out.workspaceId = raw['workspaceId']
-    }
-    if (raw['projectNumber'] !== undefined) {
-        const num = raw['projectNumber']
-        if (typeof num !== 'number' || !Number.isSafeInteger(num) || num <= 0) return null
-        out.projectNumber = num
-    }
-    if (raw['configPath'] !== undefined) {
-        if (
-            typeof raw['configPath'] !== 'string' ||
-            raw['configPath'].trim() === '' ||
-            raw['configPath'].length > 4096
-        ) {
-            return null
-        }
-        out.configPath = raw['configPath']
-    }
-    if (raw['stagedPaths'] !== undefined) {
-        if (!isBoundedStringArray(raw['stagedPaths'])) return null
-        out.stagedPaths = raw['stagedPaths']
-    }
-    if (raw['modifiedPaths'] !== undefined) {
-        if (!isBoundedStringArray(raw['modifiedPaths'])) return null
-        out.modifiedPaths = raw['modifiedPaths']
-    }
-    return out
-}
-
 async function runStdinJsonCli(): Promise<void> {
     try {
         const raw = await readBoundedStdin()
@@ -379,7 +302,19 @@ async function runStdinJsonCli(): Promise<void> {
     }
 }
 
-// [INVARIANT] Sibling handlers (audit-trust-record.ts, audit-trust-query.ts) must not statically import this module or tsup hoists directCliMode() into a shared chunk, breaking import.meta.url === argv[1].
+function writeDirectCliValidationError(error: string): null {
+    process.stderr.write(
+        `${JSON.stringify({
+            success: false,
+            error,
+            code: 'VALIDATION_ERROR',
+        })}\n`
+    )
+    process.exitCode = 1
+    return null
+}
+
+// [INVARIANT] Sibling handlers (audit-trust-record.ts, audit-trust-query.ts, audit-trust-stdin.ts) must not statically import this module or tsup hoists directCliMode() into a shared chunk, breaking import.meta.url === argv[1].
 function directCliMode(): 'probe' | 'record' | 'query' | null {
     const argv1 = process.argv[1]
     if (argv1 === undefined) return null
@@ -395,52 +330,44 @@ function directCliMode(): 'probe' | 'record' | 'query' | null {
         return null
     }
     const args = process.argv.slice(2)
+    let parsed: ReturnType<typeof parseArgs<{
+        options: {
+            'stdin-json': { type: 'boolean' }
+            'record-stdin-json': { type: 'boolean' }
+            'query-runs-stdin-json': { type: 'boolean' }
+        }
+        strict: true
+        allowPositionals: true
+    }>>
+    try {
+        parsed = parseArgs({
+            args,
+            options: {
+                'stdin-json': { type: 'boolean' },
+                'record-stdin-json': { type: 'boolean' },
+                'query-runs-stdin-json': { type: 'boolean' },
+            },
+            strict: true,
+            allowPositionals: true,
+        })
+    } catch {
+        return writeDirectCliValidationError('Unknown argument passed to audit-trust CLI.')
+    }
+    if (parsed.positionals.length > 0) {
+        return writeDirectCliValidationError(
+            'Unexpected positional argument passed to audit-trust CLI.'
+        )
+    }
 
     const modeFlags: ('probe' | 'record' | 'query')[] = []
-    for (let i = 0; i < args.length; i++) {
-        const arg = args[i]
-        if (arg === '--') {
-            if (i < args.length - 1) {
-                process.stderr.write(
-                    `${JSON.stringify({
-                        success: false,
-                        error: 'Unexpected positional argument passed after -- to audit-trust CLI.',
-                        code: 'VALIDATION_ERROR',
-                    })}\n`
-                )
-                process.exitCode = 1
-                return null
-            }
-            break
-        }
-        if (arg === '--record-stdin-json') {
-            modeFlags.push('record')
-        } else if (arg === '--query-runs-stdin-json') {
-            modeFlags.push('query')
-        } else if (arg === '--stdin-json') {
-            modeFlags.push('probe')
-        } else {
-            process.stderr.write(
-                `${JSON.stringify({
-                    success: false,
-                    error: 'Unknown argument passed to audit-trust CLI.',
-                    code: 'VALIDATION_ERROR',
-                })}\n`
-            )
-            process.exitCode = 1
-            return null
-        }
-    }
+    if (parsed.values['record-stdin-json'] === true) modeFlags.push('record')
+    if (parsed.values['query-runs-stdin-json'] === true) modeFlags.push('query')
+    if (parsed.values['stdin-json'] === true) modeFlags.push('probe')
+
     if (modeFlags.length !== 1) {
-        process.stderr.write(
-            `${JSON.stringify({
-                success: false,
-                error: 'Expected exactly one mode flag (--stdin-json, --record-stdin-json, or --query-runs-stdin-json).',
-                code: 'VALIDATION_ERROR',
-            })}\n`
+        return writeDirectCliValidationError(
+            'Expected exactly one mode flag (--stdin-json, --record-stdin-json, or --query-runs-stdin-json).'
         )
-        process.exitCode = 1
-        return null
     }
     return modeFlags[0] ?? null
 }

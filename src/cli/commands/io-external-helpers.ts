@@ -46,12 +46,24 @@ async function readSingleExternalFile(
     try {
         const filepath = path.join(resolvedDir, filename)
         await assertSafeChildFileAsync(resolvedDir, filename, filepath)
+        const preLstat =
+            (constants.O_NOFOLLOW ?? 0) === 0
+                ? await fs.lstat(filepath, { bigint: true })
+                : undefined
         handle = await fs.open(filepath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-        const stats = await handle.stat()
+        const stats = await handle.stat({ bigint: true })
         if (!stats.isFile()) {
             throw new Error(`Refusing to import non-regular file: ${filename}`)
         }
-        if (stats.size > MAX_IMPORT_FILE_SIZE_BYTES) {
+        if (
+            preLstat !== undefined &&
+            preLstat.ino !== 0n &&
+            stats.ino !== 0n &&
+            (preLstat.dev !== stats.dev || preLstat.ino !== stats.ino)
+        ) {
+            throw new Error(`File changed during open; aborting import: ${filename}`)
+        }
+        if (stats.size > BigInt(MAX_IMPORT_FILE_SIZE_BYTES)) {
             throw new Error(
                 `File exceeds maximum allowed import size (${String(MAX_IMPORT_FILE_SIZE_BYTES)} bytes)`
             )

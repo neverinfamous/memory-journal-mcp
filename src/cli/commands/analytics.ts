@@ -7,6 +7,10 @@ import { getCliCommandDb as getDb, resolveCliReadScope } from './db-helper.js'
 export const analyticsSchema = analyticsOptionsSchema
 
 export async function analyticsStatsAction(options: z.infer<typeof analyticsSchema>, command: Command): Promise<void> {
+    if (options.dumpConfig !== true && options.workspace?.trim() === '') {
+        process.stderr.write("Analytics stats failed: Invalid --workspace '': expected a non-empty workspace identifier.\n")
+        process.exit(1)
+    }
     const { db, serverOptions } = await getDb(options, command)
     let failed = false
     try {
@@ -34,6 +38,10 @@ export async function analyticsStatsAction(options: z.infer<typeof analyticsSche
 }
 
 export async function analyticsInsightsAction(options: z.infer<typeof analyticsSchema>, command: Command): Promise<void> {
+    if (options.dumpConfig !== true && options.workspace?.trim() === '') {
+        process.stderr.write("Analytics insights failed: Invalid --workspace '': expected a non-empty workspace identifier.\n")
+        process.exit(1)
+    }
     const { db, serverOptions } = await getDb(options, command)
     let failed = false
     try {

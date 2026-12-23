@@ -79,7 +79,7 @@ export async function serveAction(options: z.infer<typeof serveSchema>, command:
     } catch (error) {
         logger.error('Failed to start server', {
             module: 'CLI',
-            error: error instanceof Error ? error.message : String(error),
+            error: formatCliError(error),
         })
         process.exit(1)
     }

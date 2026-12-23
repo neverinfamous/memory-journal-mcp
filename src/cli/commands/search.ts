@@ -12,6 +12,10 @@ export async function searchAction(query: string | undefined, options: z.infer<t
         await getDb(options, command)
         return
     }
+    if (options.workspace?.trim() === '') {
+        process.stderr.write("Search failed: Invalid --workspace '': expected a non-empty workspace identifier.\n")
+        process.exit(1)
+    }
     const firstNonBlankQuery = (...vals: (string | undefined)[]): string | undefined => {
         for (const v of vals) {
             if (typeof v === 'string' && v.trim() !== '') return v.trim()

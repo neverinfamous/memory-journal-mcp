@@ -266,6 +266,7 @@ function parseStrictPositiveProjectNumber(raw: unknown): number | undefined {
 function firstDefinedProjectRaw(...values: readonly unknown[]): unknown {
     for (const val of values) {
         if (val === undefined || val === null) continue
+        // [INTENT] Skip blank alias strings so a non-blank sibling alias (e.g., project -> project_number) is preserved (Q-M6).
         if (typeof val === 'string' && val.trim().length === 0) continue
         return val
     }
