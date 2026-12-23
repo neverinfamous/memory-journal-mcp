@@ -2,6 +2,7 @@
 * text=auto eol=lf
 
 # Windows-specific scripts that require CRLF
+*.ps1 text eol=crlf
 *.bat text eol=crlf
 *.cmd text eol=crlf
 
