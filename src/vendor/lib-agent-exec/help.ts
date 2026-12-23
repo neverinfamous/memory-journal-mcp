@@ -21,6 +21,7 @@ const manualData = {
   cliOptions: [
     { flag: "-p, --payload <json|file>", key: "payload", description: "Payload JSON string or path to JSON file" },
     { flag: "--base64 <b64>", key: "base64", description: "Base64-encoded UTF-8 JSON payload string" },
+    { flag: "--stdin-json", key: "stdin-json", description: "Read UTF-8 JSON payload from piped standard input (rejects interactive TTY)" },
     { flag: "-t, --target <wsl2|windows>", key: "target", description: "Target runtime environment (windows, wsl2)" },
     { flag: "--cwd <dir>", key: "cwd", description: "Working directory override for execution" },
     { flag: "--timeout <ms>", key: "timeout", description: "Execution timeout override in milliseconds" },

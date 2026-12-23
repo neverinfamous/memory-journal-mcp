@@ -315,7 +315,20 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
   for (let index = 0; index < args.length; index += 1) {
     if (skip.has(index)) continue;
     const arg = args[index];
-    if (shouldSkipArg(arg) || arg === undefined) continue;
+    if (arg === undefined) continue;
+    if (shouldSkipArg(arg)) {
+      // [INVARIANT]: Split space-joined multi-target strings that include a glob token alongside >= 2 existing files so downstream search/glob healers handle each target individually.
+      if (
+        (arg.includes('*') || arg.includes('?')) &&
+        arg.includes(' ') &&
+        !arg.startsWith('-') &&
+        !arg.includes('://') &&
+        trySplitJoinedMultiTarget(args, base, index, arg, cwd, skip, syncArgs, probeCache, ensureResolved)
+      ) {
+        index -= 1;
+      }
+      continue;
+    }
     const rawPath = stripEdgeQuotes(arg);
     if (hasUnsafeWin32PathSyntax(rawPath)) {
       if (rawPath.includes(' ') && trySplitJoinedMultiTarget(args, base, index, arg, cwd, skip, syncArgs, probeCache, ensureResolved)) index -= 1;

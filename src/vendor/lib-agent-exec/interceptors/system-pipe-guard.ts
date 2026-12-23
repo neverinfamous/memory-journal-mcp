@@ -30,7 +30,7 @@ const SHELL_CMD_SET: ReadonlySet<string> = new Set([
 ]);
 const TEXT_DATA_FLAG_SET: ReadonlySet<string> = new Set([
   '-m', '--message', '--msg',
-  '--history', '--summary', '--reason', '--prompt', '--subject',
+  '--history', '--summary', '--reason', '--prompt', '--subject', '--entry',
   '-b', '--body',
   '-t', '--title',
   '-n', '--notes',
@@ -49,7 +49,7 @@ const TEXT_DATA_FLAG_SET: ReadonlySet<string> = new Set([
 const TEXT_DATA_PREFIX_SET: ReadonlySet<string> = new Set([
   '--body=', '-b=',
   '--message=', '-m=', '--msg=',
-  '--history=', '--summary=', '--reason=', '--prompt=', '--subject=',
+  '--history=', '--summary=', '--reason=', '--prompt=', '--subject=', '--entry=',
   '--title=', '-t=',
   '--notes=', '-n=',
   '--description=',
@@ -61,7 +61,7 @@ const TEXT_DATA_PREFIX_SET: ReadonlySet<string> = new Set([
   '-f=',
   '-p=', '--print=', '--test-name-pattern=',
   'body=', 'title=', 'notes=', 'comment=', 'query=', 'message=', 'description=',
-  'msg=', 'history=', 'summary=', 'reason=', 'prompt=', 'subject=',
+  'msg=', 'history=', 'summary=', 'reason=', 'prompt=', 'subject=', 'entry=',
 ]);
 
 function resolvePkgDelegatedTool(args: readonly string[], cmdLower: string): string | undefined {
