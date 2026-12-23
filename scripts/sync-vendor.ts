@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { readFileSync, mkdirSync, statSync } from 'node:fs';
+import { readFileSync, mkdirSync, lstatSync } from 'node:fs';
 import { join, dirname, resolve, relative, isAbsolute, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { builtinModules } from 'node:module';
@@ -193,7 +193,8 @@ function stageVendorWrites(
 function targetExists(target: string, existingTargets: Set<string>, missingTargets: Set<string>): boolean {
   if (existingTargets.has(target)) return true;
   if (missingTargets.has(target)) return false;
-  if (statSync(target, { throwIfNoEntry: false }) !== undefined) { existingTargets.add(target); return true; }
+  const st = lstatSync(target, { throwIfNoEntry: false });
+  if (st !== undefined && !st.isSymbolicLink() && st.isFile()) { existingTargets.add(target); return true; }
   missingTargets.add(target);
   return false;
 }

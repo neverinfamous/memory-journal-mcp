@@ -1,7 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { ValidationError } from '../../types/errors.js'
-import { hasUnsafeAdsColon, hasWinReservedDeviceSegment } from '../../utils/path-safety.js'
+import {
+    hasTrailingDotOrSpaceSegment,
+    hasUnsafeAdsColon,
+    hasWinReservedDeviceSegment,
+} from '../../utils/path-safety.js'
 import { CliExitError } from './db-core.js'
 import { formatCliError } from './cli-output.js'
 
@@ -12,6 +16,7 @@ const STDIN_TOTAL_TIMEOUT_MS = 15_000
 
 const UNC_OR_WIN_DEVICE_PREFIX_RE = /^[\\/]{2}/
 const WIN32_DRIVE_REL_RE = /^[a-zA-Z]:(?![\\/])/
+const WIN_NT_OBJ_PREFIX_RE = /^[\\/]\?\?[\\/]/
 
 /** Reject syntactically unsafe Win32/UNC/ADS/device paths before any filesystem syscall. */
 export function assertSyntacticallySafeCliPath(trimmedPath: string, flagName: string): void {
@@ -24,11 +29,13 @@ export function assertSyntacticallySafeCliPath(trimmedPath: string, flagName: st
     if (
         UNC_OR_WIN_DEVICE_PREFIX_RE.test(trimmedPath) ||
         WIN32_DRIVE_REL_RE.test(trimmedPath) ||
+        WIN_NT_OBJ_PREFIX_RE.test(trimmedPath) ||
         hasUnsafeAdsColon(trimmedPath) ||
-        hasWinReservedDeviceSegment(trimmedPath)
+        hasWinReservedDeviceSegment(trimmedPath) ||
+        hasTrailingDotOrSpaceSegment(trimmedPath)
     ) {
         throw new ValidationError(
-            `Unsafe ${flagName} path: UNC, drive-relative, Win32 device, or alternate data stream paths are not allowed.`
+            `Unsafe ${flagName} path: UNC, drive-relative, NT object, Win32 device, trailing dot/space, or alternate data stream paths are not allowed.`
         )
     }
 }

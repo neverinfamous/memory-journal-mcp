@@ -422,6 +422,9 @@ export async function executeTeamBatchCreate(
         ...errors.map((e) => new Error(`Item at index ${String(e.index)} failed: ${e.error.message}`)),
         ...indexErrors,
     ]
+    if (entries.length > 0) {
+        triggerTeamNotifications(context)
+    }
     if (allErrors.length > 0) {
         throw new AggregateError(
             allErrors,
@@ -429,7 +432,6 @@ export async function executeTeamBatchCreate(
         )
     }
 
-    triggerTeamNotifications(context)
     const failedVectorCount = indexStatuses.filter((s) => s === 'failed').length
     const warnings: string[] = [
         ...(failedVectorCount > 0

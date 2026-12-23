@@ -369,7 +369,7 @@ export const TeamGetEntryByIdSchema = z.preprocess(
             entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
             include_relationships: z.boolean().optional().default(true),
             project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            session_id: z.string().optional(),
+            session_id: z.string().max(255).optional(),
             workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()

@@ -463,5 +463,7 @@ Object.assign(METHOD_ALIASES, {
         auditRuns: 'listAuditRuns',
         get_audit_runs: 'listAuditRuns',
         getAuditRuns: 'listAuditRuns',
+        query_audit_runs: 'listAuditRuns',
+        queryAuditRuns: 'listAuditRuns',
     }),
 })

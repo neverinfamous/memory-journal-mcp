@@ -18,10 +18,10 @@ import {
 import { validateProjectRegistryObject } from '../server-options-parsers.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { isRecord } from '../../utils/type-guards.js'
-import { dumpConfigAndExit } from '../dump-config.js'
 import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 import {
     assertValidCliProjectedFileScope,
+    handleLightweightDumpConfig,
     loadAndValidateProjectRegistry,
     parsePositiveCliProjectNumber,
     resolveProjectConfigPath,
@@ -34,29 +34,6 @@ function isJsonOutput(options: Record<string, unknown>, command: Command): boole
     if (options['json'] === false) return false
     const globals = command.optsWithGlobals<Record<string, unknown>>()
     return globals['json'] === true
-}
-
-function handleProjectDumpConfig(options: Record<string, unknown>, command: Command): boolean {
-    if (options['dumpConfig'] !== true) return false
-    const { dumpConfigPayload, configErrors } = withIsolatedProjectConfigEnv(options, (cliConfigPath) => {
-        let resolver: ConfigResolver
-        const errors: string[] = []
-        try {
-            resolver = new ConfigResolver(command, options, cliConfigPath)
-        } catch (err) {
-            errors.push(err instanceof Error ? err.message : String(err))
-            resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
-        }
-        const { dumpConfigPayload: built } = buildServerOptions(resolver, options, command, errors)
-        return { dumpConfigPayload: built, configErrors: errors }
-    })
-    if (configErrors.length > 0) {
-        process.stderr.write('Startup Configuration Errors:\n')
-        configErrors.forEach((err) => process.stderr.write(` - ${formatCliError(err)}\n`))
-        process.exit(1)
-    }
-    dumpConfigAndExit(dumpConfigPayload)
-    return true
 }
 
 function loadConfig(options?: Record<string, unknown>): Record<string, unknown> {
@@ -89,7 +66,7 @@ function runProjectSyncAction(label: string, fn: () => void): void {
 
 export function projectListAction(options: Record<string, unknown>, command: Command): void {
     runProjectSyncAction('Project list', () => {
-        if (handleProjectDumpConfig(options, command)) return
+        if (handleLightweightDumpConfig(options, command)) return
         const config = loadConfig(options)
         const rawRegistry = config['projectRegistry']
         const registry = isRecord(rawRegistry) ? rawRegistry : {}
@@ -271,7 +248,7 @@ export async function projectCreateAction(
     options: Record<string, unknown>,
     command: Command
 ): Promise<void> {
-    if (handleProjectDumpConfig(options, command)) return
+    if (handleLightweightDumpConfig(options, command)) return
     const registered = validateAndRegisterProjectEntry(name, options, command)
     if (!registered) return
 
@@ -367,7 +344,7 @@ function applyProjectUpdateFields(
 
 export function projectUpdateAction(name: string, options: Record<string, unknown>, command: Command): void {
     runProjectSyncAction('Project update', () => {
-        if (handleProjectDumpConfig(options, command)) return
+        if (handleLightweightDumpConfig(options, command)) return
         if (!isValidExplicitProjectName(name)) {
             process.stderr.write('Invalid project name.\n')
             process.exit(1)
@@ -431,7 +408,7 @@ export function projectUpdateAction(name: string, options: Record<string, unknow
 
 export function projectDeleteAction(name: string, options: Record<string, unknown>, command: Command): void {
     runProjectSyncAction('Project delete', () => {
-        if (handleProjectDumpConfig(options, command)) return
+        if (handleLightweightDumpConfig(options, command)) return
         if (!isValidExplicitProjectName(name)) {
             process.stderr.write('Project name is required.\n')
             process.exit(1)

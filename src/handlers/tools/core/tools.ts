@@ -112,10 +112,14 @@ async function executeCreateEntry(
     const { wsId, projectNumber } = scope
 
     await sendProgress(progress, 0, 2, 'Creating entry...')
-    const [resolvedIssueUrl, resolvedAnchors] = await Promise.all([
+    const [issueUrlRes, anchorsRes] = await Promise.allSettled([
         resolveIssueUrl(context, projectNumber, input.issue_number, input.issue_url, wsId),
         resolveEntryAnchors(input.anchors, input.auto_context, wsId, context),
     ])
+    if (issueUrlRes.status === 'rejected') throw issueUrlRes.reason
+    if (anchorsRes.status === 'rejected') throw anchorsRes.reason
+    const resolvedIssueUrl = issueUrlRes.value
+    const resolvedAnchors = anchorsRes.value
     const entryInput = buildCreateEntryInput(input, {
         projectNumber,
         workspaceId: wsId,

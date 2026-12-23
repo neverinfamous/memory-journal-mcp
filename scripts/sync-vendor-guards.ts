@@ -101,7 +101,13 @@ function inspectAndClearStaleLock(lockPath: string, isPidAlive: (pid: number) =>
   const st = lstatSync(lockPath, { throwIfNoEntry: false });
   if (st === undefined) return;
   if (st.isSymbolicLink() || !st.isFile()) throw new Error(`Refusing non-regular sync lock at ${lockPath}`);
-  const existingRaw = readFileSync(lockPath, 'utf8');
+  let existingRaw: string;
+  try {
+    existingRaw = readFileSync(lockPath, 'utf8');
+  } catch (err: unknown) {
+    if (getErrCode(err) === 'ENOENT') return;
+    throw err;
+  }
   const record = parseLockRecord(existingRaw);
   if (record === null) {
     throw new Error(`Malformed sync lock at ${lockPath}; inspect or remove manually before retrying.`);

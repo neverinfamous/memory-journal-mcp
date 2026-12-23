@@ -267,7 +267,7 @@ async function executeAnalyzeCommitPatterns(
                     typeof c.metadata.impact === 'number'
                         ? c.metadata.impact
                         : parseFloat(c.metadata.impact ?? '0')
-                if (!isNaN(imp)) analysis.totalImpact += imp
+                if (Number.isFinite(imp)) analysis.totalImpact += imp
             }
 
             const categories = c.metadata?.category ?? []
