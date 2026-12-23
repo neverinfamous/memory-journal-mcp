@@ -48,7 +48,7 @@ function resolveBatchEntryScope(
     )
     const requestedProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
     const requestedWs = e.workspace_id ?? rootWorkspaceId
-    const cacheKey = `${requestedWs ?? '\x01'}\0${requestedProject !== undefined ? String(requestedProject) : ''}`
+    const cacheKey = JSON.stringify([requestedWs ?? null, requestedProject ?? null])
     const cached = scopeCache?.get(cacheKey)
     if (cached !== undefined) {
         return { e, wsId: cached.wsId, pNumber: cached.pNumber }
@@ -162,13 +162,17 @@ export async function prepareBatchCreateInputs(
 
 /**
  * Copy the entries flagged with `share_with_team` into the team database and
- * index them in `teamVectorManager` when configured. Returns warnings for failures.
+ * index them in `teamVectorManager` when configured (unless `autoIndex` is
+ * `false` or the entry's source index is in `skipVectorIndexes`). Returns
+ * warnings for failures.
  */
 export async function shareBatchEntriesWithTeam(
     context: ToolContext,
     prepared: PreparedBatchEntry[],
     createdIndexes: number[],
-    personalIdsByIndex?: ReadonlyMap<number, number>
+    personalIdsByIndex?: ReadonlyMap<number, number>,
+    autoIndex = true,
+    skipVectorIndexes?: ReadonlySet<number>
 ): Promise<{ sharedCount: number; warnings: string[] }> {
     const warnings: string[] = []
     let sharedCount = 0
@@ -203,6 +207,7 @@ export async function shareBatchEntriesWithTeam(
     }
 
     const sharedEntries: ReturnType<typeof teamDb.createEntry>[] = []
+    const indexableEntries: ReturnType<typeof teamDb.createEntry>[] = []
     const rbacVerifiedWs = new Set<string>()
     const canonicalAuthorByWs = new Map<string, string>()
 
@@ -211,22 +216,15 @@ export async function shareBatchEntriesWithTeam(
             const entry = prepared[i]
             if (!entry) continue
             const originPersonalId = personalIdsByIndex?.get(i)
-            if (
-                tryInsertBatchSharedEntry(
-                    context,
-                    teamDb,
-                    author,
-                    originPersonalId !== undefined
-                        ? { ...entry, input: { ...entry.input, originPersonalId } }
-                        : entry,
-                    i,
-                    rbacVerifiedWs,
-                    canonicalAuthorByWs,
-                    sharedEntries,
-                    warnings
-                )
-            ) {
-                sharedCount++
+            const beforeLen = sharedEntries.length
+            const withOrigin = originPersonalId !== undefined
+                ? { ...entry, input: { ...entry.input, originPersonalId } }
+                : entry
+            if (!tryInsertBatchSharedEntry(context, teamDb, author, withOrigin, i, rbacVerifiedWs, canonicalAuthorByWs, sharedEntries, warnings)) continue
+            sharedCount++
+            const inserted = sharedEntries[beforeLen]
+            if (autoIndex && inserted !== undefined && skipVectorIndexes?.has(i) !== true) {
+                indexableEntries.push(inserted)
             }
         }
     }
@@ -237,8 +235,8 @@ export async function shareBatchEntriesWithTeam(
         insertShared()
     }
     if (sharedCount > 0) teamDb.flushSave()
-    if (teamVectorManager !== undefined && sharedEntries.length > 0) {
-        await indexSharedTeamVectors(teamVectorManager, sharedEntries, warnings)
+    if (teamVectorManager !== undefined && indexableEntries.length > 0) {
+        await indexSharedTeamVectors(teamVectorManager, indexableEntries, warnings)
     }
     return { sharedCount, warnings }
 }

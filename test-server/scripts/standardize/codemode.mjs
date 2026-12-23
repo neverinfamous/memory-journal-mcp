@@ -10,6 +10,7 @@ import {
 } from './helpers.mjs';
 import { applyCodemodeFixes1 } from './codemode-fixes-1.mjs';
 import { applyCodemodeFixes2 } from './codemode-fixes-2.mjs';
+import { applyCodemodeFixes3 } from './codemode-fixes-3.mjs';
 
 const codemodeHallucinationFixes = {
   'mj.admin.bulkCreate': 'mj.admin.batchCreateEntries',
@@ -104,6 +105,7 @@ export function standardizeCodemodePrompts(ctx) {
 
     fixedContent = applyCodemodeFixes1(file, fixedContent);
     fixedContent = applyCodemodeFixes2(file, fixedContent);
+    fixedContent = applyCodemodeFixes3(file, fixedContent);
 
     fixedContent = injectPromptBoilerplate(
       ctx,

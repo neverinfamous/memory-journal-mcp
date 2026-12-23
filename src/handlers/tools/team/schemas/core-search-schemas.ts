@@ -17,6 +17,7 @@ import {
     rejectRelationshipSourceOnlyKey,
     relationshipTypeEnumError,
 } from '../../schemas.js'
+import { countSessionSummaryHeaders } from '../../core/schemas.js'
 import {
     TeamEntryOutputSchema,
     TeamCreateOutputSchema,
@@ -81,6 +82,7 @@ export const TeamCreateEntrySchema = z.preprocess(
             workflow_status: z.enum(['queued', 'in_progress', 'completed']).optional(),
             author: z.string().max(100).optional(),
             auto_link: z.boolean().optional(),
+            auto_index: z.boolean().optional(),
             auto_context: z.string().max(100_000).optional(),
             impact_score: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional(),
             trust_score: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional(),
@@ -123,13 +125,8 @@ export const TeamCreateEntrySchema = z.preprocess(
         .strict()
         .superRefine((data, ctx) => {
             if (data.tags?.includes('session-summary')) {
-                const c = data.content ?? ''
-                if (
-                    !/#+\s+Accomplished/i.test(c) ||
-                    !/#+\s+Unfinished \/ Blocked/i.test(c) ||
-                    !/#+\s+Context for Next Session/i.test(c) ||
-                    !/#+\s+Commits/i.test(c)
-                ) {
+                const { missing, duplicate } = countSessionSummaryHeaders(data.content ?? '')
+                if (missing) {
                     ctx.addIssue({
                         code: 'custom',
                         path: ['content'],
@@ -137,13 +134,7 @@ export const TeamCreateEntrySchema = z.preprocess(
                             '[ANTI-HALLUCINATION] Session summaries MUST contain exactly these 4 exact headers: ## Accomplished, ## Unfinished / Blocked, ## Context for Next Session, ## Commits. Please correct the structure. Do not add or remove any top-level headers. You must rewrite the entire content field conforming to this exact structure.',
                     })
                 }
-                const countHeaders = (regex: RegExp): number => (c.match(regex) ?? []).length
-                if (
-                    countHeaders(/#+\s+Accomplished/gi) > 1 ||
-                    countHeaders(/#+\s+Unfinished \/ Blocked/gi) > 1 ||
-                    countHeaders(/#+\s+Context for Next Session/gi) > 1 ||
-                    countHeaders(/#+\s+Commits/gi) > 1
-                ) {
+                if (duplicate) {
                     ctx.addIssue({
                         code: 'custom',
                         path: ['content'],
@@ -245,6 +236,10 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
                 .boolean()
                 .optional()
                 .describe('Compatibility option accepted for parity with create_entry / CLI --auto-link.'),
+            auto_index: z
+                .boolean()
+                .optional()
+                .describe('Automatically index team entry for semantic search (default: true). Pass false to skip vector indexing.'),
             auto_context: z.string().optional().describe('JSON string with structured metadata (e.g., commits)'),
             impact_score: relaxedNumber()
                 .optional()
@@ -270,7 +265,7 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
                         anchor_path: z.string(),
                         anchor_type: z.string(),
                         status: z.string().optional().default('pending'),
-                    })
+                    }).strict()
                 )
                 .optional()
                 .describe('Files or lines of code that this entry is anchored to.'),
@@ -283,7 +278,7 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
                                 targetId: relaxedNumber(),
                                 relationType: z.string().optional().default('references'),
                                 description: z.string().max(2000).optional(),
-                            })
+                            }).strict()
                         )
                     )
                 )

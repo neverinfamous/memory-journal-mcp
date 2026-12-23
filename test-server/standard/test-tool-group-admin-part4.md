@@ -41,7 +41,7 @@
 | Project Registry Read Integrity      | Call `get_project` by `name` and `project_number`, plus forbidden keys (`"   "`, `"*"`, control chars) and `.strict()` unknown keys | Valid lookups return the registered project without mutating disk config; invalid inputs return structured `VALIDATION_ERROR` or `RESOURCE_NOT_FOUND`. |
 | Audit Scope & Date Boundary Parity   | Call `search_audit_log` with `workspace_id`/`project_number`, valid/invalid `date_range`, `limit` bounds (`0`, `1001`, `"abc"`), and defaults (`{}`) | Valid scoped queries return sanitized `<untrusted_remote_content_<32-hex>>` records with scope `warning`; invalid bounds/dates/workspaces return `VALIDATION_ERROR`. |
 | Physical DB Integrity & Seed Safety  | Call `optimize_database` (`dry_run: true`, `dry_run: false` via `{}` with `use_test_db: true`, and `target: "both"`) | `integrityOk: true` and `foreignKeysOk: true` on `testDb`/`testTeamDb`; `S1–S17` seed entries and baseline `18` tags in `test-ws` remain intact. |
-| Consolidation Plan Read Integrity    | Call `get_consolidation_plan` with defaults (`{}`), scoped `workspace_id: "test-ws"`, and out-of-range/blank/unknown keys | Read-only scan returns deterministic buckets without mutating entries or tags; invalid bounds, blank `workspace_id`, or unknown keys return `VALIDATION_ERROR`. |
+| Consolidation Plan Read Integrity    | Call `get_consolidation_plan` with defaults (`{}`), scoped `workspace_id: "test-ws"`, and out-of-range/blank/unknown keys | Read-only scan returns deterministic buckets (including `anchorBacklog`: `totalPending`, `totalStale`, `byWorkspace`) without mutating entries or tags; invalid bounds, blank `workspace_id`, or unknown keys return `VALIDATION_ERROR`. |
 
 ## Success Criteria
 

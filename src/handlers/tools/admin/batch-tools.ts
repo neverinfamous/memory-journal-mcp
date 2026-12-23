@@ -108,11 +108,19 @@ async function linkBatchEntries(
         const sourceIndex = createdIndexes[i]
         if (sourceIndex !== undefined) personalIdsByIndex.set(sourceIndex, created.id)
     })
+    const skipVectorIndexes = new Set<number>()
+    for (const sourceIndex of createdIndexes) {
+        if (input.entries[sourceIndex]?.auto_index === false) {
+            skipVectorIndexes.add(sourceIndex)
+        }
+    }
     const teamShare = await shareBatchEntriesWithTeam(
         context,
         prepared,
         createdIndexes,
-        personalIdsByIndex
+        personalIdsByIndex,
+        input.auto_index,
+        skipVectorIndexes
     )
     const relationshipWarnings = [...teamShare.warnings]
 
@@ -207,6 +215,15 @@ async function executeBatchCreateEntries(
 
     await sendProgress(progress, 1, 2, `Created ${String(results.length)} entries...`)
 
+    const skipIndexIds = new Set<number>()
+    for (let i = 0; i < results.length; i++) {
+        const created = results[i]
+        const sourceIdx = createdIndexes[i] ?? i
+        if (created !== undefined && input.entries[sourceIdx]?.auto_index === false) {
+            skipIndexIds.add(created.id)
+        }
+    }
+
     const { indexStatuses, indexErrors } = await indexBatchEntries({
         progress,
         vectorManager,
@@ -216,6 +233,7 @@ async function executeBatchCreateEntries(
         entries: results,
         errorPrefix: 'Entry',
         doneMessage: 'Batch create complete',
+        ...(skipIndexIds.size > 0 ? { shouldIndex: (id: number) => !skipIndexIds.has(id) } : {}),
         workspaceByEntryId: collectIndexWorkspaces(results),
     })
 

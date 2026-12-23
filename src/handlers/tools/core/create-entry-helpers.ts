@@ -259,11 +259,16 @@ export async function indexCreatedEntry(
     }
 }
 
-/** Execute optional team sharing after personal entry creation, recording warnings rather than throwing. */
+/**
+ * Execute optional team sharing after personal entry creation, recording
+ * warnings rather than throwing. Team vector indexing runs when
+ * `teamVectorManager` is configured and `autoIndex` is not `false` (default `true`).
+ */
 export async function recordTeamShareOutcome(
     context: ToolContext,
     entryInput: CreateEntryInput,
-    relationshipWarnings: string[]
+    relationshipWarnings: string[],
+    autoIndex = true
 ): Promise<{ sharedWithTeam: boolean; author?: string }> {
     if (!context.teamDb) {
         relationshipWarnings.push(
@@ -286,7 +291,7 @@ export async function recordTeamShareOutcome(
         )
         return { sharedWithTeam: false }
     }
-    if (context.teamVectorManager !== undefined) {
+    if (autoIndex && context.teamVectorManager !== undefined) {
         try {
             await context.teamVectorManager.addEntry(shared.entry)
         } catch (vecErr) {

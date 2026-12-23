@@ -115,7 +115,7 @@ function resolveTeamBatchItemScope(
         input.project_number
     )
     const effectiveProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
-    const scopeKey = `${namedWorkspace ?? '\x01'}\0${effectiveProject !== undefined ? String(effectiveProject) : ''}`
+    const scopeKey = JSON.stringify([namedWorkspace ?? null, effectiveProject ?? null])
     const cachedScope = scopeCache.get(scopeKey)
     if (cachedScope !== undefined) return cachedScope
 
@@ -179,7 +179,7 @@ function validateTeamBatchCreateEntries(
         const scopeRes = resolveTeamBatchItemScope(e, input, config, registry, scopeCache)
         if ('errorResponse' in scopeRes) return scopeRes
         const { targetWorkspaceId, projectNumber: resolvedProjectNumber } = scopeRes
-        const authorCacheKey = `${e.author ?? ''}\0${targetWorkspaceId}`
+        const authorCacheKey = JSON.stringify([e.author ?? null, targetWorkspaceId])
         let authorResult = authorCache.get(authorCacheKey)
         if (authorResult === undefined) {
             authorResult = resolveTeamCreateAuthor(e.author, teamDb, config, targetWorkspaceId)
@@ -396,6 +396,15 @@ export async function executeTeamBatchCreate(
     })
     await sendProgress(context.progress, 1, 2, `Created ${String(entries.length)} team entries...`)
 
+    const skipIndexIds = new Set<number>()
+    for (let i = 0; i < entries.length; i++) {
+        const created = entries[i]
+        const sourceIdx = createdSourceIndices[i] ?? i
+        if (created !== undefined && input.entries[sourceIdx]?.auto_index === false) {
+            skipIndexIds.add(created.id)
+        }
+    }
+
     const { indexStatuses, indexErrors } = await indexBatchEntries({
         progress: context.progress,
         vectorManager: context.teamVectorManager,
@@ -405,6 +414,7 @@ export async function executeTeamBatchCreate(
         entries,
         errorPrefix: 'Team entry',
         doneMessage: 'Team batch create complete',
+        ...(skipIndexIds.size > 0 ? { shouldIndex: (id: number) => !skipIndexIds.has(id) } : {}),
         workspaceByEntryId: collectIndexWorkspaces(entries),
     })
 

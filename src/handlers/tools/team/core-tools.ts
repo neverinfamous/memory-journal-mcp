@@ -193,18 +193,23 @@ async function executeTeamCreateEntry(
         })
     }
     teamDb.flushSave()
-    if (context.teamVectorManager !== undefined) {
+    const shouldIndex = input.auto_index !== false
+    if (shouldIndex && context.teamVectorManager !== undefined) {
         await sendProgress(context.progress, 1, 2, 'Generating embeddings...')
     }
-    const indexStatus = await autoIndexEntry(context.teamVectorManager, teamDb, entry, wsId)
+    const indexStatus = shouldIndex
+        ? await autoIndexEntry(context.teamVectorManager, teamDb, entry, wsId)
+        : 'skipped'
     triggerTeamNotifications(context)
     await sendProgress(
         context.progress,
         2,
         2,
-        context.teamVectorManager !== undefined
-            ? 'Team entry created successfully'
-            : 'Team entry created (Vector indexing disabled)'
+        !shouldIndex
+            ? 'Team entry created (Vector indexing skipped)'
+            : context.teamVectorManager !== undefined
+              ? 'Team entry created successfully'
+              : 'Team entry created (Vector indexing disabled)'
     )
 
     const warnings: string[] = [

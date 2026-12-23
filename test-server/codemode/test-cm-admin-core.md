@@ -144,8 +144,8 @@ return {
   pruneHasCounts: prune.prunedCount !== undefined,
   optDrySuccess: optDry.success && optDry.dryRun === true && optDry.integrityOk === true,
   optBadRejected: optBadThreshold.success === false,
-  planWsSuccess: planWs.success === true && planWs.workspaceId === "test-ws",
-  planAllSuccess: planAll.success === true && planAll.workspaceId === "*",
+  planWsSuccess: planWs.success === true && planWs.workspaceId === "test-ws" && typeof planWs.anchorBacklog?.totalPending === "number" && typeof planWs.anchorBacklog?.totalStale === "number" && typeof planWs.anchorBacklog?.byWorkspace === "object",
+  planAllSuccess: planAll.success === true && planAll.workspaceId === "*" && typeof planAll.anchorBacklog?.totalPending === "number" && typeof planAll.anchorBacklog?.totalStale === "number" && typeof planAll.anchorBacklog?.byWorkspace === "object",
   planBoundsRejected:
     planBlankWs.success === false &&
     planBadOlder.success === false &&

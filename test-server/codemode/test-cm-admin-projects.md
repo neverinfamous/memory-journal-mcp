@@ -45,6 +45,7 @@ const getP = pNum ? await mj.admin.getProject({ name: pNum }) : null
 // 3. Update project (including clearing audit_matchers: null and checking Big Four / traversal rejection)
 let updateP = null
 let invalidMatcher = null
+let emptyMatcher = null
 if (pNum) {
   updateP = await mj.admin.updateProject({
     name: pNum,
@@ -54,6 +55,10 @@ if (pNum) {
   invalidMatcher = await mj.admin.updateProject({
     name: pNum,
     audit_matchers: { 'code-quality': ['src/'], 'doc-audit': ['../etc'] }
+  })
+  emptyMatcher = await mj.admin.updateProject({
+    name: pNum,
+    audit_matchers: {}
   })
 }
 
@@ -74,6 +79,7 @@ return {
   updateSuccess: updateP?.success,
   clearedMatchers: updateP?.project?.audit_matchers === undefined,
   invalidMatcherRejected: invalidMatcher?.success === false && invalidMatcher?.code === 'VALIDATION_ERROR',
+  emptyMatcherRejected: emptyMatcher?.success === false && emptyMatcher?.code === 'VALIDATION_ERROR',
   listCount: Object.keys(listP.projects ?? {}).length > 0,
   deleteSuccess: deleteP?.success
 }
@@ -88,6 +94,7 @@ return {
 | `updateSuccess`          | `true`   |
 | `clearedMatchers`        | `true`   |
 | `invalidMatcherRejected` | `true`   |
+| `emptyMatcherRejected`   | `true`   |
 | `listCount`              | `true`   |
 | `deleteSuccess`          | `true`   |
 

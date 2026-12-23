@@ -132,14 +132,18 @@ async function executeCreateEntry(
         wsId,
         projectNumber
     )
-    const vectorWarning = await indexCreatedEntry(context, progress, createdEntry)
+    const vectorWarning =
+        input.auto_index === false
+            ? (await sendProgress(progress, 2, 2, 'Entry created (Vector indexing skipped)'), undefined)
+            : await indexCreatedEntry(context, progress, createdEntry)
 
     // [INVARIANT] Stamp the team mirror with its personal origin (team-only column, migration 020).
     const teamShare = input.share_with_team
         ? await recordTeamShareOutcome(
               context,
               { ...entryInput, originPersonalId: id },
-              relationshipWarnings
+              relationshipWarnings,
+              input.auto_index
           )
         : { sharedWithTeam: false }
     const hasAnchors = resolvedAnchors !== undefined && resolvedAnchors.length > 0

@@ -36,7 +36,12 @@ export {
 
 const SESSION_SUMMARY_FENCE_RE = /^ {0,3}(`{3,}|~{3,})/
 
-function countSessionSummaryHeaders(content: string): { missing: boolean; duplicate: boolean } {
+/**
+ * Count required session-summary `## ` headings (exact, case-sensitive after
+ * `trimEnd()`), ignoring lines inside fenced code blocks (`` ``` `` / `~~~`).
+ * Shared by `CreateEntrySchema` and `TeamCreateEntrySchema`.
+ */
+export function countSessionSummaryHeaders(content: string): { missing: boolean; duplicate: boolean } {
     let accomplished = 0
     let unfinished = 0
     let context = 0
@@ -104,6 +109,7 @@ export const CreateEntrySchema = z.preprocess(
         }).strict()).max(100).optional(),
         share_with_team: z.boolean().optional().default(false),
         auto_link: z.boolean().optional(),
+        auto_index: z.boolean().optional(),
         auto_context: z.string().max(100_000).optional(),
         session_id: z.string().max(255).optional(),
         relationships: z.array(
@@ -238,6 +244,10 @@ export const CreateEntrySchemaMcp = z.preprocess(
             .describe(
                 'When true and relationships is omitted, automatically links up to 2 high-confidence same-session or shared-anchor entries (parity with CLI --auto-link).'
             ),
+        auto_index: z
+            .boolean()
+            .optional()
+            .describe('Automatically index entry for semantic search (default: true). Pass false to skip vector indexing.'),
         auto_context: z.string().optional().describe('JSON string with structured metadata. Used for session-commits context.'),
         session_id: z.string().optional().describe('Agent session ID for thread isolation (usually conversation ID).'),
         relationships: z.array(
