@@ -114,7 +114,7 @@ function redactSecrets(text) {
   return text
     .replace(/Bearer\s+[^\s"']+/gi, 'Bearer [REDACTED]')
     .replace(/(authorization["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[REDACTED]')
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^@\s/]+@/gi, '$1[REDACTED]@')
+    .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}:\/\/)[^@\s/]+@/gi, '$1[REDACTED]@')
     .replace(/\b(?:sk|ghp|gho|ghu|ghs|ghr|xox[baprs])[-_][A-Za-z0-9_-]{8,}\b/g, '[REDACTED]');
 }
 
@@ -218,17 +218,36 @@ function handlePostToolUse(event) {
   try {
     const resolved = path.resolve(logPath.trim());
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
-    const flags =
+    const preLstat = fs.lstatSync(resolved, { bigint: true, throwIfNoEntry: false });
+    if (preLstat !== undefined && (preLstat.isSymbolicLink() || !preLstat.isFile())) {
+      return {};
+    }
+    const baseFlags =
       fs.constants.O_WRONLY |
-      fs.constants.O_CREAT |
       fs.constants.O_APPEND |
       (fs.constants.O_NOFOLLOW ?? 0);
+    const flags =
+      preLstat === undefined
+        ? baseFlags | fs.constants.O_CREAT | fs.constants.O_EXCL
+        : baseFlags;
     fd = fs.openSync(resolved, flags, 0o600);
-    if (!fs.fstatSync(fd).isFile()) return {};
+    const postStat = fs.fstatSync(fd, { bigint: true });
+    if (
+      !postStat.isFile() ||
+      (preLstat !== undefined && (postStat.dev !== preLstat.dev || postStat.ino !== preLstat.ino))
+    ) {
+      return {};
+    }
+    if (process.platform !== 'win32') {
+      fs.fchmodSync(fd, 0o600);
+    }
     const record = JSON.stringify({
       timestamp: new Date().toISOString(),
       tool: typeof event.tool_name === 'string' ? event.tool_name : 'unknown',
-      error: typeof result.error === 'string' ? redactSecrets(result.error).slice(0, 300) : 'tool_failure',
+      error:
+        typeof result.error === 'string'
+          ? redactSecrets(result.error.slice(0, 4096)).slice(0, 300)
+          : 'tool_failure',
     });
     fs.writeSync(fd, `${record}\n`, undefined, 'utf8');
   } catch {

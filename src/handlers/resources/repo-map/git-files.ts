@@ -106,6 +106,26 @@ async function isGitDirTargetContainedAsync(
 }
 
 /**
+ * [BOUNDARY] Verify a pre-stat'd `<canonicalRoot>/.git` entry is a non-symlink directory
+ * or a safe `.git` file whose `gitdir:` target passes Win32 UNC/device/ADS/DOS-name checks
+ * and resolves inside `canonicalRoot` (or an explicitly allowed IO root).
+ */
+export async function verifySafeLocalGitRootFromStatAsync(
+    canonicalRoot: string,
+    dotGitStat: fs.Stats,
+    allowedIoRoots?: readonly string[]
+): Promise<boolean> {
+    if (dotGitStat.isSymbolicLink()) return false
+    if (dotGitStat.isDirectory()) return true
+    if (!dotGitStat.isFile() || dotGitStat.size > GIT_DIR_FILE_MAX_BYTES) return false
+    const content = await readBoundedGitDirFileAsync(path.join(canonicalRoot, '.git'))
+    if (content === null) return false
+    const rawTarget = parseSafeGitDirTarget(content)
+    if (rawTarget === null) return false
+    return isGitDirTargetContainedAsync(canonicalRoot, rawTarget, allowedIoRoots)
+}
+
+/**
  * [BOUNDARY] Verify `<repoRoot>/.git` is a non-symlink directory or a safe `.git` file
  * whose `gitdir:` target passes Win32 UNC/device/ADS/DOS-name checks and resolves inside
  * `repoRoot` (or an explicitly allowed IO root). Returns the canonical root path or `null`.
@@ -123,15 +143,8 @@ export async function resolveSafeLocalGitRootAsync(
     } catch {
         return null
     }
-    if (st.isSymbolicLink()) return null
-    if (st.isDirectory()) return canonicalRoot
-    if (!st.isFile() || st.size > GIT_DIR_FILE_MAX_BYTES) return null
-    const content = await readBoundedGitDirFileAsync(path.join(canonicalRoot, '.git'))
-    if (content === null) return null
-    const rawTarget = parseSafeGitDirTarget(content)
-    if (rawTarget === null) return null
-    const contained = await isGitDirTargetContainedAsync(canonicalRoot, rawTarget, allowedIoRoots)
-    return contained ? canonicalRoot : null
+    const safe = await verifySafeLocalGitRootFromStatAsync(canonicalRoot, st, allowedIoRoots)
+    return safe ? canonicalRoot : null
 }
 
 /** Boolean wrapper around `resolveSafeLocalGitRootAsync`. */

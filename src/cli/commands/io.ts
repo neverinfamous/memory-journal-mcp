@@ -58,7 +58,10 @@ export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>
             process.stderr.write('JSON export failed: Workspace cannot be blank.\n')
             process.exit(1)
         }
-        if (options.workspace?.trim() === '*') {
+        if (
+            options.workspace?.trim() === '*' ||
+            (options.workspace === undefined && options.defaultWorkspaceId?.trim() === '*')
+        ) {
             process.stderr.write("JSON export failed: Workspace '*' cannot be used for a single-file export.\n")
             process.exit(1)
         }
@@ -79,6 +82,9 @@ export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>
             options.defaultProject,
             serverOptions
         )
+        if (workspaceId === '*') {
+            throw new Error("Workspace '*' cannot be used for a single-file export.")
+        }
         const entries = fetchAllWorkspaceEntries(db, workspaceId, projectNumber)
 
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
@@ -113,7 +119,10 @@ export async function exportMarkdownAction(options: z.infer<typeof exportMarkdow
             process.stderr.write('Markdown export failed: Workspace cannot be blank.\n')
             process.exit(1)
         }
-        if (options.workspace?.trim() === '*') {
+        if (
+            options.workspace?.trim() === '*' ||
+            (options.workspace === undefined && options.defaultWorkspaceId?.trim() === '*')
+        ) {
             process.stderr.write("Markdown export failed: Workspace '*' cannot be used for a single-directory export.\n")
             process.exit(1)
         }
@@ -133,6 +142,9 @@ export async function exportMarkdownAction(options: z.infer<typeof exportMarkdow
             options.defaultProject,
             serverOptions
         )
+        if (workspaceId === '*') {
+            throw new Error("Workspace '*' cannot be used for a single-directory export.")
+        }
         const entries = fetchAllWorkspaceEntries(db, workspaceId, projectNumber)
         
         const exportable = entries.map(e => ({

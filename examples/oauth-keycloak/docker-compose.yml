@@ -33,8 +33,8 @@ services:
     volumes:
       - ./realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
     ports:
-      - '${KC_HOST_PORT:-8080}:8080'
-      - '${MCP_HOST_PORT:-3000}:3000'
+      - '127.0.0.1:${KC_HOST_PORT:-8080}:8080'
+      - '127.0.0.1:${MCP_HOST_PORT:-3000}:3000'
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 1024m
@@ -88,6 +88,13 @@ services:
       - METRICS_EXPORT=prometheus
     volumes:
       - mj_oauth_data:/app/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
     restart: unless-stopped
     stop_grace_period: 15s
     mem_limit: 1024m

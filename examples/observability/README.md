@@ -28,7 +28,8 @@ Because the standalone Prometheus metrics server enforces fail-closed authentica
 
 ```bash
 TOKEN=$(openssl rand -hex 32)
-printf 'MCP_AUTH_TOKEN=%s\nGF_ADMIN_PASSWORD=admin\nDD_REPORTED_HOSTNAME=memory-journal-mcp-host\n' "$TOKEN" > examples/observability/.env
+GF_PASS=$(openssl rand -hex 16)
+printf 'MCP_AUTH_TOKEN=%s\nGF_ADMIN_PASSWORD=%s\nDD_REPORTED_HOSTNAME=memory-journal-mcp-host\n' "$TOKEN" "$GF_PASS" > examples/observability/.env
 printf '%s' "$TOKEN" > examples/observability/metrics.token
 ```
 

@@ -207,13 +207,15 @@ function validateVendorLibraries(
   const unresolved = new Map<string, Set<string>>();
   const existingTargets = new Set<string>(stagedPaths);
   const missingTargets = new Set<string>();
+  const vendorRoot = resolve(join(cwd, 'src', 'vendor'));
   for (const lib of libsToSync) {
     const libConfig = manifest.libs[lib];
     if (libConfig === undefined) continue;
-    const libRoot = resolve(join(cwd, 'src', 'vendor', lib));
+    const libRoot = resolveContainmentPath(vendorRoot, lib, 'Vendor library path', 'src/vendor', lib);
     for (const file of libConfig.files) {
       if (!file.endsWith('.ts')) continue;
-      const filePath = resolve(join(libRoot, file));
+      const filePath = resolveContainmentPath(libRoot, file, 'Vendor file path', `src/vendor/${lib}`, file);
+      if (!stagedTsSources?.has(filePath)) assertNoSymlinkInSubpath(vendorRoot, filePath, `vendor file ${lib}`);
       const source = stagedTsSources?.get(filePath) ?? readFileSync(filePath, 'utf8');
       const { relative: relativeSpecifiers, packages } = classifyVendorSpecifiers(
         source,
@@ -242,13 +244,15 @@ function validateVendorLibraries(
 function findVendorDocsAndMissingFiles(cwd: string, libsToSync: string[], manifest: VendorManifest): { missingFiles: string[]; nonNeutralDocs: string[] } {
   const missingFiles: string[] = [];
   const nonNeutralDocs: string[] = [];
+  const vendorRoot = resolve(join(cwd, 'src', 'vendor'));
   for (const lib of libsToSync) {
     const libConfig = manifest.libs[lib];
     if (libConfig === undefined) continue;
+    const libRoot = resolveContainmentPath(vendorRoot, lib, 'Vendor library path', 'src/vendor', lib);
     for (const file of libConfig.files) {
-      const filePath = resolve(join(cwd, 'src', 'vendor', lib, file));
+      const filePath = resolveContainmentPath(libRoot, file, 'Vendor file path', `src/vendor/${lib}`, file);
+      const st = assertNoSymlinkInSubpath(vendorRoot, filePath, `vendor file ${lib}`);
       const normalized = `${lib}/${file.replace(/\\/g, '/')}`;
-      const st = statSync(filePath, { throwIfNoEntry: false });
       if (st === undefined || !st.isFile()) { missingFiles.push(normalized); continue; }
       if (file.endsWith('.md') && hasHostScriptReferences(readFileSync(filePath, 'utf8'))) nonNeutralDocs.push(normalized);
     }

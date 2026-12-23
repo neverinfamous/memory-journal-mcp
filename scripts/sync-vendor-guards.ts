@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 
@@ -194,7 +194,7 @@ function resolveGitDirFast(cwd: string): string | null {
  * Reject symlinks anywhere along `rootDir` -> `targetPath` (inclusive) so an intermediate
  * symlinked directory cannot bypass leaf `lstatSync` containment checks.
  */
-export function assertNoSymlinkInSubpath(rootDir: string, targetPath: string, label: string): void {
+export function assertNoSymlinkInSubpath(rootDir: string, targetPath: string, label: string): Stats | undefined {
   const resolvedRoot = resolve(rootDir);
   const resolvedTarget = resolve(targetPath);
   const rel = relative(resolvedRoot, resolvedTarget);
@@ -205,17 +205,20 @@ export function assertNoSymlinkInSubpath(rootDir: string, targetPath: string, la
   if (rootStat?.isSymbolicLink() === true) {
     throw new Error(`Refusing symbolic link at ${label} root: ${resolvedRoot}`);
   }
-  if (rel === '') return;
+  if (rel === '') return rootStat;
   let current = resolvedRoot;
+  let leafStat: Stats | undefined;
   for (const segment of rel.split(sep)) {
     if (segment === '' || segment === '.') continue;
     current = join(current, segment);
     const st = lstatSync(current, { throwIfNoEntry: false });
-    if (st === undefined) break;
+    if (st === undefined) return undefined;
     if (st.isSymbolicLink()) {
       throw new Error(`Refusing symbolic link in ${label}: ${current}`);
     }
+    leafStat = st;
   }
+  return leafStat;
 }
 
 /**

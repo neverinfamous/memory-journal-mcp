@@ -363,4 +363,21 @@ describe('sync-vendor workflow enhancements', () => {
       runSyncVendor(['--upstream-root', upstream, '--lib', 'demo-lib', '--metadata-only'], downstream)
     ).toThrow(/Refusing --metadata-only sync: vendored file content drift detected/i);
   });
+
+  it('rejects VENDOR.json path traversal in --check mode', () => {
+    const { upstream, downstream } = cloneSeededRepos(makeTempDir);
+    writeFileSync(path.join(downstream, 'src', 'vendor', 'escape.ts'), 'export const bad = true;\n', 'utf8');
+    writeFileSync(
+      path.join(downstream, 'src', 'vendor', 'VENDOR.json'),
+      JSON.stringify(
+        { libs: { 'demo-lib': { source: 'src-lib', files: ['../escape.ts'] } } },
+        null,
+        2
+      ) + '\n',
+      'utf8'
+    );
+    expect(() => runSyncVendor(['--check', '--upstream-root', upstream], downstream)).toThrow(
+      /escapes|containment|traversal/i
+    );
+  });
 });

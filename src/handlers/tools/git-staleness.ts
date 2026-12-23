@@ -7,7 +7,8 @@ const execFileAsync = promisify(execFile)
 import type { AnchorStatus, ToolContext, ToolHandlerConfig } from '../../types/index.js'
 import type { DownstreamImpactEntry, IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
-import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
+import { assertSafeDirectoryPathAsync, fenceNonCanonicalRefOrKey, PathTraversalError } from '../../utils/security-utils.js'
+import { verifySafeLocalGitRootFromStatAsync } from '../resources/repo-map/git-files.js'
 import { ValidationError, ResourceNotFoundError } from '../../types/errors.js'
 import {
     findCanonicalRegistryKey,
@@ -74,7 +75,9 @@ export async function readLatestGitTag(cwd: string): Promise<string | null> {
         if (combined.includes('No names found')) return null
         if (/not a git repository/i.test(combined)) {
             throw new ValidationError(
-                `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
+                isEffectiveNetworkTransport(undefined)
+                    ? 'Git command failed because the target path is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.'
+                    : `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
             )
         }
         throw err
@@ -257,7 +260,8 @@ async function resolveStalenessWorkspaceRoot(
     wsId: string,
     rawWs: string | undefined,
     registry: ToolHandlerConfig['projectRegistry'] | undefined,
-    networkTransport: boolean
+    networkTransport: boolean,
+    allowedIoRoots?: readonly string[]
 ): Promise<{ registryPath: string; precomputedRealRoot: string } | null> {
     const canonicalWs = findCanonicalRegistryKey(wsId, registry) ?? wsId
     const registryPath = registry?.[canonicalWs]?.path
@@ -274,6 +278,41 @@ async function resolveStalenessWorkspaceRoot(
                     : `Registered repository path for workspace '${wsId}' does not exist: ${registryPath}`
                 : `No registered repository path for workspace '${wsId}'. Register the project path before checking its anchors.`
         )
+    }
+    if (allowedIoRoots !== undefined && allowedIoRoots.length > 0) {
+        try {
+            await assertSafeDirectoryPathAsync(precomputedRealRoot, [...allowedIoRoots])
+        } catch (err: unknown) {
+            if (!(err instanceof PathTraversalError)) throw err
+            if (rawWs?.trim() === '*') return null
+            throw new ValidationError(
+                networkTransport
+                    ? `Registered repository path for workspace '${wsId}' is outside allowed IO roots.`
+                    : `Registered repository path for workspace '${wsId}' is outside allowed IO roots: ${registryPath}`
+            )
+        }
+    }
+    let dotGitStat: fs.Stats | null | 'error'
+    try {
+        dotGitStat = await fs.promises.lstat(path.join(precomputedRealRoot, '.git'))
+    } catch (err: unknown) {
+        dotGitStat =
+            typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT'
+                ? null
+                : 'error'
+    }
+    if (dotGitStat !== null) {
+        const isSafe =
+            dotGitStat !== 'error' &&
+            (await verifySafeLocalGitRootFromStatAsync(precomputedRealRoot, dotGitStat, allowedIoRoots))
+        if (!isSafe) {
+            if (rawWs?.trim() === '*') return null
+            throw new ValidationError(
+                networkTransport
+                    ? `Registered repository path for workspace '${wsId}' has an unsafe .git configuration.`
+                    : `Registered repository path for workspace '${wsId}' has an unsafe .git configuration: ${registryPath}`
+            )
+        }
     }
     return { registryPath, precomputedRealRoot }
 }
@@ -313,7 +352,7 @@ export async function evaluateWorkspaceAnchors(
         includeDownstreamImpact = false, registry, allowedIoRoots, networkTransport = false, maxRecentEntries,
         maxCommitsPerAnchor = 25, countCommitsSince, prefetchCommitsSince,
     } = options
-    const rootInfo = await resolveStalenessWorkspaceRoot(wsId, rawWs, registry, networkTransport)
+    const rootInfo = await resolveStalenessWorkspaceRoot(wsId, rawWs, registry, networkTransport, allowedIoRoots)
     if (rootInfo === null) return { rows: [], skipped: true }
     const { registryPath, precomputedRealRoot } = rootInfo
 

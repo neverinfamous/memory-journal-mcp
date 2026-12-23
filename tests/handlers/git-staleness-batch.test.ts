@@ -4,7 +4,8 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as crypto from 'node:crypto'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import { runCheckEntryStaleness } from '../../src/handlers/tools/git-staleness.js'
+import { readLatestGitTag, runCheckEntryStaleness } from '../../src/handlers/tools/git-staleness.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
 import type { ToolContext } from '../../src/types/index.js'
 
 describe('check_entry_staleness batch entry_ids and status_filter', () => {
@@ -242,5 +243,39 @@ describe('check_entry_staleness batch entry_ids and status_filter', () => {
         )) as { success: boolean; code: string }
         expect(conflict.success).toBe(false)
         expect(conflict.code).toBe('VALIDATION_ERROR')
+    })
+
+    it('omits host cwd from readLatestGitTag errors on network transport', async () => {
+        await expect(
+            requestContextStorage.run({ networkTransport: true }, () => readLatestGitTag(tmpDir))
+        ).rejects.toSatisfy((err: unknown) => {
+            const message = err instanceof Error ? err.message : String(err)
+            return message.includes('not a valid git repository') && !message.includes(tmpDir)
+        })
+    })
+
+    it('rejects workspace roots with an escaping .git gitdir pointer before running git', async () => {
+        const outsideDir = fs.mkdtempSync(
+            path.join(os.tmpdir(), `mj-stale-outside-${crypto.randomUUID()}-`)
+        )
+        try {
+            fs.writeFileSync(path.join(tmpDir, '.git'), `gitdir: ${outsideDir}\n`, 'utf8')
+            const entry = db.createEntry({
+                content: 'Escaping gitdir test',
+                workspaceId: 'ws-a',
+                projectNumber: 1,
+                anchors: [{ anchorPath: 'a.ts', anchorType: 'file' }],
+            })
+            const res = (await runCheckEntryStaleness(
+                { entry_id: entry.id, workspace_id: 'ws-a' },
+                makeContext(),
+                async () => 0
+            )) as { success: boolean; code?: string; error?: string }
+            expect(res.success).toBe(false)
+            expect(res.code).toBe('VALIDATION_ERROR')
+            expect(res.error).toContain('unsafe .git configuration')
+        } finally {
+            fs.rmSync(outsideDir, { recursive: true, force: true })
+        }
     })
 })
