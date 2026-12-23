@@ -151,7 +151,7 @@ services:
       - mj-monitoring-net
 
   grafana:
-    image: grafana/grafana:13.4.0
+    image: grafana/grafana:13.4.1
     container_name: mj-monitoring-grafana
     restart: unless-stopped
     stop_grace_period: 30s

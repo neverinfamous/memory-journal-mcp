@@ -4,7 +4,7 @@ services:
   # MONITORING & TOOLS
   # ==========================================
   dozzle:
-    image: amir20/dozzle:v11.6.4
+    image: amir20/dozzle:v11.6.5
     container_name: mj-dozzle
     restart: unless-stopped
     ports:
@@ -50,7 +50,7 @@ services:
       retries: 3
 
   grafana:
-    image: grafana/grafana:13.4.0
+    image: grafana/grafana:13.4.1
     container_name: mj-grafana
     restart: unless-stopped
     ports:
@@ -117,7 +117,7 @@ services:
   # Required host namespaces/caps (`SYS_ADMIN`, `pid: host`, `cgroup: host`) for eBPF NPM;
   # publishes zero host ports and mounts `/sys/kernel/debug` read-only.
   datadog-unified:
-    image: gcr.io/datadoghq/agent:7.86.3
+    image: gcr.io/datadoghq/agent:7.87.0
     container_name: mj-datadog-unified
     profiles: ["datadog"]
     restart: unless-stopped
