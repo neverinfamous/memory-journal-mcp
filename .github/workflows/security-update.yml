@@ -15,8 +15,6 @@ on:
 
 permissions:
   contents: read
-  security-events: write
-  issues: write
 
 concurrency:
   group: security-update-${{ github.ref }}
@@ -24,6 +22,10 @@ concurrency:
 jobs:
   security-scan:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+      issues: write
 
     steps:
       - name: Checkout repository
