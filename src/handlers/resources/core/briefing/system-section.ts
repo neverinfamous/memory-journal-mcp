@@ -90,7 +90,7 @@ export interface SystemContext {
 
 const UNIT_TESTS_BADGE_RE = /(?<!E2E[_ ]|E2E%20|E2E)Tests-(\d+)[_ %]*(passed|%20passed)/i
 const E2E_TESTS_BADGE_RE = /E2E(?:[_ ]|%20)*Tests-(\d+)[_ %]*(passed|%20passed)/i
-const COVERAGE_BADGE_RE = /Coverage-([0-9.]+)%25/i
+const COVERAGE_BADGE_RE = /Coverage-(\d+(?:\.\d+)?)%25/i
 
 /**
  * Parse README.md badge lines for test counts and coverage.
@@ -98,7 +98,7 @@ const COVERAGE_BADGE_RE = /Coverage-([0-9.]+)%25/i
  * Looks for shields.io badge patterns:
  * - `Tests-(\d+)_passed` or `Tests-(\d+)%20passed`
  * - `E2E_Tests-(\d+)_passed` or `E2E%20Tests-(\d+)_passed`
- * - `Coverage-([0-9.]+)%25`
+ * - `Coverage-(\d+(?:\.\d+)?)%25`
  */
 export function parseTestHealth(content: string): TestHealth | null {
     const unitMatch = UNIT_TESTS_BADGE_RE.exec(content)
@@ -107,10 +107,11 @@ export function parseTestHealth(content: string): TestHealth | null {
 
     if (!unitMatch?.[1] && !e2eMatch?.[1] && !coverageMatch?.[1]) return null
 
+    const parsedCov = coverageMatch?.[1] ? parseFloat(coverageMatch[1]) : 0
     return {
         unitTests: unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0,
         e2eTests: e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0,
-        coverage: coverageMatch?.[1] ? parseFloat(coverageMatch[1]) : 0,
+        coverage: Number.isFinite(parsedCov) ? parsedCov : 0,
     }
 }
 
@@ -258,7 +259,10 @@ async function parseCoverageSummaryHealthAsync(
     const total = isRecord(summary) ? summary['total'] : undefined
     const lines = isRecord(total) ? total['lines'] : undefined
     const pct = isRecord(lines) ? lines['pct'] : undefined
-    const coverage = typeof pct === 'number' ? pct : 0
+    if (typeof pct !== 'number' || !Number.isFinite(pct)) {
+        return { health: null, hadError: false }
+    }
+    const coverage = pct
     let unitTests = 0
     let e2eTests = 0
     let hadError = false

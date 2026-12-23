@@ -106,7 +106,13 @@ export function parseGitCommitLines(
         .map((l) => l.trim())
         .filter(Boolean)
 
-    const cap = Math.max(1, commitCount)
+    if (!Number.isFinite(commitCount) || commitCount <= 0) {
+        return {
+            stats: { total: 0, highImpact: 0, lowImpact: 0, avgConfidence: 1.0 },
+            commits: [],
+        }
+    }
+    const cap = commitCount
     let highImpact = 0
     let lowImpact = 0
 
@@ -294,6 +300,33 @@ export async function readCodeMapPathAsync(root: string | null): Promise<string 
     return checks.find((p): p is NonNullable<typeof p> => p !== null) ?? null
 }
 
+async function readOpenedBoundedFileAsync(
+    realTarget: string,
+    maxBytes: number,
+    mode: 'prefix' | 'exact'
+): Promise<string | null> {
+    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
+    let handle: fsPromises.FileHandle
+    try {
+        handle = await fsPromises.open(realTarget, fs.constants.O_RDONLY | noFollow)
+    } catch (error: unknown) {
+        if (isMissingPathError(error)) return null
+        throw error
+    }
+    try {
+        const openedStat = await handle.stat()
+        if (!openedStat.isFile()) return null
+        if (mode === 'exact' && openedStat.size > maxBytes) return null
+        const readLen = Math.min(maxBytes, Math.max(0, openedStat.size))
+        if (readLen === 0) return ''
+        const buf = Buffer.allocUnsafe(readLen)
+        const { bytesRead } = await handle.read(buf, 0, readLen, 0)
+        return buf.toString('utf-8', 0, bytesRead)
+    } finally {
+        await Promise.resolve(handle.close()).catch(() => undefined)
+    }
+}
+
 /**
  * Safely read at most `maxBytes` from a non-symlink regular file under `root`
  * without excluding `.test-output` or `coverage` via `IGNORED_DIR_NAMES`.
@@ -362,26 +395,7 @@ export async function readContainedBoundedFileAsync(
     }
     if (!isPathContained(canonicalRoot, realTarget)) return null
 
-    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
-    let handle: fsPromises.FileHandle
-    try {
-        handle = await fsPromises.open(realTarget, fs.constants.O_RDONLY | noFollow)
-    } catch (error: unknown) {
-        if (isMissingPathError(error)) return null
-        throw error
-    }
-    try {
-        const openedStat = await handle.stat()
-        if (!openedStat.isFile()) return null
-        if (mode === 'exact' && openedStat.size > maxBytes) return null
-        const readLen = Math.min(maxBytes, Math.max(0, openedStat.size))
-        if (readLen === 0) return ''
-        const buf = Buffer.allocUnsafe(readLen)
-        const { bytesRead } = await handle.read(buf, 0, readLen, 0)
-        return buf.toString('utf-8', 0, bytesRead)
-    } finally {
-        await Promise.resolve(handle.close()).catch(() => undefined)
-    }
+    return readOpenedBoundedFileAsync(realTarget, maxBytes, mode)
 }
 
 /** Read `.test-output/health-status.json` `ok` flag (null when absent/invalid). */

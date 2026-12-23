@@ -199,9 +199,14 @@ function resolveProbeDbAndWorkspace(
     if (rawConfigPath === '') return EMPTY_PROBE_LOCATION
     const hasExplicitConfig = rawConfigPath !== undefined
     if (hasExplicitConfig && !isSafeCliPath(rawConfigPath)) return EMPTY_PROBE_LOCATION
-    const resolvedConfigFile = hasExplicitConfig
-        ? path.resolve(request.cwd, rawConfigPath)
-        : discoverDefaultConfigPath(request.cwd, env)
+    let resolvedConfigFile: string
+    try {
+        resolvedConfigFile = hasExplicitConfig
+            ? path.resolve(request.cwd, rawConfigPath)
+            : discoverDefaultConfigPath(request.cwd, env)
+    } catch {
+        return EMPTY_PROBE_LOCATION
+    }
     if (!isSafeCliPath(resolvedConfigFile) || hasSymlinkAncestorSync(resolvedConfigFile)) {
         return EMPTY_PROBE_LOCATION
     }

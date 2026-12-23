@@ -125,7 +125,13 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
         return preCached.parsed
     }
 
-    const preStat = fs.lstatSync(resolved, { throwIfNoEntry: false, bigint: true })
+    let preStat: fs.BigIntStats | undefined
+    try {
+        preStat = fs.lstatSync(resolved, { throwIfNoEntry: false, bigint: true })
+    } catch (err) {
+        registryFileCache.delete(resolved)
+        throw err
+    }
     if (preStat === undefined) {
         setRegistryFileCacheEntry(resolved, { mtimeMs: -1, size: -1, checkedAtMs: now, parsed: undefined })
         return undefined

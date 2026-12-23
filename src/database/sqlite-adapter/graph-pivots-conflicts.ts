@@ -250,7 +250,7 @@ export function queryDownstreamImpact(
         (a, b) =>
             b.entry_id - a.entry_id ||
             b.source_entry_id - a.source_entry_id ||
-            a.relationship_type.localeCompare(b.relationship_type)
+            (a.relationship_type < b.relationship_type ? -1 : a.relationship_type > b.relationship_type ? 1 : 0)
     )
     return collected.slice(0, limit)
 }
