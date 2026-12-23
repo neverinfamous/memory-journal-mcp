@@ -267,6 +267,7 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
     if (options.dumpConfig === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
         dumpConfigAndExit(dumpConfigPayload ?? serverOptions)
+        return
     }
     let db: Awaited<ReturnType<typeof getDb>>['db'] | undefined
     let exitCode = 0

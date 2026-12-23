@@ -62,6 +62,7 @@ export async function serveAction(options: z.infer<typeof serveSchema>, command:
 
     if (options.dumpConfig === true) {
         dumpConfigAndExit(dumpConfigPayload)
+        return
     }
 
     logger.info('Starting Memory Journal MCP Server', {

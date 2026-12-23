@@ -238,6 +238,7 @@ async function runCreateEntry(
                 preResolved.dumpConfigPayload,
                 inProcess ? { exit: () => { throw new CliExitError(0) } } : undefined
             )
+            return undefined
         }
         const { content, payload } = await loadCliEntryContentAndPayload(options, preResolved.serverOptions)
         const resolvedWs = validateCliCreateScope(payload)

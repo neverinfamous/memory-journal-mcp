@@ -78,6 +78,7 @@ export async function getCliCommandDb(
     if (options['dumpConfig'] === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
         dumpConfigAndExit(dumpConfigPayload ?? serverOptions, { exit: failExit })
+        return failExit(0)
     }
 
     const explicitTeamDbSource =

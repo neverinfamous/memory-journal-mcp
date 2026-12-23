@@ -405,7 +405,7 @@ async function resolveAgentSelection(
 
 export async function initAction(options: InitCommandOptions, command: Command): Promise<void> {
     try {
-        handleLightweightDumpConfig(options, command)
+        if (handleLightweightDumpConfig(options, command)) return
         const agent = await resolveAgentSelection(options, command)
         const result = executeInitOnboarding(agent, options)
 

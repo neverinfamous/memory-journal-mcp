@@ -322,6 +322,7 @@ export async function auditAction(options: z.infer<typeof auditSchema>, command:
         }
         if (options.dumpConfig === true) {
             dumpConfigAndExit(dumpConfigPayload)
+            return
         }
 
         if (options.tool?.trim() === '') {

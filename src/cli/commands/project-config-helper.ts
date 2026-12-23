@@ -287,8 +287,8 @@ export function loadAndValidateProjectRegistry(
 export function handleLightweightDumpConfig(
     options: Record<string, unknown>,
     command: Command
-): void {
-    if (options['dumpConfig'] !== true) return
+): boolean {
+    if (options['dumpConfig'] !== true) return false
     const { dumpConfigPayload, configErrors } = withIsolatedProjectConfigEnv(
         options,
         (cliConfigPath) => {
@@ -317,6 +317,7 @@ export function handleLightweightDumpConfig(
         process.exit(1)
     }
     dumpConfigAndExit(dumpConfigPayload)
+    return true
 }
 
 export interface PlannedProjectRegistration {
