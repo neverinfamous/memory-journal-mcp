@@ -15,7 +15,7 @@ const E2E_DIR = resolve(import.meta.dirname, '../e2e')
 const KNOWN_UNCOVERED_BASELINE = ['list_projects', 'team_list_members'] as const
 
 describe('E2E tool coverage gate', () => {
-    it('does not regress uncovered TOOL_GROUPS tools beyond known baseline (114/116)', () => {
+    it('does not regress uncovered TOOL_GROUPS tools beyond known baseline (115/117)', () => {
         const files = readdirSync(E2E_DIR)
             .filter((f) => f.endsWith('.spec.ts'))
             .sort()

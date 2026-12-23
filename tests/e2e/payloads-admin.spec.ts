@@ -1,8 +1,9 @@
 /**
  * Payload Contract Tests: Admin
  *
- * Validates response shapes for 5 admin tools:
- * update_entry, delete_entry, merge_tags, rebuild_vector_index, add_to_vector_index.
+ * Validates response shapes for admin tools:
+ * update_entry, delete_entry, restore_entry, merge_tags, rebuild_vector_index,
+ * add_to_vector_index, update_configuration, get_consolidation_plan.
  */
 
 import { test, expect } from './test-fixture.js'
@@ -105,5 +106,24 @@ test.describe('Payload Contracts: Admin', () => {
         expect(payload.success).toBe(true)
         expect(Array.isArray(payload.updated)).toBe(true)
         expect(payload.updated).toContain('briefing_entries')
+    })
+
+    test('get_consolidation_plan returns structured plan and rejects blank workspace_id', async () => {
+        const payload = await callToolAndParse(client, 'get_consolidation_plan', {
+            workspace_id: 'default',
+            sample_limit: 5,
+        })
+        expectSuccess(payload)
+        expect(payload.success).toBe(true)
+        expect(payload.compactionBacklog).toBeDefined()
+        expect(payload.recentOrphans).toBeDefined()
+        expect(payload.synonymTagGroups).toBeDefined()
+        expect(payload.auditLedgerHealth).toBeDefined()
+
+        const invalid = await callToolAndParse(client, 'get_consolidation_plan', {
+            workspace_id: '   ',
+        })
+        expect(invalid.success).toBe(false)
+        expect(typeof invalid.error).toBe('string')
     })
 })
