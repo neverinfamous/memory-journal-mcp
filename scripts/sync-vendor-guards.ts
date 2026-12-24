@@ -97,7 +97,12 @@ function parseLockRecord(raw: string): SyncLockRecord | null {
   }
 }
 
-function inspectAndClearStaleLock(lockPath: string, isPidAlive: (pid: number) => boolean): void {
+function inspectAndClearStaleLock(
+  cwd: string,
+  lockPath: string,
+  isPidAlive: (pid: number) => boolean
+): void {
+  assertNoSymlinkInSubpath(cwd, lockPath, 'sync lock');
   const st = lstatSync(lockPath, { throwIfNoEntry: false });
   if (st === undefined) return;
   if (st.isSymbolicLink() || !st.isFile()) throw new Error(`Refusing non-regular sync lock at ${lockPath}`);
@@ -141,12 +146,13 @@ export function acquireSyncVendorLock(
 ): () => void {
   const lockPath = resolve(cwd, SYNC_LOCK_REL_PATH);
   const isPidAlive = options?.isPidAlive ?? defaultIsPidAlive;
+  assertNoSymlinkInSubpath(cwd, lockPath, 'sync lock');
   mkdirSync(dirname(lockPath), { recursive: true });
   const recordJson =
     JSON.stringify({ pid: process.pid, libs: [...libsToSync], createdAt: new Date().toISOString() }, null, 2) + '\n';
 
   if (!tryWriteLockExclusive(lockPath, recordJson)) {
-    inspectAndClearStaleLock(lockPath, isPidAlive);
+    inspectAndClearStaleLock(cwd, lockPath, isPidAlive);
     if (!tryWriteLockExclusive(lockPath, recordJson)) {
       throw new Error(`Concurrent lock contention at ${lockPath}; retry after active sync finishes.`);
     }
@@ -156,6 +162,7 @@ export function acquireSyncVendorLock(
   return (): void => {
     if (released) return;
     released = true;
+    assertNoSymlinkInSubpath(cwd, lockPath, 'sync lock');
     const st = lstatSync(lockPath, { throwIfNoEntry: false });
     if (st === undefined || st.isSymbolicLink() || !st.isFile()) return;
     let raw: string;

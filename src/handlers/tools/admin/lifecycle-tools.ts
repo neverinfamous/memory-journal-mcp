@@ -46,6 +46,7 @@ function resolveLifecyclePruneScope(
     return resolveAutoPruneScope(targetWs, targetProj, config?.projectRegistry, {
         runtime: config?.runtime,
         explicitWorkspace: hasExplicitWs,
+        ...(config?.allowedIoRoots !== undefined ? { allowedIoRoots: config.allowedIoRoots } : {}),
     })
 }
 

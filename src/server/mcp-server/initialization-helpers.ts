@@ -35,6 +35,7 @@ export async function runStartupAutoPrune(
         defaultProjectNumber?: number
         projectRegistry?: ServerOptions['projectRegistry']
         runtime?: ServerRuntime
+        allowedIoRoots?: readonly string[]
     }
 ): Promise<void> {
     const hasAutoPrune =
@@ -47,11 +48,19 @@ export async function runStartupAutoPrune(
     const defaultWorkspaceId = scope?.defaultWorkspaceId ?? options.defaultWorkspaceId
     const defaultProjectNumber = scope?.defaultProjectNumber ?? options.defaultProjectNumber
     const projectRegistry = scope?.projectRegistry ?? options.projectRegistry
+    const allowedIoRoots = scope?.allowedIoRoots ?? options.allowedIoRoots
+    const pruneScopeOptions =
+        scope?.runtime !== undefined || allowedIoRoots !== undefined
+            ? {
+                  ...(scope?.runtime !== undefined ? { runtime: scope.runtime } : {}),
+                  ...(allowedIoRoots !== undefined ? { allowedIoRoots } : {}),
+              }
+            : undefined
     const pruneScope = resolveAutoPruneScope(
         defaultWorkspaceId,
         defaultProjectNumber,
         projectRegistry,
-        scope?.runtime !== undefined ? { runtime: scope.runtime } : undefined
+        pruneScopeOptions
     )
     const pruneResult = await runAutoPrune(db, {
         archiveOlderThanDays: options.archiveOlderThanDays ?? 0,

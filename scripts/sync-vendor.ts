@@ -449,6 +449,8 @@ export function runSyncVendor(rawArgv?: readonly string[], cwdOverride?: string)
   if (v['metadata-only'] && (v.drift || v.check || v.stage || v['sync-manifest'] || v.test || v.verify || v['allow-dirty'])) {
     throw new Error('Cannot combine --metadata-only with --drift/--check/--stage/--sync-manifest/--test/--verify/--allow-dirty.');
   }
+  if (v.json && (v.check || v.test || v.verify)) throw new Error('Cannot combine --json with --check/--test/--verify.');
+  if (v['allow-dirty'] && (v.check || v.drift)) throw new Error('Cannot combine --allow-dirty with --check/--drift.');
   const cwd = cwdOverride ?? process.cwd(), vendorJsonPath = join(cwd, 'src', 'vendor', 'VENDOR.json');
   const rawLib = typeof v.lib === 'string' ? v.lib : undefined;
   const rawUpstream = typeof v['upstream-root'] === 'string' ? v['upstream-root'] : undefined;

@@ -311,16 +311,18 @@ export const TeamGetRecentSchema = z.preprocess(
 /** team_get_recent — relaxed */
 export const TeamGetRecentSchemaMcp = z.preprocess(
     preprocessTeamSortByOnly,
-    z.object({
-        limit: relaxedNumber().optional().default(10).describe('Maximum entries to return (1-500, default: 10)'),
-        cursor: z.string().optional().describe('Cursor for pagination'),
-        offset: relaxedNumber().optional().default(0).describe('Zero-based offset for pagination (used when cursor is not provided)'),
-        project_number: relaxedNumber().optional().describe('REQUIRED: project number to scope the query to.'),
-        workspace_id: z.string().optional().describe(WORKSPACE_DESC),
-        sort_by: z.string().optional().default('timestamp').describe(SORT_BY_DESC),
-        include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
-        exclude_tags: z.array(z.string().max(100)).max(50).optional().describe('Exclude entries having any of these tags'),
-    })
+    z
+        .object({
+            limit: relaxedNumber().optional().default(10).describe('Maximum entries to return (1-500, default: 10)'),
+            cursor: z.string().optional().describe('Cursor for pagination'),
+            offset: relaxedNumber().optional().default(0).describe('Zero-based offset for pagination (used when cursor is not provided)'),
+            project_number: relaxedNumber().optional().describe('REQUIRED: project number to scope the query to.'),
+            workspace_id: z.string().optional().describe(WORKSPACE_DESC),
+            sort_by: z.string().optional().default('timestamp').describe(SORT_BY_DESC),
+            include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
+            exclude_tags: z.array(z.string().max(100)).max(50).optional().describe('Exclude entries having any of these tags'),
+        })
+        .strict()
 )
 
 /** team_list_deleted_entries — strict */

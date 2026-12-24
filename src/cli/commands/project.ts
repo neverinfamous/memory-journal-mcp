@@ -19,7 +19,10 @@ import { validateProjectRegistryObject } from '../server-options-parsers.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
-import { assertRawCliPathBounds } from './cli-input-reader.js'
+import {
+    assertRawCliPathBounds,
+    assertSyntacticallySafeCliPath,
+} from './cli-input-reader.js'
 import {
     assertValidCliProjectedFileScope,
     handleLightweightDumpConfig,
@@ -137,6 +140,27 @@ function isValidExplicitProjectName(name: string): boolean {
     return name !== '' && name.trim() !== '' && name === name.trim() && !isForbiddenProjectKey(name)
 }
 
+function resolveValidatedProjectPath(rawPath: unknown, missingMessage: string): string {
+    if (typeof rawPath !== 'string' || rawPath.trim() === '') {
+        process.stderr.write(missingMessage)
+        process.exit(1)
+    }
+    const trimmedPath = rawPath.trim()
+    try {
+        assertRawCliPathBounds(rawPath, '--path')
+        assertSyntacticallySafeCliPath(trimmedPath, '--path')
+    } catch (e) {
+        process.stderr.write(`Invalid project path: ${formatCliError(e)}\n`)
+        process.exit(1)
+    }
+    const absPath = path.resolve(process.cwd(), trimmedPath)
+    if (!isValidProjectPath(absPath)) {
+        process.stderr.write(`Invalid or unsafe project path: '${formatCliError(absPath)}'.\n`)
+        process.exit(1)
+    }
+    return absPath
+}
+
 function validateAndRegisterProjectEntry(
     name: string,
     options: Record<string, unknown>,
@@ -146,22 +170,10 @@ function validateAndRegisterProjectEntry(
         process.stderr.write('Invalid project name.\n')
         process.exit(1)
     }
-    const rawPath = options['path']
-    if (typeof rawPath !== 'string' || rawPath.trim() === '') {
-        process.stderr.write('Project path is required (--path).\n')
-        process.exit(1)
-    }
-    try {
-        assertRawCliPathBounds(rawPath, '--path')
-    } catch (e) {
-        process.stderr.write(`Invalid project path: ${formatCliError(e)}\n`)
-        process.exit(1)
-    }
-    const absPath = path.resolve(process.cwd(), rawPath.trim())
-    if (!isValidProjectPath(absPath)) {
-        process.stderr.write(`Invalid or unsafe project path: '${formatCliError(absPath)}'.\n`)
-        process.exit(1)
-    }
+    const absPath = resolveValidatedProjectPath(
+        options['path'],
+        'Project path is required (--path).\n'
+    )
 
     const config = loadConfig(options)
     const registry = loadAndValidateProjectRegistry(config)
@@ -293,23 +305,10 @@ function applyProjectUpdateFields(
 ): { targetName: string; modified: boolean } {
     let modified = false
     if (options['path'] != null) {
-        const rawPath = options['path']
-        if (typeof rawPath !== 'string' || rawPath.trim() === '') {
-            process.stderr.write('Invalid project path (--path must be a non-empty string).\n')
-            process.exit(1)
-        }
-        try {
-            assertRawCliPathBounds(rawPath, '--path')
-        } catch (e) {
-            process.stderr.write(`Invalid project path: ${formatCliError(e)}\n`)
-            process.exit(1)
-        }
-        const absPath = path.resolve(process.cwd(), rawPath.trim())
-        if (!isValidProjectPath(absPath)) {
-            process.stderr.write(`Invalid or unsafe project path: '${formatCliError(absPath)}'.\n`)
-            process.exit(1)
-        }
-        project.path = absPath
+        project.path = resolveValidatedProjectPath(
+            options['path'],
+            'Invalid project path (--path must be a non-empty string).\n'
+        )
         modified = true
     }
 
