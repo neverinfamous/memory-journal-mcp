@@ -284,10 +284,10 @@ async function createCliAuditLogger(
     }
     const envAuditLog =
         process.env['AUDIT_LOG_PATH'] !== undefined && process.env['AUDIT_LOG_PATH'].trim() !== ''
-            ? process.env['AUDIT_LOG_PATH'].trim()
+            ? process.env['AUDIT_LOG_PATH']
             : process.env['MEMORY_JOURNAL_AUDIT_LOG'] !== undefined &&
                 process.env['MEMORY_JOURNAL_AUDIT_LOG'].trim() !== ''
-              ? process.env['MEMORY_JOURNAL_AUDIT_LOG'].trim()
+              ? process.env['MEMORY_JOURNAL_AUDIT_LOG']
               : undefined
     const rawAuditLog = isCliAuditLog
         ? options.auditLog

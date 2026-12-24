@@ -104,6 +104,7 @@ describe('CLI Program & Commands', () => {
     })
 
     afterEach(() => {
+        process.exitCode = undefined
         if (savedDbEnv !== undefined) process.env['DB_PATH'] = savedDbEnv
         else delete process.env['DB_PATH']
         if (savedTeamDbEnv !== undefined) process.env['TEAM_DB_PATH'] = savedTeamDbEnv
@@ -311,15 +312,35 @@ describe('CLI Program & Commands', () => {
             expect(results[0]?.tool).toBe('create_entry')
 
             // Missing auditLog should set process.exitCode = 1 (draining stderr cleanly)
+            const envCmd = new Command('test-cmd')
+            vi.spyOn(envCmd, 'getOptionValueSource').mockImplementation((key: string) =>
+                key === 'auditLog' ? 'default' : 'cli'
+            )
             const origEnv = process.env['MEMORY_JOURNAL_AUDIT_LOG']
+            const origAuditLogPath = process.env['AUDIT_LOG_PATH']
             const origExitCode = process.exitCode
             delete process.env['MEMORY_JOURNAL_AUDIT_LOG']
+            delete process.env['AUDIT_LOG_PATH']
             try {
-                await auditAction({ db: dbPath }, dummyCmd)
+                stderrOutput = []
+                await auditAction({ db: dbPath }, envCmd)
                 expect(process.exitCode).toBe(1)
+                expect(stderrOutput.join('')).toContain('Audit log path not configured')
+
+                // Leading/trailing control characters in AUDIT_LOG_PATH must fail closed
+                stderrOutput = []
+                process.exitCode = undefined
+                process.env['AUDIT_LOG_PATH'] = `\t${auditFile}`
+                await auditAction({ db: dbPath }, envCmd)
+                expect(process.exitCode).toBe(1)
+                expect(stderrOutput.join('')).toContain('control characters')
             } finally {
                 process.exitCode = origExitCode
                 if (origEnv !== undefined) process.env['MEMORY_JOURNAL_AUDIT_LOG'] = origEnv
+                else delete process.env['MEMORY_JOURNAL_AUDIT_LOG']
+                if (origAuditLogPath !== undefined)
+                    process.env['AUDIT_LOG_PATH'] = origAuditLogPath
+                else delete process.env['AUDIT_LOG_PATH']
             }
         })
 
@@ -497,6 +518,7 @@ describe('CLI Program & Commands', () => {
             expect(mockCreateServer).toHaveBeenCalledTimes(1)
 
             // Placeholder secret detection should exit(1)
+            const origAuthToken = process.env['MCP_AUTH_TOKEN']
             process.env['MCP_AUTH_TOKEN'] = 'CHANGEME_DEFAULT'
             try {
                 await expect(serveAction({ db: dbPath }, dummyCmd)).rejects.toThrow(
@@ -504,7 +526,8 @@ describe('CLI Program & Commands', () => {
                 )
                 expect(stderrOutput.join('')).toContain('Insecure configuration detected')
             } finally {
-                delete process.env['MCP_AUTH_TOKEN']
+                if (origAuthToken !== undefined) process.env['MCP_AUTH_TOKEN'] = origAuthToken
+                else delete process.env['MCP_AUTH_TOKEN']
             }
         })
     })
