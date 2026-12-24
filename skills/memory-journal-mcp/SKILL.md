@@ -5,6 +5,8 @@ metadata:
   tags: "agent-skill"
 description: >-
   Guidelines and Code Mode contracts for Memory Journal MCP (memory-journal-mcp): multi-repo briefing/agent-context, graph-first hybrid recall, 7-dimension entries, relationships, and structured session summaries. Use when calling mj_execute_code, memory:// resources, or commit/entry CLI workflows. Do NOT use for generic SQLite queries or plain git workflows without memory-journal.
+references:
+  - references/commit-workflow.md
 ---
 # Memory Journal MCP Guidelines (`v10.0.0+`)
 
