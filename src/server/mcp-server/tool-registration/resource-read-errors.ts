@@ -21,7 +21,7 @@ export function normalizeRfc3339(ts: string): string {
     return ts
 }
 
-/** Convert a thrown tool error into the structured error payload and log it for agent healing. */
+/** Convert a thrown tool error into the structured error payload and log non-auth failures for agent healing. */
 export function formatToolFailure(
     error: unknown,
     toolName: string,

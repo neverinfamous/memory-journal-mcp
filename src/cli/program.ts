@@ -12,6 +12,7 @@ export { extractCommitForwardArgs, normalizeCliArgv }
 const optionGroups = new WeakMap<Option, string>()
 const commandAiInstructions = new WeakMap<Command, string>()
 const commandActiveArgv = new WeakMap<Command, readonly string[]>()
+// [INVARIANT] Suppresses --json help envelopes during ZodError help output so validation failures never emit status: "success".
 const errorHelpInProgress = new WeakSet<Command>()
 
 interface CommandHelpJson {

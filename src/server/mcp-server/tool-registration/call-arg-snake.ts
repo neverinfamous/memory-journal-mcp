@@ -214,8 +214,9 @@ function cloneCleanPrefix(
 }
 
 /**
- * Recursively normalize camelCase/PascalCase object keys to snake_case while honoring
- * explicit `snake_case` precedence, undefined collisions, and opaque bag fields.
+ * [INVARIANT] Recursively normalize camelCase/PascalCase keys to snake_case while honoring
+ * explicit `snake_case` precedence, undefined collisions, opaque bags, raw+snake `FORBIDDEN_KEYS`
+ * stripping, `depth > 12` cap, and `depth <= 2` colliding-alias preservation for fail-closed Zod rejection.
  */
 export function deepCamelToSnake(
     obj: unknown,

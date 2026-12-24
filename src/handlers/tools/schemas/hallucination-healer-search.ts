@@ -333,7 +333,7 @@ function isCanonicalDirectSearchRecord(obj: Record<string, unknown>): boolean {
     }
     const arch = obj['include_archived']
     if (arch !== undefined && typeof arch !== 'boolean') return false
-    if (typeof obj['project_number'] === 'string' || typeof obj['entry_id'] === 'string') return false
+    if (typeof obj['project_number'] === 'string') return false
     const startDate = obj['start_date']
     if (typeof startDate === 'string' && (startDate.includes('T') || startDate.includes('t'))) {
         return false
@@ -372,6 +372,7 @@ export function healSearchPayload(val: unknown): unknown {
             goodKey in obj &&
             obj[goodKey] !== undefined &&
             obj[badKey] !== undefined &&
+            // [INVARIANT] Preserve conflicting alias keys so downstream .strict() Zod validation fails closed.
             !searchAliasValuesEquivalent(obj[goodKey], obj[badKey])
         ) {
             continue

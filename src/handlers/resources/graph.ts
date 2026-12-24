@@ -120,9 +120,6 @@ function parseRecentActionsTargetRepo(uri: string): string | undefined {
     return rawTarget !== '' ? rawTarget : undefined
 }
 
-/**
- * Get graph resource definitions
- */
 export function getGraphResourceDefinitions(): InternalResourceDef[] {
     return [
         {

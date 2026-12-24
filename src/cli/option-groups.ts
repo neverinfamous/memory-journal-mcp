@@ -57,10 +57,7 @@ export function addWorkspaceOptions(command: Command): Command {
     })
 }
 
-/**
- * Workspace options for read-only data commands: the shared workspace group plus
- * `--workspace` to scope a single invocation (falls back to --default-workspace-id).
- */
+/** Shared workspace options plus `--workspace` (falls back to `--default-workspace-id`) for scoped commands. */
 export function addWorkspaceScopeOptions(command: Command): Command {
     withGroup(command, 'Command Options', (cmd) => {
         cmd.option('--workspace <id>', 'Scope to a workspace ID (default: --default-workspace-id)')

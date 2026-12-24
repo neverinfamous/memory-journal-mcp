@@ -271,6 +271,7 @@ function createCliAuditLogger(
     configPath: string | undefined
 ): AuditLogger {
     const auditDefaults = serverOptions.auditConfig
+    // [BOUNDARY] Suppress auto-discovered auditConfig.logPath under NODE_ENV=test/VITEST=true unless explicit --config or MEMORY_JOURNAL_CONFIG is provided.
     const allowConfigLogPath =
         configPath !== undefined ||
         (process.env['NODE_ENV'] !== 'test' && process.env['VITEST'] !== 'true')

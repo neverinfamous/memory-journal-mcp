@@ -1,7 +1,4 @@
-/**
- * Import write-scope resolution helpers for CLI `io import-markdown` and `io import-external`.
- * Extracted from `src/cli/commands/io.ts` to keep CLI modules well under the 500-line ceiling.
- */
+/** Import write-scope resolution helpers for CLI `io import-markdown` and `io import-external`. */
 
 import type { ToolHandlerConfig } from '../../types/index.js'
 import {

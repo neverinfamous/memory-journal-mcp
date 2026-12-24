@@ -29,9 +29,6 @@ import {
 import type { BriefingConfig } from './shared.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
 
-/**
- * Enrich entries with author column from the team database
- */
 function enrichWithAuthor<T extends { id: number }>(
     entries: T[],
     context: ResourceContext
@@ -48,9 +45,6 @@ function enrichWithAuthor<T extends { id: number }>(
     }))
 }
 
-/**
- * Enforce active Team RBAC on team resource reads.
- */
 export function enforceTeamResourceRbac(context: ResourceContext, wsId: string): void {
     const teamDb = context.teamDb
     if (teamDb?.isTeamRbacActive?.() !== true) return
@@ -245,9 +239,6 @@ function handleTeamStatisticsResource(uri: string, context: ResourceContext): Re
     }
 }
 
-/**
- * Get team resource definitions
- */
 export function getTeamResourceDefinitions(): InternalResourceDef[] {
     const resources: InternalResourceDef[] = [
         {

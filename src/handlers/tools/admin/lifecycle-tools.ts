@@ -32,6 +32,7 @@ function resolveLifecyclePruneScope(
             ...(explicitProj !== undefined ? { projectNumber: explicitProj } : {}),
         }
     }
+    // [INVARIANT] Withhold defaultWorkspaceId/defaultProjectNumber fallbacks when the caller specifies the other scope dimension to prevent cross-pairing.
     const hasExplicitWs = explicitWs !== undefined && explicitWs !== ''
     const targetWs = hasExplicitWs
         ? explicitWs

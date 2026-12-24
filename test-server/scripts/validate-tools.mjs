@@ -12,7 +12,6 @@ const reference = readFileSync(referencePath, 'utf8')
 const toolConstantsSrc = readFileSync(toolConstantsPath, 'utf8')
 const toolMapData = JSON.parse(readFileSync(toolMapPath, 'utf8'))
 
-// Parse TOOL_GROUPS from src/filtering/tool-constants.ts
 const groupBlockMatch = toolConstantsSrc.match(/export const TOOL_GROUPS = \{([\s\S]*?)\} satisfies/)
 if (!groupBlockMatch?.[1]) {
     console.error('Failed to parse TOOL_GROUPS from src/filtering/tool-constants.ts')

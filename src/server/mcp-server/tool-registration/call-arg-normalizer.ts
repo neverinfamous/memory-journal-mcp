@@ -386,7 +386,8 @@ function runArgInterceptionForCall(
 }
 
 /**
- * Coerce/heal raw incoming MCP `tools/call` params using live briefing context.
+ * [INVARIANT]/[SIDE-EFFECT] Coerce/heal incoming MCP `tools/call` params in two passes (array unpacking
+ * before interception) and mark normalized objects in `ALREADY_HEALED_ARGS`.
  */
 export function healIncomingToolCallParams(
     params: ToolCallParams,

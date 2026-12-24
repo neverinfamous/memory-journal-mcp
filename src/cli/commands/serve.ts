@@ -22,12 +22,11 @@ export async function serveAction(options: z.infer<typeof serveSchema>, command:
         resolver = new ConfigResolver(command, options, configPath)
     } catch (err) {
         configErrors.push(err instanceof Error ? err.message : String(err))
-        // We cannot continue without a resolver, so create a dummy one that just returns defaults
+        // Fallback resolver skips config file loading so buildServerOptions can report remaining errors.
         resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
     }
 
-    // Set log level early using the same parser as buildServerOptions so whitespace/blank
-    // handling matches --dump-config (errors are recorded once by buildServerOptions).
+    // [INTENT] Set log level early via parseLogLevelOption so whitespace/blank handling matches --dump-config.
     try {
         const earlyLogLevel = parseLogLevelOption(resolver.resolve('logLevel', 'LOG_LEVEL'))
         if (options.dumpConfig !== true) {

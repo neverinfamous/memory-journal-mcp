@@ -1,9 +1,4 @@
-/**
- * Pure CLI parsing and candidate-extraction helpers for `scripts/backfill-audit-runs.ts`.
- *
- * [INTENT] Keeps `backfill-audit-runs.ts` modular and below the 450-line watch threshold by
- * isolating argument validation, audit-kind tag mapping, and commit SHA extraction.
- */
+/** [INTENT] Pure CLI argument parsing, audit-kind tag mapping, and commit SHA extraction for `scripts/backfill-audit-runs.ts`. */
 
 import * as path from 'node:path'
 import { parseArgs } from 'node:util'

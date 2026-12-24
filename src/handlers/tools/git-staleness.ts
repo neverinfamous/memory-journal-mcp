@@ -117,7 +117,6 @@ export async function evaluateAnchorStaleness(
     }
 }
 
-/** Resolve target workspaces to scan during `check_entry_staleness`. */
 export function resolveStalenessTargetWorkspaces(
     db: Pick<IDatabaseAdapter, 'getEntryByIdIncludeDeleted'>,
     rawWs: string | undefined,
@@ -177,6 +176,7 @@ function collectStalenessTargetsForWorkspace(
     return filtered.map((r) => ({ id: r.id, timestamp: r.timestamp }))
 }
 
+// [BOUNDARY] Wildcard '*' scans soft-skip missing, outside-root, or unsafe-.git workspaces; single-workspace calls fail closed with redacted paths on networkTransport.
 async function resolveStalenessWorkspaceRoot(
     wsId: string,
     rawWs: string | undefined,
@@ -260,7 +260,7 @@ export interface EvaluateWorkspaceAnchorsOptions {
         | undefined
 }
 
-/** Evaluate all anchors in a single workspace and report whether it was skipped for missing a path. */
+/** Evaluate all anchors in a single workspace and report whether a wildcard scan skipped it (missing path, outside allowedIoRoots, or unsafe .git). */
 export async function evaluateWorkspaceAnchors(
     options: EvaluateWorkspaceAnchorsOptions
 ): Promise<{
@@ -339,7 +339,6 @@ async function evaluateWorkspaceBatches(
     return outcomes
 }
 
-/** Execute `check_entry_staleness` across target workspaces and format the aggregate result. */
 export async function runCheckEntryStaleness(
     params: unknown,
     context: ToolContext,

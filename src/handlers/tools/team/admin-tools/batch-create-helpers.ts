@@ -1,9 +1,4 @@
-/**
- * Team Admin Batch Create Helpers
- *
- * Author/RBAC validation and batch creation workflow for `team_create_entry`
- * and `team_batch_create_entries`.
- */
+/** Batch creation workflow for `team_batch_create_entries` (plus `resolveTeamCreateAuthor` re-export). */
 
 import type { z } from 'zod'
 import type { ToolContext, ToolHandlerConfig } from '../../../../types/index.js'
@@ -363,7 +358,7 @@ function applyTeamBatchLinksInTx(
     return relationshipWarnings
 }
 
-/** Validate and execute `team_batch_create_entries` with shallow control flow. */
+/** [INVARIANT]/[SIDE-EFFECT] Gate links pre-write (`assertTeamBatchCreateLinksAllowed`), align `createdSourceIndices` across partial failures, and notify before throwing `AggregateError`. */
 export async function executeTeamBatchCreate(
     context: ToolContext,
     teamDb: TeamDbInstance,

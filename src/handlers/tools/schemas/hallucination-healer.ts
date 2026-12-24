@@ -269,6 +269,7 @@ function remapAgentKeyAliases(obj: Record<string, unknown>): boolean {
             goodKey in obj &&
             obj[goodKey] !== undefined &&
             obj[badKey] !== undefined &&
+            // [INVARIANT] Preserve conflicting alias keys so downstream .strict() Zod validation fails closed.
             !aliasValuesEquivalent(obj[goodKey], obj[badKey])
         ) {
             continue

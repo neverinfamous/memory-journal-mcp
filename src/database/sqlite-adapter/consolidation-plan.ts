@@ -333,7 +333,7 @@ function queryCompactionAndOrphans(
     const wsParams = scopeId !== '*' ? [scopeId] : []
     const compactionCutoff = new Date(Date.now() - olderThanDays * 86_400_000).toISOString()
     const excludedTagsJson = JSON.stringify(COMPACTION_EXCLUDED_TAGS)
-    // [INVARIANT] Materialized excluded_tag_ids + two separate relationship NOT EXISTS enable covering index probes.
+    // [INVARIANT] Materialized excluded_tag_ids (compactionIter) + two separate relationship NOT EXISTS (orphanIter) enable covering index probes.
     const compactionIter = db
         .prepare<unknown[], { id: number; workspace_id: string }>(
             `WITH excluded_tag_ids AS MATERIALIZED (

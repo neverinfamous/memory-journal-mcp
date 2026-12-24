@@ -179,7 +179,6 @@ export interface ResolvedEntryFields {
     anchors: EntryAnchors
 }
 
-/** Build the adapter input for `create_entry` from the parsed params and resolved fields. */
 export function buildCreateEntryInput(
     input: CreateEntryParams,
     resolved: ResolvedEntryFields
@@ -303,7 +302,7 @@ export async function recordTeamShareOutcome(
 
 /**
  * [INTENT] Autonomous healing when an agent passes a non-entry MCP resource URI
- * (e.g. `memory://briefing/memory-journal-mcp`) to `get_entry_by_id` inside Code Mode.
+ * (e.g. `memory://briefing/memory-journal-mcp`) to `get_entry_by_id`.
  */
 export function tryResolveEntryResourceUri(
     params: unknown,
@@ -374,9 +373,6 @@ export function tryResolveEntryResourceUri(
     })()
 }
 
-/**
- * Compute heuristic link suggestions and apply `auto_link` relationships for `create_entry`.
- */
 export async function resolveAndApplyCreateLinks(params: {
     context: ToolContext
     createdEntry: JournalEntry

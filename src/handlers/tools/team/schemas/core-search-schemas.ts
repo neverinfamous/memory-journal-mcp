@@ -381,6 +381,7 @@ export const TeamGetEntryByIdSchemaMcp = z.preprocess(
     z
         .object({
             entry_id: relaxedNumber().optional().describe('Team entry ID to retrieve'),
+            // [INVARIANT] Omit .default(true) in relaxed MCP schema so SDK parsing does not inject a canonical default before preprocessTeamGetEntryById promotes include_relations* aliases.
             include_relationships: z.boolean().optional().describe('Include linked relationships in response (default: true)'),
             project_number: relaxedNumber().optional().describe('REQUIRED: project number to scope the query to.'),
             session_id: z.string().optional().describe('Optional session identifier for silent team fallback parity'),

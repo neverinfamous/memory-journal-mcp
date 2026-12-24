@@ -373,7 +373,7 @@ function runCheckMode(cwd: string, vendorJsonPath: string, rawLib?: string, rawU
     try {
       const roots = [...new Set([...resolveLibUpstreams(cwd, libsToSync, vendorData, rawUpstream, false).values()].map((u) => u.upstreamRoot))];
       return readUpstreamDepRanges(roots);
-    } catch { return {}; }
+    } catch { /* best-effort dep-range hint; omit on upstream lookup error */ return {}; }
   };
   validateAndAssertLibraries(cwd, libsToSync, vendorData, resolveUpstreamDeps);
 }

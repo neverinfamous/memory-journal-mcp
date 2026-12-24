@@ -251,6 +251,7 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         previousEntryCount: number
         newEntryCount: number
     }> {
+        // [SIDE-EFFECT] Always invalidate membersMgr cache in finally, even when restore fails.
         try {
             return await this.backupMgr.restoreFromFile(filename, runtime)
         } finally {
@@ -262,7 +263,7 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         return this.healthOps.getHealthStatus()
     }
 
-    // Vector Search Primitives
+    // Vector Search, Lifecycle & Maintenance
 
     getVectorMetadata(key: string): string | undefined {
         return this.vectorOps.getVectorMetadata(key)

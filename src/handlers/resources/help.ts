@@ -315,9 +315,6 @@ function handleHelpAuditLanguageResource(uri: string): ResourceResult {
     return { data: profile.fullMarkdown, mimeType: 'text/markdown' }
 }
 
-/**
- * Get help resource definitions
- */
 export function getHelpResourceDefinitions(): InternalResourceDef[] {
     return [
         {
@@ -401,7 +398,7 @@ export function formatHelpLoadErrorMessage(err: unknown): string {
 }
 
 /**
- * Get all tool definitions from the context's database.
+ * Instantiate all canonical tool definitions bound to the request context.
  * Uses lazy dynamic import to avoid circular dependency with tools/index.ts.
  */
 async function getAllToolDefinitionsAsync(context: ResourceContext): Promise<MinimalToolDef[]> {
@@ -443,9 +440,6 @@ async function getAllToolDefinitionsAsync(context: ResourceContext): Promise<Min
     }
 }
 
-/**
- * Infer tool group from the tool name via the canonical tool-filter lookup.
- */
 function inferGroupFromName(name: string): string {
     if (name === 'mj_execute_code') return 'codemode'
     return getToolGroup(name) ?? 'core'

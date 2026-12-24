@@ -1,9 +1,3 @@
-/**
- * Memory Journal MCP Server - Kanban Template Resource Definitions
- *
- * Preserves cache immutability when stripping large item bodies.
- */
-
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_GITHUB } from '../../constants/icons.js'
 import { MEDIUM_PRIORITY, withCacheHints } from '../../utils/resource-annotations.js'

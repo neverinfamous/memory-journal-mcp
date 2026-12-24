@@ -1,7 +1,5 @@
 /**
  * Briefing System Section — Types and Pure Markdown Parsers
- *
- * Extracted from `system-section.ts` to keep briefing builders well under the 500-line ceiling.
  */
 
 export interface GitHistorySummary {

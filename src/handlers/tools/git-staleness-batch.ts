@@ -1,6 +1,4 @@
-/**
- * Batch target resolution and anchor status filtering helpers for `check_entry_staleness`.
- */
+/** Batch target resolution, chunked execution, and git/path helpers for `check_entry_staleness`. */
 
 import { execFile } from 'node:child_process'
 import * as fs from 'node:fs'

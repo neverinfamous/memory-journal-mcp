@@ -1,7 +1,4 @@
-/**
- * CLI `admin rebuild-index` scope resolution and action handler.
- * Extracted from `src/cli/commands/admin.ts` to keep CLI modules well under the 500-line ceiling.
- */
+/** CLI `admin rebuild-index` scope resolution and action handler. */
 
 import type { Command } from 'commander'
 import { type z } from 'zod'
