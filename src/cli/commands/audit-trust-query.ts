@@ -37,7 +37,8 @@ const MAX_CLI_PATH_LENGTH = 4096
 function assertSafeRawQueryString(value: string, label: string, maxLen: number): string {
     if (value.length > maxLen || PROJECT_KEY_CONTROL_CHAR_RE.test(value)) {
         if (label === 'audit_kind' || label === 'auditKind') {
-            throw new ValidationError(`Invalid ${label} '${value}'.`)
+            const safeVal = stripAnsiAndControlChars(value, { preserveNewlines: false }).slice(0, 64)
+            throw new ValidationError(`Invalid ${label} '${safeVal}'.`)
         }
         throw new ValidationError(`Unsafe ${label} rejected.`)
     }
@@ -118,7 +119,10 @@ function readOptionalPairString(
 function parseQueryRunsInput(raw: unknown): ParsedQueryRunsInput {
     if (!isRecord(raw)) throw new ValidationError('Query payload must be a JSON object.')
     for (const key of Object.keys(raw)) {
-        if (!QUERY_ALLOWED_KEYS.has(key)) throw new ValidationError(`Unknown query payload key '${key}'.`)
+        if (!QUERY_ALLOWED_KEYS.has(key)) {
+            const safeKey = stripAnsiAndControlChars(key, { preserveNewlines: false }).slice(0, 200)
+            throw new ValidationError(`Unknown query payload key '${safeKey}'.`)
+        }
     }
     if (raw['cwd'] !== undefined && typeof raw['cwd'] !== 'string') {
         throw new ValidationError('cwd must be a string.')
@@ -212,11 +216,12 @@ function resolveQueryDbAndRegistry(
     if (hasExplicitConfig && configObj === undefined) {
         throw new ValidationError(`Config file not found: '${resolvedConfigFile}'.`)
     }
-    const nonEmptyEnvDb = readSafeOptionalDbPath(env['DB_PATH'], 'DB_PATH')
     const rawCfgDb =
         readSafeOptionalDbPath(configObj?.['db'], 'database path') ??
         readSafeOptionalDbPath(configObj?.['database'], 'database path') ??
         readSafeOptionalDbPath(configObj?.['dbPath'], 'database path')
+    const hasExplicitCfgDb = hasExplicitConfig && rawCfgDb !== undefined
+    const nonEmptyEnvDb = hasExplicitCfgDb ? undefined : readSafeOptionalDbPath(env['DB_PATH'], 'DB_PATH')
     const fromConfig = rawCfgDb !== undefined && (hasExplicitConfig || nonEmptyEnvDb === undefined)
     const rawCandidateDb = fromConfig ? rawCfgDb : (nonEmptyEnvDb ?? defaultDbPath)
     if (!isSafeCliPath(rawCandidateDb)) throw new ValidationError('Unsafe database path rejected.')

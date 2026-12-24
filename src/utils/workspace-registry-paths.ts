@@ -18,6 +18,9 @@ export interface ResolvedPathContext {
 const WIN_DRIVE_PATH_RE = /^[a-zA-Z]:[\\/]/
 
 function getMatchedRootLength(registryPath: string, cwd: string): number {
+    if (registryPath.trim() === '' || cwd.trim() === '') {
+        return -1
+    }
     const regIsWinDrive = WIN_DRIVE_PATH_RE.test(registryPath)
     const cwdIsWinDrive = WIN_DRIVE_PATH_RE.test(cwd)
     if (
@@ -59,6 +62,9 @@ export function findBestMatchingPathEntry(
     targetPath: string,
     registry: Record<string, RegistryPathEntry>
 ): ResolvedPathContext | undefined {
+    if (targetPath.trim() === '') {
+        return undefined
+    }
     let bestMatchLength = -1
     let bestMatch: ResolvedPathContext | undefined = undefined
     for (const key in registry) {

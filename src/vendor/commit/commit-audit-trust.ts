@@ -11,7 +11,7 @@ import {
   resolveJournalTarget,
   type ResolvedJournalTarget,
 } from './commit-journal.js';
-import { isRegularNonSymlinkFile } from './commit-security.js';
+import { isRegularNonSymlinkFile, redactSensitiveText } from './commit-security.js';
 
 /** [INVARIANT]: Default commit confidence when no verified audit_runs cover the workspace or probe is unavailable. */
 export const BASELINE_COMMIT_CONFIDENCE = 0.25;
@@ -71,7 +71,9 @@ export async function runAuditTrustInProcessProbe(
     const rawResult = await resolver(request);
     const parsed = stagedAuditTrustResultSchema.safeParse(rawResult);
     return parsed.success ? parsed.data.trustScore : null;
-  } catch {
+  } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    console.warn(`⚠️ Dynamic audit-trust in-process probe failed; falling back to default confidence: ${redactSensitiveText(rawMsg)}`);
     return null;
   }
 }
@@ -94,11 +96,17 @@ export function runAuditTrustSubprocessProbe(
       encoding: 'utf-8',
       timeout: SUBPROCESS_TIMEOUT_MS,
       maxBuffer: SUBPROCESS_MAX_BUFFER_BYTES,
-      stdio: ['pipe', 'pipe', 'ignore'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       shell: false,
       windowsHide: true,
     });
     if (res.error !== undefined || res.status !== 0 || typeof res.stdout !== 'string') {
+      const stderrText = typeof res.stderr === 'string' ? res.stderr.trim() : '';
+      const detail =
+        res.error !== undefined
+          ? res.error.message
+          : (stderrText.length > 0 ? stderrText : `exit status ${String(res.status)}`);
+      console.warn(`⚠️ Dynamic audit-trust subprocess probe failed; falling back to default confidence: ${redactSensitiveText(detail)}`);
       return null;
     }
     const trimmed = res.stdout.trim();
@@ -109,7 +117,9 @@ export function runAuditTrustSubprocessProbe(
     const rawJson: unknown = JSON.parse(lastLine);
     const parsed = stagedAuditTrustResultSchema.safeParse(rawJson);
     return parsed.success ? parsed.data.trustScore : null;
-  } catch {
+  } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    console.warn(`⚠️ Dynamic audit-trust subprocess probe failed; falling back to default confidence: ${redactSensitiveText(rawMsg)}`);
     return null;
   }
 }

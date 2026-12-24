@@ -14,7 +14,10 @@ export const CANONICAL_SIGNIFICANCE_TYPES = [
   'release',
   'security',
 ] as const;
-const CANONICAL_SIGNIFICANCE_SET: ReadonlySet<string> = new Set(CANONICAL_SIGNIFICANCE_TYPES);
+const CANONICAL_SIGNIFICANCE_MAP: ReadonlyMap<string, (typeof CANONICAL_SIGNIFICANCE_TYPES)[number]> = new Map(
+  CANONICAL_SIGNIFICANCE_TYPES.map((t) => [t, t])
+);
+const CR_OR_CRLF_RE = /\r\n?/g;
 const SIGNIFICANCE_ALIAS_MAP: Readonly<Record<string, (typeof CANONICAL_SIGNIFICANCE_TYPES)[number]>> = {
   important: 'milestone',
   major: 'breakthrough',
@@ -27,7 +30,7 @@ const SIGNIFICANCE_ALIAS_MAP: Readonly<Record<string, (typeof CANONICAL_SIGNIFIC
 export const CANONICAL_POSITIVE_INT_RE = /^[1-9]\d*$/;
 const CANONICAL_DECIMAL_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
-function stripAnsiAndControlChars(raw: string): string {
+function stripAnsiAndControlChars(raw: string, maxLen?: number): string {
   let out = '';
   for (let i = 0; i < raw.length; i++) {
     const code = raw.charCodeAt(i);
@@ -48,19 +51,20 @@ function stripAnsiAndControlChars(raw: string): string {
       continue;
     }
     out += raw[i] ?? '';
+    if (maxLen !== undefined && out.length > maxLen) break;
   }
   return out;
 }
 
 export function sanitizeEchoedCliValue(raw: string | undefined, maxLen = 120): string {
   if (raw === undefined) return '';
-  const stripped = stripAnsiAndControlChars(raw);
+  const stripped = stripAnsiAndControlChars(raw, maxLen);
   const capped = stripped.length > maxLen ? `${stripped.slice(0, maxLen)}...` : stripped;
   return redactSensitiveText(capped);
 }
 
 export function sanitizeCliDiagnosticLine(line: string, maxLen = 512): string {
-  const stripped = stripAnsiAndControlChars(line);
+  const stripped = stripAnsiAndControlChars(line, maxLen);
   const capped = stripped.length > maxLen ? `${stripped.slice(0, maxLen)}...` : stripped;
   return redactSensitiveText(capped);
 }
@@ -70,11 +74,9 @@ export function resolveJournalSignificance(
 ): { valid: boolean; canonical?: (typeof CANONICAL_SIGNIFICANCE_TYPES)[number]; aliased?: boolean } {
   const trimmed = raw.trim();
   const lower = trimmed.toLowerCase();
-  if (CANONICAL_SIGNIFICANCE_SET.has(lower)) {
-    const matched = CANONICAL_SIGNIFICANCE_TYPES.find((t) => t === lower);
-    if (matched !== undefined) {
-      return { valid: true, canonical: matched, aliased: trimmed !== matched };
-    }
+  const matched = CANONICAL_SIGNIFICANCE_MAP.get(lower);
+  if (matched !== undefined) {
+    return { valid: true, canonical: matched, aliased: trimmed !== matched };
   }
   if (Object.hasOwn(SIGNIFICANCE_ALIAS_MAP, lower)) {
     const mapped = SIGNIFICANCE_ALIAS_MAP[lower];
@@ -118,7 +120,8 @@ export function resolveCommitInvocationLabel(argv1: string | undefined = process
 }
 
 export function normalizeLineEndings(text: string): string {
-  return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (!text.includes('\r')) return text;
+  return text.replace(CR_OR_CRLF_RE, '\n');
 }
 
 // [INVARIANT]: parseCanonicalPositiveInt/parseStrictScoreNumber return NaN (never throwing) so Zod emits invalid_type matched by formatZodValidationIssue.

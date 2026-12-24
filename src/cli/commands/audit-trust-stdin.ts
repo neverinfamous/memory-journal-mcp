@@ -84,7 +84,8 @@ export function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustReque
             typeof raw['configPath'] !== 'string' ||
             raw['configPath'].length > 4096 ||
             PROJECT_KEY_CONTROL_CHAR_RE.test(raw['configPath']) ||
-            raw['configPath'].trim() === ''
+            raw['configPath'].trim() === '' ||
+            !isSafeCliPath(raw['configPath'])
         ) {
             return null
         }

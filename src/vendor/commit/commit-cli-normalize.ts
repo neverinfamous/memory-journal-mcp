@@ -172,8 +172,8 @@ export function normalizeCommitMsg(val: unknown): unknown {
   if (val.length > MAX_MSG_BYTES || hasDisallowedControlChars(val)) return val;
   const normalized = normalizeLineEndings(val);
   const trimmed = normalized.trim();
-  const lines = trimmed.split('\n');
-  let firstLine = (lines[0] ?? '').trim();
+  const nlIdx = trimmed.indexOf('\n');
+  let firstLine = (nlIdx === -1 ? trimmed : trimmed.slice(0, nlIdx)).trim();
   if (firstLine.length === 0) return '';
   if (firstLine.length > 512) return normalized;
   if (EMPTY_CONVENTIONAL_SUBJECT_RE.test(firstLine)) return trimmed;
@@ -203,8 +203,7 @@ export function normalizeCommitMsg(val: unknown): unknown {
 
   if (corrected) {
     console.warn(`⚠️ AUTONOMOUS HEALING: Auto-corrected commit message to conventional format: "${redactSensitiveText(firstLine)}"`);
-    lines[0] = firstLine;
-    return lines.join('\n');
+    return nlIdx === -1 ? firstLine : `${firstLine}${trimmed.slice(nlIdx)}`;
   }
   return trimmed;
 }
@@ -282,42 +281,64 @@ export function normalizeTagsInput(val: unknown): unknown {
 // [SIDE-EFFECT]: Rewrites `--flag -val` / `-m "- ..."` to `--flag=val` in-place so `node:util` `parseArgs` does not reject leading-`-` values as short flags, and strips bare `--history`.
 // [INVARIANT]: Stops scanning at '--' to preserve POSIX end-of-options semantics.
 export function normalizeNegativeAndBulletArgs(rawArgs: string[]): void {
+  let rewritten: string[] | undefined;
+  const ensureRewritten = (upTo: number): string[] => {
+    if (rewritten === undefined) {
+      rewritten = rawArgs.slice(0, upTo);
+    }
+    return rewritten;
+  };
   for (let i = 0; i < rawArgs.length; i++) {
     const currentArg = rawArgs[i];
-    if (currentArg === undefined || currentArg === '--') break;
+    if (currentArg === undefined) continue;
+    if (currentArg === '--') {
+      if (rewritten !== undefined) {
+        rewritten.push(...rawArgs.slice(i));
+      }
+      break;
+    }
     const nextArg = rawArgs[i + 1];
     if (currentArg === '--history') {
       const nextFlagName = nextArg !== undefined && nextArg.startsWith('--') ? (nextArg.slice(2).split('=')[0] ?? '') : '';
       const isNextKnownFlag = nextArg === '--' || nextArg === '-m' || (nextFlagName.length > 0 && Object.hasOwn(CLI_OPTIONS, nextFlagName));
       if (nextArg === undefined || isNextKnownFlag) {
         console.warn("⚠️ AUTONOMOUS HEALING: Bare '--history' passed without text; ignoring bare flag (pass '--history \"summary\"' or '--no-history').");
-        rawArgs.splice(i, 1);
-        i--;
+        ensureRewritten(i);
         continue;
       }
     }
-    if (nextArg === undefined) continue;
-    const isNegativeNumericValue = nextArg.startsWith('-') && !Number.isNaN(Number(nextArg));
-    if (currentArg === '-m') {
-      if (BULLET_PREFIX_RE.test(nextArg) || isNegativeNumericValue) {
-        rawArgs[i] = `--msg=${nextArg}`;
-        rawArgs.splice(i + 1, 1);
-      } else {
-        i++;
-      }
+    if (nextArg === undefined) {
+      if (rewritten !== undefined) rewritten.push(currentArg);
       continue;
     }
-    if (!currentArg.startsWith('--') || currentArg.includes('=')) continue;
-    if (!STRING_CLI_FLAGS.has(currentArg.slice(2))) continue;
+    if (currentArg === '-m') {
+      const isNegativeNumericValue = nextArg.startsWith('-') && !Number.isNaN(Number(nextArg));
+      if (BULLET_PREFIX_RE.test(nextArg) || isNegativeNumericValue) {
+        ensureRewritten(i).push(`--msg=${nextArg}`);
+      } else if (rewritten !== undefined) {
+        rewritten.push(currentArg, nextArg);
+      }
+      i++;
+      continue;
+    }
+    if (!currentArg.startsWith('--') || currentArg.includes('=') || !STRING_CLI_FLAGS.has(currentArg.slice(2))) {
+      if (rewritten !== undefined) rewritten.push(currentArg);
+      continue;
+    }
+    const isNegativeNumericValue = nextArg.startsWith('-') && !Number.isNaN(Number(nextArg));
     const isMarkdownBulletHistoryOrMsg =
       (currentArg === '--history' || currentArg === '--msg' || currentArg === '--message') &&
       BULLET_PREFIX_RE.test(nextArg);
     if (isNegativeNumericValue || isMarkdownBulletHistoryOrMsg) {
-      rawArgs[i] = `${currentArg}=${nextArg}`;
-      rawArgs.splice(i + 1, 1);
-    } else {
-      i++;
+      ensureRewritten(i).push(`${currentArg}=${nextArg}`);
+    } else if (rewritten !== undefined) {
+      rewritten.push(currentArg, nextArg);
     }
+    i++;
+  }
+  if (rewritten !== undefined) {
+    rawArgs.length = 0;
+    rawArgs.push(...rewritten);
   }
 }
 
@@ -344,29 +365,25 @@ export function mergeAliasFlagsAndPositionals(
   const hasMsg = values.msg !== undefined && values.msg.length > 0;
   const hasAliasMessage = values.message !== undefined && values.message.length > 0;
   const hasAnyMessageFlag = values.msg !== undefined || values.message !== undefined;
-  const mergedValues = { ...values };
+  const { message, tag, trust, ...rest } = values;
+  const mergedValues: ParsedRawCli['values'] = { ...rest };
 
   if (hasMsg && hasAliasMessage) {
     console.warn("⚠️ AUTONOMOUS HEALING: Multiple commit messages provided via --msg and --message aliases. Using --msg.");
   }
-  if (mergedValues.message !== undefined) {
-    if ((!hasMsg && mergedValues.message.length > 0) || mergedValues.msg === undefined) {
-      mergedValues.msg = mergedValues.message;
-    }
-    delete mergedValues.message;
+  if (message !== undefined && ((!hasMsg && message.length > 0) || mergedValues.msg === undefined)) {
+    mergedValues.msg = message;
   }
-  if (mergedValues.tag !== undefined) {
-    mergedValues.tags = [...(mergedValues.tags ?? []), ...mergedValues.tag];
-    delete mergedValues.tag;
+  if (tag !== undefined) {
+    mergedValues.tags = [...(mergedValues.tags ?? []), ...tag];
   }
-  if (mergedValues.trust !== undefined) {
+  if (trust !== undefined) {
     if (mergedValues.confidence === undefined) {
       console.warn("⚠️ AUTONOMOUS HEALING: Deprecated --trust flag used. Mapping to --confidence.");
-      mergedValues.confidence = mergedValues.trust;
+      mergedValues.confidence = trust;
     } else {
       console.warn("⚠️ AUTONOMOUS HEALING: Deprecated --trust flag ignored because --confidence was also provided. Using --confidence.");
     }
-    delete mergedValues.trust;
   }
   if (positionals.length > 0) {
     if (hasAnyMessageFlag) {
@@ -375,7 +392,6 @@ export function mergeAliasFlagsAndPositionals(
     } else {
       const pos0 = positionals[0];
       if (pos0 !== undefined) mergedValues.msg = pos0;
-      else delete mergedValues.msg;
       if (positionals.length > 1) {
         console.warn("⚠️ AUTONOMOUS HEALING: Multiple positional arguments detected. Assuming the first is the commit message and the rest are space-separated files for --add.");
         mergedValues.add = [...(mergedValues.add ?? []), ...positionals.slice(1)];

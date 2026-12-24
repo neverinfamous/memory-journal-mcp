@@ -79,6 +79,42 @@ function parseActorHeader(rawRest: string, label: string): GitActorIdentity {
   return { name, email, date };
 }
 
+function parseCommitHeaderLine(
+  line: string,
+  parents: string[],
+  state: {
+    treeSha: string;
+    author: GitActorIdentity | undefined;
+    committer: GitActorIdentity | undefined;
+    hasSignature: boolean;
+  },
+): void {
+  if (line.startsWith(' ')) return;
+  if (line.startsWith('tree ')) {
+    state.treeSha = line.slice(5).trim().toLowerCase();
+    return;
+  }
+  if (line.startsWith('parent ')) {
+    parents.push(line.slice(7).trim().toLowerCase());
+    return;
+  }
+  if (line.startsWith('author ')) {
+    state.author = parseActorHeader(line.slice(7), 'author');
+    return;
+  }
+  if (line.startsWith('committer ')) {
+    state.committer = parseActorHeader(line.slice(10), 'committer');
+    return;
+  }
+  if (
+    line.startsWith('gpgsig ') ||
+    line.startsWith('gpgsig-sha256 ') ||
+    line.startsWith('mergetag ')
+  ) {
+    state.hasSignature = true;
+  }
+}
+
 export function parseRawGitCommitObject(sha: string, rawObject: string): ParsedGitCommitObject {
   const normalized = normalizeLineEndings(rawObject);
   const splitIdx = normalized.indexOf('\n\n');
@@ -87,36 +123,40 @@ export function parseRawGitCommitObject(sha: string, rawObject: string): ParsedG
   }
   const headerBlock = normalized.slice(0, splitIdx);
   const rawMessage = normalized.slice(splitIdx + 2);
-  let treeSha = '';
   const parents: string[] = [];
-  let author: GitActorIdentity | undefined;
-  let committer: GitActorIdentity | undefined;
-  let hasSignature = false;
+  const state: {
+    treeSha: string;
+    author: GitActorIdentity | undefined;
+    committer: GitActorIdentity | undefined;
+    hasSignature: boolean;
+  } = {
+    treeSha: '',
+    author: undefined,
+    committer: undefined,
+    hasSignature: false,
+  };
 
   for (const line of headerBlock.split('\n')) {
-    if (line.startsWith(' ')) continue;
-    if (line.startsWith('tree ')) treeSha = line.slice(5).trim().toLowerCase();
-    else if (line.startsWith('parent ')) parents.push(line.slice(7).trim().toLowerCase());
-    else if (line.startsWith('author ')) author = parseActorHeader(line.slice(7), 'author');
-    else if (line.startsWith('committer ')) committer = parseActorHeader(line.slice(10), 'committer');
-    else if (
-      line.startsWith('gpgsig ') ||
-      line.startsWith('gpgsig-sha256 ') ||
-      line.startsWith('mergetag ')
-    ) {
-      hasSignature = true;
-    }
+    parseCommitHeaderLine(line, parents, state);
   }
   if (
     !HEX_SHA_40_RE.test(sha) ||
-    !HEX_SHA_40_RE.test(treeSha) ||
+    !HEX_SHA_40_RE.test(state.treeSha) ||
     !parents.every((p) => HEX_SHA_40_RE.test(p)) ||
-    author === undefined ||
-    committer === undefined
+    state.author === undefined ||
+    state.committer === undefined
   ) {
     throw new Error(`Incomplete Git commit headers for ${sha.slice(0, 7)}.`);
   }
-  return { sha, treeSha, parents, author, committer, hasSignature, rawMessage };
+  return {
+    sha,
+    treeSha: state.treeSha,
+    parents,
+    author: state.author,
+    committer: state.committer,
+    hasSignature: state.hasSignature,
+    rawMessage,
+  };
 }
 
 export function parseHistoryKeyLine(line: string): { key: string; value: string } | null {
@@ -166,27 +206,41 @@ interface MutableParsedTrailers {
 
 function applyParsedHistoryKey(state: MutableParsedTrailers, key: string, value: string): void {
   const trimmed = value.trim();
-  if (key === 'History-Entry') {
-    state.hasHistoryEntryTrailer = true;
-    state.entryLines.length = 0;
-    state.entryLines.push(value === '\u200B' ? '' : value);
-  } else if (key === 'History-Category' && isValidCategory(trimmed)) {
-    state.category = trimmed;
-  } else if (key === 'History-Significance' && trimmed.length > 0) {
-    state.significance = trimmed;
-  } else if (key === 'History-Impact') {
-    const n = parseStrictScoreNumber(trimmed);
-    if (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1) state.impact = n;
-  } else if (key === 'History-Confidence') {
-    const n = parseStrictScoreNumber(trimmed);
-    if (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1) state.confidence = n;
-  } else if (key === 'History-Validation' && (trimmed === 'passed' || trimmed === 'none' || trimmed === 'failed')) {
-    state.validation = trimmed;
-  } else if (key === 'History-Journal') {
-    state.journal = trimmed === 'true';
-  } else if (key === 'History-Journal-Project') {
-    const p = parseCanonicalPositiveInt(trimmed);
-    if (typeof p === 'number' && Number.isSafeInteger(p) && p > 0) state.journalProject = p;
+  switch (key) {
+    case 'History-Entry':
+      state.hasHistoryEntryTrailer = true;
+      state.entryLines.length = 0;
+      state.entryLines.push(value === '\u200B' ? '' : value);
+      break;
+    case 'History-Category':
+      if (isValidCategory(trimmed)) state.category = trimmed;
+      break;
+    case 'History-Significance':
+      if (trimmed.length > 0) state.significance = trimmed;
+      break;
+    case 'History-Impact': {
+      const n = parseStrictScoreNumber(trimmed);
+      if (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1) state.impact = n;
+      break;
+    }
+    case 'History-Confidence': {
+      const n = parseStrictScoreNumber(trimmed);
+      if (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1) state.confidence = n;
+      break;
+    }
+    case 'History-Validation':
+      if (trimmed === 'passed' || trimmed === 'none' || trimmed === 'failed') state.validation = trimmed;
+      break;
+    case 'History-Journal':
+      state.journal = trimmed === 'true';
+      break;
+    case 'History-Journal-Project': {
+      const p = parseCanonicalPositiveInt(trimmed);
+      if (typeof p === 'number' && Number.isSafeInteger(p) && p > 0) state.journalProject = p;
+      break;
+    }
+    default:
+      break;
   }
 }
 

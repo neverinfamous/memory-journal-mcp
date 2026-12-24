@@ -211,6 +211,25 @@ function validateAndPersistRegistryMutation(params: {
     return undefined
 }
 
+function buildRegisterKeyChange(
+    name: string,
+    existingEntry: Record<string, unknown> | undefined,
+    projectNumber: number | undefined
+): RegistryKeyMutationChange | undefined {
+    if (existingEntry === undefined || projectNumber === undefined) return undefined
+    const prevProjNum =
+        typeof existingEntry['project_number'] === 'number'
+            ? existingEntry['project_number']
+            : undefined
+    if (projectNumber === prevProjNum) return undefined
+    return {
+        from: name,
+        to: name,
+        ...(prevProjNum !== undefined ? { previousProjectNumber: prevProjNum } : {}),
+        projectNumber,
+    }
+}
+
 export function createRegisterProjectFn(
     coreApi: GroupApiRecord,
     allowedIoRoots?: string[],
@@ -270,9 +289,11 @@ export function createRegisterProjectFn(
         }
         if (projectNumber !== undefined) entry['project_number'] = projectNumber
         const nextVisibleRegistry = { ...visibleRegistry, [name]: entry }
+        const keyChange = buildRegisterKeyChange(name, existingEntry, projectNumber)
         const persistErr = validateAndPersistRegistryMutation({
             configPath,
             config,
+            ...(keyChange !== undefined ? { change: keyChange } : {}),
             hiddenRegistry,
             nextVisibleRegistry,
             configOpts,

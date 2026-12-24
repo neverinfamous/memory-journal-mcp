@@ -382,7 +382,14 @@ export function pairStoredScope(
             PROJECT_KEY_CONTROL_CHAR_RE.test(workspaceId) ||
             (trimmedWs !== '*' && isForbiddenProjectKey(workspaceId))
         ) {
-            throw new ValidationError(`Invalid workspace_id '${trimmedWs}'.`, {
+            const safeWs = Array.from(trimmedWs)
+                .filter((ch) => {
+                    const code = ch.charCodeAt(0)
+                    return code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f)
+                })
+                .join('')
+                .slice(0, 64)
+            throw new ValidationError(`Invalid workspace_id '${safeWs}'.`, {
                 workspaceId,
             })
         }

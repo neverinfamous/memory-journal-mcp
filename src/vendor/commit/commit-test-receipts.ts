@@ -38,7 +38,7 @@ const ReceiptSchema = z
   })
   .strict();
 
-// [BOUNDARY][INVARIANT]: Read-only receipt probes strip GIT_* repo/config overrides and force GIT_OPTIONAL_LOCKS=0, GIT_TERMINAL_PROMPT=0, and GIT_CONFIG_NOSYSTEM=1 (paired with --no-optional-locks) to prevent repo redirection, config injection, prompts, and index.lock contention.
+// [BOUNDARY][INVARIANT]: Sanitizes Git subprocesses (receipt probes and --amend/--rescore commands) by stripping GIT_* repo/config overrides and forcing GIT_OPTIONAL_LOCKS=0, GIT_TERMINAL_PROMPT=0, GIT_CONFIG_NOSYSTEM=1, and GIT_NO_REPLACE_OBJECTS=1 to prevent repo redirection, config injection, replace-object spoofing, prompts, and index.lock contention.
 export function getSanitizedGitEnv(): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(process.env)) {
@@ -119,6 +119,7 @@ export function resolveCurrentHeadSha(cwd: string): string | null {
   }
 }
 
+// [INVARIANT]: Fast path requires no GIT_* env override and no commondir file (linked worktrees contain commondir and must fall back to git rev-parse --git-common-dir).
 function resolveFastOrFallbackCommonDir(cwd: string, resolvedGitDir?: string | null): string | null {
   if (resolvedGitDir !== undefined && resolvedGitDir !== null && !hasGitDirEnvOverride()) {
     const st = fs.lstatSync(resolvedGitDir, { throwIfNoEntry: false });
@@ -337,9 +338,12 @@ function collectPromotableCandidates(
   nowMs: number,
 ): z.infer<typeof ReceiptSchema>[] {
   const candidates: z.infer<typeof ReceiptSchema>[] = [];
+  // [INVARIANT]: parentLower is pre-validated against HEX_SHA_40_RE, so RegExp construction has zero metacharacters.
+  const parentShaRe = new RegExp(parentLower, 'i');
   for (const rawLine of rawLines) {
+    if (!parentShaRe.test(rawLine)) continue;
     const trimmed = rawLine.trim();
-    if (trimmed.length === 0 || !trimmed.toLowerCase().includes(parentLower)) continue;
+    if (trimmed.length === 0) continue;
     let jsonObj: unknown;
     try { jsonObj = JSON.parse(trimmed); } catch { continue; }
     if (typeof jsonObj !== 'object' || jsonObj === null) continue;
@@ -375,10 +379,8 @@ export function promoteTestReceiptsAfterCommit(options: {
   const infoStat = fs.lstatSync(infoDir, { throwIfNoEntry: false });
   if (infoStat === undefined || infoStat.isSymbolicLink() || !infoStat.isDirectory()) return 0;
   let commonReal: string;
-  let repoRealRoot: string;
   try {
     commonReal = fs.realpathSync.native(commonDir);
-    repoRealRoot = fs.realpathSync.native(options.repoRoot);
   } catch {
     return 0;
   }
@@ -399,6 +401,13 @@ export function promoteTestReceiptsAfterCommit(options: {
   const newHeadLower = options.newHeadSha.toLowerCase();
   const candidates = collectPromotableCandidates(rawLines, parentLower, Date.now());
   if (candidates.length === 0) return 0;
+
+  let repoRealRoot: string;
+  try {
+    repoRealRoot = fs.realpathSync.native(options.repoRoot);
+  } catch {
+    return 0;
+  }
 
   const stillDirty = listCurrentDirtyPaths(options.repoRoot);
   const changedInCommit = listCommittedFiles(options.repoRoot, parentLower, newHeadLower);

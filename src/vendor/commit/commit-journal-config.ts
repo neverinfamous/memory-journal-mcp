@@ -70,12 +70,16 @@ function normalizeRegistryEntryPaths(
   rawEntryPath: string,
   configDir: string
 ): { normalizedPath: string; canonicalNormalizedPath?: string } {
-  const normalizedPath = normalizeRegistryPath(rawEntryPath, configDir);
   const isCrossOsWinPath = process.platform !== 'win32' && WIN32_DRIVE_PATH_RE.test(rawEntryPath);
+  const absPath = isCrossOsWinPath
+    ? path.win32.resolve(rawEntryPath)
+    : path.isAbsolute(rawEntryPath)
+      ? path.resolve(rawEntryPath)
+      : path.resolve(configDir, rawEntryPath);
+  const normalizedPath = normalizeRegistryPath(absPath);
   if (isCrossOsWinPath) {
     return { normalizedPath };
   }
-  const absPath = path.isAbsolute(rawEntryPath) ? path.resolve(rawEntryPath) : path.resolve(configDir, rawEntryPath);
   const realPath = tryRealpath(absPath);
   if (realPath === null) {
     return { normalizedPath };
@@ -106,21 +110,26 @@ function getLocalConfigCandidates(cwd: string): string[] {
   ];
 }
 
-export function getDefaultConfigPath(cwd?: string): string {
+function resolveDefaultConfigWithStat(cwd?: string): { path: string; stats?: fs.Stats | undefined } {
   const envConfig = process.env['MEMORY_JOURNAL_CONFIG'];
   if (envConfig !== undefined && envConfig.trim().length > 0) {
-    return path.resolve(envConfig.trim());
+    return { path: path.resolve(envConfig.trim()) };
   }
   const candidates = [
     ...(cwd !== undefined && cwd.trim().length > 0 ? getLocalConfigCandidates(cwd) : []),
     ...getGlobalDefaultConfigCandidates(),
   ];
   for (const candidate of candidates) {
-    if (fs.lstatSync(candidate, { throwIfNoEntry: false }) !== undefined) {
-      return candidate;
+    const stats = fs.lstatSync(candidate, { throwIfNoEntry: false });
+    if (stats !== undefined) {
+      return { path: candidate, stats };
     }
   }
-  return path.join(os.homedir(), '.gemini', 'config', 'memory-journal.config.json');
+  return { path: path.join(os.homedir(), '.gemini', 'config', 'memory-journal.config.json') };
+}
+
+export function getDefaultConfigPath(cwd?: string): string {
+  return resolveDefaultConfigWithStat(cwd).path;
 }
 
 function sanitizeProjectRegistry(raw: unknown, configPath: string): ProjectRegistry | undefined {
@@ -198,7 +207,7 @@ function readEnvProjectRegistryEntry(cwd?: string): CachedConfigEntry | undefine
       size: rawEnv.length,
       configDir: baseDir,
       projectRegistry,
-      normalizedEntries: buildNormalizedEntries(projectRegistry, baseDir),
+      normalizedEntries: undefined,
     };
     cachedEnvRegistryRaw = cacheKey;
     cachedEnvRegistryEntry = entry;
@@ -228,11 +237,18 @@ function readCachedConfigEntry(configPath?: string, cwd?: string): CachedConfigE
       return envEntry;
     }
   }
+  const resolvedDefault = hasExplicitConfigPath ? undefined : resolveDefaultConfigWithStat(cwd);
+  const rawEnvConfig = !hasExplicitConfigPath ? process.env['MEMORY_JOURNAL_CONFIG']?.trim() : undefined;
   const effectiveConfigPath = hasExplicitConfigPath
     ? path.resolve(trimmedConfigPath)
-    : getDefaultConfigPath(cwd);
+    : (resolvedDefault?.path ?? getDefaultConfigPath(cwd));
 
   try {
+    if (hasExplicitConfigPath) {
+      assertSafeCliPath(trimmedConfigPath, 'config');
+    } else if (rawEnvConfig !== undefined && rawEnvConfig.length > 0) {
+      assertSafeCliPath(rawEnvConfig, 'config');
+    }
     assertSafeCliPath(effectiveConfigPath, 'config');
   } catch (err: unknown) {
     configCache.delete(effectiveConfigPath);
@@ -241,7 +257,7 @@ function readCachedConfigEntry(configPath?: string, cwd?: string): CachedConfigE
     return undefined;
   }
 
-  const stats = fs.lstatSync(effectiveConfigPath, { throwIfNoEntry: false });
+  const stats = resolvedDefault?.stats ?? fs.lstatSync(effectiveConfigPath, { throwIfNoEntry: false });
   if (stats === undefined || stats.isSymbolicLink() || !stats.isFile() || stats.size > MAX_CONFIG_FILE_BYTES) {
     if (stats !== undefined && (stats.isSymbolicLink() || stats.size > MAX_CONFIG_FILE_BYTES)) {
       console.warn(
@@ -267,7 +283,6 @@ function readCachedConfigEntry(configPath?: string, cwd?: string): CachedConfigE
         : undefined;
     const projectRegistry = sanitizeProjectRegistry(rawRegistry, effectiveConfigPath);
     const configDir = path.dirname(effectiveConfigPath);
-    const normalizedEntries = buildNormalizedEntries(projectRegistry, configDir);
     if (configCache.size >= MAX_CONFIG_CACHE_ENTRIES && !configCache.has(effectiveConfigPath)) {
       const oldestKey = configCache.keys().next().value;
       if (oldestKey !== undefined) {
@@ -279,7 +294,7 @@ function readCachedConfigEntry(configPath?: string, cwd?: string): CachedConfigE
       size: stats.size,
       configDir,
       projectRegistry,
-      normalizedEntries,
+      normalizedEntries: undefined,
     };
     configCache.set(effectiveConfigPath, entry);
     return entry;
@@ -316,5 +331,12 @@ export function readNormalizedMemoryJournalRegistry(
   configPath?: string,
   cwd?: string
 ): readonly NormalizedRegistryEntry[] | undefined {
-  return readCachedConfigEntry(configPath, cwd)?.normalizedEntries;
+  const entry = readCachedConfigEntry(configPath, cwd);
+  if (entry?.projectRegistry === undefined) {
+    return undefined;
+  }
+  if (entry.normalizedEntries === undefined) {
+    entry.normalizedEntries = buildNormalizedEntries(entry.projectRegistry, entry.configDir);
+  }
+  return entry.normalizedEntries;
 }

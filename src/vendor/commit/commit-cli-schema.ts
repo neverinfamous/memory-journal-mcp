@@ -54,11 +54,24 @@ export const cliSchema = z.object({
     z.string({ message: MISSING_COMMIT_MSG_ERROR })
       .max(MAX_MSG_BYTES, `Commit message exceeds maximum size of ${String(MAX_MSG_BYTES)} characters.`)
       .refine((val) => !hasDisallowedControlChars(val), { message: 'Commit message contains disallowed control characters or NUL bytes.' })
-      .refine((val) => (val.trim().split('\n')[0] ?? '').length <= 200, { message: 'Too big: expected commit subject (first line) to be <=200 characters' })
-      .refine((val) => {
-        const firstLine = (val.trim().split('\n')[0] ?? '').trim();
-        return CONVENTIONAL_COMMIT_REGEX.test(firstLine);
-      }, { message: "must follow conventional commit format (e.g., 'feat(core): subject' or 'feat!: breaking')." })
+      .superRefine((val, ctx) => {
+        const trimmed = val.trim();
+        const nlIdx = trimmed.indexOf('\n');
+        const firstLine = nlIdx === -1 ? trimmed : trimmed.slice(0, nlIdx);
+        if (firstLine.length > 200) {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'Too big: expected commit subject (first line) to be <=200 characters',
+          });
+          return;
+        }
+        if (!CONVENTIONAL_COMMIT_REGEX.test(firstLine.trim())) {
+          ctx.addIssue({
+            code: 'custom',
+            message: "must follow conventional commit format (e.g., 'feat(core): subject' or 'feat!: breaking').",
+          });
+        }
+      })
       .optional()
   ),
   history: z.string()
@@ -172,24 +185,22 @@ export const cliSchema = z.object({
     }
   }
 }).transform((data) => {
-  if (data.trust !== undefined) {
-    if (data.confidence === undefined) {
-      data.confidence = data.trust;
-    }
-    delete data.trust;
+  const { trust, ...rest } = data;
+  if (trust !== undefined && rest.confidence === undefined) {
+    rest.confidence = trust;
   }
-  if (data['journal-project'] !== undefined && !data.journal) {
+  if (rest['journal-project'] !== undefined && !rest.journal && rest.rescore === undefined) {
     console.warn("⚠️ AUTONOMOUS HEALING: --journal-project provided without --journal flag. Automatically enabling --journal.");
-    data.journal = true;
+    rest.journal = true;
   }
-  if (data.journal && data.significance !== undefined) {
-    const resolved = resolveJournalSignificance(data.significance);
+  if (rest.journal && rest.significance !== undefined) {
+    const resolved = resolveJournalSignificance(rest.significance);
     if (resolved.valid && resolved.canonical !== undefined && resolved.aliased === true) {
-      console.warn(`⚠️ AUTONOMOUS HEALING: Normalized --significance '${sanitizeEchoedCliValue(data.significance)}' to '${resolved.canonical}'.`);
-      data.significance = resolved.canonical;
+      console.warn(`⚠️ AUTONOMOUS HEALING: Normalized --significance '${sanitizeEchoedCliValue(rest.significance)}' to '${resolved.canonical}'.`);
+      rest.significance = resolved.canonical;
     }
   }
-  return data;
+  return rest;
 });
 
 export type CliArgs = z.infer<typeof cliSchema>;
@@ -258,6 +269,7 @@ export function parseArguments(rawArgv?: readonly string[]): CliArgs {
     showHelpAndExit();
   }
 
+  // [INVARIANT]: Check --rescore + --validation before cliSchema.safeParse because validation preprocess defaults undefined to 'passed' before validateRescoreExclusivity runs.
   const hasRescoreValidationConflict =
     mergedValues.rescore !== undefined && mergedValues.validation !== undefined;
   const parsed = cliSchema.safeParse(mergedValues);

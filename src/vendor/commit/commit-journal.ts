@@ -247,15 +247,16 @@ export function generateHistoryEntry(
   let entry = parsedCategory.entry;
 
   if (entry.length > 0) {
-    entry = entry
-      .replace(/\0/g, '')
-      .replace(CRLF_RE, '\n')
-      .replace(CR_RE, '\n')
-      .split('\n')
+    if (entry.includes('\0')) {
+      entry = entry.replace(/\0/g, '');
+    }
+    if (entry.includes('\n')) {
       // [INVARIANT]: Blank lines terminate git trailer blocks; replace empty lines with U+200B + 2-space folding to preserve multi-paragraph History-Entry trailers.
-      .map(line => line.trim() === '' ? '\u200B' : line)
-      .join('\n')
-      .replace(/\n/g, '\n  ');
+      entry = entry
+        .split('\n')
+        .map((line) => (line.trim() === '' ? '\u200B' : line))
+        .join('\n  ');
+    }
   }
 
   let body = `\n\nHistory-Category: ${category}`;
@@ -307,11 +308,16 @@ export function extractCommittedFiles(sha: string, cwd: string, limit = 25): str
         windowsHide: true,
       }
     );
-    return out
-      .split('\0')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-      .slice(0, limit);
+    const results: string[] = [];
+    let pos = 0;
+    while (pos < out.length && results.length < limit) {
+      const end = out.indexOf('\0', pos);
+      const token = (end === -1 ? out.slice(pos) : out.slice(pos, end)).trim();
+      if (token.length > 0) results.push(token);
+      if (end === -1) break;
+      pos = end + 1;
+    }
+    return results;
   } catch (err: unknown) {
     console.warn(`⚠️ Failed to extract committed files for ${sha.slice(0, 7)}: ${redactSensitiveText(err instanceof Error ? err.message : String(err))}`);
     return [];

@@ -22,6 +22,8 @@ const PRIVATE_KEY_EXT_RE = /\.(?:pem|key|p12|pfx)$/;
 const PRIVATE_KEY_NAMES: ReadonlySet<string> = new Set(['id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa']);
 const SENSITIVE_PATH_FAST_RE = /(?:agents|issues\.jsonl|\.env|\.pem|\.key|\.p12|\.pfx|id_rsa|id_ed25519|id_ecdsa|id_dsa)/i;
 const GLOB_META_RE = /[*?[\]]/;
+const IS_WIN32 = process.platform === 'win32';
+const BACKSLASH_RE = /\\/g;
 
 export function isGlobTarget(p: string): boolean {
   return GLOB_META_RE.test(p);
@@ -58,7 +60,7 @@ export function stripWin32TrailingDotsAndSpaces(seg: string): string {
 }
 
 export function assertSafeCliPath(rawPath: string, flagName: string): void {
-  if (rawPath.includes('\0') || hasDisallowedControlChars(rawPath)) {
+  if (hasDisallowedControlChars(rawPath) || /[\r\n]/.test(rawPath)) {
     throw new Error(`Unsafe ${flagName} path: control characters or NUL bytes are not allowed.`);
   }
   if (UNC_OR_WIN_DEVICE_PREFIX_RE.test(rawPath)) {
@@ -335,8 +337,12 @@ export function parseStagedStatus(
     if (isUnmerged) {
       unmergedFiles.push(filepath);
     } else if (indexStatus !== ' ' && indexStatus !== '?') {
-      const normalizedKey = (process.platform === 'win32' ? filepath.toLowerCase() : filepath).replace(/\\/g, '/');
-      const excluded = allowedRepoRelPaths !== undefined && !allowedRepoRelPaths.has(normalizedKey);
+      let excluded = false;
+      if (allowedRepoRelPaths !== undefined) {
+        const folded = IS_WIN32 ? filepath.toLowerCase() : filepath;
+        const normalizedKey = folded.includes('\\') ? folded.replace(BACKSLASH_RE, '/') : folded;
+        excluded = !allowedRepoRelPaths.has(normalizedKey);
+      }
       if (!excluded) {
         hasStagedFiles = true;
         recordStagedEntry(

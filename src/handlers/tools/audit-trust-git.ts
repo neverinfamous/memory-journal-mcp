@@ -18,7 +18,6 @@ import {
     HEX_SHA_40_RE,
     HEX_SHA_7_40_RE,
     assertNonBlankCwd,
-    checkGitTreeEntriesBatchAsync,
     createSanitizedGitSpawn,
     detachString,
     getBoundedLru,
@@ -29,7 +28,7 @@ import {
     toError,
     type AncestryCommitFileEntry,
 } from './audit-trust-git-helpers.js'
-import { matchDirectoryPrefixes } from './audit-trust-paths.js'
+import { populateSnapshotTreesAsync } from './audit-trust-git-trees.js'
 import { isNonSemanticCommitSubject } from './git-staleness-noise.js'
 import { getSanitizedGitEnv } from './git-workdir.js'
 
@@ -292,7 +291,10 @@ async function readGitAncestryCommitsAsync(
         )
     }
     const frozenCommits = Object.freeze(commits)
-    return { commits: frozenCommits, commitShas: new Set<string>(frozenCommits.map((c) => c.sha)) }
+    return Object.freeze({
+        commits: frozenCommits,
+        commitShas: new Set<string>(frozenCommits.map((c) => c.sha)),
+    })
 }
 
 function loadCoalescedCommitsAsync(
@@ -350,73 +352,6 @@ async function resolveCommitsAndHeadTreeAsync(
         throw toError(headTreeSettled.reason)
     }
     return { entry, preloadedFastHeadTree: undefined }
-}
-
-function resolveNarrowTargetPaths(
-    headTree: ReadonlySet<string>,
-    queryPaths: readonly string[]
-): string[] {
-    const matched = new Set<string>()
-    const prefixSet = new Set<string>()
-    for (const qp of queryPaths) {
-        if (headTree.has(qp)) matched.add(qp)
-        else prefixSet.add(qp)
-    }
-    if (prefixSet.size > 0) {
-        matchDirectoryPrefixes(headTree, prefixSet, matched)
-    }
-    return Array.from(matched)
-}
-
-function collectNarrowTrackedPaths(
-    commits: readonly AncestryCommitRecord[],
-    targetPaths: readonly string[]
-): string[] | null {
-    if (targetPaths.length === 0 || targetPaths.length > 100) return null
-    const tracked = new Set<string>(targetPaths)
-    for (const commit of commits) {
-        if (commit.isFilesTruncated) return null
-        for (const f of commit.files) {
-            if (f.oldFile !== undefined && tracked.has(f.file)) {
-                tracked.add(f.oldFile)
-                if (tracked.size > 250) return null
-            }
-        }
-    }
-    return Array.from(tracked)
-}
-
-async function populateSnapshotTreesAsync(
-    cwd: string,
-    headSha: string | null,
-    commits: readonly AncestryCommitRecord[],
-    coldShas: readonly string[],
-    treeBySha: Map<string, ReadonlySet<string>>,
-    queryPaths?: readonly string[],
-    ceilingDir?: string
-): Promise<void> {
-    const narrowMode =
-        queryPaths !== undefined && queryPaths.length > 0 && !queryPaths.includes('*')
-    if (narrowMode && headSha !== null && !treeBySha.has(headSha) && coldShas.includes(headSha)) {
-        treeBySha.set(headSha, await readGitTreeFilesAtShaAsync(cwd, headSha, ceilingDir))
-    }
-    const remainingColdShas = coldShas.filter((sha) => !treeBySha.has(sha))
-    if (narrowMode && headSha !== null && remainingColdShas.length > 0) {
-        const headTree = treeBySha.get(headSha)
-        const trackedPaths =
-            headTree !== undefined
-                ? collectNarrowTrackedPaths(commits, resolveNarrowTargetPaths(headTree, queryPaths))
-                : null
-        const batchRes =
-            trackedPaths !== null
-                ? await checkGitTreeEntriesBatchAsync(cwd, remainingColdShas, trackedPaths, ceilingDir)
-                : null
-        if (batchRes !== null) {
-            for (const [sha, files] of batchRes) treeBySha.set(sha, files)
-            return
-        }
-    }
-    await populateTreeBatchesAsync(cwd, remainingColdShas, 0, treeBySha, ceilingDir)
 }
 
 // [INVARIANT] Short-circuits `git log` on 0-run repos with resolved loose/packed HEAD;
@@ -480,15 +415,17 @@ export async function buildGitAncestrySnapshotAsync(
             coldShas.push(sha)
         }
     }
-    await populateSnapshotTreesAsync(
+    await populateSnapshotTreesAsync({
         cwd,
         headSha,
         commits,
         coldShas,
         treeBySha,
         queryPaths,
-        ceilingDir
-    )
+        ceilingDir,
+        readGitTreeFilesAtShaAsync,
+        populateTreeBatchesAsync,
+    })
     return {
         headSha,
         commits,

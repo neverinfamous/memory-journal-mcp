@@ -15,6 +15,7 @@ import { serializeAuditMatchersCacheKey } from '../../../../utils/project-regist
 import { getRequestContext } from '../../../../utils/request-context.js'
 import {
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
 } from '../../../../utils/workspace-resolver.js'
 import { resolveSafeLocalGitRootAsync } from '../../repo-map/git-files.js'
@@ -117,7 +118,9 @@ function resolveConfiguredAuditSettings(
 } {
     const reg = resolveEffectiveProjectRegistry(
         registryOverride ?? config?.projectRegistry,
-        networkTransport === true ? { networkTransport: true } : undefined,
+        isEffectiveNetworkTransport(networkTransport === true ? { networkTransport: true } : undefined)
+            ? { networkTransport: true }
+            : undefined,
         config?.allowedIoRoots
     )
     if (reg === undefined) return { configuredProfile: undefined, auditMatchers: undefined }
@@ -200,8 +203,17 @@ async function resolveEffectiveAssuranceRootAsync(
 ): Promise<string | null> {
     if (repoRoot === null) return null
     if (repoRoot !== undefined && repoRoot !== '') return repoRoot
-    if (networkTransport === true) return null
-    return resolveProjectRootAsync().catch(() => null)
+    if (isEffectiveNetworkTransport(networkTransport === true ? { networkTransport: true } : undefined)) {
+        return null
+    }
+    return resolveProjectRootAsync().catch((err: unknown) => {
+        logger.debug('Briefing Assurance project root resolution failed', {
+            module: 'BRIEFING',
+            operation: 'audit-assurance-root',
+            error: err instanceof Error ? err.message : String(err),
+        })
+        return null
+    })
 }
 
 async function resolveCachedOrComputeAssuranceAsync(params: {

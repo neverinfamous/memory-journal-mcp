@@ -43,7 +43,7 @@ import {
     type StagedAuditTrustRequest,
     type StagedAuditTrustResult,
 } from './audit-trust-stdin.js'
-import { formatCliError } from './cli-output.js'
+import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 
 export { withScopedSqlCipherEnv } from './audit-trust-env.js'
 export {
@@ -159,12 +159,6 @@ function resolveProbeCandidateDb(
     env: NodeJS.ProcessEnv,
     hasExplicitConfig: boolean
 ): { ok: true; rawCandidateDb: string; fromConfig: boolean } | { ok: false } {
-    const rawEnvDb = env['DB_PATH']
-    if (rawEnvDb !== undefined && !isSafeRawProbePath(rawEnvDb)) return { ok: false }
-    const envDb = rawEnvDb?.trim()
-    if (rawEnvDb !== undefined && envDb !== undefined && envDb !== '' && !isSafeCliPath(rawEnvDb)) {
-        return { ok: false }
-    }
     let rawCfgDb: string | undefined
     for (const key of ['db', 'database', 'dbPath'] as const) {
         const val = configObj?.[key]
@@ -177,8 +171,17 @@ function resolveProbeCandidateDb(
             break
         }
     }
+    if (hasExplicitConfig && rawCfgDb !== undefined) {
+        return { ok: true, rawCandidateDb: rawCfgDb, fromConfig: true }
+    }
+    const rawEnvDb = env['DB_PATH']
+    if (rawEnvDb !== undefined && !isSafeRawProbePath(rawEnvDb)) return { ok: false }
+    const envDb = rawEnvDb?.trim()
+    if (rawEnvDb !== undefined && envDb !== undefined && envDb !== '' && !isSafeCliPath(rawEnvDb)) {
+        return { ok: false }
+    }
     const nonEmptyEnvDb = envDb !== undefined && envDb !== '' ? envDb : undefined
-    if (rawCfgDb !== undefined && (hasExplicitConfig || nonEmptyEnvDb === undefined)) {
+    if (rawCfgDb !== undefined && nonEmptyEnvDb === undefined) {
         return { ok: true, rawCandidateDb: rawCfgDb, fromConfig: true }
     }
     return { ok: true, rawCandidateDb: nonEmptyEnvDb ?? defaultDbPath, fromConfig: false }
@@ -337,9 +340,8 @@ async function runStdinJsonCli(): Promise<void> {
         const res = await resolveStagedAuditTrustInProcess(validated)
         process.stdout.write(`${JSON.stringify(res)}\n`)
     } catch (err: unknown) {
-        process.stderr.write(
-            `audit-trust stdin error: ${err instanceof Error ? err.message : String(err)}\n`
-        )
+        const safeMsg = stripAnsiAndControlChars(formatCliError(err), { preserveNewlines: false })
+        process.stderr.write(`audit-trust stdin error: ${safeMsg}\n`)
         process.stdout.write(`${JSON.stringify(fallbackResult())}\n`)
     }
 }

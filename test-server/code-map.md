@@ -464,9 +464,10 @@ src/
     │   ├── git.ts                        # Git History tool group (commit history, release info, changelog, staleness, audit-driven trust)
     │   ├── audit-trust.ts                # record_audit_run, get_audit_trust & list_audit_runs MCP tool handlers
     │   ├── audit-trust-critical-helpers.ts # Acyclic leaf helpers for rename walkback, Critical-blocker supersession & kind stats
-    │   ├── audit-trust-builtin-matchers.ts # Pure built-in domain path matchers (incl. test-audit)
+    │   ├── audit-trust-builtin-matchers.ts # Pure built-in domain path matchers (11 built-ins incl. doc-audit, dynamic-test, test-audit, fuzz-test)
     │   ├── audit-trust-domain-matchers.ts # Domain touch matchers, file-target resolvers & supplementary slot scoring
     │   ├── audit-trust-git.ts            # Single-pass 501-commit SHA-ancestry scanner, rename tracker & git ls-tree new-file guard
+    │   ├── audit-trust-git-trees.ts      # Narrow cat-file --batch-check & full-tree snapshot population helpers
     │   ├── audit-trust-git-helpers.ts    # Pure LRU, ref-segment validation, loose/packed HEAD probe & sanitized spawn helpers
     │   ├── audit-trust-paths.ts          # Big Four / domain audit constants, monotonic outcome guards & POSIX path validators
     │   ├── audit-trust-schemas.ts        # Audit-trust dual Zod input schemas & alias normalizers

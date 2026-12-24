@@ -182,6 +182,7 @@ export async function remapJournalAndAuditShas(options: {
     ...(options.updatedTarget !== undefined ? { updatedTarget: options.updatedTarget } : {}),
   };
 
+  // [INVARIANT]: Subprocess fallback runs only when inProc.attempted is false (import/export unavailable) and is suppressed once remapCommitShasInProcess executes to prevent duplicate SQLite mutations.
   const inProc = await runCommitRemapInProcess(remapModule, request);
   const result = inProc.attempted ? inProc.result : runCommitRemapSubprocess(remapModule, request);
   if (result !== null && (result.remappedEntries > 0 || result.remappedAuditRuns > 0)) {

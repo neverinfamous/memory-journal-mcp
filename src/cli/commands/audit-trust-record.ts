@@ -81,11 +81,12 @@ function resolveRecordDbAndRegistry(
     if (hasExplicitConfig && configObj === undefined) {
         throw new ValidationError(`Config file not found: '${resolvedConfigFile}'.`)
     }
-    const nonEmptyEnvDb = readSafeOptionalDbPath(env['DB_PATH'])
     const rawCfgDb =
         readSafeOptionalDbPath(configObj?.['db']) ??
         readSafeOptionalDbPath(configObj?.['database']) ??
         readSafeOptionalDbPath(configObj?.['dbPath'])
+    const hasExplicitCfgDb = hasExplicitConfig && rawCfgDb !== undefined
+    const nonEmptyEnvDb = hasExplicitCfgDb ? undefined : readSafeOptionalDbPath(env['DB_PATH'])
     const fromConfig =
         rawCfgDb !== undefined && (hasExplicitConfig || nonEmptyEnvDb === undefined)
     const rawCandidateDb = fromConfig ? rawCfgDb : (nonEmptyEnvDb ?? defaultDbPath)
@@ -213,7 +214,8 @@ function assertNoForbiddenNestedCountKeys(key: string, value: unknown): void {
     if (!COUNT_OBJECT_KEYS.has(key) || !isRecord(value)) return
     for (const nestedKey of Object.keys(value)) {
         if (isForbiddenProjectKey(nestedKey)) {
-            throw new ValidationError(`Forbidden nested key '${nestedKey}' in '${key}'.`)
+            const safeKey = stripAnsiAndControlChars(nestedKey, { preserveNewlines: false }).slice(0, 200)
+            throw new ValidationError(`Forbidden nested key '${safeKey}' in '${key}'.`)
         }
     }
 }
@@ -244,7 +246,8 @@ export async function recordAuditRunFromPayload(
         const runInputObj = createNullProtoRecord()
         for (const [k, v] of Object.entries(rawPayload)) {
             if (isForbiddenProjectKey(k)) {
-                throw new ValidationError(`Forbidden payload key '${k}'.`)
+                const safeKey = stripAnsiAndControlChars(k, { preserveNewlines: false }).slice(0, 200)
+                throw new ValidationError(`Forbidden payload key '${safeKey}'.`)
             }
             assertNoForbiddenNestedCountKeys(k, v)
             if (k === 'cwd' || k === 'config_path' || k === 'configPath') continue

@@ -204,6 +204,7 @@ export function resolveGitDir(cwd: string): string | null {
       encoding: 'utf-8',
       cwd,
       shell: false,
+      stdio: ['ignore', 'pipe', 'ignore'],
       timeout: GIT_REV_PARSE_TIMEOUT_MS,
       windowsHide: true,
     }).trim();
@@ -270,6 +271,7 @@ export function resolveRepoRootForGuard(cwd: string, resolvedGitDir: string | nu
         encoding: 'utf-8',
         cwd,
         shell: false,
+        stdio: ['ignore', 'pipe', 'ignore'],
         timeout: GIT_REV_PARSE_TIMEOUT_MS,
         windowsHide: true,
       }).trim();

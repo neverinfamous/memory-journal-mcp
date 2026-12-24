@@ -10,7 +10,7 @@ import {
     parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../../../utils/project-registry-guards.js'
-import { isRecord } from '../../../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../../../utils/type-guards.js'
 import {
     findCanonicalRegistryKey,
     isEffectiveNetworkTransport,
@@ -175,7 +175,7 @@ function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
 
 export function readRegistryObject(value: unknown): RawRegistry | undefined {
     if (!isRecord(value)) return undefined
-    const out: RawRegistry = {}
+    const out: RawRegistry = createNullProtoRecord<RawRegistryEntry>()
     for (const key in value) {
         if (!Object.hasOwn(value, key)) continue
         if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
