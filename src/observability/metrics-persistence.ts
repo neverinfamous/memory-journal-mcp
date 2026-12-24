@@ -29,14 +29,18 @@ function delayUnref(ms: number): Promise<void> {
     })
 }
 
-async function assertSafeMetricsTarget(filePath: string, allowMissing: boolean): Promise<void> {
+async function assertSafeMetricsTarget(
+    filePath: string,
+    allowMissing: boolean
+): Promise<{ dev: bigint; ino: bigint } | undefined> {
     try {
-        const info = await fs.lstat(filePath)
+        const info = await fs.lstat(filePath, { bigint: true })
         if (info.isSymbolicLink() || !info.isFile()) {
             throw new Error(`Refusing to access symlink or non-regular metrics file: ${filePath}`)
         }
+        return { dev: info.dev, ino: info.ino }
     } catch (err: unknown) {
-        if (allowMissing && readErrCode(err) === 'ENOENT') return
+        if (allowMissing && readErrCode(err) === 'ENOENT') return undefined
         throw err
     }
 }
@@ -139,9 +143,10 @@ export async function writeMetricsSnapshotFile(filePath: string, state: string):
 /** Reads a metrics snapshot without following symlinks, sweeping stale temp files and enforcing a 10 MB cap. */
 export async function readMetricsSnapshotFile(filePath: string): Promise<string | undefined> {
     await cleanupStaleMetricsTempFiles(filePath)
+    let preStat: { dev: bigint; ino: bigint } | undefined
     if ((fsConstants.O_NOFOLLOW ?? 0) === 0) {
         try {
-            await assertSafeMetricsTarget(filePath, false)
+            preStat = await assertSafeMetricsTarget(filePath, false)
         } catch (err: unknown) {
             if (readErrCode(err) === 'ENOENT') return undefined
             throw err
@@ -161,9 +166,12 @@ export async function readMetricsSnapshotFile(filePath: string): Promise<string 
         throw err
     }
     try {
-        const stat = await handle.stat()
+        const stat = await handle.stat({ bigint: true })
         if (!stat.isFile()) {
             throw new Error(`Refusing to load non-regular metrics file: ${filePath}`)
+        }
+        if (preStat !== undefined && (preStat.dev !== stat.dev || preStat.ino !== stat.ino)) {
+            throw new Error(`Refusing to load metrics file replaced during open: ${filePath}`)
         }
         if (stat.size > MAX_METRICS_SNAPSHOT_BYTES) {
             throw new Error(

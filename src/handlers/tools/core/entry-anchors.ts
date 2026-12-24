@@ -6,6 +6,7 @@
  */
 
 import { execFile } from 'node:child_process'
+import path from 'node:path'
 import { promisify } from 'node:util'
 import type { ToolContext } from '../../../types/index.js'
 import { mcpLogger } from '../../../utils/mcp-logger.js'
@@ -13,6 +14,7 @@ import {
     findCanonicalRegistryKey,
     resolveEffectiveProjectRegistry,
 } from '../../../utils/workspace-resolver.js'
+import { resolveSafeLocalGitRootAsync } from '../../resources/repo-map/git-files.js'
 import { getSanitizedGitEnv } from '../git-workdir.js'
 
 const execFileAsync = promisify(execFile)
@@ -85,13 +87,20 @@ function isRepoLevelGitFailure(err: unknown): boolean {
 
 async function fetchRepoCommitFilesBatch(
     repoPath: string,
-    shas: readonly string[]
+    shas: readonly string[],
+    allowedIoRoots?: readonly string[]
 ): Promise<Map<string, string[]>> {
+    const safeRepoRoot = await resolveSafeLocalGitRootAsync(repoPath, allowedIoRoots)
+    if (safeRepoRoot === null) return new Map()
+    const gitEnv = {
+        ...getSanitizedGitEnv(),
+        GIT_CEILING_DIRECTORIES: path.dirname(safeRepoRoot),
+    }
     try {
         const { stdout } = await execFileAsync(
             'git',
-            ['show', '--name-only', '-z', `--pretty=format:${COMMIT_MARKER_PREFIX}%H%x00`, ...shas],
-            { cwd: repoPath, encoding: 'utf-8', timeout: 5000, windowsHide: true, maxBuffer: 1024 * 1024, env: getSanitizedGitEnv() }
+            ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'show', '--name-only', '-z', `--pretty=format:${COMMIT_MARKER_PREFIX}%H%x00`, ...shas],
+            { cwd: safeRepoRoot, encoding: 'utf-8', timeout: 5000, windowsHide: true, maxBuffer: 1024 * 1024, env: gitEnv }
         )
         return parseGitShowPerCommitFiles(stdout, shas)
     } catch (err: unknown) {
@@ -107,8 +116,8 @@ async function fetchRepoCommitFilesBatch(
                 chunk.map(async (sha) => {
                     const { stdout } = await execFileAsync(
                         'git',
-                        ['show', '--name-only', '-z', '--pretty=format:', sha],
-                        { cwd: repoPath, encoding: 'utf-8', timeout: 5000, windowsHide: true, env: getSanitizedGitEnv() }
+                        ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'show', '--name-only', '-z', '--pretty=format:', sha],
+                        { cwd: safeRepoRoot, encoding: 'utf-8', timeout: 5000, windowsHide: true, maxBuffer: 1024 * 1024, env: gitEnv }
                     )
                     return {
                         sha: sha.toLowerCase(),
@@ -173,7 +182,11 @@ export async function prefetchBatchCommitFiles(
                 return {
                     repoPath,
                     attemptedShas,
-                    filesBySha: await fetchRepoCommitFilesBatch(repoPath, attemptedShas),
+                    filesBySha: await fetchRepoCommitFilesBatch(
+                        repoPath,
+                        attemptedShas,
+                        context.config?.allowedIoRoots
+                    ),
                 }
             })
         )
@@ -255,7 +268,11 @@ export async function resolveEntryAnchors(
             if (prefetched.allHit) return prefetched.anchors
         }
 
-        const filesBySha = await fetchRepoCommitFilesBatch(repoPath, validShas)
+        const filesBySha = await fetchRepoCommitFilesBatch(
+            repoPath,
+            validShas,
+            context.config?.allowedIoRoots
+        )
         const uniqueFiles = new Set<string>()
         for (const sha of validShas) {
             const files = filesBySha.get(sha.toLowerCase())

@@ -4,7 +4,7 @@ import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
     getActiveSessionProject,
-    isNetworkTransportRuntime,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     resolveProjectContext,
     sanitizeScopeConfigForNetwork,
@@ -83,7 +83,7 @@ function projectIdFromDefaults(
     if (context.config?.defaultProjectNumber !== undefined) {
         return context.config.defaultProjectNumber
     }
-    if (effectiveRegistry === undefined || context.config?.runtime?.networkTransport === true) return undefined
+    if (effectiveRegistry === undefined || isEffectiveNetworkTransport(context.config?.runtime)) return undefined
     return resolveCwdRegistryProjectNumber(effectiveRegistry)
 }
 
@@ -152,7 +152,7 @@ async function injectRepoGithub(
     if (repo === undefined || repo === '') return context
     const registryEntry = lookupRegistryEntry(effectiveRegistry, repo)
     const isSameAsCwd =
-        context.config?.runtime?.networkTransport !== true &&
+        !isEffectiveNetworkTransport(context.config?.runtime) &&
         registryEntry?.path !== undefined &&
         registryEntry.path !== '' &&
         cwdMatchesRegistryPath(registryEntry.path, process.cwd())
@@ -205,7 +205,7 @@ function injectProjectGithub(
     }
     if (registryEntry?.path === undefined || registryEntry.path === '') return sessionContext
     const isSameAsCwd =
-        sessionContext.config?.runtime?.networkTransport !== true &&
+        !isEffectiveNetworkTransport(sessionContext.config?.runtime) &&
         cwdMatchesRegistryPath(registryEntry.path, process.cwd())
     if (!fullAccess && !isSameAsCwd) return sessionContext
     // [INTENT] Keep the context identity when the CWD GitHub integration already applies, so the
@@ -422,7 +422,7 @@ function resolveSessionWorkspaceAndProjectPair(
         pairStoredScope(
             workspaceId,
             numericProjectId,
-            activeProjectRegistry(effectiveRegistry, isNetworkTransportRuntime(context.config?.runtime))
+            activeProjectRegistry(effectiveRegistry, isEffectiveNetworkTransport(context.config?.runtime))
         )
     } else if (!isWildcardWorkspace && !explicitDefaultWithoutProject && resolvedContext.projectNumber !== undefined) {
         numericProjectId = resolvedContext.projectNumber

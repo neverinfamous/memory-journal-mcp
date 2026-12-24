@@ -16,6 +16,7 @@ import {
 import { isRecord } from '../../../utils/type-guards.js'
 import {
     isEffectiveNetworkTransport,
+    isNetworkTransportRuntime,
     resolveEffectiveProjectRegistry,
 } from '../../../utils/workspace-resolver.js'
 import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit-section.js'
@@ -190,7 +191,7 @@ function toProjectRegistryMap(
 
 function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
     const cfgMgr = context.config?.runtime?.configManager
-    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
+    const isNetwork = isNetworkTransportRuntime(context.config?.runtime)
     return {
         getConfigFilePath: (): string | undefined =>
             cfgMgr instanceof ConfigManager ? cfgMgr.getConfigFilePath() : undefined,

@@ -6,6 +6,7 @@ import type { ToolContext } from '../../../types/index.js'
 import { logger } from '../../../utils/logger.js'
 import { resolveGithubHost } from '../../../utils/github-helpers.js'
 import { activeProjectRegistry } from '../../../utils/write-scope.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 import { cwdMatchesRegistryPath } from '../../../utils/workspace-registry-match.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { lookupRegistryEntry } from './session-context.js'
@@ -38,7 +39,7 @@ function resolveGithubUrlScope(
     sessionWorkspaceId: string | undefined,
     sessionProjectId: number | string | undefined
 ): { allowed: boolean; repoHint: string | undefined; unregisteredWs: string | undefined } {
-    if (sessionContext.config?.runtime?.networkTransport === true) {
+    if (isEffectiveNetworkTransport(sessionContext.config?.runtime)) {
         return { allowed: false, repoHint: undefined, unregisteredWs: undefined }
     }
     const rawTargetWs =
@@ -100,7 +101,7 @@ export async function autoPopulateGithubUrls(
     sessionWorkspaceId: string | undefined,
     sessionProjectId: number | string | undefined
 ): Promise<void> {
-    if (sessionContext.config?.runtime?.networkTransport === true) return
+    if (isEffectiveNetworkTransport(sessionContext.config?.runtime)) return
     const issueNum =
         paramsObj['issue_url'] === undefined ? parsePositiveProjectNumber(paramsObj['issue_number']) : undefined
     const prNum =

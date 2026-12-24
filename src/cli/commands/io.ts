@@ -71,7 +71,13 @@ export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>
     if (options.dumpConfig !== true) {
         try {
             preResolvedScope = resolvePreDbExportScope(options, command, 'single-file')
-            if (options.dest !== undefined) await assertSafeCliOutputFile(options.dest, '--dest')
+            if (options.dest !== undefined) {
+                await assertSafeCliOutputFile(
+                    options.dest,
+                    '--dest',
+                    preResolvedScope.preResolved.serverOptions.allowedIoRoots
+                )
+            }
         } catch (e) {
             process.stderr.write(`JSON export failed: ${formatCliError(e)}\n`)
             process.exit(1)

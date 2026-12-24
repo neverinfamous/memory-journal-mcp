@@ -145,6 +145,24 @@ function buildTeamEntryPayload(
     }
 }
 
+async function resolveTeamEntryMetadata(
+    context: ToolContext,
+    projectNumber: number,
+    wsId: string,
+    input: ReturnType<typeof TeamCreateEntrySchema.parse>
+): Promise<{
+    resolvedIssueUrl: Awaited<ReturnType<typeof resolveIssueUrl>>
+    resolvedAnchors: Awaited<ReturnType<typeof resolveEntryAnchors>>
+}> {
+    const [issueUrlRes, anchorsRes] = await Promise.allSettled([
+        resolveIssueUrl(context, projectNumber, input.issue_number, input.issue_url, wsId),
+        resolveEntryAnchors(input.anchors, input.auto_context, wsId, context),
+    ])
+    if (issueUrlRes.status === 'rejected') throw issueUrlRes.reason
+    if (anchorsRes.status === 'rejected') throw anchorsRes.reason
+    return { resolvedIssueUrl: issueUrlRes.value, resolvedAnchors: anchorsRes.value }
+}
+
 async function executeTeamCreateEntry(
     context: ToolContext,
     teamDb: TeamDbInstance,
@@ -162,21 +180,12 @@ async function executeTeamCreateEntry(
     const { wsId, projectNumber, author } = scope
 
     await sendProgress(context.progress, 0, 2, 'Creating team entry...')
-    const [resolvedIssueUrl, resolvedAnchors] = await Promise.all([
-        resolveIssueUrl(context, projectNumber, input.issue_number, input.issue_url, wsId),
-        resolveEntryAnchors(input.anchors, input.auto_context, wsId, context),
-    ])
+    const { resolvedIssueUrl, resolvedAnchors } = await resolveTeamEntryMetadata(context, projectNumber, wsId, input)
     const entry = teamDb.createEntry(
         buildTeamEntryPayload(input, wsId, projectNumber, author, resolvedIssueUrl, resolvedAnchors)
     )
 
-    const relationshipWarnings = linkRequestedRelationships(
-        teamDb,
-        entry.id,
-        input.relationships,
-        wsId,
-        projectNumber
-    )
+    const relationshipWarnings = linkRequestedRelationships(teamDb, entry.id, input.relationships, wsId, projectNumber)
     if (input.auto_link === true) {
         await applyAutoLinksForEntry({
             db: teamDb,

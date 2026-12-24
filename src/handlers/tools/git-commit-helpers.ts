@@ -1,5 +1,5 @@
 import { ValidationError } from '../../types/errors.js'
-import { getRequestContext } from '../../utils/request-context.js'
+import { isEffectiveNetworkTransport } from '../../utils/workspace-resolver.js'
 import { createSanitizedGitSpawn } from './audit-trust-git-helpers.js'
 import {
     fenceNonCanonicalRefOrKey,
@@ -141,10 +141,10 @@ function applyCommitFilterSort(commits: CommitEntry[], input: FetchCommitsInput)
     return processed
 }
 
-function mapGitExecError(err: unknown, cwd: string): never {
+function mapGitExecError(err: unknown, cwd: string, networkTransport?: boolean): never {
     const msg = err instanceof Error ? err.message : String(err)
     if (/not a git repository/i.test(msg)) {
-        const isNetwork = getRequestContext()?.networkTransport === true
+        const isNetwork = networkTransport ?? isEffectiveNetworkTransport(undefined)
         throw new ValidationError(
             isNetwork
                 ? 'Git command failed because the configured repository path is not a valid git repository. Pass a registered repo or project_number.'
@@ -165,7 +165,8 @@ function mapGitExecError(err: unknown, cwd: string): never {
 export async function fetchCommits(
     input: FetchCommitsInput,
     cwd: string,
-    ceilingDir?: string
+    ceilingDir?: string,
+    networkTransport?: boolean
 ): Promise<CommitEntry[]> {
     const needsPostProcessing =
         input.sortBy === 'impact' ||
@@ -212,7 +213,7 @@ export async function fetchCommits(
             if (parsed) batch.push(parsed)
         }
     } catch (err) {
-        mapGitExecError(err, cwd)
+        mapGitExecError(err, cwd, networkTransport)
     }
 
     const canPreFilter =
@@ -336,16 +337,17 @@ const NO_TAG_FALLBACK_MAX_COMMITS = 100
 export async function getUnreleasedChangelog(
     cwd: string,
     options?: { maxCount?: number; summary?: boolean },
-    ceilingDir?: string
+    ceilingDir?: string,
+    networkTransport?: boolean
 ): Promise<{ latestTag: string | null; commits: CommitEntry[]; truncated: boolean }> {
-    const latestTag = await readLatestGitTag(cwd, ceilingDir)
+    const latestTag = await readLatestGitTag(cwd, ceilingDir, networkTransport)
     const summaryOpt = options?.summary === true ? { summary: true } : {}
     if (latestTag === null) {
         const fallbackCap =
             options?.maxCount !== undefined
                 ? Math.min(Math.max(1, options.maxCount), UNRELEASED_MAX_COMMITS)
                 : NO_TAG_FALLBACK_MAX_COMMITS
-        const commits = await fetchCommits({ maxCount: fallbackCap + 1, ...summaryOpt }, cwd, ceilingDir)
+        const commits = await fetchCommits({ maxCount: fallbackCap + 1, ...summaryOpt }, cwd, ceilingDir, networkTransport)
         return {
             latestTag: null,
             commits: commits.slice(0, fallbackCap),
@@ -359,7 +361,8 @@ export async function getUnreleasedChangelog(
     const commits = await fetchCommits(
         { ref: `${latestTag}..HEAD`, maxCount: effectiveMax + 1, ...summaryOpt },
         cwd,
-        ceilingDir
+        ceilingDir,
+        networkTransport
     )
     return {
         latestTag,
@@ -458,14 +461,15 @@ export function fenceCommitEntries(commits: CommitEntry[]): CommitEntry[] {
 /** Capture and fence uncommitted working-tree status and diffstat for a repository path. */
 export async function fetchUncommittedWorkingTree(
     cwd: string,
-    pathFilter?: string
+    pathFilter?: string,
+    networkTransport?: boolean
 ): Promise<CommitEntry> {
     try {
         return fenceCommitEntry(
             await getUncommittedStateAsync(pathFilter !== undefined ? { path: pathFilter } : {}, cwd)
         )
     } catch (err) {
-        mapGitExecError(err, cwd)
+        mapGitExecError(err, cwd, networkTransport)
     }
 }
 

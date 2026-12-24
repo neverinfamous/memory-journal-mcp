@@ -247,7 +247,7 @@ export class CodeModeSecurityManager {
                     new Set(),
                     0
                 )
-                if (bounded.exactBytes === null && bounded.overElements !== true && bounded.lowerBytes <= this.config.maxResultSize) {
+                if (bounded.overDepth === true) {
                     errors.push(
                         `Result exceeds maximum nesting depth of ${String(MAX_ESTIMATE_DEPTH)}. Flatten the returned object.`
                     )

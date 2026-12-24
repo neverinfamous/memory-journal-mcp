@@ -108,11 +108,5 @@ export async function createGraphBriefingFixture(): Promise<GraphBriefingFixture
         return unwrapCreatedId(res)
     }
 
-    const cleanup = (): void => {
-        db.close()
-        teamDb.close()
-        fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
-
     return { tmpDir, db, teamDb, runtime, config, briefingConfig, seedEntry, cleanup }
 }

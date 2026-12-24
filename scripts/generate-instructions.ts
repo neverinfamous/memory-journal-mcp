@@ -91,7 +91,7 @@ if (isCheckMode) {
     try {
         dirEntries = readdirSync(instructionsDir)
     } catch (err: unknown) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+        if (!isEnoent(err)) throw err
     }
     for (const file of dirEntries) {
         if (file.endsWith('.ts') && !expectedNames.has(file)) {

@@ -68,6 +68,8 @@ const VALID_ENTRY_FIELDS = new Set([
     'relationships',
     'anchors',
     'auto_link',
+    'auto_index',
+    'autoIndex',
     'author',
     'repo',
     'repo_name',

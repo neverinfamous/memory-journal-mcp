@@ -1,6 +1,7 @@
 import { getGitHubIntegration } from '../github/github-integration/index.js'
 import type { ToolContext } from '../types/index.js'
 import { activeProjectRegistry, uniqueWorkspaceForProject } from './write-scope.js'
+import { isEffectiveNetworkTransport } from './workspace-resolver.js'
 
 /** Resolve normalized GitHub hostname (stripping protocol, credentials, paths, queries, and trailing slashes). */
 export function resolveGithubHost(rawEnv = process.env['GITHUB_HOST']): string {
@@ -83,7 +84,7 @@ export async function resolveIssueUrl(
     }
 
     // 2. Omitted project number and workspace may use the process repo cache (stdio only).
-    if (context.github && context.config?.runtime?.networkTransport !== true) {
+    if (context.github && !isEffectiveNetworkTransport(context.config?.runtime)) {
         const host = resolveGithubHost()
         const cachedRepo =
             context.github.getCachedRepoInfo() ?? (await context.github.getRepoInfo())

@@ -12,7 +12,7 @@ const COMMIT_REFERENCE_RE =
     /(?:(?<action>fixes|closes|resolves)\s+)?(?:(?<owner>[\w-]+)\/(?<repo>[\w.-]+))?(?:#|GH-)(?<number>\d+)/gi
 
 export function parseCommitReferences(message: string): CommitReference[] {
-    if (!message.includes('#') && !message.includes('GH-') && !message.includes('gh-')) return []
+    if (!/#|gh-/i.test(message)) return []
     const refs: CommitReference[] = []
     const seen = new Set<string>()
 

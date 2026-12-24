@@ -126,7 +126,11 @@ function stderrText(err: unknown): string {
 }
 
 /** Read the latest git tag, returning `null` when `git describe` finds no tags; other errors propagate. */
-export async function readLatestGitTag(cwd: string, ceilingDir?: string): Promise<string | null> {
+export async function readLatestGitTag(
+    cwd: string,
+    ceilingDir?: string,
+    networkTransport?: boolean
+): Promise<string | null> {
     const baseEnv = getSanitizedGitEnv()
     const env =
         ceilingDir !== undefined && ceilingDir.length > 0
@@ -152,7 +156,7 @@ export async function readLatestGitTag(cwd: string, ceilingDir?: string): Promis
         if (combined.includes('No names found')) return null
         if (/not a git repository/i.test(combined)) {
             throw new ValidationError(
-                isEffectiveNetworkTransport(undefined)
+                (networkTransport ?? isEffectiveNetworkTransport(undefined))
                     ? 'Git command failed because the target path is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.'
                     : `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
             )

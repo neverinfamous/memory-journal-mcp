@@ -268,11 +268,12 @@ export function resolveRemapDbAndWorkspace(
     if (hasExplicitConfig && configObj === undefined) {
         throw new ValidationError(`Config file not found: '${resolvedConfigFile}'.`)
     }
-    const nonEmptyEnvDb = readOptionalSafeDbPath(env['DB_PATH'])
     const rawCfgDb =
         readOptionalSafeDbPath(configObj?.['db']) ??
         readOptionalSafeDbPath(configObj?.['database']) ??
         readOptionalSafeDbPath(configObj?.['dbPath'])
+    const nonEmptyEnvDb =
+        hasExplicitConfig && rawCfgDb !== undefined ? undefined : readOptionalSafeDbPath(env['DB_PATH'])
     const fromConfig = rawCfgDb !== undefined && (hasExplicitConfig || nonEmptyEnvDb === undefined)
     const rawCandidateDb = fromConfig ? rawCfgDb : (nonEmptyEnvDb ?? defaultDbPath)
     if (!isSafeCliPath(rawCandidateDb)) {

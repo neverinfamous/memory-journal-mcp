@@ -10,6 +10,7 @@ import { getRequestContext, requestContextStorage } from '../../../utils/request
 import { getAuthContext } from '../../../auth/auth-context.js'
 import { ConfigurationError, ValidationError } from '../../../types/errors.js'
 import {
+    isEffectiveNetworkTransport,
     loadProjectRegistryFromConfig,
     resolveEffectiveProjectRegistry,
 } from '../../../utils/workspace-resolver.js'
@@ -325,7 +326,7 @@ async function executeSandboxedInvocation(options: {
             numericProjectId,
             workspaceId
         )
-    const isNetwork = context.config?.runtime?.networkTransport === true
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     return await runWithCodemodeInvocation(
         {
             sessionContext, projectId, workspaceId, explicitWorkspace, explicitProject, sessionId,
@@ -381,7 +382,7 @@ async function executeCodeModeHandler(
                 : false
         const effectiveReadonly = readonlyRequested || isGlobalReadonly
         const healingEnabled = context.config?.agentHealing !== false
-        const isNetwork = context.config?.runtime?.networkTransport === true
+        const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
         const effectivePreRegistry = resolveEffectiveProjectRegistry(
             context.config?.projectRegistry,
             context.config?.runtime,

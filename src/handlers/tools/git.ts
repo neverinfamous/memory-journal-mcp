@@ -203,14 +203,15 @@ async function executeGetCommitHistory(
                 input.sortBy !== undefined ||
                 input.scope !== undefined ||
                 input.techDebtAudit === true
+            const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
             if (!historyRequested) {
-                const uncommitted = await fetchUncommittedWorkingTree(canonicalCwd, input.path)
+                const uncommitted = await fetchUncommittedWorkingTree(canonicalCwd, input.path, isNetwork)
                 await sendProgress(context.progress, 1, 1, 'Working-tree state fetched')
                 return { success: true, commits: [], uncommitted }
             }
             const [uncommittedRes, commitsRes] = await Promise.allSettled([
-                fetchUncommittedWorkingTree(canonicalCwd, input.path),
-                fetchCommits(input, canonicalCwd, ceilingDir),
+                fetchUncommittedWorkingTree(canonicalCwd, input.path, isNetwork),
+                fetchCommits(input, canonicalCwd, ceilingDir, isNetwork),
             ])
             if (uncommittedRes.status === 'rejected') throw uncommittedRes.reason
             if (commitsRes.status === 'rejected') throw commitsRes.reason
@@ -222,7 +223,12 @@ async function executeGetCommitHistory(
             }
         }
         await sendProgress(context.progress, 0, 1, 'Fetching commit history...')
-        const commits = await fetchCommits(input, canonicalCwd, ceilingDir)
+        const commits = await fetchCommits(
+            input,
+            canonicalCwd,
+            ceilingDir,
+            isEffectiveNetworkTransport(context.config?.runtime)
+        )
         await sendProgress(context.progress, 1, 1, 'Commit history fetched')
         return { success: true, commits: fenceCommitEntries(commits) }
     } catch (err) {
@@ -239,7 +245,12 @@ async function executeSearchCommits(
         const cwd = await resolveGitWorkingDirAsync(input, context.config)
         const { canonicalCwd, ceilingDir } = await assertSafeGitRepoBoundaryAsync(cwd, context.config)
         await sendProgress(context.progress, 0, 1, `Searching commits for "${input.query}"...`)
-        const commits = await fetchCommits(input, canonicalCwd, ceilingDir)
+        const commits = await fetchCommits(
+            input,
+            canonicalCwd,
+            ceilingDir,
+            isEffectiveNetworkTransport(context.config?.runtime)
+        )
         await sendProgress(context.progress, 1, 1, 'Commit search complete')
         return { success: true, commits: fenceCommitEntries(commits) }
     } catch (err) {
@@ -256,7 +267,12 @@ async function executeGetReleaseInfo(
         const cwd = await resolveGitWorkingDirAsync(input, context.config)
         const { canonicalCwd, ceilingDir } = await assertSafeGitRepoBoundaryAsync(cwd, context.config)
         await sendProgress(context.progress, 0, 1, 'Fetching release info...')
-        const commits = await fetchCommits({ ref: input.ref, maxCount: 10 }, canonicalCwd, ceilingDir)
+        const commits = await fetchCommits(
+            { ref: input.ref, maxCount: 10 },
+            canonicalCwd,
+            ceilingDir,
+            isEffectiveNetworkTransport(context.config?.runtime)
+        )
         await sendProgress(context.progress, 1, 1, 'Release info fetched')
         return { success: true, commits: fenceCommitEntries(commits) }
     } catch (err) {
@@ -285,7 +301,8 @@ async function executeGetUnreleasedCommits(
                 ...(input.maxCount !== undefined ? { maxCount: input.maxCount } : {}),
                 ...(input.summary === true ? { summary: true } : {}),
             },
-            ceilingDir
+            ceilingDir,
+            isEffectiveNetworkTransport(context.config?.runtime)
         )
         await sendProgress(context.progress, 1, 1, 'Unreleased commits fetched')
         return {
@@ -314,7 +331,12 @@ async function executeAnalyzeCommitPatterns(
         const { canonicalCwd, ceilingDir } = await assertSafeGitRepoBoundaryAsync(cwd, context.config)
         const progress = context.progress
         await sendProgress(progress, 0, 2, 'Fetching commits for analysis...')
-        const commits = await fetchCommits({ maxCount: max }, canonicalCwd, ceilingDir)
+        const commits = await fetchCommits(
+            { maxCount: max },
+            canonicalCwd,
+            ceilingDir,
+            isEffectiveNetworkTransport(context.config?.runtime)
+        )
         await sendProgress(progress, 1, 2, 'Analyzing commits...')
 
         const analysis = {
@@ -384,7 +406,8 @@ function createCheckEntryStalenessTool(context: ToolContext): ToolDefinition {
                     fetchCommits(
                         { path: anchorPath, since, maxCount: SEMANTIC_COMMIT_SCAN_CAP, summary: true },
                         cwd,
-                        path.dirname(cwd)
+                        path.dirname(cwd),
+                        isEffectiveNetworkTransport(context.config?.runtime)
                     ).then((c) =>
                         countSemanticCommits(
                             c.map((x) => x.subject),

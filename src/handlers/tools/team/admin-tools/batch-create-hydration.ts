@@ -29,7 +29,7 @@ async function hydrateSingleTeamEntry(
     prefetchedCommitFiles: Awaited<ReturnType<typeof prefetchBatchCommitFiles>>
 ): Promise<Parameters<TeamDbInstance['createEntries']>[0][number]> {
     const { e, author, projectNumber, workspaceId } = item
-    const [resolvedIssueUrl, resolvedAnchors] = await Promise.all([
+    const [issueUrlRes, anchorsRes] = await Promise.allSettled([
         resolveIssueUrl(context, projectNumber, e.issue_number, e.issue_url, workspaceId),
         resolveEntryAnchors(
             e.anchors,
@@ -39,6 +39,10 @@ async function hydrateSingleTeamEntry(
             prefetchedCommitFiles
         ),
     ])
+    if (issueUrlRes.status === 'rejected') throw issueUrlRes.reason
+    if (anchorsRes.status === 'rejected') throw anchorsRes.reason
+    const resolvedIssueUrl = issueUrlRes.value
+    const resolvedAnchors = anchorsRes.value
     return {
         content: e.content,
         entryType: e.entry_type,

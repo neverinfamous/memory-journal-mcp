@@ -351,6 +351,7 @@ const APPEND_META_FIELDS = [
     'shareWithTeam',
     'auto_link',
     'autoLink',
+    'auto_index', 'autoIndex',
 ] as const
 
 function firstNonBlankString(record: Record<string, unknown>, keys: readonly string[]): string | undefined {

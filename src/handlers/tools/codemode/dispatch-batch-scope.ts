@@ -407,6 +407,8 @@ export function normalizeBatchDispatchItems(
                         success: false,
                         error: 'target_workspace_id cannot be empty or whitespace.',
                         code: 'VALIDATION_ERROR',
+                        category: 'validation',
+                        recoverable: true,
                     },
                 }
             }
