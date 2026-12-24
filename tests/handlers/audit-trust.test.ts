@@ -39,6 +39,7 @@ import {
 } from '../../src/handlers/tools/audit-trust-paths.js'
 import { applyStalenessRepoInterception } from '../../src/codemode/normalizers/staleness-repo-interceptions.js'
 import { readFastGitHeadTokenAsync } from '../../src/handlers/tools/audit-trust-git.js'
+import { populateSnapshotTreesAsync } from '../../src/handlers/tools/audit-trust-git-trees.js'
 import { parseRecordAuditRunInput } from '../../src/handlers/tools/audit-trust-schemas.js'
 import { getGitTools } from '../../src/handlers/tools/git.js'
 import type { ToolContext } from '../../src/types/index.js'
@@ -1414,6 +1415,77 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             expect(badDbRes.success).toBe(false)
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        }
+    })
+
+    it('slices full FIELD_SEPARATOR on commit subjects and keeps narrow cat-file fast path active when an older commit is truncated', async () => {
+        const tmpRepo = path.join(os.tmpdir(), `mj-audit-narrow-${crypto.randomUUID()}`)
+        fs.mkdirSync(tmpRepo, { recursive: true })
+        try {
+            const git = (args: string[]) =>
+                execFileSync('git', args, {
+                    cwd: tmpRepo,
+                    encoding: 'utf8',
+                    env: {
+                        ...process.env,
+                        GIT_AUTHOR_NAME: 'Test',
+                        GIT_AUTHOR_EMAIL: 'test@example.com',
+                        GIT_COMMITTER_NAME: 'Test',
+                        GIT_COMMITTER_EMAIL: 'test@example.com',
+                    },
+                }).trim()
+            git(['init', '-b', 'main'])
+            fs.writeFileSync(path.join(tmpRepo, 'a.ts'), 'export const a = 1\n', 'utf8')
+            git(['add', 'a.ts'])
+            git(['commit', '-m', 'feat(core): initial commit'])
+            const sha1 = git(['rev-parse', 'HEAD'])
+
+            fs.writeFileSync(path.join(tmpRepo, 'README.md'), '# Docs\n', 'utf8')
+            git(['add', 'README.md'])
+            git(['commit', '-m', 'docs(readme): update notes'])
+            const sha2 = git(['rev-parse', 'HEAD'])
+
+            const snap = await buildGitAncestrySnapshotAsync(tmpRepo, [
+                {
+                    id: 1,
+                    workspaceId: 'tmp',
+                    projectNumber: 1,
+                    auditKind: 'code-quality',
+                    tier: 'core',
+                    scopePaths: ['a.ts'],
+                    headSha: sha1,
+                    passCount: 1,
+                    outcome: 'passed',
+                    openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                    fixedCounts: null,
+                    entryId: null,
+                    model: null,
+                    auditedAt: '2026-12-24T00:00:00.000Z',
+                },
+            ])
+            const headCommit = snap.commits.find((c) => c.sha === sha2)
+            expect(headCommit?.subject).toBe('docs(readme): update notes')
+            expect(headCommit?.nonSemantic).toBe(true)
+
+            const fallbackSpy = vi.fn(async () => undefined)
+            const treeBySha = new Map<string, ReadonlySet<string>>([[sha2, new Set(['a.ts', 'README.md'])]])
+            await populateSnapshotTreesAsync({
+                cwd: tmpRepo,
+                headSha: sha2,
+                commits: [
+                    { sha: sha2, subject: 'docs(readme): update notes', nonSemantic: true, files: [], isFilesTruncated: false },
+                    { sha: sha1, subject: 'feat(core): bulk commit', nonSemantic: false, files: [], isFilesTruncated: true },
+                ],
+                coldShas: [sha1],
+                treeBySha,
+                queryPaths: ['a.ts'],
+                readGitTreeFilesAtShaAsync: async () => new Set(['a.ts', 'README.md']),
+                populateTreeBatchesAsync: fallbackSpy,
+            })
+            expect(fallbackSpy).not.toHaveBeenCalled()
+            expect(treeBySha.get(sha1)?.has('a.ts')).toBe(true)
+        } finally {
+            fs.rmSync(tmpRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
         }
     })
 })

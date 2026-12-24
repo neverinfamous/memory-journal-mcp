@@ -1,7 +1,8 @@
 /**
  * [INTENT] Tree-snapshot population helpers for `audit-trust-git.ts`.
- * [INVARIANT] Preserves narrow `cat-file --batch-check` fast-path with full-tree fallback when
- * tracked path counts exceed thresholds or commits have truncated file lists.
+ * [INVARIANT] Preserves narrow `cat-file --batch-check` fast-path with full-tree fallback only when
+ * tracked path counts exceed thresholds; stops rename collection at the first `isFilesTruncated`
+ * commit because scoring never walks renames or reads `treeBySha` past `earliestTruncatedIdx`.
  */
 import type { AncestryCommitRecord } from './audit-trust-git.js'
 import { checkGitTreeEntriesBatchAsync } from './audit-trust-git-helpers.js'
@@ -30,7 +31,10 @@ function collectNarrowTrackedPaths(
     if (targetPaths.length === 0 || targetPaths.length > 100) return null
     const tracked = new Set<string>(targetPaths)
     for (const commit of commits) {
-        if (commit.isFilesTruncated) return null
+        // [INVARIANT] Scoring stops walking renames and skips `treeBySha` lookups at/past the first
+        // truncated commit, so breaking here preserves exact narrow-tree parity without falling back
+        // to O(distinctShas) full `git ls-tree` spawns.
+        if (commit.isFilesTruncated) break
         for (const f of commit.files) {
             if (f.oldFile !== undefined && tracked.has(f.file)) {
                 tracked.add(f.oldFile)

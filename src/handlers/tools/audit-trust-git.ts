@@ -273,7 +273,7 @@ async function readGitAncestryCommitsAsync(
         const sepIdx = header.indexOf(FIELD_SEPARATOR)
         const sha = (sepIdx === -1 ? header : header.slice(0, sepIdx)).trim().toLowerCase()
         if (!HEX_SHA_40_RE.test(sha)) continue
-        const rawSubject = sepIdx === -1 ? '' : header.slice(sepIdx + 1)
+        const rawSubject = sepIdx === -1 ? '' : header.slice(sepIdx + FIELD_SEPARATOR.length)
         const nonSemantic = isNonSemanticCommitSubject(rawSubject)
         const parsedFiles =
             nlIdx === -1
