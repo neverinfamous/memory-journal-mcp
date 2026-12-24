@@ -16,7 +16,8 @@ const PACKED_REFS_MAX_BYTES = 65_536
 const RENAME_OR_COPY_STATUS_RE = /^[RC]\d*$/
 export const HEX_SHA_7_40_RE = /^[0-9a-f]{7,40}$/i
 export const HEX_SHA_40_RE = /^[0-9a-f]{40}$/
-const WIN32_RESERVED_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i
+const WIN32_RESERVED_DEVICE_RE =
+    /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])\s*(?:\..*)?$/i
 
 export interface AncestryCommitFileEntry {
     readonly file: string
@@ -275,7 +276,7 @@ export function checkGitTreeEntriesBatchAsync(
     return new Promise((resolve) => {
         const child = spawn(
             'git',
-            ['--no-optional-locks', 'cat-file', '--batch-check=%(objecttype)'],
+            ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'cat-file', '--batch-check=%(objecttype)'],
             {
                 cwd,
                 windowsHide: true,

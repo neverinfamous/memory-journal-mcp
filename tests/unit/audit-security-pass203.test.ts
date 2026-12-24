@@ -7,7 +7,11 @@ import * as path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getLifecycleTools } from '../../src/handlers/tools/admin/lifecycle-tools.js'
-import { createSanitizedGitSpawn } from '../../src/handlers/tools/audit-trust-git-helpers.js'
+import {
+    createSanitizedGitSpawn,
+    readLooseGitHeadOidAsync,
+} from '../../src/handlers/tools/audit-trust-git-helpers.js'
+import { parseCliArgs as parseBackfillCliArgs } from '../../scripts/backfill-audit-runs-helpers.js'
 import { getSanitizedVendorGitEnv } from '../../scripts/sync-vendor-guards.js'
 import {
     pruneOrphanedVendorFiles,
@@ -97,6 +101,23 @@ describe('Security audit regression tests (H1-H4, M1-M7)', () => {
         })
         expect(result.code).not.toBe(0)
         expect(result.stderr).toMatch(/not a git repository/i)
+
+        // Verify core.fsmonitor=false is injected even when repo config enables it
+        const fsmonResult = await new Promise<{ code: number | null; stdout: string }>((resolve, reject) => {
+            const proc = sanitizedSpawn('git', ['config', '--get', 'core.fsmonitor'], {
+                cwd: outer,
+                stdio: ['ignore', 'pipe', 'ignore'],
+                windowsHide: true,
+            })
+            let stdout = ''
+            proc.stdout?.on('data', (chunk: Buffer) => {
+                stdout += chunk.toString('utf8')
+            })
+            proc.on('error', reject)
+            proc.on('close', (code) => resolve({ code, stdout: stdout.trim() }))
+        })
+        expect(fsmonResult.code).toBe(0)
+        expect(fsmonResult.stdout).toBe('false')
     })
 
     it('H4: pruneOrphanedVendorFiles refuses symlinked destination directories', () => {
@@ -201,5 +222,33 @@ describe('Security audit regression tests (H1-H4, M1-M7)', () => {
         const url = sanitized.columns[0]?.items[0]?.url ?? ''
         expect(url).toContain('untrusted_remote_content')
         expect(url).not.toContain('\n')
+    })
+
+    it('audit-trust M1: backfill parseCliArgs rejects pre-trim control chars, oversized paths, and forbidden workspace keys', () => {
+        expect(() => parseBackfillCliArgs(['--config', 'config.json\n'])).toThrow(/unsafe --config/i)
+        expect(() => parseBackfillCliArgs(['--db', `${'a'.repeat(4097)}.db`])).toThrow(/unsafe --db/i)
+        expect(() => parseBackfillCliArgs(['--workspace', '__proto__'])).toThrow(/forbidden project key/i)
+        expect(() => parseBackfillCliArgs(['--workspace', 'constructor'])).toThrow(/forbidden project key/i)
+        expect(() => parseBackfillCliArgs(['--workspace', 'prototype'])).toThrow(/forbidden project key/i)
+        expect(() => parseBackfillCliArgs(['--workspace', 'my-ws\n'])).toThrow(/forbidden project key/i)
+        expect(parseBackfillCliArgs(['--workspace', 'my-ws']).workspaceId).toBe('my-ws')
+    })
+
+    it('audit-trust L1: readLooseGitHeadOidAsync rejects conin$, conout$, pre-dot space, and superscript Win32 device refs', async () => {
+        const repo = makeTempDir('mj-ref-device-')
+        const gitDir = path.join(repo, '.git')
+        fs.mkdirSync(gitDir, { recursive: true })
+        const sha = 'a'.repeat(40)
+        for (const badRef of [
+            'refs/heads/conin$',
+            'refs/heads/conout$',
+            'refs/heads/con .txt',
+            'refs/heads/com\u00b9',
+            'refs/heads/lpt\u00b2.branch',
+        ]) {
+            fs.writeFileSync(path.join(gitDir, 'HEAD'), `ref: ${badRef}\n`, 'utf8')
+            fs.writeFileSync(path.join(gitDir, 'packed-refs'), `${sha} ${badRef}\n`, 'utf8')
+            expect(await readLooseGitHeadOidAsync(repo)).toBe('')
+        }
     })
 })

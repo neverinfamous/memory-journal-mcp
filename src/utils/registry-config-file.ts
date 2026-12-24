@@ -67,6 +67,17 @@ interface CachedRegistryFile {
 const REGISTRY_FILE_CACHE_MAX = 32
 const REGISTRY_STAT_TTL_MS = 1000
 const registryFileCache = new Map<string, CachedRegistryFile>()
+const registryMissingFileCache = new Map<string, number>()
+
+function setMissingFileCacheEntry(resolved: string, checkedAtMs: number): void {
+    if (!registryMissingFileCache.has(resolved) && registryMissingFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
+        const oldestKey = registryMissingFileCache.keys().next().value
+        if (oldestKey !== undefined) {
+            registryMissingFileCache.delete(oldestKey)
+        }
+    }
+    registryMissingFileCache.set(resolved, checkedAtMs)
+}
 
 function deepFreezeRecord<T>(value: T, seen = new WeakSet()): T {
     if (typeof value !== 'object' || value === null || seen.has(value)) return value
@@ -113,6 +124,39 @@ function setRegistryFileCacheEntry(
     registryFileCache.set(resolved, entry)
 }
 
+function markMissingRegistryFile(resolved: string, now: number): void {
+    registryFileCache.delete(resolved)
+    setMissingFileCacheEntry(resolved, now)
+}
+
+function isMissingRegistryFileCached(resolved: string, now: number): boolean {
+    const missingAt = registryMissingFileCache.get(resolved)
+    return missingAt !== undefined && now >= missingAt && now - missingAt < REGISTRY_STAT_TTL_MS
+}
+
+function statSafeRegistryFile(resolved: string, now: number): fs.BigIntStats | undefined {
+    let preStat: fs.BigIntStats | undefined
+    try {
+        preStat = fs.lstatSync(resolved, { throwIfNoEntry: false, bigint: true })
+    } catch (err) {
+        registryFileCache.delete(resolved)
+        registryMissingFileCache.delete(resolved)
+        throw err
+    }
+    if (preStat === undefined) {
+        markMissingRegistryFile(resolved, now)
+        return undefined
+    }
+    registryMissingFileCache.delete(resolved)
+    if (preStat.isSymbolicLink() || !preStat.isFile()) {
+        registryFileCache.delete(resolved)
+        throw new RegistryConfigError(
+            `Refusing to load project registry from symlink or non-regular file: ${resolved}`
+        )
+    }
+    return preStat
+}
+
 /**
  * Read and parse a config file object with `(mtimeMs, size)` and 1,000 ms stat-TTL caching;
  * returns a deeply frozen object (`deepFreezeRecord` — clone before mutating) or `undefined` on `ENOENT`.
@@ -124,24 +168,9 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     if (preCached !== undefined && now >= preCached.checkedAtMs && now - preCached.checkedAtMs < REGISTRY_STAT_TTL_MS) {
         return preCached.parsed
     }
-
-    let preStat: fs.BigIntStats | undefined
-    try {
-        preStat = fs.lstatSync(resolved, { throwIfNoEntry: false, bigint: true })
-    } catch (err) {
-        registryFileCache.delete(resolved)
-        throw err
-    }
-    if (preStat === undefined) {
-        setRegistryFileCacheEntry(resolved, { mtimeMs: -1, size: -1, checkedAtMs: now, parsed: undefined })
-        return undefined
-    }
-    if (preStat.isSymbolicLink() || !preStat.isFile()) {
-        registryFileCache.delete(resolved)
-        throw new RegistryConfigError(
-            `Refusing to load project registry from symlink or non-regular file: ${resolved}`
-        )
-    }
+    if (isMissingRegistryFileCached(resolved, now)) return undefined
+    const preStat = statSafeRegistryFile(resolved, now)
+    if (preStat === undefined) return undefined
     if (
         preCached?.parsed !== undefined &&
         preCached.mtimeMs === Number(preStat.mtimeMs) &&
@@ -165,7 +194,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
         )
     }
     if (safe === undefined) {
-        setRegistryFileCacheEntry(resolved, { mtimeMs: -1, size: -1, checkedAtMs: now, parsed: undefined })
+        markMissingRegistryFile(resolved, now)
         return undefined
     }
     const { content: raw, stat } = safe
@@ -327,7 +356,9 @@ export function readProjectRegistryFile(configPath: string): {
 
 /** Clear cached parsed config state for `configPath` ahead of atomic writes. */
 export function invalidateRegistryFileCache(configPath: string): void {
-    registryFileCache.delete(path.resolve(configPath))
+    const resolved = path.resolve(configPath)
+    registryFileCache.delete(resolved)
+    registryMissingFileCache.delete(resolved)
 }
 
 function assertSafeRegistryConfigPath(p: string, label: string): void {

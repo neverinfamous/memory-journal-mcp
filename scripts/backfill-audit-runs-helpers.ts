@@ -4,6 +4,10 @@ import * as path from 'node:path'
 import { parseArgs } from 'node:util'
 import { isSafeCliPath } from '../src/cli/commands/audit-trust-env.js'
 import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
+    isForbiddenProjectKey,
+} from '../src/utils/workspace-registry-match.js'
+import {
     BIG_FOUR_CORE_AUDIT_SET,
     KNOWN_DOMAIN_AUDIT_SET,
 } from '../src/handlers/tools/audit-trust-paths.js'
@@ -57,7 +61,18 @@ export function parseCliArgs(rawArgv: readonly string[]): CliOptions {
     const v = parsed.values
     if (v.config !== undefined && v.config.trim() === '') throw new Error('Flag --config cannot be empty.')
     if (v.db !== undefined && v.db.trim() === '') throw new Error('Flag --db cannot be empty.')
-    if (v.workspace !== undefined && v.workspace.trim() === '') throw new Error('Flag --workspace cannot be empty.')
+    if (v.workspace !== undefined) {
+        const wsTrimmed = v.workspace.trim()
+        if (wsTrimmed === '') throw new Error('Flag --workspace cannot be empty.')
+        if (
+            v.workspace.length > 128 ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(v.workspace) ||
+            isForbiddenProjectKey(v.workspace) ||
+            isForbiddenProjectKey(wsTrimmed)
+        ) {
+            throw new Error('Flag --workspace contains an unsafe or forbidden project key.')
+        }
+    }
     let limit = 500
     if (v.limit !== undefined) {
         const parsedLimit = parseCanonicalPositiveInt(v.limit)
@@ -67,6 +82,7 @@ export function parseCliArgs(rawArgv: readonly string[]): CliOptions {
         limit = parsedLimit
     }
     const resolveSafe = (raw: string, flag: string): string => {
+        if (!isSafeCliPath(raw)) throw new Error(`Unsafe ${flag} path rejected.`)
         const trimmed = raw.trim()
         if (!isSafeCliPath(trimmed)) throw new Error(`Unsafe ${flag} path rejected.`)
         return path.resolve(trimmed)
