@@ -75,11 +75,14 @@ ${indent}  - *Manifest map*: \`tsconfig.json\`/\`package.json\` -> \`typescript\
         const uris = CONCRETE_AUDIT_LANGUAGES.map((l) => `\`memory://help/audit/${l}\``).join(', ')
         const tail =
             kind === 'plan-review'
-                ? 'before finalizing the plan, applying each language\'s key invariants and verification gates.'
-                : 'before auditing, partitioning subagents by subsystem/language and applying each language\'s AST complexity and shift-left rules.'
-        return `${indent}- **Language & Stack Profile (\`polyglot\`)**: Enumerate every language present in the target tree among TypeScript/JS, Python, PowerShell, Go, and Rust. Read the matching audit profiles (${uris}) and load available host language skills ${tail}`
+                ? 'before finalizing, applying each language\'s key invariants and verification gates.'
+                : 'before auditing, partitioning by language and applying each language\'s AST and shift-left rules.'
+        return `${indent}- **Language & Stack Profile (\`polyglot\`)**: Detect every language present (TS/JS, Python, PowerShell, Go, Rust) and read ${uris} (+ available host skills) ${tail}`
     }
 
-    const profile = LANGUAGE_PROFILE_MAP.get(effective) ?? TYPESCRIPT_AUDIT_PROFILE
+    const profile = LANGUAGE_PROFILE_MAP.get(effective)
+    if (profile === undefined) {
+        throw new Error(`Unsupported audit language: ${effective}`)
+    }
     return `${indent}${profile.inlineOverlays[kind]}`
 }

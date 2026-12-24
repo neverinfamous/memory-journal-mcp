@@ -116,7 +116,7 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
 
         const sec = renderPrompt(getSecurityAuditPromptDefinition())
         expect(sec).toContain('SECURITY.md')
-        expect(sec).toContain('6. **End-to-End Backstop Verification')
+        expect(sec).toContain('RBAC/importer, and storage scope-pairing backstops')
         expect(sec).toContain('ANSI/CSI scanners')
         expect(sec).toContain('string-vs-object schema depth parity')
     })
@@ -277,5 +277,47 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
                 )
             }
         }
+    })
+
+    it('keeps rendered Markdown bullets <= 500 chars post-interpolation across all adversarial prompts and language modes (AP1)', async () => {
+        const mockDb = {
+            searchEntries: vi.fn().mockReturnValue({ entries: [], total: 0 }),
+            searchByDateRange: vi.fn().mockReturnValue({ entries: [], total: 0 }),
+        } as never
+        const promptNames = [
+            'adversarial-plan-review',
+            'adversarial-audit-code-quality',
+            'adversarial-audit-comments',
+            'adversarial-audit-performance',
+            'adversarial-audit-security',
+            'adversarial-audit-skill',
+        ]
+        const languages = ['auto', 'polyglot', 'typescript', 'python', 'powershell', 'go', 'rust']
+        const longBullets: string[] = []
+        for (const name of promptNames) {
+            const langModes = name === 'adversarial-audit-skill' ? ['default'] : languages
+            for (const language of langModes) {
+                const args =
+                    name === 'adversarial-plan-review'
+                        ? { topic: 'example-topic', depth: 'deep', language }
+                        : name === 'adversarial-audit-skill'
+                          ? { target: 'example-skill' }
+                          : { target: 'example-repo', language }
+                const res = await getPrompt(name, args, mockDb)
+                const text = res.messages[0]?.content.text ?? ''
+                let inFence = false
+                for (const [idx, line] of text.split('\n').entries()) {
+                    if (line.trimStart().startsWith('```')) {
+                        inFence = !inFence
+                        continue
+                    }
+                    if (inFence) continue
+                    if (/^\s*(?:[-*]|\d+\.)\s+/.test(line) && line.length > 500) {
+                        longBullets.push(`${name}[${language}]:${String(idx + 1)} (${String(line.length)}c)`)
+                    }
+                }
+            }
+        }
+        expect(longBullets).toEqual([])
     })
 })

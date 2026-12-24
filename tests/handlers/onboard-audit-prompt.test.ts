@@ -56,9 +56,9 @@ describe('onboard-audit prompt', () => {
                 { audit_kind: coreSlug, workspace_id: 'demo-repo' },
                 REGISTERED_CONFIG
             )
-            expect(text).toContain('Big Four Core Audit')
-            expect(text).toContain('No registry change is needed')
-            expect(text).toContain(`audit_kind: '${coreSlug}'`)
+            expect(text).toContain('Big Four Core')
+            expect(text).toContain('No registry change needed')
+            expect(text).toContain('recordAuditRun')
         }
     })
 

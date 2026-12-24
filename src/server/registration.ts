@@ -28,7 +28,11 @@ import {
     ValidationError,
 } from '../types/errors.js'
 import { InsufficientScopeError } from '../auth/errors.js'
-import { formatHandlerError, formatZodError } from '../utils/error-helpers.js'
+import {
+    formatHandlerError,
+    formatZodError,
+    HOST_FILESYSTEM_PATH_RE,
+} from '../utils/error-helpers.js'
 import { enforceAccessBoundary } from '../auth/validation.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 import type { GitHubIntegration } from '../github/github-integration/index.js'
@@ -289,8 +293,17 @@ async function executePromptDefinition(
             runtime
         )
     } catch (error) {
+        if (error instanceof ProtocolError) {
+            const scrubbed = sanitizeErrorForLogging(error.message).replace(
+                HOST_FILESYSTEM_PATH_RE,
+                '<sanitized_path>'
+            )
+            if (scrubbed !== error.message) {
+                throw new ProtocolError(error.code, scrubbed, error.data)
+            }
+            throw error
+        }
         if (
-            error instanceof ProtocolError ||
             error instanceof InsufficientScopeError ||
             error instanceof PermissionError ||
             error instanceof AuthorizationError ||
@@ -301,13 +314,19 @@ async function executePromptDefinition(
         if (error instanceof ValidationError || error instanceof ResourceNotFoundError) {
             throw new ProtocolError(
                 ProtocolErrorCode.InvalidParams,
-                sanitizeErrorForLogging(error.message)
+                sanitizeErrorForLogging(error.message).replace(
+                    HOST_FILESYSTEM_PATH_RE,
+                    '<sanitized_path>'
+                )
             )
         }
         if (error instanceof z.ZodError) {
             throw new ProtocolError(
                 ProtocolErrorCode.InvalidParams,
-                sanitizeErrorForLogging(formatZodError(error))
+                sanitizeErrorForLogging(formatZodError(error)).replace(
+                    HOST_FILESYSTEM_PATH_RE,
+                    '<sanitized_path>'
+                )
             )
         }
         const formatted = formatHandlerError(error)

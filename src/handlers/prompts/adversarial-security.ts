@@ -31,7 +31,7 @@ ${buildSharedAuditPreamble(ctx.target, 'file or module')}
    - *Partitioning & convergence*: In multi-pass loops, \`3\` consecutive passes with \`0\` open findings [\`3/3\`] mark a partition permanently passed (unfixed \`Low\` keeps \`recordAuditRun\` at \`'findings_open'\`).
    - *Large-scope probes*: Run a worker/chunk-graph probe for bundled sandboxes (zero host-only or CJS \`__require\` shims) and an auth-surface probe (scope/RBAC maps, tool/route filters, \`openWorldHint\`).
 ${languageSection}
-   ${buildSubagentProtocolGuidance('code')}
+   ${buildSubagentProtocolGuidance('code', '   ')}
    - **Severity Calibration**:
      - *Tiers*: Unblocked authz/tenant bypass, RCE/injection, secret leak, or path escape past backstops is **Critical**; missing ingress cap/auth ordering, SSRF/confinement flaw, sandbox escape, or RBAC parity gap is **High**; defense-in-depth hardening when backstops already hold is **Moderate** or **Low** (zero Critical/High is valid).
      - *Caps & convergence*: Cap parent table at 12 Moderate, 8 Low (never cap Critical/High). Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default, while always presenting **Low** findings and offering the user the choice to fix **Low** issues at approval).
@@ -58,7 +58,6 @@ ${languageSection}
         - *SSRF & auth tokens*: Enforce deadlines, streaming body caps, disabled/validated redirects, \`https:\`-only origins without embedded credentials, and DNS-pinned private/reserved IPv4+IPv6 CIDR blocks (unmapping IPv4-mapped IPv6 addresses) across both webhooks and telemetry/OTLP exporters, plus JWT \`typ\` allowlists, non-whitespace \`sub\`, verified-email checks, and Host-header delimiter rejection.
         - *Secret redaction & stderr sanitization*: Redact secrets across logs, errors, CLI dumps, and DB pragmas; use prototype-safe maps; keep 1:1 redaction/fencing parity between resources and tools on shared tables; and sanitize remote HTTP \`statusText\` and untrusted CLI/path diagnostic tokens against ANSI/control-char/CRLF injection before \`stderr\` logging.
         - *Untrusted egress fencing*: Strip control chars, truncate before fencing, and apply per-response 128-bit nonce XML fencing (never caching pre-fenced strings across requests) on external, git, and DB text.
-     6. **End-to-End Backstop Verification**: Trace ingress, dispatch, RBAC/importer, and storage pairing with concrete reproducers before reporting Critical or High findings.
 2. **External Validation (Copilot — Opt-In)**: ${ctx.copilotInstruction}
 3. Present findings table alongside ${buildClosedLoopProposalGuidance('adversarial-audit-security')}
 4. Await approval before editing project files or adding an audit plan file to the repository (diagnostic scans are read-only; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes).

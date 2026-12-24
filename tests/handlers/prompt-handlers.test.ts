@@ -328,7 +328,7 @@ describe('Prompt Handlers', () => {
             expect(supText).toContain('CMS-04: REM Meta-Cognitive Supervisor')
             expect(supText).toContain('HIGH-VALUE CANDIDATE FOR RESTORE')
             expect(supText).toContain('intentional duplicate/test deletions')
-            expect(supText).toContain('omit `query` and filter by `tags`')
+            expect(supText).toContain('Filter by `tags` via `searchEntries')
             expect(supText).toContain('DIRTY-TREE CONDITIONAL SINGLE-PASS VALIDATION GATE')
             expect(supText).toContain('mj.git.getAuditTrust({})')
             expect(supText).not.toContain('trust_score: 1.0')

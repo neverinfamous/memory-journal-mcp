@@ -60,7 +60,7 @@ const FULL_MARKDOWN = `# Go Adversarial Audit Gates (\`code-quality\`, \`comment
    - Outbound \`http.Client\` lacking a timeout, redirect policy (\`CheckRedirect\`), and DNS-resolved IP check (\`net.Dialer.Control\` calling \`addr.Unmap()\` before rejecting loopback, RFC1918, link-local \`169.254.0.0/16\`, and IPv6 ULA/link-local CIDRs).
    - \`math/rand\` (\`v1\`/\`v2\`) for secrets, \`==\` or unhashed variable-length \`subtle.ConstantTimeCompare\` (hash variable-length secrets with \`sha256.Sum256\` first, or \`hmac.Equal\` for MACs), or \`tls.Config{InsecureSkipVerify: true}\`.
 4. **Shift-Left Mechanical Graduation Targets**:
-   - Graduate recurring Go audit findings into \`.golangci.yml\` (\`golangci-lint\` v2: \`errcheck\`, \`errorlint\`, \`govet\`, \`staticcheck\`, \`bodyclose\`, \`sqlclosecheck\`, \`gosec\`, \`gocognit\`, \`copylocks\`, \`contextcheck\`, \`modernize\`), \`go tool govulncheck ./...\`, and \`go test -race ./...\`.
+   - Graduate recurring Go audit findings into \`.golangci.yml\` (\`golangci-lint\` v2: \`errcheck\`, \`errorlint\`, \`govet\` (incl. \`copylocks\`), \`staticcheck\`, \`bodyclose\`, \`sqlclosecheck\`, \`gosec\`, \`gocognit\`, \`contextcheck\`, \`modernize\`), \`go tool govulncheck ./...\`, and \`go test -race ./...\`.
 
 ## 5. Comment & Docstring Hygiene
 

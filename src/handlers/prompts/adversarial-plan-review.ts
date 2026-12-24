@@ -130,7 +130,7 @@ ${MCP_SERVER_BLAST_RADIUS_GATE}`
     if (depth === 'deep') {
         return `${standardAndDeepGates}
 - **Deep Verification**: For multi-module or high-risk changes, optionally run read-only subagent codebase exploration to verify assumptions before finalizing using the host's read-only subagent tool.
-${buildSubagentProtocolGuidance('general')}`
+${buildSubagentProtocolGuidance('plan')}`
     }
 
     return standardAndDeepGates

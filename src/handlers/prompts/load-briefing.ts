@@ -17,7 +17,12 @@ import {
 import { exactRegistryKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
 import { redactHomePaths } from '../resources/core/briefing/preview-helpers.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
+import { ValidationError } from '../../types/errors.js'
+import { escapeCell } from '../resources/fencing-helpers.js'
 import { sanitizePromptTarget } from './adversarial-helpers.js'
+
+const MAX_BRIEFING_PROJECTS_PER_CALL = 25
 
 function getProjectNumber(entry: unknown): number | undefined {
     if (
@@ -51,9 +56,6 @@ function buildInteractiveProjectListResponse(
         }
     }
 
-    const escapeTableCell = (text: string): string =>
-        text.replace(/[\r\n\u2028\u2029]+/g, ' ').replaceAll('|', '\\|')
-
     const isNetwork = isEffectiveNetworkTransport(runtime)
     const rows = registryKeys
         .map((key) => {
@@ -67,11 +69,13 @@ function buildInteractiveProjectListResponse(
                       : redactHomePaths(rawPath)
             const projectNumber = getProjectNumber(entry)
             const idCell = projectNumber !== undefined ? String(projectNumber) : '-'
-            return `| ${idCell} | ${escapeTableCell(key)} | ${escapeTableCell(projectPath)} |`
+            return `| ${idCell} | ${escapeCell(key)} | ${escapeCell(projectPath)} |`
         })
         .join('\n')
 
-    const activeString = activeWorkspace ? `\n**Active**: ${activeWorkspace}\n` : ''
+    const activeString = activeWorkspace
+        ? `\n**Active**: ${sanitizePromptTarget(activeWorkspace)}\n`
+        : ''
 
     return {
         messages: [
@@ -198,7 +202,7 @@ function resolveActiveBriefingLabel(
 }
 
 function sanitizeBriefingErrorToken(token: string): string {
-    return sanitizePromptTarget(token).slice(0, 120)
+    return fenceNonCanonicalRefOrKey(sanitizePromptTarget(token).slice(0, 120))
 }
 
 function buildBriefingLoadErrorResponse(
@@ -247,6 +251,11 @@ function handleLoadBriefingPrompt(
               .map((p) => p.trim())
               .filter(Boolean)
         : []
+    if (requestedProjects.length > MAX_BRIEFING_PROJECTS_PER_CALL) {
+        throw new ValidationError(
+            `At most ${String(MAX_BRIEFING_PROJECTS_PER_CALL)} projects may be requested at once.`
+        )
+    }
 
     const registry: Record<string, ProjectRegistryEntry> =
         resolveEffectiveProjectRegistry(
@@ -261,7 +270,7 @@ function handleLoadBriefingPrompt(
         return buildInteractiveProjectListResponse(registry, registryKeys, activeWorkspace, runtime)
     }
 
-    const { resolvedUris, notFound, ambiguous } = resolveRequestedProjectUris(
+    const { resolvedUris: rawResolvedUris, notFound, ambiguous } = resolveRequestedProjectUris(
         requestedProjects,
         registry,
         registryKeys
@@ -269,6 +278,7 @@ function handleLoadBriefingPrompt(
     if (notFound.length > 0 || ambiguous.length > 0) {
         return buildBriefingLoadErrorResponse(registry, registryKeys, notFound, ambiguous)
     }
+    const resolvedUris = Array.from(new Set(rawResolvedUris))
 
     const firstResolvedUri = resolvedUris[0]
     if (firstResolvedUri?.startsWith('memory://briefing/')) {

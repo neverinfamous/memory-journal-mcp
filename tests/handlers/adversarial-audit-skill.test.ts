@@ -46,7 +46,7 @@ describe('adversarial-audit-skill prompt', () => {
         expect(text).toContain('Subagent Lifecycle Safety')
         expect(text).toContain('detached-child cleanup')
         expect(text).toContain('Upstream / Third-Party Skill Scope (Tiered)')
-        expect(text).toContain('upstream merge churn')
+        expect(text).toContain('deep vendored')
         expect(text).not.toContain('A-upstream')
         expect(text).not.toContain('preserveCustomizations')
         expect(text).not.toContain('pairStoredScope')

@@ -94,6 +94,6 @@ export const RUST_AUDIT_PROFILE: LanguageAuditProfile = {
      - *Soundness, Secrets & SSRF*: Require \`// SAFETY:\` proofs + \`unsafe_op_in_unsafe_fn\` + \`catch_unwind\` on FFI, no multi-threaded \`env::set_var\`, \`Command::new\` argv lists, custom redacted \`Debug\` + \`subtle::ConstantTimeEq\` + \`zeroize\` on secrets, and DNS-pinned \`reqwest\` SSRF blocks.`,
         'plan-review': `- **Language Profile — Rust** (\`memory://help/audit/rust\`; load host \`rust\` skill if installed):
   - Enforce type-driven domain modeling (enums/newtypes, \`thiserror\` for libs vs \`anyhow\` for bins, zero non-test \`.unwrap()\`), \`TryFrom\`/\`checked_*\` arithmetic, and \`Send\` futures without sync locks/I/O across \`.await\`.
-  - Enforce \`cap-std\` + \`Component\` path confinement, \`Read::take\` pre-\`serde\` caps, \`[workspace.lints]\`, and sequential \`cargo fmt --check -> cargo clippy -- -D warnings -> cargo test --all-features -> cargo deny\` gates.`,
+  - Enforce \`cap-std\` + \`Component\` path confinement, \`Read::take\` pre-\`serde\` caps, \`[workspace.lints]\`, and sequential \`cargo fmt --check -> cargo clippy -- -D warnings -> cargo test --all-features -> cargo deny check\` gates.`,
     },
 }

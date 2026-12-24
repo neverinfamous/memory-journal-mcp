@@ -77,7 +77,8 @@ function formatDefaultAgentContext(
 function resolveExplicitTarget(
     rawRepo: string,
     config: ResourceContext['briefingConfig'],
-    registry: ReturnType<typeof loadProjectRegistryFromConfig>
+    registry: ReturnType<typeof loadProjectRegistryFromConfig>,
+    isRestrictedNetworkProjectSlug?: ResourceContext['isRestrictedNetworkProjectSlug']
 ): { workspaceId?: string | undefined; projectNumber?: number | undefined; unresolvedRepo?: string | undefined } {
     const trimmed = rawRepo.trim()
     if (
@@ -123,6 +124,12 @@ function resolveExplicitTarget(
             workspaceId: configuredDefaultWs,
             projectNumber: resolveOwnedDefaultProjectNumber(config, configuredDefaultWs, registry),
         }
+    }
+    if (
+        isRestrictedNetworkProjectSlug?.(trimmed) === true ||
+        (numericRepo !== undefined && isRestrictedNetworkProjectSlug?.(String(numericRepo)) === true)
+    ) {
+        return { unresolvedRepo: trimmed }
     }
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     if (hasRegistry) {
@@ -190,6 +197,9 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
         trimmedRepo?.toLowerCase() === 'default' &&
         exactRegistryKey(trimmedRepo, fallbackRegistry) === undefined
     ) {
+        if (isNetwork && context?.isRestrictedNetworkProjectSlug?.(trimmedRepo) === true) {
+            return formatUnresolvedAgentContext(trimmedRepo, context, uri)
+        }
         return formatDefaultAgentContext(
             uri,
             context,
@@ -203,7 +213,7 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
     let workspaceId: string
     let projectNumber: number | undefined
     if (rawRepo !== undefined) {
-        const target = resolveExplicitTarget(rawRepo, config, fallbackRegistry)
+        const target = resolveExplicitTarget(rawRepo, config, fallbackRegistry, isNetwork ? context?.isRestrictedNetworkProjectSlug : undefined)
         if (target.unresolvedRepo !== undefined) {
             return formatUnresolvedAgentContext(target.unresolvedRepo, context, uri)
         }

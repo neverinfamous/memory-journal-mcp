@@ -100,6 +100,14 @@ function resolveGraphWorkspace(
         exactRegistryKey(trimmed, registry) ??
         (parsedNum !== undefined ? uniqueWorkspaceForProject(parsedNum, registry) : undefined)
     if (matched !== undefined) return { ws: matched }
+    if (
+        isNetwork &&
+        (context.isRestrictedNetworkProjectSlug?.(trimmed) === true ||
+            (parsedNum !== undefined &&
+                context.isRestrictedNetworkProjectSlug?.(String(parsedNum)) === true))
+    ) {
+        return { ws: trimmed, unresolvedRepo: trimmed }
+    }
     if (trimmed.toLowerCase() === 'default') return { ws: 'default' }
     const rawConfiguredWs = safeBriefingConfig?.defaultWorkspaceId
     const configuredDefaultWs = rawConfiguredWs?.trim()

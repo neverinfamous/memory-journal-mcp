@@ -19,6 +19,7 @@ import {
 } from '../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { sanitizePromptTarget } from './adversarial-helpers.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
 import { z } from 'zod'
 import { ValidationError } from '../../types/errors.js'
@@ -68,7 +69,11 @@ export const optimizeJournalArgsSchema = z.object({
         z.enum(['quick', 'targeted', 'full']).optional().default('full')
     ),
     targetDimension: z.preprocess(
-        (val) => (typeof val === 'string' ? val.toLowerCase() : val),
+        (val) => {
+            if (typeof val !== 'string') return val
+            const trimmed = val.trim().toLowerCase()
+            return trimmed === '' ? undefined : trimmed
+        },
         z
             .enum(['unassigned', 'relationships', 'scores', 'tags', 'legacy-commits', 'all'])
             .optional()
@@ -139,7 +144,7 @@ function buildExecutionBanner(
     if (isAutonomousFull) {
         const hasProject = targetProject !== undefined && targetProject !== ''
         const scopePhrase = hasProject
-            ? `project \`${targetProject}\``
+            ? `project \`${fenceNonCanonicalRefOrKey(targetProject)}\``
             : `ALL projects (\`workspace_id: '*'\`)`
         const entryPhrase =
             limitDisplay === '0 (Unlimited / All Time)'
@@ -304,7 +309,7 @@ function buildOptimizePromptResponse(params: {
 }): { messages: { role: 'user'; content: { type: 'text'; text: string } }[] } {
     const targetProjectText =
         params.targetProject !== undefined && params.targetProject !== ''
-            ? ` | **Target Project**: \`${params.targetProject}\``
+            ? ` | **Target Project**: \`${fenceNonCanonicalRefOrKey(params.targetProject)}\``
             : ''
     const limitDisplay =
         params.entryLimit === 0 ? '0 (Unlimited / All Time)' : String(params.entryLimit)

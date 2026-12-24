@@ -27,11 +27,12 @@ function buildPerformanceAuditBody(ctx: AuditPromptBodyContext): string {
 ${buildSharedAuditPreamble(ctx.target, 'file or module')}
 
 1. Perform a multi-pass performance audit looking for N+1 queries, unnecessary allocations, query-plan regressions, blocking-in-async stalls, contention, and hot-path bottlenecks.
-   - *Large/full-repo audits*: Run parent-owned baseline scans ${SHARED_BASELINE_SCAN_CONTRACT}, read-only \`EXPLAIN\`/\`EXPLAIN QUERY PLAN\` probes (when DB queries exist), and an initial Pass 1 serial benchmark capture.
+   - *Large/full-repo audits*: Run parent-owned baseline scans ${SHARED_BASELINE_SCAN_CONTRACT}.
+     - *DB & benchmark baseline*: Capture read-only \`EXPLAIN\`/\`EXPLAIN QUERY PLAN\` probes (when DB queries exist) and an initial Pass 1 serial benchmark baseline.
    - *Partitioning & convergence*: Spawn parallel read-only subagents across file-bounded **partitions**; in multi-pass loops, \`3\` consecutive passes with \`0\` open findings [\`3/3\`] mark a partition permanently passed (unfixed \`Low\` keeps \`recordAuditRun\` at \`'findings_open'\`).
    - *Focused scope & test deferral*: For focused modules (\`<= 20\` source files), audit directly without partition subagents. In multi-pass loops, run only targeted tests on intermediate passes and defer full suites and final benchmarks until after the final converged pass.
 ${languageSection}
-   ${buildSubagentProtocolGuidance('performance')}
+   ${buildSubagentProtocolGuidance('performance', '   ')}
    - **Mandatory Deep-Performance Gates (Always Run)**:
      1. **SQLite Query Plan, Virtual Table Join Order & Bind Bounds Audit** *(apply when SQL/SQLite is present; language/ORM specifics in \`memory://help/audit/{lang}\`)*:
         - *Plans & PRAGMAs*: Run \`EXPLAIN QUERY PLAN\` pre- and post-\`ANALYZE\` on skewed multi-tenant data before proposing index drops, plus \`EXPLAIN\` bytecode on \`DELETE FROM <parent>\` to catch unindexed FK child scans. Verify startup \`PRAGMA\` order (\`busy_timeout\` -> \`journal_mode\` -> \`synchronous\` -> \`cache_size\`), \`user_version\` fast-paths, and post-migration \`PRAGMA optimize\`.
@@ -53,7 +54,8 @@ ${languageSection}
         - *Isolation*: Require serial, isolated benchmark runs with quiet logging and post-seed planner stats (per-language tools and flags in \`memory://help/audit/{lang}\`).
         - *Validity*: Verify real source imports, realistic cardinality, warm-up before sampling, dispersion reporting (\`median\`/\`mean\`, \`CV%\`/\`p\`-value), in-benchmark error assertions, fixture rotation against cache contamination, and temp cleanup.
    - **Severity Calibration & Intentional Architecture Guardrails**:
-     - Require quantified evidence (\`EXPLAIN\`, asymptotic complexity, byte/allocation math, escape analysis, or serial benchmark delta) before marking **Critical** or **High** (zero Critical/High is valid; cold-path/CLI micro-allocations are **Moderate** or **Low**). Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default, while always presenting **Low** findings and offering the user the choice to fix **Low** issues at approval).
+     - Require quantified evidence (\`EXPLAIN\`, asymptotic complexity, byte/allocation math, escape analysis, or serial benchmark delta) before marking **Critical** or **High** (zero Critical/High is valid; cold-path/CLI micro-allocations are **Moderate** or **Low**).
+     - *Remediation default*: Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default, while always presenting **Low** findings and offering the user the choice to fix **Low** issues at approval).
      - Never parallelize sequential model/ONNX init; never replace deterministic state-machine lexers, typed IRs, declarative \`argv[]\` scanners, or standard URL/path parsers with fragile multi-token regexes; preserve schema validation, path/symlink confinement, transaction isolation, fencing, RBAC, and storage scope backstops.
 2. **External Validation (Copilot — Opt-In)**: ${ctx.copilotInstruction}
 3. Present findings table grouped by partition and severity with quantified latency/allocation impact, alongside ${buildClosedLoopProposalGuidance('adversarial-audit-performance')}

@@ -29,31 +29,31 @@ These prompts are used to initialize sessions, manage entries, and handle core j
 ### `team-session-summary` *(Team)*
 **Description**: Create a formatted team session summary entry.
 - **Arguments**:
-  - `workspace_id` (optional) - Target workspace ID.
+  - `workspace_id` (optional) - Target workspace ID (rejects `*`).
   - `project_number` (optional) - Target GitHub project number.
 
 ### `create-entry`
 **Description**: Create a structured mid-thread journal entry.
 - **Arguments**:
-  - `workspace_id` (optional) - Target workspace ID.
+  - `workspace_id` (optional) - Target workspace ID (rejects `*`).
   - `project_number` (optional) - Target GitHub project number.
 
 ### `create-team-entry` *(Team)*
 **Description**: Create a structured mid-thread team journal entry.
 - **Arguments**:
-  - `workspace_id` (optional) - Target workspace ID.
+  - `workspace_id` (optional) - Target workspace ID (rejects `*`).
   - `project_number` (optional) - Target GitHub project number.
 
 ### `update-entry`
 **Description**: Safely update an existing mid-thread entry or session summary.
 - **Arguments**:
-  - `workspace_id` (optional) - Target workspace ID.
+  - `workspace_id` (optional) - Target workspace ID (rejects `*`).
   - `project_number` (optional) - Target GitHub project number.
 
 ### `update-team-entry` *(Team)*
 **Description**: Safely update an existing team entry or team session summary.
 - **Arguments**:
-  - `workspace_id` (optional) - Target workspace ID.
+  - `workspace_id` (optional) - Target workspace ID (rejects `*`).
   - `project_number` (optional) - Target GitHub project number.
 
 ### `project-setup` *(Admin)*

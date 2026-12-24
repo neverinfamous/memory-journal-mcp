@@ -265,7 +265,9 @@ async function handleSkillsResource(
     const rawUserSkillsDir = context.briefingConfig?.skillsDirPath ?? process.env['SKILLS_DIR_PATH']
     const trimmedUserSkillsDir = rawUserSkillsDir?.trim()
     const userSkillsDir = trimmedUserSkillsDir !== '' ? trimmedUserSkillsDir : undefined
-    const shippedSkillsDir = await getShippedSkillsDirAsync()
+    const disableBundled =
+        process.env['DISABLE_BUNDLED_SKILLS']?.trim().toLowerCase() === 'true'
+    const shippedSkillsDir = disableBundled ? null : await getShippedSkillsDirAsync()
     const hasAnySource = !!userSkillsDir || !!shippedSkillsDir
 
     if (userSkillsDir) {

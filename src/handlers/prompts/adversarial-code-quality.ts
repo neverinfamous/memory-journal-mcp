@@ -67,7 +67,7 @@ ${languageSection}
      - *Focused scopes (\`<= 20\` source files)*: Audit directly without subagents and scope \`SCAN_OK\`/\`COMPLEXITY_OK\` to touched files.
      - *Large/full-repo audits*: Run Step 2 (\`SCAN_OK\`) and parent-owned Detector 3 (\`COMPLEXITY_OK\`) first, then split into file-bounded **partitions** across parallel read-only subagents (passing \`SCAN_OK\`, watch-list files, active language gates, and parent conversation ID). Parent runs any skipped detector and merges duplicate patterns.
        - *Convergence*: In multi-pass loops, \`3\` consecutive passes with \`0\` open findings [\`3/3\`] mark a partition permanently passed; unfixed \`Low\` keeps \`recordAuditRun\` at \`'findings_open'\`.
-   ${buildSubagentProtocolGuidance('code')}
+   ${buildSubagentProtocolGuidance('code', '   ')}
    - **Severity Calibration**:
      - *Levels*: Unblocked cross-workspace mutation or authz bypass past storage backstops is **Critical**; wrong-tool dispatch, false success, dropped isolation/panic/race reaching execution without backstop rejection, file > 500 lines, or destructive restore/backup race is **High**; upstream defense-in-depth cleanup when backstops already hold (or unexecutable prompt/skill template drift) is **Moderate** or **Low** (zero Critical/High is valid).
      - *Caps & tracking*: Cap parent table at 12 Moderate, 8 Low (never cap Critical/High). Record opened directories and clean detectors.

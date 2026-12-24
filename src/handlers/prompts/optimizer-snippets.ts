@@ -6,6 +6,7 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { logger } from '../../utils/logger.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { escapeCell, sliceUntrustedInline } from '../resources/fencing-helpers.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
 
 const MAX_OPTIMIZER_LOOKBACK = 2000
 const MAX_OPTIMIZER_ENTRY_CHARS = 1200
@@ -288,13 +289,15 @@ export function buildOptimizeWorkflowBody(input: OptimizeWorkflowBodyInput): str
         mandatoryReport,
     } = input
     const scopeLabel =
-        targetProject !== undefined && targetProject !== '' ? targetProject : 'all projects'
+        targetProject !== undefined && targetProject !== ''
+            ? fenceNonCanonicalRefOrKey(targetProject)
+            : 'all projects'
     return `## Workflow Execution Options
 
 ### Option A: Quick Health & Priority Workspace Unassigned Audit (Executed Automatically)
 1. **Safety Backup & Retention**: Inspect \`memory://health\` first to check whether \`teamDatabase.configured\` is \`true\`. Call \`backup_journal\` and \`cleanup_backups({ keep_count: 15 })\` before any mutations (abort if backup creation fails); when \`teamDatabase.configured\` is \`true\`, also call \`team_backup\` (\`mj.team.teamBackup({})\`).
 2. **Priority Zero-Tolerance Unassigned & Default Scan & Auto-Repair**:
-   - Run \`mj.admin.getConsolidationPlan({ workspace_id: '*', older_than_days: 14, orphan_window_days: 14, sample_limit: 20 })\` in a \`readonly: true\` wildcard call first to surface \`scopeMismatches\`, \`nonPrimaryTypes\`, \`failedNonZeroTrust\`, \`compactionBacklog\`, \`recentOrphans\`, \`synonymTagGroups\`, \`anchorBacklog\`, and \`auditLedgerHealth\` in a single SQL pass (reserve the fallback \`getRecentEntries\` cursor scan below strictly for archived-history inspection).
+   - Run \`mj.admin.getConsolidationPlan({ workspace_id: '*', older_than_days: 14, orphan_window_days: 14, sample_limit: 20 })\` in a \`readonly: true\` call first to surface \`scopeMismatches\`, \`nonPrimaryTypes\`, \`failedNonZeroTrust\`, \`compactionBacklog\`, \`recentOrphans\`, \`synonymTagGroups\`, \`anchorBacklog\`, and \`auditLedgerHealth\` (reserve fallback \`getRecentEntries\` for archived history).
    - **Auto-repair personal entries**: For \`workspaceId: 'default'\`, missing/invalid \`projectNumber\`, or misattributed projects, migrate immediately inside a concrete source-scoped \`mj_execute_code\` call (or direct \`update_entry\`; top-level \`workspace_id: '*'\` requires \`readonly: true\`) via \`mj.admin.updateEntry({ entry_id: id, workspace_id: '*', target_workspace_id: correctWorkspace })\`.
      - *Registered destination*: **Omit \`project_number\`** so \`projectRegistry\` resolves the destination project without triggering source-project ownership rejection.
      - *Unregistered / missing prior project*: Pass \`project_number: correctProject\`.
@@ -303,12 +306,14 @@ export function buildOptimizeWorkflowBody(input: OptimizeWorkflowBodyInput): str
 
 ### Option B: Ground-Truth Verification, Staleness Sweep & Targeted Quality Audit (Executed Automatically)
 1. **Ground-Truth Verification & Staleness Sweep**:
-   - Cross-check recent \`session-summary\`, \`bug_fix\`, \`project_decision\`, and \`planning\` entries against Git/GitHub truth (\`mj.git.getCommitHistory\`, \`mj.github.getGithubIssues\`, \`mj.github.getGithubPrs\`). Reconcile unresolved 14-day \`Decision conflicts:\` (\`project_decision\` pairs sharing \`valid\`/\`pending\` anchors in \`memory://briefing/*\`) by linking genuinely superseding decisions via \`evolves_from\` (or \`resolved\`), leaving distinct co-existing decisions separate.
+   - Cross-check recent \`session-summary\`, \`bug_fix\`, \`project_decision\`, and \`planning\` entries against Git/GitHub truth (\`mj.git.getCommitHistory\`, \`mj.github.getGithubIssues\`, \`mj.github.getGithubPrs\`).
+     - *Decision conflicts*: Link genuinely superseding 14-day \`project_decision\` pairs via \`evolves_from\` (or \`resolved\`); leave distinct co-existing decisions separate.
    - **Staleness checks**: Run batch \`mj.git.checkEntryStaleness\` **only** on workspaces where \`anchorBacklog\` reports \`pendingCount > 0\` or \`staleCount > 0\`.
      - *Flags*: Pass \`transitions_only: true\`, \`include_downstream_impact: true\`, and \`include_invalidated: true\`.
      - *Scan modes*: Use \`status_filter: 'pending' | 'stale'\` (\`limit <= 50\`, default \`20\` single / \`8\` multi, capped at \`20\`/workspace on \`'*'\`) or batch \`entry_ids\` (\`1..25\`).
      - *Chunking & timeouts*: Chunk \`{ entry_ids }\` / \`{ entry_id }\` sweeps to \`5–8\` entries per call (\`4–5\` for anchor-heavy entries and \`'pending'\`-anchored \`impacted_entries\`); never call \`checkEntryStaleness({ workspace_id: '*' })\` more than once without \`entry_id\`/\`entry_ids\` per script (30s worker cap).
-     - *Downstream, recovery & IO roots*: \`include_downstream_impact: true\` surfaces 1-hop \`impacted_entries\` (\`implements\`, \`evolves_from\`, \`references\`, \`blocked_by\`, \`caused\`), and \`include_invalidated: true\` heals restored/companion-wiki anchors back to \`'valid'\`. Concrete workspace calls require the registered repository path to sit inside \`allowedIoRoots\` (wildcard \`'*'\` scans skip out-of-root workspaces). Reserve \`mj.core.markAnchorsStale\` for explicit overrides.
+     - *Downstream & recovery*: \`include_downstream_impact: true\` surfaces 1-hop \`impacted_entries\` (\`implements\`, \`evolves_from\`, \`references\`, \`blocked_by\`, \`caused\`); \`include_invalidated: true\` heals restored/companion-wiki anchors back to \`'valid'\`.
+     - *IO roots & overrides*: Concrete calls require registered repo paths inside \`allowedIoRoots\` (wildcard \`'*'\` scans skip out-of-root workspaces). Reserve \`mj.core.markAnchorsStale\` for explicit overrides.
      - *Scope rules*: Do **NOT** pass \`readonly: true\` on \`mj_execute_code\` when calling \`checkEntryStaleness\` (it persists refreshed statuses). Pass \`workspace_id: '*'\` on inner \`getEntryById\`, and concrete \`workspace_id\` + \`project_number\` on \`linkEntries\` (never \`'*'\`).
    - **Audit-Trust Ledger Hygiene**: Run \`mj.git.listAuditRuns({ workspace_id: '*', limit: 500 })\` alongside \`mj.admin.listProjects({})\`:
      - *Repair drift*: Canonicalize rogue/unconfigured \`audit_kind\` slugs outside Big Four + each repo's \`audit_profile\` (and \`tier\`) when an unambiguous registered slug exists, and fix drifted \`project_number\` or unregistered \`workspace_id\` rows.
@@ -323,7 +328,7 @@ export function buildOptimizeWorkflowBody(input: OptimizeWorkflowBodyInput): str
    - Update metadata via \`mj.admin.batchUpdateEntries\`: copy read VM proxy arrays via \`Array.from(e.tags ?? [], String)\`, pass \`updates\` inline or confirm \`Array.isArray(context.updates)\`, and pass \`auto_index: false\` when \`content\` is unchanged.
 
 ${optionCHeading}
-1. **Domain-Based Subagent Partitioning**: When \`>= 2\` project domains hold substantial compaction or curation backlogs, partition entries by **Project Workspace Domain** (otherwise run sequential concrete-scoped Code Mode batches directly; or focus exclusively on \`${scopeLabel}\` capped at \`${limitDisplay}\` entries). Domain partitioning preserves contextual coherence across commit narratives, retrospectives, and technical subsystem tags.
+1. **Domain-Based Subagent Partitioning**: When \`>= 2\` project domains have substantial backlogs, partition by **Project Workspace Domain** (otherwise run sequential concrete-scoped Code Mode batches on \`${scopeLabel}\`, capped at \`${limitDisplay}\` entries).
 2. **Full Content, Episodic Compaction & 5-Dimension Single-Pass Optimization**:
    - Instruct subagents (or execute directly in Code Mode batches) to optimize all core entry dimensions while compacting and pruning noise simultaneously:
      - 🔗 **Graph Anchors**: Link related entries within the same project via \`mj.relationships.linkEntries({ from_entry_id, to_entry_id, relationship_type, workspace_id: domainWorkspaceId, project_number: domainProjectNumber })\` (never \`workspace_id: '*'\`).
@@ -401,17 +406,20 @@ export function buildOptimizeStandardsAndScripts(
         mjProjectNumber !== undefined
             ? `\`workspace_id: 'memory-journal-mcp'\`, \`project_number: ${String(mjProjectNumber)}\``
             : "`workspace_id: 'memory-journal-mcp'` alongside `project_number` resolved dynamically from `memory://agent-context/memory-journal-mcp` or `mj.admin.listProjects()`"
-    const scopeText = targetProject !== undefined && targetProject !== '' ? targetProject : 'all'
+    const scopeText =
+        targetProject !== undefined && targetProject !== ''
+            ? fenceNonCanonicalRefOrKey(targetProject)
+            : 'all'
     return `${OPTIMIZE_QUALITY_STANDARD_SECTION}
 
 ---
 
 ## Safety Rules (MANDATORY)
-1. **ZERO TOLERANCE FOR UNASSIGNED / DEFAULT ENTRIES (TOP PRIORITY #1)**: There MUST be no unassigned entries or entries assigned to 'default'. If any exist, migrate them to their proper project immediately. The agent MUST investigate why they ended up unassigned/in 'default' and include a root cause analysis and fix plan in the report.
+1. **Unassigned / Default Entries**: Zero tolerance — migrate immediately per Option A and report root cause + fix plan.
 2. **NEVER** use \`permanent: true\` unless explicitly asked to "hard delete".
-3. **ALWAYS** call \`backup_journal\` (and \`cleanup_backups\` with \`keep_count: 15\`) before any batch mutation/delete. Abort if backup fails.
+3. **Backup First**: Call \`backup_journal\` + \`cleanup_backups({ keep_count: 15 })\` before batch mutations (abort on failure; see Option A).
 4. **NEVER** delete entries with \`significance_type\` set.
-5. Max batch size: 30 entries per \`mj_execute_code\` call so synchronous \`sqlite-vec\` (\`vec0\`) vector re-indexing stays well within the 30s worker timeout.
+5. **Batch Size**: Max \`30\` entries per \`mj_execute_code\` call (keeps \`vec0\` re-indexing within the 30s timeout; see Option B).
 6. **Log operations**: Create a journal entry with \`entry_type: 'maintenance'\`, ${logProjectSpec}, and tags \`['cms', 'cms-02-nrem-consolidation', 'database-optimizer', 'maintenance']\`.
 7. **Execution Scope**: Systematically process entries across registered projects in \`PROJECT_REGISTRY\` (or restricted to \`${scopeText}\` if specified).
 

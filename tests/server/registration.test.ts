@@ -239,6 +239,28 @@ describe('Registration Helpers', () => {
                 args: unknown
             ) => Promise<unknown>
             await expect(scopeHandler({})).rejects.toThrow(InsufficientScopeError)
+
+            const pathValidationDb = {
+                getRecentEntries: vi.fn().mockImplementation(() => {
+                    throw new ProtocolError(
+                        ProtocolErrorCode.InvalidParams,
+                        'Bad path at C:\\Users\\dev\\secret\\file.ts'
+                    )
+                }),
+            } as unknown as IDatabaseAdapter
+            const server4 = new McpServer({ name: 'test', version: '1.0' })
+            server4.registerPrompt = vi.fn()
+            registerPrompts(server4, [{ name: 'session-summary' }], pathValidationDb, undefined, mockRuntime)
+            const pathHandler = vi.mocked(server4.registerPrompt).mock.calls[0]?.[2] as (
+                args: unknown
+            ) => Promise<unknown>
+            await expect(pathHandler({})).rejects.toSatisfy(
+                (err: unknown) =>
+                    err instanceof ProtocolError &&
+                    err.code === ProtocolErrorCode.InvalidParams &&
+                    !err.message.includes('C:\\Users\\dev') &&
+                    err.message.includes('<sanitized_path>')
+            )
         })
 
         it('omits argsSchema on zero-arg prompts, includes it on optional-arg prompts, and strips prototype keys', async () => {

@@ -25,7 +25,7 @@ import {
 } from '../../utils/audit-profile-guards.js'
 import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
-import { exactRegistryKey } from '../../utils/write-scope.js'
+import { exactRegistryKey, isForbiddenProjectKey } from '../../utils/write-scope.js'
 import {
     emptyToUndefined,
     emptyWorkspaceToUndefined,
@@ -43,6 +43,9 @@ const onboardAuditArgsSchema = z
                 .string()
                 .regex(AUDIT_PROFILE_SLUG_RE, {
                     error: 'Invalid audit_kind: expected lowercase slug matching /^[a-z][a-z0-9-]{1,63}$/.',
+                })
+                .refine((v) => !isForbiddenProjectKey(v), {
+                    error: 'Invalid audit_kind: forbidden prototype key.',
                 })
                 .optional()
         ),
@@ -90,7 +93,7 @@ function buildAuditKindClassificationNote(auditKind: string | undefined): string
         return '- **Candidate `audit_kind`**: Not supplied yet — ask the user for the workflow name and classify it in Step 2.'
     }
     if (BIG_FOUR_CORE_AUDIT_SET.has(auditKind)) {
-        return `- **Candidate \`audit_kind\`: \`${auditKind}\` (Big Four Core Audit)**: **No registry change is needed.** Core slugs (\`${BIG_FOUR_CORE_AUDITS.join('`, `')}\`) are built into the core trust tier (0.55 by default; 0.40/0.44 with \`'dynamic-test'\`, or 0.52/0.61 with \`'test-audit'\` only — see Step 2) and must **never** be added to \`audit_profile\` or \`audit_matchers\`. Record runs directly via \`record_audit_run\` (\`mj.git.recordAuditRun\`) with \`audit_kind: '${auditKind}'\`.`
+        return `- **Candidate \`audit_kind\`: \`${auditKind}\` (Big Four Core)**: **No registry change needed.** Core slugs (\`${BIG_FOUR_CORE_AUDITS.join('`, `')}\`) must **never** appear in \`audit_profile\` or \`audit_matchers\`; call \`mj.git.recordAuditRun\` directly.`
     }
     if (KNOWN_DOMAIN_AUDIT_SET.has(auditKind)) {
         return `- **Candidate \`audit_kind\`: \`${auditKind}\` (Built-in Domain Audit)**: Add \`'${auditKind}'\` to \`audit_profile\` via Step 5 (optionally overriding its default path matchers in \`audit_matchers\`).`
@@ -126,7 +129,10 @@ Follow these steps sequentially to classify and onboard an audit kind into audit
    - **Big Four Core** (${coreList}): **No registry change** — call \`record_audit_run\` directly. Core slugs must **never** appear in \`audit_profile\` or \`audit_matchers\`.
    - **Built-in Domain** (${domainList}): Supported out of the box when listed in \`audit_profile\`.
      - *Default supplementary profile*: When omitted, defaults to ${defaultProfile}.
-     - *Tiered runtime weights*: Adding \`'dynamic-test'\` and/or \`'test-audit'\` activates order-preserving weights (\`dynamic-test > Big Four each > test-audit > supplementary\`): \`0.25 + 0.40 Big4 + 0.20 dynamic-test + 0.15 supp\` (only \`dynamic-test\`), \`0.25 + 0.52 Big4 + 0.12 test-audit + 0.11 supp\` (only \`test-audit\`; \`0.61 + 0.14\` sole), or \`0.25 + 0.40 Big4 + 0.18 dynamic-test + 0.09 test-audit + 0.08 supp\` (both; \`0.44 + 0.22 + 0.09\` when \`N=2\`).
+     - *Tiered runtime weights* (\`dynamic-test > Big Four each > test-audit > supplementary\`):
+       - Only \`'dynamic-test'\`: \`0.25 + 0.40 Big4 + 0.20 dynamic-test + 0.15 supp\`.
+       - Only \`'test-audit'\`: \`0.25 + 0.52 Big4 + 0.12 test-audit + 0.11 supp\` (\`0.61 + 0.14\` when sole).
+       - Both enabled: \`0.25 + 0.40 Big4 + 0.18 dynamic-test + 0.09 test-audit + 0.08 supp\` (\`0.44 + 0.22 + 0.09\` when \`N=2\`).
      - *Opt-in exclusion*: \`'fuzz-test'\` stays excluded by default.
    - **Custom Supplementary**: Any other valid slug added to \`audit_profile\` with repo-relative path prefixes in \`audit_matchers\`.
 3. **Verify Real Paths & Matching Semantics**:
@@ -142,7 +148,7 @@ Follow these steps sequentially to classify and onboard an audit kind into audit
 6. **Repo-Local Starter Prompt**: Author or update the repository's starter prompt so completed runs call \`record_audit_run\` (\`mj.git.recordAuditRun\`) with the onboarded \`audit_kind\`, normalized \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome\`, and \`open_counts\`/\`fixed_counts\`.
 7. **External Audit Tools**: For external scanners/linters outside MCP, persist results via \`node dist/cli/commands/audit-trust.js --record-stdin-json\`.
 8. **New Built-in Domain Slugs**: Promoting a slug into the built-in domain set (${domainList}) is an **upstream maintainer PR only** in \`memory-journal-mcp\`.
-9. **Closed-Loop Self-Improvement (\`AP1\`–\`APn\`)**: If onboarding surfaces schema friction, unclear limits, or matcher edge cases, include a brief portable **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or \`None needed\`) for \`onboard-audit\` or companion docs. ${buildClosedLoopApplySentence({ proposalTags: '`AP*`', includeAuditRevision: false })}`
+9. **Closed-Loop Self-Improvement (\`AP1\`–\`APn\`)**: Emit a brief portable **Proposals** table (or \`None needed\`) for \`onboard-audit\` or docs when schema/matcher friction surfaces. ${buildClosedLoopApplySentence({ proposalTags: '`AP*`', includeAuditRevision: false })}`
 }
 
 export function getAuditOnboardingPromptDefinitions(): InternalPromptDef[] {

@@ -29,7 +29,7 @@ describe('adversarial-audit-comments prompt', () => {
             expect(text).toContain("audit_kind: 'comments'")
             expect(text).toContain('COMMENT_SCAN_OK')
             expect(text).toContain('zero runtime logic changes')
-            expect(text).toContain('`3` consecutive passes with `0` open findings [`3/3`]')
+            expect(text).toContain('`3` consecutive clean passes [`3/3`]')
             expect(text).toContain('offering the user the choice to fix **Low** issues')
             expect(text).toContain('intersecting `audit_profile` domains')
             expect(text).toContain('Closed-Loop Self-Improvement')
