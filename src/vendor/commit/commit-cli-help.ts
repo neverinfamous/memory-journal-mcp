@@ -27,6 +27,44 @@ const SIGNIFICANCE_ALIAS_MAP: Readonly<Record<string, (typeof CANONICAL_SIGNIFIC
 export const CANONICAL_POSITIVE_INT_RE = /^[1-9]\d*$/;
 const CANONICAL_DECIMAL_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
+function stripAnsiAndControlChars(raw: string): string {
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code === 0x1b && raw.charCodeAt(i + 1) === 0x5b) {
+      i += 2;
+      while (i < raw.length) {
+        const c = raw.charCodeAt(i);
+        if (c >= 0x40 && c <= 0x7e) break;
+        if (c < 0x20 || c > 0x3f) {
+          i--;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+      continue;
+    }
+    out += raw[i] ?? '';
+  }
+  return out;
+}
+
+export function sanitizeEchoedCliValue(raw: string | undefined, maxLen = 120): string {
+  if (raw === undefined) return '';
+  const stripped = stripAnsiAndControlChars(raw);
+  const capped = stripped.length > maxLen ? `${stripped.slice(0, maxLen)}...` : stripped;
+  return redactSensitiveText(capped);
+}
+
+export function sanitizeCliDiagnosticLine(line: string, maxLen = 512): string {
+  const stripped = stripAnsiAndControlChars(line);
+  const capped = stripped.length > maxLen ? `${stripped.slice(0, maxLen)}...` : stripped;
+  return redactSensitiveText(capped);
+}
+
 export function resolveJournalSignificance(
   raw: string
 ): { valid: boolean; canonical?: (typeof CANONICAL_SIGNIFICANCE_TYPES)[number]; aliased?: boolean } {
@@ -166,13 +204,16 @@ Options:
   --relate <id[:type]>   Link commit journal entry to an existing entry (e.g. '14653:evolves_from'; repeatable/comma-separated; aliases resolves/depends_on/relates_to/related_to/builds_on supported).
   --no-auto-link         Disable frontmatter auto_link: true heuristic linking in the automated journal entry.
   --dry-run-links        Forward --dry-run-links to memory-journal-mcp entry create (preview suggested_links without persisting).
+  --amend                Amend the local unpushed tip commit (reuses HEAD message/history when omitted; updates journal/audit SHAs).
+  --rescore <sha>        Rewrite History-Impact (and optional --category) on a local unpushed commit via zero-shell Git plumbing.
+  --strict-impact        Fail pre-commit when a non-breaking feat/perf commit is scored below 0.4 (env: COMMIT_STRICT_IMPACT=1).
   --help                 Show this help message.
   
 🤖 AI AGENT INSTRUCTIONS:
 - MULTI-LINE HISTORY: ALWAYS write history to a temporary file outside the repo (e.g. \`<scratch_dir>/hist.txt\`) and use \`--history-file <path>\` instead of \`--history\` to prevent shell escaping failures.
 - MESSAGE FORMAT: The commit message (\`--msg\` or first positional argument) MUST strictly follow conventional commits: \`type(scope): subject\`.
 - REQUIRED FLAGS: You MUST provide \`--impact\` (\`--confidence\` auto-computes from audit history and \`--validation\` defaults to \`passed\` when omitted).
-- IMPACT SCORING: Release notes omit non-fix commits scored below 0.4 (fix/security and breaking changes are exempt). Score user-visible \`feat\`/\`perf\` commits at 0.4 or higher; a CHANGELOG ADVISORY warning is printed when you do not.
+- IMPACT SCORING: Release notes omit non-fix commits scored below 0.4 (fix/security and breaking changes are exempt). Score user-visible \`feat\`/\`perf\` commits at 0.4 or higher; a CHANGELOG ADVISORY warning is printed when you do not (or pass \`--strict-impact\` / \`COMMIT_STRICT_IMPACT=1\` to block pre-commit, \`--amend --impact <n>\` for local HEAD, or \`--rescore <sha> --impact <n>\` for older local commits).
 - STAGING: Stage ONLY explicit modified files using \`--add <path>\` (or additional positional arguments) to keep commits atomic; avoid wildcard \`--add .\`.
 - EXAMPLE: ${invocation} "fix(cli): resolve option errors" --history-file "<scratch_dir>/hist.txt" --impact 0.6 --add "src/index.ts"`;
 }
@@ -206,10 +247,10 @@ export function formatZodValidationIssue(
   }
   if (err.path.length === 1 && err.path[0] === 'validation') {
     const states = VALIDATION_STATES.map((v) => `'--validation ${v}'`).join(', ');
-    return `Invalid validation status '${mergedValues.validation}'. You MUST append one of: ${states} to your command.`;
+    return `Invalid validation status '${sanitizeEchoedCliValue(mergedValues.validation)}'. You MUST append one of: ${states} to your command.`;
   }
   if (err.path.length === 1 && err.path[0] === 'category') {
-    return `Invalid explicit category '${mergedValues.category}'. Must be one of: ${VALID_CATEGORIES.join(', ')}`;
+    return `Invalid explicit category '${sanitizeEchoedCliValue(mergedValues.category)}'. Must be one of: ${VALID_CATEGORIES.join(', ')}`;
   }
   if (err.code === 'invalid_type') {
     if (err.path.length === 3 && err.path[0] === 'relate' && typeof err.path[1] === 'number' && err.path[2] === 'targetId') {

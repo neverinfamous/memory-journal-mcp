@@ -215,15 +215,18 @@
         "commit-git-queries.ts",
         "commit-journal-bridge.ts",
         "commit-journal-config.ts",
+        "commit-journal-remap.ts",
         "commit-journal.ts",
+        "commit-rewrite.ts",
         "commit-security.ts",
         "commit-stage.ts",
         "commit-test-receipts.ts",
+        "commit-trailers.ts",
         "commit-win-cmd.ts",
         "commit.ts"
       ],
-      "syncedAt": "2026-12-24T07:36:33.132Z",
-      "syncedFromCommit": "4dca6c7958a5c1a2fe9126e45fc4396879e18a6a"
+      "syncedAt": "2026-12-24T10:02:31.342Z",
+      "syncedFromCommit": "0ecb548b3171bf88cb4f8d688482abe102df7c80"
     }
   }
 }

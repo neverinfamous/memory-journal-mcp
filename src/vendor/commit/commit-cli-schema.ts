@@ -10,6 +10,8 @@ import {
   parseCanonicalPositiveInt,
   parseStrictScoreNumber,
   resolveJournalSignificance,
+  sanitizeCliDiagnosticLine,
+  sanitizeEchoedCliValue,
   showHelpAndExit,
   formatZodValidationIssue,
 } from './commit-cli-help.js';
@@ -41,12 +43,15 @@ export {
 const VALIDATION_PASSED_ALIASES: ReadonlySet<string> = new Set(['pass', 'yes', 'true', 'ok', 'passed']);
 const VALIDATION_FAILED_ALIASES: ReadonlySet<string> = new Set(['fail', 'no', 'false', 'error', 'failed']);
 const VALIDATION_NONE_ALIASES: ReadonlySet<string> = new Set(['skip', 'skipped', 'not-run', 'na', 'n_a', 'none']);
+const RESCORE_SHA_RE = /^[0-9a-f]{7,40}$/i;
+const MISSING_COMMIT_MSG_ERROR =
+  'Missing Commit Message! You must provide a commit message using `--msg "..."` or as the first positional argument.';
 
 // [BOUNDARY]: Strict Zod CLI flag schema boundary. [INVARIANT]: Coerce and validate CLI flag values here (alias/bullet normalization runs upstream; OS/filesystem path-safety checks run downstream via assertSafeCliPath).
 export const cliSchema = z.object({
   msg: z.preprocess(
     normalizeCommitMsg,
-    z.string({ message: 'Missing Commit Message! You must provide a commit message using `--msg "..."` or as the first positional argument.' })
+    z.string({ message: MISSING_COMMIT_MSG_ERROR })
       .max(MAX_MSG_BYTES, `Commit message exceeds maximum size of ${String(MAX_MSG_BYTES)} characters.`)
       .refine((val) => !hasDisallowedControlChars(val), { message: 'Commit message contains disallowed control characters or NUL bytes.' })
       .refine((val) => (val.trim().split('\n')[0] ?? '').length <= 200, { message: 'Too big: expected commit subject (first line) to be <=200 characters' })
@@ -54,6 +59,7 @@ export const cliSchema = z.object({
         const firstLine = (val.trim().split('\n')[0] ?? '').trim();
         return CONVENTIONAL_COMMIT_REGEX.test(firstLine);
       }, { message: "must follow conventional commit format (e.g., 'feat(core): subject' or 'feat!: breaking')." })
+      .optional()
   ),
   history: z.string()
     .max(MAX_HISTORY_BYTES, `History text exceeds maximum size of ${String(MAX_HISTORY_BYTES)} characters.`)
@@ -140,7 +146,20 @@ export const cliSchema = z.object({
   ),
   'no-auto-link': z.boolean().default(false),
   'dry-run-links': z.boolean().default(false),
+  amend: z.boolean().default(false),
+  rescore: z
+    .string()
+    .trim()
+    .regex(RESCORE_SHA_RE, 'Expected a 7-40 character hexadecimal commit SHA for --rescore.')
+    .optional(),
+  'strict-impact': z.boolean().default(false),
 }).strict().superRefine((data, ctx) => {
+  if (!data.amend && data.rescore === undefined && data.msg === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['msg'], message: MISSING_COMMIT_MSG_ERROR });
+  }
+  if (data.rescore !== undefined) {
+    validateRescoreExclusivity(data, ctx);
+  }
   const effectiveJournal = data.journal || data['journal-project'] !== undefined;
   if (effectiveJournal && data.significance !== undefined) {
     const resolved = resolveJournalSignificance(data.significance);
@@ -148,7 +167,7 @@ export const cliSchema = z.object({
       ctx.addIssue({
         code: 'custom',
         path: ['significance'],
-        message: `Invalid --significance '${data.significance}' for --journal. Expected one of: ${CANONICAL_SIGNIFICANCE_TYPES.join(', ')}.`,
+        message: `Invalid --significance '${sanitizeEchoedCliValue(data.significance)}' for --journal. Expected one of: ${CANONICAL_SIGNIFICANCE_TYPES.join(', ')}.`,
       });
     }
   }
@@ -166,7 +185,7 @@ export const cliSchema = z.object({
   if (data.journal && data.significance !== undefined) {
     const resolved = resolveJournalSignificance(data.significance);
     if (resolved.valid && resolved.canonical !== undefined && resolved.aliased === true) {
-      console.warn(`⚠️ AUTONOMOUS HEALING: Normalized --significance '${data.significance}' to '${resolved.canonical}'.`);
+      console.warn(`⚠️ AUTONOMOUS HEALING: Normalized --significance '${sanitizeEchoedCliValue(data.significance)}' to '${resolved.canonical}'.`);
       data.significance = resolved.canonical;
     }
   }
@@ -174,6 +193,59 @@ export const cliSchema = z.object({
 });
 
 export type CliArgs = z.infer<typeof cliSchema>;
+
+// [INVARIANT]: Tracks CliArgs objects where --validation was explicitly passed on argv so --amend distinguishes explicit '--validation passed' from the schema default.
+const explicitValidationArgs = new WeakSet<object>();
+
+export function hasExplicitValidationArg(args: CliArgs): boolean {
+  return explicitValidationArgs.has(args);
+}
+
+interface RescoreExclusivityCandidate {
+  readonly amend: boolean;
+  readonly msg?: string | undefined;
+  readonly add?: readonly string[] | undefined;
+  readonly 'add-file'?: string | undefined;
+  readonly history?: string | undefined;
+  readonly 'history-file'?: string | undefined;
+  readonly 'no-history': boolean;
+  readonly significance?: string | undefined;
+  readonly confidence?: number | undefined;
+  readonly trust?: number | undefined;
+  readonly 'session-id'?: string | undefined;
+  readonly tags?: readonly string[] | undefined;
+  readonly relate?: readonly unknown[] | undefined;
+  readonly 'no-auto-link': boolean;
+  readonly 'dry-run-links': boolean;
+}
+
+function validateRescoreExclusivity(data: RescoreExclusivityCandidate, ctx: z.RefinementCtx): void {
+  const checks: ReadonlyArray<readonly [string, boolean]> = [
+    ['amend', data.amend],
+    ['msg', data.msg !== undefined],
+    ['add', data.add !== undefined && data.add.length > 0],
+    ['add-file', data['add-file'] !== undefined],
+    ['history', data.history !== undefined],
+    ['history-file', data['history-file'] !== undefined],
+    ['no-history', data['no-history']],
+    ['significance', data.significance !== undefined],
+    ['confidence', data.confidence !== undefined || data.trust !== undefined],
+    ['session-id', data['session-id'] !== undefined],
+    ['tags', data.tags !== undefined],
+    ['relate', data.relate !== undefined],
+    ['no-auto-link', data['no-auto-link']],
+    ['dry-run-links', data['dry-run-links']],
+  ];
+  for (const [flag, active] of checks) {
+    if (active) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [flag],
+        message: `--${flag} cannot be combined with --rescore (--rescore updates only History-Impact / History-Category trailers).`,
+      });
+    }
+  }
+}
 
 export function parseArguments(rawArgv?: readonly string[]): CliArgs {
   const rawArgs = [...(rawArgv ?? process.argv.slice(2))];
@@ -186,19 +258,34 @@ export function parseArguments(rawArgv?: readonly string[]): CliArgs {
     showHelpAndExit();
   }
 
+  const hasRescoreValidationConflict =
+    mergedValues.rescore !== undefined && mergedValues.validation !== undefined;
   const parsed = cliSchema.safeParse(mergedValues);
-  if (!parsed.success) {
-    if (parsed.error.issues.some((err) => err.path[0] === 'msg' && err.message.includes('Missing Commit Message!'))) {
+  if (!parsed.success || hasRescoreValidationConflict) {
+    if (
+      !parsed.success &&
+      parsed.error.issues.some((err) => err.path[0] === 'msg' && err.message.includes('Missing Commit Message!'))
+    ) {
       fatalError('CRITICAL: Missing Commit Message!');
     }
-    console.error("🛠️ AUTONOMOUS HEALING: Invalid CLI arguments provided to commit.ts");
-    for (const err of parsed.error.issues) {
-      const field = err.path.join('.');
-      const prefix = err.path.length > 0 ? `--${field}: ` : '';
-      console.error(`- ${prefix}${formatZodValidationIssue(err, mergedValues)}`);
+    console.error('🛠️ AUTONOMOUS HEALING: Invalid CLI arguments provided to commit.ts');
+    if (!parsed.success) {
+      for (const err of parsed.error.issues) {
+        const field = err.path.join('.');
+        const prefix = err.path.length > 0 ? `--${field}: ` : '';
+        console.error(sanitizeCliDiagnosticLine(`- ${prefix}${formatZodValidationIssue(err, mergedValues)}`));
+      }
+    }
+    if (hasRescoreValidationConflict) {
+      console.error(
+        '- --validation: --validation cannot be combined with --rescore (--rescore preserves existing History-Validation).'
+      );
     }
     process.exit(1);
   }
 
+  if (mergedValues.validation !== undefined) {
+    explicitValidationArgs.add(parsed.data);
+  }
   return parsed.data;
 }

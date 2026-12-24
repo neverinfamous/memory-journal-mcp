@@ -27,10 +27,12 @@ import {
   assertSafeCliPath,
   isSensitiveRepoPath,
   parseStagedStatus,
+  redactSensitiveText,
 } from './commit-security.js';
 
 /** [INVARIANT]: 5-minute stale-lock threshold; keep aligned with external git-hook stale-lock cleaners. */
 const STALE_LOCK_MS = 5 * 60 * 1000;
+const GIT_STATUS_TIMEOUT_MS = 15_000;
 
 export interface KnownAddPathInfo {
   lstats: ReadonlyMap<string, fs.Stats | undefined>;
@@ -52,14 +54,18 @@ function healStaleIndexLock(resolvedGitDir: string): void {
   }
 }
 
-function assertNoMergeRebaseConflict(resolvedGitDir: string): void {
-  if (
+export function hasMergeRebaseConflictState(resolvedGitDir: string): boolean {
+  return (
     fs.statSync(path.join(resolvedGitDir, 'MERGE_HEAD'), { throwIfNoEntry: false }) !== undefined ||
     fs.statSync(path.join(resolvedGitDir, 'CHERRY_PICK_HEAD'), { throwIfNoEntry: false }) !== undefined ||
     fs.statSync(path.join(resolvedGitDir, 'REVERT_HEAD'), { throwIfNoEntry: false }) !== undefined ||
     fs.statSync(path.join(resolvedGitDir, 'rebase-merge'), { throwIfNoEntry: false }) !== undefined ||
     fs.statSync(path.join(resolvedGitDir, 'rebase-apply'), { throwIfNoEntry: false }) !== undefined
-  ) {
+  );
+}
+
+export function assertNoMergeRebaseConflict(resolvedGitDir: string): void {
+  if (hasMergeRebaseConflictState(resolvedGitDir)) {
     fatalError('Repository is in a merge/rebase/cherry-pick/revert conflict state. Resolve conflicts first.');
   }
 }
@@ -171,10 +177,16 @@ function stageExplicitFiles(
           input: pathsToStage.join('\0'),
           stdio: ['pipe', 'inherit', 'inherit'],
           cwd,
+          shell: false,
           windowsHide: true,
         });
       } else {
-        execFileSync('git', ['add', '--', ...pathsToStage], { stdio: 'inherit', cwd, windowsHide: true });
+        execFileSync('git', ['add', '--', ...pathsToStage], {
+          stdio: 'inherit',
+          cwd,
+          shell: false,
+          windowsHide: true,
+        });
       }
     } catch (e) {
       fatalError(`Error adding files: ${getErrorMessage(e)}`);
@@ -187,7 +199,13 @@ function reportNoStagedFilesAndAbort(cwd: string): never {
   console.error('You MUST explicitly stage the files you want to commit using `git add <file-path>` before running this wrapper.');
   console.error('If you used `git add .` or `--add .`, ensure you actually had modified files to stage.');
   try {
-    const shortStatus = execFileSync('git', ['status', '--short'], { encoding: 'utf-8', cwd, windowsHide: true });
+    const shortStatus = execFileSync('git', ['--no-optional-locks', 'status', '--short'], {
+      encoding: 'utf-8',
+      cwd,
+      shell: false,
+      timeout: GIT_STATUS_TIMEOUT_MS,
+      windowsHide: true,
+    });
     if (shortStatus.trim()) {
       console.error('Current status:');
       console.error(shortStatus);
@@ -206,7 +224,7 @@ function buildStatusArgsAndFilter(
   repoRoot: string,
   knownPathInfo?: KnownAddPathInfo
 ): { statusArgs: string[]; allowedRepoRelPaths: Set<string> | undefined } {
-  const statusArgs = ['status', '-z'];
+  const statusArgs = ['--no-optional-locks', 'status', '-z'];
   if (filesToAdd === undefined || filesToAdd.length === 0 || targetsRoot) {
     return { statusArgs, allowedRepoRelPaths: undefined };
   }
@@ -218,8 +236,9 @@ function buildStatusArgsAndFilter(
   const hasDirOrGlob = filesToAdd.some((f) => {
     if (isGlobTarget(f)) return true;
     const absTarget = path.resolve(cwd, f);
-    const cachedStat = knownPathInfo?.lstats.get(absTarget);
-    if (cachedStat !== undefined) return cachedStat.isDirectory();
+    if (knownPathInfo?.lstats.has(absTarget) === true) {
+      return knownPathInfo.lstats.get(absTarget)?.isDirectory() ?? false;
+    }
     return fs.lstatSync(absTarget, { throwIfNoEntry: false })?.isDirectory() ?? false;
   });
   if (hasDirOrGlob) return { statusArgs, allowedRepoRelPaths: undefined };
@@ -240,7 +259,8 @@ export function ensureStagedFilesWithModified(
   resolvedGitDirArg?: string | null,
   repoRootArg?: string,
   knownPathInfo?: KnownAddPathInfo,
-  addTargetsRepoRootArg?: boolean
+  addTargetsRepoRootArg?: boolean,
+  allowEmptyIndex = false
 ): { stagedFiles: string[]; stagedModifiedFiles: string[] } {
   const resolvedGitDir = resolvedGitDirArg !== undefined ? resolvedGitDirArg : resolveGitDir(cwd);
   const repoRoot = repoRootArg ?? resolveRepoRootForGuard(cwd, resolvedGitDir);
@@ -258,7 +278,14 @@ export function ensureStagedFilesWithModified(
   const { statusArgs, allowedRepoRelPaths } = buildStatusArgsAndFilter(cwd, filesToAdd, targetsRoot, useBulkStatus, repoRoot, knownPathInfo);
   let status: string;
   try {
-    status = execFileSync('git', statusArgs, { encoding: 'utf-8', cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+    status = execFileSync('git', statusArgs, {
+      encoding: 'utf-8',
+      cwd,
+      shell: false,
+      timeout: GIT_STATUS_TIMEOUT_MS,
+      maxBuffer: 16 * 1024 * 1024,
+      windowsHide: true,
+    });
   } catch (e) {
     fatalError(`Not a git repository or git command failed.\n${getErrorMessage(e)}`);
   }
@@ -272,7 +299,7 @@ export function ensureStagedFilesWithModified(
   if (unmergedFiles.length > 0) {
     fatalError(`Unmerged conflict path(s) detected in index (${unmergedFiles.join(', ')}). Resolve conflicts before committing.`);
   }
-  if (!hasStagedFiles) {
+  if (!hasStagedFiles && !allowEmptyIndex) {
     reportNoStagedFilesAndAbort(cwd);
   }
   if (stagedSensitiveFiles.length > 0) {
@@ -357,7 +384,7 @@ export function resolveExplicitAddPaths(
     const stagedCanonical = stagedDelMap.get(item.raw);
     const trackedCanonical = trackedIndexMap.get(item.raw);
     if (item.isMissing && item.hasSpace && stagedCanonical === undefined && trackedCanonical === undefined) {
-      console.warn(`⚠️ AUTONOMOUS HEALING: Path '${item.raw}' not found and contains spaces. Splitting by space to recover hallucinated --add list.`);
+      console.warn(`⚠️ AUTONOMOUS HEALING: Path '${redactSensitiveText(item.raw)}' not found and contains spaces. Splitting by space to recover hallucinated --add list.`);
       for (const sp of item.raw.split(/\s+/).filter(Boolean)) splitTokens.push(sp);
       continue;
     }

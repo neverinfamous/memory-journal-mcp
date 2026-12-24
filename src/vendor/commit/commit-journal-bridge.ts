@@ -329,6 +329,12 @@ export function resolveInProcessAuditTrustModule(
   return resolveInProcessCommandModule(resolvedCli, 'audit-trust.js');
 }
 
+export function resolveInProcessCommitRemapModule(
+  resolvedCli: { command: string; prefixArgs: string[] }
+): string | null {
+  return resolveInProcessCommandModule(resolvedCli, 'commit-remap.js');
+}
+
 type InProcessEntryCreator = (options: {
   file: string;
   dryRunLinks?: boolean | undefined;

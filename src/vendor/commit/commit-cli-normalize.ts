@@ -8,7 +8,13 @@ import {
   getErrorMessage,
   normalizeLineEndings,
 } from './commit-cli-help.js';
-import { assertSafeCliPath, hasDisallowedControlChars, isGlobTarget, readBoundedAddFile } from './commit-security.js';
+import {
+  assertSafeCliPath,
+  hasDisallowedControlChars,
+  isGlobTarget,
+  readBoundedAddFile,
+  redactSensitiveText,
+} from './commit-security.js';
 
 export const CANONICAL_RELATION_TYPES = [
   'evolves_from', 'references', 'implements', 'clarifies',
@@ -49,6 +55,9 @@ export const CLI_OPTIONS = {
   relate: { type: 'string', multiple: true },
   'no-auto-link': { type: 'boolean' },
   'dry-run-links': { type: 'boolean' },
+  amend: { type: 'boolean' },
+  rescore: { type: 'string' },
+  'strict-impact': { type: 'boolean' },
 } as const;
 
 const STRING_CLI_FLAGS: ReadonlySet<string> = new Set(
@@ -193,7 +202,7 @@ export function normalizeCommitMsg(val: unknown): unknown {
   }
 
   if (corrected) {
-    console.warn(`⚠️ AUTONOMOUS HEALING: Auto-corrected commit message to conventional format: "${firstLine}"`);
+    console.warn(`⚠️ AUTONOMOUS HEALING: Auto-corrected commit message to conventional format: "${redactSensitiveText(firstLine)}"`);
     lines[0] = firstLine;
     return lines.join('\n');
   }

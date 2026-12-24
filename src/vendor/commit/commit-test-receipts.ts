@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { hasGitDirEnvOverride } from './commit-git-paths.js';
 
 const MAX_LEDGER_READ_BYTES = 3 * 1024 * 1024;
 const MAX_LEDGER_COMPACT_BYTES = 2 * 1024 * 1024;
@@ -21,7 +22,7 @@ const MAX_HASH_FILE_BYTES = 5 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 10_000;
 const HEX_SHA_40_RE = /^[0-9a-f]{40}$/i;
 const GIT_ENV_STRIP_RE =
-  /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|CONFIG_PARAMETERS|CONFIG_GLOBAL|CONFIG_SYSTEM)$/i;
+  /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|GRAFT_FILE|SHALLOW_FILE|NAMESPACE|REPLACE_REF_BASE|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|CONFIG_PARAMETERS|CONFIG_GLOBAL|CONFIG_SYSTEM)$/i;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const ReceiptSchema = z
@@ -38,7 +39,7 @@ const ReceiptSchema = z
   .strict();
 
 // [BOUNDARY][INVARIANT]: Read-only receipt probes strip GIT_* repo/config overrides and force GIT_OPTIONAL_LOCKS=0, GIT_TERMINAL_PROMPT=0, and GIT_CONFIG_NOSYSTEM=1 (paired with --no-optional-locks) to prevent repo redirection, config injection, prompts, and index.lock contention.
-function getSanitizedGitEnv(): Record<string, string | undefined> {
+export function getSanitizedGitEnv(): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (!GIT_ENV_STRIP_RE.test(k)) {
@@ -48,6 +49,7 @@ function getSanitizedGitEnv(): Record<string, string | undefined> {
   env['GIT_OPTIONAL_LOCKS'] = '0';
   env['GIT_TERMINAL_PROMPT'] = '0';
   env['GIT_CONFIG_NOSYSTEM'] = '1';
+  env['GIT_NO_REPLACE_OBJECTS'] = '1';
   return env;
 }
 
@@ -117,6 +119,27 @@ export function resolveCurrentHeadSha(cwd: string): string | null {
   }
 }
 
+function resolveFastOrFallbackCommonDir(cwd: string, resolvedGitDir?: string | null): string | null {
+  if (resolvedGitDir !== undefined && resolvedGitDir !== null && !hasGitDirEnvOverride()) {
+    const st = fs.lstatSync(resolvedGitDir, { throwIfNoEntry: false });
+    if (
+      st !== undefined &&
+      !st.isSymbolicLink() &&
+      st.isDirectory() &&
+      fs.lstatSync(path.join(resolvedGitDir, 'commondir'), { throwIfNoEntry: false }) === undefined
+    ) {
+      return path.resolve(resolvedGitDir);
+    }
+  }
+  return resolveGitCommonDir(cwd);
+}
+
+export function hasTestReceiptsLedger(cwd: string, resolvedGitDir?: string | null): boolean {
+  const commonDir = resolveFastOrFallbackCommonDir(cwd, resolvedGitDir);
+  if (commonDir === null) return false;
+  const st = fs.lstatSync(path.join(commonDir, 'info', 'test-receipts.jsonl'), { throwIfNoEntry: false });
+  return st !== undefined && !st.isSymbolicLink() && st.isFile();
+}
 function resolveGitCommonDir(cwd: string): string | null {
   try {
     const raw = execFileSync('git', ['--no-optional-locks', 'rev-parse', '--git-common-dir'], {
@@ -341,11 +364,12 @@ export function promoteTestReceiptsAfterCommit(options: {
   repoRoot: string;
   parentSha: string | null;
   newHeadSha: string;
+  resolvedGitDir?: string | null | undefined;
 }): number {
   if (options.parentSha === null || !HEX_SHA_40_RE.test(options.parentSha) || !HEX_SHA_40_RE.test(options.newHeadSha)) {
     return 0;
   }
-  const commonDir = resolveGitCommonDir(options.cwd);
+  const commonDir = resolveFastOrFallbackCommonDir(options.cwd, options.resolvedGitDir);
   if (commonDir === null) return 0;
   const infoDir = path.join(commonDir, 'info');
   const infoStat = fs.lstatSync(infoDir, { throwIfNoEntry: false });
