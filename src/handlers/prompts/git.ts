@@ -21,7 +21,10 @@ function buildCommitInvocationBody(includeValidationParamNote: boolean): string 
 > **DO NOT USE \`git add .\`, \`git commit -a\`, OR \`--add .\`**. Stage ONLY the specific files you modified (e.g., \`--add src/foo.ts\`) to avoid committing in-progress work from other agents or humans. Only stage all files if the user explicitly asks you to commit everything.
 
 > [!WARNING]
-> **Scratch & Sensitive File Guards:** \`memory-journal-mcp commit\` **aborts before staging** if targets or staged files match scratch paths (\`scratch/\`, \`.agents/scratch/\`, \`*scratch.[cm]?[jt]s\`), sensitive files (\`.env*\` excluding templates, \`secrets.env\`, \`*.pem\`, \`*.key\`, \`*.p12\`, \`*.pfx\`, \`id_ed25519\`/\`id_rsa\`, \`*issues.jsonl\`, \`.agents/cache/\`), or unmerged conflict states. Write temporary files (including \`--history-file\` payloads) to a temporary directory outside the repository.
+> **Scratch & Sensitive File Guards:** \`memory-journal-mcp commit\` **aborts before staging** on:
+> - **Scratch paths**: \`scratch/\`, \`.agents/scratch/\`, \`*scratch.[cm]?[jt]s\`.
+> - **Sensitive files & conflicts**: \`.env*\` (excluding templates), \`secrets.env\`, \`*.pem\`, \`*.key\`, \`*.p12\`, \`*.pfx\`, \`id_ed25519\`/\`id_rsa\`, \`*issues.jsonl\`, \`.agents/cache/\`, or unmerged conflict states.
+> - **Temp files**: Write temporary files (including \`--history-file\` payloads) to a temporary directory outside the repository.
 
 > **PowerShell Note:** When running commands in Windows PowerShell 5.1, separate sequential commands with semicolons (\`;\`) rather than \`&&\` or \`||\`.
 
@@ -51,7 +54,7 @@ Key flags:
 - \`--validation\`: \`passed\` (default; gates ran and passed), \`none\` (gates intentionally skipped, e.g. \`quickcommit\` or prompt \`validation=none\`), or \`failed\` (gates failed).`
 }
 
-const JOURNAL_ENTRY_BODY = `For substantive changes (impact > 0.4), ensure a journal entry is created:
+const JOURNAL_ENTRY_BODY = `For substantive changes (impact >= 0.4), ensure a journal entry is created:
 - **Primary:** Pass \`--journal\` (and \`--session-id <id>\` / \`--relate <id>:<type>\` when applicable) to \`memory-journal-mcp commit\` to automate journal creation, file \`anchors\`, and heuristic linking.
 - **Fallback:** Without the commit wrapper, create the entry via Code Mode (\`mj.core.createEntry\`), \`create_entry\`, \`memory-journal-mcp entry create\`, or the \`create-entry\` prompt with explicit \`workspace_id\`, \`project_number\`, \`session_id\`, \`tags: ["commit-narrative", ...]\`, heuristic scores (\`impact_score\`, \`trust_score\`, \`validation_status\`), and \`auto_context: { commits: ["<sha>"] }\`.`
 

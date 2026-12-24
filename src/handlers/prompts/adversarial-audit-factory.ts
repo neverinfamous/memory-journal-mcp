@@ -152,7 +152,9 @@ export function buildStandardAuditClosing(
             : ''
     return `2. **External Validation (Copilot — Opt-In)**: ${copilotInstruction}
 3. Present findings table (incorporating Copilot findings if applicable) alongside ${buildClosedLoopProposalGuidance(targetPromptName, false)}
-4. Await approval before applying fixes or approved \`AP*\`/\`SP*\` self-improvements (default to fixing **Critical**, **High**, and **Moderate** findings only while ignoring **Low** by default, and always offer the user the choice to fix **Low** findings too). Diagnostic scans are part of the audit; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes (run validation only after changes). Do not edit project files or add an audit plan file to the repository until the user approves the plan.
+4. Await approval before applying fixes or approved \`AP*\`/\`SP*\` self-improvements:
+   - *Severity default*: Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default, while always offering the user the choice to fix **Low** findings too).
+   - *Read-only & no-edit boundary*: Diagnostic scans are part of the audit; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes (run validation only after changes), and do not edit project files or add an audit plan file to the repository until the user approves the plan.
 5. After approval, apply fixes sequentially and run the target repository's targeted validation gates. ${buildClosedLoopApplySentence()}
 6. Commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path.${recordRunHint}
 **Rule**: If you don't make changes, do not commit.
@@ -188,7 +190,7 @@ export function buildClosedLoopApplySentence(options?: ClosedLoopApplyOptions): 
 }
 
 export function buildUnifiedCrossAxisSentence(): string {
-    return 'When fixes modify files, run one parallel changed-file pass before final commit (`Critical`/`High`/`Moderate` only, no recursive cascade): the other 3 Big Four axes whenever `>= 1` non-test code or script file changed, plus any intersecting configured `audit_profile` domain audits (excluding primary, `dynamic-test`, and `fuzz-test`; especially `doc-audit` whenever docs, skills, instructions, or public contracts changed).'
+    return 'When fixes modify files, run one parallel changed-file pass before commit (`Critical`/`High`/`Moderate` only, no cascade): the other 3 Big Four axes for non-test code/script edits, plus intersecting `audit_profile` domains (excl. primary, `dynamic-test`, `fuzz-test`; esp. `doc-audit` on docs/skills/contracts).'
 }
 
 export function buildAuditCommitAndRunStep(

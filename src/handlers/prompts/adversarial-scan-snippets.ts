@@ -6,8 +6,13 @@
  * referenced consistently across all four core adversarial audit prompts.
  */
 
-export const TEMP_SCRIPT_RULE =
-    "write the script to a temporary file outside the repository (parent-owned only — read-only subagents do not run shell scripts) and run it with the repository as cwd (never an inline `-e` here-string, which shell/proxy wrappers rewrite). Clean up while preserving exit code: PowerShell `$ec = 0; try { node $scratchFile; $ec = $LASTEXITCODE } finally { Remove-Item -LiteralPath $scratchFile -Force -ErrorAction SilentlyContinue }; if ($ec -ne 0) { exit $ec }` or POSIX `trap 'rm -f \"$f\"' EXIT`"
+export const TEMP_SCRIPT_EXECUTION =
+    'write the script to a temporary file outside the repository (parent-owned only — read-only subagents do not run shell scripts) and run it with the repository as cwd (never an inline `-e` here-string, which shell/proxy wrappers rewrite)'
+
+export const TEMP_SCRIPT_CLEANUP =
+    'Clean up while preserving exit code: PowerShell `$ec = 0; try { node $scratchFile; $ec = $LASTEXITCODE } finally { Remove-Item -LiteralPath $scratchFile -Force -ErrorAction SilentlyContinue }; if ($ec -ne 0) { exit $ec }` or POSIX `trap \'rm -f "$f"\' EXIT`'
+
+export const TEMP_SCRIPT_RULE = `${TEMP_SCRIPT_EXECUTION}. ${TEMP_SCRIPT_CLEANUP}`
 
 export const POLYGLOT_SCAN_METHOD_1 = `     \`\`\`powershell
      $skip = @('.git','vendor','third_party','node_modules','dist','coverage','build','target','.venv','venv','__pycache__','.mypy_cache','.ruff_cache','.pytest_cache','.next','out','.wrangler','.turbo','.output','.svelte-kit','.test-output','benches')
@@ -54,5 +59,6 @@ export const SHARED_BASELINE_SCAN_CONTRACT =
 /** Parent-owned deterministic comment & docstring baseline scanner contract for `adversarial-audit-comments`. */
 export const COMMENT_SCAN_CONTRACT = `Run a parent-owned comment baseline scan before auditing:
    - *Tokenizers*: Use the TypeScript compiler API for TS/JS; use language-native tokenizers when present (Python \`tokenize\`, Go \`go/parser\` with \`parser.ParseComments\`, PowerShell \`[System.Management.Automation.Language.Parser]::ParseFile\` tokens); otherwise run a portable $O(N)$ Node lexer aware of string/template literals, raw strings (\`r#"..."#\`), and nested \`/* */\` comments (Rust).
-   - *Scratch execution*: ${TEMP_SCRIPT_RULE}
+   - *Scratch execution*: ${TEMP_SCRIPT_EXECUTION}.
+   - *Cleanup*: ${TEMP_SCRIPT_CLEANUP}.
    - *Output*: Print \`COMMENT_SCAN_OK files=<n> comments=<n> aoc=<n> nonCanonAoc=<n> todos=<n> bareSuppressions=<n> commentedCode=<n> pathLeaks=<n> detachedDoc=<n> highDensity=<n>\`.`

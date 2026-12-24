@@ -18,7 +18,8 @@ import {
 import { buildSubagentProtocolGuidance } from './adversarial-helpers.js'
 import {
     POLYGLOT_SCAN_METHOD_1,
-    TEMP_SCRIPT_RULE,
+    TEMP_SCRIPT_CLEANUP,
+    TEMP_SCRIPT_EXECUTION,
 } from './adversarial-scan-snippets.js'
 import { buildAuditLanguageSection } from './language-profiles/index.js'
 
@@ -26,8 +27,14 @@ export const CODE_QUALITY_PROMPT_REVISION = AUDIT_PROMPT_REVISION
 
 const DETECTORS = `     1. **Silent Error / Catch Block Detector**: Inspect error handlers in production source (language-specific forms in \`memory://help/audit/{lang}\`). Flag handlers that neither log, rethrow/propagate, nor return structured errors. Quote handler; ignore documented cleanup fallbacks.
      2. **Cross-Platform Path & OS Boundary Detector**: Flag prefix checks without separator boundaries, hardcoded path separators, root-replacing joins, blank paths collapsing to CWD, case-sensitive guards on case-insensitive OSes, percent-decoded vs raw symlink-check mismatches, and missing Win32 reserved-device/trailing-dot/UNC/ADS rejections. Ignore URLs, globs, SQL slashes, and \`owner/repo\` slugs.
-     3. **Cognitive Complexity, Nesting & Bundle Graph Scan (parent-owned)**: Flag functions > 80 lines or nesting > 4 across non-test source (counting \`else if\`/\`elif\` & chained ternaries as 1; exempting outer registration wrappers in \`exemptedOver80\` while measuring inner closures). To run it, ${TEMP_SCRIPT_RULE} per \`memory://help/audit/{lang}\`. Print \`COMPLEXITY_OK files=<n> over80=<n> nestgt4=<n> exemptedOver80=<n>\`. When bundled workers exist, verify AST imports pull no host-only modules or CJS \`__require\` shims.
-     4. **Schema / CLI / URI-to-Handler Parameter Drift Check**: Every schema property, CLI flag, and URI param must be strictly validated and consumed (or forwarded). Flag loose numeric/boolean coercion (hex/exponent/negative IDs vs positive safe integers, string-boolean traps, lossy casts), blank path flags widening to repo root/CWD, defaults masking promoted aliases, presence checks missing explicit-undefined/\`None\`, throwing inside schema preprocessors, unknown-field leaks, and falsy-coalescing storage drift. Quote schema/flag and handler read.
+     3. **Cognitive Complexity, Nesting & Bundle Graph Scan (parent-owned)**:
+        - *Thresholds*: Flag functions > 80 lines or nesting > 4 across non-test source (counting \`else if\`/\`elif\` & chained ternaries as 1; exempting outer registration wrappers in \`exemptedOver80\` while measuring inner closures).
+        - *Scratch execution*: ${TEMP_SCRIPT_EXECUTION} per \`memory://help/audit/{lang}\`.
+        - *Cleanup*: ${TEMP_SCRIPT_CLEANUP}.
+        - *Output & bundle check*: Print \`COMPLEXITY_OK files=<n> over80=<n> nestgt4=<n> exemptedOver80=<n>\`. When bundled workers exist, verify AST imports pull no host-only modules or CJS \`__require\` shims.
+     4. **Schema / CLI / URI-to-Handler Parameter Drift Check**:
+        - *Validation & coercion*: Every schema property, CLI flag, and URI param must be strictly validated and consumed (or forwarded). Flag loose numeric/boolean coercion (hex/exponent/negative IDs vs positive safe integers, string-boolean traps, lossy casts) and blank path flags widening to repo root/CWD.
+        - *Defaults, presence & drift*: Flag defaults masking promoted aliases, presence checks missing explicit-undefined/\`None\`, throwing inside schema preprocessors, unknown-field leaks, and falsy-coalescing storage drift. Quote schema/flag and handler read.
      5. **Uncleaned Timer, Listener, Descriptor & Subprocess Detector**: Flag timers, watchers, file/dir handles, HTTP bodies, DB cursors/rows, background tasks, and listeners lacking teardown (\`finally\`/scoped cleanup, unref, cancel, single-settlement error guards). Flag parallel subprocess/task waits that leak siblings on early error instead of settling/cancelling all children.
      6. **Type-Safety & Unsafe Escape-Hatch Detector**: Flag untyped escape hatches, unguarded casts, non-test panic vectors, and bare linter/type-checker suppressions lacking rationale (language-specific forms in \`memory://help/audit/{lang}\`).
      7. **Fuzzy Dispatch & Structural Parsing Over Fragile Regex**:
@@ -40,7 +47,9 @@ const DETECTORS = `     1. **Silent Error / Catch Block Detector**: Inspect erro
      9. **False Success & Truncated Decisions**:
         - *Dropped side effects*: Flag \`success: true\` (or exit \`0\` / \`[]\` fallback) after skipped ops or dropped side effects (pre-authz reads, blank paths opening temp files, catches returning success, ignored writable close errors, hard exits bypassing teardown).
         - *Integrity & truncation*: Flag unfrozen read-only shims, prototype-unsafe dynamic maps, uncapped serializer cycles/depth, or post-fetch filtering over a capped query deciding counts/status without continuing or failing closed.
-    10. **Sentinel Scope & Project/Workspace Isolation**: Phrase findings in the target's terms. Distinguish explicit sentinels (\`'default'\`, \`'*'\`) from omitted scope: never rewrite an explicit sentinel via CWD, env, or prose heuristics on writes. Reject mismatched \`(workspace_id, project_number)\` fail-closed across ingress, dispatch, batch/move, nested executors, CLI, and storage; isolate per-request async state; iterate batch arrays in authz; enforce scope/RBAC parity on secondary paths.
+    10. **Sentinel Scope & Project/Workspace Isolation**:
+        - *Explicit sentinels*: Phrase findings in the target's terms. Distinguish explicit sentinels (\`'default'\`, \`'*'\`) from omitted scope: never rewrite an explicit sentinel via CWD, env, or prose heuristics on writes.
+        - *Fail-closed parity*: Reject mismatched \`(workspace_id, project_number)\` fail-closed across ingress, dispatch, batch/move, nested executors, CLI, and storage; isolate per-request async state; iterate batch arrays in authz; enforce scope/RBAC parity on secondary paths.
     11. **Safety Gate**:
         - *Destructive Ops, Locks & Transactions*: Flag catches continuing destructive ops after errors (failed backup before prune/restore). Require immediate write transactions around migrations and read-then-write mutations, plus PID-liveness + exclusive lock-file creation (distinguishing binary VCS lockfiles like \`.git/index.lock\` mtime healing from PID lockfiles).
         - *SQLite Safety & Queries*: Require fail-closed WAL checkpoints (\`busy===0\`) + integrity/foreign-key checks on SQLite restores, \`:memory:\` backup guards, deterministic query tie-breakers, \`IN (...)\` bind bucketing (\`<= 500\`), qualified subquery outer cols, and graph self-loop exclusions.
@@ -53,10 +62,11 @@ ${buildSharedAuditPreamble(ctx.target, 'file or module')}
 
 1. Scan the target for dead code, duplication, type/memory safety, magic values, complexity, boundary validation, resource leaks, unused exports, unhandled async/concurrent failures, and shared-state pollution:
 ${languageSection}
-   - **Evidence & Low-Severity Rules**: File dead code, duplication, magic values, unused exports, and unawaited/untracked tasks only when quoted (**Low**). Audit executable tool calls, API namespaces, and scope attributions in prompt templates, \`skills/**/SKILL.md\`, and instruction files.
+   - **Evidence & Low-Severity Rules**: File dead code, duplication, magic values, unused exports, and unawaited/untracked tasks only when quoted (**Low**).
    - **Orchestration Order**:
      - *Focused scopes (\`<= 20\` source files)*: Audit directly without subagents and scope \`SCAN_OK\`/\`COMPLEXITY_OK\` to touched files.
-     - *Large/full-repo audits*: Run Step 2 (\`SCAN_OK\`) and parent-owned Detector 3 (\`COMPLEXITY_OK\`) first, then split into file-bounded **partitions** across parallel read-only subagents (passing \`SCAN_OK\`, watch-list files, active language gates, and parent conversation ID; in multi-pass loops, \`3\` consecutive passes with \`0\` Critical/High/Moderate [\`3/3\`] mark a partition permanently passed). Parent runs any skipped detector and merges duplicate patterns.
+     - *Large/full-repo audits*: Run Step 2 (\`SCAN_OK\`) and parent-owned Detector 3 (\`COMPLEXITY_OK\`) first, then split into file-bounded **partitions** across parallel read-only subagents (passing \`SCAN_OK\`, watch-list files, active language gates, and parent conversation ID). Parent runs any skipped detector and merges duplicate patterns.
+       - *Convergence*: In multi-pass loops, \`3\` consecutive passes with \`0\` open findings [\`3/3\`] mark a partition permanently passed; unfixed \`Low\` keeps \`recordAuditRun\` at \`'findings_open'\`.
    ${buildSubagentProtocolGuidance('code')}
    - **Severity Calibration**:
      - *Levels*: Unblocked cross-workspace mutation or authz bypass past storage backstops is **Critical**; wrong-tool dispatch, false success, dropped isolation/panic/race reaching execution without backstop rejection, file > 500 lines, or destructive restore/backup race is **High**; upstream defense-in-depth cleanup when backstops already hold (or unexecutable prompt/skill template drift) is **Moderate** or **Low** (zero Critical/High is valid).
@@ -64,7 +74,10 @@ ${languageSection}
      - *Remediation default*: Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default, while always presenting **Low** findings and offering the user the choice to fix **Low** issues at approval).
    - **Mandatory Deep-Quality Detectors**: Run all 11 detectors on every audit (Detector 3 by parent only).
 ${DETECTORS}
-2. **Scan for files exceeding 500 lines** across canonical source directories (\`src\`, \`cmd\`, \`internal\`, \`pkg\`, \`crates\`, \`app\`, \`apps\`, \`packages\`, \`components\`, \`lib\`, \`workers\`, \`scripts\`, \`skills\`, and non-test helpers in \`tests\`; or top-level non-hidden/non-skipped dirs when absent; scope to \`target\` when it names a specific dir). Skip test files (\`*.test.*\`, \`*.spec.*\`, \`*.bench.*\`, \`*.d.ts\`, \`*_test.go\`, \`*.pb.go\`, \`test_*.py\`, \`*_test.py\`, \`*.Tests.ps1\`) and vendored/cache/build trees before descending. Print \`SCAN_OK scanned=<n> over500=<n>\` plus \`WATCH <lines> <path>\` for 451–500 line files (\`scanned=0\` is a failure).
+2. **Scan for files exceeding 500 lines**:
+   - *Canonical roots*: Scan \`src\`, \`cmd\`, \`internal\`, \`pkg\`, \`crates\`, \`app\`, \`apps\`, \`packages\`, \`components\`, \`lib\`, \`workers\`, \`scripts\`, \`skills\`, and non-test helpers in \`tests\` (or top-level non-hidden/non-skipped dirs when absent; scope to \`target\` when it names a specific dir).
+   - *Exclusions*: Skip test files (\`*.test.*\`, \`*.spec.*\`, \`*.bench.*\`, \`*.d.ts\`, \`*_test.go\`, \`*.pb.go\`, \`test_*.py\`, \`*_test.py\`, \`conftest.py\`, \`*.Tests.ps1\`, \`*.Specs.ps1\`, \`tests/**/*.rs\`) and vendored/cache/build trees before descending.
+   - *Output*: Print \`SCAN_OK scanned=<n> over500=<n>\` plus \`WATCH <lines> <path>\` for 451–500 line files (\`scanned=0\` is a failure).
    - **Canonical Scan (Native PowerShell)**:
 ${POLYGLOT_SCAN_METHOD_1}
    - **POSIX fallback**: On hosts without PowerShell, run an equivalent scratch Node/Bun/Python file-walk script (written to a temporary directory outside the repository and removed in a cleanup trap/finally block) with the same directory/test exclusions, deleting the scratch file once \`SCAN_OK\` is recorded.
