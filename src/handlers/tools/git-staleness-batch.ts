@@ -126,15 +126,24 @@ function stderrText(err: unknown): string {
 }
 
 /** Read the latest git tag, returning `null` when `git describe` finds no tags; other errors propagate. */
-export async function readLatestGitTag(cwd: string): Promise<string | null> {
+export async function readLatestGitTag(cwd: string, ceilingDir?: string): Promise<string | null> {
+    const baseEnv = getSanitizedGitEnv()
+    const env =
+        ceilingDir !== undefined && ceilingDir.length > 0
+            ? { ...baseEnv, GIT_CEILING_DIRECTORIES: ceilingDir }
+            : baseEnv
     try {
-        const { stdout } = await execFileAsync('git', ['--no-optional-locks', 'describe', '--tags', '--abbrev=0'], {
-            cwd,
-            encoding: 'utf-8',
-            windowsHide: true,
-            timeout: 5000,
-            env: getSanitizedGitEnv(),
-        })
+        const { stdout } = await execFileAsync(
+            'git',
+            ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'describe', '--tags', '--abbrev=0'],
+            {
+                cwd,
+                encoding: 'utf-8',
+                windowsHide: true,
+                timeout: 5000,
+                env,
+            }
+        )
         const described = stdout.trim()
         return described === '' || described.startsWith('-') ? null : described
     } catch (err: unknown) {

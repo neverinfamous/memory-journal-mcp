@@ -120,11 +120,21 @@ function safeRegistryLookup(
     return Object.hasOwn(registry, key) && !FORBIDDEN_KEYS.has(key) ? registry[key] : undefined
 }
 
+function trimTrailingSeparators(value: string): string {
+    let end = value.length
+    while (end > 0) {
+        const ch = value.charCodeAt(end - 1)
+        if (ch !== 0x2f && ch !== 0x5c) break
+        end--
+    }
+    return end === value.length ? value : value.slice(0, end)
+}
+
 function resolveRegistryCandidate(
     strVal: string,
     registry: Record<string, { path?: string | undefined; project_number?: number | undefined } | undefined>
 ): { canonicalKey: string; entry: { path?: string | undefined; project_number?: number | undefined } | undefined } {
-    const trimmedPath = strVal.trim().replace(/[\\/]+$/, '')
+    const trimmedPath = trimTrailingSeparators(strVal.trim())
     if (isSingleSlashRepoSlug(trimmedPath)) {
         const directSlugKey = findCanonicalRegistryKey(trimmedPath, registry)
         const canonicalKey = directSlugKey ?? trimmedPath

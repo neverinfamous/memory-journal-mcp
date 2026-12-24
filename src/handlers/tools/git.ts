@@ -1,10 +1,20 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { z } from 'zod'
 import type { ErrorResponse } from '../../types/error-types.js'
-import type { ToolDefinition, ToolContext } from '../../types/index.js'
+import { ValidationError } from '../../types/errors.js'
+import type { ToolDefinition, ToolContext, ToolHandlerConfig } from '../../types/index.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
 import { sendProgress } from '../../utils/progress-utils.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
+import {
+    isEffectiveNetworkTransport,
+    resolveEffectiveProjectRegistry,
+} from '../../utils/workspace-resolver.js'
+import { isPathContained } from '../resources/repo-map/scanner.js'
+import { verifySafeLocalGitRootFromStatAsync } from '../resources/repo-map/git-files.js'
+import { buildAllowedGitRoots } from './git-workdir.js'
 import { resolveGitWorkingDirAsync, runCheckEntryStaleness } from './git-staleness.js'
 import { countSemanticCommits, SEMANTIC_COMMIT_SCAN_CAP } from './git-staleness-noise.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
@@ -113,6 +123,65 @@ const AnalyzeCommitPatternsOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
+async function assertSafeGitRepoBoundaryAsync(
+    cwd: string,
+    config: ToolHandlerConfig | undefined
+): Promise<{ canonicalCwd: string; ceilingDir: string; hasVerifiedGitRoot: boolean }> {
+    const canonicalCwd = await fs.promises.realpath(cwd)
+    const registry = resolveEffectiveProjectRegistry(
+        config?.projectRegistry,
+        config?.runtime,
+        config?.allowedIoRoots
+    )
+    const allowedRoots = buildAllowedGitRoots(config, registry)
+    const networkTransport = isEffectiveNetworkTransport(config?.runtime)
+    const uniqueAllowedRoots = [...new Set(allowedRoots.filter((root) => root.length > 0))]
+    const realAllowedRoots = await Promise.all(
+        uniqueAllowedRoots.map((root) => fs.promises.realpath(root).catch(() => path.resolve(root)))
+    )
+    let current = canonicalCwd
+    for (let depth = 0; depth < 10; depth++) {
+        if (
+            realAllowedRoots.length > 0 &&
+            !realAllowedRoots.some((root) => isPathContained(root, current))
+        ) {
+            break
+        }
+        let dotGitStat: fs.Stats | null | 'error'
+        try {
+            // eslint-disable-next-line no-await-in-loop -- sequential ancestor walk short-circuits at nearest .git
+            dotGitStat = await fs.promises.lstat(path.join(current, '.git'))
+        } catch (err: unknown) {
+            dotGitStat =
+                typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT'
+                    ? null
+                    : 'error'
+        }
+        if (dotGitStat !== null) {
+            const isSafe =
+                dotGitStat !== 'error' &&
+                // eslint-disable-next-line no-await-in-loop -- sequential validation of nearest .git entry
+                (await verifySafeLocalGitRootFromStatAsync(
+                    current,
+                    dotGitStat,
+                    realAllowedRoots.length > 0 ? realAllowedRoots : undefined
+                ))
+            if (!isSafe) {
+                throw new ValidationError(
+                    networkTransport
+                        ? 'Target repository has an unsafe .git configuration.'
+                        : `Target repository has an unsafe .git configuration: ${current}`
+                )
+            }
+            return { canonicalCwd, ceilingDir: path.dirname(current), hasVerifiedGitRoot: true }
+        }
+        const parent = path.dirname(current)
+        if (parent === current) break
+        current = parent
+    }
+    return { canonicalCwd, ceilingDir: path.dirname(canonicalCwd), hasVerifiedGitRoot: false }
+}
+
 async function executeGetCommitHistory(
     params: unknown,
     context: ToolContext
@@ -120,7 +189,12 @@ async function executeGetCommitHistory(
     try {
         const input = GitHistoryOptionsSchema.parse(normalizeGitHistoryInput(params ?? {}))
         const cwd = await resolveGitWorkingDirAsync(input, context.config)
+        const { canonicalCwd, ceilingDir, hasVerifiedGitRoot } = await assertSafeGitRepoBoundaryAsync(cwd, context.config)
         if (input.uncommitted === true) {
+            // [BOUNDARY] Vendored getUncommittedStateAsync cannot receive GIT_CEILING_DIRECTORIES; fail closed unless a verified .git root was found inside allowed roots.
+            if (!hasVerifiedGitRoot) {
+                throw new ValidationError('Target directory is not inside a verified git repository.')
+            }
             await sendProgress(context.progress, 0, 1, 'Fetching working-tree state...')
             const historyRequested =
                 input.maxCount !== undefined ||
@@ -130,13 +204,13 @@ async function executeGetCommitHistory(
                 input.scope !== undefined ||
                 input.techDebtAudit === true
             if (!historyRequested) {
-                const uncommitted = await fetchUncommittedWorkingTree(cwd, input.path)
+                const uncommitted = await fetchUncommittedWorkingTree(canonicalCwd, input.path)
                 await sendProgress(context.progress, 1, 1, 'Working-tree state fetched')
                 return { success: true, commits: [], uncommitted }
             }
             const [uncommittedRes, commitsRes] = await Promise.allSettled([
-                fetchUncommittedWorkingTree(cwd, input.path),
-                fetchCommits(input, cwd),
+                fetchUncommittedWorkingTree(canonicalCwd, input.path),
+                fetchCommits(input, canonicalCwd, ceilingDir),
             ])
             if (uncommittedRes.status === 'rejected') throw uncommittedRes.reason
             if (commitsRes.status === 'rejected') throw commitsRes.reason
@@ -148,7 +222,7 @@ async function executeGetCommitHistory(
             }
         }
         await sendProgress(context.progress, 0, 1, 'Fetching commit history...')
-        const commits = await fetchCommits(input, cwd)
+        const commits = await fetchCommits(input, canonicalCwd, ceilingDir)
         await sendProgress(context.progress, 1, 1, 'Commit history fetched')
         return { success: true, commits: fenceCommitEntries(commits) }
     } catch (err) {
@@ -163,8 +237,9 @@ async function executeSearchCommits(
     try {
         const input = GitSearchOptionsSchema.parse(normalizeGitSearchInput(params ?? {}))
         const cwd = await resolveGitWorkingDirAsync(input, context.config)
+        const { canonicalCwd, ceilingDir } = await assertSafeGitRepoBoundaryAsync(cwd, context.config)
         await sendProgress(context.progress, 0, 1, `Searching commits for "${input.query}"...`)
-        const commits = await fetchCommits(input, cwd)
+        const commits = await fetchCommits(input, canonicalCwd, ceilingDir)
         await sendProgress(context.progress, 1, 1, 'Commit search complete')
         return { success: true, commits: fenceCommitEntries(commits) }
     } catch (err) {
@@ -179,8 +254,9 @@ async function executeGetReleaseInfo(
     try {
         const input = GitReleaseInfoOptionsSchema.parse(normalizeGitReleaseInfoInput(params ?? {}))
         const cwd = await resolveGitWorkingDirAsync(input, context.config)
+        const { canonicalCwd, ceilingDir } = await assertSafeGitRepoBoundaryAsync(cwd, context.config)
         await sendProgress(context.progress, 0, 1, 'Fetching release info...')
-        const commits = await fetchCommits({ ref: input.ref, maxCount: 10 }, cwd)
+        const commits = await fetchCommits({ ref: input.ref, maxCount: 10 }, canonicalCwd, ceilingDir)
         await sendProgress(context.progress, 1, 1, 'Release info fetched')
         return { success: true, commits: fenceCommitEntries(commits) }
     } catch (err) {
@@ -201,11 +277,16 @@ async function executeGetUnreleasedCommits(
         const projectNumber = OptionalStrictProjectNumberSchema.parse(parsedMcp.project_number)
         const input = { ...parsedMcp, maxCount, project_number: projectNumber }
         const cwd = await resolveGitWorkingDirAsync(input, context.config)
+        const { canonicalCwd, ceilingDir } = await assertSafeGitRepoBoundaryAsync(cwd, context.config)
         await sendProgress(context.progress, 0, 1, 'Fetching unreleased commits...')
-        const rawChangelog = await getUnreleasedChangelog(cwd, {
-            ...(input.maxCount !== undefined ? { maxCount: input.maxCount } : {}),
-            ...(input.summary === true ? { summary: true } : {}),
-        })
+        const rawChangelog = await getUnreleasedChangelog(
+            canonicalCwd,
+            {
+                ...(input.maxCount !== undefined ? { maxCount: input.maxCount } : {}),
+                ...(input.summary === true ? { summary: true } : {}),
+            },
+            ceilingDir
+        )
         await sendProgress(context.progress, 1, 1, 'Unreleased commits fetched')
         return {
             success: true,
@@ -230,9 +311,10 @@ async function executeAnalyzeCommitPatterns(
         const projectNumber = OptionalStrictProjectNumberSchema.parse(parsedMcp.project_number)
         const input = { ...parsedMcp, maxCount: max, project_number: projectNumber }
         const cwd = await resolveGitWorkingDirAsync(input, context.config)
+        const { canonicalCwd, ceilingDir } = await assertSafeGitRepoBoundaryAsync(cwd, context.config)
         const progress = context.progress
         await sendProgress(progress, 0, 2, 'Fetching commits for analysis...')
-        const commits = await fetchCommits({ maxCount: max }, cwd)
+        const commits = await fetchCommits({ maxCount: max }, canonicalCwd, ceilingDir)
         await sendProgress(progress, 1, 2, 'Analyzing commits...')
 
         const analysis = {
@@ -301,7 +383,8 @@ function createCheckEntryStalenessTool(context: ToolContext): ToolDefinition {
                 (anchorPath, since, cwd, maxCount) =>
                     fetchCommits(
                         { path: anchorPath, since, maxCount: SEMANTIC_COMMIT_SCAN_CAP, summary: true },
-                        cwd
+                        cwd,
+                        path.dirname(cwd)
                     ).then((c) =>
                         countSemanticCommits(
                             c.map((x) => x.subject),
@@ -309,7 +392,7 @@ function createCheckEntryStalenessTool(context: ToolContext): ToolDefinition {
                             maxCount
                         )
                     ),
-                (since, cwd, maxCount) => prefetchCommitFilesSince(since, cwd, maxCount)
+                (since, cwd, maxCount) => prefetchCommitFilesSince(since, cwd, maxCount, path.dirname(cwd))
             ),
     }
 }

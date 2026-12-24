@@ -199,16 +199,22 @@ export async function readLooseGitHeadOidAsync(cwd: string): Promise<string> {
     return packed !== null ? lookupPackedRefOid(packed, refRel, mayBeTruncated) : ''
 }
 
-// [BOUNDARY] Proxy wrapper injecting `getSanitizedGitEnv()` into vendored `streamGitRecords` across 2- and 3-arg `spawn` overloads.
-export function createSanitizedGitSpawn(): typeof spawn {
-    const sanitizedEnv = getSanitizedGitEnv()
+// [BOUNDARY] Proxy wrapper injecting `getSanitizedGitEnv()` (plus optional `GIT_CEILING_DIRECTORIES` and
+// `-c core.fsmonitor=false`) into vendored `streamGitRecords` across 2- and 3-arg `spawn` overloads.
+export function createSanitizedGitSpawn(ceilingDir?: string): typeof spawn {
+    const baseEnv = getSanitizedGitEnv()
+    const sanitizedEnv =
+        ceilingDir !== undefined && ceilingDir.length > 0
+            ? { ...baseEnv, GIT_CEILING_DIRECTORIES: ceilingDir }
+            : baseEnv
     return new Proxy(spawn, {
         apply(target, _thisArg, argArray: unknown[]) {
             const cmd = typeof argArray[0] === 'string' ? argArray[0] : 'git'
             const second = argArray[1]
-            const spawnArgs: readonly string[] = Array.isArray(second)
+            const rawArgs: readonly string[] = Array.isArray(second)
                 ? second.filter((a): a is string => typeof a === 'string')
                 : []
+            const spawnArgs: readonly string[] = ['-c', 'core.fsmonitor=false', ...rawArgs]
             const rawOpts = Array.isArray(second) ? argArray[2] : second
             const mergedOpts =
                 typeof rawOpts === 'object' && rawOpts !== null

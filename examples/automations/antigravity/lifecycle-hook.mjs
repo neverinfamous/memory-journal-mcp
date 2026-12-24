@@ -91,6 +91,7 @@ function isSecretBasename(targetPath) {
   if (trimmed === '') return { blocked: false, label: '' };
   const lastSlash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
   let base = (lastSlash >= 0 ? trimmed.slice(lastSlash + 1) : trimmed).toLowerCase();
+  if (/^[a-z]:/.test(base)) base = base.slice(2);
   const adsIdx = base.indexOf(':');
   if (adsIdx !== -1) base = base.slice(0, adsIdx);
   let end = base.length;

@@ -1,9 +1,11 @@
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import type { OptimizeDatabaseOptions, OptimizeDatabaseResult } from '../../../database/core/interfaces.js'
+import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { resolveAutoPruneScope } from '../../../utils/workspace-resolver.js'
+import { enforceTeamRbac, getCallerIdentity } from '../team/rbac.js'
 import {
     RunAutoPruneSchema,
     RunAutoPruneSchemaMcp,
@@ -132,12 +134,25 @@ async function resolveTeamPruneExtra(
     }
 }
 
+function assertTeamLifecycleAccess(toolName: string, context: ToolContext): void {
+    enforceAccessBoundary(
+        toolName,
+        'tool',
+        { requiresTeamScope: true },
+        context.config?.runtime?.auditLogger
+    )
+    enforceTeamRbac(context, getCallerIdentity(), 'admin', '*')
+}
+
 async function executeRunAutoPrune(
     params: unknown,
     context: ToolContext
 ): Promise<Record<string, unknown>> {
     const { db, teamDb, config } = context
     const parsed = RunAutoPruneSchema.parse(params)
+    if ((parsed.target === 'team' || parsed.target === 'both') && teamDb !== undefined) {
+        assertTeamLifecycleAccess('run_auto_prune', context)
+    }
     const pruneScope = resolveLifecyclePruneScope(parsed, config)
 
     if (parsed.target === 'team') {
@@ -232,6 +247,9 @@ function executeOptimizeDatabase(
     context: ToolContext
 ): Record<string, unknown> {
     const parsed = OptimizeDatabaseSchema.parse(params)
+    if ((parsed.target === 'team' || parsed.target === 'both') && context.teamDb !== undefined) {
+        assertTeamLifecycleAccess('optimize_database', context)
+    }
     const opts: OptimizeDatabaseOptions = {
         vacuum: parsed.vacuum,
         dryRun: parsed.dry_run,

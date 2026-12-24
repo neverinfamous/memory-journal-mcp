@@ -98,7 +98,7 @@ export function sanitizeKanbanBoard(board: KanbanBoard): KanbanBoard {
             items: column.items.map((item) => ({
                 id: item.id,
                 title: fenceInline(item.title),
-                url: item.url,
+                url: fenceInline(item.url),
                 type: item.type,
                 status: item.status !== null ? fenceKanbanStatus(item.status) : null,
                 createdAt: item.createdAt,

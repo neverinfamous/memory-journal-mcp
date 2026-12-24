@@ -1,3 +1,4 @@
+import * as path from 'node:path'
 import { runAutoPrune } from '../../server/auto-prune.js'
 import type { Command } from 'commander'
 import { type z } from 'zod'
@@ -5,7 +6,7 @@ import { type z } from 'zod'
 import { ConfigResolver } from '../../utils/config-resolver.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { dumpConfigAndExit } from '../dump-config.js'
-import { getCliCommandDb as getDb, resolveCliServerOptions } from './db-helper.js'
+import { assertNonSymlinkCliAncestors, getCliCommandDb as getDb, resolveCliServerOptions } from './db-helper.js'
 import { resolveAutoPruneScope } from '../../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
@@ -264,12 +265,12 @@ export async function pruneAction(options: z.infer<typeof pruneSchema>, command:
     }
 }
 
-function createCliAuditLogger(
+async function createCliAuditLogger(
     options: z.infer<typeof auditSchema>,
     command: Command,
     serverOptions: ReturnType<typeof buildServerOptions>['serverOptions'],
     configPath: string | undefined
-): AuditLogger {
+): Promise<AuditLogger> {
     const auditDefaults = serverOptions.auditConfig
     // [BOUNDARY] Suppress auto-discovered auditConfig.logPath under NODE_ENV=test/VITEST=true unless explicit --config or MEMORY_JOURNAL_CONFIG is provided.
     const allowConfigLogPath =
@@ -294,6 +295,11 @@ function createCliAuditLogger(
     const auditLogPath = typeof rawAuditLog === 'string' ? rawAuditLog.trim() : ''
     if (auditLogPath === '') {
         throw new Error('Audit log path not configured (--audit-log or AUDIT_LOG_PATH)')
+    }
+    if (auditLogPath.toLowerCase() !== 'stderr') {
+        assertRawCliPathBounds(rawAuditLog ?? auditLogPath, '--audit-log')
+        assertSyntacticallySafeCliPath(auditLogPath, '--audit-log')
+        await assertNonSymlinkCliAncestors(path.dirname(path.resolve(auditLogPath)))
     }
     let maxSizeBytes = auditDefaults?.maxSizeBytes ?? DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES
     if (command.getOptionValueSource('auditLogMaxSize') === 'cli' && options.auditLogMaxSize !== undefined) {
@@ -354,7 +360,7 @@ export async function auditAction(options: z.infer<typeof auditSchema>, command:
             process.stderr.write('Audit search failed: --user cannot be blank.\n')
             process.exit(1)
         }
-        const logger = createCliAuditLogger(options, command, serverOptions, configPath)
+        const logger = await createCliAuditLogger(options, command, serverOptions, configPath)
         const statusFilter = options.status === 'success' ? true : (options.status === 'error' ? false : undefined)
 
         let result: AuditEntry[]

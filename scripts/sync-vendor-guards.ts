@@ -228,6 +228,23 @@ export function assertNoSymlinkInSubpath(rootDir: string, targetPath: string, la
 }
 
 /**
+ * Return a copy of `process.env` with all `GIT_*` overrides stripped so subprocess probes
+ * target the intended repository rather than a caller-injected `GIT_DIR`/`GIT_WORK_TREE`.
+ */
+export function getSanitizedVendorGitEnv(readOnly = false): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (/^GIT_/i.test(key)) continue;
+    env[key] = value;
+  }
+  if (readOnly) {
+    env['GIT_OPTIONAL_LOCKS'] = '0';
+  }
+  return env;
+}
+
+/**
  * Refuse syncing from upstream library directories that contain uncommitted changes unless
  * `--allow-dirty` is set, preventing WIP edits from being stamped with an unrelated `HEAD` SHA.
  */
@@ -240,13 +257,14 @@ export function assertCleanUpstreamLibPaths(
   const normalizedDirs = [...new Set(sourceDirs.map((d) => d.replace(/\\/g, '/').replace(/\/+$/, '')))];
   const rawStatus = execFileSync(
     'git',
-    ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...normalizedDirs],
+    ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...normalizedDirs],
     {
       cwd: upstreamRoot,
       encoding: 'utf8',
       maxBuffer: GIT_STATUS_MAX_BUFFER,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      env: getSanitizedVendorGitEnv(true),
     }
   );
   const dirtySet = new Set(parseGitPorcelainZ(rawStatus));
@@ -275,8 +293,12 @@ export function assertSafeSyncWorktree(
   let gitDirRaw = resolveGitDirFast(cwd);
   if (gitDirRaw === null) {
     try {
-      gitDirRaw = execFileSync('git', ['rev-parse', '--git-dir'], {
-        cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      gitDirRaw = execFileSync('git', ['--no-optional-locks', 'rev-parse', '--git-dir'], {
+        cwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        env: getSanitizedVendorGitEnv(true),
       }).trim();
     } catch (err: unknown) {
       const status = typeof err === 'object' && err !== null && 'status' in err ? err.status : undefined;
@@ -306,10 +328,15 @@ export function assertSafeSyncWorktree(
   if (allowDirty) return;
 
   const statusArgs = options?.vendorOnlyScope === true
-    ? ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', 'src/vendor']
-    : ['status', '--porcelain=v1', '-z', '--untracked-files=all'];
+    ? ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', 'src/vendor']
+    : ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'];
   const rawStatus = execFileSync('git', statusArgs, {
-    cwd, encoding: 'utf8', maxBuffer: GIT_STATUS_MAX_BUFFER, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: GIT_STATUS_MAX_BUFFER,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    windowsHide: true,
+    env: getSanitizedVendorGitEnv(true),
   });
   const foreignSet = new Set(parseGitPorcelainZ(rawStatus).filter((p) => !isAllowedVendorSyncPath(p, libsToSync)));
   if (foreignSet.size === 0) return;

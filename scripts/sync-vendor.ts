@@ -73,9 +73,16 @@ const VendorLibSchema = z
   })
   .loose();
 
+const VENDOR_LIB_KEY_RE = /^[a-z0-9][a-z0-9._-]*$/i;
+
 const VendorManifestSchema = z
   .object({
-    libs: z.record(z.string(), VendorLibSchema),
+    libs: z.record(
+      z.string().refine((key) => key !== '.' && key !== '..' && VENDOR_LIB_KEY_RE.test(key), {
+        message: 'Vendor library key must be a single-segment slug.',
+      }),
+      VendorLibSchema
+    ),
   })
   .loose();
 

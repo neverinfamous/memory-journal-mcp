@@ -9,7 +9,7 @@
  */
 
 /** `bun [test] .\.agents\scripts\<path> <args>` (any slash style) wrapped in a single backtick span. */
-const BUN_WRAPPER_SPAN = /`bun\s+(?:(test)\s+)?(?:\.[\\/])?\.agents[\\/]scripts[\\/]([^`\s]+)([^`]*)`/g;
+const BUN_WRAPPER_SPAN = /`bun\s+(?:(test)\s+)?(?:\.[\\/])?\.agents[\\/]scripts[\\/]([^`\s]+)((?:\s[^`]*)?)`/g;
 
 /** Standalone `bun ./dist/commit.js ...` or `bun ./bin/commit.ts ...` backtick spans in upstream `commit/src/AGENT_README.md`. */
 const STANDALONE_COMMIT_SPAN = /`bun\s+(?:\.[\\/])?(?:dist[\\/]commit\.js|bin[\\/]commit\.ts)([^`]*)`/g;
@@ -19,6 +19,28 @@ const BARE_SCRIPT_SPAN = /`(?:\.[\\/])?\.agents[\\/]scripts[\\/]([\w./\\-]+\.(?:
 
 /** Detects any remaining rewritable form (used by `sync-vendor.ts --check`). */
 const REWRITABLE_FORM = /`bun\s+(?:test\s+)?(?:\.[\\/])?\.agents[\\/]|`bun\s+(?:\.[\\/])?(?:dist[\\/]commit\.js|bin[\\/]commit\.ts)|`(?:\.[\\/])?\.agents[\\/]scripts[\\/](?:[\w./\\-]+\.(?:ts|mts|mjs|md)|[\w./\\-]+[/\\])`/;
+
+/** Detects local home-directory paths that must never leak into path-neutral vendored docs. */
+const LOCAL_HOME_PATH_RE = /(?:[A-Za-z]:\\Users\\|\/Users\/|\/home\/)[^\s`'")]+/;
+
+/** Detects `.agents/scripts/` inside fenced code blocks (outside inline backtick placeholders). */
+const AGENTS_SCRIPTS_PATH_RE = /(?:\.[\\/])?\.agents[\\/]scripts[\\/]/;
+
+function hasFencedAgentsScriptRef(content: string): boolean {
+  let pos = 0;
+  while (pos < content.length) {
+    const openIdx = content.indexOf('```', pos);
+    if (openIdx === -1) return false;
+    const bodyStart = openIdx + 3;
+    const closeIdx = content.indexOf('```', bodyStart);
+    if (closeIdx === -1) {
+      return AGENTS_SCRIPTS_PATH_RE.test(content.slice(bodyStart));
+    }
+    if (AGENTS_SCRIPTS_PATH_RE.test(content.slice(bodyStart, closeIdx))) return true;
+    pos = closeIdx + 3;
+  }
+  return false;
+}
 
 const COMMIT_WRAPPER = 'commit.ts';
 const LOCAL_COMMIT_COMMAND = 'pnpm exec tsx scripts/commit.ts';
@@ -46,7 +68,11 @@ export function neutralizeVendoredDoc(content: string): string {
     .replace(BARE_SCRIPT_SPAN, (_match: string, rawPath: string) => `the host's \`${toForwardSlashes(rawPath)}\``);
 }
 
-/** True when the document still contains a form that {@link neutralizeVendoredDoc} would rewrite. */
+/** True when the document still contains a rewritable wrapper, fenced `.agents/scripts/`, or local home-directory path. */
 export function hasHostScriptReferences(content: string): boolean {
-  return REWRITABLE_FORM.test(content);
+  return (
+    REWRITABLE_FORM.test(content) ||
+    LOCAL_HOME_PATH_RE.test(content) ||
+    hasFencedAgentsScriptRef(content)
+  );
 }

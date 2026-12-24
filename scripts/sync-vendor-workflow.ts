@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { assertNoSymlinkInSubpath } from './sync-vendor-guards.js';
+import { assertNoSymlinkInSubpath, getSanitizedVendorGitEnv } from './sync-vendor-guards.js';
 import { collectModuleSpecifiers } from './vendor-import-scanner.js';
 
 export interface VendorManifestLibLike {
@@ -23,11 +23,19 @@ function hasUpstreamLibFiles(rootDir: string, libConfig: VendorManifestLibLike):
   return probeFile === undefined || statSync(join(sourceDir, probeFile), { throwIfNoEntry: false })?.isFile() === true;
 }
 
-function resolveCandidateWithHint(baseRoot: string, libConfig: VendorManifestLibLike): string | undefined {
+function resolveSafeUpstreamHint(baseRoot: string, hint: string, libLabel: string): string | undefined {
+  try {
+    return resolveContainmentPath(baseRoot, hint, `Vendor upstreamHint (${libLabel})`);
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveCandidateWithHint(baseRoot: string, libConfig: VendorManifestLibLike, lib: string): string | undefined {
   if (hasUpstreamLibFiles(baseRoot, libConfig)) return baseRoot;
   if (libConfig.upstreamHint !== undefined) {
-    const hinted = join(baseRoot, libConfig.upstreamHint);
-    if (hasUpstreamLibFiles(hinted, libConfig)) return hinted;
+    const hinted = resolveSafeUpstreamHint(baseRoot, libConfig.upstreamHint, lib);
+    if (hinted !== undefined && hasUpstreamLibFiles(hinted, libConfig)) return hinted;
   }
   return undefined;
 }
@@ -41,20 +49,20 @@ function resolveUpstreamRootForLib(
   if (explicit !== undefined) {
     if (explicit.trim() === '') throw new Error('Invalid blank --upstream-root path.');
     const resolved = resolve(cwd, explicit);
-    return resolveCandidateWithHint(resolved, libConfig) ?? resolved;
+    return resolveCandidateWithHint(resolved, libConfig, lib) ?? resolved;
   }
   const perLibEnvKey = `VENDOR_UPSTREAM_${lib.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`;
   for (const configured of [process.env[perLibEnvKey], process.env['VENDOR_UPSTREAM_ROOT']]) {
     if (configured !== undefined && configured.trim() !== '') {
       const resolved = resolve(cwd, configured);
-      return resolveCandidateWithHint(resolved, libConfig) ?? resolved;
+      return resolveCandidateWithHint(resolved, libConfig, lib) ?? resolved;
     }
   }
   const parentDir = resolve(cwd, '..');
   if (statSync(parentDir, { throwIfNoEntry: false })?.isDirectory() === true) {
     if (libConfig.upstreamHint !== undefined) {
-      const hinted = join(parentDir, libConfig.upstreamHint);
-      if (hasUpstreamLibFiles(hinted, libConfig)) return hinted;
+      const hinted = resolveSafeUpstreamHint(parentDir, libConfig.upstreamHint, lib);
+      if (hinted !== undefined && hasUpstreamLibFiles(hinted, libConfig)) return hinted;
     }
     const entries = readdirSync(parentDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
@@ -69,11 +77,12 @@ function resolveUpstreamRootForLib(
 }
 
 function readUpstreamHeadSha(upstreamRoot: string): string {
-  return execFileSync('git', ['rev-parse', 'HEAD'], {
+  return execFileSync('git', ['--no-optional-locks', 'rev-parse', 'HEAD'], {
     cwd: upstreamRoot,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
+    env: getSanitizedVendorGitEnv(true),
   }).trim();
 }
 
@@ -130,6 +139,10 @@ export function toPosixRelPath(rootDir: string, absPath: string): string {
   return relative(rootDir, absPath).replace(/\\/g, '/');
 }
 
+const WIN_RESERVED_VENDOR_SEG_RE =
+  /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i;
+const CONTROL_CHAR_RE = /\p{Cc}/u;
+
 export function resolveContainmentPath(
   rootDir: string,
   relPath: string,
@@ -137,10 +150,27 @@ export function resolveContainmentPath(
   rootLabel = 'root directory',
   detailValue = relPath
 ): string {
+  if (
+    relPath.trim() === '' ||
+    CONTROL_CHAR_RE.test(relPath) ||
+    /^[\\/]{2}/.test(relPath) ||
+    relPath.includes(':')
+  ) {
+    throw new Error(`${subjectLabel} is invalid or escapes ${rootLabel}: ${detailValue}`);
+  }
+  for (const seg of relPath.split(/[\\/]+/)) {
+    if (seg === '') continue;
+    if (WIN_RESERVED_VENDOR_SEG_RE.test(seg)) {
+      throw new Error(`${subjectLabel} uses reserved Win32 device name: ${detailValue}`);
+    }
+    if (seg !== '.' && seg !== '..' && (seg.endsWith('.') || seg.endsWith(' '))) {
+      throw new Error(`${subjectLabel} has trailing dot or space segment: ${detailValue}`);
+    }
+  }
   const rootResolved = resolve(rootDir);
   const candidate = resolve(join(rootResolved, relPath));
   const rel = relative(rootResolved, candidate);
-  if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
+  if (rel === '' || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
     throw new Error(`${subjectLabel} escapes ${rootLabel}: ${detailValue}`);
   }
   return candidate;
@@ -168,6 +198,7 @@ export function stageGitPaths(cwd: string, relPaths: readonly string[]): void {
       cwd,
       stdio: 'inherit',
       windowsHide: true,
+      env: getSanitizedVendorGitEnv(false),
     });
   }
 }
@@ -401,7 +432,8 @@ export function pruneOrphanedVendorFiles(
     const libConfig = manifest.libs[lib];
     if (libConfig === undefined) continue;
     const destDir = resolveContainmentPath(vendorRoot, lib, `Vendor library destination path (${lib})`);
-    if (statSync(destDir, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
+    const destStat = assertNoSymlinkInSubpath(vendorRoot, destDir, `vendor destination ${lib}`);
+    if (destStat?.isDirectory() !== true) continue;
     pruneDirRecursive(cwd, vendorRoot, destDir, destDir, lib, new Set(libConfig.files), pruned);
   }
   return pruned;

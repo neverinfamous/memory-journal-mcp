@@ -164,7 +164,8 @@ function mapGitExecError(err: unknown, cwd: string): never {
 /** Stream and parse git log records with semantic filters (returns raw structs for analytics). */
 export async function fetchCommits(
     input: FetchCommitsInput,
-    cwd: string
+    cwd: string,
+    ceilingDir?: string
 ): Promise<CommitEntry[]> {
     const needsPostProcessing =
         input.sortBy === 'impact' ||
@@ -197,7 +198,7 @@ export async function fetchCommits(
     ]
 
     const batch: RawCommitBatchItem[] = []
-    const sanitizedSpawn = createSanitizedGitSpawn()
+    const sanitizedSpawn = createSanitizedGitSpawn(ceilingDir)
     try {
         for await (const record of streamGitRecords(
             gitArgs,
@@ -270,7 +271,8 @@ function parsePrefetchFileTokens(filesBlock: string): {
 export async function prefetchCommitFilesSince(
     since: string,
     cwd: string,
-    maxCount = 500
+    maxCount = 500,
+    ceilingDir?: string
 ): Promise<PrefetchedCommitFiles[]> {
     const gitArgs = [
         '--no-optional-locks',
@@ -286,7 +288,7 @@ export async function prefetchCommitFilesSince(
         'HEAD',
     ]
     const commits: PrefetchedCommitFiles[] = []
-    const sanitizedSpawn = createSanitizedGitSpawn()
+    const sanitizedSpawn = createSanitizedGitSpawn(ceilingDir)
     for await (const record of streamGitRecords(
         gitArgs,
         cwd,
@@ -333,16 +335,17 @@ const NO_TAG_FALLBACK_MAX_COMMITS = 100
 /** Collect commits since the latest reachable git tag. */
 export async function getUnreleasedChangelog(
     cwd: string,
-    options?: { maxCount?: number; summary?: boolean }
+    options?: { maxCount?: number; summary?: boolean },
+    ceilingDir?: string
 ): Promise<{ latestTag: string | null; commits: CommitEntry[]; truncated: boolean }> {
-    const latestTag = await readLatestGitTag(cwd)
+    const latestTag = await readLatestGitTag(cwd, ceilingDir)
     const summaryOpt = options?.summary === true ? { summary: true } : {}
     if (latestTag === null) {
         const fallbackCap =
             options?.maxCount !== undefined
                 ? Math.min(Math.max(1, options.maxCount), UNRELEASED_MAX_COMMITS)
                 : NO_TAG_FALLBACK_MAX_COMMITS
-        const commits = await fetchCommits({ maxCount: fallbackCap + 1, ...summaryOpt }, cwd)
+        const commits = await fetchCommits({ maxCount: fallbackCap + 1, ...summaryOpt }, cwd, ceilingDir)
         return {
             latestTag: null,
             commits: commits.slice(0, fallbackCap),
@@ -355,7 +358,8 @@ export async function getUnreleasedChangelog(
             : DEFAULT_UNRELEASED_MAX_COMMITS
     const commits = await fetchCommits(
         { ref: `${latestTag}..HEAD`, maxCount: effectiveMax + 1, ...summaryOpt },
-        cwd
+        cwd,
+        ceilingDir
     )
     return {
         latestTag,

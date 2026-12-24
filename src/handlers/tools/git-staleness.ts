@@ -222,6 +222,8 @@ async function resolveStalenessWorkspaceRoot(
                 ? null
                 : 'error'
     }
+    // [INVARIANT] When dotGitStat === null (no direct .git), downstream staleness git spawns set
+    // GIT_CEILING_DIRECTORIES = path.dirname(precomputedRealRoot) so git cannot walk up to an unverified ancestor .git.
     if (dotGitStat !== null) {
         const isSafe =
             dotGitStat !== 'error' &&
@@ -275,7 +277,7 @@ export async function evaluateWorkspaceAnchors(
     } = options
     const rootInfo = await resolveStalenessWorkspaceRoot(wsId, rawWs, registry, networkTransport, allowedIoRoots)
     if (rootInfo === null) return { rows: [], skipped: true }
-    const { registryPath, precomputedRealRoot } = rootInfo
+    const { precomputedRealRoot } = rootInfo
 
     const targets =
         preResolvedTargets !== undefined
@@ -289,15 +291,15 @@ export async function evaluateWorkspaceAnchors(
     )
     const [companionSettled, lookupSettled] = await Promise.allSettled([
         anchorJobs.length > 0
-            ? resolveCompanionWikiRoot(path.resolve(registryPath), allowedIoRoots)
+            ? resolveCompanionWikiRoot(precomputedRealRoot, allowedIoRoots)
             : Promise.resolve(undefined),
-        resolvePrefetchedLookup(anchorJobs, registryPath, maxCommitsPerAnchor, prefetchCommitsSince),
+        resolvePrefetchedLookup(anchorJobs, precomputedRealRoot, maxCommitsPerAnchor, prefetchCommitsSince),
     ])
     if (companionSettled.status === 'rejected') throw companionSettled.reason
     if (lookupSettled.status === 'rejected') throw lookupSettled.reason
     const companionWiki = companionSettled.value
     const fastLookup = lookupSettled.value
-    const cachedCountCommits = buildCachedCommitCounter(registryPath, countCommitsSince, fastLookup)
+    const cachedCountCommits = buildCachedCommitCounter(precomputedRealRoot, countCommitsSince, fastLookup)
     const wikiFallback: CompanionWikiFallback | undefined =
         companionWiki !== undefined
             ? {
@@ -311,7 +313,7 @@ export async function evaluateWorkspaceAnchors(
         anchorJobs,
         ({ anchor, entryTimestamp }) =>
             evaluateAnchorStaleness(
-                db, anchor, entryTimestamp, registryPath, cachedCountCommits,
+                db, anchor, entryTimestamp, precomputedRealRoot, cachedCountCommits,
                 wsId, precomputedRealRoot, pendingUpdates, wikiFallback
             )
     )
