@@ -17,9 +17,16 @@ const DASHBOARDS = [
     { envVar: 'DD_DASHBOARD_ID_AI', id: process.env.DD_DASHBOARD_ID_AI?.trim() ?? '', file: 'datadog-ai-dashboard.json' },
 ];
 
+const DASHBOARD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
 const missingEnvVars = DASHBOARDS.filter((d) => !d.id).map((d) => d.envVar);
 if (missingEnvVars.length > 0) {
     console.error(`Error: Missing required dashboard ID environment variable(s): ${missingEnvVars.join(', ')}`);
+    process.exit(1);
+}
+const invalidEnvVars = DASHBOARDS.filter((d) => !DASHBOARD_ID_RE.test(d.id)).map((d) => d.envVar);
+if (invalidEnvVars.length > 0) {
+    console.error(`Error: Invalid dashboard ID format in: ${invalidEnvVars.join(', ')}`);
     process.exit(1);
 }
 
@@ -60,6 +67,7 @@ function stripMetadata(rawJson) {
     const clean = {};
     for (const [key, value] of Object.entries(parsed)) {
         if (METADATA_KEYS.has(key)) continue;
+        if (key === 'pause_auto_refresh' && value === null) continue;
         clean[key] = key === 'widgets' ? stripWidgetIds(value) : value;
     }
     return JSON.stringify(clean, null, 2) + '\n';
@@ -72,7 +80,7 @@ for (const dashboard of DASHBOARDS) {
     try {
         const raw = execFileSync(
             'pup',
-            ['dashboards', 'get', dashboard.id, '-o', 'json'],
+            ['dashboards', 'get', dashboard.id, '--read-only', '-o', 'json'],
             { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'inherit'] }
         );
         const formatted = stripMetadata(raw);
