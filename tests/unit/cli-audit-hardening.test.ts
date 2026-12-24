@@ -20,6 +20,9 @@ import { projectCreateAction, projectUpdateAction } from '../../src/cli/commands
 import { backupAction, restoreAction } from '../../src/cli/commands/admin.js'
 import { repoMapAction } from '../../src/cli/commands/admin-repo-map.js'
 import { registerAdminCommands } from '../../src/cli/register-admin-commands.js'
+import { parseMetadata, parseFrontmatter } from '../../src/cli/commands/entry-payload.js'
+import { parseRelationshipArray } from '../../src/cli/commands/entry-payload-parsers.js'
+import { resolveImportWriteScope } from '../../src/cli/commands/io-import-scope.js'
 import { Command } from 'commander'
 
 describe('CLI Audit Hardening Regressions', () => {
@@ -53,8 +56,11 @@ describe('CLI Audit Hardening Regressions', () => {
         expect(out['api_key0m']).toBe('[REDACTED]')
     })
 
-    it('L1: dumpConfigAndExit uses opts.exit synchronously when provided', () => {
-        const writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    it('L1: dumpConfigAndExit awaits stdout flush and calls opts.exit(0) when provided', () => {
+        const writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation((_chunk, cb) => {
+            if (typeof cb === 'function') cb()
+            return true
+        })
         const exitMock = vi.fn((code: number): never => {
             throw new Error(`EXIT:${String(code)}`)
         })
@@ -112,15 +118,17 @@ describe('CLI Audit Hardening Regressions', () => {
             throw new Error(`EXIT:${String(code)}`)
         }) as never)
         const cmd = new Command('analytics')
-        await expect(
-            analyticsStatsAction({ workspace: '', db: dbPath } as never, cmd)
-        ).rejects.toThrow('EXIT:1')
-        await expect(
-            analyticsInsightsAction({ workspace: '  ', db: dbPath } as never, cmd)
-        ).rejects.toThrow('EXIT:1')
-        await expect(
-            visualizeAction({ workspace: '', db: dbPath } as never, cmd)
-        ).rejects.toThrow('EXIT:1')
+        const origExitCode = process.exitCode
+        process.exitCode = undefined
+        await analyticsStatsAction({ workspace: '', db: dbPath } as never, cmd)
+        expect(process.exitCode).toBe(1)
+        process.exitCode = undefined
+        await analyticsInsightsAction({ workspace: '  ', db: dbPath } as never, cmd)
+        expect(process.exitCode).toBe(1)
+        process.exitCode = undefined
+        await visualizeAction({ workspace: '', db: dbPath } as never, cmd)
+        expect(process.exitCode).toBe(1)
+        process.exitCode = origExitCode
         expect(fs.existsSync(dbPath)).toBe(false)
     })
 
@@ -299,10 +307,16 @@ describe('CLI Audit Hardening Regressions', () => {
 
         // L2: --dump-config skips blank --dest pre-check and dumps config instead of rejecting --dest ""
         const stdoutChunks: string[] = []
-        vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(((
+            chunk: string | Uint8Array,
+            encodingOrCb?: unknown,
+            cb?: unknown
+        ) => {
             stdoutChunks.push(String(chunk))
+            const done = typeof encodingOrCb === 'function' ? encodingOrCb : typeof cb === 'function' ? cb : undefined
+            if (typeof done === 'function') (done as () => void)()
             return true
-        })
+        }) as typeof process.stdout.write)
         await expect(
             backupAction({ dest: '', dumpConfig: true, db: dbPath } as never, new Command('backup'))
         ).rejects.toThrow('EXIT:0')
@@ -434,5 +448,29 @@ describe('CLI Audit Hardening Regressions', () => {
             )
         ).toThrow('EXIT:1')
         expect(stderrChunks.join('')).toContain('Invalid project path:')
+    })
+
+    it('Fresh CLI audit regressions: proto-key rejection, shared relationship aliases, and wildcard default import scope', () => {
+        const tmpDir = makeTempDir()
+        const metaPath = path.join(tmpDir, 'proto.json')
+        fs.writeFileSync(metaPath, '{"__proto__":{"polluted":true}}', 'utf-8')
+        expect(() => parseMetadata(metaPath)).toThrow(/Forbidden key '__proto__'/i)
+        expect(() => parseFrontmatter('---\n__proto__:\n  polluted: true\n---\nbody')).toThrow(
+            /Forbidden key '__proto__'/i
+        )
+        const parsedRels = parseRelationshipArray(
+            [{ target_id: 1, relation_type: 'relates-to' }, { target_id: 2, relation_type: 'dependsOn' }],
+            '--relationships'
+        )
+        expect(parsedRels).toEqual([
+            { target_id: 1, relation_type: 'references' },
+            { target_id: 2, relation_type: 'blocked_by' },
+        ])
+        expect(() =>
+            resolveImportWriteScope(
+                { dir: tmpDir },
+                { defaultWorkspaceId: '*' } as unknown as Parameters<typeof resolveImportWriteScope>[1]
+            )
+        ).toThrow(/wildcard|\*/i)
     })
 })

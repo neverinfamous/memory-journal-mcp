@@ -2,16 +2,34 @@ import type { Command } from 'commander'
 import { type z } from 'zod'
 import { analyticsOptionsSchema } from '../schemas.js'
 import { formatCliError, writeCliResult } from './cli-output.js'
-import { getCliCommandDb as getDb, resolveCliReadScope } from './db-helper.js'
+import { getCliCommandDb as getDb, resolveCliReadScope, resolveCliServerOptions } from './db-helper.js'
+import { resolveCliQueryScope } from '../../utils/workspace-resolver.js'
 
 export const analyticsSchema = analyticsOptionsSchema
 
 export async function analyticsStatsAction(options: z.infer<typeof analyticsSchema>, command: Command): Promise<void> {
     if (options.dumpConfig !== true && options.workspace?.trim() === '') {
         process.stderr.write("Analytics stats failed: Invalid --workspace '': expected a non-empty workspace identifier.\n")
-        process.exit(1)
+        process.exitCode = 1
+        return
     }
-    const { db, serverOptions } = await getDb(options, command)
+    let preResolved: ReturnType<typeof resolveCliServerOptions> | undefined
+    if (options.dumpConfig !== true) {
+        try {
+            preResolved = resolveCliServerOptions(options, command)
+            const trimmedWs = options.workspace?.trim()
+            resolveCliQueryScope(
+                trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined,
+                options.defaultProject,
+                preResolved.serverOptions
+            )
+        } catch (e) {
+            process.stderr.write(`Analytics stats failed: ${formatCliError(e)}\n`)
+            process.exitCode = 1
+            return
+        }
+    }
+    const { db, serverOptions } = await getDb(options, command, { preResolved })
     let failed = false
     try {
         const { workspaceId, projectNumber } = resolveCliReadScope(db, serverOptions, options)
@@ -33,16 +51,33 @@ export async function analyticsStatsAction(options: z.infer<typeof analyticsSche
         db.close()
     }
     if (failed) {
-        process.exit(1)
+        process.exitCode = 1
     }
 }
 
 export async function analyticsInsightsAction(options: z.infer<typeof analyticsSchema>, command: Command): Promise<void> {
     if (options.dumpConfig !== true && options.workspace?.trim() === '') {
         process.stderr.write("Analytics insights failed: Invalid --workspace '': expected a non-empty workspace identifier.\n")
-        process.exit(1)
+        process.exitCode = 1
+        return
     }
-    const { db, serverOptions } = await getDb(options, command)
+    let preResolved: ReturnType<typeof resolveCliServerOptions> | undefined
+    if (options.dumpConfig !== true) {
+        try {
+            preResolved = resolveCliServerOptions(options, command)
+            const trimmedWs = options.workspace?.trim()
+            resolveCliQueryScope(
+                trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined,
+                options.defaultProject,
+                preResolved.serverOptions
+            )
+        } catch (e) {
+            process.stderr.write(`Analytics insights failed: ${formatCliError(e)}\n`)
+            process.exitCode = 1
+            return
+        }
+    }
+    const { db, serverOptions } = await getDb(options, command, { preResolved })
     let failed = false
     try {
         const { workspaceId, projectNumber } = resolveCliReadScope(db, serverOptions, options)
@@ -64,6 +99,6 @@ export async function analyticsInsightsAction(options: z.infer<typeof analyticsS
         db.close()
     }
     if (failed) {
-        process.exit(1)
+        process.exitCode = 1
     }
 }

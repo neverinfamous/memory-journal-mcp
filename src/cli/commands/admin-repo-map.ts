@@ -265,7 +265,7 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
     const { serverOptions, dumpConfigPayload, teamDb } = resolveCliServerOptions(options, command)
     if (options.dumpConfig === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
-        dumpConfigAndExit(dumpConfigPayload ?? serverOptions)
+        await dumpConfigAndExit(dumpConfigPayload ?? serverOptions)
         return
     }
     let db: Awaited<ReturnType<typeof getDb>>['db'] | undefined
@@ -298,7 +298,11 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
                 : {}),
         })
 
-        if (options.json === true) {
+        const jsonOutput =
+            options.json === true ||
+            (options.json === undefined &&
+                command.optsWithGlobals<Record<string, unknown>>()['json'] === true)
+        if (jsonOutput) {
             process.stdout.write(
                 JSON.stringify({
                     workspaceId: target.workspaceId,

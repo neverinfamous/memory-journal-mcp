@@ -296,8 +296,10 @@ async function createCliAuditLogger(
     if (auditLogPath === '') {
         throw new Error('Audit log path not configured (--audit-log or AUDIT_LOG_PATH)')
     }
+    if (typeof rawAuditLog === 'string') {
+        assertRawCliPathBounds(rawAuditLog, '--audit-log')
+    }
     if (auditLogPath.toLowerCase() !== 'stderr') {
-        assertRawCliPathBounds(rawAuditLog ?? auditLogPath, '--audit-log')
         assertSyntacticallySafeCliPath(auditLogPath, '--audit-log')
         await assertNonSymlinkCliAncestors(path.dirname(path.resolve(auditLogPath)))
     }
@@ -332,11 +334,9 @@ async function createCliAuditLogger(
 export async function auditAction(options: z.infer<typeof auditSchema>, command: Command): Promise<void> {
     try {
         let resolver: ConfigResolver
-        const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-        const configPath = options.config ?? (envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
         const configErrors: string[] = []
         try {
-            resolver = new ConfigResolver(command, options, configPath)
+            resolver = new ConfigResolver(command, options, options.config)
         } catch (err) {
             configErrors.push(err instanceof Error ? err.message : String(err))
             resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
@@ -348,7 +348,7 @@ export async function auditAction(options: z.infer<typeof auditSchema>, command:
             process.exit(1)
         }
         if (options.dumpConfig === true) {
-            dumpConfigAndExit(dumpConfigPayload)
+            await dumpConfigAndExit(dumpConfigPayload)
             return
         }
 
@@ -360,6 +360,9 @@ export async function auditAction(options: z.infer<typeof auditSchema>, command:
             process.stderr.write('Audit search failed: --user cannot be blank.\n')
             process.exit(1)
         }
+        const rawEnvConfig = process.env['MEMORY_JOURNAL_CONFIG']
+        const configPath =
+            options.config ?? (rawEnvConfig !== undefined && rawEnvConfig.trim() !== '' ? rawEnvConfig.trim() : undefined)
         const logger = await createCliAuditLogger(options, command, serverOptions, configPath)
         const statusFilter = options.status === 'success' ? true : (options.status === 'error' ? false : undefined)
 

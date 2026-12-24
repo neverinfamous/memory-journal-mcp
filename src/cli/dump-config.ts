@@ -82,15 +82,48 @@ export function redactConfig(config: unknown): unknown {
     return cloneAndRedactValue(config ?? {}, false, 0)
 }
 
-/** Write the redacted configuration to stdout and exit successfully. */
-export function dumpConfigAndExit(config: unknown, opts?: { exit?: (code: number) => never }): void {
+/**
+ * Write the redacted configuration to stdout and exit/resolve once flushed.
+ *
+ * [INVARIANT] Throws synchronously if `process.stdout.write` invokes its callback synchronously
+ * with an error or `opts.exit` throws synchronously (preserving sync CLI/test contracts);
+ * otherwise returns a `Promise<void>` that resolves after `exit` returns or rejects on async failure.
+ */
+export function dumpConfigAndExit(
+    config: unknown,
+    opts?: { exit?: (code: number) => never }
+): Promise<void> {
     const payload = JSON.stringify(redactConfig(config), null, 2) + '\n'
-    if (opts?.exit !== undefined) {
-        process.stdout.write(payload)
-        opts.exit(0)
-    }
-    // Wait for stdout flush callback before exiting so large piped configs never truncate.
-    process.stdout.write(payload, () => {
-        process.exit(0)
+    const exitFn = opts?.exit ?? ((code: number) => process.exit(code))
+    let syncErr: unknown = undefined
+    let hasSyncErr = false
+    let settleResolve: (() => void) | undefined
+    let settleReject: ((err: unknown) => void) | undefined
+    const done = new Promise<void>((resolve, reject) => {
+        settleResolve = resolve
+        settleReject = reject
     })
+    let finished = false
+    process.stdout.write(payload, (err) => {
+        finished = true
+        if (err) {
+            hasSyncErr = true
+            syncErr = err
+            settleReject?.(err)
+            return
+        }
+        try {
+            exitFn(0)
+            settleResolve?.()
+        } catch (exitErr) {
+            hasSyncErr = true
+            syncErr = exitErr
+            settleReject?.(exitErr)
+        }
+    })
+    if (finished && hasSyncErr) {
+        void done.catch(() => undefined)
+        throw syncErr
+    }
+    return done
 }

@@ -14,12 +14,10 @@ export const serveSchema = serverOptionsSchema
 
 export async function serveAction(options: z.infer<typeof serveSchema>, command: Command): Promise<void> {
     let resolver: ConfigResolver
-    const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-    const configPath = options.config ?? (envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
     const configErrors: string[] = []
 
     try {
-        resolver = new ConfigResolver(command, options, configPath)
+        resolver = new ConfigResolver(command, options, options.config)
     } catch (err) {
         configErrors.push(err instanceof Error ? err.message : String(err))
         // Fallback resolver skips config file loading so buildServerOptions can report remaining errors.
@@ -60,7 +58,7 @@ export async function serveAction(options: z.infer<typeof serveSchema>, command:
     }
 
     if (options.dumpConfig === true) {
-        dumpConfigAndExit(dumpConfigPayload)
+        await dumpConfigAndExit(dumpConfigPayload)
         return
     }
 

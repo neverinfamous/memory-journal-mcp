@@ -2,7 +2,7 @@ import { constants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { convertFile, type ParsedFile } from '../../markdown/index.js'
-import { assertSafeChildFileAsync, assertSafeDirectoryPathAsync } from '../../utils/security-utils.js'
+import { assertSafeDirectoryPathAsync } from '../../utils/security-utils.js'
 
 const MAX_IMPORT_FILE_SIZE_BYTES = 5 * 1024 * 1024
 const MAX_DIRECTORY_SCAN_ENTRIES = 10_000
@@ -44,19 +44,34 @@ async function readSingleExternalFile(
 ): Promise<{ ok: true; file: ParsedFile | null } | { ok: false; error: string }> {
     let handle
     try {
-        const filepath = path.join(resolvedDir, filename)
-        await assertSafeChildFileAsync(resolvedDir, filename, filepath)
-        const preLstat =
-            (constants.O_NOFOLLOW ?? 0) === 0
-                ? await fs.lstat(filepath, { bigint: true })
-                : undefined
-        handle = await fs.open(filepath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+        if (
+            filename === '' ||
+            filename === '.' ||
+            filename === '..' ||
+            filename.includes('\0') ||
+            filename.includes('/') ||
+            filename.includes('\\')
+        ) {
+            throw new Error(`Unsafe import filename: ${filename}`)
+        }
+        const filepath = path.resolve(resolvedDir, filename)
+        const rel = path.relative(resolvedDir, filepath)
+        if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+            throw new Error(`Import file escapes source directory: ${filename}`)
+        }
+        const preLstat = await fs.lstat(filepath, { bigint: true })
+        if (preLstat.isSymbolicLink() || !preLstat.isFile()) {
+            throw new Error(`Refusing to import symlink or non-regular file: ${filename}`)
+        }
+        handle = await fs.open(
+            filepath,
+            constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+        )
         const stats = await handle.stat({ bigint: true })
         if (!stats.isFile()) {
             throw new Error(`Refusing to import non-regular file: ${filename}`)
         }
         if (
-            preLstat !== undefined &&
             preLstat.ino !== 0n &&
             stats.ino !== 0n &&
             (preLstat.dev !== stats.dev || preLstat.ino !== stats.ino)
@@ -96,7 +111,8 @@ async function readSingleExternalFile(
 export async function collectExternalMarkdownFiles(
     resolvedDir: string,
     format: ExternalImportFormat,
-    limit = DEFAULT_EXTERNAL_IMPORT_LIMIT
+    limit = DEFAULT_EXTERNAL_IMPORT_LIMIT,
+    configuredAllowedRoots?: readonly string[]
 ): Promise<{ parsedFiles: ParsedFile[]; errors: { file: string; error: string }[] }> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_DIRECTORY_SCAN_ENTRIES) {
         throw new Error(
@@ -104,7 +120,10 @@ export async function collectExternalMarkdownFiles(
         )
     }
     const pinnedDir = await fs.realpath(resolvedDir)
-    const allowedRoots = [pinnedDir]
+    const allowedRoots =
+        configuredAllowedRoots !== undefined && configuredAllowedRoots.length > 0
+            ? [...configuredAllowedRoots]
+            : [pinnedDir]
     await assertSafeDirectoryPathAsync(pinnedDir, allowedRoots)
     const allMdFiles: string[] = []
     let scannedEntries = 0

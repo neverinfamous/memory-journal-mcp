@@ -149,7 +149,8 @@ export async function assertSafeCliDir(dir: string | undefined, label: string): 
 /** Validate a CLI output file path against empty strings, null bytes, ancestor symlinks, and file symlinks. */
 export async function assertSafeCliOutputFile(
     rawPath: string,
-    flagName: string
+    flagName: string,
+    configuredAllowedRoots?: readonly string[]
 ): Promise<string> {
     assertRawCliPathBounds(rawPath, flagName, 'Invalid destination path: null bytes are not allowed')
     const trimmed = rawPath.trim()
@@ -160,7 +161,11 @@ export async function assertSafeCliOutputFile(
     const resolvedPath = path.resolve(trimmed)
     const destDir = path.dirname(resolvedPath)
     await assertNonSymlinkCliAncestors(destDir)
-    assertSafeFilePath(resolvedPath, [destDir])
+    const allowedRoots =
+        configuredAllowedRoots !== undefined && configuredAllowedRoots.length > 0
+            ? [...configuredAllowedRoots]
+            : [destDir]
+    assertSafeFilePath(resolvedPath, allowedRoots)
     return resolvedPath
 }
 
@@ -168,9 +173,10 @@ export async function assertSafeCliOutputFile(
 export async function writeSafeCliOutputFile(
     rawPath: string,
     flagName: string,
-    content: string
+    content: string,
+    configuredAllowedRoots?: readonly string[]
 ): Promise<string> {
-    const safePath = await assertSafeCliOutputFile(rawPath, flagName)
+    const safePath = await assertSafeCliOutputFile(rawPath, flagName, configuredAllowedRoots)
     await fsPromises.mkdir(path.dirname(safePath), { recursive: true, mode: 0o700 })
     try {
         const existing = await fsPromises.lstat(safePath)

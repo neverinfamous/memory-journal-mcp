@@ -144,10 +144,7 @@ describe('CLI Hardening Audit Regression Tests', () => {
         const dir = makeTempDir()
         const metaFile = path.join(dir, 'meta.json')
         fs.writeFileSync(metaFile, '{"__proto__":{"polluted":true},"ok":"yes"}', 'utf-8')
-        const meta = parseMetadata(metaFile)
-        expect(Object.getPrototypeOf(meta)).toBeNull()
-        expect(Object.hasOwn(meta, '__proto__')).toBe(false)
-        expect(meta['ok']).toBe('yes')
+        expect(() => parseMetadata(metaFile)).toThrow(/Forbidden key '__proto__'/i)
     })
 
     it('parseRelatedTo fails closed on blank strings and empty comma segments', () => {

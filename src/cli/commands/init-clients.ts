@@ -2,16 +2,8 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { parseToolFilter } from '../../filtering/tool-filter.js'
 import { ConfigurationError, ValidationError } from '../../types/errors.js'
-import { assertSafeConfigWriteTargetSync } from '../../utils/config-file-safety.js'
-import {
-    hasTrailingDotOrSpaceSegment,
-    hasUncOrWinDevicePrefix,
-    hasUnsafeAdsColon,
-    hasWinReservedDeviceSegment,
-    isWithinAllowedRoots,
-    PathTraversalError,
-    WIN_DRIVE_RELATIVE_RE,
-} from '../../utils/path-safety.js'
+import { assertSafeConfigWriteTargetSync, isSafeCliPath } from '../../utils/config-file-safety.js'
+import { isWithinAllowedRoots, PathTraversalError } from '../../utils/path-safety.js'
 import { isRecord } from '../../utils/type-guards.js'
 
 const CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
@@ -392,14 +384,7 @@ export function assertNonBlankCleanOption(
 }
 
 export function assertSafeUserProvidedPathFlag(flagLabel: string, rawPath: string): void {
-    if (
-        rawPath.includes('\0') ||
-        WIN_DRIVE_RELATIVE_RE.test(rawPath) ||
-        hasUncOrWinDevicePrefix(rawPath, []) ||
-        hasUnsafeAdsColon(rawPath) ||
-        hasWinReservedDeviceSegment(rawPath) ||
-        hasTrailingDotOrSpaceSegment(rawPath)
-    ) {
+    if (!isSafeCliPath(rawPath)) {
         throw new PathTraversalError(`Unsafe ${flagLabel} path '${rawPath}'.`)
     }
 }

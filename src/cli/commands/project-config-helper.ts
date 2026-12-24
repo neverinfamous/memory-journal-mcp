@@ -5,6 +5,7 @@ import type { Command } from 'commander'
 import { CANONICAL_SERVER_ENV_KEYS } from '../server-options-groups.js'
 import { ConfigurationError, ValidationError } from '../../types/errors.js'
 import { ConfigResolver } from '../../utils/config-resolver.js'
+import { isSafeCliPath } from '../../utils/config-file-safety.js'
 import {
     parseFileDefaultProjectNumber,
     readFileDefaultProjectEntry,
@@ -32,15 +33,7 @@ import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { dumpConfigAndExit } from '../dump-config.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { formatCliError } from './cli-output.js'
-import {
-    hasTrailingDotOrSpaceSegment,
-    hasUncOrWinDevicePrefix,
-    hasUnsafeAdsColon,
-    hasWinReservedDeviceSegment,
-    PathTraversalError,
-    WIN_DRIVE_PATH_RE,
-    WIN_DRIVE_RELATIVE_RE,
-} from '../../utils/path-safety.js'
+import { PathTraversalError, WIN_DRIVE_PATH_RE } from '../../utils/path-safety.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { validateProjectRegistryObject } from '../server-options-parsers.js'
 
@@ -100,14 +93,7 @@ function getDefaultProjectConfigPath(homeDir: string = os.homedir()): string {
 const AMBIENT_PROJECT_CONFIG_ENV_KEYS = CANONICAL_SERVER_ENV_KEYS
 
 function assertSafeCustomRegistryPath(rawPath: string): void {
-    if (
-        PROJECT_KEY_CONTROL_CHAR_RE.test(rawPath) ||
-        WIN_DRIVE_RELATIVE_RE.test(rawPath) ||
-        hasUncOrWinDevicePrefix(rawPath, []) ||
-        hasUnsafeAdsColon(rawPath) ||
-        hasWinReservedDeviceSegment(rawPath) ||
-        hasTrailingDotOrSpaceSegment(rawPath)
-    ) {
+    if (!isSafeCliPath(rawPath)) {
         throw new PathTraversalError('Unsafe project registry config path.')
     }
 }
@@ -132,14 +118,22 @@ export function resolveProjectConfigPath(
     homeDir: string = os.homedir()
 ): string {
     const rawOpt = options?.['config']
-    if (typeof rawOpt === 'string' && rawOpt.trim() === '') {
-        throw new ConfigurationError('Invalid blank --config path.')
+    if (typeof rawOpt === 'string') {
+        if (rawOpt.trim() === '') {
+            throw new ConfigurationError('Invalid blank --config path.')
+        }
+        assertSafeCustomRegistryPath(rawOpt)
     }
     const cliConfig = typeof rawOpt === 'string' ? rawOpt.trim() : undefined
-    const envConfig = env['MEMORY_JOURNAL_CONFIG']?.trim()
-    const custom = cliConfig ?? (envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
+    const rawEnvConfig = env['MEMORY_JOURNAL_CONFIG']
+    let envConfig: string | undefined
+    if (rawEnvConfig !== undefined && rawEnvConfig !== '') {
+        assertSafeCustomRegistryPath(rawEnvConfig)
+        const trimmedEnv = rawEnvConfig.trim()
+        envConfig = trimmedEnv !== '' ? trimmedEnv : undefined
+    }
+    const custom = cliConfig ?? envConfig
     if (custom !== undefined) {
-        assertSafeCustomRegistryPath(custom)
         return path.resolve(cwd, custom)
     }
     return getDefaultProjectConfigPath(homeDir)
@@ -161,14 +155,17 @@ export function withIsolatedProjectConfigEnv<T>(
         if (trimmed === '') {
             throw new ConfigurationError('Invalid blank --config path.')
         }
-        assertSafeCustomRegistryPath(trimmed)
+        assertSafeCustomRegistryPath(rawOpt)
         explicitConfig = path.resolve(trimmed)
     }
     if (explicitConfig === undefined) {
-        const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-        if (envConfig !== undefined && envConfig !== '') {
-            assertSafeCustomRegistryPath(envConfig)
-            return fn(path.resolve(envConfig))
+        const rawEnvConfig = process.env['MEMORY_JOURNAL_CONFIG']
+        if (rawEnvConfig !== undefined && rawEnvConfig !== '') {
+            assertSafeCustomRegistryPath(rawEnvConfig)
+            const envConfig = rawEnvConfig.trim()
+            if (envConfig !== '') {
+                return fn(path.resolve(envConfig))
+            }
         }
         return fn(undefined)
     }
@@ -283,7 +280,12 @@ export function loadAndValidateProjectRegistry(
     return registry
 }
 
-/** Honor `--dump-config` on lightweight non-DB CLI subcommands (`project`, `init`) before executing mutations. */
+/**
+ * Honor `--dump-config` on lightweight non-DB CLI subcommands (`project`, `init`) before executing mutations.
+ *
+ * [SIDE-EFFECT] Fires `dumpConfigAndExit` (which flushes stdout asynchronously before exiting) and
+ * returns `true` immediately; any async stdout write error is logged to `stderr` with `process.exitCode = 1`.
+ */
 export function handleLightweightDumpConfig(
     options: Record<string, unknown>,
     command: Command
@@ -316,7 +318,11 @@ export function handleLightweightDumpConfig(
         }
         process.exit(1)
     }
-    dumpConfigAndExit(dumpConfigPayload)
+    const dumpPromise = dumpConfigAndExit(dumpConfigPayload)
+    void Promise.resolve(dumpPromise).catch((err: unknown) => {
+        process.stderr.write(`Dump config failed: ${formatCliError(err)}\n`)
+        process.exitCode = 1
+    })
     return true
 }
 

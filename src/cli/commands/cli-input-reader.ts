@@ -108,7 +108,7 @@ export function readBoundedCliInputFile(
         )
     }
 
-    const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
+    const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
     let fd: number
     try {
         fd = fs.openSync(trimmed, openFlags)

@@ -22,6 +22,7 @@ import {
     validateCliEntryContent,
     type HealedEntryOptions,
 } from './entry-payload-helpers.js'
+import { createNullProtoRecord } from './entry-payload-parsers.js'
 import {
     autoPopulateCliSuggestedLinks,
     handleCliDryRunLinks,
@@ -73,7 +74,8 @@ async function loadCliEntryContentAndPayload(
     }
     validateCliEntryContent(content)
 
-    const metadata = { ...frontmatter, ...parseMetadata(options.metadata) }
+    const metadata = createNullProtoRecord()
+    Object.assign(metadata, frontmatter, parseMetadata(options.metadata))
     const payload = buildEntryPayload(options, metadata, config, content)
     return { content, metadata, payload }
 }
@@ -149,12 +151,18 @@ export function writeCliEntryResult(
     }
 
     if (jsonOutput === true) {
+        const sanitizedLinkFailures = linkFailures.map((f) => ({
+            target_id: f.target_id,
+            error: formatCliError(f.error),
+        }))
         process.stdout.write(
             JSON.stringify({
                 status: linkFailures.length > 0 ? 'partial' : 'success',
                 id: entry.id,
                 version: entry.version,
-                ...(linkFailures.length > 0 ? { entryPersisted: true, linkFailures } : {}),
+                ...(sanitizedLinkFailures.length > 0
+                    ? { entryPersisted: true, linkFailures: sanitizedLinkFailures }
+                    : {}),
             }) + '\n'
         )
     } else {
@@ -234,7 +242,7 @@ async function runCreateEntry(
         const preResolved = resolveCliServerOptions(options, command, { throwOnExit: inProcess })
         if (options.dumpConfig === true) {
             const { dumpConfigAndExit } = await import('../dump-config.js')
-            dumpConfigAndExit(
+            await dumpConfigAndExit(
                 preResolved.dumpConfigPayload,
                 inProcess ? { exit: () => { throw new CliExitError(0) } } : undefined
             )

@@ -43,12 +43,14 @@ import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 
 function readSafeOptionalDbPath(value: unknown): string | undefined {
     if (typeof value !== 'string') return undefined
-    const trimmed = value.trim()
-    if (trimmed === '') return undefined
-    if (!isSafeCliPath(value)) {
+    if (value.length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(value)) {
         throw new ValidationError('Unsafe database path rejected.')
     }
-    return trimmed
+    if (value.trim() === '') return undefined
+    if (value !== ':memory:' && !isSafeCliPath(value)) {
+        throw new ValidationError('Unsafe database path rejected.')
+    }
+    return value.trim()
 }
 
 function resolveRecordDbAndRegistry(

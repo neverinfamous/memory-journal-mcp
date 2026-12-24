@@ -142,7 +142,7 @@ function formatProgramHelp(cmd: Command, helper: Help): string {
     if (errorHelpInProgress.has(root)) {
         return formatTextHelp(cmd, helper)
     }
-    const activeArgv = commandActiveArgv.get(root) ?? process.argv
+    const activeArgv = commandActiveArgv.get(root) ?? []
     const isJsonHelp = resolveJsonHelpFlag(activeArgv, root)
     if (isJsonHelp) {
         return (
@@ -265,7 +265,7 @@ export function createProgram(): Command {
             writeErr: (str) => process.stderr.write(str),
             outputError: (str, write) => {
                 const redacted = formatCliError(str)
-                const activeArgv = commandActiveArgv.get(program) ?? process.argv
+                const activeArgv = commandActiveArgv.get(program) ?? []
                 void import('../utils/issue-logger.js')
                     .then(({ logAgentIssue }) => {
                         logAgentIssue({
@@ -291,12 +291,14 @@ export function createProgram(): Command {
 
     const origParseAsync = program.parseAsync.bind(program)
     program.parseAsync = async (argv?: readonly string[], parseOptions?: Parameters<Command['parseAsync']>[1]) => {
-        if (argv !== undefined) {
-            commandActiveArgv.set(
-                program,
-                parseOptions?.from === 'user' ? ['node', program.name(), ...argv] : argv
-            )
-        }
+        commandActiveArgv.set(
+            program,
+            argv === undefined
+                ? process.argv
+                : parseOptions?.from === 'user'
+                  ? ['node', program.name(), ...argv]
+                  : argv
+        )
         try {
             return await origParseAsync(argv, parseOptions)
         } finally {
@@ -306,12 +308,14 @@ export function createProgram(): Command {
 
     const origParse = program.parse.bind(program)
     program.parse = (argv?: readonly string[], parseOptions?: Parameters<Command['parse']>[1]) => {
-        if (argv !== undefined) {
-            commandActiveArgv.set(
-                program,
-                parseOptions?.from === 'user' ? ['node', program.name(), ...argv] : argv
-            )
-        }
+        commandActiveArgv.set(
+            program,
+            argv === undefined
+                ? process.argv
+                : parseOptions?.from === 'user'
+                  ? ['node', program.name(), ...argv]
+                  : argv
+        )
         try {
             return origParse(argv, parseOptions)
         } finally {

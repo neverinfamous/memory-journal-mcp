@@ -7,6 +7,7 @@ import {
     RELATIONSHIP_TYPE_KEYS,
     pickRecordField,
 } from '../../handlers/tools/schemas/constants-and-primitives.js'
+import { normalizeRelationshipTypeInput } from '../../handlers/tools/schemas/entry-constants.js'
 
 const POSITIVE_INT_RE = /^[1-9]\d*$/
 
@@ -21,6 +22,38 @@ export function createNullProtoRecord(): Record<string, unknown> {
     const out: Record<string, unknown> = {}
     Object.setPrototypeOf(out, null)
     return out
+}
+
+/** Recursively reject own forbidden prototype keys before Zod v4 `z.record()` silently strips `__proto__`. */
+export function assertNoForbiddenProtoKeys(
+    value: unknown,
+    source: string,
+    depth = 0,
+    seen = new WeakSet()
+): void {
+    if (typeof value !== 'object' || value === null) return
+    if (depth > 16) {
+        throw new ValidationError(`Nesting depth exceeds maximum limit (16) in ${source}.`)
+    }
+    if (seen.has(value)) return
+    seen.add(value)
+    if (Array.isArray(value)) {
+        for (const item of value) {
+            assertNoForbiddenProtoKeys(item, source, depth + 1, seen)
+        }
+        return
+    }
+    for (const key of Object.keys(value)) {
+        if (FORBIDDEN_PROTO_KEYS.has(key)) {
+            throw new ValidationError(`Forbidden key '${key}' in ${source}.`)
+        }
+        assertNoForbiddenProtoKeys(
+            Object.getOwnPropertyDescriptor(value, key)?.value,
+            source,
+            depth + 1,
+            seen
+        )
+    }
 }
 
 export function sanitizeProtoSafeRecord(obj: Record<string, unknown>, depth = 0): Record<string, unknown> {
@@ -52,18 +85,6 @@ export function sanitizeProtoSafeRecord(obj: Record<string, unknown>, depth = 0)
 const PASSED_STATUSES = ['passed', 'pass', 'success', 'ok', 'validated', 'valid', 'verified', 'true', '1']
 const FAILED_STATUSES = ['failed', 'fail', 'error', 'failing', 'false', '0']
 const NONE_STATUSES = ['none', 'null', 'undefined', 'skip', 'skipped', 'unknown', 'pending']
-
-const CLI_RELATION_TYPE_ALIASES: Readonly<Record<string, RelationshipType>> = {
-    resolves: 'resolved',
-    depends_on: 'blocked_by',
-    relates_to: 'references',
-    related_to: 'references',
-    duplicates: 'references',
-    builds_on: 'evolves_from',
-    continues: 'evolves_from',
-    evolves: 'evolves_from',
-    supersedes: 'evolves_from',
-}
 
 /** Enforce 1..50,000 non-empty content bounds matching MCP Create/UpdateEntrySchema. */
 export function validateCliEntryContent(content: string): void {
@@ -123,6 +144,7 @@ export function parseRelationshipArray(
                 `Invalid relationship at index ${String(index)} in ${source}: expected an object with target_id and relation_type.`
             )
         }
+        assertNoForbiddenProtoKeys(r, `${source}[${String(index)}]`)
         const rec = UNKNOWN_RECORD_SCHEMA.parse(r)
         const rawTarget = pickRecordField(rec, RELATIONSHIP_TARGET_KEYS)
         const trimmedTarget = typeof rawTarget === 'string' ? rawTarget.trim() : undefined
@@ -142,13 +164,8 @@ export function parseRelationshipArray(
             )
         }
         const rawRelType = pickRecordField(rec, RELATIONSHIP_TYPE_KEYS)
-        const trimmedRelType = typeof rawRelType === 'string' ? rawRelType.trim().toLowerCase() : ''
         const normalizedRelType =
-            typeof rawRelType === 'string'
-                ? Object.hasOwn(CLI_RELATION_TYPE_ALIASES, trimmedRelType)
-                    ? CLI_RELATION_TYPE_ALIASES[trimmedRelType]
-                    : rawRelType.trim()
-                : rawRelType
+            typeof rawRelType === 'string' ? normalizeRelationshipTypeInput(rawRelType) : rawRelType
         const relType = relationTypeSchema.safeParse(normalizedRelType)
         if (!relType.success) {
             throw new ValidationError(

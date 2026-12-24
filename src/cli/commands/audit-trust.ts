@@ -246,7 +246,8 @@ function resolveProbeDbAndWorkspace(
 }
 
 export async function resolveStagedAuditTrustInProcess(
-    request: StagedAuditTrustRequest
+    request: StagedAuditTrustRequest,
+    env: NodeJS.ProcessEnv = process.env
 ): Promise<StagedAuditTrustResult> {
     const prevLevel = logger.getLevel()
     logger.setLevel('error')
@@ -255,11 +256,14 @@ export async function resolveStagedAuditTrustInProcess(
             return fallbackResult()
         }
         const cwd = path.resolve(request.cwd)
-        const { dbPath, workspaceId, auditProfile, auditMatchers } = resolveProbeDbAndWorkspace({ ...request, cwd })
+        const { dbPath, workspaceId, auditProfile, auditMatchers } = resolveProbeDbAndWorkspace(
+            { ...request, cwd },
+            env
+        )
         if (dbPath === null || workspaceId === null || workspaceId === '' || workspaceId === '*') {
             return fallbackResult()
         }
-        const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, cwd)
+        const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, cwd, env)
         try {
             const db = new DatabaseAdapter(dbPath)
             try {
@@ -368,6 +372,7 @@ function directCliMode(): 'probe' | 'record' | 'query' | null {
             'stdin-json': { type: 'boolean' }
             'record-stdin-json': { type: 'boolean' }
             'query-runs-stdin-json': { type: 'boolean' }
+            help: { type: 'boolean'; short: 'h' }
         }
         strict: true
         allowPositionals: true
@@ -379,12 +384,20 @@ function directCliMode(): 'probe' | 'record' | 'query' | null {
                 'stdin-json': { type: 'boolean' },
                 'record-stdin-json': { type: 'boolean' },
                 'query-runs-stdin-json': { type: 'boolean' },
+                help: { type: 'boolean', short: 'h' },
             },
             strict: true,
             allowPositionals: true,
         })
     } catch {
         return writeDirectCliValidationError('Unknown argument passed to audit-trust CLI.')
+    }
+    if (parsed.values.help === true) {
+        process.stdout.write(
+            'Usage: audit-trust <--stdin-json | --record-stdin-json | --query-runs-stdin-json>\n' +
+                'Resolve staged audit trust, record an audit run, or query latest audit_runs via stdin JSON.\n'
+        )
+        return null
     }
     if (parsed.positionals.length > 0) {
         return writeDirectCliValidationError(

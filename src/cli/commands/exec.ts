@@ -10,6 +10,7 @@ import type { ToolHandlerConfig } from '../../types/index.js'
 import type { ServerContext } from '../../server/mcp-server/types.js'
 import { ConfigResolver } from '../../utils/config-resolver.js'
 import { findCanonicalRegistryKey } from '../../utils/workspace-resolver.js'
+import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from '../../utils/write-scope.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { dumpConfigAndExit } from '../dump-config.js'
@@ -35,9 +36,13 @@ function validateExecScope(
 ): { execWorkspaceId: string | undefined; explicitDefaultProject: boolean } {
     if (options.workspace?.trim() === '') {
         configErrors.push("Invalid --workspace '': expected a non-empty workspace identifier.")
+    } else if (options.workspace !== undefined && isForbiddenProjectKey(options.workspace)) {
+        configErrors.push("Invalid --workspace: forbidden identifier, control characters, or exceeds 255 characters.")
     }
     if (options.defaultWorkspaceId?.trim() === '') {
         configErrors.push("Invalid --default-workspace-id '': expected a non-empty workspace identifier.")
+    } else if (options.defaultWorkspaceId !== undefined && isForbiddenProjectKey(options.defaultWorkspaceId)) {
+        configErrors.push("Invalid --default-workspace-id: forbidden identifier, control characters, or exceeds 255 characters.")
     }
     if (options.workspace?.trim() === '*' || options.defaultWorkspaceId?.trim() === '*') {
         configErrors.push("Wildcard '*' is not allowed for --workspace or --default-workspace-id.")
@@ -69,13 +74,14 @@ function validateExecScope(
     return { execWorkspaceId, explicitDefaultProject }
 }
 
-function prepareExecServerOptions(options: ExecOptions, command: Command): PreparedExecConfig {
+async function prepareExecServerOptions(
+    options: ExecOptions,
+    command: Command
+): Promise<PreparedExecConfig | null> {
     let resolver: ConfigResolver
-    const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-    const configPath = options.config ?? (envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
     const configErrors: string[] = []
     try {
-        resolver = new ConfigResolver(command, options, configPath)
+        resolver = new ConfigResolver(command, options, options.config)
     } catch (err) {
         configErrors.push(err instanceof Error ? err.message : String(err))
         resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
@@ -93,7 +99,8 @@ function prepareExecServerOptions(options: ExecOptions, command: Command): Prepa
         process.exit(1)
     }
     if (options.dumpConfig === true) {
-        dumpConfigAndExit(dumpConfigPayload)
+        await dumpConfigAndExit(dumpConfigPayload)
+        return null
     }
     // Override config-sourced test databases for exec unless explicitly passed on the CLI
     if (options.testDb === undefined) serverOptions.testDbPath = undefined
@@ -205,8 +212,8 @@ async function cleanupExecResources(context: ServerContext): Promise<boolean> {
 }
 
 export async function execAction(scriptPath: string, options: ExecOptions, command: Command): Promise<void> {
-    const prepared = prepareExecServerOptions(options, command)
-    if (options.dumpConfig === true) return
+    const prepared = await prepareExecServerOptions(options, command)
+    if (prepared === null) return
     const { serverOptions, execWorkspaceId, explicitDefaultProject } = prepared
     const scriptContent = readExecScriptOrExit(scriptPath)
     const context = await initializeDependencies(serverOptions)

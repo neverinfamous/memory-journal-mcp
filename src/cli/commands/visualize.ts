@@ -7,8 +7,10 @@ import {
     assertSafeCliOutputFile,
     getCliCommandDb as getDb,
     resolveCliReadScope,
+    resolveCliServerOptions,
     writeSafeCliOutputFile,
 } from './db-helper.js'
+import { resolveCliQueryScope } from '../../utils/workspace-resolver.js'
 import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 
 export const visualizeSchema = visualizeOptionsSchema
@@ -110,21 +112,32 @@ export async function visualizeAction(
     options: z.infer<typeof visualizeSchema>,
     command: Command
 ): Promise<void> {
+    let preResolved: ReturnType<typeof resolveCliServerOptions> | undefined
     if (options.dumpConfig !== true) {
         try {
             assertCrossWorkspaceOnlyCliFlags(options)
             if (options.crossWorkspaceOnly !== true && options.workspace?.trim() === '') {
                 throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
             }
+            preResolved = resolveCliServerOptions(options, command)
             if (options.out !== undefined) {
-                await assertSafeCliOutputFile(options.out, '--out')
+                await assertSafeCliOutputFile(options.out, '--out', preResolved.serverOptions.allowedIoRoots)
+            }
+            if (options.crossWorkspaceOnly !== true) {
+                const trimmedWs = options.workspace?.trim()
+                resolveCliQueryScope(
+                    trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined,
+                    options.defaultProject,
+                    preResolved.serverOptions
+                )
             }
         } catch (e) {
             process.stderr.write(`Visualize failed: ${formatCliError(e)}\n`)
-            process.exit(1)
+            process.exitCode = 1
+            return
         }
     }
-    const { db, serverOptions } = await getDb(options, command)
+    const { db, serverOptions } = await getDb(options, command, { preResolved })
     let failed = false
     try {
         const { workspaceId, projectNumber } = resolveVisualizeCliScope(db, serverOptions, options)
@@ -144,7 +157,12 @@ export async function visualizeAction(
 
         const outPath =
             options.out !== undefined
-                ? await writeSafeCliOutputFile(options.out, '--out', mermaid)
+                ? await writeSafeCliOutputFile(
+                      options.out,
+                      '--out',
+                      mermaid,
+                      serverOptions.allowedIoRoots
+                  )
                 : undefined
         writeVisualizeOutput(outPath, isVisualizeJsonOutput(options, command), mermaid, graph)
     } catch (e) {
@@ -154,6 +172,6 @@ export async function visualizeAction(
         db.close()
     }
     if (failed) {
-        process.exit(1)
+        process.exitCode = 1
     }
 }

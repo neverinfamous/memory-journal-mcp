@@ -94,7 +94,12 @@ export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>
         const rawDest =
             options.dest ?? path.resolve(path.dirname(serverOptions.dbPath), 'backups', defaultName)
         const jsonPayload = JSON.stringify({ exportedAt: new Date().toISOString(), count: entries.length, entries }, null, 2)
-        const destPath = await writeSafeCliOutputFile(rawDest, '--dest', jsonPayload)
+        const destPath = await writeSafeCliOutputFile(
+            rawDest,
+            '--dest',
+            jsonPayload,
+            serverOptions.allowedIoRoots
+        )
         const filename = path.basename(destPath)
         const sizeBytes = Buffer.byteLength(jsonPayload, 'utf-8')
 
@@ -150,14 +155,19 @@ export async function exportMarkdownAction(options: z.infer<typeof exportMarkdow
             ...(e.projectNumber !== undefined && e.projectNumber !== null ? { projectNumber: e.projectNumber } : {}),
         }))
 
-        const result = await exportEntriesToMarkdown(exportable, resolvedDir, db, [resolvedDir])
-        writeCliResult(
-            result,
-            options.json,
-            result.success
-                ? `Markdown export finished (${String(result.exported_count)} entries).`
-                : `Markdown export failed (${String((result.errors ?? []).length)} errors).`
-        )
+        const effectiveRoots =
+            serverOptions.allowedIoRoots !== undefined && serverOptions.allowedIoRoots.length > 0
+                ? serverOptions.allowedIoRoots
+                : [resolvedDir]
+        const result = await exportEntriesToMarkdown(exportable, resolvedDir, db, effectiveRoots)
+        const summary = result.success
+            ? `Markdown export finished (${String(result.exported_count)} entries).`
+            : `Markdown export failed (${String((result.errors ?? []).length)} errors).`
+        if (!result.success && options.json === false) {
+            process.stderr.write(`${summary}\n`)
+        } else {
+            writeCliResult(result, options.json, summary)
+        }
         if (!result.success) {
             process.exitCode = 1
         }
@@ -204,6 +214,10 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
         )
         vectorManager = new VectorSearchManagerCtor(db, { modelName: serverOptions.embeddingModel })
 
+        const effectiveRoots =
+            serverOptions.allowedIoRoots !== undefined && serverOptions.allowedIoRoots.length > 0
+                ? serverOptions.allowedIoRoots
+                : [resolvedDir]
         const result = await importMarkdownEntries(
             resolvedDir,
             db,
@@ -214,16 +228,17 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
                 config: serverOptions,
             },
             vectorManager,
-            [resolvedDir]
+            effectiveRoots
         )
 
-        writeCliResult(
-            result,
-            options.json,
-            result.success
-                ? `Markdown import finished (${String(result.created)} created, ${String(result.updated)} updated, ${String(result.skipped)} skipped).`
-                : `Markdown import failed (${String(result.errors.length)} errors).`
-        )
+        const summary = result.success
+            ? `Markdown import finished (${String(result.created)} created, ${String(result.updated)} updated, ${String(result.skipped)} skipped).`
+            : `Markdown import failed (${String(result.errors.length)} errors).`
+        if (!result.success && options.json === false) {
+            process.stderr.write(`${summary}\n`)
+        } else {
+            writeCliResult(result, options.json, summary)
+        }
         if (!result.success) {
             process.exitCode = 1
         }
@@ -278,7 +293,8 @@ export async function importExternalAction(options: z.infer<typeof importExterna
         const { parsedFiles, errors } = await collectExternalMarkdownFiles(
             resolvedDir,
             options.format,
-            options.limit ?? 500
+            options.limit ?? 500,
+            serverOptions.allowedIoRoots
         )
 
         const result = await processImportBatch(
@@ -295,13 +311,14 @@ export async function importExternalAction(options: z.infer<typeof importExterna
             result.success = false
             result.errors.push(...errors)
         }
-        writeCliResult(
-            result,
-            options.json,
-            result.success
-                ? `External import finished (${String(result.created)} created, ${String(result.updated)} updated, ${String(result.skipped)} skipped).`
-                : `External import failed (${String(result.errors.length)} errors).`
-        )
+        const summary = result.success
+            ? `External import finished (${String(result.created)} created, ${String(result.updated)} updated, ${String(result.skipped)} skipped).`
+            : `External import failed (${String(result.errors.length)} errors).`
+        if (!result.success && options.json === false) {
+            process.stderr.write(`${summary}\n`)
+        } else {
+            writeCliResult(result, options.json, summary)
+        }
         if (!result.success) {
             process.exitCode = 1
         }

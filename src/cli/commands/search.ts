@@ -2,10 +2,25 @@ import type { Command } from 'commander'
 import { type z } from 'zod'
 import { searchOptionsSchema } from '../schemas.js'
 import { isRecord } from '../../utils/type-guards.js'
-import { getCliCommandDb as getDb, resolveCliReadScope } from './db-helper.js'
+import { getCliCommandDb as getDb, resolveCliReadScope, resolveCliServerOptions } from './db-helper.js'
+import { resolveCliQueryScope } from '../../utils/workspace-resolver.js'
 import { formatCliError, writeCliResult } from './cli-output.js'
 
 export const searchSchema = searchOptionsSchema
+
+function preValidateSearchScope(
+    options: z.infer<typeof searchSchema>,
+    command: Command
+): ReturnType<typeof resolveCliServerOptions> {
+    const preResolved = resolveCliServerOptions(options, command)
+    const trimmedWs = options.workspace?.trim()
+    resolveCliQueryScope(
+        trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined,
+        options.defaultProject,
+        preResolved.serverOptions
+    )
+    return preResolved
+}
 
 export async function searchAction(query: string | undefined, options: z.infer<typeof searchSchema>, command: Command): Promise<void> {
     if (options.dumpConfig === true) {
@@ -28,7 +43,15 @@ export async function searchAction(query: string | undefined, options: z.infer<t
         process.exit(1);
     }
 
-    const { db, serverOptions } = await getDb(options, command)
+    let preResolved: ReturnType<typeof resolveCliServerOptions>
+    try {
+        preResolved = preValidateSearchScope(options, command)
+    } catch (e) {
+        process.stderr.write(`Search failed: ${formatCliError(e)}\n`)
+        process.exitCode = 1
+        return
+    }
+    const { db, serverOptions } = await getDb(options, command, { preResolved })
     let failed = false
     let vectorManager: { dispose: () => Promise<void> } | undefined
 
@@ -79,6 +102,6 @@ export async function searchAction(query: string | undefined, options: z.infer<t
         db.close()
     }
     if (failed) {
-        process.exit(1)
+        process.exitCode = 1
     }
 }

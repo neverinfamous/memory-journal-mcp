@@ -32,12 +32,10 @@ export function resolveCliServerOptions(
     }
 
     let resolver: ConfigResolver
-    const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-    const configPath = options.config ?? (envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
     const configErrors: string[] = []
 
     try {
-        resolver = new ConfigResolver(command, options, configPath)
+        resolver = new ConfigResolver(command, options, options.config)
     } catch (err) {
         configErrors.push(formatCliError(err))
         resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
@@ -77,7 +75,7 @@ export async function getCliCommandDb(
     // [INVARIANT] `--dump-config` is answered before any database is opened.
     if (options['dumpConfig'] === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
-        dumpConfigAndExit(dumpConfigPayload ?? serverOptions, { exit: failExit })
+        await dumpConfigAndExit(dumpConfigPayload ?? serverOptions, { exit: failExit })
         return failExit(0)
     }
 

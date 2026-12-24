@@ -115,6 +115,12 @@ export function resolveImportWriteScope(
         )
     }
 
+    if (
+        options.workspace === undefined &&
+        serverOptions.defaultWorkspaceId?.trim() === '*'
+    ) {
+        throw new Error("Workspace '*' cannot be used for import writes")
+    }
     const configuredDefaultWs = concreteImportWorkspace(serverOptions.defaultWorkspaceId)
     if (
         dirMatch === undefined &&

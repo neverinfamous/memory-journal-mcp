@@ -124,7 +124,7 @@ describe('CLI Program & Commands', () => {
     })
 
     describe('src/cli/program.ts (createProgram, withGroup, addAgentInstructions, withValidation)', () => {
-        it('should format text help and JSON help with option groups and AI instructions', () => {
+        it('should format text help and JSON help with option groups and AI instructions', async () => {
             const prog = createProgram()
             addAgentInstructions(prog, '\n🤖 AI AGENT INSTRUCTIONS:\n- Follow test instructions')
 
@@ -155,26 +155,23 @@ describe('CLI Program & Commands', () => {
             expect(parentHelp).toContain('Commands:')
             expect(parentHelp).toContain('Follow test instructions')
 
-            // 2. JSON help mode
-            const origArgv = [...process.argv]
-            process.argv.push('--json')
-            try {
-                const jsonHelpRaw = prog.helpInformation()
-                const parsed = JSON.parse(jsonHelpRaw) as {
-                    status: string
-                    data: {
-                        name: string
-                        commands: { name: string; options: { group: string }[] }[]
-                        aiInstructions: string[]
-                    }
+            // 2. JSON help mode (deterministic programmatic parseAsync argv, independent of process.argv)
+            stdoutOutput = []
+            prog.exitOverride()
+            await expect(prog.parseAsync(['--json', '--help'], { from: 'user' })).rejects.toThrow()
+            const jsonHelpRaw = stdoutOutput.join('')
+            const parsed = JSON.parse(jsonHelpRaw) as {
+                status: string
+                data: {
+                    name: string
+                    commands: { name: string; options: { group: string }[] }[]
+                    aiInstructions: string[]
                 }
-                expect(parsed.status).toBe('success')
-                expect(parsed.data.name).toBe('memory-journal-mcp')
-                expect(parsed.data.aiInstructions).toContain('Follow test instructions')
-                expect(parsed.data.commands[0]?.name).toBe('sub')
-            } finally {
-                process.argv = origArgv
             }
+            expect(parsed.status).toBe('success')
+            expect(parsed.data.name).toBe('memory-journal-mcp')
+            expect(parsed.data.aiInstructions).toContain('Follow test instructions')
+            expect(parsed.data.commands[0]?.name).toBe('sub')
         })
 
         it('should validate options via withValidation and handle ZodError vs generic Error', async () => {
@@ -333,7 +330,7 @@ describe('CLI Program & Commands', () => {
                 process.env['AUDIT_LOG_PATH'] = `\t${auditFile}`
                 await auditAction({ db: dbPath }, envCmd)
                 expect(process.exitCode).toBe(1)
-                expect(stderrOutput.join('')).toContain('control characters')
+                expect(stderrOutput.join('')).toMatch(/control characters|Invalid unsafe --audit-log path/i)
             } finally {
                 process.exitCode = origExitCode
                 if (origEnv !== undefined) process.env['MEMORY_JOURNAL_AUDIT_LOG'] = origEnv

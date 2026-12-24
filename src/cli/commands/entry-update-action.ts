@@ -130,7 +130,7 @@ async function preValidateAndOpenUpdateDb(
         trimmedTargetWs,
         rawWorkspaceOpt
     )
-    const opened = await getDb(options, command, { preResolved })
+    const opened = await getDb(options, command, { throwOnExit: true, preResolved })
     return { db: opened.db, config: opened.config, preParsedContent }
 }
 

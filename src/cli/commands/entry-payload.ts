@@ -16,6 +16,7 @@ import type { BaseEntryOptionsSchema } from '../schemas.js'
 import { readBoundedCliInputFile, readPipedStdinWithTimeout } from './cli-input-reader.js'
 import { CliExitError, getCliCommandDb } from './db-core.js'
 import {
+    assertNoForbiddenProtoKeys,
     createNullProtoRecord,
     sanitizeProtoSafeRecord,
 } from './entry-payload-parsers.js'
@@ -188,12 +189,14 @@ export function parseFrontmatter(rawContent: string): {
         if (parsed === null || parsed === undefined) {
             return { frontmatter: createNullProtoRecord(), body }
         }
+        assertNoForbiddenProtoKeys(parsed, 'frontmatter')
         const parsedRec = UNKNOWN_RECORD_SCHEMA.safeParse(parsed)
         if (!parsedRec.success) {
             return { frontmatter: createNullProtoRecord(), body: rawContent }
         }
         return { frontmatter: sanitizeProtoSafeRecord(parsedRec.data), body }
     } catch (err) {
+        if (err instanceof ValidationError) throw err
         logger.debug('Frontmatter YAML parse failed; treating as body content', {
             module: 'CLIEntryPayload',
             error: err instanceof Error ? err.message : String(err),
@@ -275,6 +278,7 @@ export function parseMetadata(metadataFile: unknown): Record<string, unknown> {
         )
     }
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        assertNoForbiddenProtoKeys(parsed, '--metadata')
         return sanitizeProtoSafeRecord(UNKNOWN_RECORD_SCHEMA.parse(parsed))
     }
     throw new ValidationError('Failed to parse --metadata JSON: expected a JSON object')

@@ -49,8 +49,11 @@ function readSafeOptionalDbPath(value: unknown, label: string): string | undefin
     if (value.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(value)) {
         throw new ValidationError(`Unsafe ${label} rejected.`)
     }
-    const trimmed = value.trim()
-    return trimmed !== '' ? trimmed : undefined
+    if (value.trim() === '') return undefined
+    if (value !== ':memory:' && !isSafeCliPath(value)) {
+        throw new ValidationError(`Unsafe ${label} rejected.`)
+    }
+    return value.trim()
 }
 
 export interface QueryRunsLatestSummary {
@@ -117,14 +120,43 @@ function parseQueryRunsInput(raw: unknown): ParsedQueryRunsInput {
     if (raw['cwd'] !== undefined && typeof raw['cwd'] !== 'string') {
         throw new ValidationError('cwd must be a string.')
     }
-    const rawCwd =
-        typeof raw['cwd'] === 'string'
-            ? assertSafeRawQueryString(raw['cwd'], 'cwd', MAX_CLI_PATH_LENGTH)
-            : process.cwd()
-    if (rawCwd.length === 0 || !isSafeCliPath(rawCwd)) throw new ValidationError('Unsafe cwd rejected.')
-    const rawCfg = readOptionalPairString(raw, 'config_path', 'configPath', MAX_CLI_PATH_LENGTH)
-    if (rawCfg !== undefined && (rawCfg.length === 0 || !isSafeCliPath(rawCfg))) {
-        throw new ValidationError('Unsafe config_path rejected.')
+    const rawCwdInput = typeof raw['cwd'] === 'string' ? raw['cwd'] : process.cwd()
+    if (
+        rawCwdInput.length > MAX_CLI_PATH_LENGTH ||
+        PROJECT_KEY_CONTROL_CHAR_RE.test(rawCwdInput) ||
+        !isSafeCliPath(rawCwdInput)
+    ) {
+        throw new ValidationError('Unsafe cwd rejected.')
+    }
+    const rawCwd = rawCwdInput.trim()
+    if (rawCwd.length === 0) throw new ValidationError('Unsafe cwd rejected.')
+    const snakeCfg = raw['config_path']
+    const camelCfg = raw['configPath']
+    if (snakeCfg !== undefined && typeof snakeCfg !== 'string') {
+        throw new ValidationError('config_path must be a string.')
+    }
+    if (camelCfg !== undefined && typeof camelCfg !== 'string') {
+        throw new ValidationError('configPath must be a string.')
+    }
+    const rawCfgInput = snakeCfg ?? camelCfg
+    if (
+        snakeCfg !== undefined &&
+        camelCfg !== undefined &&
+        snakeCfg.trim() !== camelCfg.trim()
+    ) {
+        throw new ValidationError('Conflicting config_path and configPath values.')
+    }
+    let rawCfg: string | undefined
+    if (rawCfgInput !== undefined) {
+        if (
+            rawCfgInput.length > MAX_CLI_PATH_LENGTH ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(rawCfgInput) ||
+            !isSafeCliPath(rawCfgInput)
+        ) {
+            throw new ValidationError('Unsafe config_path rejected.')
+        }
+        rawCfg = rawCfgInput.trim()
+        if (rawCfg.length === 0) throw new ValidationError('Unsafe config_path rejected.')
     }
     const rawKind = readOptionalPairString(raw, 'audit_kind', 'auditKind', 64) ?? 'test-audit'
     if (!AUDIT_PROFILE_SLUG_RE.test(rawKind)) {
@@ -212,18 +244,19 @@ function formatQueryError(err: unknown): ReturnType<typeof formatHandlerError> {
 }
 
 export async function queryAuditRunsFromPayload(
-    raw: unknown
+    raw: unknown,
+    env: NodeJS.ProcessEnv = process.env
 ): Promise<QueryRunsResponse | ReturnType<typeof formatHandlerError>> {
     const prevLevel = logger.getLevel()
     logger.setLevel('error')
     try {
         const parsed = parseQueryRunsInput(raw)
-        const { dbPath, registry } = resolveQueryDbAndRegistry(parsed.cwd, parsed.configPath)
+        const { dbPath, registry } = resolveQueryDbAndRegistry(parsed.cwd, parsed.configPath, env)
         const targetWorkspaces =
             parsed.workspaces.length > 0 ? parsed.workspaces : Object.keys(registry ?? {})
         const db = new DatabaseAdapter(dbPath)
         try {
-            const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, parsed.cwd)
+            const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, parsed.cwd, env)
             try {
                 await db.initialize()
             } finally {
