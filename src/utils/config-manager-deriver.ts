@@ -122,7 +122,10 @@ function mergeRegistryLayers(
     ].filter((r): r is Record<string, StructuralRegistryEntry> => r !== undefined)
     const first = layers[0]
     if (first === undefined) return undefined
-    let acc: Record<string, StructuralRegistryEntry> = first
+    let acc: Record<string, StructuralRegistryEntry> =
+        layers.length === 1 && first === state.runtime.runtimeVisibleRegistry
+            ? mergeLiveAndDiskRegistry(first, createNullProtoRecord<StructuralRegistryEntry>())
+            : first
     for (let i = 1; i < layers.length; i++) {
         const nextLayer = layers[i]
         if (nextLayer !== undefined) {

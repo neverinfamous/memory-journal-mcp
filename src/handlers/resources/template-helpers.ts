@@ -5,7 +5,10 @@
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { JournalEntry } from '../../types/index.js'
 import { parseSessionCommitContext } from '../../types/auto-context.js'
-import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
+import {
+    isEffectiveNetworkTransport,
+    resolveEffectiveProjectRegistry,
+} from '../../utils/workspace-resolver.js'
 import {
     getGitHubIntegration,
     type GitHubIntegration,
@@ -46,7 +49,7 @@ export function resolveProjectScope(
         context.runtime,
         context.briefingConfig?.allowedIoRoots
     )
-    const fallbackCwd = context.runtime?.networkTransport === true ? undefined : process.cwd()
+    const fallbackCwd = isEffectiveNetworkTransport(context.runtime) ? undefined : process.cwd()
     if (registry !== undefined && Object.keys(registry).length > 0) {
         const matches = Object.entries(registry).filter(
             ([, entry]) => entry.project_number === projectNumber
@@ -132,7 +135,7 @@ export function resolveCommitGithub(
     if (scope.repoPath !== undefined) {
         return getGitHubIntegration(scope.repoPath, context.runtime)
     }
-    if (scope.hasRegistry || context.runtime?.networkTransport === true) {
+    if (scope.hasRegistry || isEffectiveNetworkTransport(context.runtime)) {
         return undefined
     }
     return context.github ?? undefined

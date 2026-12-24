@@ -14,7 +14,10 @@ import {
     parseAuditProfileArray,
 } from '../../../utils/project-registry-guards.js'
 import { isRecord } from '../../../utils/type-guards.js'
-import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
+import {
+    isEffectiveNetworkTransport,
+    resolveEffectiveProjectRegistry,
+} from '../../../utils/workspace-resolver.js'
 import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit-section.js'
 import {
     applyDefaultsChange,
@@ -175,18 +178,19 @@ function toProjectRegistryMap(
         }
         rawMap[key] = Object.freeze(entry)
     }
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     const filtered =
         filterRegistryForNetworkTransport(
             rawMap,
-            context.config?.runtime?.networkTransport === true,
-            context.config?.allowedIoRoots
+            isNetwork,
+            isNetwork ? (context.config?.allowedIoRoots ?? []) : undefined
         ) ?? rawMap
     return Object.freeze(filtered)
 }
 
 function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
     const cfgMgr = context.config?.runtime?.configManager
-    const isNetwork = context.config?.runtime?.networkTransport === true
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     return {
         getConfigFilePath: (): string | undefined =>
             cfgMgr instanceof ConfigManager ? cfgMgr.getConfigFilePath() : undefined,
@@ -195,7 +199,9 @@ function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
             : {}),
         networkTransport: isNetwork,
         findHiddenNetworkConflict: (name, projectNumber): string | undefined => {
-            if (!isNetwork || !(cfgMgr instanceof ConfigManager)) return undefined
+            if (!isEffectiveNetworkTransport(context.config?.runtime) || !(cfgMgr instanceof ConfigManager)) {
+                return undefined
+            }
             const conflict = cfgMgr.findHiddenNetworkScopeConflict(name, projectNumber)
             if (conflict === undefined) return undefined
             return conflict.kind === 'workspace_id'

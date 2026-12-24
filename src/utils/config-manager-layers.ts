@@ -245,13 +245,18 @@ function resolveInitialCliInputs(
         : toolFilterFromFile
           ? undefined
           : initialConfig.rawToolFilter
+    const roots = explicitCliEnvBaseline?.registryAllowedRoots
+    const effectiveDiskReg =
+        disk.unfilteredProjectRegistry !== undefined && roots !== undefined
+            ? filterRegistryForNetworkTransport(disk.unfilteredProjectRegistry, true, roots)
+            : disk.unfilteredProjectRegistry
     const cliUnfilteredReg: Record<string, StructuralRegistryEntry> | undefined = hasExplicitCliFields
         ? explicitCliEnvBaseline.projectRegistry
-        : disk.unfilteredProjectRegistry !== undefined
+        : effectiveDiskReg !== undefined
           ? initialConfig.briefingConfig.projectRegistry !== undefined &&
             !areProjectRegistriesEqual(
                 initialConfig.briefingConfig.projectRegistry,
-                disk.unfilteredProjectRegistry
+                effectiveDiskReg
             )
               ? initialConfig.briefingConfig.projectRegistry
               : undefined

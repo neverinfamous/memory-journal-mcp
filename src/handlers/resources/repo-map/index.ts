@@ -17,8 +17,10 @@ import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { ConfigManager } from '../../../utils/config-manager.js'
 import { isValidProjectPath } from '../../../utils/project-registry-guards.js'
 import {
+    isEffectiveNetworkTransport,
     type loadProjectRegistryFromConfig,
     resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
 } from '../../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
@@ -170,7 +172,7 @@ interface ResolvedRepoTarget {
  * the "no local path" guidance and must configure a registry `path`).
  */
 function localCwdPath(context: ResourceContext): { repoPath?: string | undefined } {
-    return context.runtime?.networkTransport === true ? {} : { repoPath: process.cwd() }
+    return isEffectiveNetworkTransport(context.runtime) ? {} : { repoPath: process.cwd() }
 }
 
 function resolveFallbackRepoMapTarget(
@@ -214,7 +216,7 @@ function resolveFallbackRepoMapTarget(
     }
 
     if (
-        context.runtime?.networkTransport !== true &&
+        !isEffectiveNetworkTransport(context.runtime) &&
         !hasRegistry &&
         path.basename(process.cwd()).toLowerCase() === trimmed.toLowerCase()
     ) {
@@ -274,8 +276,8 @@ function resolveExplicitRepoMapTarget(
             ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
         }
     }
-    if (context.runtime?.networkTransport === true && parsedNum === undefined) {
-        const mgr = context.runtime.configManager
+    if (isEffectiveNetworkTransport(context.runtime) && parsedNum === undefined) {
+        const mgr = context.runtime?.configManager
         const isRestricted =
             context.isRestrictedNetworkProjectSlug?.(trimmed) === true ||
             (mgr instanceof ConfigManager && mgr.hasRestrictedNetworkProjectKey(trimmed)) ||
@@ -306,6 +308,14 @@ function resolveRepoMapTarget(
     repo: string | undefined
 ): ResolvedRepoTarget {
     const unfilteredRegistry = context.briefingConfig?.projectRegistry
+    const safeBriefingConfig = sanitizeScopeConfigForNetwork(
+        context.briefingConfig,
+        context.runtime
+    )
+    const safeContext: ResourceContext =
+        safeBriefingConfig === context.briefingConfig
+            ? context
+            : { ...context, briefingConfig: safeBriefingConfig }
     const registry = resolveEffectiveProjectRegistry(
         unfilteredRegistry,
         context.runtime,
@@ -314,7 +324,7 @@ function resolveRepoMapTarget(
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
 
     if (repo === undefined) {
-        const ws = resourceWorkspace(context)
+        const ws = resourceWorkspace(safeContext)
         if (ws === '*' || isForbiddenProjectKey(ws)) {
             throw new ProtocolError(
                 ProtocolErrorCode.InvalidParams,
@@ -326,14 +336,15 @@ function resolveRepoMapTarget(
         const matched = exactRegistryKey(ws, registry)
         if (matched !== undefined && registry !== undefined) {
             const entry = registry[matched]
-            const projectNumber = entry?.project_number ?? resourceProjectNumber(context, matched)
+            const projectNumber =
+                entry?.project_number ?? resourceProjectNumber(safeContext, matched)
             return {
                 workspaceId: matched,
                 ...(projectNumber !== undefined ? { projectNumber } : {}),
                 ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
             }
         }
-        const projectNumber = resourceProjectNumber(context, ws)
+        const projectNumber = resourceProjectNumber(safeContext, ws)
         return {
             workspaceId: ws,
             ...(projectNumber !== undefined ? { projectNumber } : {}),
@@ -341,7 +352,13 @@ function resolveRepoMapTarget(
         }
     }
 
-    return resolveExplicitRepoMapTarget(context, repo, registry, hasRegistry, unfilteredRegistry)
+    return resolveExplicitRepoMapTarget(
+        safeContext,
+        repo,
+        registry,
+        hasRegistry,
+        unfilteredRegistry
+    )
 }
 
 function queryLiveAnchors(
@@ -402,7 +419,7 @@ export async function buildRepoMapResourceMarkdown(
         options,
         anchors,
         allowedIoRoots: context.briefingConfig?.allowedIoRoots,
-        enforceAllowedRoots: context.runtime?.networkTransport === true,
+        enforceAllowedRoots: isEffectiveNetworkTransport(context.runtime),
     })
 }
 

@@ -237,7 +237,7 @@ export function normalizeSingleConfigLayer(layer: Record<string, unknown>): Reco
     const obj: Record<string, unknown> = { ...layer }
     reconcileDynamicConfigKeyAliases(obj)
 
-    if ('project_number' in obj) {
+    if (Object.hasOwn(obj, 'project_number')) {
         normalizeConfigProjectNumber(obj)
     }
     return obj
@@ -276,7 +276,7 @@ export function preprocessUpdateConfig(val: unknown): unknown {
     if (!isRecord(val)) return val
     const obj = unwrapAndNormalizeConfigLayers(val)
     for (const key of UPDATE_CONFIG_NOISE_KEYS) {
-        if (key in obj) {
+        if (Object.hasOwn(obj, key)) {
             Reflect.deleteProperty(obj, key)
         }
     }

@@ -141,7 +141,16 @@ function parseQueryRunsInput(raw: unknown): ParsedQueryRunsInput {
     if (camelCfg !== undefined && typeof camelCfg !== 'string') {
         throw new ValidationError('configPath must be a string.')
     }
-    const rawCfgInput = snakeCfg ?? camelCfg
+    for (const candidate of [snakeCfg, camelCfg]) {
+        if (
+            candidate !== undefined &&
+            (candidate.length > MAX_CLI_PATH_LENGTH ||
+                PROJECT_KEY_CONTROL_CHAR_RE.test(candidate) ||
+                !isSafeCliPath(candidate))
+        ) {
+            throw new ValidationError('Unsafe config_path rejected.')
+        }
+    }
     if (
         snakeCfg !== undefined &&
         camelCfg !== undefined &&
@@ -149,15 +158,9 @@ function parseQueryRunsInput(raw: unknown): ParsedQueryRunsInput {
     ) {
         throw new ValidationError('Conflicting config_path and configPath values.')
     }
+    const rawCfgInput = snakeCfg ?? camelCfg
     let rawCfg: string | undefined
     if (rawCfgInput !== undefined) {
-        if (
-            rawCfgInput.length > MAX_CLI_PATH_LENGTH ||
-            PROJECT_KEY_CONTROL_CHAR_RE.test(rawCfgInput) ||
-            !isSafeCliPath(rawCfgInput)
-        ) {
-            throw new ValidationError('Unsafe config_path rejected.')
-        }
         rawCfg = rawCfgInput.trim()
         if (rawCfg.length === 0) throw new ValidationError('Unsafe config_path rejected.')
     }

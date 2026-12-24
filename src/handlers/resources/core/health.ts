@@ -8,6 +8,7 @@ import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/
 import { isRecord } from '../../../utils/type-guards.js'
 import { logger } from '../../../utils/logger.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 import type { VectorRebuildProgress } from '../../../vector/vector-search-manager/types.js'
 import { isTeamFilterAllowed } from '../../tools/search/team-search-helpers.js'
 import { canReadTeamEntriesRbac } from '../../tools/team/rbac.js'
@@ -121,7 +122,7 @@ function collectMetricsSummary(runtime: ResourceContext['runtime']): {
 function canExposeTeamHealthDetails(context: ResourceContext, isAdmin: boolean): boolean {
     if (isAdmin) return true
     const auth = getAuthContext()
-    const isNetwork = context.runtime?.networkTransport === true
+    const isNetwork = isEffectiveNetworkTransport(context.runtime)
     if (auth !== undefined || isNetwork) {
         if (auth?.authenticated !== true) return false
         const granted = getGrantedAuthScopes(auth)
@@ -153,7 +154,7 @@ function handleHealthResource(uri: string, context: ResourceContext): ResourceRe
         auth?.authenticated === true &&
         (hasScope(grantedScopes, SCOPES.ADMIN) || hasScope(grantedScopes, SCOPES.FULL))
     // [BOUNDARY] Collapse host DB/backup paths to basenames for non-admin callers on network transports to prevent filesystem layout disclosure.
-    const collapseNetworkPaths = context.runtime?.networkTransport === true && !isAdmin
+    const collapseNetworkPaths = isEffectiveNetworkTransport(context.runtime) && !isAdmin
     const dbHealth = sanitizeHealthStatusPaths(context.db.getHealthStatus(), collapseNetworkPaths)
     const vectorIndex = collectVectorHealth(context.vectorManager)
     const totalTools = getTotalToolCount()

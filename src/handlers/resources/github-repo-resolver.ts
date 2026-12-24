@@ -8,6 +8,7 @@ import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import {
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 import {
@@ -235,9 +236,9 @@ export async function resolveGitHubRepo(
     const trimmedTarget = targetRepo?.trim()
     const hasExplicitTarget =
         targetRepo !== undefined && trimmedTarget !== undefined && trimmedTarget !== ''
-    // [BOUNDARY]: Suppress default github when networkTransport === true and targetRepo is omitted to prevent host-CWD repo leakage over HTTP.
+    // [BOUNDARY]: Suppress default github when effective network transport is active (`isEffectiveNetworkTransport(runtime)`) and targetRepo is omitted to prevent host-CWD repo leakage over HTTP.
     let activeGithub =
-        !hasExplicitTarget && runtime?.networkTransport === true ? undefined : github
+        !hasExplicitTarget && isEffectiveNetworkTransport(runtime) ? undefined : github
     let expectedOwner: string | undefined
     let registryKey: string | undefined
     if (hasExplicitTarget) {

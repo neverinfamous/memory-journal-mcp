@@ -4,6 +4,7 @@ import { isFilterEffectivelyReadOnly } from '../../../filtering/tool-filter.js'
 import { logger } from '../../../utils/logger.js'
 import { filterRegistryForNetworkTransport } from '../../../utils/project-registry-guards.js'
 import {
+    isEffectiveNetworkTransport,
     loadProjectRegistryFromConfig,
     sanitizeScopeConfigForNetwork,
     setActiveSessionProject,
@@ -172,7 +173,7 @@ const ALLOWED_AGENT_CONTEXT_QUERY_KEYS = new Set(['pin_session', 'session_id'])
 
 function handleAgentContextResource(uri: string, context: ResourceContext): ResourceResult {
     const config = sanitizeScopeConfigForNetwork(context?.briefingConfig, context?.runtime)
-    const isNetwork = context?.runtime?.networkTransport === true
+    const isNetwork = isEffectiveNetworkTransport(context?.runtime)
     const fallbackRegistry = filterRegistryForNetworkTransport(
         config?.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
         isNetwork,

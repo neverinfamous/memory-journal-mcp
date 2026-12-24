@@ -413,26 +413,18 @@ export async function readContainedBoundedFileAsync(
     return readOpenedBoundedFileAsync(realTarget, maxBytes, mode)
 }
 
-/** Read `.test-output/health-status.json` `ok` flag (null when absent/invalid). */
+/** Read `.test-output/health-status.json` `ok` flag (null when absent; throws on transient read/parse errors). */
 export async function readLocalCheckAsync(root: string | null): Promise<boolean | null> {
     if (root === null) return null
-    try {
-        const content = await readContainedBoundedFileAsync(
-            root,
-            ['.test-output', 'health-status.json'],
-            16_384,
-            'exact'
-        )
-        if (content === null) return null
-        const parsed: unknown = JSON.parse(content)
-        return isRecord(parsed) && typeof parsed['ok'] === 'boolean' ? parsed['ok'] : null
-    } catch (error: unknown) {
-        logger.debug('Failed to read or parse .test-output/health-status.json', {
-            module: 'BRIEFING',
-            error: error instanceof Error ? error.message : String(error),
-        })
-        return null
-    }
+    const content = await readContainedBoundedFileAsync(
+        root,
+        ['.test-output', 'health-status.json'],
+        16_384,
+        'exact'
+    )
+    if (content === null) return null
+    const parsed: unknown = JSON.parse(content)
+    return isRecord(parsed) && typeof parsed['ok'] === 'boolean' ? parsed['ok'] : null
 }
 
 /** Async non-blocking repository indicator probe for briefing system summary. */
@@ -444,7 +436,13 @@ export async function readRepoIndicatorsAsync(root: string | null): Promise<{
     if (root === null) return { hasCodeMap: false, codeMapPath: null, localCheck: null }
     const [codeMapPath, localCheck] = await Promise.all([
         readCodeMapPathAsync(root),
-        readLocalCheckAsync(root),
+        readLocalCheckAsync(root).catch((error: unknown) => {
+            logger.debug('Failed to read or parse .test-output/health-status.json', {
+                module: 'BRIEFING',
+                error: error instanceof Error ? error.message : String(error),
+            })
+            return null
+        }),
     ])
     return { hasCodeMap: codeMapPath !== null, codeMapPath, localCheck }
 }

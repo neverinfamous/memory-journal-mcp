@@ -40,7 +40,7 @@ import { isRecord } from '../../utils/type-guards.js'
 import type { ProgressContext } from '../../utils/progress-utils.js'
 import { getRequestContext, requestContextStorage } from '../../utils/request-context.js'
 import {
-    isNetworkTransportRuntime,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 
@@ -50,7 +50,7 @@ export function runWithProgressContext(
     progress?: ProgressContext
 ): Promise<unknown> {
     const existing = getRequestContext()
-    const isNetwork = isNetworkTransportRuntime(config.runtime)
+    const isNetwork = isEffectiveNetworkTransport(config.runtime)
     const effectiveReg = resolveEffectiveProjectRegistry(
         config.projectRegistry,
         config.runtime,
@@ -101,7 +101,7 @@ export function applyToolHealingArgs(
         return { args }
     }
     const preValidatedMax = getValidatedToolInputMax(args)
-    const isNetwork = isNetworkTransportRuntime(config?.runtime)
+    const isNetwork = isEffectiveNetworkTransport(config?.runtime)
     const effectiveReg = resolveEffectiveProjectRegistry(
         config?.projectRegistry,
         config?.runtime,

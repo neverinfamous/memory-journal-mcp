@@ -22,6 +22,7 @@ import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { isDummyToolAllowedByFilter } from '../../dummy-filter-helpers.js'
 import { registerDynamicMemoryUriRoots } from '../../../../audit/audit-file-helpers.js'
 import { isRecord } from '../../../../utils/type-guards.js'
+import { isEffectiveNetworkTransport } from '../../../../utils/workspace-resolver.js'
 import { handlePrompt, handleListPrompts, handleGetPrompt } from './mcp-prompt-fallbacks.js'
 import { READ_ONLY } from '../../../../utils/annotations.js'
 import {
@@ -318,7 +319,7 @@ export async function handleServerInfo(
         try {
             dbHealth = sanitizeHealthStatusPaths(
                 context.db.getHealthStatus(),
-                context.config?.runtime?.networkTransport === true
+                isEffectiveNetworkTransport(context.config?.runtime)
             )
         } catch (err: unknown) {
             healthReadFailed = true

@@ -86,6 +86,16 @@ function toProjectRegistryRecord(val: unknown): Record<string, ProjectRegistryEn
     return frozen
 }
 
+function readRuntimeAllowedIoRoots(runtime?: unknown): readonly string[] | undefined {
+    if (!isRecord(runtime)) return undefined
+    const rawDbScope = runtime['dbScopeConfig']
+    const dbScope = isRecord(rawDbScope) ? rawDbScope : undefined
+    const rawRoots = dbScope?.['allowedIoRoots']
+    return Array.isArray(rawRoots) && rawRoots.every((r): r is string => typeof r === 'string')
+        ? rawRoots
+        : undefined
+}
+
 function readFallbackLiveRegistry(runtime?: unknown): {
     registry: Record<string, ProjectRegistryEntry> | undefined
     allowedIoRoots: readonly string[] | undefined
@@ -94,11 +104,7 @@ function readFallbackLiveRegistry(runtime?: unknown): {
     if (isRecord(runtime)) {
         const rawDbScope = runtime['dbScopeConfig']
         const dbScope = isRecord(rawDbScope) ? rawDbScope : undefined
-        const rawRoots = dbScope?.['allowedIoRoots']
-        const roots =
-            Array.isArray(rawRoots) && rawRoots.every((r): r is string => typeof r === 'string')
-                ? rawRoots
-                : undefined
+        const roots = readRuntimeAllowedIoRoots(runtime)
         const mgr = runtime['configManager']
         if (hasGetConfigMethod(mgr)) {
             const cfg = mgr.getConfig()
@@ -140,7 +146,7 @@ export function resolveEffectiveProjectRegistry(
 ): Record<string, ProjectRegistryEntry> | undefined {
     const isNetwork = isEffectiveNetworkTransport(runtime)
     const fallback = rawRegistry === undefined ? readFallbackLiveRegistry(runtime) : undefined
-    const effectiveRoots = allowedIoRoots ?? fallback?.allowedIoRoots
+    const effectiveRoots = allowedIoRoots ?? fallback?.allowedIoRoots ?? readRuntimeAllowedIoRoots(runtime)
     const candidate =
         rawRegistry ??
         fallback?.registry ??
@@ -164,7 +170,7 @@ const SANITIZED_SCOPE_CACHE = new WeakMap<
     object,
     {
         expiresAt: number
-        roots: readonly string[] | undefined
+        rootsKey: string | undefined
         reg: unknown
         ws: string | undefined
         proj: number | undefined
@@ -195,16 +201,17 @@ export function sanitizeScopeConfigForNetwork(
     runtime?: unknown
 ): NetworkSanitizableScope | undefined {
     if (config === undefined || !isEffectiveNetworkTransport(runtime)) return config
+    const effectiveRoots = config.allowedIoRoots ?? readRuntimeAllowedIoRoots(runtime)
+    const rootsKey = effectiveRoots !== undefined ? effectiveRoots.join('\0') : undefined
     const isCacheable =
-        (config.projectRegistry === undefined || Object.isFrozen(config.projectRegistry)) &&
-        (config.allowedIoRoots === undefined || Object.isFrozen(config.allowedIoRoots))
+        config.projectRegistry === undefined || Object.isFrozen(config.projectRegistry)
     const now = Date.now()
     if (isCacheable) {
         const cached = SANITIZED_SCOPE_CACHE.get(config)
         if (
             cached !== undefined &&
             now < cached.expiresAt &&
-            cached.roots === config.allowedIoRoots &&
+            cached.rootsKey === rootsKey &&
             cached.reg === config.projectRegistry &&
             cached.ws === config.defaultWorkspaceId &&
             cached.proj === config.defaultProjectNumber &&
@@ -220,7 +227,7 @@ export function sanitizeScopeConfigForNetwork(
     const effectiveRegistry = filterRegistryForNetworkTransport(
         config.projectRegistry,
         true,
-        config.allowedIoRoots
+        effectiveRoots
     )
     const stripped = stripRemovedNetworkDefaultScope(
         config.projectRegistry,
@@ -243,7 +250,7 @@ export function sanitizeScopeConfigForNetwork(
     if (isCacheable) {
         SANITIZED_SCOPE_CACHE.set(config, {
             expiresAt: now + SANITIZED_SCOPE_TTL_MS,
-            roots: config.allowedIoRoots,
+            rootsKey,
             reg: config.projectRegistry,
             ws: config.defaultWorkspaceId,
             proj: config.defaultProjectNumber,

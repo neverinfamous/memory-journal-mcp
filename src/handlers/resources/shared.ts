@@ -26,6 +26,7 @@ import { injectTokenEstimate } from '../../observability/token-estimator.js'
 import {
     findCanonicalRegistryKey,
     getActiveSessionProject,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     resolveWorkspaceFromFilePath,
     sanitizeScopeConfigForNetwork,
@@ -108,7 +109,7 @@ export async function resolveScopedGitHubRepo(
     }
     const configuredDefault =
         context.briefingConfig?.defaultWorkspaceId?.trim().toLowerCase() === 'default'
-    const isNetworkTransport = context.runtime?.networkTransport === true
+    const isNetworkTransport = isEffectiveNetworkTransport(context.runtime)
     if (hasRegistry || configuredDefault || isNetworkTransport || (ws !== 'default' && ws !== '*')) {
         return {
             data: withResourceTokenMeta({
@@ -184,8 +185,7 @@ export function resourceWorkspace(context: {
     }
     const bySessionProject = uniqueFor(sessionCtx.projectNumber)
     if (bySessionProject !== undefined) return bySessionProject
-    const suppressHostCwd =
-        isRecord(context.runtime) && context.runtime['networkTransport'] === true
+    const suppressHostCwd = isEffectiveNetworkTransport(context.runtime)
     if (
         !suppressHostCwd &&
         !configuredDefault &&
@@ -284,8 +284,8 @@ export function buildRestrictedProjectSlugChecker(
     briefingConfig: BriefingConfig | undefined,
     runtime: ServerRuntime | undefined
 ): ((slug: string) => boolean) | undefined {
-    if (runtime?.networkTransport !== true) return undefined
-    const mgr = runtime.configManager
+    if (!isEffectiveNetworkTransport(runtime)) return undefined
+    const mgr = runtime?.configManager
     if (mgr instanceof ConfigManager) {
         return (slug: string): boolean => mgr.hasRestrictedNetworkProjectKey(slug)
     }

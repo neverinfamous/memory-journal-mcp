@@ -196,13 +196,15 @@ function resolveProbeDbAndWorkspace(
     if (!isSafeRawProbePath(request.cwd) || !isSafeCliPath(request.cwd)) {
         return EMPTY_PROBE_LOCATION
     }
-    if (request.configPath !== undefined && !isSafeRawProbePath(request.configPath)) {
+    if (
+        request.configPath !== undefined &&
+        (!isSafeRawProbePath(request.configPath) || !isSafeCliPath(request.configPath))
+    ) {
         return EMPTY_PROBE_LOCATION
     }
     const rawConfigPath = request.configPath?.trim()
     if (rawConfigPath === '') return EMPTY_PROBE_LOCATION
     const hasExplicitConfig = rawConfigPath !== undefined
-    if (hasExplicitConfig && !isSafeCliPath(rawConfigPath)) return EMPTY_PROBE_LOCATION
     let resolvedConfigFile: string
     try {
         resolvedConfigFile = hasExplicitConfig

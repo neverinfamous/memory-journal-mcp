@@ -28,6 +28,7 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
 import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import { assertSafeFilePathAsync } from '../../../utils/security-utils.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 import { logger } from '../../../utils/logger.js'
 import { normalizeSqliteUtcTimestamp } from '../../tools/git-staleness-noise.js'
 import type { JournalEntry, Relationship } from '../../../types/index.js'
@@ -301,7 +302,7 @@ export const rulesResource: InternalResourceDef = {
         }
         try {
             const allowedRoots = context.briefingConfig?.allowedIoRoots ?? []
-            const enforceAllowedRoots = context.runtime?.networkTransport === true
+            const enforceAllowedRoots = isEffectiveNetworkTransport(context.runtime)
             const safeRoots = enforceAllowedRoots
                 ? [...allowedRoots]
                 : hasUncOrWinDevicePrefix(rulesPath, allowedRoots)

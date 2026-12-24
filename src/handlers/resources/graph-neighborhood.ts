@@ -18,6 +18,7 @@ import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { fenceNonCanonicalRefOrKey, markUntrustedContent } from '../../utils/security-utils.js'
 import { filterRegistryForNetworkTransport } from '../../utils/project-registry-guards.js'
 import {
+    isEffectiveNetworkTransport,
     loadProjectRegistryFromConfig,
     sanitizeScopeConfigForNetwork,
 } from '../../utils/workspace-resolver.js'
@@ -84,7 +85,7 @@ function resolveGraphWorkspace(
                   : `Invalid repository name '${sanitizeDisplayIdentifier(trimmed, 64)}' for memory://graph/{+repo}.`
         )
     }
-    const isNetwork = context.runtime?.networkTransport === true
+    const isNetwork = isEffectiveNetworkTransport(context.runtime)
     const safeBriefingConfig = sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime)
     const registry = filterRegistryForNetworkTransport(
         safeBriefingConfig?.projectRegistry ??

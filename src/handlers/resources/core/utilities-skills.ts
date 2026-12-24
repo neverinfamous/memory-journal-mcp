@@ -15,6 +15,7 @@ import {
     assertSafeFilePathAsync,
 } from '../../../utils/path-safety-async.js'
 import { fenceNonCanonicalRefOrKey } from '../../../utils/security-utils.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 
 export { assertOperatorPathNotSymlinkEscape, assertOperatorPathNotSymlinkEscapeAsync }
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
@@ -274,7 +275,7 @@ async function handleSkillsResource(
         await validateUserSkillsDir(
             userSkillsDir,
             context.briefingConfig?.allowedIoRoots ?? [],
-            context.runtime?.networkTransport === true
+            isEffectiveNetworkTransport(context.runtime)
         )
     }
     if (!hasAnySource) {

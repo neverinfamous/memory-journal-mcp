@@ -5,7 +5,8 @@
  * into a shared chunk.
  */
 
-import { BASELINE_TRUST_SCORE } from '../../handlers/tools/audit-trust-scoring.js'
+import { BASELINE_TRUST_SCORE } from '../../handlers/tools/audit-trust-paths.js'
+import { isSafeCliPath } from '../../utils/config-file-safety.js'
 import { isForbiddenProjectKey, PROJECT_KEY_CONTROL_CHAR_RE } from '../../utils/project-registry-guards.js'
 import { isRecord } from '../../utils/type-guards.js'
 
@@ -58,6 +59,7 @@ export function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustReque
     }
     if (typeof raw['cwd'] !== 'string') return null
     if (raw['cwd'].length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(raw['cwd'])) return null
+    if (!isSafeCliPath(raw['cwd'])) return null
     const cwd = raw['cwd'].trim()
     if (cwd.length === 0) return null
     const out: StagedAuditTrustRequest = { cwd }

@@ -1,0 +1,204 @@
+import { describe, expect, it } from 'vitest'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+
+import { extractRawPromptAuditScope } from '../../src/audit/audit-prompt-codemode-scope.js'
+import { discoverDefaultConfigPath } from '../../src/cli/commands/audit-trust-env.js'
+import { queryAuditRunsFromPayload } from '../../src/cli/commands/audit-trust-query.js'
+import { parseStdinAuditTrustRequest } from '../../src/cli/commands/audit-trust-stdin.js'
+import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
+import {
+    DEFAULT_BRIEFING_CONFIG,
+    type ResourceContext,
+} from '../../src/handlers/resources/shared.js'
+import { resolveBriefingScope } from '../../src/handlers/resources/core/briefing/scope-resolver.js'
+import { readLocalCheckAsync } from '../../src/handlers/resources/core/briefing/system-section-helpers.js'
+import { shouldRedactNetworkProjectPaths } from '../../src/handlers/tools/admin/project-registry-merge.js'
+import { deriveEffectiveConfig } from '../../src/utils/config-manager-deriver.js'
+import { createInitialConfigState } from '../../src/utils/config-manager-layers.js'
+import {
+    resolveReloadedCodemode,
+    resolveReloadedToolFilter,
+} from '../../src/utils/config-manager-helpers.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
+import {
+    resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
+} from '../../src/utils/workspace-resolver.js'
+import { ValidationError } from '../../src/types/errors.js'
+
+function createTempDir(prefix: string): string {
+    return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+}
+
+describe('session-briefing audit round 41 regressions', () => {
+    it('H1/L6: resolveBriefingScope sanitizes out-of-sandbox defaultWorkspaceId/defaultProjectNumber', () => {
+        const allowed = path.resolve(os.tmpdir(), 'mj-allowed-root')
+        const blocked = path.resolve(os.tmpdir(), 'mj-blocked-root')
+        const config = {
+            ...DEFAULT_BRIEFING_CONFIG,
+            allowedIoRoots: [allowed],
+            defaultWorkspaceId: 'blocked',
+            defaultProjectNumber: 5,
+            projectRegistry: {
+                allowed: { path: path.join(allowed, 'a'), project_number: 1 },
+                blocked: { path: path.join(blocked, 'b'), project_number: 5 },
+            },
+        }
+        const ctx = {
+            briefingConfig: config,
+            runtime: { networkTransport: false },
+        } as unknown as ResourceContext
+
+        const res = requestContextStorage.run({ networkTransport: true }, () =>
+            resolveBriefingScope(ctx, config, 'blocked', { pinSession: false })
+        )
+        expect(res.unresolvedRepo).toBe('blocked')
+        expect(res.activeProjectNumber).toBeUndefined()
+    })
+
+    it('M2: workspace-resolver falls back to runtime.dbScopeConfig.allowedIoRoots', () => {
+        const allowed = path.resolve(os.tmpdir(), 'mj-safe-ws')
+        const blocked = path.resolve(os.tmpdir(), 'mj-outside-ws')
+        const rawRegistry = Object.freeze({
+            safe: Object.freeze({ path: path.join(allowed, 'repo'), project_number: 1 }),
+            outside: Object.freeze({ path: path.join(blocked, 'repo'), project_number: 2 }),
+        })
+        const runtime = {
+            networkTransport: true,
+            dbScopeConfig: { allowedIoRoots: Object.freeze([allowed]) },
+        }
+
+        const effective = resolveEffectiveProjectRegistry(rawRegistry, runtime)
+        expect(effective).toBeDefined()
+        expect(Object.keys(effective ?? {})).toEqual(['safe'])
+
+        const sanitized = sanitizeScopeConfigForNetwork(
+            {
+                projectRegistry: rawRegistry,
+                defaultWorkspaceId: 'outside',
+                defaultProjectNumber: 2,
+            },
+            runtime
+        )
+        expect(Object.keys(sanitized.projectRegistry ?? {})).toEqual(['safe'])
+        expect(sanitized.defaultWorkspaceId).toBeUndefined()
+        expect(sanitized.defaultProjectNumber).toBeUndefined()
+    })
+
+    it('M4: shouldRedactNetworkProjectPaths honors ALS RequestContext.networkTransport', () => {
+        const result = requestContextStorage.run({ networkTransport: true }, () =>
+            shouldRedactNetworkProjectPaths({ networkTransport: false })
+        )
+        expect(result).toBe(true)
+    })
+
+    it('M1: roots-only HTTP baseline does not promote filtered disk entries into cliEnv', () => {
+        const allowed = path.resolve(os.tmpdir(), 'mj-r41-allowed')
+        const blocked = path.resolve(os.tmpdir(), 'mj-r41-blocked')
+        const diskFile = {
+            projectRegistry: {
+                allowed: { path: path.join(allowed, 'a'), project_number: 1 },
+                blocked: { path: path.join(blocked, 'b'), project_number: 2 },
+            },
+        }
+        const initialConfig = {
+            briefingConfig: {
+                ...DEFAULT_BRIEFING_CONFIG,
+                allowedIoRoots: [allowed],
+                projectRegistry: {
+                    allowed: { path: path.join(allowed, 'a'), project_number: 1 },
+                },
+            },
+            rawToolFilter: undefined,
+            codemodeInternalFullAccess: false,
+            configFilePath: undefined,
+        }
+        const state = createInitialConfigState(initialConfig, diskFile, {
+            registryAllowedRoots: [allowed],
+        })
+        expect(state.cliEnv.unfilteredProjectRegistry).toBeUndefined()
+    })
+
+    it('L3: deriveEffectiveConfig clones single-layer runtimeVisibleRegistry without mutating caller object', () => {
+        const callerRegistry: Record<string, { path: string; project_number: number }> = {
+            demo: { path: path.resolve(os.tmpdir(), 'demo'), project_number: 1 },
+        }
+        const state = createInitialConfigState(
+            {
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+                rawToolFilter: undefined,
+                codemodeInternalFullAccess: false,
+                configFilePath: undefined,
+            },
+            null
+        )
+        const nextState = {
+            ...state,
+            runtime: { ...state.runtime, runtimeVisibleRegistry: callerRegistry },
+        }
+        deriveEffectiveConfig(nextState, 'none')
+        expect(Object.isFrozen(callerRegistry)).toBe(false)
+    })
+
+    it('L1: config-manager-helpers ignores inherited prototype properties', () => {
+        const proto = { codemodeInternalFullAccess: true, toolFilter: '-admin' }
+        const parsed = Object.create(proto) as Record<string, unknown>
+
+        const cm = resolveReloadedCodemode(parsed, false, true, false, false)
+        expect(cm.hasUpdate).toBe(false)
+
+        const tf = resolveReloadedToolFilter(parsed, undefined, undefined, false)
+        expect(tf.hasUpdate).toBe(false)
+    })
+
+    it('M5/M6: audit-trust CLI validators reject trailing-space paths before trim', async () => {
+        expect(() =>
+            discoverDefaultConfigPath(os.tmpdir(), {
+                MEMORY_JOURNAL_CONFIG: 'memory-journal.config.json ',
+            })
+        ).toThrow(ValidationError)
+
+        expect(
+            parseStdinAuditTrustRequest({
+                cwd: `${os.tmpdir()} `,
+            })
+        ).toBeNull()
+
+        const queryRes = (await queryAuditRunsFromPayload({
+            cwd: os.tmpdir(),
+            config_path: 'memory-journal.config.json',
+            configPath: 'memory-journal.config.json ',
+        })) as { success: boolean; code?: string; error?: string }
+        expect(queryRes.success).toBe(false)
+        expect(queryRes.error).toContain('Unsafe config_path rejected.')
+
+        const res = await resolveStagedAuditTrustInProcess({
+            cwd: os.tmpdir(),
+            configPath: 'memory-journal.config.json ',
+            stagedPaths: [],
+        })
+        expect(res.mode).toBe('fallback')
+    })
+
+    it('M9: stripGetPromptEnvelopeKeys resists __proto__ audit-scope spoofing', () => {
+        const args = JSON.parse(
+            '{"name":"load-briefing","arguments":{"__proto__":{"projects":"spoofed-ws"}}}'
+        ) as Record<string, unknown>
+        const scope = extractRawPromptAuditScope('get_prompt', args, undefined, 'get_prompt_tool')
+        expect(scope === 'conflict' ? undefined : scope?.workspaceId).not.toBe('spoofed-ws')
+    })
+
+    it('L4: readLocalCheckAsync propagates JSON parse errors instead of swallowing them', async () => {
+        const dir = createTempDir('mj-r41-health-')
+        try {
+            const outDir = path.join(dir, '.test-output')
+            fs.mkdirSync(outDir, { recursive: true })
+            fs.writeFileSync(path.join(outDir, 'health-status.json'), '{not-json', 'utf8')
+            await expect(readLocalCheckAsync(dir)).rejects.toThrow(SyntaxError)
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
+    })
+})

@@ -31,6 +31,7 @@ import { ICON_ADMIN } from '../constants/icons.js'
 import { ASSISTANT_FOCUSED, withCacheHints } from '../utils/resource-annotations.js'
 import { SENSITIVE_KEY_RE, sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
+import { isEffectiveNetworkTransport } from '../utils/workspace-resolver.js'
 import { isCrossRealmDate, isCrossRealmError, tryResolveToJson } from '../utils/sanitize-value-helpers.js'
 import { sliceUntrustedInline } from '../handlers/resources/uri-and-fencing.js'
 import { ValidationError } from '../types/errors.js'
@@ -381,8 +382,7 @@ function formatAuditEntryYaml(e: AuditEntry, preSanitized = false): string {
 
 function sanitizeAuditLogPath(rawPath: string, runtime?: object | null): string {
     if (rawPath === '' || rawPath === 'stderr') return rawPath
-    const isNetwork =
-        isRecord(runtime) && runtime['networkTransport'] === true
+    const isNetwork = isEffectiveNetworkTransport(runtime)
     const auth = getAuthContext()
     const granted = getGrantedAuthScopes(auth)
     const isAdmin =

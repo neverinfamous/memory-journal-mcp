@@ -24,7 +24,10 @@ import {
 export { mergeLiveAndDiskRegistry }
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { createNullProtoRecord } from '../../../utils/type-guards.js'
-import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
+import {
+    findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
+} from '../../../utils/workspace-resolver.js'
 import {
     clearActiveSessionProject,
     getActiveSessionProject,
@@ -161,7 +164,7 @@ export function assertValidProjectedScope(
     change: RegistryKeyChange | undefined,
     diskConfig?: Record<string, unknown>
 ): void {
-    const isNetwork = context?.config?.runtime?.networkTransport === true
+    const isNetwork = isEffectiveNetworkTransport(context?.config?.runtime)
     const activeReg = activeProjectRegistry(effectiveRegistry, isNetwork)
     if (diskConfig !== undefined) {
         const diskReg = filterValidDiskRegistry(
@@ -207,7 +210,7 @@ export function assertValidProjectedScope(
 export function shouldRedactNetworkProjectPaths(
     runtime?: { networkTransport?: boolean | undefined } | null
 ): boolean {
-    if (runtime?.networkTransport !== true) return false
+    if (!isEffectiveNetworkTransport(runtime)) return false
     const auth = getAuthContext()
     if (auth?.authenticated !== true) return true
     const granted = getGrantedAuthScopes(auth)

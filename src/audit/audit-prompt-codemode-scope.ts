@@ -12,7 +12,7 @@ import {
 import type { ProjectRegistryEntry } from '../types/index.js'
 import { exactRegistryKey, uniqueWorkspaceForProject } from '../utils/workspace-registry-match.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
-import { isRecord } from '../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
 import { resolveEffectiveProjectRegistry } from '../utils/workspace-resolver.js'
 import {
     classifyAuditWorkspaceString,
@@ -97,10 +97,12 @@ function hasPromptScopeDecoyKeys(obj: Record<string, unknown>): boolean {
     return false
 }
 
+const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 function stripGetPromptEnvelopeKeys(obj: Record<string, unknown>): Record<string, unknown> {
-    const out: Record<string, unknown> = {}
+    const out = createNullProtoRecord()
     for (const [k, v] of Object.entries(obj)) {
-        if (!GET_PROMPT_ENVELOPE_EXCLUDE.has(k)) out[k] = v
+        if (!GET_PROMPT_ENVELOPE_EXCLUDE.has(k) && !PROTO_KEYS.has(k)) out[k] = v
     }
     return out
 }
