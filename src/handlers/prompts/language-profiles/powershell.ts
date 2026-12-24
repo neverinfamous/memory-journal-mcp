@@ -83,6 +83,8 @@ export const POWERSHELL_AUDIT_PROFILE: LanguageAuditProfile = {
         security: `- **Active Language Overlay — PowerShell** (full checklist: \`memory://help/audit/powershell\`; load host \`powershell\` skill if installed):
      - *Injection & Execution Flags*: Ban \`Invoke-Expression\` (\`iex\`), \`[ScriptBlock]::Create($untrusted)\`, and \`Add-Type\` on untrusted strings. Flag double-quote \`"$()"\` subexpression expansion, \`cmd.exe /c\` string concatenation (use \`& $bin @args\`), and missing \`-NoProfile -NonInteractive\` on child shells.
      - *Secrets & Win32 Path Boundaries*: Flag plain-text \`[string]$Password\` parameters (\`[SecureString]\`/\`[PSCredential]\` only), \`-Path\` wildcard injection (require \`-LiteralPath\`), and \`[IO.Path]::GetFullPath\` containment missing ReparsePoint/UNC/device/ADS/reserved-name rejections.`,
-        'plan-review': `- **Language Profile — PowerShell** (\`memory://help/audit/powershell\`; load host \`powershell\` skill if installed): Specify PS 5.1 vs \`pwsh\` 7 compatibility (\`#Requires\`), \`$ErrorActionPreference = 'Stop'\` + \`$LASTEXITCODE\` propagation across \`try/finally\`, \`-LiteralPath\` everywhere, single-quoted literals + \`& $bin @args\` (zero \`Invoke-Expression\`), \`List[T]\` over \`+=\`, and \`Invoke-ScriptAnalyzer\` + Pester v5 verification.`,
+        'plan-review': `- **Language Profile — PowerShell** (\`memory://help/audit/powershell\`; load host \`powershell\` skill if installed):
+  - Specify PS 5.1 vs \`pwsh\` 7 compatibility (\`#Requires\`), \`$ErrorActionPreference = 'Stop'\` + \`$LASTEXITCODE\` propagation across \`try/finally\`, and \`-LiteralPath\` everywhere.
+  - Use single-quoted literals + \`& $bin @args\` (zero \`Invoke-Expression\`), \`List[T]\` over \`+=\`, and \`Invoke-ScriptAnalyzer\` + Pester v5 verification.`,
     },
 }

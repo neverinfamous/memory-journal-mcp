@@ -130,15 +130,30 @@ function resolveOptimizeTargetScope(
     return { workspaceId: trimmedTarget }
 }
 
-function buildExecutionBanner(isAutonomousFull: boolean, autoRun: boolean): string {
+function buildExecutionBanner(
+    isAutonomousFull: boolean,
+    autoRun: boolean,
+    targetProject: string | undefined,
+    limitDisplay: string
+): string {
     if (isAutonomousFull) {
+        const hasProject = targetProject !== undefined && targetProject !== ''
+        const scopePhrase = hasProject
+            ? `project \`${targetProject}\``
+            : `ALL projects (\`workspace_id: '*'\`)`
+        const entryPhrase =
+            limitDisplay === '0 (Unlimited / All Time)'
+                ? 'ALL historical entries'
+                : `up to \`${limitDisplay}\` entries`
         const hitlLine = autoRun
             ? `> - **DO NOT** pause to ask the user for confirmation, approval, or thoroughness preferences.
-> - **Data-Plane First & Post-Run Closed-Loop Self-Improvement**: Mutate SQLite and Vector Index via MCP tools only and skip builds/tests during database curation. After completing curation, actively reflect on friction, edge cases, redundant steps, and any Phase 1–3 data/ledger/graph/hook anomalies (e.g., misattributions, rogue \`audit_kind\` slugs, false-positive guards), trace their upstream producer/validator, and proactively ship fail-closed code/schema/hook/prompt prevention fixes + regression tests alongside refinements to BOTH this \`optimize-journal\` prompt AND its executing client automation/sidecar prompt (plus instructions or docs) cleanly on unlocked repos using a targeted single-pass validation gate (skipping builds/tests when only data or markdown docs changed).`
-            : `> - **Full-Depth Curation & Interactive Closed-Loop HITL**: Execute all database curation phases (Option A, Option B, AND Option C) continuously at full depth (\`limit: 0\`) using soft-deletion/archival as a safe first pass. After completing curation, actively reflect on friction, edge cases, redundant steps, or better checks from this run and present **Prompt & Automation Self-Improvement Proposals (\`AP1\`–\`APn\` / \`SP1\`–\`SPn\`)** for \`optimize-journal\`, its executing automation/sidecar prompt, and companion docs — awaiting explicit user approval before editing repository files (re-run targeted validation and rebuild/restart the MCP server if prompt handlers change).`
+> - **Data-Plane First**: Mutate SQLite and Vector Index via MCP tools only and skip builds/tests during database curation.
+> - **Post-Run Closed-Loop Self-Improvement**: After curation, trace Phase 1–3 data/ledger/graph/hook anomalies upstream and ship fail-closed prevention fixes + regression tests alongside refinements to BOTH this \`optimize-journal\` prompt AND its executing automation/sidecar prompt (plus docs/instructions) on unlocked repos using targeted validation (skipping builds/tests for data/markdown-only edits).`
+            : `> - **Full-Depth Curation**: Execute Option A, Option B, AND Option C continuously (\`limit: ${limitDisplay}\`) using soft-deletion/archival as a safe first pass.
+> - **Interactive Closed-Loop HITL**: After curation, present **Prompt & Automation Self-Improvement Proposals (\`AP1\`–\`APn\` / \`SP1\`–\`SPn\`)** for \`optimize-journal\`, its executing automation/sidecar prompt, and companion docs — awaiting approval before editing repo files (re-run targeted validation and rebuild/restart MCP if prompt handlers change).`
         return `> [!IMPORTANT]
 > **${autoRun ? 'UNATTENDED ' : ''}FULL-DEPTH EXECUTION PROTOCOL (\`CMS-02\` NREM CONSOLIDATION — MANDATORY)**:
-> \`mode: 'full'\` or \`autoRun: true\` is active. You MUST **execute all phases (Option A, Option B, AND Option C / Comprehensive Multi-Agent Domain Audit, Episodic-to-Semantic Compaction, Tag Consolidation & Graph Defrag)** continuously across ALL projects (\`workspace_id: '*'\`) and ALL historical entries without stopping.
+> \`mode: 'full'\` or \`autoRun: true\` is active. You MUST **execute all phases (Option A, Option B, AND Option C / Comprehensive Multi-Agent Domain Audit, Episodic-to-Semantic Compaction, Tag Consolidation & Graph Defrag)** continuously across ${scopePhrase} and ${entryPhrase} without stopping.
 ${hitlLine}`
     }
     return `> [!IMPORTANT]
@@ -196,7 +211,8 @@ Include the reference table of configurable prompt parameters (\`mode\`, \`targe
 
     return `## Mandatory Report Structure
 ${reportIntro}
-1. **Global Database Health & Resource Metrics**: Summary of total entries (active vs archived), unique tags, active relationships & avg density, relationship types breakdown, orphan count & %, DB/Vector Index health (Personal + Team when configured), and **SQLite Physical Maintenance** (\`mj.admin.optimizeDatabase({ target: 'both', vacuum: 'auto' })\`: Personal + Team \`integrity_check\`, \`foreign_key_check\`, dead tags pruned, stale vectors cleaned, FTS5/\`PRAGMA optimize\`, WAL truncate status, \`VACUUM\` executed or skipped reason, and DB size before/after).
+1. **Global Database Health & Resource Metrics**: Summary of total entries (active vs archived), unique tags, active relationships & avg density, relationship types breakdown, orphan count & %, and DB/Vector Index health (Personal + Team when configured).
+   - **SQLite Physical Maintenance** (\`mj.admin.optimizeDatabase({ target: 'both', vacuum: 'auto' })\`): Personal + Team \`integrity_check\`, \`foreign_key_check\`, dead tags pruned, stale vectors cleaned, FTS5/\`PRAGMA optimize\`, WAL truncate status, \`VACUUM\` executed or skipped reason, and DB size before/after.
 2. **Project & Workspace Matrix Table**: A complete table listing entry counts and unassigned status across ALL registered projects (Note: Always retrieve global multi-project breakdown using \`mj.analytics.getStatistics({ project_breakdown: true, workspace_id: '*' })\` or \`mj.analytics.getCrossProjectInsights({ workspace_id: '*' })\`):
    | Project Name | Project # | Total Entries | Unassigned / Default | Status |
 3. **Unassigned / Default Workspace Investigation & Fix Plan**:
@@ -290,7 +306,12 @@ function buildOptimizePromptResponse(params: {
         params.entryLimit === 0 ? '0 (Unlimited / All Time)' : String(params.entryLimit)
     const limitText = ` | **Entry Limit**: \`${limitDisplay}\``
     const autoRunText = params.autoRun ? ` | **Auto-Run**: \`true\`` : ''
-    const executionBanner = buildExecutionBanner(params.isAutonomousFull, params.autoRun)
+    const executionBanner = buildExecutionBanner(
+        params.isAutonomousFull,
+        params.autoRun,
+        params.targetProject,
+        limitDisplay
+    )
     const optionCHeading = params.isAutonomousFull
         ? '### Option C: Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Executed Automatically in Full/AutoRun Mode)'
         : '### Comprehensive Multi-Agent Domain Audit & Noise Pruning (Presented to User for Choice)'

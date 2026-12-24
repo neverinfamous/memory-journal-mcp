@@ -124,7 +124,10 @@ Follow these steps sequentially to classify and onboard an audit kind into audit
 2. **Slug & Tier Classification**:
    - Slugs must match \`/^[a-z][a-z0-9-]{1,63}$/\`.
    - **Big Four Core** (${coreList}): **No registry change** — call \`record_audit_run\` directly. Core slugs must **never** appear in \`audit_profile\` or \`audit_matchers\`.
-   - **Built-in Domain** (${domainList}): Supported out of the box when listed in \`audit_profile\` (default supplementary profile when omitted: ${defaultProfile}; adding \`'dynamic-test'\` and/or \`'test-audit'\` activates order-preserving tiered runtime weights — \`dynamic-test > Big Four each > test-audit > supplementary\` across all profile sizes: \`0.25 + 0.40 Big4 + 0.20 dynamic-test + 0.15 supp\` when only \`dynamic-test\`, \`0.25 + 0.52 Big4 + 0.12 test-audit + 0.11 supp\` when only \`test-audit\` [\`0.61 + 0.14\` sole], and \`0.25 + 0.40 Big4 + 0.18 dynamic-test + 0.09 test-audit + 0.08 supp\` when both [\`0.44 + 0.22 + 0.09\` when \`N=2\`]; opt-in \`'fuzz-test'\` stays excluded by default).
+   - **Built-in Domain** (${domainList}): Supported out of the box when listed in \`audit_profile\`.
+     - *Default supplementary profile*: When omitted, defaults to ${defaultProfile}.
+     - *Tiered runtime weights*: Adding \`'dynamic-test'\` and/or \`'test-audit'\` activates order-preserving weights (\`dynamic-test > Big Four each > test-audit > supplementary\`): \`0.25 + 0.40 Big4 + 0.20 dynamic-test + 0.15 supp\` (only \`dynamic-test\`), \`0.25 + 0.52 Big4 + 0.12 test-audit + 0.11 supp\` (only \`test-audit\`; \`0.61 + 0.14\` sole), or \`0.25 + 0.40 Big4 + 0.18 dynamic-test + 0.09 test-audit + 0.08 supp\` (both; \`0.44 + 0.22 + 0.09\` when \`N=2\`).
+     - *Opt-in exclusion*: \`'fuzz-test'\` stays excluded by default.
    - **Custom Supplementary**: Any other valid slug added to \`audit_profile\` with repo-relative path prefixes in \`audit_matchers\`.
 3. **Verify Real Paths & Matching Semantics**:
    - Inspect the target repository on disk to confirm every proposed \`audit_matchers\` prefix exists.

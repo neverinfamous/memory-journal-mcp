@@ -60,18 +60,26 @@ export function buildAuditLanguageSection(
     rawTarget: string | undefined
 ): string {
     const effective = resolveEffectiveAuditLanguage(explicitLanguage, rawTarget)
+    const indent = kind === 'plan-review' ? '' : '   '
 
     if (effective === 'auto') {
-        return `   - **Language & Stack Profile (\`auto\` Discovery)**: Detect the target's active language(s) from root manifests/extensions, read \`memory://help/audit/{lang}\` for each detected language (and load matching host \`<lang>\` skills when available), and pass applicable gates to spawned subagents.
-     - *Manifest map*: \`tsconfig.json\`/\`package.json\` -> \`typescript\`; \`pyproject.toml\`/\`uv.lock\` -> \`python\`; \`*.ps1\`/\`*.psm1\`/\`*.psd1\` -> \`powershell\`; \`go.mod\` -> \`go\`; \`Cargo.toml\` -> \`rust\`.`
+        const subagentNote =
+            kind === 'plan-review'
+                ? 'and apply applicable gates in the plan.'
+                : 'and pass applicable gates to spawned subagents.'
+        return `${indent}- **Language & Stack Profile (\`auto\` Discovery)**: Detect the target's active language(s) from root manifests/extensions, read \`memory://help/audit/{lang}\` for each detected language (and load matching host \`<lang>\` skills when available), ${subagentNote}
+${indent}  - *Manifest map*: \`tsconfig.json\`/\`package.json\` -> \`typescript\`; \`pyproject.toml\`/\`uv.lock\`/\`requirements.txt\` -> \`python\`; \`*.ps1\`/\`*.psm1\`/\`*.psd1\` -> \`powershell\`; \`go.mod\` -> \`go\`; \`Cargo.toml\` -> \`rust\`.`
     }
 
     if (effective === 'polyglot') {
         const uris = CONCRETE_AUDIT_LANGUAGES.map((l) => `\`memory://help/audit/${l}\``).join(', ')
-        return `   - **Language & Stack Profile (\`polyglot\`)**: Enumerate every language present in the target tree among TypeScript/JS, Python, PowerShell, Go, and Rust. Read the matching audit profiles (${uris}) and load available host language skills before auditing, partitioning subagents by subsystem/language and applying each language's AST complexity and shift-left rules.`
+        const tail =
+            kind === 'plan-review'
+                ? 'before finalizing the plan, applying each language\'s key invariants and verification gates.'
+                : 'before auditing, partitioning subagents by subsystem/language and applying each language\'s AST complexity and shift-left rules.'
+        return `${indent}- **Language & Stack Profile (\`polyglot\`)**: Enumerate every language present in the target tree among TypeScript/JS, Python, PowerShell, Go, and Rust. Read the matching audit profiles (${uris}) and load available host language skills ${tail}`
     }
 
     const profile = LANGUAGE_PROFILE_MAP.get(effective) ?? TYPESCRIPT_AUDIT_PROFILE
-    const indent = kind === 'plan-review' ? '' : '   '
     return `${indent}${profile.inlineOverlays[kind]}`
 }

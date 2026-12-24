@@ -126,7 +126,8 @@ async function handleGitHubMilestoneDetailResource(
     if (!milestone) {
         throw new ProtocolError(
             ProtocolErrorCode.ResourceNotFound,
-            `Milestone #${String(milestoneNumber)} not found`
+            `Milestone #${String(milestoneNumber)} not found`,
+            { uri }
         )
     }
     const responseData = {

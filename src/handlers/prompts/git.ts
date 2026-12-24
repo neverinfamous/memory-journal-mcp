@@ -7,6 +7,7 @@
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import { ValidationError } from '../../types/errors.js'
+import { sanitizeDisplayIdentifier } from '../resources/fencing-helpers.js'
 import type { InternalPromptDef } from './index.js'
 
 const VALID_COMMIT_VALIDATIONS = new Set(['lint', 'none', 'full'])
@@ -56,7 +57,7 @@ Key flags:
 
 const JOURNAL_ENTRY_BODY = `For substantive changes (impact >= 0.4), ensure a journal entry is created:
 - **Primary:** Pass \`--journal\` (and \`--session-id <id>\` / \`--relate <id>:<type>\` when applicable) to \`memory-journal-mcp commit\` to automate journal creation, file \`anchors\`, and heuristic linking.
-- **Fallback:** Without the commit wrapper, create the entry via Code Mode (\`mj.core.createEntry\`), \`create_entry\`, \`memory-journal-mcp entry create\`, or the \`create-entry\` prompt with explicit \`workspace_id\`, \`project_number\`, \`session_id\`, \`tags: ["commit-narrative", ...]\`, heuristic scores (\`impact_score\`, \`trust_score\`, \`validation_status\`), and \`auto_context: { commits: ["<sha>"] }\`.`
+- **Fallback:** Without the commit wrapper, create the entry via Code Mode (\`mj.core.createEntry\`), \`create_entry\`, \`memory-journal-mcp entry create\`, or the \`create-entry\` prompt with explicit \`workspace_id\`, \`project_number\`, \`session_id\`, \`tags: ["commit-narrative", ...]\`, scores (\`impact_score\`, audit-grounded \`trust_score\`, \`validation_status\`), and \`auto_context: { commits: ["<sha>"] }\`.`
 
 function buildCommitPromptDefinition(): InternalPromptDef {
     return {
@@ -77,13 +78,13 @@ function buildCommitPromptDefinition(): InternalPromptDef {
                 rawValidation !== undefined && rawValidation !== '' ? rawValidation : 'lint'
             if (!VALID_COMMIT_VALIDATIONS.has(validation)) {
                 throw new ValidationError(
-                    `Invalid validation level '${args?.['validation'] ?? ''}'. Expected one of: lint, none, full.`
+                    `Invalid validation level '${sanitizeDisplayIdentifier(args?.['validation'] ?? '', 64)}'. Expected one of: lint, none, full.`
                 )
             }
 
             let validationText: string
             if (validation === 'none') {
-                validationText = `\n> [!NOTE]\n> **Validation Bypassed**: You are executing a quick commit. Validation gates have been bypassed. Only proceed if you are confident the changes are safe or trivial.`
+                validationText = `\n## 1. Validation (Bypassed)\n> [!NOTE]\n> **Validation Bypassed**: You are executing a quick commit. Validation gates have been bypassed. Only proceed if you are confident the changes are safe or trivial.`
             } else if (validation === 'lint') {
                 validationText = `\n## 1. Validation (MANDATORY)\nYou MUST run the project's linting and type-checking tools before committing.\n- Consult the project's config files (\`package.json\`, \`Makefile\`, \`pyproject.toml\`, etc.) to determine the appropriate command (e.g., standard lint/check scripts, \`cargo clippy\`, \`ruff check .\`).\n- If any gate fails, attempt to auto-fix the issue or request human-in-the-loop (HITL) assistance.\n- **Graceful Fallback**: If you cannot determine the appropriate validation command for this project, warn the user, proceed without validation, and lower your confidence score.`
             } else {

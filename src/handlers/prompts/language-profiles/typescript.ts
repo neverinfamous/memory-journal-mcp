@@ -57,13 +57,15 @@ const FULL_MARKDOWN = `# TypeScript / Node.js / Bun Adversarial Audit Gates (\`c
 ## 5. Comment & Docstring Hygiene
 
 - **Scanner (\`COMMENT_SCAN_OK\`)**: Prefer the TypeScript compiler API (\`ts.createScanner\` / \`ts.getLeadingCommentRanges\`) in a temporary scratch script outside the repo; fall back to a portable $O(N)$ string/template-literal-aware lexer when targeting TS 7 \`tsgo\` repos.
-- **High-Signal Checks**: Flag JSDoc \`@param\`/\`@returns\` drift against function signatures, comments contradicting runtime behavior, dead commented-out code, AST-restating narration, bare \`eslint-disable\`/\`@ts-expect-error\` lacking a rationale (escape-hatch presence stays owned by \`code-quality\`), and public/vendored path leaks. Preserve SPDX headers, \`/// <reference>\` directives, and exported API contracts; add concise \`[INTENT]\`/\`[INVARIANT]\`/\`[SIDE-EFFECT]\`/\`[BOUNDARY]\`/\`[AGENT-HINT]\` AOC anchors only where types/schemas cannot express the constraint.`
+- **High-Signal Checks**:
+  - Flag JSDoc \`@param\`/\`@returns\` drift against function signatures, comments contradicting runtime behavior, dead commented-out code, AST-restating narration, bare \`eslint-disable\`/\`@ts-expect-error\` lacking a rationale (escape-hatch presence stays owned by \`code-quality\`), and public/vendored path leaks.
+  - Preserve SPDX headers, \`/// <reference>\` directives, and exported API contracts; add concise \`[INTENT]\`/\`[INVARIANT]\`/\`[SIDE-EFFECT]\`/\`[BOUNDARY]\`/\`[AGENT-HINT]\` AOC anchors only where types/schemas cannot express the constraint.`
 
 export const TYPESCRIPT_AUDIT_PROFILE: LanguageAuditProfile = {
     id: 'typescript',
     displayName: 'TypeScript / Node.js / Bun',
     manifests: '`tsconfig.json`, `package.json`',
-    extensions: ['.ts', '.tsx', '.js', '.mjs', '.cjs'],
+    extensions: ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'],
     helpUri: 'memory://help/audit/typescript',
     shiftLeftTooling: 'ESLint AST rules (`no-restricted-syntax`, `@typescript-eslint`), lifecycle hooks, or Vitest/Bun invariant tests',
     fullMarkdown: FULL_MARKDOWN,

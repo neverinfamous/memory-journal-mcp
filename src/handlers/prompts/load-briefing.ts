@@ -9,13 +9,13 @@ import {
 } from '../resources/shared.js'
 import {
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     sanitizeScopeConfigForNetwork,
     setActiveSessionProject,
 } from '../../utils/workspace-resolver.js'
 import { exactRegistryKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
 import { redactHomePaths } from '../resources/core/briefing/preview-helpers.js'
-import { isRecord } from '../../utils/type-guards.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { sanitizePromptTarget } from './adversarial-helpers.js'
 
@@ -54,7 +54,7 @@ function buildInteractiveProjectListResponse(
     const escapeTableCell = (text: string): string =>
         text.replace(/[\r\n\u2028\u2029]+/g, ' ').replaceAll('|', '\\|')
 
-    const isNetwork = isRecord(runtime) && runtime['networkTransport'] === true
+    const isNetwork = isEffectiveNetworkTransport(runtime)
     const rows = registryKeys
         .map((key) => {
             const entry = registry[key]

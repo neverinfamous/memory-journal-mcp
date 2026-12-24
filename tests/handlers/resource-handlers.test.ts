@@ -315,6 +315,12 @@ describe('Resource Handlers', () => {
                 'Resource not found: memory://nonexistent'
             )
         })
+
+        it('should enforce access boundary before ResourceNotFound on unmatched protected URIs', async () => {
+            await expect(readResource('memory://audit/nonexistent', db)).rejects.toThrow(
+                /Insufficient scope|permission|audit/i
+            )
+        })
     })
 
     // ========================================================================

@@ -183,6 +183,7 @@ export async function readResource(
         return { data: result }
     }
 
+    enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
     throw new ResourceNotFoundError('Resource', uri)
 }
 

@@ -89,9 +89,11 @@ const MANIFEST_BASENAME_TO_LANGUAGE: ReadonlyMap<string, ConcreteAuditLanguage> 
     ['package.json', 'typescript'],
     ['pyproject.toml', 'python'],
     ['uv.lock', 'python'],
+    ['requirements.txt', 'python'],
     ['go.mod', 'go'],
     ['go.work', 'go'],
     ['cargo.toml', 'rust'],
+    ['cargo.lock', 'rust'],
 ])
 
 /**

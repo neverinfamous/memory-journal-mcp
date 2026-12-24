@@ -346,6 +346,23 @@ describe('Prompt Handlers', () => {
             expect(blankText).toContain('**Requested Mode**: `full`')
         })
 
+        it('should reflect explicit project and limit in optimize-journal full-mode banner', async () => {
+            const res = await getPrompt(
+                'optimize-journal',
+                { mode: 'full', project: 'my-app', limit: '50' },
+                db
+            )
+            const text = res.messages[0]?.content.text ?? ''
+            expect(text).toContain('across project `my-app` and up to `50` entries without stopping.')
+            expect(text).not.toContain("across ALL projects (`workspace_id: '*'`)")
+        })
+
+        it('should reject blank required pr_number on pr-summary', async () => {
+            await expect(getPrompt('pr-summary', { pr_number: '   ' }, db)).rejects.toThrow(
+                'Invalid pr_number: expected a positive integer'
+            )
+        })
+
         it('should fence untrusted optimize-journal snippets and exempt baseline commit-narrative entries', async () => {
             const commitNarrative = db.createEntry({
                 content: 'docs(readme): sync CLI flag reference',

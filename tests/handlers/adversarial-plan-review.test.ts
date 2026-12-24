@@ -7,7 +7,11 @@ import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { getPrompt } from '../../src/handlers/prompts/index.js'
 import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
 import { PLAN_REVIEW_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-plan-review.js'
-import { AUDIT_LANGUAGES } from '../../src/handlers/prompts/language-profiles/index.js'
+import {
+    AUDIT_LANGUAGES,
+    buildAuditLanguageSection,
+    inferLanguageFromTarget,
+} from '../../src/handlers/prompts/language-profiles/index.js'
 import { buildPlanReviewPriorContextSection } from '../../src/handlers/prompts/adversarial-helpers.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 
@@ -274,5 +278,18 @@ describe('adversarial-plan-review prompt', () => {
             expect(text).toContain('companion skill')
             expect(text).toContain(`\`${name}\``)
         }
+    })
+
+    it('formats auto/polyglot plan-review overlays without leading indent or audit-partition phrasing and infers requirements.txt/Cargo.lock', () => {
+        const autoSection = buildAuditLanguageSection('plan-review', 'auto', undefined)
+        expect(autoSection.startsWith('- **Language & Stack Profile')).toBe(true)
+        expect(autoSection).not.toContain('spawned subagents')
+
+        const polySection = buildAuditLanguageSection('plan-review', 'polyglot', undefined)
+        expect(polySection.startsWith('- **Language & Stack Profile')).toBe(true)
+        expect(polySection).not.toContain('partitioning subagents')
+
+        expect(inferLanguageFromTarget('requirements.txt')).toBe('python')
+        expect(inferLanguageFromTarget('Cargo.lock')).toBe('rust')
     })
 })

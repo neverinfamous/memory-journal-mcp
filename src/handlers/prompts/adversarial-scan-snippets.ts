@@ -15,7 +15,7 @@ export const TEMP_SCRIPT_CLEANUP =
 export const TEMP_SCRIPT_RULE = `${TEMP_SCRIPT_EXECUTION}. ${TEMP_SCRIPT_CLEANUP}`
 
 export const POLYGLOT_SCAN_METHOD_1 = `     \`\`\`powershell
-     $skip = @('.git','vendor','third_party','node_modules','dist','coverage','build','target','.venv','venv','__pycache__','.mypy_cache','.ruff_cache','.pytest_cache','.next','out','.wrangler','.turbo','.output','.svelte-kit','.test-output','benches')
+     $skip = @('.git','vendor','third_party','node_modules','dist','coverage','build','target','.venv','venv','__pycache__','.mypy_cache','.ruff_cache','.pytest_cache','.next','out','.wrangler','.turbo','.output','.svelte-kit','.test-output','benches','migrations')
      $n = 0
      $over = 0
      function Walk($dir, [bool]$inSkills = $false, [bool]$inTests = $false) {
@@ -30,7 +30,7 @@ export const POLYGLOT_SCAN_METHOD_1 = `     \`\`\`powershell
          }
          $isCode = $item.Name -cmatch '\\.(ts|tsx|js|mjs|cjs|py|ps1|psm1|psd1|go|rs)$'
          $isSkillMd = $inSkills -and $item.Name -cmatch '\\.md$'
-         $isTestFile = $item.Name -cmatch '(\\.(test|spec|bench)\\.|\\.d\\.ts$|_test\\.go$|\\.pb\\.go$|^test_.*\\.py$|_test\\.py$|^conftest\\.py$|\\.(Tests|Specs)\\.ps1$)' -or ($inTests -and $item.Name -cmatch '\\.rs$')
+         $isTestFile = $item.Name -cmatch '(\\.(test|spec|bench)\\.|\\.d\\.ts$|_test\\.go$|_gen\\.go$|\\.pb\\.go$|^test_.*\\.py$|_test\\.py$|^conftest\\.py$|\\.(Tests|Specs)\\.ps1$)' -or ($inTests -and $item.Name -cmatch '\\.rs$')
          if (($isCode -or $isSkillMd) -and -not $isTestFile) {
            $script:n++
            $parts = [System.IO.File]::ReadAllText($item.FullName) -split '\\r?\\n'
