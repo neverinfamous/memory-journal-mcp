@@ -111,45 +111,53 @@ export function parseConfigObjectContent(configPath: string, raw: string): unkno
     }
 }
 
+function toRegistryCacheKey(resolved: string): string {
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
 function setRegistryFileCacheEntry(
     resolved: string,
     entry: { mtimeMs: number; size: number; checkedAtMs: number; parsed: Record<string, unknown> | undefined }
 ): void {
-    if (!registryFileCache.has(resolved) && registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
+    const cacheKey = toRegistryCacheKey(resolved)
+    registryMissingFileCache.delete(cacheKey)
+    if (!registryFileCache.has(cacheKey) && registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
         const oldestKey = registryFileCache.keys().next().value
         if (oldestKey !== undefined) {
             registryFileCache.delete(oldestKey)
         }
     }
-    registryFileCache.set(resolved, entry)
+    registryFileCache.set(cacheKey, entry)
 }
 
 function markMissingRegistryFile(resolved: string, now: number): void {
-    registryFileCache.delete(resolved)
-    setMissingFileCacheEntry(resolved, now)
+    const cacheKey = toRegistryCacheKey(resolved)
+    registryFileCache.delete(cacheKey)
+    setMissingFileCacheEntry(cacheKey, now)
 }
 
 function isMissingRegistryFileCached(resolved: string, now: number): boolean {
-    const missingAt = registryMissingFileCache.get(resolved)
+    const missingAt = registryMissingFileCache.get(toRegistryCacheKey(resolved))
     return missingAt !== undefined && now >= missingAt && now - missingAt < REGISTRY_STAT_TTL_MS
 }
 
 function statSafeRegistryFile(resolved: string, now: number): fs.BigIntStats | undefined {
+    const cacheKey = toRegistryCacheKey(resolved)
     let preStat: fs.BigIntStats | undefined
     try {
         preStat = fs.lstatSync(resolved, { throwIfNoEntry: false, bigint: true })
     } catch (err) {
-        registryFileCache.delete(resolved)
-        registryMissingFileCache.delete(resolved)
+        registryFileCache.delete(cacheKey)
+        registryMissingFileCache.delete(cacheKey)
         throw err
     }
     if (preStat === undefined) {
         markMissingRegistryFile(resolved, now)
         return undefined
     }
-    registryMissingFileCache.delete(resolved)
+    registryMissingFileCache.delete(cacheKey)
     if (preStat.isSymbolicLink() || !preStat.isFile()) {
-        registryFileCache.delete(resolved)
+        registryFileCache.delete(cacheKey)
         throw new RegistryConfigError(
             `Refusing to load project registry from symlink or non-regular file: ${resolved}`
         )
@@ -163,8 +171,9 @@ function statSafeRegistryFile(resolved: string, now: number): fs.BigIntStats | u
  */
 export function readCachedConfigObject(configPath: string): Record<string, unknown> | undefined {
     const resolved = path.resolve(configPath)
+    const cacheKey = toRegistryCacheKey(resolved)
     const now = Date.now()
-    const preCached = registryFileCache.get(resolved)
+    const preCached = registryFileCache.get(cacheKey)
     if (preCached !== undefined && now >= preCached.checkedAtMs && now - preCached.checkedAtMs < REGISTRY_STAT_TTL_MS) {
         return preCached.parsed
     }
@@ -187,7 +196,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
             preLstat: preStat,
         })
     } catch (err) {
-        registryFileCache.delete(resolved)
+        registryFileCache.delete(cacheKey)
         throw new RegistryConfigError(
             `Refusing to load project registry from ${resolved}: ${err instanceof Error ? err.message : String(err)}`,
             { cause: err }
@@ -198,7 +207,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
         return undefined
     }
     const { content: raw, stat } = safe
-    const cached = registryFileCache.get(resolved)
+    const cached = registryFileCache.get(cacheKey)
     // [INVARIANT] Truncate to integer ms to match Number(preStat.mtimeMs) from BigIntStats so stat-cache hits stay aligned.
     const statMtimeMs = Math.trunc(stat.mtimeMs)
     if (
@@ -213,11 +222,11 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     try {
         parsed = parseConfigObjectContent(resolved, raw)
     } catch (err: unknown) {
-        registryFileCache.delete(resolved)
+        registryFileCache.delete(cacheKey)
         throw err
     }
     if (!isRecord(parsed)) {
-        registryFileCache.delete(resolved)
+        registryFileCache.delete(cacheKey)
         throw new RegistryConfigError(
             `Refusing to load project registry from ${resolved}: config root must be an object`
         )
@@ -245,7 +254,7 @@ function assertSafeRegistryWriteTarget(resolved: string): void {
         }
         assertSafeConfigWriteTargetSync(resolved)
     } catch (err) {
-        registryFileCache.delete(resolved)
+        registryFileCache.delete(toRegistryCacheKey(resolved))
         throw new RegistryConfigError(
             `Refusing to write project registry to ${resolved}: ${err instanceof Error ? err.message : String(err)}`,
             { cause: err }
@@ -258,7 +267,7 @@ function assertSafeRegistryWriteTarget(resolved: string): void {
  */
 export function writeProjectRegistryFile(configPath: string, config: Record<string, unknown>): void {
     const resolved = path.resolve(configPath)
-    registryFileCache.delete(resolved)
+    invalidateRegistryFileCache(resolved)
     assertSafeRegistryWriteTarget(resolved)
     fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 })
     assertSafeRegistryWriteTarget(resolved)
@@ -282,7 +291,7 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
         } finally {
             fs.closeSync(fd)
         }
-        registryFileCache.delete(resolved)
+        invalidateRegistryFileCache(resolved)
         // [BOUNDARY] Re-verify ancestor directories and target leaf immediately before rename to narrow TOCTOU symlink-swap windows.
         assertSafeRegistryWriteTarget(resolved)
         fs.renameSync(tmpPath, resolved)
@@ -356,9 +365,9 @@ export function readProjectRegistryFile(configPath: string): {
 
 /** Clear cached parsed config state for `configPath` ahead of atomic writes. */
 export function invalidateRegistryFileCache(configPath: string): void {
-    const resolved = path.resolve(configPath)
-    registryFileCache.delete(resolved)
-    registryMissingFileCache.delete(resolved)
+    const cacheKey = toRegistryCacheKey(path.resolve(configPath))
+    registryFileCache.delete(cacheKey)
+    registryMissingFileCache.delete(cacheKey)
 }
 
 function assertSafeRegistryConfigPath(p: string, label: string): void {

@@ -491,4 +491,18 @@ describe('buildBriefingSystemSummary', () => {
             fs.rmSync(tmpRoot, { recursive: true, force: true })
         }
     })
+
+    it('parseTestHealth returns 0 instead of Infinity for oversized badge digit strings', () => {
+        const huge = '9'.repeat(320)
+        const result = parseTestHealth(
+            `![Tests](https://img.shields.io/badge/Tests-${huge}_passed-green) ![E2E](https://img.shields.io/badge/E2E_Tests-${huge}_passed-green)`
+        )
+        expect(result).toEqual({ unitTests: 0, e2eTests: 0, coverage: 0 })
+    })
+
+    it('parseGitCommitLines floors fractional commitCount (0.5 -> 0, 1.5 -> 1)', () => {
+        const sample = 'abc12345\x1ffeat: one\x1f0.5\ndef67890\x1ffeat: two\x1f0.5'
+        expect(systemSectionHelpers.parseGitCommitLines(sample, 0.5).commits).toHaveLength(0)
+        expect(systemSectionHelpers.parseGitCommitLines(sample, 1.5).commits).toHaveLength(1)
+    })
 })

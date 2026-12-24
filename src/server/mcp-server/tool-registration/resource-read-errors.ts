@@ -64,10 +64,12 @@ export function handleSubscribeRequest(
     const transportSessionId =
         sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
 
-    if (
-        (options.transport === 'http' || options.statelessHttp === true) &&
-        (sessionId === undefined || sessionId === '')
-    ) {
+    const isNetworkTransport =
+        options.transport === 'http' ||
+        options.statelessHttp === true ||
+        context.runtime.networkTransport
+
+    if (isNetworkTransport && (sessionId === undefined || sessionId === '')) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidRequest,
             'Resource subscriptions require an active stateful MCP session'
@@ -78,9 +80,7 @@ export function handleSubscribeRequest(
         context.configManager.getConfig().briefingConfig,
         context.allowedIoRoots,
         undefined,
-        options.transport === 'http' ||
-            options.statelessHttp === true ||
-            context.runtime.networkTransport
+        isNetworkTransport
     )
     try {
         validateResourceSubscription(

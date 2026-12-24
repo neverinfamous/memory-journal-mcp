@@ -60,6 +60,12 @@ export const E2E_TESTS_BADGE_RE = /E2E(?:(?:[_ ]|%20)*Tests)?-(\d+)[_ %]*(?:pass
 const COVERAGE_BADGE_RE = /Coverage-(\d+(?:\.\d+)?)%25/i
 const LAST_RELEASE_DATE_RE = /^## \[[\d.]+\].*?-\s*(\d{4}-\d{2}-\d{2})/m
 
+export function parseSafeBadgeInt(raw: string | undefined): number {
+    if (!raw) return 0
+    const parsed = parseInt(raw, 10)
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0
+}
+
 /**
  * Parse README.md badge lines for test counts and coverage.
  *
@@ -77,8 +83,8 @@ export function parseTestHealth(content: string): TestHealth | null {
 
     const parsedCov = coverageMatch?.[1] ? parseFloat(coverageMatch[1]) : 0
     return {
-        unitTests: unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0,
-        e2eTests: e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0,
+        unitTests: parseSafeBadgeInt(unitMatch?.[1]),
+        e2eTests: parseSafeBadgeInt(e2eMatch?.[1]),
         coverage: Number.isFinite(parsedCov) ? parsedCov : 0,
     }
 }

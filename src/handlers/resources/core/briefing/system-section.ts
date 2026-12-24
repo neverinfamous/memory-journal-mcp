@@ -36,6 +36,7 @@ import {
 import {
     E2E_TESTS_BADGE_RE,
     parseLastReleaseAge,
+    parseSafeBadgeInt,
     parseTestHealth,
     UNIT_TESTS_BADGE_RE,
     type GitHistorySummary,
@@ -199,8 +200,8 @@ async function parseCoverageSummaryHealthAsync(
         const badge = await readReadmeBadgeChunkAsync(root)
         const unitMatch = UNIT_TESTS_BADGE_RE.exec(badge)
         const e2eMatch = E2E_TESTS_BADGE_RE.exec(badge)
-        unitTests = unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0
-        e2eTests = e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0
+        unitTests = parseSafeBadgeInt(unitMatch?.[1])
+        e2eTests = parseSafeBadgeInt(e2eMatch?.[1])
     } catch (error: unknown) {
         hadError = true
         logger.debug('Failed to read README badges during test-health check', {

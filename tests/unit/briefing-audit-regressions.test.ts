@@ -18,7 +18,11 @@ import { handleSubscribeRequest } from '../../src/server/mcp-server/tool-registr
 import { validateResourceSubscription } from '../../src/handlers/resources/index.js'
 import type { ServerContext, ServerOptions } from '../../src/server/mcp-server/types.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
-import { invalidateRegistryFileCache, readCachedConfigObject } from '../../src/utils/registry-config-file.js'
+import {
+    invalidateRegistryFileCache,
+    readCachedConfigObject,
+    writeProjectRegistryFile,
+} from '../../src/utils/registry-config-file.js'
 import { requestContextStorage } from '../../src/utils/request-context.js'
 import { isRecord } from '../../src/utils/type-guards.js'
 import { resolveProjectContext } from '../../src/utils/workspace-resolver.js'
@@ -416,6 +420,56 @@ describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
             vi.useRealTimers()
             invalidateRegistryFileCache(cfgPath)
             await rm(tmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('A2-M1/L1: writeProjectRegistryFile clears ENOENT negative cache and handles case-folded win32 cache keys', async () => {
+        const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'mj-reg-missing-'))
+        const cfgPath = path.join(tmpDir, 'config.json')
+        try {
+            // Prime ENOENT negative cache
+            expect(readCachedConfigObject(cfgPath)).toBeUndefined()
+            const altCasePath =
+                process.platform === 'win32'
+                    ? `${cfgPath[0]?.toLowerCase() ?? ''}${cfgPath.slice(1)}`
+                    : cfgPath
+            expect(readCachedConfigObject(altCasePath)).toBeUndefined()
+            // Write file and ensure subsequent read does NOT hit stale ENOENT cache
+            writeProjectRegistryFile(altCasePath, {
+                projectRegistry: { sample: { path: tmpDir, project_number: 7 } },
+            })
+            const loaded = readCachedConfigObject(cfgPath)
+            expect(loaded).toBeDefined()
+            expect(isRecord(loaded?.['projectRegistry']) && isRecord(loaded['projectRegistry']['sample'])).toBe(true)
+        } finally {
+            invalidateRegistryFileCache(cfgPath)
+            await rm(tmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('D2-L4: handleSubscribeRequest rejects sessionless subscribe when runtime.networkTransport is true', () => {
+        const manager = new ConfigManager({
+            toolFilterConfig: null,
+            rawToolFilter: undefined,
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+        })
+        try {
+            expect(() =>
+                handleSubscribeRequest(
+                    {} as Parameters<typeof handleSubscribeRequest>[0],
+                    {
+                        configManager: manager,
+                        runtime: { networkTransport: true },
+                        allowedIoRoots: [],
+                        teamDb: null,
+                    } as unknown as ServerContext,
+                    { transport: 'stdio', statelessHttp: false } as ServerOptions,
+                    'memory://health',
+                    {}
+                )
+            ).toThrow(/active stateful MCP session/)
+        } finally {
+            manager.close()
         }
     })
 })

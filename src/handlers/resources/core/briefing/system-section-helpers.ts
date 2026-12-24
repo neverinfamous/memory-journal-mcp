@@ -106,13 +106,13 @@ export function parseGitCommitLines(
         .map((l) => l.trim())
         .filter(Boolean)
 
-    if (!Number.isFinite(commitCount) || commitCount <= 0) {
+    const cap = Math.floor(commitCount)
+    if (!Number.isFinite(commitCount) || cap <= 0) {
         return {
             stats: { total: 0, highImpact: 0, lowImpact: 0, avgConfidence: 1.0 },
             commits: [],
         }
     }
-    const cap = commitCount
     let highImpact = 0
     let lowImpact = 0
 

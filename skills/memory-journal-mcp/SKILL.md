@@ -1,7 +1,7 @@
 ---
 name: memory-journal-mcp
 metadata:
-  version: "2.3.12"
+  version: "2.3.13"
   tags: "agent-skill"
 description: >-
   Guidelines and Code Mode contracts for Memory Journal MCP (memory-journal-mcp): multi-repo briefing/agent-context, graph-first hybrid recall, 7-dimension entries, relationships, and structured session summaries. Use when calling mj_execute_code, memory:// resources, or commit/entry CLI workflows. Do NOT use for generic SQLite queries or plain git workflows without memory-journal.
