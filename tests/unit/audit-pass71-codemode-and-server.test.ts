@@ -373,10 +373,14 @@ describe('Pass 71 Audit — Code Mode Normalization, Authz Sequencing, Registry 
         }
 
         const stdoutChunks: string[] = []
-        vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
-            stdoutChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString())
-            return true
-        })
+        vi.spyOn(process.stdout, 'write').mockImplementation(
+            (chunk: string | Uint8Array, encodingOrCb?: unknown, maybeCb?: unknown) => {
+                stdoutChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString())
+                const cb = typeof encodingOrCb === 'function' ? encodingOrCb : maybeCb
+                if (typeof cb === 'function') (cb as () => void)()
+                return true
+            }
+        )
         vi.spyOn(process, 'exit').mockImplementation((() => {
             throw new Error('DUMP_EXIT')
         }) as never)
