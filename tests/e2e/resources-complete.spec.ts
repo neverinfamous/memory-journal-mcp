@@ -8,7 +8,7 @@
  */
 
 import { test, expect } from './test-fixture.js'
-import { createClient } from './helpers.js'
+import { createClient, parseTestParallelIndex, startServer, stopServer } from './helpers.js'
 import type { Client } from '@modelcontextprotocol/client'
 
 test.describe.configure({ mode: 'serial' })
@@ -73,25 +73,35 @@ test.describe('E2E Resource Reads: Complete Coverage', () => {
     })
 
     test('should read memory://skills (shipped skills when unconfigured)', async () => {
-        const response = await client.readResource({ uri: 'memory://skills' })
+        const skillsPort = 5149 + parseTestParallelIndex() * 100
+        await startServer(skillsPort, [], 'resources-skills', {
+            env: { DISABLE_BUNDLED_SKILLS: 'false' },
+        })
+        const skillsClient = await createClient(skillsPort)
+        try {
+            const response = await skillsClient.readResource({ uri: 'memory://skills' })
 
-        expect(response.contents).toBeDefined()
-        expect(response.contents.length).toBeGreaterThan(0)
+            expect(response.contents).toBeDefined()
+            expect(response.contents.length).toBeGreaterThan(0)
 
-        const text = (response.contents[0] as { text: string }).text
-        const parsed = JSON.parse(text) as {
-            configured: boolean
-            skills: { name: string; source: string }[]
+            const text = (response.contents[0] as { text: string }).text
+            const parsed = JSON.parse(text) as {
+                configured: boolean
+                skills: { name: string; source: string }[]
+            }
+            expect(parsed.configured).toBe(true)
+            expect(parsed.skills).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({
+                        name: 'memory-journal-mcp',
+                        source: 'shipped',
+                    }),
+                ])
+            )
+        } finally {
+            await skillsClient.close()
+            await stopServer(skillsPort)
         }
-        expect(parsed.configured).toBe(true)
-        expect(parsed.skills).toEqual(
-            expect.arrayContaining([
-                expect.objectContaining({
-                    name: 'memory-journal-mcp',
-                    source: 'shipped',
-                }),
-            ])
-        )
     })
 
     // --- GitHub resources (no token in test env) ---

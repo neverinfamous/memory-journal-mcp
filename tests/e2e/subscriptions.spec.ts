@@ -13,7 +13,7 @@ test.describe('E2E MCP Subscriptions', () => {
     test.beforeAll(async () => {
         await startServer(PORT, ['--tool-filter', 'core'], 'subscriptions')
 
-        const transport = new StreamableHTTPClientTransport(new URL(`http://localhost:${PORT}/sse`), {
+        const transport = new StreamableHTTPClientTransport(new URL(`http://localhost:${PORT}/mcp`), {
             protocolVersion: '2024-11-05',
         })
         client = new Client(
