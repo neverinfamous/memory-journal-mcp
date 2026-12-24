@@ -82,6 +82,7 @@ export function assertSafeCliPath(rawPath: string, flagName: string): void {
   }
 }
 
+// [INVARIANT][AGENT-HINT]: SENSITIVE_PATH_FAST_RE must remain a superset of every downstream rule, and path segments strip Win32 trailing dots/spaces so new secret patterns cannot be silently bypassed.
 export function isSensitiveRepoPath(filepath: string): boolean {
   if (!SENSITIVE_PATH_FAST_RE.test(filepath)) return false;
   const normalizedSegments = filepath
@@ -225,6 +226,7 @@ export function readBoundedFdUtf8(filePath: string, knownLstat: fs.Stats, maxByt
   }
 }
 
+// [BOUNDARY][INVARIANT]: Validates isSensitiveRepoPath across resolvedPath, canonicalTarget (symlinked parent + original basename), and realTarget before O_NOFOLLOW + (dev, ino) TOCTOU verification in readBoundedFdUtf8.
 function readBoundedRegularFile(
   resolvedPath: string,
   flagName: string,
@@ -277,6 +279,22 @@ export function redactSensitiveText(text: string): string {
     );
 }
 
+function recordStagedEntry(
+  indexStatus: string | undefined,
+  filepath: string,
+  isScratchPath: (filepath: string) => boolean,
+  stagedFiles: string[],
+  stagedModifiedFiles: string[],
+  stagedScratchFiles: string[],
+  stagedSensitiveFiles: string[]
+): void {
+  stagedFiles.push(filepath);
+  if (indexStatus !== 'A') stagedModifiedFiles.push(filepath);
+  // [INVARIANT]: Staged deletions (D) bypass scratch/sensitive guards so accidentally tracked secrets can be removed.
+  if (indexStatus !== 'D' && isScratchPath(filepath)) stagedScratchFiles.push(filepath);
+  else if (indexStatus !== 'D' && isSensitiveRepoPath(filepath)) stagedSensitiveFiles.push(filepath);
+}
+
 export function parseStagedStatus(
   status: string,
   isScratchPath: (filepath: string) => boolean,
@@ -317,21 +335,23 @@ export function parseStagedStatus(
     if (isUnmerged) {
       unmergedFiles.push(filepath);
     } else if (indexStatus !== ' ' && indexStatus !== '?') {
-      const excluded =
-        allowedRepoRelPaths !== undefined &&
-        !allowedRepoRelPaths.has((process.platform === 'win32' ? filepath.toLowerCase() : filepath).replace(/\\/g, '/'));
-      if (excluded) {
-        // Excluded from `git commit --only` scoped commit (allowedRepoRelPaths)
-      } else {
+      const normalizedKey = (process.platform === 'win32' ? filepath.toLowerCase() : filepath).replace(/\\/g, '/');
+      const excluded = allowedRepoRelPaths !== undefined && !allowedRepoRelPaths.has(normalizedKey);
+      if (!excluded) {
         hasStagedFiles = true;
-        stagedFiles.push(filepath);
-        if (indexStatus !== 'A') stagedModifiedFiles.push(filepath);
-        // [INVARIANT]: Staged deletions (D) bypass scratch/sensitive guards so accidentally tracked secrets can be removed; R/C entries consume two NUL-separated records below.
-        if (indexStatus !== 'D' && isScratchPath(filepath)) stagedScratchFiles.push(filepath);
-        else if (indexStatus !== 'D' && isSensitiveRepoPath(filepath)) stagedSensitiveFiles.push(filepath);
+        recordStagedEntry(
+          indexStatus,
+          filepath,
+          isScratchPath,
+          stagedFiles,
+          stagedModifiedFiles,
+          stagedScratchFiles,
+          stagedSensitiveFiles
+        );
       }
     }
 
+    // [INVARIANT]: R/C entries consume two NUL-separated records in `git status -z`.
     if (indexStatus === 'R' || indexStatus === 'C' || workTreeStatus === 'R' || workTreeStatus === 'C') {
       i += 2;
     } else {
@@ -339,4 +359,17 @@ export function parseStagedStatus(
     }
   }
   return { hasStagedFiles, stagedScratchFiles, stagedSensitiveFiles, stagedFiles, stagedModifiedFiles, unmergedFiles };
+}
+
+export function isRegularNonSymlinkFile(filePath: string): boolean {
+  const stats = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  return stats !== undefined && !stats.isSymbolicLink() && stats.isFile();
+}
+
+export function tryRealpath(targetPath: string): string | null {
+  try {
+    return fs.realpathSync.native(targetPath);
+  } catch {
+    return null;
+  }
 }

@@ -14,7 +14,8 @@ import {
   getErrorMessage,
   parseArguments,
 } from './commit-cli-schema.js';
-import { resolveAddFilePaths } from './commit-cli-normalize.js';
+import { normalizeLineEndings } from './commit-cli-help.js';
+import { MAX_HISTORY_BYTES, resolveAddFilePaths } from './commit-cli-normalize.js';
 import {
   anyPathTargetsDir,
   exceedsCliPathspecBudget,
@@ -90,7 +91,7 @@ let didRunCliMain = false;
 let didAutoRunCli = false;
 
 function resolveHistoryContent(args: ReturnType<typeof parseArguments>, cwd: string): string {
-  let historyContent = args.history ? args.history.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n') : '';
+  let historyContent = args.history ? normalizeLineEndings(args.history.replace(/^\uFEFF/, '')) : '';
   const historyFile = args['history-file'];
   if (historyFile !== undefined && historyFile.length > 0) {
     assertSafeCliPath(historyFile, '--history-file');
@@ -109,7 +110,7 @@ function resolveHistoryContent(args: ReturnType<typeof parseArguments>, cwd: str
       args['no-history'] = true;
     } else {
       try {
-        historyContent = readBoundedHistoryFile(resolvedPath, 65536, resolvedLstat).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+        historyContent = normalizeLineEndings(readBoundedHistoryFile(resolvedPath, MAX_HISTORY_BYTES, resolvedLstat).replace(/^\uFEFF/, ''));
         if (hasDisallowedControlChars(historyContent)) fatalError('History file contains disallowed control characters or NUL bytes.');
       } catch (e) {
         fatalError(`Error reading history file: ${getErrorMessage(e)}`);
@@ -177,7 +178,14 @@ export async function main(rawArgv?: readonly string[]): Promise<void> {
     });
     const resolvedArgs = { ...args, confidence: resolvedConfidence };
     const body = generateHistoryEntry(resolvedArgs, type, historyContent, cwd, resolvedJournalTarget);
-    const advisory = getChangelogImpactAdvisory({ header: firstLine, impact: args.impact, historyText: historyContent });
+    const newlineIdx = args.msg.indexOf('\n');
+    const msgBody = newlineIdx === -1 ? undefined : args.msg.slice(newlineIdx + 1);
+    const advisory = getChangelogImpactAdvisory({
+      header: firstLine,
+      impact: args.impact,
+      historyText: historyContent,
+      ...(msgBody !== undefined ? { msgBody } : {}),
+    });
     if (advisory !== null) console.warn(advisory);
     const parentSha = resolveCurrentHeadSha(cwd);
     const sha = executeCommit(args.msg, body, cwd, args.add, repoRoot, addTargetsRepoRoot);
@@ -191,6 +199,7 @@ export async function main(rawArgv?: readonly string[]): Promise<void> {
   }
 }
 
+// [INVARIANT] Single-entry bundle latch: didAutoRunCli prevents dist/commit.js from running main() twice across bin/commit.ts and shouldAutoRunMain(), while direct main(rawArgv) calls remain repeatable in tests and set didRunCliMain to block later auto-run.
 export function runCliEntry(rawArgv?: readonly string[]): void {
   if (didAutoRunCli) return;
   didAutoRunCli = true;

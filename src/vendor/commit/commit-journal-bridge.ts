@@ -5,10 +5,16 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import {
-  getDefaultConfigPath, normalizeRegistryPath, readMemoryJournalRegistry, readNormalizedMemoryJournalRegistry,
-  type NormalizedRegistryEntry, type ProjectRegistry, type ProjectRegistryEntry,
+  getDefaultConfigPath,
+  normalizeRegistryPath,
+  readMemoryJournalRegistry,
+  readMemoryJournalRegistryWithDir,
+  readNormalizedMemoryJournalRegistry,
+  type NormalizedRegistryEntry,
+  type ProjectRegistry,
+  type ProjectRegistryEntry,
 } from './commit-journal-config.js';
-import { readBoundedFdUtf8, redactSensitiveText } from './commit-security.js';
+import { isRegularNonSymlinkFile, readBoundedFdUtf8, redactSensitiveText, tryRealpath } from './commit-security.js';
 import {
   buildWinCmdExeLine,
   findGlobalStoreCli,
@@ -31,11 +37,6 @@ const MEMORY_JOURNAL_PACKAGE_NAMES: ReadonlySet<string> = new Set([
   'memory-journal-mcp',
   '@neverinfamous/memory-journal-mcp',
 ]);
-
-function isRegularNonSymlinkFile(filePath: string): boolean {
-  const stats = fs.lstatSync(filePath, { throwIfNoEntry: false });
-  return stats !== undefined && !stats.isSymbolicLink() && stats.isFile();
-}
 
 interface CachedPackageCheck {
   mtimeMs: number;
@@ -73,6 +74,7 @@ function isNonSymlinkDir(dirPath: string): boolean {
   return stats !== undefined && !stats.isSymbolicLink() && stats.isDirectory();
 }
 
+// [INVARIANT]: pkgDir permits symlinks (pnpm/npm global store links) while cliPath/dist forbid them; symlinked pkgDir bypasses trustedCliCache to prevent symlink-retarget cache poisoning while still enforcing isContainedInRealDir.
 function isTrustedPackageCli(cliPath: string, pkgDir: string): boolean {
   const cliStat = fs.lstatSync(cliPath, { throwIfNoEntry: false });
   if (cliStat === undefined || cliStat.isSymbolicLink() || !cliStat.isFile()) return false;
@@ -157,15 +159,15 @@ function isMemoryJournalPackageDir(dirPath: string): boolean {
 }
 
 function resolveRegistryMemoryJournalCli(configPath?: string): string | null {
-  const registry = readMemoryJournalRegistry(configPath);
+  const resolved = readMemoryJournalRegistryWithDir(configPath);
   const mjEntry =
-    registry !== undefined && Object.hasOwn(registry, 'memory-journal-mcp')
-      ? registry['memory-journal-mcp']
+    resolved !== undefined && Object.hasOwn(resolved.registry, 'memory-journal-mcp')
+      ? resolved.registry['memory-journal-mcp']
       : undefined;
-  if (mjEntry === undefined) {
+  if (resolved === undefined || mjEntry === undefined) {
     return null;
   }
-  const mjDir = path.resolve(mjEntry.path);
+  const mjDir = path.resolve(resolved.configDir, mjEntry.path);
   const cliPath = path.join(mjDir, 'dist', 'cli.js');
   return isTrustedPackageCli(cliPath, mjDir) ? cliPath : null;
 }
@@ -233,14 +235,6 @@ export function resolveMemoryJournalCli(
   return { command: 'memory-journal-mcp', prefixArgs: [] };
 }
 
-function tryRealpath(p: string): string | null {
-  try {
-    return fs.realpathSync.native(p);
-  } catch {
-    return null;
-  }
-}
-
 export function resolveCachedDirRealpath(dirPath: string): string | null {
   const abs = path.resolve(dirPath);
   const st = fs.lstatSync(abs, { throwIfNoEntry: false });
@@ -283,6 +277,7 @@ function isContainedInRealDir(targetPath: string, baseDir: string): boolean {
   return isPathWithinRealDir(realTarget, realBase);
 }
 
+// [BOUNDARY][INVARIANT]: Dynamic import() requires non-symlink intermediate dirs (dist/cli/commands), verified memory-journal package ownership, and triple realpath containment.
 function resolveInProcessCommandModule(
   resolvedCli: { command: string; prefixArgs: string[] },
   scriptFilename: string
@@ -383,6 +378,7 @@ export async function tryCreateJournalEntryInProcess(
   const prevExitCode = process.exitCode;
   const trimmedConfig = configPath?.trim();
   const hasExplicitConfig = trimmedConfig !== undefined && trimmedConfig.length > 0;
+  const resolvedConfigPath = hasExplicitConfig ? path.resolve(trimmedConfig) : undefined;
   const prevConfigEnv = process.env['MEMORY_JOURNAL_CONFIG'];
   const prevRegistryEnv = process.env['PROJECT_REGISTRY'];
   const targetCwd = path.resolve(cwd);
@@ -396,8 +392,8 @@ export async function tryCreateJournalEntryInProcess(
   if (shouldChdir) {
     process.chdir(targetCwd);
   }
-  if (hasExplicitConfig) {
-    process.env['MEMORY_JOURNAL_CONFIG'] = path.resolve(trimmedConfig);
+  if (resolvedConfigPath !== undefined) {
+    process.env['MEMORY_JOURNAL_CONFIG'] = resolvedConfigPath;
     delete process.env['PROJECT_REGISTRY'];
   }
   try {

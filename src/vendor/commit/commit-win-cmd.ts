@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 
 const CMD_META_RE = /[\s&|<>^()%!;,=\r\n]/;
+const JOURNAL_CLI_TIMEOUT_MS = 60_000;
 
 export function findGlobalStoreCli(findInNodeModules: (nmDir: string) => string | null): string | null {
   const appData = process.env['APPDATA'];
@@ -123,11 +124,24 @@ export function spawnJournalCliSubprocess(
     const rawComSpec = process.env['ComSpec']?.trim();
     const cmdExe = rawComSpec !== undefined && rawComSpec.length > 0 ? rawComSpec : 'cmd.exe';
     const res = spawnSync(cmdExe, ['/d', '/v:off', '/s', '/c', buildWinCmdExeLine(resolvedCli.command, cliArgs)], {
-      stdio: 'inherit', shell: false, windowsVerbatimArguments: true, windowsHide: true, cwd, env: childEnv,
+      stdio: ['ignore', 'inherit', 'inherit'],
+      shell: false,
+      windowsVerbatimArguments: true,
+      windowsHide: true,
+      timeout: JOURNAL_CLI_TIMEOUT_MS,
+      cwd,
+      env: childEnv,
     });
     if (res.error !== undefined) throw res.error;
     if (res.status !== 0) throw new Error(`Windows batch runner exited with status ${String(res.status)}`);
     return;
   }
-  execFileSync(resolvedCli.command, cliArgs, { stdio: 'inherit', shell: false, windowsHide: true, cwd, env: childEnv });
+  execFileSync(resolvedCli.command, cliArgs, {
+    stdio: ['ignore', 'inherit', 'inherit'],
+    shell: false,
+    windowsHide: true,
+    timeout: JOURNAL_CLI_TIMEOUT_MS,
+    cwd,
+    env: childEnv,
+  });
 }

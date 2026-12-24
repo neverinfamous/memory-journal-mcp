@@ -17,7 +17,7 @@ import { formatHandlerError } from '../../utils/error-helpers.js'
 import { logger } from '../../utils/logger.js'
 import { readCachedConfigObject } from '../../utils/registry-config-file.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
-import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
+import { isForbiddenProjectKey, PROJECT_KEY_CONTROL_CHAR_RE } from '../../utils/project-registry-guards.js'
 import { findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
 import { defaultDbPath } from '../default-paths.js'
 import {
@@ -32,6 +32,26 @@ import {
 import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 
 const MAX_QUERY_WORKSPACES = 64
+const MAX_CLI_PATH_LENGTH = 4096
+
+function assertSafeRawQueryString(value: string, label: string, maxLen: number): string {
+    if (value.length > maxLen || PROJECT_KEY_CONTROL_CHAR_RE.test(value)) {
+        if (label === 'audit_kind' || label === 'auditKind') {
+            throw new ValidationError(`Invalid ${label} '${value}'.`)
+        }
+        throw new ValidationError(`Unsafe ${label} rejected.`)
+    }
+    return value.trim()
+}
+
+function readSafeOptionalDbPath(value: unknown, label: string): string | undefined {
+    if (typeof value !== 'string') return undefined
+    if (value.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(value)) {
+        throw new ValidationError(`Unsafe ${label} rejected.`)
+    }
+    const trimmed = value.trim()
+    return trimmed !== '' ? trimmed : undefined
+}
 
 export interface QueryRunsLatestSummary {
     id: number
@@ -70,7 +90,8 @@ const QUERY_ALLOWED_KEYS = new Set(['cwd', 'config_path', 'configPath', 'workspa
 function readOptionalPairString(
     raw: Record<string, unknown>,
     snakeKey: string,
-    camelKey: string
+    camelKey: string,
+    maxLen: number
 ): string | undefined {
     const snakeVal = raw[snakeKey]
     const camelVal = raw[camelKey]
@@ -80,8 +101,8 @@ function readOptionalPairString(
     if (camelVal !== undefined && typeof camelVal !== 'string') {
         throw new ValidationError(`${camelKey} must be a string.`)
     }
-    const trimmedSnake = snakeVal?.trim()
-    const trimmedCamel = camelVal?.trim()
+    const trimmedSnake = snakeVal !== undefined ? assertSafeRawQueryString(snakeVal, snakeKey, maxLen) : undefined
+    const trimmedCamel = camelVal !== undefined ? assertSafeRawQueryString(camelVal, camelKey, maxLen) : undefined
     if (trimmedSnake !== undefined && trimmedCamel !== undefined && trimmedSnake !== trimmedCamel) {
         throw new ValidationError(`Conflicting ${snakeKey} and ${camelKey} values.`)
     }
@@ -96,13 +117,16 @@ function parseQueryRunsInput(raw: unknown): ParsedQueryRunsInput {
     if (raw['cwd'] !== undefined && typeof raw['cwd'] !== 'string') {
         throw new ValidationError('cwd must be a string.')
     }
-    const rawCwd = typeof raw['cwd'] === 'string' ? raw['cwd'].trim() : process.cwd()
+    const rawCwd =
+        typeof raw['cwd'] === 'string'
+            ? assertSafeRawQueryString(raw['cwd'], 'cwd', MAX_CLI_PATH_LENGTH)
+            : process.cwd()
     if (rawCwd.length === 0 || !isSafeCliPath(rawCwd)) throw new ValidationError('Unsafe cwd rejected.')
-    const rawCfg = readOptionalPairString(raw, 'config_path', 'configPath')
+    const rawCfg = readOptionalPairString(raw, 'config_path', 'configPath', MAX_CLI_PATH_LENGTH)
     if (rawCfg !== undefined && (rawCfg.length === 0 || !isSafeCliPath(rawCfg))) {
         throw new ValidationError('Unsafe config_path rejected.')
     }
-    const rawKind = readOptionalPairString(raw, 'audit_kind', 'auditKind') ?? 'test-audit'
+    const rawKind = readOptionalPairString(raw, 'audit_kind', 'auditKind', 64) ?? 'test-audit'
     if (!AUDIT_PROFILE_SLUG_RE.test(rawKind)) {
         throw new ValidationError(`Invalid audit_kind '${rawKind}'.`)
     }
@@ -112,11 +136,11 @@ function parseQueryRunsInput(raw: unknown): ParsedQueryRunsInput {
             throw new ValidationError(`workspaces must be an array of at most ${String(MAX_QUERY_WORKSPACES)} names.`)
         }
         for (const item of raw['workspaces']) {
-            if (typeof item !== 'string' || item.trim() === '' || item.length > 255) {
+            if (typeof item !== 'string') {
                 throw new ValidationError('Each workspace name must be a non-empty string (<= 255 chars).')
             }
-            const trimmed = item.trim()
-            if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+            const trimmed = assertSafeRawQueryString(item, 'workspace name', 255)
+            if (trimmed === '' || trimmed === '*' || isForbiddenProjectKey(item) || isForbiddenProjectKey(trimmed)) {
                 throw new ValidationError('Forbidden workspace name.')
             }
             workspaces.push(trimmed)
@@ -150,11 +174,11 @@ function resolveQueryDbAndRegistry(
     if (hasExplicitConfig && configObj === undefined) {
         throw new ValidationError(`Config file not found: '${resolvedConfigFile}'.`)
     }
-    const envDb = env['DB_PATH']?.trim()
-    const pickStr = (k: string): string | undefined =>
-        typeof configObj?.[k] === 'string' && configObj[k].trim() !== '' ? configObj[k].trim() : undefined
-    const rawCfgDb = pickStr('db') ?? pickStr('database') ?? pickStr('dbPath')
-    const nonEmptyEnvDb = envDb !== undefined && envDb !== '' ? envDb : undefined
+    const nonEmptyEnvDb = readSafeOptionalDbPath(env['DB_PATH'], 'DB_PATH')
+    const rawCfgDb =
+        readSafeOptionalDbPath(configObj?.['db'], 'database path') ??
+        readSafeOptionalDbPath(configObj?.['database'], 'database path') ??
+        readSafeOptionalDbPath(configObj?.['dbPath'], 'database path')
     const fromConfig = rawCfgDb !== undefined && (hasExplicitConfig || nonEmptyEnvDb === undefined)
     const rawCandidateDb = fromConfig ? rawCfgDb : (nonEmptyEnvDb ?? defaultDbPath)
     if (!isSafeCliPath(rawCandidateDb)) throw new ValidationError('Unsafe database path rejected.')

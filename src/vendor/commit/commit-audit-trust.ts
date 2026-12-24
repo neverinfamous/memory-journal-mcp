@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -12,6 +11,7 @@ import {
   resolveJournalTarget,
   type ResolvedJournalTarget,
 } from './commit-journal.js';
+import { isRegularNonSymlinkFile } from './commit-security.js';
 
 /** [INVARIANT]: Default commit confidence when no verified audit_runs cover the workspace or probe is unavailable. */
 export const BASELINE_COMMIT_CONFIDENCE = 0.25;
@@ -46,11 +46,6 @@ function getInProcessAuditTrustResolver(mod: unknown): InProcessAuditTrustFn | n
   }
   const candidate = mod.resolveStagedAuditTrustInProcess;
   return isInProcessAuditTrustFn(candidate) ? candidate : null;
-}
-
-function isRegularNonSymlinkFile(filePath: string): boolean {
-  const stats = fs.lstatSync(filePath, { throwIfNoEntry: false });
-  return stats !== undefined && !stats.isSymbolicLink() && stats.isFile();
 }
 
 /**

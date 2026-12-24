@@ -16,6 +16,8 @@ import {
 import { extractStoredProjectRegistry } from '../../src/cli/commands/project-config-helper.js'
 import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-record.js'
 import { queryAuditRunsFromPayload } from '../../src/cli/commands/audit-trust-query.js'
+import { walkTrackedPathAndTouches } from '../../src/handlers/tools/audit-trust-critical-helpers.js'
+import { buildAncestryIndex } from '../../src/handlers/tools/audit-trust-ancestry-index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
 import { isFilterEffectivelyReadOnly, isToolVisibleForFilter, parseToolFilter } from '../../src/filtering/tool-filter.js'
 import {
@@ -1333,5 +1335,85 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
                 openCounts: { medium: 3 },
             })
         ).toThrow(/Conflicting values/i)
+    })
+
+    it('returns truncated: true in walkTrackedPathAndTouches when an earlier commit is truncated (L1)', () => {
+        const snapshot: GitAncestrySnapshot = {
+            headSha: 'a'.repeat(40),
+            commits: [
+                {
+                    sha: 'a'.repeat(40),
+                    subject: 'feat: huge commit',
+                    nonSemantic: false,
+                    files: [{ status: 'M', file: 'src/other.ts' }],
+                    isFilesTruncated: true,
+                },
+                {
+                    sha: 'b'.repeat(40),
+                    subject: 'feat: baseline',
+                    nonSemantic: false,
+                    files: [{ status: 'M', file: 'src/target.ts' }],
+                    isFilesTruncated: false,
+                },
+            ],
+            shaToIndex: new Map([
+                ['a'.repeat(40), 0],
+                ['b'.repeat(40), 1],
+            ]),
+            treeBySha: new Map(),
+            truncated: true,
+        }
+        const index = buildAncestryIndex(snapshot.commits, [
+            {
+                id: 1,
+                workspaceId: 'memory-journal-mcp',
+                projectNumber: 5,
+                auditKind: 'code-quality',
+                tier: 'core',
+                scopePaths: ['src/target.ts'],
+                headSha: 'b'.repeat(40),
+                passCount: 1,
+                outcome: 'passed',
+                openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                fixedCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                entryId: null,
+                model: null,
+                auditedAt: '2026-12-24T00:00:00.000Z',
+            },
+        ])
+        const res = walkTrackedPathAndTouches('src/target.ts', 1, snapshot, new Set(), index)
+        expect(res.truncated).toBe(true)
+    })
+
+    it('rejects control-char and oversized raw fields before trimming in queryAuditRunsFromPayload (M3/M4)', async () => {
+        const tmpDir = path.join(os.tmpdir(), `mj-query-ctrl-${crypto.randomUUID()}`)
+        fs.mkdirSync(tmpDir, { recursive: true })
+        const dbFile = path.join(tmpDir, 'q.db')
+        const cfgFile = path.join(tmpDir, 'cfg.json')
+        try {
+            const adapter = new DatabaseAdapter(dbFile)
+            try {
+                await adapter.initialize()
+            } finally {
+                adapter.close()
+            }
+            fs.writeFileSync(cfgFile, JSON.stringify({ db: dbFile, projectRegistry: {} }), 'utf8')
+            const badCwd = (await queryAuditRunsFromPayload({ cwd: `\n${tmpDir}\r`, config_path: cfgFile })) as { success: boolean }
+            expect(badCwd.success).toBe(false)
+            const badCfg = (await queryAuditRunsFromPayload({ cwd: tmpDir, config_path: `\t${cfgFile}\n` })) as { success: boolean }
+            expect(badCfg.success).toBe(false)
+            const badKind = (await queryAuditRunsFromPayload({ cwd: tmpDir, config_path: cfgFile, audit_kind: '\ntest-audit\r' })) as { success: boolean }
+            expect(badKind.success).toBe(false)
+            const badWs = (await queryAuditRunsFromPayload({ cwd: tmpDir, config_path: cfgFile, workspaces: ['\nmy-repo\r'] })) as { success: boolean }
+            expect(badWs.success).toBe(false)
+
+            // M4: control-char-only config.db must fail closed instead of falling through to dbPath
+            const badDbCfg = path.join(tmpDir, 'bad-db.json')
+            fs.writeFileSync(badDbCfg, JSON.stringify({ db: '\n\r', dbPath: dbFile, projectRegistry: {} }), 'utf8')
+            const badDbRes = (await queryAuditRunsFromPayload({ cwd: tmpDir, config_path: badDbCfg })) as { success: boolean }
+            expect(badDbRes.success).toBe(false)
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        }
     })
 })

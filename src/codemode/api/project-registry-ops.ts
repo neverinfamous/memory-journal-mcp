@@ -35,6 +35,7 @@ import {
     type RegistryOpsConfig,
 } from './types.js'
 import { shouldRedactNetworkProjectPaths } from '../../handlers/tools/admin/project-registry-merge.js'
+import { clearBriefingAssuranceCache } from '../../handlers/resources/core/briefing/audit-section.js'
 import { ValidationError } from '../../types/errors.js'
 
 export { createGetProjectFn }
@@ -44,10 +45,15 @@ function isNetworkRegistryMode(configOpts?: RegistryOpsConfig): boolean {
 }
 
 function resolveAllowedRegistryConfigPath(configOpts?: RegistryOpsConfig): string | undefined {
-    const explicit = configOpts?.getConfigFilePath?.()?.trim()
-    if (explicit !== undefined && explicit !== '') return resolveRegistryConfigPath(explicit)
-    const envPath = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-    if (envPath !== undefined && envPath !== '') return resolveRegistryConfigPath(envPath)
+    const rawExplicit = configOpts?.getConfigFilePath?.()
+    if (rawExplicit !== undefined) return resolveRegistryConfigPath(rawExplicit)
+    const rawEnvPath = process.env['MEMORY_JOURNAL_CONFIG']
+    if (rawEnvPath !== undefined) {
+        if (PROJECT_KEY_CONTROL_CHAR_RE.test(rawEnvPath)) {
+            throw new ValidationError('Invalid MEMORY_JOURNAL_CONFIG: control characters are not allowed.')
+        }
+        if (rawEnvPath.trim() !== '') return resolveRegistryConfigPath(rawEnvPath)
+    }
     if (isNetworkRegistryMode(configOpts)) return undefined
     return resolveRegistryConfigPath(undefined)
 }
@@ -196,6 +202,7 @@ function validateAndPersistRegistryMutation(params: {
     try {
         if (configPath !== undefined) {
             saveRegistryConfig(configPath, config)
+            clearBriefingAssuranceCache()
         }
         configOpts?.onRegistryUpdate?.({ ...nextVisibleRegistry }, config, change, diskDefaultsChanged)
     } catch (err) {

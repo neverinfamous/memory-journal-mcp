@@ -20,12 +20,12 @@ bun ./bin/commit.ts --help
 - `commit-cli-help.ts` — `--help` output, invocation label detection, and strict numeric parsers.
 - `commit-security.ts` — Secret/scratch path blocking, `O_NOFOLLOW` bounded file reads, private `0o600` temp files, and text redaction.
 - `commit-git-paths.ts` — Canonical realpath normalization, `GIT_DIR` / worktree root resolution, and staged-deletion helpers.
-- `commit-git-queries.ts` — Read-only `git` status, diff, and merge-conflict marker queries.
+- `commit-git-queries.ts` — Read-only `git` status, diff, and unmerged-index entry queries (`findUnmergedPaths` via `git ls-files -u`).
 - `commit-stage.ts` — Explicit `--add` validation, conflict scanning, and `ensureStagedFilesWithModified()`.
 - `commit-audit-trust.ts` — Queries `memory-journal-mcp` `audit-trust --stdin-json` to compute staged SHA-ancestry `--confidence`.
 - `commit-changelog-advisory.ts` — Emits `CHANGELOG ADVISORY` when user-visible `feat`/`perf` commits have `--impact < 0.4`.
 - `commit-test-receipts.ts` — Promotes validated `<gitCommonDir>/info/test-receipts.jsonl` entries to the new `HEAD` SHA.
 - `commit-journal.ts` — Generates structured commit history trailers and dispatches journal creation.
-- `commit-journal-config.ts` — 5-tier JSON/YAML `project_registry` loader (static `yaml` import, `maxAliasCount: 25`).
-- `commit-journal-bridge.ts` — Subprocess bridge invoking `memory-journal-mcp` to create linked journal entries.
-- `commit-win-cmd.ts` — Windows `.cmd` shim discovery helper for `memory-journal-mcp` CLI invocation.
+- `commit-journal-config.ts` — 5-tier JSON/YAML `projectRegistry` loader (static `yaml` import, `maxAliasCount: 25`).
+- `commit-journal-bridge.ts` — Trusted-first `memory-journal-mcp` CLI resolver and Node in-process dynamic module bridge (falling back to subprocess execution).
+- `commit-win-cmd.ts` — Subprocess spawner, global-store/`PATH` discovery, and Windows `.cmd` shim `cmd.exe` escaping helper for `memory-journal-mcp` CLI invocation.

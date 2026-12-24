@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fatalError } from './commit-cli-schema.js';
-import { isGlobTarget, stripWin32TrailingDotsAndSpaces } from './commit-security.js';
+import { isGlobTarget, stripWin32TrailingDotsAndSpaces, tryRealpath } from './commit-security.js';
 
 export { isGlobTarget };
 export {
@@ -26,10 +26,6 @@ export function normalizeRelGitPath(relPath: string): string {
 
 const MAX_CANON_CACHE = 128;
 const canonPathCache = new Map<string, string | null>();
-
-function tryRealpath(p: string): string | null {
-  try { return fs.realpathSync.native(p); } catch { return null; }
-}
 
 function cacheCanonPath(key: string, real: string): void {
   if (canonPathCache.size >= MAX_CANON_CACHE) {
@@ -94,6 +90,7 @@ function computeValidatedRel(base: string, target: string): string | null {
   return normalizeRelGitPath(rel);
 }
 
+// [INVARIANT]: 3-stage fallback canonicalizes only the parent dir for file targets (preserving symlink filenames so outside symlinks cannot dereference into the repo) and dereferences the final segment only when statSync confirms a directory.
 export function getValidatedRepoRelPath(baseDir: string, targetPath: string): string | null {
   const absTarget = path.resolve(baseDir, targetPath);
   const lexicalRel = computeValidatedRel(baseDir, absTarget);
@@ -184,6 +181,8 @@ export function hasGitDirEnvOverride(): boolean {
     Boolean(process.env['GIT_COMMON_DIR']?.length);
 }
 
+const GIT_REV_PARSE_TIMEOUT_MS = 10_000;
+
 /**
  * [INTENT]: Resolve `.git` directory without spawning `git rev-parse --git-dir` on standard
  * repo roots (falling back to `git rev-parse` for subdirectories, worktrees, submodules, symlinks,
@@ -201,7 +200,13 @@ export function resolveGitDir(cwd: string): string | null {
     }
   }
   try {
-    const gitDir = execFileSync('git', ['rev-parse', '--git-dir'], { encoding: 'utf-8', cwd, windowsHide: true }).trim();
+    const gitDir = execFileSync('git', ['--no-optional-locks', 'rev-parse', '--git-dir'], {
+      encoding: 'utf-8',
+      cwd,
+      shell: false,
+      timeout: GIT_REV_PARSE_TIMEOUT_MS,
+      windowsHide: true,
+    }).trim();
     return gitDir.length > 0 ? path.resolve(cwd, gitDir) : null;
   } catch {
     return null;
@@ -241,6 +246,7 @@ function hasInterveningGitEntry(cwd: string, candidateRoot: string): boolean {
   return hasInterveningGitEntryLexical(canonCwd, canonCandidate);
 }
 
+// [INVARIANT]: Fast path requires no GIT_* env override, a real non-symlink .git directory, and no intervening .git entry (lexical or canonical) so worktrees, submodules, and nested repos fall back to git rev-parse --show-toplevel.
 function canUseDotGitParentAsRoot(cwd: string, resolvedGitDir: string): boolean {
   if (hasGitDirEnvOverride() || path.basename(resolvedGitDir).toLowerCase() !== '.git') {
     return false;
@@ -260,9 +266,11 @@ export function resolveRepoRootForGuard(cwd: string, resolvedGitDir: string | nu
       return path.dirname(resolvedGitDir);
     }
     try {
-      const topLevel = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      const topLevel = execFileSync('git', ['--no-optional-locks', 'rev-parse', '--show-toplevel'], {
         encoding: 'utf-8',
         cwd,
+        shell: false,
+        timeout: GIT_REV_PARSE_TIMEOUT_MS,
         windowsHide: true,
       }).trim();
       if (topLevel.length > 0) {
@@ -275,6 +283,7 @@ export function resolveRepoRootForGuard(cwd: string, resolvedGitDir: string | nu
   return cwd;
 }
 
+// [INVARIANT][AGENT-HINT]: SCRATCH_FAST_RE must remain a superset of all scratch rules, and stripWin32TrailingDotsAndSpaces prevents Win32 trailing-dot/space evasion.
 export function isScratchRepoPath(filepath: string): boolean {
   if (!SCRATCH_FAST_RE.test(filepath)) return false;
   const normalized = normalizeRelGitPath(filepath)

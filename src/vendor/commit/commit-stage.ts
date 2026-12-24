@@ -231,6 +231,7 @@ function buildStatusArgsAndFilter(
   return { statusArgs, allowedRepoRelPaths };
 }
 
+// [INVARIANT][SIDE-EFFECT]: Fail-closed staging sequence — heal stale index.lock and reject merge/rebase conflicts -> run pre-stage sensitive/scratch/symlink/unmerged guards before git add -> verify final staged state via git status -z (unmerged -> hasStagedFiles -> sensitive -> scratch).
 export function ensureStagedFilesWithModified(
   cwd: string,
   filesToAdd?: string[],

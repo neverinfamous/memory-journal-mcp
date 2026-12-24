@@ -34,9 +34,10 @@ function queryMatchingGitRelPathMap(
     const batches = chunkByPathspecCharBudget(candidates, (c) => prefix.length + c.relPosix.length + 3);
     for (const chunk of batches) {
       const pathspecs = chunk.map((c) => `${prefix}${c.relPosix}`);
-      const res = spawnSync('git', [...gitArgsPrefix, '--', ...pathspecs], {
+      const res = spawnSync('git', ['--no-optional-locks', ...gitArgsPrefix, '--', ...pathspecs], {
         cwd,
         encoding: 'utf8',
+        shell: false,
         timeout: 10000,
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
@@ -156,6 +157,7 @@ function collectScratchHitsFromStatus(stdout: string, seen: Set<string>, scratch
   }
 }
 
+// [INTENT][INVARIANT]: Despite its name, guards both scratch and sensitive paths in directory/glob targets while skipping 'D' deletions so tracked secrets/scratch files can still be deleted.
 export function findScratchInDirOrGlobTargets(cwd: string, targetPaths: readonly string[]): string[] {
   const targets: string[] = [];
   for (const p of targetPaths) {
@@ -168,9 +170,10 @@ export function findScratchInDirOrGlobTargets(cwd: string, targetPaths: readonly
   const scratchHits: string[] = [];
   const seen = new Set<string>();
   for (const batch of batches) {
-    const res = spawnSync('git', ['status', '-z', '-uall', '--', ...batch], {
+    const res = spawnSync('git', ['--no-optional-locks', 'status', '-z', '-uall', '--', ...batch], {
       cwd,
       encoding: 'utf8',
+      shell: false,
       timeout: 10000,
       maxBuffer: 16 * 1024 * 1024,
       windowsHide: true,
@@ -189,9 +192,10 @@ export function findScratchInDirOrGlobTargets(cwd: string, targetPaths: readonly
  * `git add` can silently mark conflicts resolved (e.g. `git stash pop` conflicts).
  */
 export function findUnmergedPaths(cwd: string): string[] {
-  const res = spawnSync('git', ['ls-files', '-u', '-z', '--full-name', '--', ':(top)'], {
+  const res = spawnSync('git', ['--no-optional-locks', 'ls-files', '-u', '-z', '--full-name', '--', ':(top)'], {
     cwd,
     encoding: 'utf8',
+    shell: false,
     timeout: 10000,
     maxBuffer: 16 * 1024 * 1024,
     windowsHide: true,

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
-import { assertSafeCliPath, readBoundedFdUtf8, redactSensitiveText } from './commit-security.js';
+import { assertSafeCliPath, readBoundedFdUtf8, redactSensitiveText, tryRealpath } from './commit-security.js';
 
 const FORBIDDEN_REGISTRY_KEYS: ReadonlySet<string> = new Set([
   '__proto__',
@@ -45,6 +45,7 @@ export interface NormalizedRegistryEntry {
 interface CachedConfigEntry {
   mtimeMs: number;
   size: number;
+  configDir: string;
   projectRegistry: ProjectRegistry | undefined;
   normalizedEntries: readonly NormalizedRegistryEntry[] | undefined;
 }
@@ -52,14 +53,6 @@ interface CachedConfigEntry {
 const MAX_CONFIG_CACHE_ENTRIES = 16;
 const configCache = new Map<string, CachedConfigEntry>();
 const WIN32_DRIVE_PATH_RE = /^[a-zA-Z]:[\\/]/;
-
-function tryRealpathForRegistry(resolvedPath: string): string | null {
-  try {
-    return fs.realpathSync.native(resolvedPath);
-  } catch {
-    return null;
-  }
-}
 
 export function normalizeRegistryPath(targetPath: string, baseDir?: string): string {
   const isWinDrive = WIN32_DRIVE_PATH_RE.test(targetPath);
@@ -83,7 +76,7 @@ function normalizeRegistryEntryPaths(
     return { normalizedPath };
   }
   const absPath = path.isAbsolute(rawEntryPath) ? path.resolve(rawEntryPath) : path.resolve(configDir, rawEntryPath);
-  const realPath = tryRealpathForRegistry(absPath);
+  const realPath = tryRealpath(absPath);
   if (realPath === null) {
     return { normalizedPath };
   }
@@ -192,17 +185,18 @@ function readEnvProjectRegistryEntry(cwd?: string): CachedConfigEntry | undefine
     console.warn('⚠️ Ignoring PROJECT_REGISTRY env var: exceeds 5 MiB limit.');
     return undefined;
   }
-  const cacheKey = `${cwd !== undefined ? path.resolve(cwd) : process.cwd()}\0${rawEnv}`;
+  const baseDir = cwd !== undefined && cwd.trim().length > 0 ? path.resolve(cwd) : process.cwd();
+  const cacheKey = `${baseDir}\0${rawEnv}`;
   if (cachedEnvRegistryRaw === cacheKey && cachedEnvRegistryEntry !== undefined) {
     return cachedEnvRegistryEntry;
   }
   try {
     const parsedJson: unknown = JSON.parse(rawEnv);
     const projectRegistry = sanitizeProjectRegistry(parsedJson, 'PROJECT_REGISTRY');
-    const baseDir = cwd !== undefined && cwd.trim().length > 0 ? path.resolve(cwd) : process.cwd();
     const entry: CachedConfigEntry = {
       mtimeMs: 0,
       size: rawEnv.length,
+      configDir: baseDir,
       projectRegistry,
       normalizedEntries: buildNormalizedEntries(projectRegistry, baseDir),
     };
@@ -216,6 +210,7 @@ function readEnvProjectRegistryEntry(cwd?: string): CachedConfigEntry | undefine
   }
 }
 
+// [BOUNDARY][INVARIANT]: Static yaml parser enforces maxAliasCount: 25 to block YAML alias-expansion (billion-laughs) DoS in untrusted config files.
 function parseConfigText(cleanContent: string, effectiveConfigPath: string): unknown {
   if (YAML_CONFIG_EXT_RE.test(effectiveConfigPath)) {
     return parseYaml(cleanContent, { maxAliasCount: 25 });
@@ -282,6 +277,7 @@ function readCachedConfigEntry(configPath?: string, cwd?: string): CachedConfigE
     const entry: CachedConfigEntry = {
       mtimeMs: stats.mtimeMs,
       size: stats.size,
+      configDir,
       projectRegistry,
       normalizedEntries,
     };
@@ -304,6 +300,16 @@ function readCachedConfigEntry(configPath?: string, cwd?: string): CachedConfigE
  */
 export function readMemoryJournalRegistry(configPath?: string): ProjectRegistry | undefined {
   return readCachedConfigEntry(configPath)?.projectRegistry;
+}
+
+export function readMemoryJournalRegistryWithDir(
+  configPath?: string
+): { readonly registry: ProjectRegistry; readonly configDir: string } | undefined {
+  const entry = readCachedConfigEntry(configPath);
+  if (entry?.projectRegistry === undefined) {
+    return undefined;
+  }
+  return { registry: entry.projectRegistry, configDir: entry.configDir };
 }
 
 export function readNormalizedMemoryJournalRegistry(

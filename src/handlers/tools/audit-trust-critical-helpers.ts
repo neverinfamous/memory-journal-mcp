@@ -71,7 +71,7 @@ export function walkTrackedPathAndTouches(
 ): { trackedPath: string; semanticTouches: number; truncated: boolean } {
     let trackedPath = filePath
     let semanticTouches = pendingModifiedSet.has(filePath) && !filePath.endsWith('.md') ? 1 : 0
-    if (index !== undefined && !index.touchedFiles.has(filePath)) {
+    if (index !== undefined && index.earliestTruncatedIdx >= runIdx && !index.touchedFiles.has(filePath)) {
         return { trackedPath, semanticTouches, truncated: false }
     }
     if (index !== undefined && index.earliestTruncatedIdx >= runIdx) {
@@ -175,19 +175,23 @@ export function findActiveCriticalCandidateForFile(
     index?: AncestryIndex
 ): { ci: number; run: AuditRunRecord } | undefined {
     if (!candidatesHaveCritical(candidates)) return undefined
+    const clearCandidates: { cj: number; clearIdx: number; cand: AuditRunRecord }[] = []
+    for (let cj = 0; cj < candidates.length; cj++) {
+        const cand = candidates[cj]
+        if (cand !== undefined && cand.openCounts.critical <= 0) {
+            clearCandidates.push({ cj, clearIdx: lookupRunIdx(snapshot, cand.headSha, index), cand })
+        }
+    }
     for (let ci = 0; ci < candidates.length; ci++) {
         const critRun = candidates[ci]
         if (critRun === undefined || critRun.openCounts.critical <= 0) continue
         if (!runCoversCriticalTargetForFile(critRun, filePath, snapshot, pendingModifiedSet, index)) continue
         const critIdx = lookupRunIdx(snapshot, critRun.headSha, index)
-        const cleared = candidates.some((cand, cj) => {
-            if (cand.openCounts.critical > 0) return false
-            const clearIdx = lookupRunIdx(snapshot, cand.headSha, index)
-            return (
+        const cleared = clearCandidates.some(
+            ({ cj, clearIdx, cand }) =>
                 doesGitRunClearCriticalCandidate(cj, clearIdx, ci, critIdx) &&
                 runClearsCriticalForFile(cand, filePath, snapshot, pendingModifiedSet, index)
-            )
-        })
+        )
         if (!cleared) return { ci, run: critRun }
     }
     return undefined

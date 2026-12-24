@@ -214,6 +214,7 @@ export function normalizeRelateSpecs(val: unknown): unknown {
     }
     totalChars += item.length;
     if (totalChars > MAX_HISTORY_BYTES) {
+      // [INVARIANT]: Return a synthetic MAX_ARRAY_ITEMS + 1 sentinel array on byte-budget overflow so downstream Zod .max(MAX_ARRAY_ITEMS) rejects instead of silently truncating.
       return Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => ({ targetId: 1, relationType: 'references' }));
     }
     for (const token of item.split(',')) {
@@ -253,6 +254,7 @@ export function normalizeTagsInput(val: unknown): unknown {
     }
     totalChars += item.length;
     if (totalChars > MAX_HISTORY_BYTES) {
+      // [INVARIANT]: Return a synthetic MAX_ARRAY_ITEMS + 1 sentinel array on byte-budget overflow so downstream Zod .max(MAX_ARRAY_ITEMS) rejects instead of silently truncating.
       return Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => 'x');
     }
     const trimmed = item.trim();
@@ -269,6 +271,7 @@ export function normalizeTagsInput(val: unknown): unknown {
 }
 
 // [SIDE-EFFECT]: Rewrites `--flag -val` / `-m "- ..."` to `--flag=val` in-place so `node:util` `parseArgs` does not reject leading-`-` values as short flags, and strips bare `--history`.
+// [INVARIANT]: Stops scanning at '--' to preserve POSIX end-of-options semantics.
 export function normalizeNegativeAndBulletArgs(rawArgs: string[]): void {
   for (let i = 0; i < rawArgs.length; i++) {
     const currentArg = rawArgs[i];
@@ -324,6 +327,7 @@ export function parseRawCli(rawArgs: string[]): ParsedRawCli {
   }
 }
 
+// [INVARIANT]: Alias and positional precedence — --msg overrides --message, --confidence overrides --trust, --tag merges into --tags, and any message flag routes all positionals to --add instead of treating positionals[0] as msg.
 export function mergeAliasFlagsAndPositionals(
   values: ParsedRawCli['values'],
   positionals: string[]

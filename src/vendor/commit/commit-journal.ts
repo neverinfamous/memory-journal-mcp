@@ -143,6 +143,38 @@ const CR_RE = /\r/g;
 const LINE_BREAK_RE = /[\r\n]/g;
 const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
 
+function resolveExplicitProjectWorkspace(
+  entries: NonNullable<ReturnType<typeof readNormalizedMemoryJournalRegistry>>,
+  bestPathMatch: ReturnType<typeof findLongestRegistryPathMatch>,
+  explicitProjectNumber: number,
+  result: ResolvedJournalTarget
+): void {
+  if (bestPathMatch !== undefined && bestPathMatch.projectNumber === explicitProjectNumber) {
+    result.workspaceId = bestPathMatch.workspaceId;
+    return;
+  }
+  if (bestPathMatch !== undefined) {
+    const registeredLabel = bestPathMatch.projectNumber !== undefined
+      ? `#${String(bestPathMatch.projectNumber)}`
+      : 'unassigned project';
+    const conflictReason = `--journal-project ${String(explicitProjectNumber)} conflicts with registered workspace '${bestPathMatch.workspaceId}' (${registeredLabel}). Refusing cross-workspace journal write.`;
+    result.workspaceId = bestPathMatch.workspaceId;
+    result.conflictReason = conflictReason;
+    console.warn(`⚠️ AUTONOMOUS HEALING: ${conflictReason}`);
+    return;
+  }
+  const matchedWorkspaces = findWorkspacesByProjectNumber(entries, explicitProjectNumber);
+  if (matchedWorkspaces.length === 1 && matchedWorkspaces[0] !== undefined) {
+    result.workspaceId = matchedWorkspaces[0];
+    return;
+  }
+  if (matchedWorkspaces.length > 1) {
+    const conflictReason = `--journal-project ${String(explicitProjectNumber)} matches multiple registered workspaces (${matchedWorkspaces.join(', ')}). Refusing ambiguous journal write.`;
+    result.conflictReason = conflictReason;
+    console.warn(`⚠️ AUTONOMOUS HEALING: ${conflictReason}`);
+  }
+}
+
 // [INTENT]: Resolves deterministic workspace_id and project_number from PROJECT_REGISTRY / memory-journal.config.{json,yaml,yml} so commit.ts --journal never falls back to keyword-alias matching.
 export function resolveJournalTarget(
   cwd: string,
@@ -161,29 +193,7 @@ export function resolveJournalTarget(
 
   const bestPathMatch = findLongestRegistryPathMatch(entries, getCandidateRegistryPaths(cwd));
   if (explicitProjectNumber !== undefined) {
-    if (bestPathMatch !== undefined && bestPathMatch.projectNumber === explicitProjectNumber) {
-      result.workspaceId = bestPathMatch.workspaceId;
-    } else if (bestPathMatch !== undefined) {
-      const registeredLabel = bestPathMatch.projectNumber !== undefined
-        ? `#${String(bestPathMatch.projectNumber)}`
-        : 'unassigned project';
-      const conflictReason = `--journal-project ${String(explicitProjectNumber)} conflicts with registered workspace '${bestPathMatch.workspaceId}' (${registeredLabel}). Refusing cross-workspace journal write.`;
-      result.workspaceId = bestPathMatch.workspaceId;
-      result.conflictReason = conflictReason;
-      console.warn(`⚠️ AUTONOMOUS HEALING: ${conflictReason}`);
-    } else {
-      const matchedWorkspaces = findWorkspacesByProjectNumber(entries, explicitProjectNumber);
-      if (matchedWorkspaces.length === 1) {
-        const onlyWorkspace = matchedWorkspaces[0];
-        if (onlyWorkspace !== undefined) {
-          result.workspaceId = onlyWorkspace;
-        }
-      } else if (matchedWorkspaces.length > 1) {
-        const conflictReason = `--journal-project ${String(explicitProjectNumber)} matches multiple registered workspaces (${matchedWorkspaces.join(', ')}). Refusing ambiguous journal write.`;
-        result.conflictReason = conflictReason;
-        console.warn(`⚠️ AUTONOMOUS HEALING: ${conflictReason}`);
-      }
-    }
+    resolveExplicitProjectWorkspace(entries, bestPathMatch, explicitProjectNumber, result);
   } else if (bestPathMatch !== undefined) {
     result.workspaceId = bestPathMatch.workspaceId;
     if (bestPathMatch.projectNumber !== undefined) {
@@ -287,7 +297,15 @@ export function extractCommittedFiles(sha: string, cwd: string, limit = 25): str
     const out = execFileSync(
       'git',
       ['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', '-z', sha],
-      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024, windowsHide: true }
+      {
+        cwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        maxBuffer: 16 * 1024 * 1024,
+        shell: false,
+        timeout: 15_000,
+        windowsHide: true,
+      }
     );
     return out
       .split('\0')
@@ -413,6 +431,7 @@ export async function createJournalEntry(
       cleanupPrivateTempDir(journalDir);
     }
   } catch (e: unknown) {
+    // [INVARIANT][SIDE-EFFECT]: Intentionally soft-fail after the git commit has already succeeded — log the error and return void instead of rejecting.
     console.error(`\n⚠️ Failed to create journal entry: ${formatError(e)}`);
   }
 }

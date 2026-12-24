@@ -142,4 +142,29 @@ describe('registry and additional team db guards', () => {
             audit_matchers: { 'cli-audit': ['src/cli'] },
         })
     })
+
+    it('fails closed when getConfigFilePath returns blank or control chars (M1)', async () => {
+        const localTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-reg-m1-'))
+        try {
+            const registerBlank = createRegisterProjectFn(
+                { createEntry: async () => ({ success: true }) },
+                undefined,
+                { getConfigFilePath: () => '   ' }
+            )
+            const blankRes = await registerBlank('demo', localTmpDir)
+            expect(blankRes.success).toBe(false)
+            expect(blankRes.error ?? '').toMatch(/config/i)
+
+            const registerCtrl = createRegisterProjectFn(
+                { createEntry: async () => ({ success: true }) },
+                undefined,
+                { getConfigFilePath: () => `${localTmpDir}\ncfg.json` }
+            )
+            const ctrlRes = await registerCtrl('demo', localTmpDir)
+            expect(ctrlRes.success).toBe(false)
+            expect(ctrlRes.error ?? '').toMatch(/config|control/i)
+        } finally {
+            fs.rmSync(localTmpDir, { recursive: true, force: true })
+        }
+    })
 })

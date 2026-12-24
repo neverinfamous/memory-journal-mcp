@@ -16,9 +16,12 @@ const MAX_LEDGER_READ_BYTES = 3 * 1024 * 1024;
 const MAX_LEDGER_COMPACT_BYTES = 2 * 1024 * 1024;
 const KEEP_COMPACT_LINES = 1000;
 const MAX_PROMOTE_AGE_MS = 12 * 60 * 60 * 1000;
+const MAX_FUTURE_SKEW_MS = 60 * 1000;
 const MAX_HASH_FILE_BYTES = 5 * 1024 * 1024;
-const GIT_TIMEOUT_MS = 3000;
+const GIT_TIMEOUT_MS = 10_000;
 const HEX_SHA_40_RE = /^[0-9a-f]{40}$/i;
+const GIT_ENV_STRIP_RE =
+  /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|CONFIG_PARAMETERS|CONFIG_GLOBAL|CONFIG_SYSTEM)$/i;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const ReceiptSchema = z
@@ -28,16 +31,17 @@ const ReceiptSchema = z
     runner: z.enum(['vitest', 'playwright', 'bun']),
     headSha: z.string().regex(HEX_SHA_40_RE),
     testFiles: z.array(z.string().min(1).max(512)).min(1).max(5000),
-    dirtyHashes: z.record(z.string().min(1).max(512), z.string().min(1).max(128)),
+    dirtyHashes: z.record(z.string().min(1).max(512).refine((k) => !k.includes('\0')), z.string().min(1).max(128)),
     durationMs: z.number().nonnegative(),
     promotedFromSha: z.string().regex(HEX_SHA_40_RE).optional(),
   })
   .strict();
 
+// [BOUNDARY][INVARIANT]: Read-only receipt probes strip GIT_* repo/config overrides and force GIT_OPTIONAL_LOCKS=0, GIT_TERMINAL_PROMPT=0, and GIT_CONFIG_NOSYSTEM=1 (paired with --no-optional-locks) to prevent repo redirection, config injection, prompts, and index.lock contention.
 function getSanitizedGitEnv(): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (!/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|CONFIG_PARAMETERS|CONFIG_GLOBAL|CONFIG_SYSTEM)$/i.test(k)) {
+    if (!GIT_ENV_STRIP_RE.test(k)) {
       env[k] = v;
     }
   }
@@ -47,31 +51,46 @@ function getSanitizedGitEnv(): Record<string, string | undefined> {
   return env;
 }
 
-function isRealPathInside(targetPath: string, rootRealPath: string): boolean {
+function isPathOutsideRoot(rel: string): boolean {
+  return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+}
+
+function resolveRealPathInside(targetPath: string, rootRealPath: string): string | null {
   try {
     const resolved = fs.realpathSync.native(targetPath);
     const rel = path.relative(rootRealPath, resolved);
-    return !rel.startsWith('..') && !path.isAbsolute(rel);
+    return isPathOutsideRoot(rel) ? null : resolved;
   } catch {
-    return false;
+    return null;
   }
 }
 
-function readRegularFileNoFollowBounded(filePath: string, maxBytes: number): Buffer | null {
-  const lstat = fs.lstatSync(filePath, { throwIfNoEntry: false });
-  if (lstat === undefined || lstat.isSymbolicLink() || !lstat.isFile() || lstat.size > maxBytes) return null;
+function isNodeErrorCode(err: unknown, code: string): boolean {
+  return typeof err === 'object' && err !== null && 'code' in err && err.code === code;
+}
+
+function readRegularFileNoFollowBounded(
+  filePath: string,
+  maxBytes: number,
+  knownLstat?: fs.Stats,
+): Buffer | null {
   try {
+    const lstat = knownLstat ?? fs.lstatSync(filePath, { throwIfNoEntry: false });
+    if (lstat === undefined || lstat.isSymbolicLink() || !lstat.isFile() || lstat.size > maxBytes) return null;
     const fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     try {
       const fstat = fs.fstatSync(fd);
       if (!fstat.isFile() || fstat.size > maxBytes || fstat.dev !== lstat.dev || fstat.ino !== lstat.ino) return null;
-      const buf = Buffer.alloc(fstat.size);
+      const allocCap = Math.min(maxBytes, fstat.size) + 1;
+      const buf = Buffer.allocUnsafe(allocCap);
       let offset = 0;
-      while (offset < fstat.size) {
-        const n = fs.readSync(fd, buf, offset, fstat.size - offset, offset);
+      while (offset < allocCap) {
+        const n = fs.readSync(fd, buf, offset, allocCap - offset, offset);
         if (n === 0) break;
         offset += n;
+        if (offset > maxBytes) return null;
       }
+      if (offset !== fstat.size) return null;
       return buf.subarray(0, offset);
     } finally {
       fs.closeSync(fd);
@@ -87,6 +106,7 @@ export function resolveCurrentHeadSha(cwd: string): string | null {
       cwd,
       env: getSanitizedGitEnv(),
       encoding: 'utf8',
+      shell: false,
       timeout: GIT_TIMEOUT_MS,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -103,6 +123,7 @@ function resolveGitCommonDir(cwd: string): string | null {
       cwd,
       env: getSanitizedGitEnv(),
       encoding: 'utf8',
+      shell: false,
       timeout: GIT_TIMEOUT_MS,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -119,7 +140,7 @@ function listCurrentDirtyPaths(repoRoot: string): Set<string> | null {
     const buf = execFileSync(
       'git',
       ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=all'],
-      { cwd: repoRoot, env: getSanitizedGitEnv(), timeout: GIT_TIMEOUT_MS, maxBuffer: 2 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+      { cwd: repoRoot, env: getSanitizedGitEnv(), shell: false, timeout: GIT_TIMEOUT_MS, maxBuffer: 2 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
     );
     const out = new Set<string>();
     const tokens = buf.toString('utf8').split('\0');
@@ -145,8 +166,8 @@ function listCommittedFiles(repoRoot: string, parentSha: string, newHeadSha: str
   try {
     const buf = execFileSync(
       'git',
-      ['--no-optional-locks', 'diff', '--name-only', '-z', parentSha, newHeadSha],
-      { cwd: repoRoot, env: getSanitizedGitEnv(), timeout: GIT_TIMEOUT_MS, maxBuffer: 2 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+      ['--no-optional-locks', 'diff', '--no-renames', '--name-only', '-z', parentSha, newHeadSha],
+      { cwd: repoRoot, env: getSanitizedGitEnv(), shell: false, timeout: GIT_TIMEOUT_MS, maxBuffer: 2 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
     );
     const out = new Set<string>();
     for (const tok of buf.toString('utf8').split('\0')) {
@@ -162,12 +183,18 @@ function listCommittedFiles(repoRoot: string, parentSha: string, newHeadSha: str
 function hashDiskFileOrDeleted(repoRoot: string, repoRealRoot: string, relPath: string): string | null {
   const abs = path.resolve(repoRoot, relPath);
   const rel = path.relative(repoRoot, abs);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
-  const st = fs.lstatSync(abs, { throwIfNoEntry: false });
+  if (isPathOutsideRoot(rel)) return null;
+  let st: fs.Stats | undefined;
+  try {
+    st = fs.lstatSync(abs, { throwIfNoEntry: false });
+  } catch {
+    return null;
+  }
   if (st === undefined) return '__DELETED__';
   if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_HASH_FILE_BYTES) return null;
-  if (!isRealPathInside(abs, repoRealRoot)) return null;
-  const buf = readRegularFileNoFollowBounded(abs, MAX_HASH_FILE_BYTES);
+  const resolvedAbs = resolveRealPathInside(abs, repoRealRoot);
+  if (resolvedAbs === null) return null;
+  const buf = readRegularFileNoFollowBounded(resolvedAbs, MAX_HASH_FILE_BYTES, st);
   if (buf === null) return null;
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
@@ -185,31 +212,36 @@ function hasForbiddenDirtyKey(rawObj: unknown): boolean {
 function tryCompactLedgerAtomically(
   ledgerPath: string,
   expectedStat: { dev: number; ino: number; size: number },
-  existingText: string,
+  existingLines: readonly string[],
   promotedLines: readonly string[],
 ): 'compacted' | 'fallback' | 'failed' {
-  const kept = existingText.trim().split('\n').slice(-Math.max(1, KEEP_COMPACT_LINES - promotedLines.length));
+  let end = existingLines.length;
+  while (end > 0 && existingLines[end - 1]?.trim().length === 0) end--;
+  const keepCount = Math.max(1, KEEP_COMPACT_LINES - promotedLines.length);
+  const kept = existingLines.slice(Math.max(0, end - keepCount), end);
   kept.push(...promotedLines);
   const tmpPath = `${ledgerPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmpPath, `${kept.join('\n')}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-  const currentStat = fs.lstatSync(ledgerPath, { throwIfNoEntry: false });
-  const snapshotStillCurrent =
-    currentStat !== undefined &&
-    !currentStat.isSymbolicLink() &&
-    currentStat.isFile() &&
-    currentStat.dev === expectedStat.dev &&
-    currentStat.ino === expectedStat.ino &&
-    currentStat.size === expectedStat.size;
-  if (!snapshotStillCurrent) {
-    // Concurrent writer changed the ledger since snapshot; discard compaction temp and fall back to O_APPEND.
-    try { fs.unlinkSync(tmpPath); } catch { /* best-effort temp cleanup */ }
-    return 'fallback';
-  }
   try {
+    fs.writeFileSync(tmpPath, `${kept.join('\n')}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    const currentStat = fs.lstatSync(ledgerPath, { throwIfNoEntry: false });
+    const snapshotStillCurrent =
+      currentStat !== undefined &&
+      !currentStat.isSymbolicLink() &&
+      currentStat.isFile() &&
+      currentStat.dev === expectedStat.dev &&
+      currentStat.ino === expectedStat.ino &&
+      currentStat.size === expectedStat.size;
+    if (!snapshotStillCurrent) {
+      // Concurrent writer changed the ledger since snapshot; discard compaction temp and fall back to O_APPEND.
+      try { fs.unlinkSync(tmpPath); } catch { /* best-effort temp cleanup */ }
+      return 'fallback';
+    }
     fs.renameSync(tmpPath, ledgerPath);
     return 'compacted';
-  } catch {
-    try { fs.unlinkSync(tmpPath); } catch { /* best-effort temp cleanup */ }
+  } catch (err: unknown) {
+    if (!isNodeErrorCode(err, 'EEXIST')) {
+      try { fs.unlinkSync(tmpPath); } catch { /* best-effort temp cleanup */ }
+    }
     return 'failed';
   }
 }
@@ -218,12 +250,13 @@ function tryCompactLedgerAtomically(
 function writePromotedLinesAtomically(
   ledgerPath: string,
   expectedStat: { dev: number; ino: number; size: number },
-  existingText: string,
+  existingLines: readonly string[],
+  endsWithNewline: boolean,
   promotedLines: readonly string[],
 ): boolean {
   try {
     if (expectedStat.size >= MAX_LEDGER_COMPACT_BYTES) {
-      const compactRes = tryCompactLedgerAtomically(ledgerPath, expectedStat, existingText, promotedLines);
+      const compactRes = tryCompactLedgerAtomically(ledgerPath, expectedStat, existingLines, promotedLines);
       if (compactRes === 'compacted') return true;
       if (compactRes === 'failed') return false;
     }
@@ -233,7 +266,8 @@ function writePromotedLinesAtomically(
     try {
       const fstat = fs.fstatSync(fd);
       if (!fstat.isFile() || fstat.dev !== existingStat.dev || fstat.ino !== existingStat.ino) return false;
-      fs.writeSync(fd, `${promotedLines.join('\n')}\n`, null, 'utf8');
+      const prefix = !endsWithNewline ? '\n' : '';
+      fs.writeSync(fd, `${prefix}${promotedLines.join('\n')}\n`, null, 'utf8');
     } finally {
       fs.closeSync(fd);
     }
@@ -274,6 +308,30 @@ function verifyCandidateHashes(
   return remainingDirty;
 }
 
+function collectPromotableCandidates(
+  rawLines: readonly string[],
+  parentLower: string,
+  nowMs: number,
+): z.infer<typeof ReceiptSchema>[] {
+  const candidates: z.infer<typeof ReceiptSchema>[] = [];
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || !trimmed.toLowerCase().includes(parentLower)) continue;
+    let jsonObj: unknown;
+    try { jsonObj = JSON.parse(trimmed); } catch { continue; }
+    if (typeof jsonObj !== 'object' || jsonObj === null) continue;
+    const rawTs: unknown = Reflect.get(jsonObj, 'timestamp');
+    if (typeof rawTs !== 'string') continue;
+    const tsMs = Date.parse(rawTs);
+    if (Number.isNaN(tsMs) || tsMs > nowMs + MAX_FUTURE_SKEW_MS || nowMs - tsMs > MAX_PROMOTE_AGE_MS) continue;
+    if (hasForbiddenDirtyKey(jsonObj)) continue;
+    const parsed = ReceiptSchema.safeParse(jsonObj);
+    if (!parsed.success || parsed.data.headSha.toLowerCase() !== parentLower) continue;
+    candidates.push(parsed.data);
+  }
+  return candidates;
+}
+
 /**
  * [INTENT]: Promote recent pre-commit daytime test receipts onto `newHeadSha` when every committed
  * and currently dirty file was hashed at test time and still has identical bytes post-commit.
@@ -300,35 +358,22 @@ export function promoteTestReceiptsAfterCommit(options: {
   } catch {
     return 0;
   }
-  if (!isRealPathInside(infoDir, commonReal)) return 0;
+  const resolvedInfoDir = resolveRealPathInside(infoDir, commonReal);
+  if (resolvedInfoDir === null) return 0;
 
-  const ledgerPath = path.join(infoDir, 'test-receipts.jsonl');
+  const ledgerPath = path.join(resolvedInfoDir, 'test-receipts.jsonl');
   const initialStat = fs.lstatSync(ledgerPath, { throwIfNoEntry: false });
   if (initialStat === undefined || initialStat.isSymbolicLink() || !initialStat.isFile()) return 0;
-  const rawBuf = readRegularFileNoFollowBounded(ledgerPath, MAX_LEDGER_READ_BYTES);
+  const rawBuf = readRegularFileNoFollowBounded(ledgerPath, MAX_LEDGER_READ_BYTES, initialStat);
   if (rawBuf === null) return 0;
   const expectedStat = { dev: initialStat.dev, ino: initialStat.ino, size: rawBuf.length };
   const rawText = rawBuf.toString('utf8');
+  const endsWithNewline = rawText.length === 0 || rawText.endsWith('\n');
+  const rawLines = rawText.split(/\r?\n/);
 
-  const nowMs = Date.now();
   const parentLower = options.parentSha.toLowerCase();
   const newHeadLower = options.newHeadSha.toLowerCase();
-
-  const candidates: z.infer<typeof ReceiptSchema>[] = [];
-  for (const rawLine of rawText.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    if (trimmed.length === 0 || !trimmed.toLowerCase().includes(parentLower)) continue;
-    let jsonObj: unknown;
-    try { jsonObj = JSON.parse(trimmed); } catch { continue; }
-    if (typeof jsonObj !== 'object' || jsonObj === null || hasForbiddenDirtyKey(jsonObj)) continue;
-    const rawTs: unknown = Reflect.get(jsonObj, 'timestamp');
-    if (typeof rawTs !== 'string') continue;
-    const tsMs = Date.parse(rawTs);
-    if (Number.isNaN(tsMs) || nowMs - tsMs > MAX_PROMOTE_AGE_MS) continue;
-    const parsed = ReceiptSchema.safeParse(jsonObj);
-    if (!parsed.success || parsed.data.headSha.toLowerCase() !== parentLower) continue;
-    candidates.push(parsed.data);
-  }
+  const candidates = collectPromotableCandidates(rawLines, parentLower, Date.now());
   if (candidates.length === 0) return 0;
 
   const stillDirty = listCurrentDirtyPaths(options.repoRoot);
@@ -355,5 +400,5 @@ export function promoteTestReceiptsAfterCommit(options: {
   }
 
   if (promotedLines.length === 0) return 0;
-  return writePromotedLinesAtomically(ledgerPath, expectedStat, rawText, promotedLines) ? promotedLines.length : 0;
+  return writePromotedLinesAtomically(ledgerPath, expectedStat, rawLines, endsWithNewline, promotedLines) ? promotedLines.length : 0;
 }

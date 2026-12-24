@@ -15,7 +15,11 @@ import {
     isSafeCliPath,
     withScopedSqlCipherEnv,
 } from '../src/cli/commands/audit-trust-env.js'
-import { isForbiddenProjectKey, isValidProjectPath } from '../src/utils/project-registry-guards.js'
+import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
+    isForbiddenProjectKey,
+    isValidProjectPath,
+} from '../src/utils/project-registry-guards.js'
 import { formatCliError, stripAnsiAndControlChars } from '../src/cli/commands/cli-output.js'
 import { defaultDbPath } from '../src/cli/default-paths.js'
 import { DatabaseAdapter } from '../src/database/sqlite-adapter/database-adapter.js'
@@ -41,10 +45,19 @@ function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoP
         if (explicitConfig !== undefined || code !== 'ENOENT') throw err
     }
     if (explicitConfig !== undefined && cfgObj === undefined) throw new Error(`Config file not found: ${cfgFile}`) // [INVARIANT] ENOENT returns undefined
-    const pickStr = (k: string): string | undefined =>
-        typeof cfgObj?.[k] === 'string' && cfgObj[k].trim() !== '' ? cfgObj[k].trim() : undefined
-    const rawCfgDb = pickStr('db') ?? pickStr('database') ?? pickStr('dbPath')
-    const envDb = process.env['DB_PATH']?.trim()
+    const readSafeOptionalDbPath = (val: unknown, label: string): string | undefined => {
+        if (typeof val !== 'string') return undefined
+        if (val.length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(val)) {
+            throw new Error(`Unsafe ${label} rejected.`)
+        }
+        const trimmed = val.trim()
+        return trimmed !== '' ? trimmed : undefined
+    }
+    const rawCfgDb =
+        readSafeOptionalDbPath(cfgObj?.['db'], 'database path') ??
+        readSafeOptionalDbPath(cfgObj?.['database'], 'database path') ??
+        readSafeOptionalDbPath(cfgObj?.['dbPath'], 'database path')
+    const envDb = readSafeOptionalDbPath(process.env['DB_PATH'], 'DB_PATH')
     const baseCfg = explicitConfig !== undefined && rawCfgDb !== undefined ? rawCfgDb : undefined
     const rawDbSel = baseCfg ?? (envDb !== undefined && envDb !== '' ? envDb : rawCfgDb)
     if (rawDbSel !== undefined && !isSafeCliPath(rawDbSel)) throw new Error('Unsafe database path rejected.')
@@ -57,11 +70,18 @@ function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoP
     if (rawReg !== undefined) {
         for (const [ws, val] of Object.entries(rawReg)) {
             if (isForbiddenProjectKey(ws) || !isRecord(val) || typeof val['path'] !== 'string') continue
-            const p = val['path'].trim()
+            const rawPath = val['path']
+            if (rawPath.length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(rawPath)) continue
+            const p = rawPath.trim()
             if (p === '' || !isSafeCliPath(p)) continue
             const resolved = path.resolve(path.dirname(cfgFile), p)
             if (!isValidProjectPath(resolved) || hasSymlinkAncestorSync(resolved, ancestorCache)) continue
-            const repoStat = fs.lstatSync(resolved, { throwIfNoEntry: false })
+            let repoStat: fs.Stats | undefined
+            try {
+                repoStat = fs.lstatSync(resolved, { throwIfNoEntry: false })
+            } catch {
+                continue
+            }
             if (repoStat !== undefined && !repoStat.isSymbolicLink() && repoStat.isDirectory()) {
                 repoPaths.set(ws, resolved)
             }
@@ -97,7 +117,7 @@ function createExistingWorkspaceLookup(
 
 const BATCH_SHA_RE = /^[0-9a-f]{7,40}$/i
 
-// [SIDE-EFFECT] Spawns `git --no-optional-locks cat-file --batch-check` (15s timeout, 4 MiB cap).
+// [SIDE-EFFECT] Spawns `git -c core.fsmonitor=false --no-optional-locks cat-file --batch-check` (15s timeout, 4 MiB cap).
 // [BOUNDARY] Fails closed by mapping invalid or unverified SHAs to null.
 async function batchVerifyRepoShasAsync(
     repoRoot: string,
@@ -106,6 +126,17 @@ async function batchVerifyRepoShasAsync(
     const out = new Map<string, string | null>()
     const validItems = items.filter((item) => BATCH_SHA_RE.test(item.rawSha) || (out.set(item.key, null), false))
     if (validItems.length === 0) return out
+    let gitDirStat: fs.Stats | undefined
+    try {
+        gitDirStat = fs.lstatSync(path.join(repoRoot, '.git'), { throwIfNoEntry: false })
+    } catch {
+        for (const item of validItems) out.set(item.key, null)
+        return out
+    }
+    if (gitDirStat === undefined || gitDirStat.isSymbolicLink() || !gitDirStat.isDirectory()) {
+        for (const item of validItems) out.set(item.key, null)
+        return out
+    }
     return await new Promise<Map<string, string | null>>((resolve) => {
         const failAll = () => {
             for (const item of validItems) out.set(item.key, null)
@@ -113,8 +144,13 @@ async function batchVerifyRepoShasAsync(
         }
         const child = spawn(
             'git',
-            ['--no-optional-locks', 'cat-file', '--batch-check=%(objecttype) %(objectname)'],
-            { cwd: repoRoot, env: getSanitizedGitEnv(), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }
+            ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'cat-file', '--batch-check=%(objecttype) %(objectname)'],
+            {
+                cwd: repoRoot,
+                env: { ...getSanitizedGitEnv(), GIT_CEILING_DIRECTORIES: path.dirname(repoRoot) },
+                windowsHide: true,
+                stdio: ['pipe', 'pipe', 'ignore'],
+            }
         )
         const chunks: Buffer[] = []
         let settled = false
