@@ -16,7 +16,7 @@ You can natively register and initialize the project directly in the sandbox wit
 1. Invoke the \`mj_execute_code\` tool.
 2. Call the \`mj.admin.registerProject\` method:
 \`\`\`javascript
-const res = await mj.admin.registerProject("my-project", "C:/path/to/my-project", 123);
+const res = await mj.admin.registerProject("my-project", "/path/to/my-project", 123);
 return res;
 \`\`\`
 This method automatically parses the config, registers the path, and securely initializes the database entry in one transaction.

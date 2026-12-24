@@ -1060,12 +1060,14 @@ describe('Code Mode Anti-Hallucination & Healing Guardrails', () => {
     describe('Layer 8: Raw JSON Payloads, updateMemory Aliases, and Method Help Introspection', () => {
         it('should map updateMemory, createMemory, addMemory, recordMemory, and setMemory in METHOD_ALIASES', async () => {
             const { METHOD_ALIASES } = await import('../src/codemode/api-constants.js')
-            expect(METHOD_ALIASES.core?.updateMemory).toBe('createEntry')
-            expect(METHOD_ALIASES.core?.update_memory).toBe('createEntry')
+            expect(METHOD_ALIASES.core?.updateMemory).toBe('updateEntry')
+            expect(METHOD_ALIASES.core?.update_memory).toBe('updateEntry')
             expect(METHOD_ALIASES.core?.createMemory).toBe('createEntry')
             expect(METHOD_ALIASES.core?.addMemory).toBe('createEntry')
             expect(METHOD_ALIASES.core?.recordMemory).toBe('createEntry')
-            expect(METHOD_ALIASES.core?.setMemory).toBe('createEntry')
+            expect(METHOD_ALIASES.core?.setMemory).toBe('updateEntry')
+            expect(METHOD_ALIASES.core?.saveMemory).toBe('updateEntry')
+            expect(METHOD_ALIASES.core?.updateJournal).toBe('updateEntry')
 
             expect(METHOD_ALIASES.admin?.updateMemory).toBe('updateEntry')
             expect(METHOD_ALIASES.admin?.update_memory).toBe('updateEntry')

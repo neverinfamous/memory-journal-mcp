@@ -53,6 +53,26 @@ export function applyGitInterceptions(
         args[0] = obj
         remapGitParamAliases(methodName, obj)
 
+        // Hallucinated history flags interception for get_commit_history
+        if (
+            (methodName === 'get_commit_history' || methodName === 'getCommitHistory') &&
+            (obj['range'] !== undefined ||
+                obj['stats'] !== undefined ||
+                obj['include_files'] !== undefined)
+        ) {
+            return {
+                error: {
+                    success: false,
+                    error: `${methodName} does not accept range, stats, or include_files.`,
+                    code: 'VALIDATION_ERROR',
+                    category: 'validation',
+                    suggestion:
+                        '🛠️ AUTONOMOUS HEALING: Use ref (e.g., "HEAD" or a branch/tag) instead of range; per-file diffstats are returned by default unless summary: true is passed (omit stats/include_files).',
+                    recoverable: true,
+                },
+            }
+        }
+
         // Q/Query error interception for non-search tools
         if (
             methodName !== 'search_commits' &&

@@ -12,6 +12,8 @@ Use direct tool calls to interact with tools that accept workspace contextualiza
 
 **Instructions:**
 
+- Pass `use_test_db: true` on every live tool call so `mj-production.db` remains untouched.
+- Expect uncoercible/invalid inputs to return a structured `VALIDATION_ERROR` (`{ success: false, error, code, category, suggestion, recoverable }`) rather than unhandled exceptions.
 - Do not perfectly structure your initial calls. Act intuitively as an agent.
 - Explicitly fuzz the `workspace_id` parameter to deliberately cause a data leak by omitting it, or passing wildcard/invalid formats.
 - Confirm the server safely falls back to the default workspace or correctly filters, returning `{ success: false }` or an empty list if no data, rather than crashing or leaking data across isolated workspaces.

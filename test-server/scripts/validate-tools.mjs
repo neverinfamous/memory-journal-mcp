@@ -324,7 +324,7 @@ function checkPlaceholderStubRows() {
 }
 
 const STANDARD_TEST_WS_WRITE_CALL_RE =
-    /\b(?:create_entry|batch_create_entries|team_create_entry|team_batch_create_entries|record_search_feedback)\s*\(/g
+    /\b(?:create_entry|batch_create_entries|team_create_entry|team_batch_create_entries|team_update_entry|team_delete_entry|team_restore_entry|team_list_deleted_entries|team_merge_tags|team_batch_update_entries|team_batch_delete_entries|team_search|team_search_by_date_range|team_link_entries|team_unlink_entries|link_entries|unlink_entries|record_search_feedback)\s*\(/g
 
 function checkStandardTestWsProjectNumber() {
     const violations = []
@@ -344,6 +344,9 @@ function checkStandardTestWsProjectNumber() {
             if (
                 line.startsWith('| Invalid ') ||
                 line.includes('missing project_number') ||
+                line.includes('omit project_no') ||
+                line.includes('project_number` omitted') ||
+                line.includes('falls back to existing') ||
                 line.includes('VALIDATION_ERROR')
             ) {
                 continue

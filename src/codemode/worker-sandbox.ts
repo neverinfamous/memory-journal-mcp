@@ -234,7 +234,11 @@ export class WorkerSandbox {
         this.worker = null
         this.resetSentMetadata()
         if (this.currentExecution !== null && this.executionId === timedOutId) {
-            this.handleWorkerDeath('Code execution timed out', undefined, true)
+            this.handleWorkerDeath(
+                'Code execution timed out (30s cap). For multi-repo or high-latency loops (e.g. mj.git.getAuditTrust), batch calls with Promise.all in chunks of <= 16 or split across fewer repos per call.',
+                undefined,
+                true
+            )
         }
         if (worker === null) return
         worker.terminate().catch((err: unknown) => {

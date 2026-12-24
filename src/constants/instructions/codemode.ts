@@ -28,6 +28,7 @@ In Code Mode (\`mj_execute_code\`), you do NOT have native MCP tool schemas. You
 - \`getEntryHistory(params)\`
 - \`listTags(params)\`
 - \`markAnchorsStale(params)\`
+*(Diagnostic testing tools \`test_simple\`, \`test_error_handling\`, and \`trigger_progress\` are direct-MCP diagnostics omitted from routine Code Mode workflows.)*
 
 ### \`mj.search\`
 - \`searchEntries(params)\`

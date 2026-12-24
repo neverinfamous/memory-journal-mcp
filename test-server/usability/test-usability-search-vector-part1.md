@@ -12,6 +12,8 @@ Use the following tools in this test pass:
 
 **Instructions:**
 
+- Pass `use_test_db: true` on every live tool call so `mj-production.db` remains untouched.
+- Expect uncoercible/invalid inputs to return a structured `VALIDATION_ERROR` (`{ success: false, error, code, category, suggestion, recoverable }`) rather than unhandled exceptions.
 - Do not perfectly structure your initial calls. Act intuitively as an agent.
 - Try natural, ambiguous scripting (e.g., guessing property names, forgetting `await`, assuming incorrect return types like arrays instead of objects).
 - Explicitly test alias mappings if applicable (e.g., passing `keep`, `path`, `q`, `mode`, `text`, `message`, or `description`).

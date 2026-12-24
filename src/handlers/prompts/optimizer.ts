@@ -74,7 +74,7 @@ export const optimizeJournalArgsSchema = z.object({
             .optional()
             .default('all')
     ),
-})
+}).strict()
 
 // [BOUNDARY] Validates rawProjectArg alongside targetProject because sanitizePromptTarget
 // strips control characters and truncates oversized strings prior to scope resolution.

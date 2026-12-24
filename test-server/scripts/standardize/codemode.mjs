@@ -101,7 +101,9 @@ export function standardizeCodemodePrompts(ctx) {
     }
 
     fixedContent = stripLegacyUseTestDbCallouts(fixedContent);
-    fixedContent = fixedContent.replace(/project_number: pNum/g, 'name: pNum');
+    if (file === 'test-cm-admin-projects.md') {
+      fixedContent = fixedContent.replace(/project_number: pNum/g, 'name: pNum');
+    }
 
     fixedContent = applyCodemodeFixes1(file, fixedContent);
     fixedContent = applyCodemodeFixes2(file, fixedContent);

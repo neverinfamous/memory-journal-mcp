@@ -99,6 +99,25 @@ export function standardizeUsabilityPrompts(ctx) {
     );
 
     updatedContent = stripLegacyUseTestDbCallouts(updatedContent);
+    if (updatedContent.includes('**Instructions:**')) {
+      const additions = [];
+      if (!updatedContent.includes('use_test_db: true')) {
+        additions.push(
+          '- Pass `use_test_db: true` on every live tool call so `mj-production.db` remains untouched.'
+        );
+      }
+      if (!updatedContent.includes('VALIDATION_ERROR')) {
+        additions.push(
+          '- Expect uncoercible/invalid inputs to return a structured `VALIDATION_ERROR` (`{ success: false, error, code, category, suggestion, recoverable }`) rather than unhandled exceptions.'
+        );
+      }
+      if (additions.length > 0) {
+        updatedContent = updatedContent.replace(
+          /\*\*Instructions:\*\*(\r?\n\r?\n)/,
+          `**Instructions:**$1${additions.join(eol)}${eol}`
+        );
+      }
+    }
     if (!file.startsWith('test-usability-github-')) {
       updatedContent = updatedContent.replace(/project #5/gi, 'workspace test-ws');
     }

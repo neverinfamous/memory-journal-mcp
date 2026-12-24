@@ -12,6 +12,7 @@ Use the following tools in this test pass:
 
 **Instructions:**
 
+- Expect uncoercible/invalid inputs to return a structured `VALIDATION_ERROR` (`{ success: false, error, code, category, suggestion, recoverable }`) rather than unhandled exceptions.
 - Pass `use_test_db: true` on every live tool call so `mj-production.db` remains untouched.
 - Do not perfectly structure your initial calls. Act intuitively as an agent.
 - Explicitly test alias mappings and case drift: camelCase/alias keys (`auditKind`, `headSha`, `passCount`, `scopePaths`, `openCounts`, `fixedCounts`, `entryId`, `workspaceId`, `projectNumber`, `model_id`/`modelId`, `auditedAt`, `medium` → `moderate`) on direct MCP calls, while short aliases (`kind`, `sha`, `commit`, `passes`, `scope`, `repo`, `repo_name`) and lowercase/underscore `audit_kind` normalization are Code Mode-only (`mj.git.*`) and expected to be rejected on direct MCP `.strict()` calls.

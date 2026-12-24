@@ -236,7 +236,7 @@ export const CreateEntrySchemaMcp = z.preprocess(
             anchor_path: z.string(),
             anchor_type: z.string(),
             status: z.string().optional().default('pending'),
-        }).strict()).optional().describe('Files or symbols linked to this entry (`[{ anchor_path: "src/foo.ts", anchor_type: "file" }]`). Stale/invalid anchors reduce entry importance.'),
+        }).strict()).optional().describe('Files or symbols linked to this entry (`[{ anchor_path: "src/foo.ts", anchor_type: "file" }]`). Line-range keys (line_start, line_end) are unsupported; use anchor_path: "src/foo.ts#symbol" for symbol anchors. Stale/invalid anchors reduce entry importance.'),
         share_with_team: z.boolean().optional().default(false).describe('If true, saves a copy of this entry to the Team database (if configured) using your team alias'),
         auto_link: z
             .boolean()

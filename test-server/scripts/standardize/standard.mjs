@@ -44,9 +44,12 @@ function syncToolGroupMatrix(content, assignedTools, eol) {
   const lines = fixedContent.split(/\r?\n/);
   const resultLines = [];
   const foundTools = new Set();
-  let inToolMatrix = true;
+  let inToolMatrix = false;
 
   for (const line of lines) {
+    if (line.startsWith('## 1.') || /^\|\s*Tool\s*\|/i.test(line.trim())) {
+      inToolMatrix = true;
+    }
     if (
       line.startsWith('### Specific Domain Checks') ||
       line.startsWith('## 2.') ||

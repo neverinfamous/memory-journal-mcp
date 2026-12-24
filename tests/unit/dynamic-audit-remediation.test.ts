@@ -27,6 +27,8 @@ import { getResources, readResource } from '../../src/handlers/resources/index.j
 import { toResourceDefinitions } from '../../src/server/definition-parsers.js'
 import { registerResources } from '../../src/server/registration.js'
 import { METHOD_ALIASES } from '../../src/codemode/constants/method-aliases.js'
+import { applyGitInterceptions } from '../../src/codemode/api/git-api.js'
+import { optimizeJournalArgsSchema } from '../../src/handlers/prompts/optimizer.js'
 import { handleGetPrompt } from '../../src/handlers/tools/core/dummy-healing/mcp-prompt-fallbacks.js'
 import { normalizeAndAliasToolCall } from '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
 import {
@@ -705,6 +707,50 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
                     false
                 )
             ).toBe(false)
+        })
+    })
+
+    describe('Dynamic Audit 2026-12-24 (DP1)', () => {
+        it('prevents METHOD_ALIASES shadowing on team.listProjects and core.updateMemory', () => {
+            expect(METHOD_ALIASES['team']?.['listProjects']).toBeUndefined()
+            expect(METHOD_ALIASES['team']?.['getProjects']).toBeUndefined()
+            expect(METHOD_ALIASES['team']?.['searchProjects']).toBeUndefined()
+
+            for (const key of [
+                'updateMemory',
+                'update_memory',
+                'saveMemory',
+                'save_memory',
+                'setMemory',
+                'set_memory',
+                'updateJournal',
+                'update_journal',
+            ]) {
+                expect(METHOD_ALIASES['core']?.[key]).toBe('updateEntry')
+            }
+        })
+
+        it('returns actionable AUTONOMOUS HEALING VALIDATION_ERROR for hallucinated get_commit_history flags', () => {
+            const rangeRes = applyGitInterceptions('getCommitHistory', [
+                { range: 'HEAD~3..HEAD', stats: true },
+            ])
+            expect(rangeRes).not.toBeNull()
+            expect('error' in rangeRes!).toBe(true)
+            if (rangeRes && 'error' in rangeRes) {
+                expect(rangeRes.error['code']).toBe('VALIDATION_ERROR')
+                expect(String(rangeRes.error['suggestion'])).toContain('AUTONOMOUS HEALING:')
+            }
+
+            const filesRes = applyGitInterceptions('get_commit_history', [
+                { include_files: true },
+            ])
+            expect(filesRes).not.toBeNull()
+            expect('error' in filesRes!).toBe(true)
+        })
+
+        it('rejects unknown keys on standalone optimizeJournalArgsSchema', () => {
+            const res = optimizeJournalArgsSchema.safeParse({ unknownKey: 'x' })
+            expect(res.success).toBe(false)
         })
     })
 })
