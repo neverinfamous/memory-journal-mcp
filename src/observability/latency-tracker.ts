@@ -109,6 +109,7 @@ export class LatencyTracker {
      * Record a latency sample for a tool.
      */
     record(toolName: string, durationMs: number): void {
+        if (!Number.isFinite(durationMs) || durationMs < 0) return
         let entry = this.data.get(toolName)
         if (!entry) {
             entry = { sorted: [], insertionOrder: [], head: 0 }

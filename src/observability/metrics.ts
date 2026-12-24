@@ -160,14 +160,13 @@ export class MetricsAccumulator {
             }
         }
 
-        m.callCount++
-        m.totalDurationMs += opts.durationMs
-        m.totalInputTokens += opts.inputTokens
-        m.totalOutputTokens += opts.outputTokens
+        const dMs = Number.isFinite(opts.durationMs) && opts.durationMs >= 0 ? opts.durationMs : 0
+        const inTok = Number.isFinite(opts.inputTokens) && opts.inputTokens >= 0 ? opts.inputTokens : 0
+        const outTok = Number.isFinite(opts.outputTokens) && opts.outputTokens >= 0 ? opts.outputTokens : 0
+        m.callCount++; m.totalDurationMs += dMs; m.totalInputTokens += inTok; m.totalOutputTokens += outTok
         if (opts.isError) m.errorCount++
         m.lastCalledAtMs = Date.now()
-
-        this.latencyTracker.record(metricKey, opts.durationMs)
+        this.latencyTracker.record(metricKey, dMs)
     }
 
     /** Record a single resource read. */
@@ -435,7 +434,7 @@ export class MetricsAccumulator {
      * Import metrics state from a JSON string, merging with current state.
      * [INVARIANT] Best-effort non-throwing persistence: drops `FORBIDDEN_KEYS`, buckets overflow/overlong keys (`> 256` chars, `MAX_METRIC_KEYS` tools/resources, `10000` users) into `'other'`, and logs/swallows parse errors.
      */
-    importState(jsonState: string): void {
+    importState(jsonState: string): boolean {
         try {
             const rawParsed: unknown = JSON.parse(jsonState)
             const parsed = MetricsStateSchema.parse(rawParsed)
@@ -454,8 +453,10 @@ export class MetricsAccumulator {
             if (parsed.sandboxMetrics) {
                 this.sandboxMetrics.mergeSnapshot(parsed.sandboxMetrics)
             }
+            return true
         } catch (error) {
             logger.error('Failed to import metrics state', { module: 'Metrics', error: String(error) })
+            return false
         }
     }
 
@@ -481,8 +482,9 @@ export class MetricsAccumulator {
         try {
             const data = await readMetricsSnapshotFile(path)
             if (data === undefined) return
-            this.importState(data)
-            logger.info('Metrics loaded from disk', { module: 'Metrics', path })
+            if (this.importState(data)) {
+                logger.info('Metrics loaded from disk', { module: 'Metrics', path })
+            }
         } catch (error: unknown) {
             logger.error('Failed to load metrics from disk', {
                 module: 'Metrics',

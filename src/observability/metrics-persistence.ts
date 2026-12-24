@@ -195,6 +195,11 @@ export async function readMetricsSnapshotFile(filePath: string): Promise<string 
         }
         return Buffer.concat(chunks, totalBytes).toString('utf8')
     } finally {
-        await handle.close().catch(() => undefined)
+        await handle.close().catch((err: unknown) => {
+            logger.debug('Failed to close metrics snapshot handle', {
+                module: 'Metrics',
+                error: err instanceof Error ? err.message : String(err),
+            })
+        })
     }
 }

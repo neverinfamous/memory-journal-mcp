@@ -157,7 +157,7 @@ function fastJsonStringify(payload: unknown): string {
     }
 }
 
-/** Cycle-safe, depth-bounded, bigint-coercing JSON serializer with optional `toJSON()` fallback. */
+/** Cycle-safe, depth-bounded, bigint-coercing JSON serializer with optional error-placeholder fallback (`fallbackOnError`). */
 export function safeJsonStringify(
     payload: unknown,
     maxDepth = 32,
@@ -322,7 +322,11 @@ export function injectTokenEstimate(payload: unknown): unknown {
     const rawMeta = payload['_meta']
     const existingMeta = isRecord(rawMeta) ? rawMeta : {}
 
-    if (typeof existingMeta['tokenEstimate'] === 'number') {
+    if (
+        typeof existingMeta['tokenEstimate'] === 'number' &&
+        Number.isFinite(existingMeta['tokenEstimate']) &&
+        existingMeta['tokenEstimate'] >= 0
+    ) {
         const est = existingMeta['tokenEstimate']
         const enriched = { ...payload, _meta: { ...existingMeta, tokenEstimate: est } }
         payloadTokenCache.set(enriched, est)

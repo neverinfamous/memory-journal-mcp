@@ -8,6 +8,8 @@ import * as os from 'node:os'
 import { join } from 'node:path'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { MetricsAccumulator } from '../../src/observability/metrics.js'
+import { formatPrometheusMetrics } from '../../src/observability/prometheus-formatter.js'
+import { SandboxMetricsTracker } from '../../src/observability/sandbox-metrics.js'
 import {
     cleanupStaleMetricsTempFiles,
     readMetricsSnapshotFile,
@@ -411,6 +413,69 @@ describe('MetricsAccumulator', () => {
             } finally {
                 await fs.rm(tmpDir, { recursive: true, force: true })
             }
+        })
+    })
+
+    describe('finite-number guards & importState return value', () => {
+        it('sanitizes non-finite and negative duration/token inputs in record()', () => {
+            acc.record({
+                toolName: 'bad_tool',
+                durationMs: Number.NaN,
+                inputTokens: Number.POSITIVE_INFINITY,
+                outputTokens: -10,
+                isError: false,
+            })
+            const summary = acc.getSummary()
+            expect(summary.totalCalls).toBe(1)
+            expect(summary.totalDurationMs).toBe(0)
+            expect(summary.totalInputTokens).toBe(0)
+            expect(summary.totalOutputTokens).toBe(0)
+            expect(acc.getLatencySummary()).toEqual([
+                {
+                    toolName: 'bad_tool',
+                    count: 1,
+                    minMs: 0,
+                    maxMs: 0,
+                    p50Ms: 0,
+                    p95Ms: 0,
+                    p99Ms: 0,
+                },
+            ])
+        })
+
+        it('returns false from importState() on corrupt JSON and true on valid JSON', () => {
+            expect(acc.importState('{not valid json')).toBe(false)
+            expect(acc.importState('{"toolData":[]}')).toBe(true)
+        })
+
+        it('guards SandboxMetricsTracker.record() against non-finite and negative values', () => {
+            const tracker = new SandboxMetricsTracker()
+            tracker.record({
+                cpuTimeMs: Number.NaN,
+                memoryUsedMb: Number.POSITIVE_INFINITY,
+                wallTimeMs: 10,
+                rpcCalls: -1,
+                timedOut: false,
+            })
+            const snap = tracker.getSnapshot()
+            expect(snap.executionsTotal).toBe(1)
+            expect(snap.cpuSecondsTotal).toBe(0)
+            expect(snap.memoryBytesLast).toBe(0)
+            expect(snap.rpcCallsTotal).toBe(0)
+        })
+
+        it('formats non-finite metric values safely as 0 in Prometheus exposition', () => {
+            const origGetTotals = acc.getAggregateTotals.bind(acc)
+            acc.getAggregateTotals = () => ({
+                ...origGetTotals(),
+                totalCalls: Number.POSITIVE_INFINITY,
+                totalDurationMs: Number.NaN,
+            })
+            const output = formatPrometheusMetrics(acc)
+            expect(output).toContain('mcp_tool_calls_total 0')
+            expect(output).toContain('mcp_tool_duration_seconds_total 0')
+            expect(output).not.toContain('NaN')
+            expect(output).not.toContain('Infinity')
         })
     })
 })

@@ -37,6 +37,7 @@ import { sliceUntrustedInline } from '../handlers/resources/uri-and-fencing.js'
 import { ValidationError } from '../types/errors.js'
 import type { AuditLogger } from './audit-logger.js'
 import type { AuditEntry } from './types.js'
+import { redactUrlPassword, scrubCliArgArray } from './audit-arg-scrubber.js'
 import { sanitizeSandboxAuditMetrics } from '../observability/sandbox-metrics.js'
 import {
     applyActiveSessionScopeFallback,
@@ -224,7 +225,7 @@ function sanitizeAuditArgNode(
         return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
     }
     if (value instanceof URL) {
-        return sliceUntrustedInline(scrubAuditText(value.href), 2048, '...')
+        return sliceUntrustedInline(scrubAuditText(redactUrlPassword(value)), 2048, '...')
     }
     if (isCrossRealmError(value)) {
         return sliceUntrustedInline(scrubAuditText(`${value.name}: ${value.message}`), 2048, '...')
@@ -239,15 +240,9 @@ function sanitizeAuditArgNode(
             return sanitizeAuditMapNode(value, depth, seen, budget)
         }
         if (Array.isArray(value)) {
-            const limit = Math.min(value.length, MAX_AUDIT_EGRESS_ARRAY_ITEMS)
-            const out: unknown[] = []
-            for (let i = 0; i < limit; i++) {
-                out.push(sanitizeAuditArgNode(value[i], depth + 1, seen, budget))
-            }
-            if (value.length > MAX_AUDIT_EGRESS_ARRAY_ITEMS) {
-                out.push(`...[+${String(value.length - MAX_AUDIT_EGRESS_ARRAY_ITEMS)} more]`)
-            }
-            return out
+            return scrubCliArgArray(value, MAX_AUDIT_EGRESS_ARRAY_ITEMS, (el) =>
+                sanitizeAuditArgNode(el, depth + 1, seen, budget)
+            )
         }
         const jsonRes = tryResolveToJson(value)
         if (jsonRes.resolved) {

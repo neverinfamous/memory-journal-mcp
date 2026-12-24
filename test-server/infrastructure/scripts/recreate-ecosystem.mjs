@@ -52,7 +52,7 @@ function runDockerQuiet(args) {
 }
 
 function parseExpectedContainers() {
-    const jsonRaw = runDockerQuiet(['compose', 'config', '--format', 'json']);
+    const jsonRaw = runDockerQuiet(['compose', '--profile', '*', 'config', '--format', 'json']);
     if (jsonRaw) {
         try {
             const parsed = JSON.parse(jsonRaw);
@@ -148,7 +148,7 @@ try {
     }
 
     // [INVARIANT] Omit `-v` so `mj-dozzle-data` (UI users & preferences) persists across stack recreates.
-    runDocker(['compose', 'down', '--remove-orphans']);
+    runDocker(['compose', '--profile', '*', 'down', '--remove-orphans']);
     runDockerQuiet(['volume', 'rm', '-f', 'mj-infrastructure_prometheus_data']);
     console.log('  Giving Docker daemon time to flush networks...');
     await setTimeout(3000);
@@ -203,7 +203,10 @@ try {
 
     // ── Phase 3: Start ecosystem ──────────────────────────────────────
     console.log('\n[3/4] Starting ecosystem containers...');
-    runDocker(['compose', 'up', '-d', '--remove-orphans']);
+    const upArgs = process.env.DD_API_KEY?.trim()
+        ? ['compose', '--profile', 'datadog', 'up', '-d', '--remove-orphans']
+        : ['compose', 'up', '-d', '--remove-orphans'];
+    runDocker(upArgs);
 
     // ── Phase 4: Verify health via check-status.mjs ───────────────────
     console.log('\n[4/4] Waiting for container healthchecks...');

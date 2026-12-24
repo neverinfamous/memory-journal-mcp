@@ -166,5 +166,22 @@ describe('LatencyTracker', () => {
             expect(tracker.getLatencySummary()).toEqual([])
             expect(tracker.getPercentile('tool_a', 0.50)).toBe(0)
         })
+
+        it('ignores non-finite and negative duration samples without leaking past window cap', () => {
+            const bounded = new LatencyTracker(3)
+            bounded.record('tool', 10)
+            bounded.record('tool', Number.NaN)
+            bounded.record('tool', Number.POSITIVE_INFINITY)
+            bounded.record('tool', Number.NEGATIVE_INFINITY)
+            bounded.record('tool', -5)
+            bounded.record('tool', 20)
+            bounded.record('tool', 30)
+            bounded.record('tool', 40)
+
+            const summary = bounded.getLatencySummary()
+            expect(summary[0]?.count).toBe(3)
+            expect(summary[0]?.minMs).toBe(20)
+            expect(summary[0]?.maxMs).toBe(40)
+        })
     })
 })

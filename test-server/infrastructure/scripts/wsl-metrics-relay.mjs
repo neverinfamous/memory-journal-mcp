@@ -28,8 +28,12 @@ const LISTEN_PORT = parsePort(process.env.MJ_RELAY_PORT, 'MJ_RELAY_PORT', '9465'
 const UPSTREAM_PORT = parsePort(process.env.MJ_METRICS_PORT, 'MJ_METRICS_PORT', '9465');
 const WIN_CURL = process.env.WIN_CURL_BIN || '/mnt/c/Windows/System32/curl.exe';
 
+const inFlightFetches = new Map();
+
 function fetchFromWindowsLoopback(pathname) {
-    return new Promise((resolve, reject) => {
+    const existing = inFlightFetches.get(pathname);
+    if (existing) return existing;
+    const promise = new Promise((resolve, reject) => {
         const url = `http://127.0.0.1:${UPSTREAM_PORT}${pathname}`;
         execFile(
             WIN_CURL,
@@ -43,7 +47,11 @@ function fetchFromWindowsLoopback(pathname) {
                 resolve(stdout);
             }
         );
+    }).finally(() => {
+        inFlightFetches.delete(pathname);
     });
+    inFlightFetches.set(pathname, promise);
+    return promise;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -72,6 +80,7 @@ const server = http.createServer(async (req, res) => {
 
     try {
         const body = await fetchFromWindowsLoopback(pathname);
+        if (res.writableEnded || res.destroyed) return;
         const contentType =
             pathname === '/health'
                 ? 'application/json; charset=utf-8'
@@ -83,6 +92,7 @@ const server = http.createServer(async (req, res) => {
         });
         res.end(method === 'HEAD' ? undefined : body);
     } catch (err) {
+        if (res.writableEnded || res.destroyed) return;
         res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end(
             method === 'HEAD'
@@ -100,6 +110,7 @@ server.on('error', (err) => {
     console.error(
         `[mj-metrics-relay] Server error: ${err instanceof Error ? err.message : String(err)}`
     );
+    process.exit(1);
 });
 
 function shutdown(signal) {

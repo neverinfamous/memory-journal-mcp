@@ -29,15 +29,20 @@ function sanitizeLabelName(name: string): string {
     return name.replace(/[^a-zA-Z0-9_]/g, '_')
 }
 
+function formatSafeMetricValue(value: number): string {
+    return Number.isFinite(value) ? String(value) : '0'
+}
+
 function formatMetric(name: string, value: number, labels?: Record<string, string>): string {
-    if (!labels) return `${name} ${String(value)}`
+    const safeVal = formatSafeMetricValue(value)
+    if (!labels) return `${name} ${safeVal}`
     let labelPairs = ''
     for (const k in labels) {
         if (!Object.hasOwn(labels, k)) continue
         const pair = `${sanitizeLabelName(k)}="${escapeLabelValue(labels[k] ?? '')}"`
         labelPairs = labelPairs.length === 0 ? pair : `${labelPairs},${pair}`
     }
-    return labelPairs.length === 0 ? `${name} ${String(value)}` : `${name}{${labelPairs}} ${String(value)}`
+    return labelPairs.length === 0 ? `${name} ${safeVal}` : `${name}{${labelPairs}} ${safeVal}`
 }
 
 function formatMetricBlock(
@@ -77,17 +82,17 @@ function buildToolAndTokenBlocks(metrics: MetricsAccumulator): string[] {
 
     metrics.forEachToolCounters((toolName, toolData) => {
         const escapedTool = escapeLabelValue(toolName)
-        callsLines.push(`mcp_tool_calls_by_name_total{tool="${escapedTool}"} ${String(toolData.callCount)}\n`)
+        callsLines.push(`mcp_tool_calls_by_name_total{tool="${escapedTool}"} ${formatSafeMetricValue(toolData.callCount)}\n`)
         if (toolData.errorCount > 0) {
-            errorsLines.push(`mcp_tool_errors_by_name_total{tool="${escapedTool}"} ${String(toolData.errorCount)}\n`)
+            errorsLines.push(`mcp_tool_errors_by_name_total{tool="${escapedTool}"} ${formatSafeMetricValue(toolData.errorCount)}\n`)
         }
         tokensLines.push(
-            `mcp_tool_tokens_by_name_total{tool="${escapedTool}",type="input"} ${String(toolData.totalInputTokens)}\n`,
-            `mcp_tool_tokens_by_name_total{tool="${escapedTool}",type="output"} ${String(toolData.totalOutputTokens)}\n`
+            `mcp_tool_tokens_by_name_total{tool="${escapedTool}",type="input"} ${formatSafeMetricValue(toolData.totalInputTokens)}\n`,
+            `mcp_tool_tokens_by_name_total{tool="${escapedTool}",type="output"} ${formatSafeMetricValue(toolData.totalOutputTokens)}\n`
         )
         if (toolData.callCount > 0) {
             const avg = Math.round((toolData.totalInputTokens + toolData.totalOutputTokens) / toolData.callCount)
-            avgLines.push(`mcp_tool_tokens_per_call{tool="${escapedTool}"} ${String(avg)}\n`)
+            avgLines.push(`mcp_tool_tokens_per_call{tool="${escapedTool}"} ${formatSafeMetricValue(avg)}\n`)
         }
     })
 
@@ -143,7 +148,7 @@ function buildUserAndLatencyBlocks(
     if (includeUsers) {
         const userLines: string[] = []
         metrics.forEachUserCount((user, count) => {
-            userLines.push(`mcp_user_calls_total{user="${escapeLabelValue(user)}"} ${String(count)}\n`)
+            userLines.push(`mcp_user_calls_total{user="${escapeLabelValue(user)}"} ${formatSafeMetricValue(count)}\n`)
         })
         if (userLines.length > 0) {
             blocks.push(
@@ -163,9 +168,9 @@ function buildUserAndLatencyBlocks(
 
     for (const l of latencySummary) {
         const escapedTool = escapeLabelValue(l.toolName)
-        p50Lines.push(`mcp_tool_latency_ms_p50{tool="${escapedTool}"} ${String(l.p50Ms)}\n`)
-        p95Lines.push(`mcp_tool_latency_ms_p95{tool="${escapedTool}"} ${String(l.p95Ms)}\n`)
-        p99Lines.push(`mcp_tool_latency_ms_p99{tool="${escapedTool}"} ${String(l.p99Ms)}\n`)
+        p50Lines.push(`mcp_tool_latency_ms_p50{tool="${escapedTool}"} ${formatSafeMetricValue(l.p50Ms)}\n`)
+        p95Lines.push(`mcp_tool_latency_ms_p95{tool="${escapedTool}"} ${formatSafeMetricValue(l.p95Ms)}\n`)
+        p99Lines.push(`mcp_tool_latency_ms_p99{tool="${escapedTool}"} ${formatSafeMetricValue(l.p99Ms)}\n`)
     }
 
     if (p50Lines.length > 0) {
@@ -184,7 +189,7 @@ function formatScalarMetricBlock(
     type: 'counter' | 'gauge',
     value: number
 ): string {
-    return `# HELP ${name} ${help}\n# TYPE ${name} ${type}\n${name} ${String(value)}\n`
+    return `# HELP ${name} ${help}\n# TYPE ${name} ${type}\n${name} ${formatSafeMetricValue(value)}\n`
 }
 
 function buildSandboxMetricBlocks(metrics: MetricsAccumulator): string[] {
@@ -244,7 +249,7 @@ export function formatPrometheusMetrics(
 
     const resourceLines: string[] = []
     metrics.forEachResourceCounters((uri, data) => {
-        resourceLines.push(`mcp_resource_reads_total{resource="${escapeLabelValue(uri)}"} ${String(data.readCount)}\n`)
+        resourceLines.push(`mcp_resource_reads_total{resource="${escapeLabelValue(uri)}"} ${formatSafeMetricValue(data.readCount)}\n`)
     })
 
     const blocks: string[] = [

@@ -293,7 +293,7 @@ export class AuditLogger {
             files.push(`${this.config.logPath}.${String(i)}`)
         }
 
-        const { skippedLines, limitReached } = await files.reduce<
+        const { skippedLines } = await files.reduce<
             Promise<{ skippedLines: number; limitReached: boolean }>
         >(
             async (accPromise, file) => {
@@ -307,7 +307,6 @@ export class AuditLogger {
             },
             Promise.resolve({ skippedLines: 0, limitReached: false })
         )
-        if (limitReached) return results
 
         if (skippedLines > 0) {
             logger.debug(`Skipped ${String(skippedLines)} unparseable audit log line(s) during search`, { module: 'Audit' })

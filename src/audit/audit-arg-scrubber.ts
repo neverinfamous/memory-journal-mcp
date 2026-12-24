@@ -14,6 +14,70 @@ const MAX_AUDIT_OBJECT_KEYS = 50
 const MAX_AUDIT_TOTAL_NODES = 250
 const MAX_AUDIT_RAW_SCRUB_CHARS = 4096
 
+const MAX_CLI_FLAG_NAME_LENGTH = 128
+const SENSITIVE_CLI_FLAG_NAME_RE =
+    /^--(?:[a-z0-9_-]+[-_])?(?:auth[-_]?token|token|secret|password|passwd|passphrase|api[-_]?key|apikey|webhook[-_]?auth|encryption[-_]?key|private[-_]?key|key)$/i
+
+function matchesSensitiveFlagName(flagName: string): boolean {
+    return flagName.length > 0 && flagName.length <= MAX_CLI_FLAG_NAME_LENGTH && SENSITIVE_CLI_FLAG_NAME_RE.test(flagName)
+}
+
+/** Returns true when `token` is a standalone sensitive CLI flag whose next element is a secret value. */
+export function isSensitiveCliFlagToken(token: unknown): boolean {
+    return typeof token === 'string' && !token.includes('=') && matchesSensitiveFlagName(token)
+}
+
+/** Redacts embedded password and non-allowlisted username userinfo on any URL scheme without unnecessary cloning. */
+export function redactUrlPassword(url: URL): string {
+    const needsPass = url.password !== '' && url.password !== 'REDACTED'
+    const isAllowedGitUser =
+        url.username === 'git' && (url.protocol === 'ssh:' || url.protocol === 'sftp:') && url.password === ''
+    const needsUser = url.username !== '' && url.username !== 'REDACTED' && !isAllowedGitUser
+    if (!needsPass && !needsUser) return url.href
+    const origPass = url.password
+    const origUser = url.username
+    try {
+        if (needsPass) url.password = 'REDACTED'
+        if (needsUser) url.username = 'REDACTED'
+        return url.href
+    } finally {
+        if (needsPass) url.password = origPass
+        if (needsUser) url.username = origUser
+    }
+}
+
+/** Scrubs an array of audit args, redacting adjacent values after sensitive CLI flags and multiline `=` values. */
+export function scrubCliArgArray(
+    items: readonly unknown[],
+    maxItems: number,
+    scrubItem: (el: unknown) => unknown
+): unknown[] {
+    const limit = Math.min(items.length, maxItems)
+    const out: unknown[] = []
+    let redactNext = false
+    for (let i = 0; i < limit; i++) {
+        const el: unknown = items[i]
+        if (redactNext) {
+            out.push('[REDACTED]')
+            redactNext = false
+            continue
+        }
+        if (typeof el === 'string') {
+            const eqIdx = el.indexOf('=')
+            if (eqIdx !== -1 && matchesSensitiveFlagName(el.slice(0, eqIdx))) {
+                out.push(`${el.slice(0, eqIdx + 1)}[REDACTED]`)
+                continue
+            }
+        }
+        out.push(scrubItem(el))
+        redactNext = isSensitiveCliFlagToken(el)
+    }
+    if (items.length > maxItems) {
+        out.push(`...[+${String(items.length - maxItems)} more]`)
+    }
+    return out
+}
+
 function scrubAndTruncateAuditString(raw: string, maxChars: number): string {
     const bounded = raw.length > MAX_AUDIT_RAW_SCRUB_CHARS ? raw.slice(0, MAX_AUDIT_RAW_SCRUB_CHARS) : raw
     const clean = sanitizeErrorForLogging(bounded)
@@ -112,7 +176,7 @@ export function scrubAuditArgValue(
 
     if (ArrayBuffer.isView(val)) return `[Binary: ${String(val.byteLength)} bytes]`
     if (isCrossRealmDate(val)) return Number.isNaN(val.getTime()) ? 'Invalid Date' : val.toISOString()
-    if (val instanceof URL) return scrubAndTruncateAuditString(val.href, 2048)
+    if (val instanceof URL) return scrubAndTruncateAuditString(redactUrlPassword(val), 2048)
     if (isCrossRealmError(val)) {
         return scrubAndTruncateAuditString(`${val.name}: ${val.message}`, 2048)
     }
@@ -136,15 +200,9 @@ export function scrubAuditArgValue(
             return scrubAuditMap(val, depth, seen, budget)
         }
         if (Array.isArray(val)) {
-            const limit = Math.min(val.length, MAX_AUDIT_ARRAY_ITEMS)
-            const out: unknown[] = []
-            for (let i = 0; i < limit; i++) {
-                out.push(scrubAuditArgValue(val[i], depth + 1, seen, budget))
-            }
-            if (val.length > MAX_AUDIT_ARRAY_ITEMS) {
-                out.push(`...[+${String(val.length - MAX_AUDIT_ARRAY_ITEMS)} more]`)
-            }
-            return out
+            return scrubCliArgArray(val, MAX_AUDIT_ARRAY_ITEMS, (el) =>
+                scrubAuditArgValue(el, depth + 1, seen, budget)
+            )
         }
         const jsonRes = tryResolveToJson(val)
         if (jsonRes.resolved) {

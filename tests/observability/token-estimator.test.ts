@@ -151,4 +151,16 @@ describe('injectTokenEstimate', () => {
         const arr = [1, 2, 3]
         expect(injectTokenEstimate(arr)).toBe(arr)
     })
+
+    it('recomputes _meta.tokenEstimate when existing value is non-finite or negative', () => {
+        for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -5]) {
+            const payload = { _meta: { tokenEstimate: bad, source: 'test' }, data: 'ok' }
+            const result = injectTokenEstimate(payload) as Record<string, unknown>
+            const meta = result['_meta'] as Record<string, unknown>
+            expect(meta['source']).toBe('test')
+            expect(typeof meta['tokenEstimate']).toBe('number')
+            expect(Number.isFinite(meta['tokenEstimate'] as number)).toBe(true)
+            expect((meta['tokenEstimate'] as number) >= 0).toBe(true)
+        }
+    })
 })

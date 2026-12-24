@@ -257,7 +257,13 @@ export async function appendRegularFileNoFollow(filePath: string, payload: strin
         }
         await fh.writeFile(payload, 'utf-8')
         if (process.platform !== 'win32' && (Number(info.mode) & 0o777) !== 0o600) {
-            await fh.chmod(0o600).catch(() => undefined)
+            await fh.chmod(0o600).catch((err: unknown) => {
+                logger.debug('Unable to enforce mode 0600 on audit log file', {
+                    module: 'AuditLogger',
+                    filePath,
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            })
         }
         await fh.close()
         closed = true
@@ -313,7 +319,13 @@ async function ensureArchiveFileMode(archivePath: string): Promise<void> {
     try {
         const archiveStat = await archiveFh.stat()
         if (archiveStat.isFile() && (archiveStat.mode & 0o777) !== 0o600) {
-            await archiveFh.chmod(0o600).catch(() => undefined)
+            await archiveFh.chmod(0o600).catch((err: unknown) => {
+                logger.debug('Unable to enforce mode 0600 on rotated audit log archive', {
+                    module: 'AuditLogger',
+                    archivePath,
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            })
         }
     } finally {
         await archiveFh.close().catch(() => undefined)

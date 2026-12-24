@@ -475,10 +475,6 @@
               {
                 "alias": "CPU (s)",
                 "formula": "query1"
-              },
-              {
-                "alias": "Memory (bytes)",
-                "formula": "query2"
               }
             ],
             "queries": [
@@ -486,7 +482,25 @@
                 "data_source": "metrics",
                 "name": "query1",
                 "query": "sum:memory_journal_mcp.mcp_sandbox_cpu_seconds.count{*}.as_count()"
-              },
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "line_type": "solid",
+              "line_width": "normal",
+              "palette": "dog_classic"
+            }
+          },
+          {
+            "display_type": "line",
+            "formulas": [
+              {
+                "alias": "Memory (bytes)",
+                "formula": "query2"
+              }
+            ],
+            "on_right_yaxis": true,
+            "queries": [
               {
                 "data_source": "metrics",
                 "name": "query2",
@@ -497,7 +511,7 @@
             "style": {
               "line_type": "solid",
               "line_width": "normal",
-              "palette": "dog_classic"
+              "palette": "orange"
             }
           }
         ],

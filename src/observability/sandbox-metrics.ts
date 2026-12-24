@@ -86,8 +86,12 @@ export class SandboxMetricsTracker {
 
     record(metrics: SandboxAuditMetrics): void {
         this.executionsTotal += 1
-        this.cpuSecondsTotal += metrics.cpuTimeMs / 1000
-        this.memoryBytesLast = Math.round(metrics.memoryUsedMb * 1024 * 1024)
+        if (Number.isFinite(metrics.cpuTimeMs) && metrics.cpuTimeMs >= 0) {
+            this.cpuSecondsTotal += metrics.cpuTimeMs / 1000
+        }
+        if (Number.isFinite(metrics.memoryUsedMb) && metrics.memoryUsedMb >= 0) {
+            this.memoryBytesLast = Math.round(metrics.memoryUsedMb * 1024 * 1024)
+        }
         if (metrics.timedOut === true) this.timeoutsTotal += 1
         if (metrics.workerRestarted === true) this.workerRestartsTotal += 1
         if (metrics.rpcCalls !== undefined && Number.isFinite(metrics.rpcCalls) && metrics.rpcCalls >= 0) {

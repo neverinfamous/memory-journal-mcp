@@ -22,6 +22,14 @@ if (missingEnvVars.length > 0) {
     process.exit(1);
 }
 
+const DASHBOARD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+for (const dashboard of DASHBOARDS) {
+    if (!DASHBOARD_ID_RE.test(dashboard.id)) {
+        console.error(`Error: Invalid dashboard ID format for ${dashboard.envVar}`);
+        process.exit(1);
+    }
+}
+
 for (const dashboard of DASHBOARDS) {
     const sourceFile = join(configDir, dashboard.file);
     if (!existsSync(sourceFile)) {

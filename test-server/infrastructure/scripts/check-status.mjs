@@ -37,7 +37,7 @@ const execDocker = (args, ignoreError = false) => {
 };
 
 function parseExpectedContainers() {
-    const jsonRaw = execDocker(['compose', 'config', '--format', 'json'], true);
+    const jsonRaw = execDocker(['compose', '--profile', '*', 'config', '--format', 'json'], true);
     if (jsonRaw) {
         try {
             const parsed = JSON.parse(jsonRaw);
