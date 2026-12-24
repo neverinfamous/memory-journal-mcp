@@ -28,7 +28,7 @@ export const POLYGLOT_SCAN_METHOD_1 = `     \`\`\`powershell
            Walk $item.FullName ($inSkills -or $item.Name -eq 'skills') ($inTests -or $item.Name -eq 'tests')
            continue
          }
-         $isCode = $item.Name -cmatch '\\.(ts|tsx|js|mjs|cjs|py|ps1|psm1|psd1|go|rs)$'
+         $isCode = $item.Name -cmatch '\\.(ts|tsx|js|jsx|mjs|cjs|mts|cts|py|ps1|psm1|psd1|go|rs)$'
          $isSkillMd = $inSkills -and $item.Name -cmatch '\\.md$'
          $isTestFile = $item.Name -cmatch '(\\.(test|spec|bench)\\.|\\.d\\.ts$|_test\\.go$|_gen\\.go$|\\.pb\\.go$|^test_.*\\.py$|_test\\.py$|^conftest\\.py$|\\.(Tests|Specs)\\.ps1$)' -or ($inTests -and $item.Name -cmatch '\\.rs$')
          if (($isCode -or $isSkillMd) -and -not $isTestFile) {
@@ -54,11 +54,11 @@ export const POLYGLOT_SCAN_METHOD_1 = `     \`\`\`powershell
 
 /** Compact baseline contract shared with `performance` and `security` prompts so standalone runs have exact thresholds. */
 export const SHARED_BASELINE_SCAN_CONTRACT =
-    '(`SCAN_OK`: non-test `.ts/.tsx/.js/.mjs/.cjs/.py/.ps1/.psm1/.psd1/.go/.rs` and `skills/**/*.md` >500 lines flagged, 451–500 `WATCH`; `COMPLEXITY_OK`: functions >80 lines or control-flow nesting >4 via a temporary scratch AST/lexer script outside the repo with `try/finally` cleanup per `memory://help/audit/{lang}`)'
+    '(`SCAN_OK`: non-test `.ts/.tsx/.js/.jsx/.mjs/.cjs/.mts/.cts/.py/.ps1/.psm1/.psd1/.go/.rs` and `skills/**/*.md` >500 lines flagged, 451–500 `WATCH`; `COMPLEXITY_OK`: functions >80 lines or control-flow nesting >4 via a temporary scratch AST/lexer script outside the repo with `try/finally` cleanup per `memory://help/audit/{lang}`)'
 
 /** Parent-owned deterministic comment & docstring baseline scanner contract for `adversarial-audit-comments`. */
 export const COMMENT_SCAN_CONTRACT = `Run a parent-owned comment baseline scan before auditing:
-   - *Tokenizers*: Use the TypeScript compiler API for TS/JS; use language-native tokenizers when present (Python \`tokenize\`, Go \`go/parser\` with \`parser.ParseComments\`, PowerShell \`[System.Management.Automation.Language.Parser]::ParseFile\` tokens); otherwise run a portable $O(N)$ Node lexer aware of string/template literals, raw strings (\`r#"..."#\`), and nested \`/* */\` comments (Rust).
+   - *Tokenizers*: Use the active language's native tokenizer/AST per \`memory://help/audit/{lang}\`; otherwise run a portable $O(N)$ string/comment-aware lexer.
    - *Scratch execution*: ${TEMP_SCRIPT_EXECUTION}.
    - *Cleanup*: ${TEMP_SCRIPT_CLEANUP}.
    - *Output*: Print \`COMMENT_SCAN_OK files=<n> comments=<n> aoc=<n> nonCanonAoc=<n> todos=<n> bareSuppressions=<n> commentedCode=<n> pathLeaks=<n> detachedDoc=<n> highDensity=<n>\`.`

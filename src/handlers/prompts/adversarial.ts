@@ -32,7 +32,7 @@ const seoAudit = buildAuditPromptDefinition({
 ${buildSharedAuditPreamble(target, 'file or module')}
 
 1. Perform a **deep multi-pass SEO audit** (mark a partition permanently passed after 3 consecutive passes with \`0\` Critical/High/Moderate [\`3/3\`], max 5 passes total). For a large site, split parallel read-only subagents into route/section **partitions** using the host's read-only subagent tool.
-${buildSubagentProtocolGuidance('general')}
+   ${buildSubagentProtocolGuidance('general', '   ')}
    - **Technical SEO & Crawlability/Indexability**: Meta tags, Open Graph/Twitter cards, canonicals, viewport, hreflang, \`robots.txt\`, XML sitemaps, HTTP status/redirect chains, and duplicate/thin routes.
    - **Semantic HTML & Accessibility (a11y)**: Landmark/heading hierarchy, ARIA roles/labels, alt text, keyboard focus order, and form labels.
    - **Core Web Vitals (LCP, CLS, INP)**: Render-blocking assets, image sizing/preload/lazy-loading, DOM depth/size, layout shifts, and main-thread/hydration bottlenecks.
@@ -53,7 +53,7 @@ const skillAudit = buildAuditPromptDefinition({
 ${buildSharedAuditPreamble(target, 'skill')}
 
 1. **Subagent Research Phase**: Use the host's web search tool for official docs, release notes, and credible write-ups of the latest practices and version changes for external-technology skills (for repo-local workflow skills, audit the live backing scripts, schemas, and automation configs directly instead of requiring web search). When the skill tree is large, use the host's read-only subagent tool. Wait for those findings.
-${buildSubagentProtocolGuidance('general')}
+   ${buildSubagentProtocolGuidance('general', '   ')}
 2. **Gap Analysis**: Compare the subagent research findings against the current skill's contents to identify missing context, outdated information, or new version features.
 3. **Structural Evaluation**:
    - **Frontmatter & Size Bounds**: Verify markdown frontmatter compliance (\`name <= 64\` chars, \`description <= 1,024\` chars with front-loaded keywords and explicit negative triggers, \`SKILL.md < 500\` lines with deep material moved one hop into \`references/\`/\`scripts/\`).
@@ -103,7 +103,7 @@ This prompt supplements \`adversarial-audit-skill\`: that prompt researches and 
    - *Closed-loop self-improvement*: For workflow skills, scheduled automations, and wrapped starter prompts, include a post-run closed-loop self-improvement step instructing agents to refine the executing automation/sidecar prompt, canonical prompt, companion skill, and backing scripts whenever friction or edge cases surface.
 4. **Trigger Evals**: Draft both Should-Trigger and adversarial Should-Not-Trigger prompts (borderline cases included), split them into train and validation sets so the description is not overfit, and re-run every scenario after each description or body edit.
 5. **Validation & Lifecycle**: Register the skill in the target's skill manifest when one exists, run the target's own skill validator or linter (line limit, YAML frontmatter, negative triggers, link resolution) sequentially, then run an independent read-only subagent review with \`adversarial-audit-skill\` using the host's read-only subagent tool. Discover the validator and manifest in the repository; do not invent paths.
-${buildSubagentProtocolGuidance('general')}
+   ${buildSubagentProtocolGuidance('general', '   ')}
 6. **External Validation (Copilot — Opt-In)**: ${copilotInstruction}
 7. **Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SK1\`–\`SKn\`)**: Include a brief **Self-Improvement Proposals** table (or \`None needed\`) capturing any portable refinements to \`adversarial-build-skill\` / \`adversarial-audit-skill\` or the target's skill validator surfaced during authoring (bump \`AUDIT_PROMPT_REVISION\` and prompt-coverage tests when applied).
 8. **Presentation**: Present the proposed skill (or the findings table for a refined skill) with the frontmatter, trigger-eval set, validator results, and \`AP*\`/\`SK*\` notes in the chat.

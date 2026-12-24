@@ -171,6 +171,44 @@ function formatUnresolvedAgentContext(
 
 const ALLOWED_AGENT_CONTEXT_QUERY_KEYS = new Set(['pin_session', 'session_id'])
 
+function resolveAgentContextScope(
+    rawRepo: string | undefined,
+    config: ResourceContext['briefingConfig'],
+    fallbackRegistry: NonNullable<ResourceContext['briefingConfig']>['projectRegistry'],
+    isNetwork: boolean,
+    pinSession: boolean,
+    context: ResourceContext
+): { workspaceId: string; projectNumber: number | undefined } | { unresolvedRepo: string } {
+    if (rawRepo !== undefined) {
+        const target = resolveExplicitTarget(
+            rawRepo,
+            config,
+            fallbackRegistry,
+            isNetwork ? context?.isRestrictedNetworkProjectSlug : undefined
+        )
+        if (target.unresolvedRepo !== undefined) {
+            return { unresolvedRepo: target.unresolvedRepo }
+        }
+        const workspaceId = target.workspaceId ?? 'default'
+        const projectNumber = target.projectNumber
+        if (pinSession) {
+            setActiveSessionProject(
+                workspaceId,
+                projectNumber !== undefined && projectNumber > 0 ? projectNumber : null,
+                context?.runtime
+            )
+        }
+        return { workspaceId, projectNumber }
+    }
+    // [INVARIANT] Bare memory://agent-context uses resourceWorkspace (session/config before CWD).
+    const scopeCtx = {
+        ...(config !== undefined ? { briefingConfig: config } : {}),
+        ...(context?.runtime !== undefined ? { runtime: context.runtime } : {}),
+    }
+    const workspaceId = resourceWorkspace(scopeCtx)
+    return { workspaceId, projectNumber: resourceProjectNumber(scopeCtx, workspaceId) }
+}
+
 function handleAgentContextResource(uri: string, context: ResourceContext): ResourceResult {
     const config = sanitizeScopeConfigForNetwork(context?.briefingConfig, context?.runtime)
     const isNetwork = isEffectiveNetworkTransport(context?.runtime)
@@ -211,36 +249,18 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
         )
     }
 
-    let workspaceId: string
-    let projectNumber: number | undefined
-    if (rawRepo !== undefined) {
-        const target = resolveExplicitTarget(rawRepo, config, fallbackRegistry, isNetwork ? context?.isRestrictedNetworkProjectSlug : undefined)
-        if (target.unresolvedRepo !== undefined) {
-            return formatUnresolvedAgentContext(target.unresolvedRepo, context, uri)
-        }
-        workspaceId = target.workspaceId ?? 'default'
-        projectNumber = target.projectNumber
-        if (pinSession) {
-            setActiveSessionProject(
-                workspaceId,
-                projectNumber !== undefined && projectNumber > 0 ? projectNumber : null,
-                context?.runtime
-            )
-        }
-    } else {
-        // [INVARIANT] Bare memory://agent-context uses resourceWorkspace (session/config before CWD).
-        workspaceId = resourceWorkspace({
-            ...(config !== undefined ? { briefingConfig: config } : {}),
-            ...(context?.runtime !== undefined ? { runtime: context.runtime } : {}),
-        })
-        projectNumber = resourceProjectNumber(
-            {
-                ...(config !== undefined ? { briefingConfig: config } : {}),
-                ...(context?.runtime !== undefined ? { runtime: context.runtime } : {}),
-            },
-            workspaceId
-        )
+    const resolved = resolveAgentContextScope(
+        rawRepo,
+        config,
+        fallbackRegistry,
+        isNetwork,
+        pinSession,
+        context
+    )
+    if ('unresolvedRepo' in resolved) {
+        return formatUnresolvedAgentContext(resolved.unresolvedRepo, context, uri)
     }
+    const { workspaceId, projectNumber } = resolved
 
     const safeWorkspace = sanitizeDisplayIdentifier(workspaceId, 255)
     const yamlWorkspace = formatYamlIdentifier(safeWorkspace)

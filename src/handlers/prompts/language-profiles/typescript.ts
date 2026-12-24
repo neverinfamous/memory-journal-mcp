@@ -8,7 +8,7 @@ const FULL_MARKDOWN = `# TypeScript / Node.js / Bun Adversarial Audit Gates (\`c
 
 ## 1. Parent Baseline & Complexity Scan (\`COMPLEXITY_OK\`)
 
-- **File Ceiling (\`SCAN_OK\`)**: Non-test \`.ts\`, \`.tsx\`, \`.js\`, \`.mjs\`, \`.cjs\` source files (and \`skills/**/*.md\`, skipping \`*.test.*\`, \`*.spec.*\`, \`*.bench.*\`, \`*.d.ts\`, \`vendor/\`, \`node_modules/\`, \`dist/\`, \`build/\`) must stay \`<= 500\` physical lines (\`451–500\` watch list; extract helpers proactively at \`>= 470\` lines).
+- **File Ceiling (\`SCAN_OK\`)**: Non-test \`.ts\`, \`.tsx\`, \`.js\`, \`.jsx\`, \`.mjs\`, \`.cjs\`, \`.mts\`, \`.cts\` source files (and \`skills/**/*.md\`, skipping \`*.test.*\`, \`*.spec.*\`, \`*.bench.*\`, \`*.d.ts\`, \`vendor/\`, \`node_modules/\`, \`dist/\`, \`build/\`) must stay \`<= 500\` physical lines (\`451–500\` watch list; extract helpers proactively at \`>= 470\` lines).
 - **AST Complexity & Worker Graph (\`COMPLEXITY_OK\`)**:
   - Flag functions \`> 80\` lines or control-flow nesting \`> 4\` (counting \`else if\` chains and chained ternaries as one decision; exempting outer declarative registration wrappers in \`exemptedOver80\` while scanning every inner \`handler\` closure).
   - Run from a temporary \`.mjs\` script outside the repository via \`typescript\` AST (or a string/comment-aware brace-depth lexer when targeting TS \`7.0+\` \`tsgo\` repositories without the JS \`typescript\` compiler API).

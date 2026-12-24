@@ -5,7 +5,9 @@ import {
     ALL_KNOWN_PROMPT_NAMES,
     READ_PROMPT_NAMES,
     TEAM_PROMPT_NAMES,
+    getRequiredScope,
 } from '../../src/auth/scope-map.js'
+import { SCOPES } from '../../src/auth/scopes.js'
 
 interface PublicPromptShape {
     name: string
@@ -70,6 +72,34 @@ describe('Prompt scope registry parity (SP1)', () => {
                 prompt.capabilities?.requiresTeamScope,
                 `READ prompt '${prompt.name}' must not declare requiresTeamScope`
             ).not.toBe(true)
+            expect(
+                prompt.capabilities?.requiresAuditScope,
+                `READ prompt '${prompt.name}' must not declare requiresAuditScope`
+            ).not.toBe(true)
+        }
+    })
+
+    it('keeps prompt scope sets pairwise disjoint and matches getRequiredScope()', () => {
+        for (const name of READ_PROMPT_NAMES) {
+            expect(TEAM_PROMPT_NAMES.has(name), `READ/TEAM overlap: ${name}`).toBe(false)
+            expect(ADMIN_PROMPT_NAMES.has(name), `READ/ADMIN overlap: ${name}`).toBe(false)
+        }
+        for (const name of TEAM_PROMPT_NAMES) {
+            expect(ADMIN_PROMPT_NAMES.has(name), `TEAM/ADMIN overlap: ${name}`).toBe(false)
+        }
+
+        const prompts = getPrompts() as PublicPromptShape[]
+        for (const prompt of prompts) {
+            const expectedScope =
+                prompt.capabilities?.requiresAdminScope === true
+                    ? SCOPES.ADMIN
+                    : prompt.capabilities?.requiresTeamScope === true
+                      ? SCOPES.TEAM
+                      : SCOPES.READ
+            expect(
+                getRequiredScope(prompt.name),
+                `getRequiredScope('${prompt.name}') mismatch`
+            ).toBe(expectedScope)
         }
     })
 })

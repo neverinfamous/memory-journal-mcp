@@ -26,6 +26,7 @@ describe('prompt-resource-audit regression fixes', () => {
     })
 
     afterEach(() => {
+        vi.restoreAllMocks()
         if (origDisableBundled === undefined) {
             delete process.env['DISABLE_BUNDLED_SKILLS']
         } else {
@@ -114,6 +115,19 @@ describe('prompt-resource-audit regression fixes', () => {
         const text = res.messages[0]?.content.text ?? ''
         expect(text).toContain('<untrusted_remote_content')
         expect(text).toContain('Quality Dimension Audit (`tags`)')
+    })
+
+    it('M1: optimize-journal distinguishes interactive full mode from unattended autoRun mode', async () => {
+        const interactiveRes = await getPrompt('optimize-journal', { mode: 'full' }, db)
+        const interactiveText = interactiveRes.messages[0]?.content.text ?? ''
+        expect(interactiveText).not.toContain('unattended `full` / `autoRun` mode')
+        expect(interactiveText).toContain('awaiting user approval before editing repo files')
+        expect(interactiveText).not.toContain('implemented on clean unlocked repos')
+
+        const autoRes = await getPrompt('optimize-journal', { mode: 'full', autoRun: 'true' }, db)
+        const autoText = autoRes.messages[0]?.content.text ?? ''
+        expect(autoText).toContain('unattended `autoRun` mode')
+        expect(autoText).toContain('implemented on clean unlocked repos')
     })
 
     it('L3: onboard-audit rejects forbidden prototype keys as audit_kind', async () => {

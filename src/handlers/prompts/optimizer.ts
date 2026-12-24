@@ -155,7 +155,8 @@ function buildExecutionBanner(
 > - **Data-Plane First**: Mutate SQLite and Vector Index via MCP tools only and skip builds/tests during database curation.
 > - **Post-Run Closed-Loop Self-Improvement**: After curation, trace Phase 1–3 data/ledger/graph/hook anomalies upstream and ship fail-closed prevention fixes + regression tests alongside refinements to BOTH this \`optimize-journal\` prompt AND its executing automation/sidecar prompt (plus docs/instructions) on unlocked repos using targeted validation (skipping builds/tests for data/markdown-only edits).`
             : `> - **Full-Depth Curation**: Execute Option A, Option B, AND Option C continuously (\`limit: ${limitDisplay}\`) using soft-deletion/archival as a safe first pass.
-> - **Interactive Closed-Loop HITL**: After curation, present **Prompt & Automation Self-Improvement Proposals (\`AP1\`–\`APn\` / \`SP1\`–\`SPn\`)** for \`optimize-journal\`, its executing automation/sidecar prompt, and companion docs — awaiting approval before editing repo files (re-run targeted validation and rebuild/restart MCP if prompt handlers change).`
+> - **Interactive Closed-Loop HITL**: After curation, present **Prompt & Automation Self-Improvement Proposals (\`AP1\`–\`APn\` / \`SP1\`–\`SPn\`)** for \`optimize-journal\`, its sidecar prompt, and docs — awaiting approval before editing repo files.
+>   - Re-run targeted validation and rebuild/restart MCP if prompt handlers change.`
         return `> [!IMPORTANT]
 > **${autoRun ? 'UNATTENDED ' : ''}FULL-DEPTH EXECUTION PROTOCOL (\`CMS-02\` NREM CONSOLIDATION — MANDATORY)**:
 > \`mode: 'full'\` or \`autoRun: true\` is active. You MUST **execute all phases (Option A, Option B, AND Option C / Comprehensive Multi-Agent Domain Audit, Episodic-to-Semantic Compaction, Tag Consolidation & Graph Defrag)** continuously across ${scopePhrase} and ${entryPhrase} without stopping.
@@ -178,17 +179,25 @@ ${hitlLine}`
 > - *"Run Multi-Agent Audit focusing on missing relationships and noise pruning"*`
 }
 
-function buildMandatoryReportSection(isAutonomousFull: boolean): string {
+function buildMandatoryReportSection(isAutonomousFull: boolean, autoRun: boolean): string {
     const reportIntro = isAutonomousFull
-        ? 'Every execution report MUST follow this exact 5-part Markdown layout (omit the Reference Parameters Addendum in unattended `full` / `autoRun` mode):'
+        ? autoRun
+            ? 'Every execution report MUST follow this exact 5-part Markdown layout (omit the Reference Parameters Addendum in unattended `autoRun` mode):'
+            : 'Every execution report MUST follow this exact 5-part Markdown layout (omit the Reference Parameters Addendum in `full` mode):'
         : 'Every execution report MUST follow this exact 5-part Markdown layout plus the Reference Parameters Addendum:'
+    const part5Lead = autoRun
+        ? '- Proactive code, prompt, schema, instruction, documentation, or sidecar improvements implemented on clean unlocked repos (local commit SHAs + Targeted Code-vs-Docs Gate results, or `"No code/doc edits required"`).'
+        : '- **Prompt & Automation Self-Improvement Proposals (`AP1`–`APn` / `SP1`–`SPn`)** awaiting user approval before editing repo files (or `"No code/doc edits required"`).'
     const parts4And5 = isAutonomousFull
         ? `4. **Executed Consolidation Phases (All Enabled by Default)**:
    - Phase 1 (Safety Backups & Retention): backup filenames, sizes, and retention count (Personal + Team when configured).
-   - Phase 2 (Ground-Truth Verification, Staleness Sweep & 7-Dimension Calibration): Git/GitHub verification summary, anchors checked/valid/stale/invalidated (plus 1-hop \`impacted_entries\` recalibrated), 14-day \`Decision conflicts:\` reconciled, audit-trust ledger hygiene (rogue \`audit_kind\` slugs, scope mismatches, active \`critical_blocker\` workspaces), normalized types, and batch trust/impact/tag enrichment counts.
-   - Phase 3 (Parallel Domain Audit, Episodic Compaction, Graph Defrag, Global Tag Merge & Auto-Prune): workspace subagent partitioning and immediate termination of finished child subagents, semantic summaries created and fragments archived, orphan links created & stale/erroneous edges unlinked, global synonym tag merges, auto-prune counts, and Team DB parity.
+   - Phase 2 (Ground-Truth Verification, Staleness Sweep & 7-Dimension Calibration):
+     - Git/GitHub verification, anchors checked/valid/stale/invalidated (+ 1-hop \`impacted_entries\`), and 14-day \`Decision conflicts:\` reconciled.
+     - Audit-trust ledger hygiene (rogue \`audit_kind\` slugs, scope mismatches, active \`critical_blocker\` workspaces), normalized types, and batch enrichment counts.
+   - Phase 3 (Parallel Domain Audit, Episodic Compaction, Graph Defrag, Global Tag Merge & Auto-Prune):
+     - Workspace subagent partitioning/termination, semantic summaries & archived fragments, graph links/unlinks, global tag merges, auto-prune counts, and Team DB parity.
 5. **Closed-Loop Self-Improvement & CMS-04 Handoff**:
-   - Proactive code, prompt, schema, instruction, documentation, or sidecar improvements implemented on clean unlocked repos (local commit SHAs + Targeted Code-vs-Docs Gate results, or \`"No code/doc edits required"\`).
+   ${part5Lead}
    - Any unresolvable blockers (plus audit-trust ledger anomalies: rogue \`audit_kind\` slugs, scope mismatches, or \`critical_blocker: true\` workspaces) logged to \`logs/agent-issues.jsonl\` or surfaced for \`CMS-04\` triage (or \`"None"\`).`
         : `4. **Default Workflow Options (Options A & B — Enabled by Default)**:
    - Detailed breakdown of Option A (Safety Backup & Priority Unassigned Scan - Executed Automatically).
@@ -233,6 +242,7 @@ function buildOptimizeWorkflowOptionsSection(
     targetProject: string | undefined,
     limitDisplay: string,
     isAutonomousFull: boolean,
+    autoRun: boolean,
     targetScope?: { workspaceId: string; projectNumber?: number }
 ): string {
     return buildOptimizeWorkflowBody({
@@ -241,7 +251,7 @@ function buildOptimizeWorkflowOptionsSection(
         targetProject,
         limitDisplay,
         autoPruneArg: formatAutoPruneScopeArg(targetScope ?? targetProject),
-        mandatoryReport: buildMandatoryReportSection(isAutonomousFull),
+        mandatoryReport: buildMandatoryReportSection(isAutonomousFull, autoRun),
     })
 }
 
@@ -340,6 +350,7 @@ function buildOptimizePromptResponse(params: {
         params.targetProject,
         limitDisplay,
         params.isAutonomousFull,
+        params.autoRun,
         params.targetScope
     )
 
@@ -381,7 +392,7 @@ export function getOptimizerPromptDefinitions(): InternalPromptDef[] {
         {
             name: 'optimize-journal',
             description:
-                "Guided database pruning, graph verification, episodic-to-semantic compaction, and multi-agent audit workflow. Optional arguments: `lookback` (Number of recent entries, default: 10), `limit` (Entry processing cap; pass `0` for unlimited across all history, default: 0 in full/autoRun mode or 500 in quick/targeted), `project` (Target project name or number, optional), `autoRun` (boolean, default: false), `mode` ('quick' | 'targeted' | 'full', default: 'full'), `targetDimension` ('unassigned' | 'relationships' | 'scores' | 'tags' | 'legacy-commits' | 'all', default: 'all').",
+                'Guided database pruning, graph verification, episodic-to-semantic compaction, and multi-agent audit workflow.',
             icons: [ICON_PROMPT],
             capabilities: { requiresAdminScope: true },
             arguments: [
