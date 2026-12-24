@@ -5,6 +5,7 @@
 
 import type { Database } from 'better-sqlite3'
 import type { Tag, ToolHandlerConfig } from '../../types/index.js'
+import type { GetLatestAuditRunsOptions } from '../core/audit-runs-interfaces.js'
 import type {
     AuditRunRecord,
     AuthorAlias,
@@ -225,8 +226,9 @@ export class AdapterBaseDelegates {
 
     getLatestAuditRunsByWorkspaces(
         auditKind: string,
-        workspaces: readonly string[]
+        workspaces: readonly string[],
+        options?: GetLatestAuditRunsOptions
     ): Map<string, AuditRunRecord> {
-        return this.auditRunsMgr.getLatestAuditRunsByWorkspaces(auditKind, workspaces)
+        return this.auditRunsMgr.getLatestAuditRunsByWorkspaces(auditKind, workspaces, options)
     }
 }

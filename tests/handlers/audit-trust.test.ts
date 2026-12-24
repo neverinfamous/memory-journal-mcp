@@ -1488,4 +1488,170 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             fs.rmSync(tmpRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
         }
     })
+
+    it('filters narrow-scope runs when full_scope_only is true in queryAuditRunsFromPayload', async () => {
+        const tmpDir = path.join(os.tmpdir(), `mj-query-fullscope-${crypto.randomUUID()}`)
+        fs.mkdirSync(tmpDir, { recursive: true })
+        const dbFile = path.join(tmpDir, 'q.db')
+        const cfgFile = path.join(tmpDir, 'cfg.json')
+        try {
+            const adapter = new DatabaseAdapter(dbFile)
+            try {
+                await adapter.initialize()
+                adapter.recordAuditRun({
+                    workspaceId: 'std-repo',
+                    projectNumber: 1,
+                    auditKind: 'test-audit',
+                    tier: 'domain',
+                    scopePaths: ['*'],
+                    headSha: '1111111111111111111111111111111111111111',
+                    passCount: 1,
+                    outcome: 'passed',
+                    openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                })
+                adapter.recordAuditRun({
+                    workspaceId: 'std-repo',
+                    projectNumber: 1,
+                    auditKind: 'test-audit',
+                    tier: 'domain',
+                    scopePaths: ['tests/narrow.test.ts'],
+                    headSha: '2222222222222222222222222222222222222222',
+                    passCount: 1,
+                    outcome: 'passed',
+                    openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                })
+                adapter.recordAuditRun({
+                    workspaceId: 'hooks-repo',
+                    projectNumber: 2,
+                    auditKind: 'test-audit',
+                    tier: 'domain',
+                    scopePaths: ['config/hooks'],
+                    headSha: '3333333333333333333333333333333333333333',
+                    passCount: 1,
+                    outcome: 'passed',
+                    openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                })
+                adapter.recordAuditRun({
+                    workspaceId: 'hooks-repo',
+                    projectNumber: 2,
+                    auditKind: 'test-audit',
+                    tier: 'domain',
+                    scopePaths: ['config/hooks/lib/narrow.mjs'],
+                    headSha: '4444444444444444444444444444444444444444',
+                    passCount: 1,
+                    outcome: 'passed',
+                    openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                })
+            } finally {
+                adapter.close()
+            }
+            fs.writeFileSync(
+                cfgFile,
+                JSON.stringify({
+                    db: dbFile,
+                    projectRegistry: {
+                        'std-repo': { project_number: 1, path: tmpDir, audit_profile: ['test-audit'] },
+                        'hooks-repo': {
+                            project_number: 2,
+                            path: tmpDir,
+                            audit_profile: ['test-audit'],
+                            audit_matchers: { 'test-audit': ['config/hooks'] },
+                        },
+                    },
+                }),
+                'utf8'
+            )
+
+            const unfiltered = (await queryAuditRunsFromPayload({
+                cwd: tmpDir,
+                config_path: cfgFile,
+                workspaces: ['std-repo', 'hooks-repo'],
+                audit_kind: 'test-audit',
+            })) as {
+                success: boolean
+                workspaces: Record<string, { latest_run: { head_sha: string } | null }>
+            }
+            expect(unfiltered.success).toBe(true)
+            expect(unfiltered.workspaces['std-repo']?.latest_run?.head_sha).toBe(
+                '2222222222222222222222222222222222222222'
+            )
+            expect(unfiltered.workspaces['hooks-repo']?.latest_run?.head_sha).toBe(
+                '4444444444444444444444444444444444444444'
+            )
+
+            const filtered = (await queryAuditRunsFromPayload({
+                cwd: tmpDir,
+                config_path: cfgFile,
+                workspaces: ['std-repo', 'hooks-repo'],
+                audit_kind: 'test-audit',
+                full_scope_only: true,
+            })) as {
+                success: boolean
+                workspaces: Record<string, { latest_run: { head_sha: string } | null }>
+            }
+            expect(filtered.success).toBe(true)
+            expect(filtered.workspaces['std-repo']?.latest_run?.head_sha).toBe(
+                '1111111111111111111111111111111111111111'
+            )
+            expect(filtered.workspaces['hooks-repo']?.latest_run?.head_sha).toBe(
+                '3333333333333333333333333333333333333333'
+            )
+
+            const conflict = (await queryAuditRunsFromPayload({
+                cwd: tmpDir,
+                config_path: cfgFile,
+                workspaces: ['std-repo'],
+                full_scope_only: true,
+                fullScopeOnly: false,
+            })) as { success: boolean; code?: string; error?: string }
+            expect(conflict.success).toBe(false)
+            expect(conflict.code).toBe('VALIDATION_ERROR')
+            expect(conflict.error).toMatch(/Conflicting full_scope_only/i)
+
+            const badType = (await queryAuditRunsFromPayload({
+                cwd: tmpDir,
+                config_path: cfgFile,
+                workspaces: ['std-repo'],
+                full_scope_only: 'true',
+            })) as { success: boolean; code?: string }
+            expect(badType.success).toBe(false)
+            expect(badType.code).toBe('VALIDATION_ERROR')
+
+            const camelFiltered = (await queryAuditRunsFromPayload({
+                cwd: tmpDir,
+                config_path: cfgFile,
+                workspaces: ['std-repo'],
+                audit_kind: 'test-audit',
+                fullScopeOnly: true,
+            })) as {
+                success: boolean
+                workspaces: Record<string, { latest_run: { head_sha: string } | null }>
+            }
+            expect(camelFiltered.success).toBe(true)
+            expect(camelFiltered.workspaces['std-repo']?.latest_run?.head_sha).toBe(
+                '1111111111111111111111111111111111111111'
+            )
+
+            // Verify malformed scope_paths_json does not crash full_scope_only queries and parent prefix covers descendants
+            const adapter2 = new DatabaseAdapter(dbFile)
+            try {
+                await adapter2.initialize()
+                const native = adapter2.getNativeDb?.()
+                native?.prepare(
+                    `INSERT INTO audit_runs (workspace_id, project_number, audit_kind, tier, scope_paths_json, head_sha, pass_count, outcome, open_critical, open_high, open_moderate, open_low, audited_at)
+                     VALUES ('std-repo', 1, 'test-audit', 'domain', '{malformed', '5555555555555555555555555555555555555555', 1, 'passed', 0, 0, 0, 0, '2099-01-01T00:00:00.000Z')`
+                ).run()
+                const res = adapter2.getLatestAuditRunsByWorkspaces('test-audit', ['std-repo', 'hooks-repo'], {
+                    fullScopeOnly: true,
+                    workspaceFullScopes: new Map([['hooks-repo', ['config\\hooks\\lib\\']]]),
+                })
+                expect(res.get('std-repo')?.headSha).toBe('1111111111111111111111111111111111111111')
+                expect(res.get('hooks-repo')?.headSha).toBe('3333333333333333333333333333333333333333')
+            } finally {
+                adapter2.close()
+            }
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        }
+    })
 })

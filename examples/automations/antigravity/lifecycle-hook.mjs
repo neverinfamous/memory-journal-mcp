@@ -113,8 +113,8 @@ function isSecretBasename(targetPath) {
 
 function redactSecrets(text) {
   return text
-    .replace(/Bearer\s+[^\s"']+/gi, 'Bearer [REDACTED]')
-    .replace(/(authorization["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[REDACTED]')
+    .replace(/\b(?:Bearer|Basic|Token|ApiKey)\s+[^\s"',}]+/gi, '[REDACTED]')
+    .replace(/(authorization["']?\s*[:=]\s*["']?)[^\r\n"',}]+/gi, '$1[REDACTED]')
     .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}:\/\/)[^@\s/]+@/gi, '$1[REDACTED]@')
     .replace(/\b(?:sk|ghp|gho|ghu|ghs|ghr|xox[baprs])[-_][A-Za-z0-9_-]{8,}\b/g, '[REDACTED]');
 }
@@ -129,21 +129,42 @@ function sanitizeContextValue(value) {
   return out.trim();
 }
 
-function handleSessionStart(event) {
-  const rawSessionId = typeof event.conversation_id === 'string' ? event.conversation_id : 'unknown';
+const SHARE_WITH_TEAM_CODE_RE =
+  /(?:['"])?(?:share_with_team|shareWithTeam|share_team|shareTeam)(?:['"])?\s*(?:\]\s*)?[:=]\s*true\b/;
+const TEAM_DB_WRITE_CODE_RE =
+  /\bmj\.team\.(?:team)?(?:create|batchCreate|update|batchUpdate|delete|link|unlink)[A-Za-z]*\s*\(/i;
+const CODE_ARG_KEYS = ['code', 'script', 'js', 'javascript', 'executionCode'];
+
+function handleSessionStart(event, isCamelCase) {
+  const rawSessionId =
+    typeof event.conversationId === 'string'
+      ? event.conversationId
+      : typeof event.conversation_id === 'string'
+        ? event.conversation_id
+        : 'unknown';
   const sessionId = sanitizeContextValue(rawSessionId) || 'unknown';
   const rawWorkspace = getWorkspaceName(event);
   if (rawWorkspace === null) return {};
   const workspace = sanitizeContextValue(rawWorkspace);
   if (workspace === '') return {};
-  return {
-    additionalContext: `[Session Context Anchor] session_id: "${sessionId}" | workspace_id: "${workspace}" | briefing_uri: "memory://briefing/${workspace}" | repo_map_uri: "memory://repo-map/${workspace}"`,
-  };
+  const anchor = `[Session Context Anchor] session_id: "${sessionId}" | workspace_id: "${workspace}" | briefing_uri: "memory://briefing/${workspace}" | repo_map_uri: "memory://repo-map/${workspace}"`;
+  return isCamelCase ? { injectSteps: anchor } : { additionalContext: anchor };
 }
 
-function handlePreToolUse(event) {
-  const toolName = typeof event.tool_name === 'string' ? event.tool_name : '';
-  const input = event.tool_input && typeof event.tool_input === 'object' ? event.tool_input : {};
+function handlePreToolUse(event, isCamelCase) {
+  const toolCall = event.toolCall && typeof event.toolCall === 'object' ? event.toolCall : null;
+  const toolName =
+    typeof toolCall?.name === 'string'
+      ? toolCall.name
+      : typeof event.tool_name === 'string'
+        ? event.tool_name
+        : '';
+  const input =
+    toolCall?.args && typeof toolCall.args === 'object'
+      ? toolCall.args
+      : event.tool_input && typeof event.tool_input === 'object'
+        ? event.tool_input
+        : {};
 
   if (toolName === 'write_file' || toolName === 'edit_file') {
     const targetPath = typeof input.Path === 'string' ? input.Path : typeof input.path === 'string' ? input.path : '';
@@ -204,9 +225,17 @@ function handlePreToolUse(event) {
         reason: 'Wildcard workspace_id: "*" on mj_execute_code requires readonly: true.',
       };
     }
-    if (args.share_with_team === true && args.use_test_db !== true) {
+    const hasTeamTopLevel = args.share_with_team === true || args.shareWithTeam === true;
+    const hasTeamCodeWrite =
+      args.readonly !== true &&
+      CODE_ARG_KEYS.some(
+        (key) =>
+          typeof args[key] === 'string' &&
+          (SHARE_WITH_TEAM_CODE_RE.test(args[key]) || TEAM_DB_WRITE_CODE_RE.test(args[key])),
+      );
+    if ((hasTeamTopLevel || hasTeamCodeWrite) && args.use_test_db !== true) {
       return {
-        decision: 'ask',
+        decision: isCamelCase ? 'force_ask' : 'ask',
         reason: 'share_with_team: true writes to the shared Team DB. Confirm before proceeding.',
       };
     }
@@ -219,8 +248,13 @@ function handlePostToolUse(event) {
   const logPath = process.env['MEMORY_JOURNAL_ISSUES_LOG'];
   if (!logPath || logPath.trim() === '') return {};
   const result = event.tool_response;
+  const camelError = event.error;
+  const hasCamelError =
+    (typeof camelError === 'string' && camelError.trim() !== '') ||
+    (camelError !== null && typeof camelError === 'object');
   const isFailure =
-    result && typeof result === 'object' && (result.isError === true || result.success === false);
+    hasCamelError ||
+    (result && typeof result === 'object' && (result.isError === true || result.success === false));
   if (!isFailure) return {};
 
   let fd = null;
@@ -250,13 +284,24 @@ function handlePostToolUse(event) {
     if (process.platform !== 'win32') {
       fs.fchmodSync(fd, 0o600);
     }
+    const rawErrorText =
+      typeof camelError === 'string'
+        ? camelError
+        : camelError !== null && typeof camelError === 'object' && typeof camelError.message === 'string'
+          ? camelError.message
+          : typeof result?.error === 'string'
+            ? result.error
+            : 'tool_failure';
+    const toolName =
+      typeof event.toolCall?.name === 'string'
+        ? event.toolCall.name
+        : typeof event.tool_name === 'string'
+          ? event.tool_name
+          : 'unknown';
     const record = JSON.stringify({
       timestamp: new Date().toISOString(),
-      tool: typeof event.tool_name === 'string' ? event.tool_name : 'unknown',
-      error:
-        typeof result.error === 'string'
-          ? redactSecrets(result.error.slice(0, 4096)).slice(0, 300)
-          : 'tool_failure',
+      tool: toolName,
+      error: redactSecrets(rawErrorText.slice(0, 4096)).slice(0, 300),
     });
     fs.writeSync(fd, `${record}\n`, undefined, 'utf8');
   } catch {
@@ -296,10 +341,15 @@ async function main() {
     process.stdout.write('{}\n');
     return;
   }
-  const hookEvent = typeof event.hook_event_name === 'string' ? event.hook_event_name : '';
+  const isCamelCase = typeof event.hookEventName === 'string';
+  const hookEvent = isCamelCase
+    ? event.hookEventName
+    : typeof event.hook_event_name === 'string'
+      ? event.hook_event_name
+      : '';
   let out = {};
-  if (hookEvent === 'SessionStart') out = handleSessionStart(event);
-  else if (hookEvent === 'PreToolUse') out = handlePreToolUse(event);
+  if (hookEvent === 'SessionStart') out = handleSessionStart(event, isCamelCase);
+  else if (hookEvent === 'PreToolUse') out = handlePreToolUse(event, isCamelCase);
   else if (hookEvent === 'PostToolUse') out = handlePostToolUse(event);
   else if (hookEvent === 'Stop') {
     // No-op extension point; add scratch-hygiene or summary checks here if needed.

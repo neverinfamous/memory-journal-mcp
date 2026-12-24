@@ -14,6 +14,7 @@ import type {
     AuditRunOutcome,
     AuditRunRecord,
     AuditRunTier,
+    GetLatestAuditRunsOptions,
     ListAuditRunsOptions,
     RecordAuditRunInput,
 } from '../core/audit-runs-interfaces.js'
@@ -45,9 +46,13 @@ function normalizeOptionalAuditModel(raw: string | null | undefined): string | n
     return trimmed
 }
 
-const AUDIT_RUN_COLUMNS_A = AUDIT_RUN_COLUMNS.split(', ')
-    .map((c) => `a.${c}`)
-    .join(', ')
+const AUDIT_RUN_COLUMNS_A = AUDIT_RUN_COLUMNS.split(', ').map((c) => `a.${c}`).join(', ')
+const SAFE_SCOPE_ARRAY_SQL = (alias: string): string =>
+    `CASE WHEN json_valid(${alias}.scope_paths_json) AND json_type(${alias}.scope_paths_json) = 'array' THEN ${alias}.scope_paths_json ELSE '[]' END`
+const NORM_SCOPE_VAL_SQL = `rtrim(replace(je.value, '\\', '/'), '/')`
+const BATCH_LATEST_RUNS_SQL = `WITH top_ids AS MATERIALIZED (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY audited_at DESC, id DESC) AS rn FROM audit_runs WHERE audit_kind = ? AND workspace_id IN (SELECT value FROM json_each(?))) WHERE rn = 1) SELECT ${AUDIT_RUN_COLUMNS_A} FROM top_ids t CROSS JOIN audit_runs a ON a.id = t.id ORDER BY a.workspace_id ASC`
+const BATCH_FULL_SCOPE_SQL = `WITH top_ids AS MATERIALIZED (SELECT (SELECT r.id FROM audit_runs r WHERE r.workspace_id = w.value AND r.audit_kind = ? AND (r.scope_paths_json = '["*"]' OR EXISTS (SELECT 1 FROM json_each(${SAFE_SCOPE_ARRAY_SQL('r')}) je WHERE je.type = 'text' AND je.value = '*')) ORDER BY r.audited_at DESC, r.id DESC LIMIT 1) AS id FROM json_each(?) w) SELECT ${AUDIT_RUN_COLUMNS_A} FROM top_ids t CROSS JOIN audit_runs a ON a.id = t.id WHERE t.id IS NOT NULL ORDER BY a.workspace_id ASC`
+const CUSTOM_FULL_SCOPE_SQL = `SELECT ${AUDIT_RUN_COLUMNS_A} FROM audit_runs a WHERE a.audit_kind = ? AND a.workspace_id = ? AND (a.scope_paths_json = '["*"]' OR EXISTS (SELECT 1 FROM json_each(${SAFE_SCOPE_ARRAY_SQL('a')}) je WHERE je.type = 'text' AND je.value = '*') OR NOT EXISTS (SELECT 1 FROM json_each(?) req WHERE NOT EXISTS (SELECT 1 FROM json_each(${SAFE_SCOPE_ARRAY_SQL('a')}) je WHERE je.type = 'text' AND (${NORM_SCOPE_VAL_SQL} = req.value OR (${NORM_SCOPE_VAL_SQL} != '' AND substr(req.value, 1, length(${NORM_SCOPE_VAL_SQL}) + 1) = ${NORM_SCOPE_VAL_SQL} || '/'))))) ORDER BY a.audited_at DESC, a.id DESC LIMIT 1`
 
 function parseOptionalPositiveInt(value: number | null | undefined, fieldName: string): number | null {
     if (value === undefined || value === null) return null
@@ -418,32 +423,46 @@ export class AuditRunsManager {
 
     getLatestAuditRunsByWorkspaces(
         auditKind: string,
-        workspaces: readonly string[]
+        workspaces: readonly string[],
+        options?: GetLatestAuditRunsOptions
     ): Map<string, AuditRunRecord> {
         const out = new Map<string, AuditRunRecord>()
         if (workspaces.length === 0) return out
         const nativeDb = this.db.getNativeDb?.()
         if (nativeDb === undefined) return out
         const unique = Array.from(new Set(workspaces))
+        const fullScopeOnly = options?.fullScopeOnly === true
+        const customScopes = fullScopeOnly ? options.workspaceFullScopes : undefined
+        const batchWorkspaces: string[] = []
+        const customWorkspaces: { ws: string; prefixes: readonly string[] }[] = []
+        for (const ws of unique) {
+            const rawPrefixes = customScopes?.get(ws)
+            const normPrefixes = rawPrefixes
+                ?.map((p) => p.replace(/\\/g, '/').replace(/\/+$/, ''))
+                .filter((p) => p.length > 0)
+            if (normPrefixes !== undefined && normPrefixes.length > 0) {
+                customWorkspaces.push({ ws, prefixes: normPrefixes })
+            } else {
+                batchWorkspaces.push(ws)
+            }
+        }
         try {
-            const rows = nativeDb
-                .prepare<[string, string], Record<string, unknown>>(
-                    `WITH top_ids AS MATERIALIZED (
-                        SELECT id FROM (
-                            SELECT id, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY audited_at DESC, id DESC) AS rn
-                            FROM audit_runs
-                            WHERE audit_kind = ? AND workspace_id IN (SELECT value FROM json_each(?))
-                        ) WHERE rn = 1
-                    )
-                    SELECT ${AUDIT_RUN_COLUMNS_A}
-                    FROM top_ids t
-                    CROSS JOIN audit_runs a ON a.id = t.id
-                    ORDER BY a.workspace_id ASC`
-                )
-                .all(auditKind, JSON.stringify(unique))
-            for (const row of rows) {
-                const mapped = mapRowToAuditRun(row)
-                out.set(mapped.workspaceId, mapped)
+            if (batchWorkspaces.length > 0) {
+                const batchSql = fullScopeOnly ? BATCH_FULL_SCOPE_SQL : BATCH_LATEST_RUNS_SQL
+                for (const row of nativeDb.prepare<[string, string], Record<string, unknown>>(batchSql).all(auditKind, JSON.stringify(batchWorkspaces))) {
+                    const mapped = mapRowToAuditRun(row)
+                    out.set(mapped.workspaceId, mapped)
+                }
+            }
+            if (customWorkspaces.length > 0) {
+                const customStmt = nativeDb.prepare<[string, string, string], Record<string, unknown>>(CUSTOM_FULL_SCOPE_SQL)
+                for (const { ws, prefixes } of customWorkspaces) {
+                    const row = customStmt.get(auditKind, ws, JSON.stringify(prefixes))
+                    if (row !== undefined) {
+                        const mapped = mapRowToAuditRun(row)
+                        out.set(mapped.workspaceId, mapped)
+                    }
+                }
             }
             return out
         } catch (error) {

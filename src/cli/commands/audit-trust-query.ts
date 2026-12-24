@@ -90,9 +90,19 @@ interface ParsedQueryRunsInput {
     configPath?: string
     workspaces: string[]
     auditKind: string
+    fullScopeOnly: boolean
 }
 
-const QUERY_ALLOWED_KEYS = new Set(['cwd', 'config_path', 'configPath', 'workspaces', 'audit_kind', 'auditKind'])
+const QUERY_ALLOWED_KEYS = new Set([
+    'cwd',
+    'config_path',
+    'configPath',
+    'workspaces',
+    'audit_kind',
+    'auditKind',
+    'full_scope_only',
+    'fullScopeOnly',
+])
 
 function readOptionalPairString(
     raw: Record<string, unknown>,
@@ -114,6 +124,39 @@ function readOptionalPairString(
         throw new ValidationError(`Conflicting ${snakeKey} and ${camelKey} values.`)
     }
     return trimmedSnake ?? trimmedCamel
+}
+
+function parseOptionalFullScopeOnly(raw: Record<string, unknown>): boolean {
+    const snakeFull = raw['full_scope_only']
+    const camelFull = raw['fullScopeOnly']
+    if (snakeFull !== undefined && typeof snakeFull !== 'boolean') {
+        throw new ValidationError('full_scope_only must be a boolean.')
+    }
+    if (camelFull !== undefined && typeof camelFull !== 'boolean') {
+        throw new ValidationError('fullScopeOnly must be a boolean.')
+    }
+    if (snakeFull !== undefined && camelFull !== undefined && snakeFull !== camelFull) {
+        throw new ValidationError('Conflicting full_scope_only and fullScopeOnly values.')
+    }
+    return snakeFull ?? camelFull ?? false
+}
+
+function buildWorkspaceFullScopes(
+    resolvedPairs: readonly { entry: ProjectRegistryEntry | undefined; effectiveWs: string }[],
+    auditKind: string
+): Map<string, readonly string[]> {
+    const map = new Map<string, readonly string[]>()
+    for (const { entry, effectiveWs } of resolvedPairs) {
+        const matchers = entry?.audit_matchers
+        if (matchers === undefined || !Object.hasOwn(matchers, auditKind)) continue
+        const rawPrefixes = matchers[auditKind]
+        if (rawPrefixes === undefined || rawPrefixes.length === 0) continue
+        const normalized = rawPrefixes
+            .map((p) => p.replace(/\\/g, '/').replace(/\/+$/, ''))
+            .filter((p) => p.length > 0)
+        if (normalized.length > 0) map.set(effectiveWs, normalized)
+    }
+    return map
 }
 
 function parseQueryRunsInput(raw: unknown): ParsedQueryRunsInput {
@@ -193,6 +236,7 @@ function parseQueryRunsInput(raw: unknown): ParsedQueryRunsInput {
         ...(rawCfg !== undefined ? { configPath: rawCfg } : {}),
         workspaces,
         auditKind: rawKind,
+        fullScopeOnly: parseOptionalFullScopeOnly(raw),
     }
 }
 
@@ -282,7 +326,10 @@ export async function queryAuditRunsFromPayload(
             })
             const latestByWs = db.getLatestAuditRunsByWorkspaces(
                 parsed.auditKind,
-                resolvedPairs.map((p) => p.effectiveWs)
+                resolvedPairs.map((p) => p.effectiveWs),
+                parsed.fullScopeOnly
+                    ? { fullScopeOnly: true, workspaceFullScopes: buildWorkspaceFullScopes(resolvedPairs, parsed.auditKind) }
+                    : undefined
             )
             const workspacesOut = createNullProtoRecord<QueryRunsWorkspaceSummary>()
             for (const { ws, entry, effectiveWs } of resolvedPairs) {

@@ -158,6 +158,88 @@ describe('Security audit regression tests (H1-H4, M1-M7)', () => {
         }
     })
 
+    it('lifecycle-hook.mjs supports Antigravity camelCase payloads (injectSteps, force_ask, args.code share_with_team)', () => {
+        const hookPath = path.resolve(
+            process.cwd(),
+            'examples/automations/antigravity/lifecycle-hook.mjs'
+        )
+        const sessionOut = execFileSync(process.execPath, [hookPath], {
+            input: JSON.stringify({
+                hookEventName: 'SessionStart',
+                conversationId: 'conv-camel-1',
+                workspacePaths: ['/repos/demo-app'],
+            }),
+            encoding: 'utf8',
+            windowsHide: true,
+        })
+        const sessionParsed = JSON.parse(sessionOut) as { injectSteps?: string; additionalContext?: string }
+        expect(sessionParsed.injectSteps).toContain('session_id: "conv-camel-1"')
+        expect(sessionParsed.injectSteps).toContain('workspace_id: "demo-app"')
+        expect(sessionParsed.additionalContext).toBeUndefined()
+
+        const teamCodeOut = execFileSync(process.execPath, [hookPath], {
+            input: JSON.stringify({
+                hookEventName: 'PreToolUse',
+                toolCall: {
+                    name: 'call_mcp_tool',
+                    args: {
+                        ServerName: 'memory-journal-mcp',
+                        ToolName: 'mj_execute_code',
+                        Arguments: {
+                            workspace_id: 'demo-app',
+                            code: 'return await mj.core.createEntry({ content: "hi", share_with_team: true })',
+                        },
+                    },
+                },
+            }),
+            encoding: 'utf8',
+            windowsHide: true,
+        })
+        const teamCodeParsed = JSON.parse(teamCodeOut) as { decision?: string }
+        expect(teamCodeParsed.decision).toBe('force_ask')
+
+        const quotedTeamOut = execFileSync(process.execPath, [hookPath], {
+            input: JSON.stringify({
+                hookEventName: 'PreToolUse',
+                toolCall: {
+                    name: 'call_mcp_tool',
+                    args: {
+                        ServerName: 'memory-journal-mcp',
+                        ToolName: 'mj_execute_code',
+                        Arguments: {
+                            workspace_id: 'demo-app',
+                            code: 'return await mj.core.createEntry({ "share_with_team": true })',
+                        },
+                    },
+                },
+            }),
+            encoding: 'utf8',
+            windowsHide: true,
+        })
+        expect((JSON.parse(quotedTeamOut) as { decision?: string }).decision).toBe('force_ask')
+
+        const readonlyCodeOut = execFileSync(process.execPath, [hookPath], {
+            input: JSON.stringify({
+                hookEventName: 'PreToolUse',
+                toolCall: {
+                    name: 'call_mcp_tool',
+                    args: {
+                        ServerName: 'memory-journal-mcp',
+                        ToolName: 'mj_execute_code',
+                        Arguments: {
+                            workspace_id: 'demo-app',
+                            readonly: true,
+                            code: 'return await mj.search.searchEntries({ query: "share_with_team: true" })',
+                        },
+                    },
+                },
+            }),
+            encoding: 'utf8',
+            windowsHide: true,
+        })
+        expect(JSON.parse(readonlyCodeOut)).toEqual({})
+    })
+
     it('M2: resolveContainmentPath rejects blank, dot, control chars, ADS, UNC, and reserved device names', () => {
         const root = makeTempDir('mj-contain-m2-')
         for (const bad of ['', '   ', '.', './', 'a:b', '\\\\host\\share', 'CON', 'NUL.txt', 'foo.', 'a\x00b']) {
