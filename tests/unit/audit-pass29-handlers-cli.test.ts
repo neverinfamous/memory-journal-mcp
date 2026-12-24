@@ -121,11 +121,17 @@ describe('Pass 29 Handler, Schema, CLI, Resource & Prompt Regressions', () => {
 
     it('M11: CLI importExternalAction rejects oversized (>5 MB) import files and null-byte directories', async () => {
         const savedDb = process.env['DB_PATH']
+        const savedCfg = process.env['MEMORY_JOURNAL_CONFIG']
+        const savedAllowedRoots = process.env['ALLOWED_IO_ROOTS']
         const savedMjKey = process.env['MJ_DB_ENCRYPTION_KEY']
         const savedDbKey = process.env['DB_ENCRYPTION_KEY']
         const savedExitCode = process.exitCode
         const cliDbPath = path.join(tmpDir, 'cli.db')
+        const cliCfgPath = path.join(tmpDir, 'mj.config.json')
+        fs.writeFileSync(cliCfgPath, JSON.stringify({ projectRegistry: {} }), 'utf8')
         process.env['DB_PATH'] = cliDbPath
+        process.env['MEMORY_JOURNAL_CONFIG'] = cliCfgPath
+        process.env['ALLOWED_IO_ROOTS'] = tmpDir
         process.env['MJ_DB_ENCRYPTION_KEY'] = ''
         process.env['DB_ENCRYPTION_KEY'] = ''
 
@@ -172,6 +178,10 @@ describe('Pass 29 Handler, Schema, CLI, Resource & Prompt Regressions', () => {
             process.exitCode = savedExitCode
             if (savedDb !== undefined) process.env['DB_PATH'] = savedDb
             else delete process.env['DB_PATH']
+            if (savedCfg !== undefined) process.env['MEMORY_JOURNAL_CONFIG'] = savedCfg
+            else delete process.env['MEMORY_JOURNAL_CONFIG']
+            if (savedAllowedRoots !== undefined) process.env['ALLOWED_IO_ROOTS'] = savedAllowedRoots
+            else delete process.env['ALLOWED_IO_ROOTS']
             if (savedMjKey !== undefined) process.env['MJ_DB_ENCRYPTION_KEY'] = savedMjKey
             else delete process.env['MJ_DB_ENCRYPTION_KEY']
             if (savedDbKey !== undefined) process.env['DB_ENCRYPTION_KEY'] = savedDbKey

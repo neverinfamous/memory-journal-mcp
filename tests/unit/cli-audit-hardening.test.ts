@@ -384,6 +384,8 @@ describe('CLI Audit Hardening Regressions', () => {
             JSON.stringify({ projectRegistry: { 'repo-a': { path: dir, project_number: 1 } } }),
             'utf-8'
         )
+        const prevAllowedRoots = process.env['ALLOWED_IO_ROOTS']
+        process.env['ALLOWED_IO_ROOTS'] = dir
         const stderrChunks: string[] = []
         vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
             stderrChunks.push(String(chunk))
@@ -392,21 +394,26 @@ describe('CLI Audit Hardening Regressions', () => {
         const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
             throw new Error(`EXIT:${String(code)}`)
         }) as never)
-        const blockerFile = path.join(dir, 'not-a-dir')
-        fs.writeFileSync(blockerFile, 'x', 'utf-8')
-        await exportJsonAction(
-            {
-                workspace: 'repo-a',
-                defaultProject: 1,
-                dest: path.join(blockerFile, 'out.json'),
-                db: dbPath,
-                config: configPath,
-            } as never,
-            new Command('export-json')
-        )
-        expect(exitSpy).not.toHaveBeenCalled()
-        expect(process.exitCode).toBe(1)
-        expect(stderrChunks.join('')).toContain('JSON export failed:')
+        const dirAtDest = path.join(dir, 'out.json')
+        fs.mkdirSync(dirAtDest)
+        try {
+            await exportJsonAction(
+                {
+                    workspace: 'repo-a',
+                    defaultProject: 1,
+                    dest: dirAtDest,
+                    db: dbPath,
+                    config: configPath,
+                } as never,
+                new Command('export-json')
+            )
+            expect(exitSpy).not.toHaveBeenCalled()
+            expect(process.exitCode).toBe(1)
+            expect(stderrChunks.join('')).toContain('JSON export failed:')
+        } finally {
+            if (prevAllowedRoots === undefined) delete process.env['ALLOWED_IO_ROOTS']
+            else process.env['ALLOWED_IO_ROOTS'] = prevAllowedRoots
+        }
     })
 
     it('M4: projectCreateAction and projectUpdateAction reject NUL-byte and oversized --path values', async () => {

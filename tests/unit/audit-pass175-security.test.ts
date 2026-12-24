@@ -143,8 +143,7 @@ describe('Security Audit Pass 175 — L1-L7 & AP1 Regression Suite', () => {
                     ? String(res.messages[0].content.text)
                     : ''
             expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-            expect(text).toContain('bounded pre-IPC serialization caps')
-            expect(text).toContain('depth, node count, string/key/`RegExp.source`')
+            expect(text).toContain('bounded pre-IPC caps (depth/nodes/bytes/timers)')
             expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(15 * 1024)
         })
     })

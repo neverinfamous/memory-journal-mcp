@@ -116,6 +116,7 @@ export class GitHubClient {
             baseDir: effectiveDir,
             binary: ['git', '--no-optional-locks'],
             config: ['core.fsmonitor=false'],
+            allowConfig: ['core.fsmonitor'],
         }
         this.git = simpleGit(gitOptions)
 

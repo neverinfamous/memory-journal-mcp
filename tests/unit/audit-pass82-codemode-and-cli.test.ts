@@ -274,7 +274,7 @@ describe('Pass 81 Audit — ReDoS Nullable Chains, Code Mode Dispatch, Filter Re
             const dbNative = collabConn.getNativeDb()
             dbNative.prepare(`INSERT INTO memory_journal (content, entry_type, author, workspace_id, timestamp) VALUES ('c1', 'technical_note', 'bob', 'ws', '2026-11-24T00:00:00Z')`).run()
             dbNative.prepare(`INSERT INTO memory_journal (content, entry_type, author, workspace_id, timestamp) VALUES ('c2', 'technical_note', 'alice', 'ws', '2026-11-24T00:00:00Z')`).run()
-            const metrics = getTeamCollaborationMetrics(collabConn, { period: 'day', limit: 10, workspaceId: 'ws' })
+            const metrics = getTeamCollaborationMetrics(collabConn, { period: 'month', limit: 10, workspaceId: 'ws' })
             expect(metrics.authorActivity.map((r) => r.author)).toEqual(['alice', 'bob'])
         } finally {
             collabConn.close()

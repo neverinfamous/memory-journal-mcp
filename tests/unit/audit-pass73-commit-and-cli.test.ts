@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Command } from 'commander'
+import * as fs from 'node:fs'
 import * as os from 'node:os'
+import * as path from 'node:path'
 
 const { execFileSpy } = vi.hoisted(() => {
     const spy = vi.fn(
@@ -77,20 +79,26 @@ describe('audit pass73 commit CLI, anchor batching, and prompt invariants', () =
     })
 
     it('avoids duplicate single-SHA git show retry in resolveEntryAnchors (P-M1)', async () => {
-        const result = await resolveEntryAnchors(
-            undefined,
-            JSON.stringify({ commits: ['deadbeef1234'] }),
-            'companion',
-            {
-                config: {
-                    projectRegistry: {
-                        companion: { path: os.tmpdir(), project_number: 16 },
+        const fakeRepoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-p73-git-'))
+        fs.mkdirSync(path.join(fakeRepoDir, '.git'))
+        try {
+            const result = await resolveEntryAnchors(
+                undefined,
+                JSON.stringify({ commits: ['deadbeef1234'] }),
+                'companion',
+                {
+                    config: {
+                        projectRegistry: {
+                            companion: { path: fakeRepoDir, project_number: 16 },
+                        },
                     },
-                },
-            } as never
-        )
-        expect(result).toBeUndefined()
-        expect(execFileSpy).toHaveBeenCalledTimes(1)
+                } as never
+            )
+            expect(result).toBeUndefined()
+            expect(execFileSpy).toHaveBeenCalledTimes(1)
+        } finally {
+            fs.rmSync(fakeRepoDir, { recursive: true, force: true })
+        }
     })
 
     it('exports pass73 revision and portable AP1-AP2 prompt guardrails', async () => {

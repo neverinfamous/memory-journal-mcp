@@ -162,7 +162,11 @@ describe('Pass 52 Adversarial Code-Quality Regressions', () => {
             )
             db.linkEntries(e2.id, e1.id, 'references')
 
-            const matrix = db.getTeamCollaborationMatrix({ workspaceId: 'ws-a', limit: 10 })
+            const matrix = db.getTeamCollaborationMatrix({
+                workspaceId: 'ws-a',
+                limit: 10,
+                period: 'month',
+            })
             const aliceImpact = matrix.impactFactor.find((r) => r.author === 'alice')
             expect(aliceImpact?.inboundLinks).toBe(1)
         } finally {

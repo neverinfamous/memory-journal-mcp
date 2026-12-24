@@ -229,7 +229,9 @@ describe('Pass 22 Adversarial Code Quality Audit Fixes', () => {
             const text = res.messages[0]?.content.text ?? ''
             expect(text).toContain('project_number: 77')
             expect(text).not.toContain('project_number: 5')
-            expect(text).toContain("**Target Project**: `safe-repo'## Injected Heading`")
+            expect(text).toContain(
+                "**Target Project**: `<untrusted_remote_content>safe-repo'## Injected Heading</untrusted_remote_content>`"
+            )
         })
 
         it('uses registry project_number for cms-rem-supervisor', async () => {

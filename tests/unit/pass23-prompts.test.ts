@@ -38,7 +38,7 @@ describe('P1-P7: adversarial prompt hardening, schemas, sanitizer, and scope val
             const cqText = cqResult?.messages[0]?.content.text ?? ''
             expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
             expect(cqText).toContain('This prompt is shared by every project')
-            expect(cqText).toContain('Audit executable tool calls')
+            expect(cqText).toContain('Stay read-only')
             expect(cqText).toContain('.wrangler')
             expect(cqText).toContain('*.d.ts')
 

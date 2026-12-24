@@ -17,7 +17,12 @@ const typedArrayByteLengthDesc =
     typeof typedArrayProto === 'object' && typedArrayProto !== null
         ? Object.getOwnPropertyDescriptor(typedArrayProto, 'byteLength')
         : undefined
+const typedArrayBufferDesc =
+    typeof typedArrayProto === 'object' && typedArrayProto !== null
+        ? Object.getOwnPropertyDescriptor(typedArrayProto, 'buffer')
+        : undefined
 const dataViewByteLengthDesc = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')
+const dataViewBufferDesc = Object.getOwnPropertyDescriptor(DataView.prototype, 'buffer')
 const regExpSourceDesc = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')
 const arrayBufferByteLengthDesc = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')
 const sharedArrayBufferByteLengthDesc =
@@ -51,11 +56,23 @@ function readIntrinsicBufferBytes(val: object): number | null {
     if (ArrayBuffer.isView(val)) {
         if (utilTypes.isTypedArray(val) && typedArrayByteLengthDesc?.get !== undefined) {
             const n: unknown = typedArrayByteLengthDesc.get.call(val)
-            return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null
+            const viewLen = typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null
+            const backingLen =
+                typedArrayBufferDesc?.get !== undefined
+                    ? readBufSize(typedArrayBufferDesc.get.call(val))
+                    : null
+            if (viewLen === null && backingLen === null) return null
+            return Math.max(viewLen ?? 0, backingLen ?? 0)
         }
         if (utilTypes.isDataView(val) && dataViewByteLengthDesc?.get !== undefined) {
             const n: unknown = dataViewByteLengthDesc.get.call(val)
-            return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null
+            const viewLen = typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null
+            const backingLen =
+                dataViewBufferDesc?.get !== undefined
+                    ? readBufSize(dataViewBufferDesc.get.call(val))
+                    : null
+            if (viewLen === null && backingLen === null) return null
+            return Math.max(viewLen ?? 0, backingLen ?? 0)
         }
         return null
     }

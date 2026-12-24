@@ -190,6 +190,7 @@ describe('Extended Tool Handlers (Team, IO, Admin, Core)', () => {
             teamDb.createEntry({ content: 'Team entry by alias', author: 'alex-dev', projectNumber: 5 })
             const consRes = (await findTool(tools, 'team_consolidate_authors').handler({
                 target: 'alex-main',
+                project_number: 5,
             })) as { success: boolean; updated_count: number }
             expect(consRes.success).toBe(true)
             expect(consRes.updated_count).toBe(1)

@@ -41,34 +41,40 @@ describe('audit pass74 negative anchor caching, default-command argv normalizati
     })
 
     it('B-H1: prefetchBatchCommitFiles negatively caches failed SHAs and deduplicates case variations', async () => {
-        const context = {
-            config: {
-                projectRegistry: {
-                    'sample-repo': { path: os.tmpdir(), project_number: 16 },
+        const fakeRepoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-p74-git-'))
+        fs.mkdirSync(path.join(fakeRepoDir, '.git'))
+        try {
+            const context = {
+                config: {
+                    projectRegistry: {
+                        'sample-repo': { path: fakeRepoDir, project_number: 16 },
+                    },
                 },
-            },
-        } as never
+            } as never
 
-        const items = Array.from({ length: 5 }, () => ({
-            autoContext: JSON.stringify({ commits: ['deadbeef1234', 'DEADBEEF1234'] }),
-            workspaceId: 'sample-repo',
-        }))
+            const items = Array.from({ length: 5 }, () => ({
+                autoContext: JSON.stringify({ commits: ['deadbeef1234', 'DEADBEEF1234'] }),
+                workspaceId: 'sample-repo',
+            }))
 
-        const prefetched = await prefetchBatchCommitFiles(items, context)
-        expect(execFileSpy).toHaveBeenCalledTimes(1)
-        expect(prefetched.get(`${os.tmpdir()}\0deadbeef1234`)).toEqual([])
+            const prefetched = await prefetchBatchCommitFiles(items, context)
+            expect(execFileSpy).toHaveBeenCalledTimes(1)
+            expect(prefetched.get(`${fakeRepoDir}\0deadbeef1234`)).toEqual([])
 
-        for (const item of items) {
-            const anchors = await resolveEntryAnchors(
-                undefined,
-                item.autoContext,
-                item.workspaceId,
-                context,
-                prefetched
-            )
-            expect(anchors).toBeUndefined()
+            for (const item of items) {
+                const anchors = await resolveEntryAnchors(
+                    undefined,
+                    item.autoContext,
+                    item.workspaceId,
+                    context,
+                    prefetched
+                )
+                expect(anchors).toBeUndefined()
+            }
+            expect(execFileSpy).toHaveBeenCalledTimes(1)
+        } finally {
+            fs.rmSync(fakeRepoDir, { recursive: true, force: true })
         }
-        expect(execFileSpy).toHaveBeenCalledTimes(1)
     })
 
     it('B-M1: normalizeCliArgv includes default serve command flags and skips value tokens during subcommand discovery', () => {

@@ -147,8 +147,8 @@ describe('Security Audit Pass 172 — Byte Bounds, Scope Control Chars & CLI Err
             const res = await def.handler({}, mockDb)
             const text = res.messages[0]?.content.text ?? ''
             expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-            expect(text).toContain('skip-cache')
-            expect(text).toContain('1:1 traversal parity')
+            expect(text).toContain('bounded pre-IPC caps (depth/nodes/bytes/timers)')
+            expect(text).toContain('1:1 redaction/fencing parity')
         })
     })
 })

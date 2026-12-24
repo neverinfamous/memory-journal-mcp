@@ -318,8 +318,17 @@ describe('Pass 40 Adversarial Code-Quality Audit — Handlers, I/O, Prompts & Te
                 expect(conflictProjOnRegistered['success']).toBe(false)
             }
 
+            const missingProjectRes = await consolidateTool.handler({
+                canonical_author: 'Alice',
+            })
+            expect(isRecord(missingProjectRes)).toBe(true)
+            if (isRecord(missingProjectRes)) {
+                expect(missingProjectRes['success']).toBe(false)
+            }
+
             const defaultRes = await consolidateTool.handler({
                 canonical_author: 'Alice',
+                project_number: 5,
             })
             expect(isRecord(defaultRes)).toBe(true)
             if (isRecord(defaultRes)) {

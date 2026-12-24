@@ -260,10 +260,14 @@ export function updateBadges(options: UpdateBadgesOptions = {}): number {
         return 1
     }
 
+    const prevExitCode = process.exitCode
+    process.exitCode = 0
     const updatedFiles = TARGET_DOC_FILES.filter((file) =>
         updateBadgeTargetFile(file, metrics, rootDir, isStrict)
     )
-    if (process.exitCode !== undefined && process.exitCode !== 0) return 1
+    const targetUpdateFailed = process.exitCode !== 0
+    if (targetUpdateFailed) return 1
+    process.exitCode = prevExitCode
 
     if (!parsed.noCommit) {
         const committed = autoCommitDirtyBadgeFiles(

@@ -78,6 +78,7 @@ describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
         const filterCfg = parseToolFilter('-read_resource')
         const manager = new ConfigManager({
             toolFilterConfig: filterCfg,
+            rawToolFilter: '-read_resource',
             briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
         })
         try {

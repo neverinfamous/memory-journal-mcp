@@ -36,6 +36,8 @@ describe('Pass 96 Commit Pipeline Hardening & Portable Prompts (PERF-M1, CQ-L5, 
             }
         )
 
+        const fakeRepoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-p96-git-'))
+        fs.mkdirSync(path.join(fakeRepoDir, '.git'))
         const adapter = new DatabaseAdapter(':memory:', { projectRegistry: {} })
         try {
             await adapter.initialize()
@@ -51,13 +53,14 @@ describe('Pass 96 Commit Pipeline Hardening & Portable Prompts (PERF-M1, CQ-L5, 
                 'non-git-repo',
                 {
                     db: adapter,
-                    config: { projectRegistry: { 'non-git-repo': { path: os.tmpdir(), project_number: 5 } } },
+                    config: { projectRegistry: { 'non-git-repo': { path: fakeRepoDir, project_number: 5 } } },
                 }
             )
             expect(anchors).toBeUndefined()
             expect(execFileMock).toHaveBeenCalledTimes(1)
         } finally {
             adapter.close()
+            fs.rmSync(fakeRepoDir, { recursive: true, force: true })
         }
     })
 

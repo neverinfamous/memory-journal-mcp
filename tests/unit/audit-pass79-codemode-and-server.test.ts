@@ -315,7 +315,7 @@ describe('Pass 79 Audit — Code Mode, Scope, Converters, CLI & Prompts', () => 
         }
         expect(fs.readdirSync(isolatedTmp).filter((n) => n.startsWith('mj-proj-cfg-'))).toEqual([])
         expect(dumpSpy).toHaveBeenCalledTimes(1)
-        expect(stdoutSpy).toHaveBeenCalledWith('{}\n')
+        expect(stdoutSpy).not.toHaveBeenCalled()
     })
 
     it('L1-L8 & AP*: encoded path chars, env BOM, mcpLogger message, audit null runtime, exporter pre-chunk pin, SQL spaces/tiebreakers, sandbox timer, configuration/healer/fallback & revision', async () => {

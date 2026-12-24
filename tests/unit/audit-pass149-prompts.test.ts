@@ -5,7 +5,7 @@ import { getSecurityAuditPromptDefinition } from '../../src/handlers/prompts/adv
 
 function renderPrompt(def: ReturnType<typeof getSecurityAuditPromptDefinition>): string {
     const mockDb = { searchByDateRange: vi.fn().mockReturnValue([]) } as never
-    const result = def.handler({ target: 'example-repo' }, mockDb) as {
+    const result = def.handler({ target: 'example-repo', language: 'typescript' }, mockDb) as {
         messages: { content: { text: string } }[]
     }
     return result.messages[0]?.content.text ?? ''

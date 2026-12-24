@@ -130,11 +130,11 @@ describe('Team Alias Tools', () => {
         it('successfully consolidates authors', async () => {
             mockContext.teamDb!.consolidateAuthors = vi.fn().mockReturnValue(42)
             const tool = getTool('team_consolidate_authors')
-            const result = await tool.handler({ canonical_author: 'alexander' }) as any
+            const result = await tool.handler({ canonical_author: 'alexander', project_number: 5 }) as any
 
             expect(result.success).toBe(true)
             expect(result.updated_count).toBe(42)
-            expect(mockContext.teamDb!.consolidateAuthors).toHaveBeenCalledWith('alexander', 'default')
+            expect(mockContext.teamDb!.consolidateAuthors).toHaveBeenCalledWith('alexander', 'default', 5)
         })
 
         it('passes a concrete workspace into consolidateAuthors', async () => {
@@ -145,9 +145,10 @@ describe('Team Alias Tools', () => {
             const result: unknown = await tool.handler({
                 canonical_author: 'alexander',
                 workspace_id: 'alpha',
+                project_number: 5,
             })
 
-            expect(consolidate).toHaveBeenCalledWith('alexander', 'alpha')
+            expect(consolidate).toHaveBeenCalledWith('alexander', 'alpha', 5)
             if (typeof result !== 'object' || result === null || !('success' in result)) {
                 throw new Error('consolidate handler did not return a result')
             }
