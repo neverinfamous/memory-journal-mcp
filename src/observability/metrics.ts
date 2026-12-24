@@ -143,22 +143,18 @@ export class MetricsAccumulator {
         outputTokens: number
         isError: boolean
     }): void {
-        if (FORBIDDEN_KEYS.has(opts.toolName)) return
-        let metricKey = opts.toolName.length > 256 ? 'other' : opts.toolName
+        let metricKey = opts.toolName
         let m = this.toolData.get(metricKey)
         if (m === undefined) {
-            if (this.toolData.size >= MAX_METRIC_KEYS) {
+            if (FORBIDDEN_KEYS.has(metricKey)) return
+            if (metricKey.length > 256 || this.toolData.size >= MAX_METRIC_KEYS) {
                 metricKey = 'other'
                 m = this.toolData.get('other')
             }
             if (m === undefined) {
                 m = {
-                    callCount: 0,
-                    errorCount: 0,
-                    totalDurationMs: 0,
-                    totalInputTokens: 0,
-                    totalOutputTokens: 0,
-                    lastCalledAtMs: null,
+                    callCount: 0, errorCount: 0, totalDurationMs: 0,
+                    totalInputTokens: 0, totalOutputTokens: 0, lastCalledAtMs: null,
                 }
                 this.toolData.set(metricKey, m)
             }
@@ -176,12 +172,11 @@ export class MetricsAccumulator {
 
     /** Record a single resource read. */
     recordResourceRead(uri: string, isError = false): void {
-        const normalizedUri = normalizeResourceUri(uri)
-        if (FORBIDDEN_KEYS.has(normalizedUri)) return
-        let metricUri = normalizedUri.length > 256 ? 'other' : normalizedUri
+        let metricUri = normalizeResourceUri(uri)
         let m = this.resourceData.get(metricUri)
         if (m === undefined) {
-            if (this.resourceData.size >= MAX_METRIC_KEYS) {
+            if (FORBIDDEN_KEYS.has(metricUri)) return
+            if (metricUri.length > 256 || this.resourceData.size >= MAX_METRIC_KEYS) {
                 metricUri = 'other'
                 m = this.resourceData.get('other')
             }
@@ -341,11 +336,13 @@ export class MetricsAccumulator {
     }
 
     recordUser(user: string): void {
+        const existing = this.userCounts.get(user)
+        if (existing !== undefined) {
+            this.userCounts.set(user, existing + 1)
+            return
+        }
         if (FORBIDDEN_KEYS.has(user)) return
-        const bucket =
-            user.length > 256 || (this.userCounts.size >= 10000 && !this.userCounts.has(user))
-                ? 'other'
-                : user
+        const bucket = user.length > 256 || this.userCounts.size >= 10000 ? 'other' : user
         this.userCounts.set(bucket, (this.userCounts.get(bucket) ?? 0) + 1)
     }
 

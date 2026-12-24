@@ -15,6 +15,7 @@ import { estimatePayloadTokens, estimateTokens } from '../../src/observability/t
 import { isPrivateOrLoopbackAddress } from '../../src/utils/network-safety.js'
 import { isWithinAllowedRoots, stripWinTrailingDotsAndSpaces } from '../../src/utils/path-safety.js'
 import { exceedsMaxToolInputElements } from '../../src/utils/tool-input-bounds.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
 import { markUntrustedContent, stripNestedFenceTags } from '../../src/utils/untrusted-fencing.js'
 
 let obsBenchSink = 0
@@ -32,7 +33,7 @@ describe('MetricsAccumulator & Prometheus', () => {
         })
     }
     const sampleRecords = Array.from({ length: 64 }, (_, i) => ({
-        toolName: 'search_entries',
+        toolName: `bench_tool_${String(i & 15)}`,
         durationMs: 4 + ((i * 13) % 117),
         inputTokens: 48,
         outputTokens: 256,
@@ -109,8 +110,11 @@ describe('Untrusted Fencing, Input Bounds & Safety', () => {
     const candidatePath = path.join(allowedRoots[0] ?? 'workspace-root-a', 'subdir', 'file.md')
 
     test('markUntrustedContent(clean)', async ({ bench }) => {
+        const fenceCtx = { fenceNonce: '0123456789abcdef0123456789abcdef' }
         await bench('markUntrustedContent(clean)', () => {
-            obsBenchSink ^= markUntrustedContent(cleanText).length
+            requestContextStorage.run(fenceCtx, () => {
+                obsBenchSink ^= markUntrustedContent(cleanText).length
+            })
         }).run({ iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 })
         if (obsBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
     })

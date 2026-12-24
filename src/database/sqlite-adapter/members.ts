@@ -49,6 +49,7 @@ export class MembersManager {
     addMember(author: string, role: TeamRole, addedBy?: string, displayName?: string): TeamMember {
         try {
             const nativeDb = this.db.getNativeDb?.()
+            let insertedRow: Record<string, unknown> | undefined
             if (nativeDb !== undefined && typeof nativeDb.transaction === 'function') {
                 runImmediateWriteTx(nativeDb, () => {
                     const activeRow = nativeDb
@@ -72,12 +73,13 @@ export class MembersManager {
                             `Failed to add team member: Member already exists (${author})`
                         )
                     }
-                    nativeDb
-                        .prepare(
+                    insertedRow = nativeDb
+                        .prepare<unknown[], Record<string, unknown>>(
                             `INSERT INTO team_members (author, role, added_by, display_name)
-                             VALUES (?, ?, ?, ?)`
+                             VALUES (?, ?, ?, ?)
+                             RETURNING ${TEAM_MEMBER_COLUMNS}`
                         )
-                        .run(author, role, addedBy ?? null, displayName ?? null)
+                        .get(author, role, addedBy ?? null, displayName ?? null)
                 })
             } else {
                 if (!this.isRbacActive() && role !== 'admin') {
@@ -92,12 +94,13 @@ export class MembersManager {
                     )
                 }
                 if (nativeDb !== undefined) {
-                    nativeDb
-                        .prepare(
+                    insertedRow = nativeDb
+                        .prepare<unknown[], Record<string, unknown>>(
                             `INSERT INTO team_members (author, role, added_by, display_name)
-                             VALUES (?, ?, ?, ?)`
+                             VALUES (?, ?, ?, ?)
+                             RETURNING ${TEAM_MEMBER_COLUMNS}`
                         )
-                        .run(author, role, addedBy ?? null, displayName ?? null)
+                        .get(author, role, addedBy ?? null, displayName ?? null)
                 } else {
                     this.db.run(
                         `INSERT INTO team_members (author, role, added_by, display_name)
@@ -109,7 +112,8 @@ export class MembersManager {
 
             this.invalidateCache()
 
-            const member = this.getMember(author)
+            const member =
+                insertedRow !== undefined ? this.mapToTeamMember(insertedRow) : this.getMember(author)
             if (!member) {
                 throw new QueryError(`Failed to retrieve newly added member: ${author}`)
             }

@@ -40,6 +40,10 @@ const MAX_ANCHOR_ROW_LIMIT = 1000
 const MAX_RECENT_IDS_PER_PATH = 3
 
 const ANCHOR_DISALLOWED_CHAR_RE = /\p{Cc}|[^\S ]/u
+const ANCHOR_LEADING_SPACES_RE = /^ +/
+const ANCHOR_DRIVE_PREFIX_RE = /^[A-Za-z]:/
+const ANCHOR_BACKSLASH_RE = /\\/g
+const ANCHOR_TRAILING_DOT_SPACE_RE = /[. ]$/
 const ANCHOR_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
 const WIN32_RESERVED_SEGMENT_RE =
     /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
@@ -63,7 +67,7 @@ function trimPosixSlashes(value: string): string {
  */
 export function normalizeAnchorFilePath(raw: string): string | null {
     if (ANCHOR_DISALLOWED_CHAR_RE.test(raw)) return null
-    const leadingTrimmed = raw.replace(/^ +/, '')
+    const leadingTrimmed = raw.replace(ANCHOR_LEADING_SPACES_RE, '')
     if (leadingTrimmed === '') return null
     const hashIdx = leadingTrimmed.indexOf('#')
     const withoutSymbol = hashIdx === -1 ? leadingTrimmed : leadingTrimmed.slice(0, hashIdx)
@@ -71,19 +75,25 @@ export function normalizeAnchorFilePath(raw: string): string | null {
         withoutSymbol === '' ||
         withoutSymbol.startsWith('//') ||
         withoutSymbol.startsWith('\\\\') ||
-        /^[A-Za-z]:/.test(withoutSymbol)
+        ANCHOR_DRIVE_PREFIX_RE.test(withoutSymbol)
     ) {
         return null
     }
     const base = withoutSymbol.replace(ANCHOR_LINE_SUFFIX_RE, '')
     if (base === '' || base.includes(':')) return null
-    const slashNormalized = base.replace(/\\/g, '/')
+    const slashNormalized = base.replace(ANCHOR_BACKSLASH_RE, '/')
     if (slashNormalized.startsWith('//')) return null
     const posix = trimPosixSlashes(slashNormalized)
     if (posix === '') return null
     const segments = posix.split('/')
     for (const seg of segments) {
-        if (seg === '' || seg === '.' || seg === '..' || /[. ]$/.test(seg) || WIN32_RESERVED_SEGMENT_RE.test(seg)) {
+        if (
+            seg === '' ||
+            seg === '.' ||
+            seg === '..' ||
+            ANCHOR_TRAILING_DOT_SPACE_RE.test(seg) ||
+            WIN32_RESERVED_SEGMENT_RE.test(seg)
+        ) {
             return null
         }
     }

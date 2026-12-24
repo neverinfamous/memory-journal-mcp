@@ -1,3 +1,4 @@
+import type { Statement } from 'better-sqlite3'
 import type {
     EntryFeedbackDetail,
     FeedbackSummary,
@@ -329,6 +330,17 @@ export function getEntryFeedback(
     return row !== undefined ? mapFeedbackRow(row, false) : null
 }
 
+interface FeedbackStatsRow {
+    entry_id: number
+    useful_count: number
+    not_useful_count: number
+}
+
+const feedbackStatsStmtCache = new WeakMap<
+    EntriesSharedContext['db'],
+    Map<number, Statement<unknown[], FeedbackStatsRow>>
+>()
+
 /**
  * Batched `entry_feedback` loader used by `loadImportanceStats`.
  */
@@ -338,11 +350,19 @@ export function loadFeedbackStatsChunk(
     bucket: readonly number[],
     onRow: (entryId: number, usefulCount: number, notUsefulCount: number) => void
 ): void {
-    const rows = db
-        .prepare<unknown[], { entry_id: number; useful_count: number; not_useful_count: number }>(
+    let byLen = feedbackStatsStmtCache.get(db)
+    if (byLen === undefined) {
+        byLen = new Map()
+        feedbackStatsStmtCache.set(db, byLen)
+    }
+    let stmt = byLen.get(bucket.length)
+    if (stmt === undefined) {
+        stmt = db.prepare<unknown[], FeedbackStatsRow>(
             `SELECT entry_id, useful_count, not_useful_count FROM entry_feedback WHERE entry_id IN (${marks})`
         )
-        .all(...bucket)
+        byLen.set(bucket.length, stmt)
+    }
+    const rows = stmt.all(...bucket)
     for (const row of rows) {
         onRow(row.entry_id, row.useful_count, row.not_useful_count)
     }

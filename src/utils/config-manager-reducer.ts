@@ -264,17 +264,32 @@ function parseReloadedDiskRegistry(
     return { nextDiskReg: state.disk.unfilteredProjectRegistry, regChanged: false }
 }
 
+function isSameFieldSource(
+    a: ScopeActiveSource['ws'] | ScopeActiveSource['proj'],
+    b: ScopeActiveSource['ws'] | ScopeActiveSource['proj']
+): boolean {
+    if (a.kind !== b.kind) return false
+    return a.kind !== 'runtime' || b.kind !== 'runtime' || a.value === b.value
+}
+
 function validateReloadedCandidateScope(
     state: ConfigState,
     probeState: ConfigState,
     activeScope: ScopeActiveSource,
     isNetwork: boolean,
-    warnings: ReloadWarning[]
+    warnings: ReloadWarning[],
+    precomputedProbeDerived?: ReturnType<typeof deriveEffectiveConfig>
 ): { accepted: boolean; scopeChanged: boolean } {
-    const candidateDerived = deriveEffectiveConfig({
-        ...probeState,
-        active: { ...state.active, scope: activeScope },
-    })
+    const isSameScope =
+        precomputedProbeDerived !== undefined &&
+        isSameFieldSource(activeScope.ws, probeState.active.scope.ws) &&
+        isSameFieldSource(activeScope.proj, probeState.active.scope.proj)
+    const candidateDerived = isSameScope
+        ? precomputedProbeDerived
+        : deriveEffectiveConfig({
+              ...probeState,
+              active: { ...state.active, scope: activeScope },
+          })
     try {
         pairStoredScope(
             candidateDerived.dynamicConfig.briefingConfig.defaultWorkspaceId,
@@ -352,7 +367,14 @@ function reduceReloadScopeAndRegistry(
         strippedFile.defaultWorkspaceId,
         strippedFile.defaultProjectNumber
     )
-    const validated = validateReloadedCandidateScope(state, probeState, activeScope, isNetwork, warnings)
+    const validated = validateReloadedCandidateScope(
+        state,
+        probeState,
+        activeScope,
+        isNetwork,
+        warnings,
+        probeDerived
+    )
     if (!validated.accepted) {
         return {
             diskRegistry: state.disk.unfilteredProjectRegistry,

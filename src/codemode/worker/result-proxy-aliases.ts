@@ -83,6 +83,7 @@ export interface ResultProxyMemo {
     projectsDictItems?: unknown[]
     dictItems?: unknown[]
     derivedAliases?: Map<string, unknown>
+    boundMethods?: Map<PropertyKey, unknown>
 }
 
 export function getMemoProjectsDictItems(

@@ -408,6 +408,26 @@ export function buildSandboxGlobals(
     return Object.freeze(sandbox)
 }
 
+const SANDBOX_MJ_KEYS = [
+    'mj',
+    'mcp',
+    '__mcp',
+    '__mcp_server',
+    '__mcp_client',
+    'core',
+    'journal',
+    '_journal',
+    'globalThis',
+] as const
+
+const SANDBOX_EXEC_KEYS = [
+    'execute',
+    'mj_execute_code',
+    'execute_code',
+    'executeCode',
+    'mjExecuteCode',
+] as const
+
 function assignSandboxAliases(
     sandbox: Record<string, unknown>,
     shimMj: Record<string, unknown>,
@@ -417,20 +437,8 @@ function assignSandboxAliases(
     frozenPathShim: unknown,
     frozenConsoleShim: unknown
 ): void {
-    const mjKeys = [
-        'mj',
-        'mcp',
-        '__mcp',
-        '__mcp_server',
-        '__mcp_client',
-        'core',
-        'journal',
-        '_journal',
-        'globalThis',
-    ]
-    for (const k of mjKeys) sandbox[k] = shimMj
-    const execKeys = ['execute', 'mj_execute_code', 'execute_code', 'executeCode', 'mjExecuteCode']
-    for (const k of execKeys) sandbox[k] = executeCodeFn
+    for (const k of SANDBOX_MJ_KEYS) sandbox[k] = shimMj
+    for (const k of SANDBOX_EXEC_KEYS) sandbox[k] = executeCodeFn
     sandbox['services'] = mirrorProxy
     sandbox['kernel'] = mirrorProxy
     sandbox['path'] = frozenPathShim

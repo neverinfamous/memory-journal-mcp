@@ -152,14 +152,65 @@ function doesGitRunClearCriticalCandidate(
     return critIdx < 0 && cj < ci
 }
 
-const CANDIDATES_HAS_CRITICAL_CACHE = new WeakMap<readonly AuditRunRecord[], boolean>()
+interface PrecomputedCriticalState {
+    hasCritical: boolean
+    clearCandidates: { cj: number; clearIdx: number; cand: AuditRunRecord; isWildcard: boolean }[]
+    critCandidates: { ci: number; critIdx: number; run: AuditRunRecord }[]
+}
 
-function candidatesHaveCritical(candidates: readonly AuditRunRecord[]): boolean {
-    const cached = CANDIDATES_HAS_CRITICAL_CACHE.get(candidates)
+const CRITICAL_STATE_CACHE = new WeakMap<
+    readonly AuditRunRecord[],
+    WeakMap<GitAncestrySnapshot, PrecomputedCriticalState>
+>()
+
+function getPrecomputedCriticalState(
+    candidates: readonly AuditRunRecord[],
+    snapshot: GitAncestrySnapshot,
+    index?: AncestryIndex
+): PrecomputedCriticalState {
+    let bySnap = CRITICAL_STATE_CACHE.get(candidates)
+    if (bySnap === undefined) {
+        bySnap = new WeakMap()
+        CRITICAL_STATE_CACHE.set(candidates, bySnap)
+    }
+    const cached = bySnap.get(snapshot)
     if (cached !== undefined) return cached
-    const found = candidates.some((r) => r.openCounts.critical > 0)
-    CANDIDATES_HAS_CRITICAL_CACHE.set(candidates, found)
-    return found
+
+    const clearCandidates: PrecomputedCriticalState['clearCandidates'] = []
+    const rawCrit: { ci: number; critIdx: number; run: AuditRunRecord }[] = []
+    for (let i = 0; i < candidates.length; i++) {
+        const cand = candidates[i]
+        if (cand === undefined) continue
+        if (cand.openCounts.critical <= 0) {
+            clearCandidates.push({
+                cj: i,
+                clearIdx: lookupRunIdx(snapshot, cand.headSha, index),
+                cand,
+                isWildcard: scopePathsHasWildcard(cand.scopePaths),
+            })
+        } else {
+            rawCrit.push({
+                ci: i,
+                critIdx: lookupRunIdx(snapshot, cand.headSha, index),
+                run: cand,
+            })
+        }
+    }
+    // [INTENT] Drop critical candidates already superseded by a wildcard `['*']` clear run on-branch.
+    const critCandidates = rawCrit.filter(
+        ({ ci, critIdx }) =>
+            !clearCandidates.some(
+                ({ cj, clearIdx, isWildcard }) =>
+                    isWildcard && doesGitRunClearCriticalCandidate(cj, clearIdx, ci, critIdx)
+            )
+    )
+    const state: PrecomputedCriticalState = {
+        hasCritical: critCandidates.length > 0,
+        clearCandidates,
+        critCandidates,
+    }
+    bySnap.set(snapshot, state)
+    return state
 }
 
 /**
@@ -174,20 +225,11 @@ export function findActiveCriticalCandidateForFile(
     pendingModifiedSet: ReadonlySet<string>,
     index?: AncestryIndex
 ): { ci: number; run: AuditRunRecord } | undefined {
-    if (!candidatesHaveCritical(candidates)) return undefined
-    const clearCandidates: { cj: number; clearIdx: number; cand: AuditRunRecord }[] = []
-    for (let cj = 0; cj < candidates.length; cj++) {
-        const cand = candidates[cj]
-        if (cand !== undefined && cand.openCounts.critical <= 0) {
-            clearCandidates.push({ cj, clearIdx: lookupRunIdx(snapshot, cand.headSha, index), cand })
-        }
-    }
-    for (let ci = 0; ci < candidates.length; ci++) {
-        const critRun = candidates[ci]
-        if (critRun === undefined || critRun.openCounts.critical <= 0) continue
+    const state = getPrecomputedCriticalState(candidates, snapshot, index)
+    if (!state.hasCritical) return undefined
+    for (const { ci, critIdx, run: critRun } of state.critCandidates) {
         if (!runCoversCriticalTargetForFile(critRun, filePath, snapshot, pendingModifiedSet, index)) continue
-        const critIdx = lookupRunIdx(snapshot, critRun.headSha, index)
-        const cleared = clearCandidates.some(
+        const cleared = state.clearCandidates.some(
             ({ cj, clearIdx, cand }) =>
                 doesGitRunClearCriticalCandidate(cj, clearIdx, ci, critIdx) &&
                 runClearsCriticalForFile(cand, filePath, snapshot, pendingModifiedSet, index)

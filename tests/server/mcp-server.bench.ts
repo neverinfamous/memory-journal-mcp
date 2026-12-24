@@ -348,25 +348,31 @@ test('callTool create_entry', async ({ bench }) => {
         if (!isRecord(res) || res['success'] !== true) {
             throw new Error(`create_entry bench failed: ${JSON.stringify(res)}`)
         }
-    }).run({ iterations: 80, warmupIterations: 10, time: 0, warmupTime: 0 })
+    }).run({ iterations: 120, warmupIterations: 20, time: 300, warmupTime: 100 })
 })
 
 test('callTool batch_create_entries (5 entries)', async ({ bench }) => {
     checkpointWal(writeDb)
-    const batchItems = Array.from({ length: 5 }, (_, idx) => ({
-        content: `Batch bench entry ${String(idx)} with tags`,
-        entry_type: 'technical_note',
-        tags: [`batch-${String(idx)}`],
-        auto_link: idx > 0,
-        ...(idx === 1 ? { anchors: [{ anchor_path: 'src/index.ts', anchor_type: 'file' }] } : {}),
-    }))
+    // Rotate anchor paths across a fixed ring so entry_anchors cardinality stays bounded across iterations.
+    const batchAnchorRing = Array.from({ length: 32 }, (_, slot) =>
+        Array.from({ length: 5 }, (_, idx) => ({
+            content: `Batch bench entry ${String(idx)} with tags`,
+            entry_type: 'technical_note',
+            tags: [`batch-${String(idx)}`],
+            auto_link: idx > 0,
+            ...(idx === 1
+                ? { anchors: [{ anchor_path: `src/bench-mod-${String(slot)}.ts`, anchor_type: 'file' }] }
+                : {}),
+        }))
+    )
+    let batchCursor = 0
     await bench('callTool batch_create_entries (5 entries)', async () => {
         const res: unknown = await callTool(
             'batch_create_entries',
             {
                 workspace_id: 'bench-ws',
                 project_number: 1,
-                entries: batchItems,
+                entries: batchAnchorRing[batchCursor++ & 31] ?? batchAnchorRing[0],
                 auto_index: false,
             },
             writeDb,
@@ -377,5 +383,5 @@ test('callTool batch_create_entries (5 entries)', async ({ bench }) => {
         if (!isRecord(res) || res['success'] !== true) {
             throw new Error(`batch_create_entries bench failed: ${JSON.stringify(res)}`)
         }
-    }).run({ iterations: 40, warmupIterations: 5, time: 0, warmupTime: 0 })
+    }).run({ iterations: 60, warmupIterations: 10, time: 300, warmupTime: 100 })
 })

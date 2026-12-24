@@ -253,7 +253,7 @@ export function attachResourceQueryHandler(server: McpServer, runtime?: ServerRu
         if (typeof rawUri !== 'string') {
             return originalHandler(request, extra)
         }
-        if (Buffer.byteLength(rawUri, 'utf8') > 8_192) {
+        if (rawUri.length * 3 > 8_192 && Buffer.byteLength(rawUri, 'utf8') > 8_192) {
             throw new ProtocolError(
                 ProtocolErrorCode.InvalidParams,
                 'Resource URI exceeds maximum allowed length (8192 bytes)'

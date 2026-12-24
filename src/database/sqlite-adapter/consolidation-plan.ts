@@ -214,7 +214,7 @@ function scanActiveEntriesStreaming(
             `SELECT id, workspace_id, project_number, entry_type, validation_status, trust_score
              FROM memory_journal
              WHERE deleted_at IS NULL AND is_archived = 0 ${wsFilter}
-             ORDER BY id DESC`
+             ORDER BY timestamp DESC, id DESC`
         )
         .iterate(...wsParams)
 
@@ -296,7 +296,7 @@ function querySynonymTags(db: Database, scopeId: string): ConsolidationPlanResul
                   .all(MAX_TAG_SCAN_ROWS)
             : db
                   .prepare<unknown[], { name: string; usage_count: number }>(
-                      `SELECT t.name, COUNT(DISTINCT mj.id) AS usage_count
+                      `SELECT t.name, COUNT(et.entry_id) AS usage_count
                        FROM tags t
                        JOIN entry_tags et ON et.tag_id = t.id
                        JOIN memory_journal mj ON mj.id = et.entry_id
@@ -351,7 +351,7 @@ function queryCompactionAndOrphans(
                    WHERE et.entry_id = memory_journal.id
                      AND et.tag_id IN (SELECT tag_id FROM excluded_tag_ids)
                )
-             ORDER BY memory_journal.id DESC`
+             ORDER BY memory_journal.timestamp DESC, memory_journal.id DESC`
         )
         .iterate(excludedTagsJson, compactionCutoff, ...wsParams)
     const compaction = collectStreamedWorkspaceBuckets(compactionIter, sampleLimit)
@@ -367,7 +367,7 @@ function queryCompactionAndOrphans(
                ${wsFilter}
                AND NOT EXISTS (SELECT 1 FROM relationships r WHERE r.from_entry_id = memory_journal.id)
                AND NOT EXISTS (SELECT 1 FROM relationships r WHERE r.to_entry_id = memory_journal.id)
-             ORDER BY memory_journal.id DESC`
+             ORDER BY memory_journal.timestamp DESC, memory_journal.id DESC`
         )
         .iterate(orphanCutoff, ...wsParams)
     const orphans = collectStreamedWorkspaceBuckets(orphanIter, sampleLimit)

@@ -169,3 +169,147 @@ export function extractRawProjectArgClass(
         ? { kind: 'valid', projectNumber: agreedProj }
         : { kind: 'invalid' }
 }
+
+interface BatchItemScopeFold {
+    wsState: 'absent' | 'blank' | 'invalid' | 'wildcard' | 'valid'
+    agreedWs: string | undefined
+    agreedWsLower: string | undefined
+    wsOverlong: boolean
+    wsCount: number
+    targetWsCount: number
+    baseWsCount: number
+    firstTargetWs: unknown
+    sawTargetWorkspace: boolean
+    baseProjCount: number
+    targetProjCount: number
+    firstTargetProj: unknown
+    agreedProj: number | undefined
+    projInvalid: boolean
+}
+
+function feedBatchItemWsVal(fold: BatchItemScopeFold, val: unknown): void {
+    fold.wsCount++
+    if (fold.wsState === 'invalid') return
+    if (typeof val !== 'string') {
+        fold.wsState = 'invalid'
+        return
+    }
+    const cls = classifyToolArgWorkspace(val)
+    if (cls === 'invalid') {
+        fold.wsState = 'invalid'
+        return
+    }
+    if (cls === 'blank') {
+        fold.wsState = fold.wsCount > 1 ? 'invalid' : 'blank'
+        return
+    }
+    if (cls === 'wildcard') {
+        fold.wsState = fold.wsState === 'valid' || fold.wsState === 'blank' ? 'invalid' : 'wildcard'
+        return
+    }
+    if (fold.wsState === 'wildcard' || fold.wsState === 'blank') {
+        fold.wsState = 'invalid'
+        return
+    }
+    const lower = cls.workspaceId.toLowerCase()
+    if (fold.agreedWsLower !== undefined && fold.agreedWsLower !== lower) {
+        fold.wsState = 'invalid'
+        return
+    }
+    fold.wsState = 'valid'
+    fold.agreedWs = cls.workspaceId
+    fold.agreedWsLower = lower
+    if (cls.overlong) fold.wsOverlong = true
+}
+
+function feedBatchItemProjVal(fold: BatchItemScopeFold, val: unknown): void {
+    if (fold.projInvalid) return
+    const parsed = parsePositiveProjectNumber(val)
+    if (parsed === undefined || (fold.agreedProj !== undefined && fold.agreedProj !== parsed)) {
+        fold.projInvalid = true
+        return
+    }
+    fold.agreedProj = parsed
+}
+
+function finalizeBatchItemScopeFold(
+    fold: BatchItemScopeFold
+): { ws: AuditWorkspaceArgClass; proj: AuditProjectArgClass } {
+    let targetWsInvalid = false
+    if (fold.targetWsCount > 0) {
+        if (fold.baseWsCount === 0) targetWsInvalid = true
+        else feedBatchItemWsVal(fold, fold.firstTargetWs)
+    }
+    const ws: AuditWorkspaceArgClass =
+        targetWsInvalid || fold.wsState === 'invalid'
+            ? { kind: 'invalid' }
+            : fold.wsState === 'absent'
+              ? { kind: 'absent' }
+              : fold.wsState === 'blank'
+                ? { kind: 'blank' }
+                : fold.wsState === 'wildcard'
+                  ? { kind: 'wildcard' }
+                  : fold.agreedWs !== undefined
+                    ? { kind: 'valid', workspaceId: fold.agreedWs, ...(fold.wsOverlong ? { overlong: true } : {}) }
+                    : { kind: 'invalid' }
+    if (fold.sawTargetWorkspace && ws.kind !== 'valid') {
+        return { ws, proj: { kind: 'invalid' } }
+    }
+    if (fold.targetProjCount > 0) {
+        if (fold.baseProjCount === 0) fold.projInvalid = true
+        else feedBatchItemProjVal(fold, fold.firstTargetProj)
+    }
+    const proj: AuditProjectArgClass = fold.projInvalid
+        ? { kind: 'invalid' }
+        : fold.baseProjCount === 0 && fold.targetProjCount === 0
+          ? { kind: 'absent' }
+          : fold.agreedProj !== undefined
+            ? { kind: 'valid', projectNumber: fold.agreedProj }
+            : { kind: 'invalid' }
+    return { ws, proj }
+}
+
+/**
+ * Single-pass workspace + project classifier for batch entry items (zero intermediate arrays).
+ */
+export function extractRawBatchItemScopeClasses(
+    rec: Record<string, unknown>
+): { ws: AuditWorkspaceArgClass; proj: AuditProjectArgClass } {
+    const fold: BatchItemScopeFold = {
+        wsState: 'absent', agreedWs: undefined, agreedWsLower: undefined, wsOverlong: false,
+        wsCount: 0, targetWsCount: 0, baseWsCount: 0, firstTargetWs: undefined, sawTargetWorkspace: false,
+        baseProjCount: 0, targetProjCount: 0, firstTargetProj: undefined, agreedProj: undefined, projInvalid: false,
+    }
+    for (const k in rec) {
+        if (!Object.hasOwn(rec, k) || rec[k] === undefined || k.length > 64) continue
+        const snake = toSnakeCaseKey(k)
+        const v = rec[k]
+        if (WORKSPACE_SNAKE_KEYS.has(snake) || BATCH_ONLY_WORKSPACE_SNAKE_KEYS.has(snake)) {
+            fold.baseWsCount++
+            feedBatchItemWsVal(fold, v)
+        } else if (PROJECT_SNAKE_KEYS.has(snake)) {
+            fold.baseProjCount++
+            feedBatchItemProjVal(fold, v)
+        } else if (snake === 'project') {
+            const isNumeric = isNumericProjectAliasValue(v)
+            if (typeof v !== 'string' || isNumeric) {
+                fold.baseProjCount++
+                feedBatchItemProjVal(fold, v)
+            }
+            if (!isNumeric) {
+                fold.baseWsCount++
+                feedBatchItemWsVal(fold, v)
+            }
+        } else if (snake === 'target_workspace_id') {
+            fold.sawTargetWorkspace = true
+            fold.targetWsCount++
+            if (fold.targetWsCount === 1) fold.firstTargetWs = v
+            else feedBatchItemWsVal(fold, v)
+        } else if (snake === 'target_project_number') {
+            fold.targetProjCount++
+            if (fold.targetProjCount === 1) fold.firstTargetProj = v
+            else feedBatchItemProjVal(fold, v)
+        }
+    }
+    return finalizeBatchItemScopeFold(fold)
+}

@@ -128,12 +128,12 @@ async function batchVerifyRepoShasAsync(
     if (validItems.length === 0) return out
     let gitDirStat: fs.Stats | undefined
     try {
-        gitDirStat = fs.lstatSync(path.join(repoRoot, '.git'), { throwIfNoEntry: false })
+        gitDirStat = await fs.promises.lstat(path.join(repoRoot, '.git'))
     } catch {
         for (const item of validItems) out.set(item.key, null)
         return out
     }
-    if (gitDirStat === undefined || gitDirStat.isSymbolicLink() || !gitDirStat.isDirectory()) {
+    if (gitDirStat.isSymbolicLink() || !gitDirStat.isDirectory()) {
         for (const item of validItems) out.set(item.key, null)
         return out
     }
@@ -284,20 +284,7 @@ async function collectCandidates(
         workspaceId: options.workspaceId ?? '*',
     })
     const getExisting = createExistingWorkspaceLookup(adapter)
-    const validRepoRoots = new Map<string, string>()
-    const repoEntries = Array.from(repoPaths.entries())
-    const accessResults = await Promise.allSettled(
-        repoEntries.map(async ([, repoRoot]) => {
-            await fs.promises.access(repoRoot)
-        })
-    )
-    for (let i = 0; i < repoEntries.length; i++) {
-        const pair = repoEntries[i]
-        const outcome = accessResults[i]
-        if (pair !== undefined && outcome?.status === 'fulfilled') {
-            validRepoRoots.set(pair[0], pair[1])
-        }
-    }
+    const validRepoRoots = new Map<string, string>(repoPaths)
 
     const { pending, uniqueShaPairs, skipped } = collectPendingBackfillEntries(
         entries,

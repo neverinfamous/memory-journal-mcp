@@ -226,7 +226,7 @@ test('addEntry', async ({ bench }) => {
             await writeVm.addEntry(entry)
             vectorBenchSink ^= entry.id
         }
-    }).run({ iterations: 50, warmupIterations: 5, time: 100, warmupTime: 20 })
+    }).run({ iterations: 50, warmupIterations: 10, time: 500, warmupTime: 100 })
     if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 

@@ -1,4 +1,5 @@
 import { methodTokens } from '../codemode/method-tokens.js'
+import { getToolGroup } from '../filtering/tool-filter.js'
 import { projectAliasTarget } from '../handlers/tools/core/dummy-healing/alias-catalog.js'
 import { isForbiddenProjectKey } from '../utils/project-registry-guards.js'
 import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
@@ -233,18 +234,25 @@ export function decodeResourceRepoSegment(rawRepo: string | undefined): string |
  * in a `memory://` URI BEFORE `new URL(uri)` strips `[\t\r\n]` or collapses dot-segments into a different
  * resource host or workspace, while permitting valid percent-encoded `owner%2Frepo` path segments (`idx >= 1`).
  */
+const URI_COLLAPSE_CTRL_RE = /[\t\r\n]+/g
+const URI_MEMORY_SCHEME_RE = /^memory:\/\//i
+const URI_ANY_CTRL_RE = /[\p{Cc}\u2028\u2029]/u
+const URI_QUERY_OR_HASH_RE = /[?#]/
+const URI_HOST_BAD_ENC_RE = /%2f|%5c|\\/i
+const URI_SEG_BAD_ENC_RE = /%5c|\\/i
+
 export function hasRawUriTraversalSegments(uri: string): boolean {
-    const collapsed = uri.replace(/[\t\r\n]+/g, '').trim()
-    if (!/^memory:\/\//i.test(collapsed)) return false
-    if (/[\p{Cc}\u2028\u2029]/u.test(uri)) return true
+    const collapsed = uri.replace(URI_COLLAPSE_CTRL_RE, '').trim()
+    if (!URI_MEMORY_SCHEME_RE.test(collapsed)) return false
+    if (URI_ANY_CTRL_RE.test(uri)) return true
     const trimmed = uri.trim()
     const withoutScheme = trimmed.slice('memory://'.length)
-    const rawPath = withoutScheme.split(/[?#]/, 1)[0] ?? ''
+    const rawPath = withoutScheme.split(URI_QUERY_OR_HASH_RE, 1)[0] ?? ''
     if (rawPath === '') return false
     const segments = rawPath.split('/')
     for (let idx = 0; idx < segments.length; idx += 1) {
         const seg = segments[idx] ?? ''
-        if (idx === 0 ? /%2f|%5c|\\/i.test(seg) : /%5c|\\/i.test(seg)) return true
+        if (idx === 0 ? URI_HOST_BAD_ENC_RE.test(seg) : URI_SEG_BAD_ENC_RE.test(seg)) return true
         let decoded: string
         try {
             decoded = decodeURIComponent(seg)
@@ -323,7 +331,9 @@ export function isProjectRegistryNamedCall(
     toolName?: string
 ): boolean {
     if (toolName !== undefined) {
+        if (PROJECT_REGISTRY_NAMED_TOOLS.has(toolName)) return true
         if (projectAliasTarget(toolName) === 'get_project') return true
+        if (getToolGroup(toolName) !== undefined) return false
         const tokens = methodTokens(toolName)
         const hadProjectsNs =
             tokens[0] === 'projects' || (tokens[0] === 'mj' && tokens[1] === 'projects')

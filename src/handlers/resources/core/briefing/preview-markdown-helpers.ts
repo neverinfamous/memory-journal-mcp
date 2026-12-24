@@ -18,6 +18,7 @@ export function maskBacktickSpans(text: string): string {
     let masked = ''
     let i = 0
     let segStart = 0
+    let failedRunLengths: Set<number> | undefined
     while (i < text.length) {
         if (text[i] !== '`') {
             i++
@@ -25,6 +26,10 @@ export function maskBacktickSpans(text: string): string {
         }
         let run = 1
         while (i + run < text.length && text[i + run] === '`') run++
+        if (failedRunLengths?.has(run) === true) {
+            i += run
+            continue
+        }
         const tickSeq = '`'.repeat(run)
         let searchFrom = i + run
         let closeEnd = -1
@@ -40,6 +45,8 @@ export function maskBacktickSpans(text: string): string {
             searchFrom = end
         }
         if (closeEnd === -1) {
+            failedRunLengths ??= new Set()
+            failedRunLengths.add(run)
             i += run
             continue
         }

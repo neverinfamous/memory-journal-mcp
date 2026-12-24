@@ -410,7 +410,7 @@ export function resolveToolCallAuditScope(
         isNamedProj,
         reqCtx?.agentHealing !== false
     )
-    if (uriTarget === undefined) return extractAuditScopeFromArgs(args, reqCtx, runtime, false, toolName)
+    if (uriTarget === undefined) return extractAuditScopeFromArgs(args, reqCtx, runtime, false, toolName, isNamedProj)
     const uriDetails = extractAuditScopeFromUriDetails(uriTarget)
     const uriScope = uriDetails.scope
     const uriWildcard = uriDetails.explicitWildcardWorkspace

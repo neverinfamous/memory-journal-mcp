@@ -134,6 +134,37 @@ beforeAll(async () => {
     if (!isRecord(execProbe) || execProbe['success'] !== true || execProbe['result'] !== 2) {
         throw new Error(`Benchmark pre-flight failed for mj_execute_code: ${JSON.stringify(execProbe)}`)
     }
+    // Pre-warm all 4 worker pool slots so the 4x concurrent burst bench measures steady-state RPCs.
+    const prewarmBurst = await Promise.all(
+        [0, 1, 2, 3].map((slot) =>
+            runWithAuthContext(
+                {
+                    authenticated: true,
+                    claims: {
+                        sub: `bench-preflight-burst-${String(slot)}`,
+                        scopes: ['full'],
+                        iat: BENCH_CLAIM_IAT,
+                        exp: BENCH_CLAIM_EXP,
+                    },
+                    scopes: ['full'],
+                },
+                () =>
+                    callTool(
+                        'mj_execute_code',
+                        { code: CLEAN_SCRIPT, workspace_id: 'bench-ws' },
+                        db,
+                        undefined,
+                        undefined,
+                        config
+                    )
+            )
+        )
+    )
+    for (const res of prewarmBurst) {
+        if (!isRecord(res) || res['success'] !== true) {
+            throw new Error(`Benchmark pre-flight 4x burst failed: ${JSON.stringify(res)}`)
+        }
+    }
     const rpcProbe: unknown = await runWithAuthContext(
         {
             authenticated: true,
@@ -225,7 +256,8 @@ test('getOrCreateCodemodeBundle (warm cache hit x1000)', async ({ bench }) => {
 
 const SCALAR_EXEC_ARGS = { code: 'return 1 + 1', workspace_id: 'bench-ws' }
 const RPC_EXEC_ARGS = { code: CLEAN_SCRIPT, workspace_id: 'bench-ws' }
-const AUTH_RING_SIZE = 16
+const AUTH_RING_SIZE = 64
+const AUTH_RING_MASK = AUTH_RING_SIZE - 1
 const DEFAULT_BENCH_AUTH = {
     authenticated: true,
     claims: {
@@ -250,37 +282,37 @@ const BENCH_AUTH_RING = Array.from({ length: AUTH_RING_SIZE }, (_, idx) => ({
 test('callTool mj_execute_code (warm worker scalar)', async ({ bench }) => {
     let scalarIter = 0
     await bench('callTool mj_execute_code (warm worker scalar)', async () => {
-        const auth = BENCH_AUTH_RING[scalarIter++ & 15] ?? DEFAULT_BENCH_AUTH
+        const auth = BENCH_AUTH_RING[scalarIter++ & AUTH_RING_MASK] ?? DEFAULT_BENCH_AUTH
         const res: unknown = await runWithAuthContext(auth, () =>
             callTool('mj_execute_code', SCALAR_EXEC_ARGS, db, undefined, undefined, config)
         )
         if (!isRecord(res) || res['success'] !== true) {
             throw new Error(`Scalar bench failed: ${JSON.stringify(res)}`)
         }
-    }).run({ iterations: 50, warmupIterations: 5, time: 100, warmupTime: 20 })
+    }).run({ iterations: 50, warmupIterations: 10, time: 300, warmupTime: 100 })
 })
 
 test('callTool mj_execute_code (warm worker RPC)', async ({ bench }) => {
     let rpcIter = 0
     await bench('callTool mj_execute_code (warm worker RPC)', async () => {
-        const auth = BENCH_AUTH_RING[rpcIter++ & 15] ?? DEFAULT_BENCH_AUTH
+        const auth = BENCH_AUTH_RING[rpcIter++ & AUTH_RING_MASK] ?? DEFAULT_BENCH_AUTH
         const res: unknown = await runWithAuthContext(auth, () =>
             callTool('mj_execute_code', RPC_EXEC_ARGS, db, undefined, undefined, config)
         )
         if (!isRecord(res) || res['success'] !== true) {
             throw new Error(`RPC bench failed: ${JSON.stringify(res)}`)
         }
-    }).run({ iterations: 50, warmupIterations: 5, time: 100, warmupTime: 20 })
+    }).run({ iterations: 50, warmupIterations: 10, time: 300, warmupTime: 100 })
 })
 
 test('callTool mj_execute_code (4x concurrent burst)', async ({ bench }) => {
     const burstSlots = [0, 1, 2, 3] as const
     let burstCursor = 0
     await bench('callTool mj_execute_code (4x concurrent burst)', async () => {
-        const base = (burstCursor++ * 4) & 15
+        const base = (burstCursor++ * 4) & AUTH_RING_MASK
         const results: unknown[] = await Promise.all(
             burstSlots.map((slot) =>
-                runWithAuthContext(BENCH_AUTH_RING[(base + slot) & 15] ?? DEFAULT_BENCH_AUTH, () =>
+                runWithAuthContext(BENCH_AUTH_RING[(base + slot) & AUTH_RING_MASK] ?? DEFAULT_BENCH_AUTH, () =>
                     callTool('mj_execute_code', RPC_EXEC_ARGS, db, undefined, undefined, config)
                 )
             )
@@ -290,5 +322,5 @@ test('callTool mj_execute_code (4x concurrent burst)', async ({ bench }) => {
                 throw new Error(`Concurrent burst bench failed: ${JSON.stringify(res)}`)
             }
         }
-    }).run({ iterations: 20, warmupIterations: 3, time: 100, warmupTime: 20 })
+    }).run({ iterations: 30, warmupIterations: 10, time: 300, warmupTime: 100 })
 })

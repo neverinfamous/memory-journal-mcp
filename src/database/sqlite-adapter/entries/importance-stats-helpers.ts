@@ -1,3 +1,4 @@
+import type { Database, Statement } from 'better-sqlite3'
 import type { ImportanceResult } from '../../../types/index.js'
 import type { EntriesSharedContext } from './shared.js'
 import { DUAL_IN_PARAM_BUCKETS, bucketInParams } from '../row-helpers.js'
@@ -43,6 +44,62 @@ interface RelStatsAggRow {
 
 const REL_STATS_CHUNK_SQL_CACHE = new Map<string, string>()
 const ANCHOR_STATS_CHUNK_SQL_CACHE = new Map<number, string>()
+const relStatsStmtCache = new WeakMap<Database, Map<string, Statement<unknown[], RelStatsAggRow>>>()
+const anchorStatsStmtCache = new WeakMap<
+    Database,
+    Map<number, Statement<unknown[], { entry_id: number; worst_status_rank: number }>>
+>()
+
+function getRelStatsStmt(
+    db: EntriesSharedContext['db'],
+    marks: string,
+    bucketLen: number,
+    useConcreteWs: boolean,
+    scopedPeerWorkspace: boolean
+): Statement<unknown[], RelStatsAggRow> {
+    const mode = useConcreteWs ? 'c' : scopedPeerWorkspace ? 's' : 'w'
+    const cacheKey = `${mode}:${String(bucketLen)}`
+    let byKey = relStatsStmtCache.get(db)
+    if (byKey === undefined) {
+        byKey = new Map()
+        relStatsStmtCache.set(db, byKey)
+    }
+    let stmt = byKey.get(cacheKey)
+    if (stmt === undefined) {
+        const sql = getRelStatsChunkSql(marks, bucketLen, useConcreteWs, scopedPeerWorkspace)
+        stmt = db.prepare<unknown[], RelStatsAggRow>(sql)
+        byKey.set(cacheKey, stmt)
+    }
+    return stmt
+}
+
+function getAnchorStatsStmt(
+    db: EntriesSharedContext['db'],
+    marks: string,
+    bucketLen: number
+): Statement<unknown[], { entry_id: number; worst_status_rank: number }> {
+    let byLen = anchorStatsStmtCache.get(db)
+    if (byLen === undefined) {
+        byLen = new Map()
+        anchorStatsStmtCache.set(db, byLen)
+    }
+    let stmt = byLen.get(bucketLen)
+    if (stmt === undefined) {
+        let anchorSql = ANCHOR_STATS_CHUNK_SQL_CACHE.get(bucketLen)
+        if (anchorSql === undefined) {
+            anchorSql = `
+        SELECT entry_id,
+               MIN(CASE status WHEN 'invalidated' THEN 1 WHEN 'stale' THEN 2 ELSE 3 END) AS worst_status_rank
+        FROM entry_anchors WHERE entry_id IN (${marks})
+        GROUP BY entry_id
+    `
+            ANCHOR_STATS_CHUNK_SQL_CACHE.set(bucketLen, anchorSql)
+        }
+        stmt = db.prepare<unknown[], { entry_id: number; worst_status_rank: number }>(anchorSql)
+        byLen.set(bucketLen, stmt)
+    }
+    return stmt
+}
 
 function getRelStatsChunkSql(
     marks: string,
@@ -100,11 +157,11 @@ function loadRelStatsChunk(
         concreteWorkspaceId !== undefined &&
         concreteWorkspaceId !== '' &&
         concreteWorkspaceId !== '*'
-    const sql = getRelStatsChunkSql(marks, bucket.length, useConcreteWs, scopedPeerWorkspace)
+    const stmt = getRelStatsStmt(db, marks, bucket.length, useConcreteWs, scopedPeerWorkspace)
     const queryParams: unknown[] = useConcreteWs
         ? [concreteWorkspaceId, ...bucket, concreteWorkspaceId, ...bucket]
         : [...bucket, ...bucket]
-    const rows = db.prepare<unknown[], RelStatsAggRow>(sql).all(...queryParams)
+    const rows = stmt.all(...queryParams)
     for (const row of rows) {
         const d = relData.get(row.entry_id)
         if (d) {
@@ -123,19 +180,7 @@ function loadAnchorStatsChunk(
     bucket: number[],
     relData: Map<number, ImportanceStats>
 ): void {
-    let anchorSql = ANCHOR_STATS_CHUNK_SQL_CACHE.get(bucket.length)
-    if (anchorSql === undefined) {
-        anchorSql = `
-        SELECT entry_id,
-               MIN(CASE status WHEN 'invalidated' THEN 1 WHEN 'stale' THEN 2 ELSE 3 END) AS worst_status_rank
-        FROM entry_anchors WHERE entry_id IN (${marks})
-        GROUP BY entry_id
-    `
-        ANCHOR_STATS_CHUNK_SQL_CACHE.set(bucket.length, anchorSql)
-    }
-    const anchorRows = db
-        .prepare<unknown[], { entry_id: number; worst_status_rank: number }>(anchorSql)
-        .all(...bucket)
+    const anchorRows = getAnchorStatsStmt(db, marks, bucket.length).all(...bucket)
     for (const row of anchorRows) {
         const d = relData.get(row.entry_id)
         if (d) {

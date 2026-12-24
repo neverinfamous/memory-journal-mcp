@@ -239,6 +239,10 @@ function resolveIteratorOrListAlias(
     return { matched: false }
 }
 
+function maybeWrapProxyValue(val: unknown): unknown {
+    return val !== null && typeof val === 'object' ? wrapResult(val) : val
+}
+
 function resolveLengthOrIndexAccess(
     targetRecord: Record<string, unknown>,
     prop: string | symbol,
@@ -258,22 +262,20 @@ function resolveLengthOrIndexAccess(
 
     if (typeof prop === 'string' && DIGITS_RE.test(prop)) {
         const idx = parseInt(prop, 10)
-        const maybeWrap = (val: unknown): unknown =>
-            val !== null && typeof val === 'object' && !isInternalSlotBuiltin(val) ? wrapResult(val) : val
         if ('project' in targetRecord && isObject(targetRecord['project']) && idx === 0) {
-            return { matched: true, value: maybeWrap(targetRecord['project']) }
+            return { matched: true, value: maybeWrapProxyValue(targetRecord['project']) }
         }
         const primaryArr = getMemoPrimaryArray(targetRecord, memo)
         if (primaryArr !== undefined) {
-            return { matched: true, value: maybeWrap(primaryArr[idx]) }
+            return { matched: true, value: maybeWrapProxyValue(primaryArr[idx]) }
         }
         const projItems = getMemoProjectsDictItems(targetRecord, memo)
         if (projItems !== undefined) {
-            return { matched: true, value: maybeWrap(projItems[idx]) }
+            return { matched: true, value: maybeWrapProxyValue(projItems[idx]) }
         }
         const dictItems = getMemoDictItems(targetRecord, memo)
         if (dictItems !== undefined) {
-            return { matched: true, value: maybeWrap(dictItems[idx]) }
+            return { matched: true, value: maybeWrapProxyValue(dictItems[idx]) }
         }
     }
     return { matched: false }
@@ -307,11 +309,20 @@ function resolveArrayMethodForwarding(
     ) {
         const arr = resolveForwardableArray(targetRecord, memo)
         if (arr !== undefined) {
+            const cached = memo.boundMethods?.get(prop)
+            if (cached !== undefined) return { matched: true, value: cached }
             if (prop === 'sort' || prop === 'reverse') {
-                return { matched: true, value: createNonMutatingOrderMethod(arr, prop) }
+                const orderFn = createNonMutatingOrderMethod(arr, prop)
+                memo.boundMethods ??= new Map()
+                memo.boundMethods.set(prop, orderFn)
+                return { matched: true, value: orderFn }
             }
             const bound = bindArrayMethod(arr, prop, unwrapResultProxy)
-            if (bound !== undefined) return { matched: true, value: bound }
+            if (bound !== undefined) {
+                memo.boundMethods ??= new Map()
+                memo.boundMethods.set(prop, bound)
+                return { matched: true, value: bound }
+            }
         }
         const keys = Object.keys(targetRecord).join(', ') || 'none'
         throw new TypeError(

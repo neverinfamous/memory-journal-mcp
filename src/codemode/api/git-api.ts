@@ -4,25 +4,42 @@
 
 import { isRecord } from '../../utils/type-guards.js'
 
-function remapGitParamAliases(methodName: string, obj: Record<string, unknown>): void {
+const GIT_SEARCH_ALIAS_KEYS = ['text', 'message', 'description', 'q', 'search'] as const
+const GIT_PARAM_REMAPS: readonly [string, string][] = [
+    ['keep', 'maxCount'],
+    ['limit', 'maxCount'],
+    ['max_count', 'maxCount'],
+    ['tech_debt_audit', 'techDebtAudit'],
+    ['sort_by', 'sortBy'],
+    ['repo_name', 'repo'],
+    ['repository', 'repo'],
+    ['workspace', 'workspace_id'],
+]
+
+function hasGitParamAlias(methodName: string, obj: Record<string, unknown>): boolean {
     const isSearchCommits = methodName === 'search_commits' || methodName === 'searchCommits'
-    for (const key of ['text', 'message', 'description', 'q', 'search']) {
-        if (isSearchCommits && obj[key] !== undefined && obj['query'] === undefined) {
-            obj['query'] = obj[key]
-            Reflect.deleteProperty(obj, key)
+    if (isSearchCommits && obj['query'] === undefined) {
+        for (const key of GIT_SEARCH_ALIAS_KEYS) {
+            if (obj[key] !== undefined) return true
         }
     }
-    const remaps: readonly [string, string][] = [
-        ['keep', 'maxCount'],
-        ['limit', 'maxCount'],
-        ['max_count', 'maxCount'],
-        ['tech_debt_audit', 'techDebtAudit'],
-        ['sort_by', 'sortBy'],
-        ['repo_name', 'repo'],
-        ['repository', 'repo'],
-        ['workspace', 'workspace_id'],
-    ]
-    for (const [src, dst] of remaps) {
+    for (const [src, dst] of GIT_PARAM_REMAPS) {
+        if (obj[src] !== undefined && obj[dst] === undefined) return true
+    }
+    return false
+}
+
+function remapGitParamAliases(methodName: string, obj: Record<string, unknown>): void {
+    const isSearchCommits = methodName === 'search_commits' || methodName === 'searchCommits'
+    if (isSearchCommits) {
+        for (const key of GIT_SEARCH_ALIAS_KEYS) {
+            if (obj[key] !== undefined && obj['query'] === undefined) {
+                obj['query'] = obj[key]
+                Reflect.deleteProperty(obj, key)
+            }
+        }
+    }
+    for (const [src, dst] of GIT_PARAM_REMAPS) {
         if (obj[src] !== undefined && obj[dst] === undefined) {
             obj[dst] = obj[src]
             Reflect.deleteProperty(obj, src)
@@ -49,9 +66,13 @@ export function applyGitInterceptions(
 ): { args: unknown[] } | { error: Record<string, unknown> } | null {
     const firstArg = args[0]
     if (GIT_METHODS.has(methodName) && args.length === 1 && isRecord(firstArg)) {
-        const obj: Record<string, unknown> = { ...firstArg }
-        args[0] = obj
-        remapGitParamAliases(methodName, obj)
+        const obj: Record<string, unknown> = hasGitParamAlias(methodName, firstArg)
+            ? { ...firstArg }
+            : firstArg
+        if (obj !== firstArg) {
+            args[0] = obj
+            remapGitParamAliases(methodName, obj)
+        }
 
         // Hallucinated history flags interception for get_commit_history
         if (

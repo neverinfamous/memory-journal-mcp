@@ -3,7 +3,11 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { createRequire } from 'node:module'
-import { assertSafeConfigWriteTargetSync, readSafeRegularConfigTextSync } from './config-file-safety.js'
+import {
+    assertSafeConfigWriteTargetSync,
+    readSafeRegularConfigTextSync,
+    type ConfigFileStatSummary,
+} from './config-file-safety.js'
 import { ValidationError } from '../types/errors.js'
 import {
     hasTrailingDotOrSpaceSegment,
@@ -178,22 +182,27 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
         return preCached.parsed
     }
     if (isMissingRegistryFileCached(resolved, now)) return undefined
-    const preStat = statSafeRegistryFile(resolved, now)
-    if (preStat === undefined) return undefined
-    if (
-        preCached?.parsed !== undefined &&
-        preCached.mtimeMs === Number(preStat.mtimeMs) &&
-        preCached.size === Number(preStat.size)
-    ) {
-        preCached.checkedAtMs = now
-        return preCached.parsed
+    const hasNoFollow = (fs.constants.O_NOFOLLOW ?? 0) !== 0
+    const preStat =
+        hasNoFollow && preCached === undefined ? undefined : statSafeRegistryFile(resolved, now)
+    if (preStat !== undefined) {
+        if (
+            preCached?.parsed !== undefined &&
+            preCached.mtimeMs === Number(preStat.mtimeMs) &&
+            preCached.size === Number(preStat.size)
+        ) {
+            preCached.checkedAtMs = now
+            return preCached.parsed
+        }
+    } else if (!hasNoFollow) {
+        return undefined
     }
 
-    let safe: { content: string; stat: fs.Stats } | undefined
+    let safe: { content: string; stat: ConfigFileStatSummary } | undefined
     try {
         safe = readSafeRegularConfigTextSync(resolved, undefined, {
-            skipPreLstat: true,
-            preLstat: preStat,
+            skipPreLstat: preStat !== undefined,
+            ...(preStat !== undefined ? { preLstat: preStat } : {}),
         })
     } catch (err) {
         registryFileCache.delete(cacheKey)

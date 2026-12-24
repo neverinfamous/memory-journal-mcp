@@ -292,9 +292,12 @@ export function deepCamelToSnake(
     if (!isRecord(obj)) return obj
     if (depth > 0 && canonical?.has(obj) === true) return obj
     if (memo?.has(obj)) return memo.get(obj)
-    const holder: CanonicalMemoHolder | undefined =
-        nonCanonical === undefined || canonical === undefined ? {} : undefined
-    if (nonCanonical?.has(obj) !== true && isCanonicalRecordValue(obj, depth, acceptsKey, undefined, nonCanonical, canonical, holder)) {
+    const needHolder = depth > 0 && (nonCanonical === undefined || canonical === undefined)
+    const holder: CanonicalMemoHolder | undefined = needHolder ? {} : undefined
+    if (
+        nonCanonical?.has(obj) !== true &&
+        isCanonicalRecordValue(obj, depth, acceptsKey, undefined, nonCanonical, canonical, holder)
+    ) {
         return obj
     }
 

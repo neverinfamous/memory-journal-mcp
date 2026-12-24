@@ -3,6 +3,7 @@
  */
 
 import { ALL_KNOWN_PROMPT_NAMES, normalizePromptAliasForScope } from '../auth/scope-map.js'
+import { getToolGroup } from '../filtering/tool-filter.js'
 import { resolveRegistryMatchForTarget } from '../handlers/prompts/adversarial-args.js'
 import {
     DUMMY_GET_PROMPT_TOOL_NAMES,
@@ -59,7 +60,7 @@ const WORKFLOW_PROMPT_NAMES = new Set([
 
 export function isPromptDispatchToolName(toolName: string): boolean {
     if (GET_PROMPT_TOOL_SET.has(toolName) || DIRECT_PROMPT_TOOL_SET.has(toolName)) return true
-    if (COLLIDING_CRUD_TOOL_NAMES.has(toolName)) return false
+    if (COLLIDING_CRUD_TOOL_NAMES.has(toolName) || getToolGroup(toolName) !== undefined) return false
     return ALL_KNOWN_PROMPT_NAMES.has(normalizePromptAliasForScope(toolName))
 }
 

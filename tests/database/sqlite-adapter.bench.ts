@@ -305,7 +305,7 @@ test('createEntry', async ({ bench }) => {
             const entry = writeDb.createEntry(payload)
             benchSink ^= entry.id
         }
-    }).run({ iterations: 50, warmupIterations: 5, time: 0, warmupTime: 0 })
+    }).run({ iterations: 50, warmupIterations: 10, time: 300, warmupTime: 100 })
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
@@ -319,6 +319,6 @@ test('updateEntry', async ({ bench }) => {
             if (updated === null) throw new Error(`updateEntry bench returned null for id ${String(id)}`)
             benchSink ^= updated.version ?? 1
         }
-    }).run({ iterations: 50, warmupIterations: 5, time: 0, warmupTime: 0 })
+    }).run({ iterations: 50, warmupIterations: 10, time: 300, warmupTime: 100 })
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })

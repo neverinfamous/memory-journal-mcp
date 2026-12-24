@@ -173,7 +173,7 @@ function resolvePromptDispatchArgsAuditScope(
 }
 
 /** Extract optional workspaceId / projectNumber from tool arguments and optional active session context. */
-export function extractAuditScopeFromArgs(toolArgs: unknown, reqCtx?: RequestContext, runtime?: object | null, skipSessionFallback = false, toolName?: string): AuditScopeMetadata {
+export function extractAuditScopeFromArgs(toolArgs: unknown, reqCtx?: RequestContext, runtime?: object | null, skipSessionFallback = false, toolName?: string, precomputedIsNamedProj?: boolean): AuditScopeMetadata {
     if (toolName !== undefined && isPromptDispatchToolName(toolName)) {
         return resolvePromptDispatchArgsAuditScope(toolName, toolArgs, reqCtx, runtime, skipSessionFallback)
     }
@@ -193,7 +193,7 @@ export function extractAuditScopeFromArgs(toolArgs: unknown, reqCtx?: RequestCon
         const batchScope = extractBatchArgsScope(args)
         const useBatchAliases = batchScope.hasBatchContainer === true
         let wsClass = extractRawWorkspaceArgClass(args, useBatchAliases)
-        const isNamedProjCall = !useBatchAliases && isProjectRegistryNamedCall(args, toolName)
+        const isNamedProjCall = !useBatchAliases && (precomputedIsNamedProj ?? isProjectRegistryNamedCall(args, toolName))
         if (isNamedProjCall) {
             suppressNamedProjectFallback = true
             if (wsClass.kind === 'absent') {

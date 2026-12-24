@@ -59,9 +59,11 @@ const CACHE_MAX_ENTRIES = 32
 const cachedGitHistory = new Map<string, TtlCacheEntry<GitHistorySummary | null>>()
 const cachedTestHealth = new Map<string, TtlCacheEntry<TestHealth | null>>()
 const cachedCodeMapPath = new Map<string, TtlCacheEntry<string | null>>()
+const cachedLocalCheck = new Map<string, TtlCacheEntry<boolean | null>>()
 const inflightGitHistory = new Map<string, Promise<GitHistorySummary | null>>()
 const inflightTestHealth = new Map<string, Promise<TestHealth | null>>()
 const inflightCodeMapPath = new Map<string, Promise<string | null>>()
+const inflightLocalCheck = new Map<string, Promise<boolean | null>>()
 const inflightLastReleaseDaysAgo = new Map<string, Promise<number | null>>()
 
 function normalizeCacheRoot(root: string): string {
@@ -314,6 +316,31 @@ async function loadCachedCodeMapPathAsync(targetPath?: string | null): Promise<s
     )
 }
 
+async function loadCachedLocalCheckAsync(targetPath?: string | null): Promise<boolean | null> {
+    if (targetPath === null) return null
+    const root =
+        targetPath !== undefined && targetPath.length > 0
+            ? targetPath
+            : await resolveProjectRootAsync()
+    const cacheKey = normalizeCacheRoot(root)
+    let hadError = false
+    return loadWithTtlAndInFlight(
+        cachedLocalCheck,
+        inflightLocalCheck,
+        cacheKey,
+        () =>
+            readLocalCheckAsync(root).catch((error: unknown) => {
+                hadError = true
+                logger.debug('Failed to probe briefing local check', {
+                    module: 'BRIEFING',
+                    error: error instanceof Error ? error.message : String(error),
+                })
+                return null
+            }),
+        () => !hadError
+    )
+}
+
 async function resolveTargetRootForSummary(
     targetRepoPath: string | null | undefined,
     onFanOutStarted?: () => void
@@ -391,7 +418,7 @@ export async function buildBriefingSystemSummary(
             : null
     const fullPromise = Promise.all([
         loadCachedCodeMapPathAsync(root),
-        readLocalCheckAsync(root),
+        loadCachedLocalCheckAsync(root),
         loadCachedGitHistoryAsync(config?.commitCount ?? 3, root, config?.allowedIoRoots),
         loadCachedTestHealthAsync(root),
         loadCachedLastReleaseDaysAgoAsync(root),

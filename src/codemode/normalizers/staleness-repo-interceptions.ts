@@ -227,6 +227,25 @@ function normalizeAuditTrustArgs(
     return undefined
 }
 
+const GET_AUDIT_TRUST_REWRITE_KEYS = [
+    'scope_paths',
+    'scopePaths',
+    'scope',
+    'include_drifted_files',
+    'includeDriftedFiles',
+    'include_details',
+    'includeDetails',
+] as const
+
+const AUDIT_KIND_SLUG_KEYS = ['audit_kind', 'auditKind', 'kind'] as const
+
+function hasOwnDefinedKey(obj: Record<string, unknown>, keys: readonly string[]): boolean {
+    for (const k of keys) {
+        if (Object.hasOwn(obj, k) && obj[k] !== undefined) return true
+    }
+    return false
+}
+
 export function applyStalenessRepoInterception(
     methodName: string,
     args: unknown[],
@@ -238,9 +257,24 @@ export function applyStalenessRepoInterception(
     if (targetIdx < 0) return undefined
     const rawTarget = args[targetIdx]
     if (!isRecord(rawTarget)) return undefined
+    const needsRepoCheck = hasOwnDefinedKey(rawTarget, STALENESS_REPO_KEYS)
+    const isGetAuditTrust = GET_AUDIT_TRUST_METHODS.has(methodName)
+    const needsAuditTrustMutate =
+        isGetAuditTrust &&
+        (hasOwnDefinedKey(rawTarget, GET_AUDIT_TRUST_REWRITE_KEYS) ||
+            hasOwnDefinedKey(rawTarget, GET_AUDIT_TRUST_UNSUPPORTED_KEYS))
+    const needsAuditKindCheck =
+        AUDIT_KIND_METHODS.has(methodName) && hasOwnDefinedKey(rawTarget, AUDIT_KIND_SLUG_KEYS)
+    const needsOutcomeCheck =
+        RECORD_AUDIT_RUN_METHODS.has(methodName) && typeof rawTarget['outcome'] === 'string'
+    if (!needsRepoCheck && !needsAuditTrustMutate && !needsAuditKindCheck && !needsOutcomeCheck) {
+        return undefined
+    }
     const obj = targetIdx === 0 && alreadyCloned ? rawTarget : { ...rawTarget }
-    const repoErr = normalizeStalenessRepoKey(obj)
-    if (repoErr !== undefined) return repoErr
+    if (needsRepoCheck) {
+        const repoErr = normalizeStalenessRepoKey(obj)
+        if (repoErr !== undefined) return repoErr
+    }
     const auditErr = normalizeAuditTrustArgs(methodName, obj)
     if (auditErr !== undefined) return auditErr
     args[targetIdx] = obj

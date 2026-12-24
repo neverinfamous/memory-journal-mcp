@@ -5,6 +5,7 @@
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { isRecord, isUnknownArray } from '../utils/type-guards.js'
 import {
+    extractRawBatchItemScopeClasses,
     extractRawProjectArgClass,
     extractRawWorkspaceArgClass,
     type AuditProjectArgClass,
@@ -113,8 +114,10 @@ interface BatchScopeAccumulator {
     anyInvalidProj: boolean
 }
 
-function accumulateItemWorkspace(item: Record<string, unknown>, state: BatchScopeAccumulator): void {
-    const wsClass = extractRawWorkspaceArgClass(item, true)
+function accumulateItemWorkspace(
+    wsClass: AuditWorkspaceArgClass,
+    state: BatchScopeAccumulator
+): void {
     if (wsClass.kind === 'absent') {
         state.allItemsHaveWs = false
         return
@@ -139,8 +142,10 @@ function accumulateItemWorkspace(item: Record<string, unknown>, state: BatchScop
     }
 }
 
-function accumulateItemProject(item: Record<string, unknown>, state: BatchScopeAccumulator): void {
-    const projClass = extractRawProjectArgClass(item, true)
+function accumulateItemProject(
+    projClass: AuditProjectArgClass,
+    state: BatchScopeAccumulator
+): void {
     if (projClass.kind === 'absent') {
         state.allItemsHaveProj = false
         return
@@ -174,8 +179,9 @@ export function extractBatchArgsScope(args: Record<string, unknown>): BatchArgsS
     }
     for (const item of resolved.rawItems) {
         if (!isRecord(item)) return SUPPRESSED_BATCH_SCOPE
-        accumulateItemWorkspace(item, state)
-        accumulateItemProject(item, state)
+        const { ws, proj } = extractRawBatchItemScopeClasses(item)
+        accumulateItemWorkspace(ws, state)
+        accumulateItemProject(proj, state)
     }
 
     const hasPartialWs = state.anyItemHasWs && !state.allItemsHaveWs

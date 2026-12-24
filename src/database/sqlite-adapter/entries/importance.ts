@@ -1,3 +1,4 @@
+import type { Statement } from 'better-sqlite3'
 import type { ImportanceBreakdown, ImportanceResult, JournalEntry } from '../../../types/index.js'
 import { effectiveWorkspace } from '../../workspace-scope.js'
 import { type EntriesSharedContext, rowToObject } from './shared.js'
@@ -199,6 +200,30 @@ function buildCalculateImportanceSql(scoped: boolean): string {
 
 const SCOPED_CALCULATE_IMPORTANCE_SQL = buildCalculateImportanceSql(true)
 const UNSCOPED_CALCULATE_IMPORTANCE_SQL = buildCalculateImportanceSql(false)
+const calculateImportanceStmtCache = new WeakMap<
+    EntriesSharedContext['db'],
+    {
+        scoped?: Statement
+        unscoped?: Statement
+    }
+>()
+
+function getCalculateImportanceStmt(
+    db: EntriesSharedContext['db'],
+    scoped: boolean
+): Statement {
+    let entry = calculateImportanceStmtCache.get(db)
+    if (entry === undefined) {
+        entry = {}
+        calculateImportanceStmtCache.set(db, entry)
+    }
+    if (scoped) {
+        entry.scoped ??= db.prepare(SCOPED_CALCULATE_IMPORTANCE_SQL)
+        return entry.scoped
+    }
+    entry.unscoped ??= db.prepare(UNSCOPED_CALCULATE_IMPORTANCE_SQL)
+    return entry.unscoped
+}
 
 export function calculateImportance(
     context: EntriesSharedContext,
@@ -209,7 +234,7 @@ export function calculateImportance(
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
     const scoped = scopeId !== '*'
-    const stmt = db.prepare(scoped ? SCOPED_CALCULATE_IMPORTANCE_SQL : UNSCOPED_CALCULATE_IMPORTANCE_SQL)
+    const stmt = getCalculateImportanceStmt(db, scoped)
 
     const params = scoped
         ? [entryId, scopeId, entryId, scopeId, entryId, entryId, entryId, scopeId]

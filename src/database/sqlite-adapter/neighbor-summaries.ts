@@ -1,4 +1,4 @@
-import type { Database } from 'better-sqlite3'
+import type { Database, Statement } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { bucketInParams, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
 import { isMissingTableError } from './schema-errors.js'
@@ -44,6 +44,28 @@ const REL_PRIORITY: ReadonlyMap<string, number> = new Map([
     ['implements', 3],
     ['evolves_from', 4],
 ])
+
+interface NeighborStmtCache {
+    cnTagId?: Statement<[], { id: number }>
+    entryTagsByLen: Map<number, Statement<unknown[], { entry_id: number }>>
+    hydrateByKey: Map<string, Statement<unknown[], HydratedPeerRow>>
+    edgesByKey: Map<string, Statement<unknown[], RawNeighborEdgeRow>>
+}
+
+const neighborStmtCacheMap = new WeakMap<Database, NeighborStmtCache>()
+
+function getNeighborStmtCache(db: Database): NeighborStmtCache {
+    let cache = neighborStmtCacheMap.get(db)
+    if (cache === undefined) {
+        cache = {
+            entryTagsByLen: new Map(),
+            hydrateByKey: new Map(),
+            edgesByKey: new Map(),
+        }
+        neighborStmtCacheMap.set(db, cache)
+    }
+    return cache
+}
 
 function buildNeighborUnionSql(
     peerProjClauseOut: string,
@@ -102,11 +124,13 @@ function buildNeighborEdgesSql(
 function loadCommitNarrativePeerIds(db: Database, peerIds: readonly number[]): Set<number> {
     const cnPeers = new Set<number>()
     if (peerIds.length === 0) return cnPeers
+    const cache = getNeighborStmtCache(db)
     let cnTagId: number | undefined
     try {
-        const row = db
-            .prepare<[], { id: number }>("SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative' LIMIT 1")
-            .get()
+        cache.cnTagId ??= db.prepare<[], { id: number }>(
+            "SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative' LIMIT 1"
+        )
+        const row = cache.cnTagId.get()
         cnTagId = row?.id
     } catch (error) {
         if (!isMissingTableError(error)) throw error
@@ -115,11 +139,14 @@ function loadCommitNarrativePeerIds(db: Database, peerIds: readonly number[]): S
     if (cnTagId === undefined) return cnPeers
     try {
         for (const { placeholders, params } of bucketInParams(peerIds, SCOPED_IN_PARAM_BUCKETS)) {
-            const tagRows = db
-                .prepare<unknown[], { entry_id: number }>(
+            let stmt = cache.entryTagsByLen.get(params.length)
+            if (stmt === undefined) {
+                stmt = db.prepare<unknown[], { entry_id: number }>(
                     `SELECT entry_id FROM entry_tags WHERE tag_id = ? AND entry_id IN (${placeholders})`
                 )
-                .all(cnTagId, ...params)
+                cache.entryTagsByLen.set(params.length, stmt)
+            }
+            const tagRows = stmt.all(cnTagId, ...params)
             for (const r of tagRows) cnPeers.add(r.entry_id)
         }
     } catch (error) {
@@ -148,17 +175,54 @@ function hydrateNeighborPeers(
     const peerMap = new Map<number, HydratedPeerRow>()
     if (peerIds.length === 0) return peerMap
     const authorCol = isTeamStore ? ', author' : ''
+    const cache = getNeighborStmtCache(db)
+    const mode = isTeamStore ? 't' : 'p'
     for (const { placeholders, params } of bucketInParams(peerIds, SCOPED_IN_PARAM_BUCKETS)) {
-        const rows = db
-            .prepare<unknown[], HydratedPeerRow>(
+        const key = `${mode}:${String(params.length)}`
+        let stmt = cache.hydrateByKey.get(key)
+        if (stmt === undefined) {
+            stmt = db.prepare<unknown[], HydratedPeerRow>(
                 `SELECT id, entry_type, substr(content, 1, 512) AS preview, timestamp${authorCol} FROM memory_journal WHERE id IN (${placeholders})`
             )
-            .all(...params)
+            cache.hydrateByKey.set(key, stmt)
+        }
+        const rows = stmt.all(...params)
         for (const r of rows) {
             peerMap.set(r.id, r)
         }
     }
     return peerMap
+}
+
+function loadNeighborEdges(
+    db: Database,
+    uniqueIds: readonly number[],
+    flags: { scopedWs: boolean; scopedProject: boolean; excludeArchived: boolean },
+    anchorScopeParams: readonly unknown[],
+    branchProjParams: readonly unknown[]
+): { edgesByAnchor: Map<number, RawNeighborEdgeRow[]>; allPeerIds: Set<number> } {
+    const edgesByAnchor = new Map<number, RawNeighborEdgeRow[]>()
+    const allPeerIds = new Set<number>()
+    const cache = getNeighborStmtCache(db)
+    const flagsKey = `${flags.scopedWs ? '1' : '0'}${flags.scopedProject ? '1' : '0'}${flags.excludeArchived ? '1' : '0'}`
+    for (const { placeholders, params } of bucketInParams(uniqueIds, SCOPED_IN_PARAM_BUCKETS)) {
+        const key = `${flagsKey}:${String(params.length)}`
+        let stmt = cache.edgesByKey.get(key)
+        if (stmt === undefined) {
+            stmt = db.prepare<unknown[], RawNeighborEdgeRow>(
+                buildNeighborEdgesSql(placeholders, flags)
+            )
+            cache.edgesByKey.set(key, stmt)
+        }
+        const edgeRows = stmt.all(...params, ...anchorScopeParams, ...branchProjParams)
+        for (const row of edgeRows) {
+            allPeerIds.add(row.peer_id)
+            const list = edgesByAnchor.get(row.anchor_id)
+            if (list !== undefined) list.push(row)
+            else edgesByAnchor.set(row.anchor_id, [row])
+        }
+    }
+    return { edgesByAnchor, allPeerIds }
 }
 
 /**
@@ -206,21 +270,13 @@ export function queryNeighborSummariesForEntries(
 
     // [INVARIANT] Fetch lightweight edge rows first, rank/cap top-K per anchor in JS,
     // and hydrate wide peer columns (entry_type, 512-char preview, timestamp, author) only for survivors.
-    const edgesByAnchor = new Map<number, RawNeighborEdgeRow[]>()
-    const allPeerIds = new Set<number>()
-    for (const { placeholders, params } of bucketInParams(uniqueIds, SCOPED_IN_PARAM_BUCKETS)) {
-        const edgeRows = db
-            .prepare<unknown[], RawNeighborEdgeRow>(
-                buildNeighborEdgesSql(placeholders, { scopedWs, scopedProject, excludeArchived })
-            )
-            .all(...params, ...anchorScopeParams, ...branchProjParams)
-        for (const row of edgeRows) {
-            allPeerIds.add(row.peer_id)
-            const list = edgesByAnchor.get(row.anchor_id)
-            if (list !== undefined) list.push(row)
-            else edgesByAnchor.set(row.anchor_id, [row])
-        }
-    }
+    const { edgesByAnchor, allPeerIds } = loadNeighborEdges(
+        db,
+        uniqueIds,
+        { scopedWs, scopedProject, excludeArchived },
+        anchorScopeParams,
+        branchProjParams
+    )
     if (edgesByAnchor.size === 0) return result
 
     const cnPeers = loadCommitNarrativePeerIds(db, Array.from(allPeerIds))

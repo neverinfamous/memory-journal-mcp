@@ -9,6 +9,7 @@ import { ValidationError } from '../../types/errors.js'
 import {
     assertSafeConfigWriteTargetSync,
     readSafeRegularConfigTextSync,
+    type ConfigFileStatSummary,
 } from '../../utils/config-file-safety.js'
 import type { initOptionsSchema } from '../schemas.js'
 import {
@@ -121,7 +122,7 @@ function persistMergedInitConfig(params: {
     cwd: string
     homeDir: string
     platform: NodeJS.Platform
-    existing: { content: string; stat: fs.Stats } | undefined
+    existing: { content: string; stat: ConfigFileStatSummary } | undefined
     status: 'created' | 'updated' | 'already_configured'
     mergedContent: string
     projectPlan: PlannedProjectRegistration | undefined

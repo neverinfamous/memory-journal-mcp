@@ -34,6 +34,42 @@ function readFsCode(err: unknown): string | undefined {
         : undefined
 }
 
+export interface ConfigFileStatSummary {
+    size: number
+    mtimeMs: number
+    mode: number
+}
+
+function statOpenConfigFd(
+    fd: number,
+    filePath: string,
+    preBigStat: fs.BigIntStats | undefined
+): ConfigFileStatSummary {
+    if (preBigStat !== undefined) {
+        // [INVARIANT] On platforms where O_NOFOLLOW is a no-op (win32), pair pre-open lstat
+        // dev/ino with a single 64-bit bigint fstat to reject symlink/file swaps during open.
+        const fdBigStat = fs.fstatSync(fd, { bigint: true })
+        if (!fdBigStat.isFile()) {
+            throw new Error(`Refusing to read non-regular config file: ${filePath}`)
+        }
+        if (fdBigStat.dev !== preBigStat.dev || fdBigStat.ino !== preBigStat.ino) {
+            throw new Error(
+                `Refusing to read config file changed during open (TOCTOU symlink/file swap): ${filePath}`
+            )
+        }
+        return {
+            size: Number(fdBigStat.size),
+            mtimeMs: Number(fdBigStat.mtimeMs),
+            mode: Number(fdBigStat.mode),
+        }
+    }
+    const stat = fs.fstatSync(fd)
+    if (!stat.isFile()) {
+        throw new Error(`Refusing to read non-regular config file: ${filePath}`)
+    }
+    return { size: stat.size, mtimeMs: stat.mtimeMs, mode: stat.mode }
+}
+
 /**
  * Safely reads a regular non-symlink config file with `O_NOFOLLOW` and a 5 MB byte limit.
  * Returns `undefined` when the file does not exist (`ENOENT`).
@@ -42,7 +78,7 @@ export function readSafeRegularConfigTextSync(
     filePath: string,
     maxBytes = MAX_CONFIG_FILE_BYTES,
     options?: { skipPreLstat?: boolean; preLstat?: fs.BigIntStats }
-): { content: string; stat: fs.Stats } | undefined {
+): { content: string; stat: ConfigFileStatSummary } | undefined {
     let preBigStat: fs.BigIntStats | undefined
     if ((fsConstants.O_NOFOLLOW ?? 0) === 0) {
         if (options?.preLstat !== undefined) {
@@ -76,20 +112,7 @@ export function readSafeRegularConfigTextSync(
         throw err
     }
     try {
-        const stat = fs.fstatSync(fd)
-        if (!stat.isFile()) {
-            throw new Error(`Refusing to read non-regular config file: ${filePath}`)
-        }
-        if (preBigStat !== undefined) {
-            // [INVARIANT] On platforms where O_NOFOLLOW is a no-op (win32), pair pre-open lstat
-            // dev/ino with fstat using 64-bit bigint stats to reject symlink/file swaps during open.
-            const fdBigStat = fs.fstatSync(fd, { bigint: true })
-            if (fdBigStat.dev !== preBigStat.dev || fdBigStat.ino !== preBigStat.ino) {
-                throw new Error(
-                    `Refusing to read config file changed during open (TOCTOU symlink/file swap): ${filePath}`
-                )
-            }
-        }
+        const stat = statOpenConfigFd(fd, filePath, preBigStat)
         if (stat.size > maxBytes) {
             throw new Error(`Config file exceeds maximum allowed size (${String(maxBytes)} bytes)`)
         }

@@ -237,9 +237,13 @@ function trimTrailingSlashes(value: string): string {
     return end === value.length ? value : value.slice(0, end)
 }
 export const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
+const WIN_DRIVE_PREFIX_RE = /^[A-Za-z]:(?=[\\/])/
 
 export function hasUnsafeAdsColon(dirPath: string): boolean {
-    return WIN_DRIVE_RELATIVE_RE.test(dirPath.trimStart()) || dirPath.replace(/^[A-Za-z]:(?=[\\/])/, '').includes(':')
+    const colonIdx = dirPath.indexOf(':')
+    if (colonIdx === -1) return false
+    if (WIN_DRIVE_RELATIVE_RE.test(dirPath.trimStart())) return true
+    return dirPath.replace(WIN_DRIVE_PREFIX_RE, '').includes(':')
 }
 
 export function hasTrailingDotOrSpaceSegment(targetPath: string): boolean {

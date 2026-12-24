@@ -14,6 +14,7 @@ interface TagLinkStatements {
     insertEntryTags: Statement<unknown[], { tag_id: number }>
     selectIdsByBucket: Map<string, Statement<unknown[], { id: number }>>
     incUsageByBucket: Map<string, Statement>
+    selectEntryTagsByBucket: Map<number, Statement<unknown[], { entry_id: number; name: string }>>
 }
 
 const tagLinkStmtsCache = new WeakMap<Database, TagLinkStatements>()
@@ -30,6 +31,7 @@ function getTagLinkStatements(db: Database): TagLinkStatements {
             ),
             selectIdsByBucket: new Map(),
             incUsageByBucket: new Map(),
+            selectEntryTagsByBucket: new Map(),
         }
         tagLinkStmtsCache.set(db, cached)
     }
@@ -155,15 +157,19 @@ export class TagsManager {
         const tagMap = new Map<number, string[]>()
         if (ids.length === 0) return tagMap
 
+        const stmts = getTagLinkStatements(this.db)
         for (const { placeholders, params } of bucketInParams(ids)) {
-            const rows = this.db
-                .prepare<unknown[], { entry_id: number; name: string }>(
+            let stmt = stmts.selectEntryTagsByBucket.get(params.length)
+            if (stmt === undefined) {
+                stmt = this.db.prepare<unknown[], { entry_id: number; name: string }>(
                     `SELECT et.entry_id, t.name
                      FROM entry_tags et
                      JOIN tags t ON et.tag_id = t.id
                      WHERE et.entry_id IN (${placeholders})`
                 )
-                .all(...params)
+                stmts.selectEntryTagsByBucket.set(params.length, stmt)
+            }
+            const rows = stmt.all(...params)
 
             for (const row of rows) {
                 const existing = tagMap.get(row.entry_id)
