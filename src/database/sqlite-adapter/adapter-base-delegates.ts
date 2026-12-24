@@ -3,6 +3,7 @@
  * Houses connection lifecycle, RBAC team members, author aliases, audit runs, and tags.
  */
 
+import type { Database } from 'better-sqlite3'
 import type { Tag, ToolHandlerConfig } from '../../types/index.js'
 import type {
     AuditRunRecord,
@@ -78,6 +79,10 @@ export class AdapterBaseDelegates {
 
     getDbPath(): string {
         return this.connection.getDbPath()
+    }
+
+    getNativeDb(): Database {
+        return this.connection.getNativeDb()
     }
 
     pragma(command: string): void {

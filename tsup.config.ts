@@ -31,6 +31,7 @@ export default defineConfig([
             'cli/index': 'src/cli/index.ts',
             'cli/commands/entry': 'src/cli/commands/entry.ts',
             'cli/commands/audit-trust': 'src/cli/commands/audit-trust.ts',
+            'cli/commands/commit-remap': 'src/cli/commands/commit-remap.ts',
             'vendor/commit/commit': 'src/vendor/commit/commit.ts',
         },
         clean: false,
