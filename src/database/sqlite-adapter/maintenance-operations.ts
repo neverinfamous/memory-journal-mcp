@@ -201,7 +201,7 @@ function runWalTruncateCheckpoint(db: Database): {
 } {
     const rawWal: unknown = db.pragma('wal_checkpoint(TRUNCATE)')
     const walRow: unknown = Array.isArray(rawWal) ? rawWal[0] : rawWal
-    const walBusy = extractRowInt(walRow, 'busy', 0)
+    const walBusy = extractRowInt(walRow, 'busy', -1)
     const walLogPages = extractRowInt(walRow, 'log', -1)
     const walCheckpointedPages = extractRowInt(walRow, 'checkpointed', -1)
     return {

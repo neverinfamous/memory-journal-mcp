@@ -72,6 +72,7 @@ async function resolveAllowedRootsAsync(rawRoots: string[]): Promise<string[]> {
 
     const resolvedList = await Promise.all(
         rawRoots.map(async (root): Promise<string | undefined> => {
+            if (root.trim() === '') return undefined
             const pathMod = selectPathModule(root)
             const normalizedRoot = pathMod === path.win32 ? root.replace(/\//g, '\\') : root
             const resolvedRoot = pathMod.resolve(normalizedRoot)

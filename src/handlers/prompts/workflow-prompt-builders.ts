@@ -135,8 +135,7 @@ Look at the tags and structure of the target entry:
 **Step 3: Execute the Update**
 - You MUST pass the existing \`version\` as the \`expected_version\` parameter to prevent concurrent overwrites.
 - **Option 1 (Code Mode / MCP Tool):** Pass \`content\` and any updated fields directly as arguments (no scratch file or frontmatter needed).
-- **Option 2 (CLI Scratch File):** Write the full updated \`content\` string to a markdown file in your scratch directory.
-- **Option 2 (CLI Scratch File):** To modify fields like tags, trust, or impact, add a YAML frontmatter block (\`---\`... \`---\`) at the top of the markdown file; otherwise omit it to preserve existing values.
+- **Option 2 (CLI Scratch File):** Write the full updated \`content\` string to a markdown file in your scratch directory. To modify fields like tags, trust, or impact, add a YAML frontmatter block (\`---\`... \`---\`) at the top of the markdown file; otherwise omit it to preserve existing values.
 
 **Rules:**
 ${registryHint}- If you lose track of your project number, workspace, or agent ID, read the \`memory://agent-context/{repo}\` resource to retrieve it instead of reloading the full briefing (which wastes tokens)

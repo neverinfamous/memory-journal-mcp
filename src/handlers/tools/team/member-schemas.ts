@@ -13,9 +13,9 @@ const roleAliases = ['keep', 'mode', 'type', 'level', 'permission']
 
 function preprocessMember(val: unknown): unknown {
     if (!isRecord(val)) return val
+    if (getRequestContext()?.agentHealing === false) return val
 
     const obj: Record<string, unknown> = { ...val }
-    if (getRequestContext()?.agentHealing === false) return val
 
     let modified = false
     for (const key of authorAliases) {

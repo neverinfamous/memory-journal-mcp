@@ -352,7 +352,7 @@ function resolveMetricsPathOption(resolver: ConfigResolver): string | undefined 
     }
     const trimmed = val.trim()
     if (trimmed === '') {
-        if (resolver.isCliProvided('metricsPath') || resolver.hasConfigFileKey('metricsPath')) {
+        if (val !== '' || resolver.isCliProvided('metricsPath') || resolver.hasConfigFileKey('metricsPath')) {
             throw new Error('Invalid blank metricsPath.')
         }
         return undefined

@@ -424,7 +424,7 @@ describe('Pass 83 Audit — Code Mode Dispatch, Search, Insights & CLI Hardening
             expect(getAuthorStatistics(conn, 'ws').map((r) => r.author)).toEqual(['ada', 'zoe'])
             const cpi = getCrossProjectInsights(conn, { workspaceId: 'ws', minEntries: 1, inactiveThresholdDays: 1 })
             expect(cpi.projects.map((p) => p['project_number'])).toEqual([10, 20])
-            expect(cpi.inactiveProjects.map((p) => p.project_number)).toEqual([10, 20])
+            expect(cpi.inactiveProjects.map((p) => p.project_number)).toEqual([20, 10])
 
             const stats = getStatistics({ db: dbNative } as never, 'week', undefined, undefined, true, 'ws') as {
                 projectBreakdown: { project_number: number }[]

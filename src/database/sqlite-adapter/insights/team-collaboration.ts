@@ -136,12 +136,16 @@ function queryAuthorActivityAndTotals(
     const clause = scopeClause('mj', scope)
     const authorExpr = canonicalAuthorExpr('raw.author', 'raw.workspace_id')
 
-    const dateExpression =
-        period === 'week'
-            ? `strftime('%Y-W%W', mj.timestamp)`
-            : period === 'quarter'
-              ? `strftime('%Y-Q', mj.timestamp) || CAST(((CAST(strftime('%m', mj.timestamp) AS INTEGER) + 2) / 3) AS INTEGER)`
-              : `SUBSTR(mj.timestamp, 1, 7)`
+    let dateExpression: string
+    if (period === 'week') {
+        dateExpression = `strftime('%Y-W%W', mj.timestamp)`
+    } else if (period === 'quarter') {
+        dateExpression = `strftime('%Y-Q', mj.timestamp) || CAST(((CAST(strftime('%m', mj.timestamp) AS INTEGER) + 2) / 3) AS INTEGER)`
+    } else if (period === 'month') {
+        dateExpression = `SUBSTR(mj.timestamp, 1, 7)`
+    } else {
+        throw new Error(`Unsupported collaboration matrix period: ${period}`)
+    }
 
     const sql = `SELECT ${authorExpr} AS author, raw.period, SUM(raw.cnt) AS entryCount
         FROM (

@@ -386,16 +386,17 @@ export function coerceNumericStringIds(
             }
             const preserved = obj[key]
             Reflect.deleteProperty(obj, key)
-            if (
-                applyProjectNameAlias(
-                    strVal,
-                    obj,
-                    methodName !== undefined && WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS.has(methodName)
-                ) !== 'applied'
-            ) {
+            const aliasRes = applyProjectNameAlias(
+                strVal,
+                obj,
+                methodName !== undefined && WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS.has(methodName)
+            )
+            if (aliasRes !== 'applied') {
                 obj[key] = preserved
                 return aliasValidationError(
-                    `project_number '${strVal}' is not a number and does not match a registered project`,
+                    typeof aliasRes === 'object'
+                        ? aliasRes.conflict
+                        : `project_number '${strVal}' is not a number and does not match a registered project`,
                 )
             }
         }

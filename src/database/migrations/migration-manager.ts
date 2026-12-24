@@ -165,7 +165,15 @@ export const MigrationManager = {
             }
 
             if (expectedUserVersion > 0 && tableExists(db, 'memory_journal')) {
-                db.pragma(`user_version = ${String(expectedUserVersion)}`)
+                const rawCurrent: unknown = db.pragma('user_version', { simple: true })
+                const currentUserVersion =
+                    typeof rawCurrent === 'number' && Number.isSafeInteger(rawCurrent)
+                        ? rawCurrent
+                        : 0
+                const nextUserVersion = isTeam
+                    ? expectedUserVersion
+                    : Math.max(currentUserVersion, expectedUserVersion)
+                db.pragma(`user_version = ${String(nextUserVersion)}`)
             }
         })
     },

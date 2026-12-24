@@ -158,6 +158,30 @@ function applyExactMatchSearchInterception(
     return { obj }
 }
 
+function checkTwoArgIdConflict(
+    obj: Record<string, unknown>,
+    positionalId: number,
+    methodName: string
+): { error: Record<string, unknown> } | undefined {
+    for (const key of ['entry_id', 'entryId', 'id'] as const) {
+        if (!Object.hasOwn(obj, key) || obj[key] === undefined) continue
+        const val = obj[key]
+        const numeric =
+            typeof val === 'number'
+                ? val
+                : typeof val === 'string' && /^[1-9]\d*$/.test(val.trim())
+                  ? Number(val.trim())
+                  : NaN
+        if (!Number.isSafeInteger(numeric) || numeric !== positionalId) {
+            return validationError(
+                `${methodName} received conflicting entry_id values (${String(positionalId)} vs ${typeof val === 'string' || typeof val === 'number' ? String(val) : typeof val}).`,
+                'Remove the duplicate ID field from the second argument or ensure it matches the first argument.'
+            )
+        }
+    }
+    return undefined
+}
+
 function normalizeTwoArgUpdateEntry(
     methodName: string,
     args: unknown[]
@@ -187,10 +211,14 @@ function normalizeTwoArgUpdateEntry(
                     'Provide a safe positive integer ID.'
                 )
             }
-            return { args: [{ entry_id: parsed, ...args[1] }] }
+            const conflict = checkTwoArgIdConflict(args[1], parsed, methodName)
+            if (conflict !== undefined) return conflict
+            return { args: [{ ...args[1], entry_id: parsed }] }
         }
         if (Number.isSafeInteger(args[0]) && args[0] > 0) {
-            return { args: [{ entry_id: args[0], ...args[1] }] }
+            const conflict = checkTwoArgIdConflict(args[1], args[0], methodName)
+            if (conflict !== undefined) return conflict
+            return { args: [{ ...args[1], entry_id: args[0] }] }
         }
         return validationError(
             `${methodName} requires a finite safe integer entry_id.`,

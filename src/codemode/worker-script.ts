@@ -202,10 +202,10 @@ function teardownSandboxExecution(
     executionLifecycle: ExecutionLifecycleState | undefined,
     activeTimers: Set<NodeJS.Timeout>
 ): void {
-    runChildCleanups(executionLifecycle)
     if (executionLifecycle !== undefined) {
         executionLifecycle.ended = true
     }
+    runChildCleanups(executionLifecycle)
     for (const handle of activeTimers) clearTimeout(handle)
     activeTimers.clear()
 }

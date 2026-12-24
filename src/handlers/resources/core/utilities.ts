@@ -222,8 +222,8 @@ function setCachedRuleEntry(rulesPath: string, entry: CachedRuleEntry): void {
 async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> {
     const cached = cachedRulesMap.get(rulesPath)
     if (cached && Date.now() - cached.timestamp < RULES_CACHE_TTL_MS) {
-        const stat = await fs.promises.stat(rulesPath).catch(() => null)
-        if (stat?.mtimeMs === cached.mtimeMs) {
+        const stat = await fs.promises.lstat(rulesPath).catch(() => null)
+        if (stat?.isFile() === true && stat.mtimeMs === cached.mtimeMs) {
             cachedRulesMap.delete(rulesPath)
             cachedRulesMap.set(rulesPath, cached)
             return {
@@ -240,10 +240,27 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
         if (typeof stat.isFile === 'function' && !stat.isFile()) {
             throw new Error('Rules path is not a regular file')
         }
-        if (stat.size > 1024 * 1024) {
+        const maxBytes = 1024 * 1024
+        if (stat.size > maxBytes) {
             throw new Error('Rules file exceeds 1MB limit')
         }
-        const content = await file.readFile('utf8')
+        const initialAlloc = Math.min(maxBytes + 1, Math.max(stat.size + 1, 1))
+        const buf = Buffer.allocUnsafe(initialAlloc)
+        const { bytesRead } = await file.read(buf, 0, initialAlloc, 0)
+        if (bytesRead > maxBytes) {
+            throw new Error('Rules file exceeds 1MB limit')
+        }
+        let content: string
+        if (bytesRead === initialAlloc && initialAlloc < maxBytes + 1) {
+            const extraBuf = Buffer.allocUnsafe(maxBytes + 1 - bytesRead)
+            const { bytesRead: extraRead } = await file.read(extraBuf, 0, extraBuf.length, bytesRead)
+            if (bytesRead + extraRead > maxBytes) {
+                throw new Error('Rules file exceeds 1MB limit')
+            }
+            content = Buffer.concat([buf.subarray(0, bytesRead), extraBuf.subarray(0, extraRead)]).toString('utf8')
+        } else {
+            content = buf.subarray(0, bytesRead).toString('utf8')
+        }
         const mtimeMs = typeof stat.mtimeMs === 'number' ? stat.mtimeMs : Date.now()
         entry = {
             content,

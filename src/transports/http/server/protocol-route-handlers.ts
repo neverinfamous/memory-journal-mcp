@@ -231,8 +231,10 @@ export function createStatefulGetHandler(
             }
             if (!verifySessionOwner(res, sid)) return
             if (
-                (req.path === '/mcp' || req.path === '/mcp/') &&
-                transport instanceof LegacySSEServerTransport
+                ((req.path === '/mcp' || req.path === '/mcp/') &&
+                    transport instanceof LegacySSEServerTransport) ||
+                ((req.path === '/sse' || req.path === '/sse/') &&
+                    !(transport instanceof LegacySSEServerTransport))
             ) {
                 res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
                 return

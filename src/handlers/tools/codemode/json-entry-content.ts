@@ -129,7 +129,7 @@ export function copyOptionalEntryFields(
     if (projNum !== undefined) entryParams['project_number'] = projNum
     else if (isUpdate && firstDefinedAlias(target, undefined, PROJECT_NUMBER_KEYS) === null) entryParams['project_number'] = null
     for (const [outKey, aliases, nonBlank, nullableOnUpdate] of [
-        ['target_workspace_id', ['target_workspace_id', 'targetWorkspaceId'], true, false],
+        ['target_workspace_id', ['target_workspace_id', 'targetWorkspaceId'], false, false],
         ['session_id', ['session_id', 'sessionId'], false, true],
         ['validation_status', ['validation_status', 'validationStatus'], false, false],
         ['significance_type', ['significance_type', 'significanceType'], false, true],

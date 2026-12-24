@@ -46,10 +46,8 @@ const PROJECT_CREATE_METHODS = new Set(['create', 'createproject', 'register', '
 const PROJECT_DELETE_METHODS = new Set([
     'delete',
     'deleteproject',
-    'deleteall',
     'remove',
     'removeproject',
-    'removeall',
 ])
 const TAG_LIST_METHODS = new Set([
     'list',

@@ -5,6 +5,7 @@
  */
 
 import { parseToolFilter } from '../filtering/tool-filter.js'
+import { logger } from './logger.js'
 import { DEFAULT_BRIEFING_CONFIG, type BriefingConfig } from '../handlers/resources/briefing-config.js'
 import type { ProjectRegistryEntry } from '../types/index.js'
 import {
@@ -206,7 +207,11 @@ function resolveEffectiveScopePair(
             workspaceId: paired.workspaceId,
             projectNumber: typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
         }
-    } catch {
+    } catch (err: unknown) {
+        logger.warning('Failed to pair derived default scope; retaining unvalidated candidate', {
+            module: 'ConfigManager',
+            error: err instanceof Error ? err.message : String(err),
+        })
         return {
             workspaceId: strippedCandidate.defaultWorkspaceId,
             projectNumber: strippedCandidate.defaultProjectNumber,

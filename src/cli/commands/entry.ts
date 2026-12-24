@@ -130,10 +130,10 @@ export function linkCliEntryRelationships(
         workspaceId,
         projectNumber
     )
-    return warnings.map((msg, idx) => {
+    return warnings.map((msg) => {
         const parsed = parseLinkWarning(msg)
         return {
-            target_id: parsed !== null ? parsed.targetId : (linkRequests[idx]?.targetId ?? 0),
+            target_id: parsed !== null ? parsed.targetId : 0,
             error: parsed !== null ? parsed.error : msg,
         }
     })

@@ -167,7 +167,8 @@ export function createAuthMiddleware(
             const hashInput = `${authToken}:${clientIp}`
             const identityHash = createHash('sha256').update(hashInput).digest('hex').substring(0, 12)
             const identity = `bearer-${identityHash}`
-            const scopesCopy = [...defaultScopes]
+            const scopesCopy: string[] = [...defaultScopes]
+            Object.freeze(scopesCopy)
             cached = Object.freeze({
                 auth: Object.freeze({
                     sub: identity,

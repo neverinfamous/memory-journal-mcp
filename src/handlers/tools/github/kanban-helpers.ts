@@ -306,7 +306,7 @@ export async function handleMoveKanbanItem(
         )
         if (!statusOption) {
             return {
-                success: false, error: `Status "${trimmedTargetStatus}" not found`,
+                success: false, error: `Status "${fenceUntrustedInline(trimmedTargetStatus)}" not found`,
                 availableStatuses: board.statusOptions.map((o) => fenceKanbanStatus(o.name)),
                 code: 'VALIDATION_ERROR', category: 'validation',
                 suggestion: 'Use one of the available status column names.', recoverable: true,

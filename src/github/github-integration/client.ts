@@ -115,6 +115,7 @@ export class GitHubClient {
         const gitOptions: Partial<simpleGitImport.SimpleGitOptions> = {
             baseDir: effectiveDir,
             binary: ['git', '--no-optional-locks'],
+            config: ['core.fsmonitor=false'],
         }
         this.git = simpleGit(gitOptions)
 
@@ -127,12 +128,22 @@ export class GitHubClient {
             // Passively capture rate limit state from all REST API responses
             this.octokit.hook.after('request', (response) => {
                 const headers = response.headers
-                if (headers['x-ratelimit-remaining'] !== undefined) {
+                const limitNum = Number(headers['x-ratelimit-limit'])
+                const remainingNum = Number(headers['x-ratelimit-remaining'])
+                const usedNum = Number(headers['x-ratelimit-used'])
+                const resetNum = Number(headers['x-ratelimit-reset'])
+                if (
+                    headers['x-ratelimit-remaining'] !== undefined &&
+                    Number.isFinite(limitNum) &&
+                    Number.isFinite(remainingNum) &&
+                    Number.isFinite(usedNum) &&
+                    Number.isFinite(resetNum)
+                ) {
                     this.latestRateLimit = {
-                        limit: Number(headers['x-ratelimit-limit']),
-                        remaining: Number(headers['x-ratelimit-remaining']),
-                        used: Number(headers['x-ratelimit-used']),
-                        reset: Number(headers['x-ratelimit-reset']),
+                        limit: limitNum,
+                        remaining: remainingNum,
+                        used: usedNum,
+                        reset: resetNum,
                         resource: String(headers['x-ratelimit-resource'] ?? 'core'),
                         capturedAt: new Date().toISOString(),
                     }
@@ -160,19 +171,7 @@ export class GitHubClient {
     }
 
     getCached(key: string): unknown {
-        const normalizedKey = this.normalizeCacheKey(key)
-        const entry = this.apiCache.get(normalizedKey)
-        if (entry && Date.now() - entry.timestamp < CACHE_TTL_MS) {
-            // Map iteration order is insertion order: delete and re-set to make it newest (LRU)
-            this.apiCache.delete(normalizedKey)
-            this.apiCache.set(normalizedKey, entry)
-            return entry.data
-        }
-        if (entry) {
-            this.totalCacheBytes -= entry.sizeBytes
-            this.apiCache.delete(normalizedKey)
-        }
-        return undefined
+        return this.getCachedWithTtl(key, CACHE_TTL_MS)
     }
 
     getCachedWithTtl(key: string, ttlMs: number): unknown {
@@ -196,8 +195,13 @@ export class GitHubClient {
         let sizeBytes: number
         try {
             sizeBytes = estimateSerializedBytes(data, this.MAX_ENTRY_BYTES + 1)
-        } catch {
-            sizeBytes = 1024 // Fallback rough estimate
+        } catch (err: unknown) {
+            logger.debug('Skipping GitHub API cache insert: failed to estimate serialized size', {
+                module: 'GitHub',
+                key: normalizedKey,
+                error: err instanceof Error ? err.message : String(err),
+            })
+            return
         }
 
         if (sizeBytes > this.MAX_ENTRY_BYTES) {

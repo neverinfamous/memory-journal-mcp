@@ -9,6 +9,7 @@ import type { ToolContext } from '../../../types/index.js'
 import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     resolveWorkspaceFromFilePath,
     sanitizeScopeConfigForNetwork,
@@ -89,13 +90,56 @@ export function isValidGitHubRepoSlug(value: string): boolean {
     )
 }
 
-const GITHUB_HTTPS_URL_RE = /^https?:\/\/([^/]+)\/([^/]+)\/([^/?#]+?)(?:\.git)?(?:[/?#].*)?$/i
-const GITHUB_SSH_URL_RE = /^ssh:\/\/git@([^/]+)\/([^/]+)\/([^/?#]+?)(?:\.git)?(?:\/.*)?$/i
 const GITHUB_SCP_SSH_RE = /^git@([^:]+):([^/]+)\/([^/\s]+?)(?:\.git)?$/i
 
 function isTrustedGitHubHost(host: string): boolean {
     const lower = host.replace(/:\d+$/, '').toLowerCase()
     return lower === 'github.com' || lower === 'www.github.com'
+}
+
+function parseGitHubUrl(trimmed: string): ParsedRepoSlug | undefined {
+    const lower = trimmed.toLowerCase()
+    if (lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('ssh://')) {
+        let parsed: URL
+        try {
+            parsed = new URL(trimmed)
+        } catch {
+            return { invalidPath: true, rawInput: trimmed }
+        }
+        if (lower.startsWith('ssh://') && parsed.username !== 'git') {
+            return { invalidPath: true, rawInput: trimmed }
+        }
+        if (!lower.startsWith('ssh://') && (parsed.username !== '' || parsed.password !== '')) {
+            return { invalidPath: true, rawInput: trimmed }
+        }
+        const segments = parsed.pathname.split('/').filter(Boolean)
+        const owner = segments[0]
+        const repoRaw = segments[1]
+        const parsedRepo = repoRaw?.replace(/\.git$/i, '')
+        if (
+            !isTrustedGitHubHost(parsed.hostname) ||
+            !owner ||
+            !parsedRepo ||
+            !isValidGitHubSlugPart(owner) ||
+            !isValidGitHubSlugPart(parsedRepo)
+        ) {
+            return { invalidPath: true, rawInput: trimmed }
+        }
+        return { owner, repo: parsedRepo, rawInput: trimmed }
+    }
+    const scpMatch = GITHUB_SCP_SSH_RE.exec(trimmed)
+    if (scpMatch?.[1] && scpMatch[2] && scpMatch[3]) {
+        const parsedRepo = scpMatch[3].replace(/\.git$/i, '')
+        if (
+            !isTrustedGitHubHost(scpMatch[1]) ||
+            !isValidGitHubSlugPart(scpMatch[2]) ||
+            !isValidGitHubSlugPart(parsedRepo)
+        ) {
+            return { invalidPath: true, rawInput: trimmed }
+        }
+        return { owner: scpMatch[2], repo: parsedRepo, rawInput: trimmed }
+    }
+    return undefined
 }
 
 /**
@@ -107,25 +151,8 @@ export function parseRepoSlug(repo?: string): ParsedRepoSlug {
     const trimmed = repo.trim()
     if (trimmed === '') return {}
 
-    const urlMatch =
-        GITHUB_HTTPS_URL_RE.exec(trimmed) ??
-        GITHUB_SSH_URL_RE.exec(trimmed) ??
-        GITHUB_SCP_SSH_RE.exec(trimmed)
-    if (urlMatch?.[1] && urlMatch[2] && urlMatch[3]) {
-        const parsedRepo = urlMatch[3].replace(/\.git$/i, '')
-        if (
-            !isTrustedGitHubHost(urlMatch[1]) ||
-            !isValidGitHubSlugPart(urlMatch[2]) ||
-            !isValidGitHubSlugPart(parsedRepo)
-        ) {
-            return { invalidPath: true, rawInput: trimmed }
-        }
-        return {
-            owner: urlMatch[2],
-            repo: parsedRepo,
-            rawInput: trimmed,
-        }
-    }
+    const urlResult = parseGitHubUrl(trimmed)
+    if (urlResult !== undefined) return urlResult
 
     const isFilesystemPath =
         /^[a-zA-Z]:[/\\]|^[/\\]|^\.\.?[/\\]|^\.\.?$/.test(trimmed) || trimmed.includes('\\')
@@ -390,7 +417,7 @@ export function resolveGitHubRegistryScope(
             slug,
             registry,
             inputWorkspaceId,
-            safeCfg?.runtime?.networkTransport === true
+            isEffectiveNetworkTransport(context.config?.runtime)
         )
         if ('error' in fsRes) return fsRes
         fsMatchedKey = fsRes.key

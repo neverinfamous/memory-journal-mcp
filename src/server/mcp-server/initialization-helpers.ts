@@ -75,6 +75,9 @@ export async function runStartupAutoPrune(
             : {}),
     })
     if (pruneResult.aborted === true) {
+        if (pruneResult.alreadyInProgress === true) {
+            throw new Error('Auto-prune aborted because another prune operation is already in progress')
+        }
         throw new Error('Auto-prune aborted because the pre-prune backup failed')
     }
     logger.info('Auto-prune completed', {

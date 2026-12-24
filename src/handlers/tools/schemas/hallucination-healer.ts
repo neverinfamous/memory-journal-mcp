@@ -294,10 +294,18 @@ export function healAgentHallucinations(val: unknown): unknown {
     const isBound = hasActiveProjectRegistry()
     const rawReg = isBound ? getActiveProjectRegistry() : undefined
     const regKey = isBound ? (rawReg ?? NO_AGENT_REGISTRY) : UNBOUND_AGENT_REGISTRY
-    if (UNMODIFIED_AGENT_HEAL_CACHE.get(val) === regKey) return val
+    const envWorkspace = process.env['MCP_WORKSPACE_ID']
+    if (
+        (val['workspace_id'] !== undefined || envWorkspace === undefined) &&
+        UNMODIFIED_AGENT_HEAL_CACHE.get(val) === regKey
+    ) {
+        return val
+    }
     // [INVARIANT] Unbound registry state (`!isBound`) fails closed by passing `hasRegistry = true` (requiring `project_number` alongside `workspace_id`) so callers never skip `loadProjectRegistryFromConfig()`, and stays keyed on `UNBOUND_AGENT_REGISTRY` distinct from `NO_AGENT_REGISTRY` in `UNMODIFIED_AGENT_HEAL_CACHE`.
     if (isCanonicalDirectAgentRecord(val, rawReg !== undefined || !isBound)) {
-        UNMODIFIED_AGENT_HEAL_CACHE.set(val, regKey)
+        if (val['workspace_id'] !== undefined || envWorkspace === undefined) {
+            UNMODIFIED_AGENT_HEAL_CACHE.set(val, regKey)
+        }
         return val
     }
 

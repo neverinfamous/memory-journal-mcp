@@ -292,7 +292,7 @@ function parseInsert(cleanSql: string, args: unknown[]): ParsedSql {
 
 function parseWhereOnly(cleanSql: string, args: unknown[], action: 'delete' | 'get_by_id'): ParsedSql {
     if (action === 'get_by_id') {
-        const fromIdx = cleanSql.search(/\bFROM\b/i)
+        const fromIdx = findTopLevelSqlKeyword(cleanSql, 'FROM')
         const selectSlice = fromIdx >= 0 ? cleanSql.slice(0, fromIdx) : cleanSql
         if (/\b(?:COUNT|SUM|AVG|MIN|MAX)\s*\(/i.test(selectSlice)) return UNMAPPED
     }

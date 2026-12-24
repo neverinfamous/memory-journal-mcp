@@ -226,6 +226,7 @@ export function buildCrossSessionBridgesSql(tsClause: string): string {
             WHERE deleted_at IS NULL
               AND session_id IS NOT NULL
               AND session_id > ''
+              AND LENGTH(TRIM(session_id)) > 0
               AND session_id NOT IN ('default', 'session-default')${tsClause}
             GROUP BY session_id, workspace_id
         )

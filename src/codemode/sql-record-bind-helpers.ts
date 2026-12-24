@@ -113,9 +113,28 @@ export function assignColumn(payload: Record<string, unknown>, column: string, v
             payload['tags'] = tags
             return true
         }
-        case 'is_personal':
-            payload['is_personal'] = val === true || val === 1 || val === '1' || val === 'true'
-            return true
+        case 'is_personal': {
+            if (typeof val === 'boolean') {
+                payload['is_personal'] = val
+                return true
+            }
+            if (val === 0 || val === 1) {
+                payload['is_personal'] = val === 1
+                return true
+            }
+            if (typeof val === 'string') {
+                const norm = val.trim().toLowerCase()
+                if (norm === '1' || norm === 'true') {
+                    payload['is_personal'] = true
+                    return true
+                }
+                if (norm === '0' || norm === 'false') {
+                    payload['is_personal'] = false
+                    return true
+                }
+            }
+            return false
+        }
         default:
             return false
     }

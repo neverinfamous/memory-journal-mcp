@@ -133,7 +133,12 @@ export async function searchSingleFileAsync(
     options: SearchDirectoryOptions
 ): Promise<GrepMatch[]> {
     const results: GrepMatch[] = []
-    const maxResults = typeof options.maxResults === 'number' ? options.maxResults : 500
+    const maxResults =
+        typeof options.maxResults === 'number' &&
+        Number.isSafeInteger(options.maxResults) &&
+        options.maxResults > 0
+            ? options.maxResults
+            : 500
     const isRegex = options.isRegex === true
     const matcher = buildMatcher(query, options)
     const fileMatcher = compileFilePatternMatcher(options.filePattern)
@@ -215,7 +220,12 @@ export async function searchDirectoryAsync(
     options: SearchDirectoryOptions
 ): Promise<GrepMatch[]> {
     const results: GrepMatch[] = []
-    const maxResults = typeof options.maxResults === 'number' ? options.maxResults : 500
+    const maxResults =
+        typeof options.maxResults === 'number' &&
+        Number.isSafeInteger(options.maxResults) &&
+        options.maxResults > 0
+            ? options.maxResults
+            : 500
     const isRegex = options.isRegex === true
     const matcher = buildMatcher(query, options)
     const fileMatcher = compileFilePatternMatcher(options.filePattern)
@@ -320,7 +330,12 @@ export function searchDirectory(
     options: SearchDirectoryOptions
 ): GrepMatch[] {
     const results: GrepMatch[] = []
-    const maxResults = typeof options.maxResults === 'number' ? options.maxResults : 500
+    const maxResults =
+        typeof options.maxResults === 'number' &&
+        Number.isSafeInteger(options.maxResults) &&
+        options.maxResults > 0
+            ? options.maxResults
+            : 500
     const isRegex = options.isRegex === true
     const matcher = buildMatcher(query, options)
     const fileMatcher = compileFilePatternMatcher(options.filePattern)

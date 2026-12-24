@@ -16,7 +16,7 @@ export function toSafeGitHubError(error: unknown): string {
 
 const GITHUB_NOT_FOUND_RE = /not found|could not resolve|could not be found/i
 
-function isGitHubNotFoundError(error: unknown): boolean {
+export function isGitHubNotFoundError(error: unknown): boolean {
     if (GITHUB_NOT_FOUND_RE.test(toSafeGitHubError(error))) {
         return true
     }

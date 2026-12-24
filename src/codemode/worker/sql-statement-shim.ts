@@ -45,6 +45,7 @@ const ACTION_TARGETS: Record<string, [group: string, camel: string, snake: strin
     ],
     get_by_id: [['core', 'getEntryById', 'get_entry_by_id']],
 }
+Object.setPrototypeOf(ACTION_TARGETS, null)
 
 export interface PreparedStatementShim {
     run: (...args: unknown[]) => unknown

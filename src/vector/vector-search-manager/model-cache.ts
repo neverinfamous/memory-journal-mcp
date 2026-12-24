@@ -119,12 +119,34 @@ export function resolveEmbeddingCacheDir(dbPath: string | undefined): string {
     return path.join(os.homedir(), '.cache', 'huggingface')
 }
 
+function resolveSafeModelPaths(
+    cacheDir: string,
+    modelName: string
+): { onnxPath: string; configPath: string } | null {
+    if (modelName === '' || modelName.includes('\\')) return null
+    const modelParts = modelName.split('/')
+    for (const part of modelParts) {
+        if (part === '' || part === '.' || part === '..' || /^[a-zA-Z]:$/.test(part)) {
+            return null
+        }
+    }
+    const resolvedCacheDir = path.resolve(cacheDir)
+    const modelDir = path.resolve(resolvedCacheDir, ...modelParts)
+    const rel = path.relative(resolvedCacheDir, modelDir)
+    if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+        return null
+    }
+    return {
+        onnxPath: path.join(modelDir, 'onnx', 'model.onnx'),
+        configPath: path.join(modelDir, 'config.json'),
+    }
+}
+
 export function isModelCachedOnDisk(cacheDir: string, modelName: string): boolean {
     try {
-        const modelParts = modelName.split('/')
-        const onnxPath = path.join(cacheDir, ...modelParts, 'onnx', 'model.onnx')
-        const configPath = path.join(cacheDir, ...modelParts, 'config.json')
-        return fs.existsSync(onnxPath) && fs.existsSync(configPath)
+        const paths = resolveSafeModelPaths(cacheDir, modelName)
+        if (paths === null) return false
+        return fs.existsSync(paths.onnxPath) && fs.existsSync(paths.configPath)
     } catch (err) {
         logger.debug('Failed to check whether embedding model is cached on disk', {
             module: 'VectorSearch',
@@ -138,10 +160,9 @@ export function isModelCachedOnDisk(cacheDir: string, modelName: string): boolea
 
 export async function isModelCachedOnDiskAsync(cacheDir: string, modelName: string): Promise<boolean> {
     try {
-        const modelParts = modelName.split('/')
-        const onnxPath = path.join(cacheDir, ...modelParts, 'onnx', 'model.onnx')
-        const configPath = path.join(cacheDir, ...modelParts, 'config.json')
-        await Promise.all([fs.promises.access(onnxPath), fs.promises.access(configPath)])
+        const paths = resolveSafeModelPaths(cacheDir, modelName)
+        if (paths === null) return false
+        await Promise.all([fs.promises.access(paths.onnxPath), fs.promises.access(paths.configPath)])
         return true
     } catch (err: unknown) {
         const code: unknown =
@@ -171,14 +192,18 @@ export async function loadPipelineWithRetry(
     attempt = 1,
     maxAttempts = 5
 ): Promise<unknown> {
+    const initialAllowRemote = transformersModule.env['allowRemoteModels']
+    let succeeded = false
     try {
         // [INVARIANT] Transient EPERM/EBUSY/EACCES retries briefly enable allowRemoteModels to repair partial caches, then re-lock once cached.
         if (attempt > 1 && (cachedLocally || (await isModelCachedOnDiskAsync(cacheDir, modelName)))) {
             transformersModule.env['allowRemoteModels'] = false
         }
-        return await transformersModule.pipeline('feature-extraction', modelName, {
+        const result = await transformersModule.pipeline('feature-extraction', modelName, {
             dtype: 'fp32',
         })
+        succeeded = true
+        return result
     } catch (pipelineErr) {
         if (attempt < maxAttempts && isTransientFileLockError(pipelineErr)) {
             transformersModule.env['allowRemoteModels'] = true
@@ -186,7 +211,7 @@ export async function loadPipelineWithRetry(
                 const timer = setTimeout(r, MODEL_LOAD_RETRY_DELAY_MS * attempt)
                 timer.unref()
             })
-            return loadPipelineWithRetry(
+            const retryResult = await loadPipelineWithRetry(
                 transformersModule,
                 modelName,
                 cacheDir,
@@ -194,8 +219,14 @@ export async function loadPipelineWithRetry(
                 attempt + 1,
                 maxAttempts
             )
+            succeeded = true
+            return retryResult
         }
         throw pipelineErr
+    } finally {
+        if (!succeeded && attempt === 1) {
+            transformersModule.env['allowRemoteModels'] = initialAllowRemote
+        }
     }
 }
 

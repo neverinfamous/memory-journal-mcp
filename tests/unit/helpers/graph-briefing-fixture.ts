@@ -42,10 +42,26 @@ export interface GraphBriefingFixture {
 export async function createGraphBriefingFixture(): Promise<GraphBriefingFixture> {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-graph-pivots-'))
     const db = new DatabaseAdapter(':memory:')
-    await db.initialize()
     const teamDb = new DatabaseAdapter(':memory:')
-    await teamDb.initialize()
-    teamDb.applyTeamSchema()
+    const cleanup = (): void => {
+        try {
+            try {
+                db.close()
+            } finally {
+                teamDb.close()
+            }
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+    }
+    try {
+        await db.initialize()
+        await teamDb.initialize()
+        teamDb.applyTeamSchema()
+    } catch (err) {
+        cleanup()
+        throw err
+    }
     const runtime = new ServerRuntime()
     const projectRegistry = {
         'test-ws': { path: tmpDir, project_number: 5 },

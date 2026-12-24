@@ -9,6 +9,7 @@ import type { RpcRequest, RpcResponse } from '../types.js'
 import { unwrapResultProxy } from '../worker-result-proxy.js'
 import type { ExecutionLifecycleState } from './sandbox-globals.js'
 import { createScopedRpcCall } from './nested-exec-runner.js'
+import { isCrossRealmError } from './script-and-metadata-cache.js'
 
 import {
     arrayBufferByteLengthDesc,
@@ -331,7 +332,7 @@ function deepUnwrapResultProxies(
     if (utilTypes.isSet(unwrapped)) {
         return unwrapSetContainer(unwrapped, seen, depth, budget)
     }
-    if (Error.isError(unwrapped)) {
+    if (isCrossRealmError(unwrapped)) {
         return budgetAndRecurseError(unwrapped, seen, depth, budget)
     }
     return unwrapPlainObject(unwrapped, seen, depth, budget)

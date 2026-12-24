@@ -3,6 +3,7 @@ import { TRAFFIC_CACHE_TTL_MS } from './client.js'
 import type { GitHubClient } from './client.js'
 import type { RepoStats, TrafficData, TrafficReferrer, PopularPath } from '../../types/index.js'
 import {
+    clampPositiveLimit,
     isCachedPopularPathsOrNull,
     isCachedRepoStatsOrNull,
     isCachedTrafficDataOrNull,
@@ -109,10 +110,12 @@ export class InsightsManager {
             return null
         }
 
+        if (Number.isFinite(limit) && limit <= 0) return []
+        const cappedLimit = clampPositiveLimit(limit, 5, 100)
         const cacheKey = `referrers:${owner}:${repo}`
         const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS)
         if (isCachedTrafficReferrersOrNull(cached)) {
-            return cached === null ? null : cached.slice(0, limit)
+            return cached === null ? null : cached.slice(0, cappedLimit)
         }
 
         try {
@@ -125,7 +128,7 @@ export class InsightsManager {
             }))
 
             this.client.setCache(cacheKey, result)
-            return result.slice(0, limit)
+            return result.slice(0, cappedLimit)
         } catch (error) {
             if (
                 error instanceof Error &&
@@ -148,10 +151,12 @@ export class InsightsManager {
             return null
         }
 
+        if (Number.isFinite(limit) && limit <= 0) return []
+        const cappedLimit = clampPositiveLimit(limit, 5, 100)
         const cacheKey = `paths:${owner}:${repo}`
         const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS)
         if (isCachedPopularPathsOrNull(cached)) {
-            return cached === null ? null : cached.slice(0, limit)
+            return cached === null ? null : cached.slice(0, cappedLimit)
         }
 
         try {
@@ -165,7 +170,7 @@ export class InsightsManager {
             }))
 
             this.client.setCache(cacheKey, result)
-            return result.slice(0, limit)
+            return result.slice(0, cappedLimit)
         } catch (error) {
             if (
                 error instanceof Error &&

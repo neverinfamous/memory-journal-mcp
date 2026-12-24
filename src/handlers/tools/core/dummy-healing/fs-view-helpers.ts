@@ -10,15 +10,23 @@ export const MAX_LIST_DIR_ENTRIES = 10_000
  */
 export function sliceViewedFileLines(content: string, rawArgs: Record<string, unknown>): string {
     const startLine =
-        typeof rawArgs['start_line'] === 'number'
+        typeof rawArgs['start_line'] === 'number' &&
+        Number.isSafeInteger(rawArgs['start_line']) &&
+        rawArgs['start_line'] >= 1
             ? rawArgs['start_line']
-            : typeof rawArgs['StartLine'] === 'number'
+            : typeof rawArgs['StartLine'] === 'number' &&
+                Number.isSafeInteger(rawArgs['StartLine']) &&
+                rawArgs['StartLine'] >= 1
               ? rawArgs['StartLine']
               : undefined
     const endLine =
-        typeof rawArgs['end_line'] === 'number'
+        typeof rawArgs['end_line'] === 'number' &&
+        Number.isSafeInteger(rawArgs['end_line']) &&
+        rawArgs['end_line'] >= 1
             ? rawArgs['end_line']
-            : typeof rawArgs['EndLine'] === 'number'
+            : typeof rawArgs['EndLine'] === 'number' &&
+                Number.isSafeInteger(rawArgs['EndLine']) &&
+                rawArgs['EndLine'] >= 1
               ? rawArgs['EndLine']
               : undefined
     if (startLine === undefined && endLine === undefined) return content

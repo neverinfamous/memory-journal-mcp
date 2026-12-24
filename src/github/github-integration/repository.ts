@@ -4,7 +4,12 @@ import { sanitizeRemoteUrl } from '../../utils/security-utils.js'
 import type { GitHubClient } from './client.js'
 import type { RepoInfo, LocalGitStatus } from './types.js'
 import type { GitHubWorkflowRun } from '../../types/index.js'
-import { extractCachedLimitedSlice, isCachedRepoInfo, isCachedWorkflowRuns } from './cache-helpers.js'
+import {
+    clampPositiveLimit,
+    extractCachedLimitedSlice,
+    isCachedRepoInfo,
+    isCachedWorkflowRuns,
+} from './cache-helpers.js'
 
 function normalizeWorkflowStatus(status: string | null): GitHubWorkflowRun['status'] {
     switch (status) {
@@ -40,7 +45,7 @@ function extractResolvedIssueNumbers(messages: string[]): number[] {
         if (!message.includes('#')) continue
         for (const match of message.matchAll(RESOLVES_ISSUE_PATTERN)) {
             const num = parseInt(match[1] ?? '', 10)
-            if (!isNaN(num)) {
+            if (Number.isSafeInteger(num) && num > 0) {
                 seen.add(num)
             }
         }
@@ -103,8 +108,8 @@ export class RepositoryManager {
         if (remoteUrl.startsWith('git@github.com:')) {
             const pathPart = remoteUrl.replace('git@github.com:', '').replace(/\.git$/i, '')
             const parts = pathPart.split('/')
-            if (parts.length >= 2) {
-                return { owner: parts[0] ?? null, repo: parts[1] ?? null }
+            if (parts.length === 2 && parts[0] && parts[1]) {
+                return { owner: parts[0], repo: parts[1] }
             }
         }
 
@@ -113,8 +118,8 @@ export class RepositoryManager {
             if (url.hostname === 'github.com' || url.hostname === 'www.github.com') {
                 const path = url.pathname.replace(/\.git$/i, '').replace(/^\//, '')
                 const parts = path.split('/')
-                if (parts.length >= 2) {
-                    return { owner: parts[0] ?? null, repo: parts[1] ?? null }
+                if (parts.length === 2 && parts[0] && parts[1]) {
+                    return { owner: parts[0], repo: parts[1] }
                 }
             }
         } catch (parseError) {
@@ -139,7 +144,7 @@ export class RepositoryManager {
             throw new Error('GitHub API not available')
         }
 
-        const cappedLimit = Math.min(Math.max(1, limit), 100)
+        const cappedLimit = clampPositiveLimit(limit, 10, 100)
         const cacheKey = `workflows:${owner}:${repo}`
         const cached = extractCachedLimitedSlice(
             this.client.getCached(cacheKey),

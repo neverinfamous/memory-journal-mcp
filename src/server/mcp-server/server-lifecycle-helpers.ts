@@ -99,7 +99,9 @@ export function registerConfigChangeListener(params: {
     configManager.on('changed', (newConfig: DynamicConfig) => {
         clearBriefingAssuranceCache()
         const isNetwork =
-            params.options.transport === 'http' || baseConfig.runtime?.networkTransport === true
+            params.options.transport === 'http' ||
+            params.options.statelessHttp === true ||
+            baseConfig.runtime?.networkTransport === true
         const nextBriefing = resolveActiveBriefingConfig(
             newConfig.briefingConfig,
             allowedIoRoots,

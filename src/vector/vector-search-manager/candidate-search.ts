@@ -412,7 +412,6 @@ export async function runEntryIdVectorLookup(opts: {
     generateEmbedding: (text: string) => Promise<Float32Array>
     embedBatch?: (chunks: readonly string[]) => Promise<Float32Array[]>
     isDisposed: () => boolean
-    isInitialized?: () => boolean
     disposedErrorMessage: string
     persistVector: (entryId: number, embedding: Float32Array) => Promise<void>
 }): Promise<SemanticSearchResult[]> {

@@ -170,8 +170,6 @@ export function compactOversizedResult(
             for (let i = 0; i < maxErrKeys; i++) {
                 const k = errKeys[i]
                 if (k === undefined || k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
-                consumeCompactionBudget(budget)
-                consumeCompactionKeyBytes(budget, k)
                 const errProp: unknown = Reflect.get(val, k)
                 if (typeof errProp === 'function') continue
                 errObj[k] = errProp

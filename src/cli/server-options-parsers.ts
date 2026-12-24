@@ -21,6 +21,7 @@ import {
 } from '../utils/project-registry-guards.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { createNullProtoRecord } from '../utils/type-guards.js'
+import { isSafeCliPath } from '../utils/config-file-safety.js'
 import {
     hasTrailingDotOrSpaceSegment,
     hasUncOrWinDevicePrefix,
@@ -35,7 +36,7 @@ function isNodeErrorCode(err: unknown, code: string): boolean {
 
 function assertAdditionalTeamDbPathSafe(rawPath: string): void {
     if (
-        rawPath.includes('\0') ||
+        !isSafeCliPath(rawPath) ||
         rawPath.split(/[\\/]/).includes('..') ||
         hasUncOrWinDevicePrefix(rawPath, []) ||
         hasUnsafeAdsColon(rawPath) ||
@@ -295,7 +296,7 @@ export function parseAllowedIoRootsOption(
                     throw new Error('All paths must be absolute and at most 4096 characters')
                 }
                 if (
-                    p.includes('\0') ||
+                    !isSafeCliPath(p) ||
                     p.split(/[\\/]/).includes('..') ||
                     hasUncOrWinDevicePrefix(p, []) ||
                     hasUnsafeAdsColon(p) ||

@@ -1,4 +1,7 @@
-import { classifyUseTestDbKey } from '../../utils/use-test-db-key.js'
+import {
+    classifyControlFlagAlias,
+    classifyUseTestDbKey,
+} from '../../utils/use-test-db-key.js'
 import { isRecord, healSessionSummaryContent, hasAccomplishedLikeHeader } from './shared-utils.js'
 
 const CREATE_METHODS = new Set([
@@ -225,6 +228,7 @@ function unwrapNestedEntryObject(obj: Record<string, unknown>): void {
     delete obj['entry']
     for (const [k, v] of Object.entries(nested)) {
         if (v === undefined) continue
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
         const testDbKind = classifyUseTestDbKey(k)
         if (testDbKind === 'overpadded') {
             obj[k] = v
@@ -241,7 +245,25 @@ function unwrapNestedEntryObject(obj: Record<string, unknown>): void {
             }
             continue
         }
-        if (obj[k] === undefined) obj[k] = v
+        const controlKind = classifyControlFlagAlias(k)
+        if (controlKind === 'overpadded') {
+            obj[k] = v
+            continue
+        }
+        if (controlKind !== 'none') {
+            const canonical = controlKind.canonical
+            if (obj[canonical] === undefined) {
+                obj[canonical] = v
+            } else if (obj[canonical] !== v) {
+                obj[`entry_${k}`] = v
+            }
+            continue
+        }
+        if (obj[k] === undefined) {
+            obj[k] = v
+        } else if (obj[k] !== v && !Object.hasOwn(obj, `entry_${k}`)) {
+            obj[`entry_${k}`] = v
+        }
     }
 }
 

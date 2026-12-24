@@ -10,6 +10,7 @@ import { isCachedKanbanBoardOrNull } from './cache-helpers.js'
 import {
     createGitHubProjectV2,
     type CreateProjectResult,
+    isGitHubNotFoundError,
     toSafeGitHubError,
 } from './project-create.js'
 import {
@@ -24,8 +25,7 @@ import {
 } from './project-id-lookup.js'
 
 function projectLookupMiss(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : String(error)
-    return /not found|could not resolve|could not be found/i.test(message)
+    return isGitHubNotFoundError(error)
 }
 
 const MAX_PROJECT_SOURCE_CACHE = 128

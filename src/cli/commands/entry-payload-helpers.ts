@@ -400,7 +400,7 @@ export function resolveScoresAndValidation(
         metadata['validation']
     const validationStatus = normalizeValidationStatus(valStatusRaw)
 
-    for (const cliSession of [options.sessionId, options.session_id]) {
+    for (const cliSession of [options.sessionId, options.session_id, options.session]) {
         if (typeof cliSession === 'string' && cliSession.trim() === '') {
             throw new ValidationError('Session ID cannot be blank.')
         }

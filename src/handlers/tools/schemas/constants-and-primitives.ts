@@ -113,24 +113,27 @@ export function coerceIntString(val: unknown): unknown {
 }
 
 /**
- * Strict schema for project_number validation.
+ * Strict required schema for project_number validation.
  */
-export const StrictProjectNumberSchema = z
-    .preprocess(
-        coerceIntString,
-        z
-            .number({
-                error:
-                    'Missing project_number. You MUST provide a valid project_number (e.g., 1) to associate this action with a specific project context.',
-            })
-            .int({
-                error: 'Invalid project_number. Expected a positive integer (e.g., 1).',
-            })
-            .positive({
-                error: 'Invalid project_number. Expected a positive integer (e.g., 1).',
-            })
-    )
-    .optional()
+export const RequiredProjectNumberSchema = z.preprocess(
+    coerceIntString,
+    z
+        .number({
+            error:
+                'Missing project_number. You MUST provide a valid project_number (e.g., 1) to associate this action with a specific project context.',
+        })
+        .int({
+            error: 'Invalid project_number. Expected a positive integer (e.g., 1).',
+        })
+        .positive({
+            error: 'Invalid project_number. Expected a positive integer (e.g., 1).',
+        })
+)
+
+/**
+ * Strict optional schema for project_number validation.
+ */
+export const StrictProjectNumberSchema = RequiredProjectNumberSchema.optional()
 
 /** Strict non-empty, non-whitespace string validator for handler boundaries. */
 export const strictNonBlankString = (fieldName: string, maxLen: number): z.ZodString =>

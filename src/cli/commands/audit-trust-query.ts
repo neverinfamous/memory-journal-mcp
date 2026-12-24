@@ -50,7 +50,10 @@ function readSafeOptionalDbPath(value: unknown, label: string): string | undefin
         throw new ValidationError(`Unsafe ${label} rejected.`)
     }
     if (value.trim() === '') return undefined
-    if (value !== ':memory:' && !isSafeCliPath(value)) {
+    if (value === ':memory:') {
+        throw new ValidationError(`${label} requires an on-disk SQLite file (':memory:' is not supported).`)
+    }
+    if (!isSafeCliPath(value)) {
         throw new ValidationError(`Unsafe ${label} rejected.`)
     }
     return value.trim()

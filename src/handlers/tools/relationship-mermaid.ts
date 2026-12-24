@@ -172,9 +172,7 @@ function renderEdgeLine(
     const arrow = Object.hasOwn(MERMAID_REL_SYMBOLS, edge.type)
         ? (MERMAID_REL_SYMBOLS[edge.type] ?? '-->')
         : '-->'
-    const safeEdgeType = stripFn(edge.type)
-        .replace(CONTROL_OR_LINE_SEP_RE, '_')
-        .replace(MERMAID_EDGE_TOKEN_RE, (ch) => MERMAID_EDGE_CHAR_MAP[ch] ?? ch)
+    const safeEdgeType = sanitizeMermaidEdgeText(edge.type, stripFn)
     return `    E${sanitizeMermaidNodeId(edge.from)} ${arrow}|${safeEdgeType}| E${sanitizeMermaidNodeId(edge.to)}`
 }
 

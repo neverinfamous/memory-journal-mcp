@@ -8,18 +8,22 @@ function isRecordObj(val: unknown): val is Record<string, unknown> {
 }
 
 function getDatabasePath(): string {
-    const envDbPath = process.env['MEMORY_JOURNAL_DB_PATH'] || process.env['DB_PATH']
+    const rawPrimary = process.env['MEMORY_JOURNAL_DB_PATH']?.trim()
+    const rawLegacy = process.env['DB_PATH']?.trim()
+    const envDbPath = rawPrimary && rawPrimary !== '' ? rawPrimary : rawLegacy && rawLegacy !== '' ? rawLegacy : undefined
     if (envDbPath) {
         return path.resolve(envDbPath)
     }
     try {
+        const cfgOverride = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
         const cfgPath =
-            process.env['MEMORY_JOURNAL_CONFIG'] ||
-            path.resolve(os.homedir(), '.gemini', 'config', 'memory-journal.config.json')
+            cfgOverride && cfgOverride !== ''
+                ? path.resolve(cfgOverride)
+                : path.resolve(os.homedir(), '.gemini', 'config', 'memory-journal.config.json')
         if (fs.existsSync(cfgPath)) {
             const parsed: unknown = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'))
             if (isRecordObj(parsed) && typeof parsed['dbPath'] === 'string' && parsed['dbPath'].trim() !== '') {
-                const resolvedCfgDb = path.resolve(parsed['dbPath'])
+                const resolvedCfgDb = path.resolve(path.dirname(cfgPath), parsed['dbPath'].trim())
                 if (fs.existsSync(resolvedCfgDb)) return resolvedCfgDb
             }
         }
@@ -161,12 +165,13 @@ function checkUnassignedEntries(): void {
         console.log(`✅ Workspace Isolation Check Passed: 0 unassigned or 'default' workspace entries found.`)
     } catch (err) {
         const msg = sanitizeScriptError(err, rawKey)
-        if (isStrict || Boolean(rawKey)) {
+        const isLikelyEncrypted = /not a database|encrypted/i.test(msg)
+        if (isStrict || Boolean(rawKey) || !isLikelyEncrypted) {
             console.error(`❌ Unassigned entry check failed on '${dbPath}': ${msg}`)
             process.exitCode = 1
             return
         }
-        console.log(`ℹ️ Unassigned entry check skipped (database encrypted or table unreadable): ${msg}`)
+        console.log(`ℹ️ Unassigned entry check skipped (database encrypted without key): ${msg}`)
     } finally {
         if (db.open) {
             db.close()

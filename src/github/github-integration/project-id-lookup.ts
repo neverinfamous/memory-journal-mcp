@@ -1,6 +1,7 @@
 import { logger } from '../../utils/logger.js'
 import type { GitHubClient } from './client.js'
 import { isCachedKanbanBoardOrNull } from './cache-helpers.js'
+import { isGitHubNotFoundError } from './project-create.js'
 import type { ProjectV2Data } from './kanban-columns.js'
 
 export type ProjectSourceKind = 'user' | 'repository' | 'organization'
@@ -110,8 +111,7 @@ const ORG_PROJECT_ID_QUERY = `
 `
 
 function projectLookupMiss(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : String(error)
-    return /not found|could not resolve|could not be found/i.test(message)
+    return isGitHubNotFoundError(error)
 }
 
 async function probeProjectIdSource(
@@ -164,8 +164,8 @@ export async function fetchProjectIdFromSources(
             return cachedProjectId
         }
         const cached = client.getCached(kanbanCacheKey)
-        if (isCachedKanbanBoardOrNull(cached)) {
-            return cached?.projectId ?? null
+        if (isCachedKanbanBoardOrNull(cached) && cached !== null) {
+            return cached.projectId
         }
     }
 

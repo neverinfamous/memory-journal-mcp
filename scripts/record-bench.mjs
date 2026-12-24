@@ -135,7 +135,7 @@ function assertContainedBenchmarkLogPath() {
   fs.mkdirSync(logDir, { recursive: true });
   const realDir = fs.realpathSync(logDir);
   const relDir = path.relative(realRoot, realDir);
-  if (relDir.startsWith('..') || path.isAbsolute(relDir)) {
+  if (relDir === '..' || relDir.startsWith(`..${path.sep}`) || path.isAbsolute(relDir)) {
     throw new Error(`Refusing to access benchmark log outside repository root: ${BENCHMARK_LOG_PATH}`);
   }
   const stat = fs.lstatSync(BENCHMARK_LOG_PATH, { throwIfNoEntry: false });

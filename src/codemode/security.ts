@@ -9,6 +9,7 @@
 import { DEFAULT_SECURITY_CONFIG, type SecurityConfig, type ValidationResult } from './types.js'
 import * as v8 from 'node:v8'
 import { stripCommentsAndStrings } from './security-stripper.js'
+import { MAX_ESTIMATE_DEPTH, estimateSerializedByteBounds } from './serialized-byte-bounds.js'
 
 export { stripCommentsAndStrings }
 
@@ -160,7 +161,7 @@ export class CodeModeSecurityManager {
      */
     checkRateLimit(clientId: string): boolean {
         const now = Date.now()
-        const windowMs = 60_000 // 1 minute window
+        const windowMs = RATE_LIMIT_WINDOW_MS
         const entry = this.rateLimits.get(clientId)
 
         if (!entry || now > entry.resetTime) {
@@ -238,23 +239,40 @@ export class CodeModeSecurityManager {
             try {
                 actualBytes = v8.serialize(result).length
             } catch {
-                // Fallback to safe JSON serialization if v8 encounters uncloneable data or cyclic references
-                const ancestors: object[] = []
-                actualBytes = Buffer.byteLength(
-                    JSON.stringify(result, function (this: unknown, _key: string, value: unknown): unknown {
-                        if (typeof value === 'bigint') return value.toString()
-                        if (typeof value === 'object' && value !== null) {
-                            const holderIdx =
-                                typeof this === 'object' && this !== null ? ancestors.lastIndexOf(this) : -1
-                            if (holderIdx !== -1) ancestors.length = holderIdx + 1
-                            else if (ancestors.length > 0) ancestors.length = 0
-                            if (ancestors.includes(value)) return '[Circular]'
-                            ancestors.push(value)
-                        }
-                        return value
-                    }) || '',
-                    'utf-8'
+                // Fallback to safe JSON serialization if v8 encounters uncloneable data or cyclic references.
+                // Enforce serialized depth/byte bound first so hostile deep/DAG objects cannot OOM JSON.stringify.
+                const bounded = estimateSerializedByteBounds(
+                    result,
+                    this.config.maxResultSize + 1,
+                    new Set(),
+                    0
                 )
+                if (bounded.exactBytes === null && bounded.overElements !== true && bounded.lowerBytes <= this.config.maxResultSize) {
+                    errors.push(
+                        `Result exceeds maximum nesting depth of ${String(MAX_ESTIMATE_DEPTH)}. Flatten the returned object.`
+                    )
+                    return { valid: false, errors }
+                }
+                if (bounded.lowerBytes > this.config.maxResultSize || bounded.overElements === true) {
+                    actualBytes = bounded.lowerBytes > this.config.maxResultSize ? bounded.lowerBytes : this.config.maxResultSize + 1
+                } else {
+                    const ancestors: object[] = []
+                    actualBytes = Buffer.byteLength(
+                        JSON.stringify(result, function (this: unknown, _key: string, value: unknown): unknown {
+                            if (typeof value === 'bigint') return value.toString()
+                            if (typeof value === 'object' && value !== null) {
+                                const holderIdx =
+                                    typeof this === 'object' && this !== null ? ancestors.lastIndexOf(this) : -1
+                                if (holderIdx !== -1) ancestors.length = holderIdx + 1
+                                else if (ancestors.length > 0) ancestors.length = 0
+                                if (ancestors.includes(value)) return '[Circular]'
+                                ancestors.push(value)
+                            }
+                            return value
+                        }) || '',
+                        'utf-8'
+                    )
+                }
             }
 
             if (actualBytes > this.config.maxResultSize) {

@@ -249,8 +249,6 @@ export function flattenFilterObject(result: Record<string, unknown>): void {
         if (k !== snakeK && Object.hasOwn(filterObj, snakeK) && filterObj[snakeK] !== undefined) {
             const siblingVal = filterObj[snakeK]
             if (v === undefined || siblingVal === v) continue
-            const decision = shouldPreserveConflictingCamelAlias(k, snakeK, v, filterObj, result)
-            if (decision === 'skip-camel') continue
             result[k] = v
             continue
         }

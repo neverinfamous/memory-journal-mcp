@@ -334,7 +334,10 @@ async function runStdinJsonCli(): Promise<void> {
         }
         const res = await resolveStagedAuditTrustInProcess(validated)
         process.stdout.write(`${JSON.stringify(res)}\n`)
-    } catch {
+    } catch (err: unknown) {
+        process.stderr.write(
+            `audit-trust stdin error: ${err instanceof Error ? err.message : String(err)}\n`
+        )
         process.stdout.write(`${JSON.stringify(fallbackResult())}\n`)
     }
 }

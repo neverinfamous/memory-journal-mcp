@@ -294,8 +294,15 @@ function splitOwnerRepoSlug(obj: Record<string, unknown>): void {
         parts[0] !== '..' &&
         !/^[a-zA-Z]:$/.test(parts[0] ?? '')
     if (isSlug && parts[0] && parts[1]) {
-        if (obj['owner'] === undefined) obj['owner'] = parts[0]
-        obj['repo'] = parts[1].replace(/\.git$/i, '')
+        if (obj['owner'] === undefined) {
+            obj['owner'] = parts[0]
+            obj['repo'] = parts[1].replace(/\.git$/i, '')
+        } else if (
+            typeof obj['owner'] === 'string' &&
+            obj['owner'].trim().toLowerCase() === parts[0].toLowerCase()
+        ) {
+            obj['repo'] = parts[1].replace(/\.git$/i, '')
+        }
     }
 }
 

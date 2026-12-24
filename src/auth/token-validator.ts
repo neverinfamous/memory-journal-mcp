@@ -136,6 +136,14 @@ export class TokenValidator {
             })
 
             if (protectedHeader.typ !== undefined) {
+                if (typeof protectedHeader.typ !== 'string') {
+                    throw new jose.errors.JWTClaimValidationFailed(
+                        'Invalid JWT typ header: expected string',
+                        payload,
+                        'typ',
+                        'check_failed'
+                    )
+                }
                 const normalizedTyp = protectedHeader.typ
                     .trim()
                     .toLowerCase()
@@ -373,6 +381,7 @@ export class TokenValidator {
         this.jwks = null
         this.jwksExpiry = 0
         this.preloadedJwksResponse = null
+        this.preloadedJwksExpiry = 0
         if (this.joseModule !== null) {
             this.getJwks(this.joseModule)
         }
@@ -386,6 +395,7 @@ export class TokenValidator {
         this.jwks = null
         this.jwksExpiry = 0
         this.preloadedJwksResponse = null
+        this.preloadedJwksExpiry = 0
         logger.info('Token validator cache cleared', { module: 'AUTH', operation: 'cache-clear' })
     }
 

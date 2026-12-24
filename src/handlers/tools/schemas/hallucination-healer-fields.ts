@@ -263,8 +263,8 @@ function pushUniqueRelationship(
     relType: string
 ): void {
     const existing = obj['relationships']
-    const relList: unknown[] = isUnknownArray(existing) ? existing : []
-    if (!isUnknownArray(existing)) obj['relationships'] = relList
+    const relList: unknown[] = isUnknownArray(existing) ? [...existing] : []
+    obj['relationships'] = relList
     const alreadyExists = relList.some(
         (r) =>
             isRecord(r) &&

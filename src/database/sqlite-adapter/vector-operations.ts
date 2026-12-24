@@ -208,6 +208,7 @@ export class VectorOperations {
     }
 
     getVector(entryId: number): Float32Array | null {
+        if (!Number.isSafeInteger(entryId) || entryId <= 0) return null
         try {
             const db = this.connection.getNativeDb()
             const row = db
@@ -260,6 +261,7 @@ export class VectorOperations {
     }
 
     deleteVector(entryId: number): boolean {
+        if (!Number.isSafeInteger(entryId) || entryId <= 0) return false
         try {
             const result = this.connection
                 .getNativeDb()

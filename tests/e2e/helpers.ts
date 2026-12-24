@@ -24,6 +24,13 @@ const execFileAsync = promisify(execFile)
 
 export const DEFAULT_PORT = 3105
 
+export function parseTestParallelIndex(): number {
+    const raw = process.env.TEST_PARALLEL_INDEX?.trim()
+    if (!raw || !/^(?:0|[1-9]\d*)$/.test(raw)) return 0
+    const parsed = Number(raw)
+    return Number.isSafeInteger(parsed) ? parsed : 0
+}
+
 // ─── Base URL resolution ────────────────────────────────────────────────────
 
 /**
@@ -31,7 +38,7 @@ export const DEFAULT_PORT = 3105
  * Falls back to http://localhost:3105 if not set in project config.
  */
 export function getBaseURL(testInfo: TestInfo): string {
-    const workerIndex = testInfo.parallelIndex ?? Number(process.env.TEST_PARALLEL_INDEX || 0)
+    const workerIndex = testInfo.parallelIndex ?? parseTestParallelIndex()
     const customBaseURL = (testInfo.project.use as { baseURL?: string }).baseURL
     if (customBaseURL && customBaseURL !== `http://localhost:${String(DEFAULT_PORT)}`) {
         return customBaseURL
@@ -45,7 +52,7 @@ export function getBaseURL(testInfo: TestInfo): string {
  * Useful for tests that need to construct their own URLs outside of Playwright's native baseURL.
  */
 export function getServerUrl(path = ''): URL {
-    const workerIndex = Number(process.env.TEST_PARALLEL_INDEX || 0)
+    const workerIndex = parseTestParallelIndex()
     return new URL(`http://localhost:${DEFAULT_PORT + workerIndex}${path}`)
 }
 
@@ -54,7 +61,7 @@ export function getServerUrl(path = ''): URL {
  * Caller is responsible for calling client.close() in afterAll.
  */
 export async function createClient(port?: number, authToken?: string): Promise<Client> {
-    const workerIndex = Number(process.env.TEST_PARALLEL_INDEX || 0)
+    const workerIndex = parseTestParallelIndex()
     const resolvedPort = port ?? (DEFAULT_PORT + workerIndex)
 
     const transport = new StreamableHTTPClientTransport(
@@ -387,6 +394,16 @@ export async function startServer(
     const logStream = createWriteStream(
         join(process.cwd(), '.test-output', 'e2e', `server-${port}.log`)
     )
+    logStream.on('error', (err) => {
+        console.warn(`[e2e] logStream error for port ${String(port)}: ${err.message}`)
+    })
+    let startupFailure: string | undefined
+    serverProcess.once('error', (err) => {
+        startupFailure = `spawn error: ${err.message}`
+    })
+    serverProcess.once('exit', (code, signal) => {
+        startupFailure = `exited prematurely (code=${String(code)}, signal=${String(signal)})`
+    })
     serverProcess.stdout?.pipe(logStream)
     serverProcess.stderr?.pipe(logStream)
 
@@ -394,6 +411,12 @@ export async function startServer(
 
     const deadline = Date.now() + 90_000
     while (Date.now() < deadline) {
+        if (startupFailure !== undefined || serverProcess.exitCode !== null) {
+            await stopServer(port)
+            throw new Error(
+                `Server on port ${String(port)} failed during startup: ${startupFailure ?? `exit code ${String(serverProcess.exitCode)}`}`
+            )
+        }
         try {
             const res = await fetch(`http://localhost:${port}/health`, {
                 signal: AbortSignal.timeout(1000),

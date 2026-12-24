@@ -121,14 +121,13 @@ export function getProjectRegistryHint(
     return ''
 }
 
-// [INVARIANT]: buildCliAttributionFlags() regex-parses the exact `, workspace_id: "...", project_number: N` format returned here.
-export function buildExplicitAttributionArgs(
+function resolveExplicitAttributionPair(
     workspaceId: string,
     briefingConfig?: Partial<BriefingConfig>,
     explicitProjectNumber?: number,
     explicitDefaultRequested = false,
     runtime?: PromptTeamRuntime | null
-): string {
+): { workspaceId?: string; projectNumber?: number } {
     const registry = resolveEffectiveProjectRegistry(
         briefingConfig?.projectRegistry,
         runtime,
@@ -141,13 +140,15 @@ export function buildExplicitAttributionArgs(
             workspaceId.toLowerCase() === 'default' &&
             !explicitDefaultRequested)
     if (explicitProjectNumber === undefined) {
-        if (isImplicitDefault) return ''
+        if (isImplicitDefault) return {}
         const canonicalWs = exactRegistryKey(workspaceId, registry) ?? workspaceId
         const registryNumber =
             registry !== undefined && Object.hasOwn(registry, canonicalWs)
                 ? registry[canonicalWs]?.project_number
                 : undefined
-        return `, workspace_id: ${JSON.stringify(canonicalWs)}${registryNumber !== undefined ? `, project_number: ${String(registryNumber)}` : ''}`
+        return registryNumber !== undefined
+            ? { workspaceId: canonicalWs, projectNumber: registryNumber }
+            : { workspaceId: canonicalWs }
     }
     if (!Number.isFinite(explicitProjectNumber)) {
         throw new ValidationError(
@@ -164,10 +165,9 @@ export function buildExplicitAttributionArgs(
             )
         }
         const owner = owners[0]
-        if (owner !== undefined) {
-            return `, workspace_id: ${JSON.stringify(owner)}, project_number: ${String(explicitProjectNumber)}`
-        }
-        return `, project_number: ${String(explicitProjectNumber)}`
+        return owner !== undefined
+            ? { workspaceId: owner, projectNumber: explicitProjectNumber }
+            : { projectNumber: explicitProjectNumber }
     }
     const canonicalWs = exactRegistryKey(workspaceId, registry) ?? workspaceId
     if (
@@ -189,7 +189,31 @@ export function buildExplicitAttributionArgs(
             { workspaceId: canonicalWs, projectNumber: explicitProjectNumber }
         )
     }
-    return `, workspace_id: ${JSON.stringify(canonicalWs)}, project_number: ${String(explicitProjectNumber)}`
+    return { workspaceId: canonicalWs, projectNumber: explicitProjectNumber }
+}
+
+export function buildExplicitAttributionArgs(
+    workspaceId: string,
+    briefingConfig?: Partial<BriefingConfig>,
+    explicitProjectNumber?: number,
+    explicitDefaultRequested = false,
+    runtime?: PromptTeamRuntime | null
+): string {
+    const pair = resolveExplicitAttributionPair(
+        workspaceId,
+        briefingConfig,
+        explicitProjectNumber,
+        explicitDefaultRequested,
+        runtime
+    )
+    const parts: string[] = []
+    if (pair.workspaceId !== undefined) {
+        parts.push(`workspace_id: ${JSON.stringify(pair.workspaceId)}`)
+    }
+    if (pair.projectNumber !== undefined) {
+        parts.push(`project_number: ${String(pair.projectNumber)}`)
+    }
+    return parts.length > 0 ? `, ${parts.join(', ')}` : ''
 }
 
 const SAFE_CLI_WORKSPACE_RE = /^[A-Za-z0-9._\-/@]+$/
@@ -201,26 +225,22 @@ export function buildCliAttributionFlags(
     explicitDefaultRequested = false,
     runtime?: PromptTeamRuntime | null
 ): string {
-    const explicitArgs = buildExplicitAttributionArgs(
+    const pair = resolveExplicitAttributionPair(
         workspaceId,
         briefingConfig,
         explicitProjectNumber,
         explicitDefaultRequested,
         runtime
     )
-    if (explicitArgs === '') return ''
-    const wsMatch = /^,\s*workspace_id:\s*("(?:[^"\\]|\\.)*")/.exec(explicitArgs)
-    const projMatch = /,\s*project_number:\s*(\d+)$/.exec(explicitArgs)
     const parts: string[] = []
-    if (wsMatch?.[1] !== undefined) {
-        const parsedWs: unknown = JSON.parse(wsMatch[1])
-        if (typeof parsedWs !== 'string' || !SAFE_CLI_WORKSPACE_RE.test(parsedWs)) {
+    if (pair.workspaceId !== undefined) {
+        if (!SAFE_CLI_WORKSPACE_RE.test(pair.workspaceId)) {
             return ''
         }
-        parts.push(`--workspace ${JSON.stringify(parsedWs)}`)
+        parts.push(`--workspace ${JSON.stringify(pair.workspaceId)}`)
     }
-    if (projMatch?.[1] !== undefined) {
-        parts.push(`--project-number ${projMatch[1]}`)
+    if (pair.projectNumber !== undefined) {
+        parts.push(`--project-number ${String(pair.projectNumber)}`)
     }
     return parts.length > 0 ? `${parts.join(' ')} ` : ''
 }

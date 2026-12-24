@@ -375,7 +375,9 @@ function attachResourceAndSubscriptionHandlers(
                 ? extra.sessionId
                 : undefined
         if (
-            (options.transport === 'http' || options.statelessHttp === true) &&
+            (options.transport === 'http' ||
+                options.statelessHttp === true ||
+                context.runtime.networkTransport) &&
             (sessionId === undefined || sessionId === '')
         ) {
             return {}

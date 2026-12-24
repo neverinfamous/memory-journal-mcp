@@ -43,7 +43,12 @@ function redactScalarString(value: string, keySensitive: boolean): string {
     return sanitizeErrorForLogging(cleaned.replace(REDACTED_FLAG_VALUE_RE, '$1[REDACTED]'))
 }
 
-function cloneAndRedactValue(value: unknown, parentKeySensitive: boolean, depth: number): unknown {
+function cloneAndRedactValue(
+    value: unknown,
+    parentKeySensitive: boolean,
+    depth: number,
+    ancestors = new WeakSet()
+): unknown {
     if (depth > MAX_CONFIG_CLONE_DEPTH) return '[TRUNCATED]'
     if (typeof value === 'string') return redactScalarString(value, parentKeySensitive)
     if (typeof value === 'number') return Number.isFinite(value) ? value : null
@@ -51,28 +56,42 @@ function cloneAndRedactValue(value: unknown, parentKeySensitive: boolean, depth:
     if (typeof value === 'bigint') return value.toString()
     if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : null
     if (Array.isArray(value)) {
-        return value.map((item) => cloneAndRedactValue(item, parentKeySensitive, depth + 1))
+        if (ancestors.has(value)) return '[Circular]'
+        ancestors.add(value)
+        try {
+            return value.map((item) =>
+                cloneAndRedactValue(item, parentKeySensitive, depth + 1, ancestors)
+            )
+        } finally {
+            ancestors.delete(value)
+        }
     }
     if (isRecord(value)) {
-        const out: Record<string, unknown> = {}
-        Object.setPrototypeOf(out, null)
-        for (const key of Object.keys(value)) {
-            if (!Object.hasOwn(value, key) || FORBIDDEN_PROTO_KEYS.has(key)) continue
-            const propVal = value[key]
-            if (propVal === undefined || typeof propVal === 'function' || typeof propVal === 'symbol') {
-                continue
+        if (ancestors.has(value)) return '[Circular]'
+        ancestors.add(value)
+        try {
+            const out: Record<string, unknown> = {}
+            Object.setPrototypeOf(out, null)
+            for (const key of Object.keys(value)) {
+                if (!Object.hasOwn(value, key) || FORBIDDEN_PROTO_KEYS.has(key)) continue
+                const propVal = value[key]
+                if (propVal === undefined || typeof propVal === 'function' || typeof propVal === 'symbol') {
+                    continue
+                }
+                const strippedKey = stripAnsiAndControlChars(key, { preserveNewlines: false })
+                const safeKey = sanitizeErrorForLogging(
+                    strippedKey.replace(REDACTED_FLAG_VALUE_RE, '$1[REDACTED]')
+                )
+                if (safeKey.length === 0 || FORBIDDEN_PROTO_KEYS.has(safeKey)) continue
+                const lowerKey = strippedKey.toLowerCase()
+                const keySensitive =
+                    parentKeySensitive || SENSITIVE_KEY_FRAGMENTS.some((f) => lowerKey.includes(f))
+                out[safeKey] = cloneAndRedactValue(propVal, keySensitive, depth + 1, ancestors)
             }
-            const strippedKey = stripAnsiAndControlChars(key, { preserveNewlines: false })
-            const safeKey = sanitizeErrorForLogging(
-                strippedKey.replace(REDACTED_FLAG_VALUE_RE, '$1[REDACTED]')
-            )
-            if (safeKey.length === 0 || FORBIDDEN_PROTO_KEYS.has(safeKey)) continue
-            const lowerKey = strippedKey.toLowerCase()
-            const keySensitive =
-                parentKeySensitive || SENSITIVE_KEY_FRAGMENTS.some((f) => lowerKey.includes(f))
-            out[safeKey] = cloneAndRedactValue(propVal, keySensitive, depth + 1)
+            return out
+        } finally {
+            ancestors.delete(value)
         }
-        return out
     }
     return undefined
 }

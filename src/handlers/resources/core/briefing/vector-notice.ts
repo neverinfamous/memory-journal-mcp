@@ -1,5 +1,7 @@
 import { logger } from '../../../../utils/logger.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
+import { resolveEffectiveProjectRegistry } from '../../../../utils/workspace-resolver.js'
+import type { ToolHandlerConfig } from '../../../../types/index.js'
 import { canAccessTeamSilently, isTeamFilterAllowed } from '../../../tools/search/team-search-helpers.js'
 import type { DEFAULT_BRIEFING_CONFIG, ResourceContext } from '../../shared.js'
 import { hasCodemodeFullAccess, resolveHintCodemodeAccess } from '../instructions.js'
@@ -78,6 +80,35 @@ function readStaleCount(
     }
 }
 
+function buildSilentTeamNoticeConfig(
+    config: typeof DEFAULT_BRIEFING_CONFIG,
+    context: ResourceContext,
+    codemodeFullAccess: boolean
+): ToolHandlerConfig {
+    return {
+        ...(config.defaultWorkspaceId !== undefined
+            ? { defaultWorkspaceId: config.defaultWorkspaceId }
+            : {}),
+        ...(config.defaultProjectNumber !== undefined
+            ? { defaultProjectNumber: config.defaultProjectNumber }
+            : {}),
+        ...(config.projectRegistry !== undefined
+            ? {
+                  projectRegistry: resolveEffectiveProjectRegistry(
+                      config.projectRegistry,
+                      context.runtime,
+                      config.allowedIoRoots
+                  ),
+              }
+            : {}),
+        ...(config.allowedIoRoots !== undefined ? { allowedIoRoots: config.allowedIoRoots } : {}),
+        ...(context.runtime !== undefined ? { runtime: context.runtime } : {}),
+        teamDefaultRole: context.runtime?.teamDefaultRole ?? 'denied',
+        codemodeInternalFullAccess: codemodeFullAccess,
+        ...(context.filterConfig !== undefined ? { filterConfig: context.filterConfig } : {}),
+    }
+}
+
 export function collectStaleVectorUpgradeNotice(
     context: ResourceContext,
     config: typeof DEFAULT_BRIEFING_CONFIG,
@@ -106,22 +137,7 @@ export function collectStaleVectorUpgradeNotice(
                 'search_entries',
                 {
                     teamDb: context.teamDb,
-                    config: {
-                        ...(config.defaultWorkspaceId !== undefined
-                            ? { defaultWorkspaceId: config.defaultWorkspaceId }
-                            : {}),
-                        ...(config.defaultProjectNumber !== undefined
-                            ? { defaultProjectNumber: config.defaultProjectNumber }
-                            : {}),
-                        ...(config.projectRegistry !== undefined
-                            ? { projectRegistry: config.projectRegistry }
-                            : {}),
-                        teamDefaultRole: context.runtime?.teamDefaultRole ?? 'denied',
-                        codemodeInternalFullAccess: codemodeFullAccess,
-                        ...(context.filterConfig !== undefined
-                            ? { filterConfig: context.filterConfig }
-                            : {}),
-                    },
+                    config: buildSilentTeamNoticeConfig(config, context, codemodeFullAccess),
                 },
                 workspaceId
             ))

@@ -5,7 +5,10 @@ import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { OPEN_WORLD_READ } from '../../../utils/annotations.js'
 import { fenceNonCanonicalRefOrKey, sanitizeRemoteUrl } from '../../../utils/security-utils.js'
 import { GitHubContextOutputSchema } from './schemas.js'
-import { sanitizeScopeConfigForNetwork } from '../../../utils/workspace-resolver.js'
+import {
+    isEffectiveNetworkTransport,
+    sanitizeScopeConfigForNetwork,
+} from '../../../utils/workspace-resolver.js'
 import {
     fenceIssueMilestone,
     githubOwnerRepoParseFields,
@@ -58,7 +61,7 @@ async function executeGitHubContext(
     if ('error' in resolved) {
         if (
             callerScoped ||
-            context.config?.runtime?.networkTransport === true ||
+            isEffectiveNetworkTransport(context.config?.runtime) ||
             context.github === undefined ||
             resolved.response['code'] === 'VALIDATION_ERROR'
         ) {
@@ -70,7 +73,7 @@ async function executeGitHubContext(
         target = { owner: resolved.owner, repo: resolved.repo }
         // [BOUNDARY] Suppress host-CWD git probing over HTTP when not backed by a registered repo path.
         skipLocalGit =
-            context.config?.runtime?.networkTransport === true && !resolved.usedRegistryGithub
+            isEffectiveNetworkTransport(context.config?.runtime) && !resolved.usedRegistryGithub
     }
 
     const ctx = await targetGithub.getRepoContext(undefined, target, { skipLocalGit })

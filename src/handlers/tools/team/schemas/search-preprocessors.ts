@@ -26,7 +26,10 @@ export function preprocessTeamSortByOnly(val: unknown): unknown {
         val['sort'] !== undefined ||
         val['order'] !== undefined ||
         val['order_by'] !== undefined ||
-        (rawSortBy !== undefined && rawSortBy !== 'timestamp' && rawSortBy !== 'importance') ||
+        (rawSortBy !== undefined &&
+            rawSortBy !== 'timestamp' &&
+            rawSortBy !== 'importance' &&
+            rawSortBy !== 'blended') ||
         val['archived'] !== undefined ||
         val['is_archived'] !== undefined ||
         val['isArchived'] !== undefined ||

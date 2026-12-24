@@ -107,7 +107,10 @@ export default async function globalTeardown(): Promise<void> {
             process.platform === 'win32'
                 ? await listWindowsNodeProcesses()
                 : await listPosixNodeProcesses()
-    } catch {
+    } catch (err: unknown) {
+        console.warn(
+            `[e2e global-teardown] failed to list node processes: ${err instanceof Error ? err.message : String(err)}`
+        )
         return
     }
 

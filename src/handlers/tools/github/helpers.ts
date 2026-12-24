@@ -5,7 +5,10 @@
 import type { ToolContext } from '../../../types/index.js'
 import { getGitHubIntegration } from '../../../github/github-integration/index.js'
 import type { GitHubIntegration } from '../../../github/github-integration/index.js'
-import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
+import {
+    findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
+} from '../../../utils/workspace-resolver.js'
 import { markUntrustedContentInline } from '../../../utils/security-utils.js'
 import { getRpcExecutionOverrides } from '../../../codemode/rpc-context.js'
 import { z } from 'zod'
@@ -163,7 +166,7 @@ async function resolveToolGitHubInstance(
         ((effectiveRepo !== undefined && effectiveRepo !== '') ||
             inputWorkspaceId?.trim().toLowerCase() !== 'default')
     ) {
-        const isNetwork = context.config?.runtime?.networkTransport === true
+        const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
         const targetScope = !effectiveRepo
             ? (matchedRegistryKey ?? effectiveWorkspaceScope)
             : undefined
@@ -325,7 +328,7 @@ export async function resolveOwner(
 
     // [BOUNDARY]: Under networkTransport === true, suppress CWD git probing unless usedRegistryGithub resolved a configured path.
     const suppressLocalRepoInfo =
-        context.config?.runtime?.networkTransport === true && !usedRegistryGithub
+        isEffectiveNetworkTransport(context.config?.runtime) && !usedRegistryGithub
     const repoInfo = suppressLocalRepoInfo
         ? { owner: null, repo: null }
         : await toolGithub.getRepoInfo()
@@ -433,7 +436,7 @@ export async function resolveOwnerRepo(
 
     // [BOUNDARY]: Under networkTransport === true, suppress CWD git probing unless usedRegistryGithub resolved a configured path.
     const suppressLocalRepoInfo =
-        context.config?.runtime?.networkTransport === true && !usedRegistryGithub
+        isEffectiveNetworkTransport(context.config?.runtime) && !usedRegistryGithub
     const repoInfo = suppressLocalRepoInfo
         ? { owner: null, repo: null }
         : await toolGithub.getRepoInfo()

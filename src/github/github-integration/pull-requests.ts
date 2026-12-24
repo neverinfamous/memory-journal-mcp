@@ -8,6 +8,7 @@ import type {
 } from '../../types/index.js'
 import type { PullRequestDetails } from './types.js'
 import {
+    clampPositiveLimit,
     extractCachedLimitedSlice,
     isCachedGitHubPullRequests,
     isCachedGitHubReviewComments,
@@ -52,7 +53,7 @@ export class PullRequestsManager {
             throw new Error('GitHub API not available')
         }
 
-        const cappedLimit = Math.min(Math.max(1, limit), 100)
+        const cappedLimit = clampPositiveLimit(limit, 20, 100)
         const cacheKey = `prs:${owner}:${repo}:${state}`
         const cached = extractCachedLimitedSlice(
             this.client.getCached(cacheKey),

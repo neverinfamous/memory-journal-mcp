@@ -155,7 +155,12 @@ export class ConfigResolver {
             try {
                 const content = loaded.content
                 const parsed: unknown = /\.ya?ml$/i.test(filePath)
-                    ? parseYaml(content)
+                    ? parseYaml(content, {
+                          maxAliasCount: 0,
+                          uniqueKeys: true,
+                          schema: 'core',
+                          prettyErrors: false,
+                      })
                     : JSON.parse(content)
                 if (parsed === null || parsed === undefined) {
                     this.configFileOptions = {}

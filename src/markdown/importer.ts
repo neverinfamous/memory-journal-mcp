@@ -16,6 +16,7 @@ import {
     type PendingRelationshipLink,
 } from './import-relationships.js'
 import { type FrontmatterAnchor } from './frontmatter.js'
+import { logger } from '../utils/logger.js'
 import { readAndParseMarkdownFile } from './import-file-reader.js'
 import {
     assertSafeDirectoryPathAsync,
@@ -121,7 +122,12 @@ export async function importMarkdownEntries(
         }
     } finally {
         if (typeof dir.close === 'function') {
-            await dir.close().catch(() => undefined)
+            await dir.close().catch((err: unknown) => {
+                logger.debug('Failed to close import directory handle', {
+                    module: 'MarkdownImport',
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            })
         }
     }
     allMdFiles.sort((a, b) => NUMERIC_FILENAME_COLLATOR.compare(a, b))

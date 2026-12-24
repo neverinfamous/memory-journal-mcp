@@ -338,7 +338,7 @@ export async function handleCrossTeamSearch(
         args.workspace_id
     )
     const alignedProject = typeof resolvedProj === 'number' ? resolvedProj : undefined
-    if ((wsId === '*' || hasActiveRegistry) && alignedProject === undefined) {
+    if (alignedProject === undefined && (wsId === '*' || hasActiveRegistry)) {
         throw new ValidationError(
             'cross_team_search requires an explicit project_number bound to the workspace'
         )

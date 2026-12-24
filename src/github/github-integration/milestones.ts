@@ -3,6 +3,7 @@ import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import type { GitHubClient } from './client.js'
 import type { GitHubMilestone } from '../../types/index.js'
 import {
+    clampPositiveLimit,
     extractCachedLimitedSlice,
     isCachedGitHubMilestoneOrNull,
     isCachedGitHubMilestones,
@@ -52,7 +53,7 @@ export class MilestonesManager {
             throw new Error('GitHub API not available')
         }
 
-        const cappedLimit = Math.min(Math.max(1, limit), 100)
+        const cappedLimit = clampPositiveLimit(limit, 20, 100)
         const cacheKey = `milestones:${owner}:${repo}:${state}`
         const cached = extractCachedLimitedSlice(
             this.client.getCached(cacheKey),

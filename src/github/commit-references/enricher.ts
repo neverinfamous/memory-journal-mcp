@@ -36,7 +36,7 @@ async function resolveCommitRefs(
     if (github && defaultOwner && defaultRepo && rawRefs.length > 0) {
         resolvedRefs = await Promise.all(
             rawRefs.map(async (ref) => {
-                const key = `${ref.owner ?? defaultOwner}/${ref.repo ?? defaultRepo}#${String(ref.number)}`
+                const key = `${(ref.owner ?? defaultOwner).toLowerCase()}/${(ref.repo ?? defaultRepo).toLowerCase()}#${String(ref.number)}`
                 let pending = refCache.get(key)
                 if (pending === undefined) {
                     pending = resolveReferences([ref], github, defaultOwner, defaultRepo)
@@ -140,6 +140,7 @@ export async function enrichCommits(
     const gitOptions: Partial<SimpleGitOptions> = {
         baseDir: workingDir,
         binary: ['git', '--no-optional-locks'],
+        config: ['core.fsmonitor=false'],
     }
     const git = simpleGit(gitOptions)
     const enriched: EnrichedCommit[] = []

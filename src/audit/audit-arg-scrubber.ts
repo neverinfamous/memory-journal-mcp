@@ -66,8 +66,25 @@ function scrubAuditMap(
             entries['_truncatedKeys'] = Math.max(0, val.size - (count - 1))
             break
         }
-        const rawKey = String(mk)
-        if (rawKey === 'toJSON' || typeof mv === 'function') continue
+        let rawKey: string
+        if (typeof mk === 'symbol') {
+            rawKey = mk.description !== undefined ? `Symbol(${mk.description})` : 'Symbol()'
+        } else {
+            try {
+                rawKey = String(mk)
+            } catch {
+                rawKey = '[UnserializableKey]'
+            }
+        }
+        if (
+            rawKey === 'toJSON' ||
+            rawKey === '__proto__' ||
+            rawKey === 'constructor' ||
+            rawKey === 'prototype' ||
+            typeof mv === 'function'
+        ) {
+            continue
+        }
         const keyStr = scrubAndTruncateAuditString(rawKey, 256)
         entries[keyStr] =
             SENSITIVE_KEY_RE.test(rawKey) || (keyStr !== rawKey && SENSITIVE_KEY_RE.test(keyStr))

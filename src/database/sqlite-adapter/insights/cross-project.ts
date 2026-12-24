@@ -124,6 +124,12 @@ function deriveInactiveProjectsFromSummary(
     projects: Record<string, unknown>[],
     inactiveThresholdDays: number
 ): { project_number: number; last_entry_date: string }[] {
+    if (
+        !Number.isFinite(inactiveThresholdDays) ||
+        inactiveThresholdDays < 0
+    ) {
+        throw new RangeError('inactiveThresholdDays must be a finite non-negative number')
+    }
     const cutoffDate = new Date(Date.now() - inactiveThresholdDays * 86_400_000)
         .toISOString()
         .slice(0, 10)
@@ -135,6 +141,11 @@ function deriveInactiveProjectsFromSummary(
             inactive.push({ project_number: pn, last_entry_date: lastEntry })
         }
     }
+    inactive.sort((a, b) => {
+        if (a.last_entry_date < b.last_entry_date) return -1
+        if (a.last_entry_date > b.last_entry_date) return 1
+        return a.project_number - b.project_number
+    })
     return inactive
 }
 

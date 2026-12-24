@@ -69,7 +69,7 @@ export function stripBalancedOuterParens(raw: string): string {
 
 export function findTopLevelSqlKeyword(
     sql: string,
-    keyword: 'WHERE' | 'SET' | 'LIMIT' | 'ORDER' | 'VALUES',
+    keyword: 'WHERE' | 'SET' | 'LIMIT' | 'ORDER' | 'VALUES' | 'FROM',
     startIndex = 0
 ): number {
     let quote: string | null = null

@@ -29,6 +29,19 @@ function isRecordArray(val: unknown): boolean {
     return Array.isArray(val) && val.every((item: unknown) => isRecord(item))
 }
 
+/**
+ * Normalize a GitHub API pagination/slice limit to a finite positive integer in `[1, maxLimit]`.
+ * Returns `defaultLimit` when `limit` is non-finite.
+ */
+export function clampPositiveLimit(
+    limit: number,
+    defaultLimit: number,
+    maxLimit = 100
+): number {
+    if (!Number.isFinite(limit)) return defaultLimit
+    return Math.min(Math.max(1, Math.trunc(limit)), maxLimit)
+}
+
 export function isCachedGitHubIssues(val: unknown): val is GitHubIssue[] {
     return isRecordArray(val)
 }

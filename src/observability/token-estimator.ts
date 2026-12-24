@@ -104,7 +104,7 @@ export function estimatePayloadTokens(payload: unknown): number {
             const meta = payload['_meta']
             if (isRecord(meta)) {
                 const existing = meta['tokenEstimate']
-                if (typeof existing === 'number') {
+                if (typeof existing === 'number' && Number.isFinite(existing) && existing >= 0) {
                     payloadTokenCache.set(payload, existing)
                     return existing
                 }

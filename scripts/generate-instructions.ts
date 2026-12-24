@@ -15,7 +15,20 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const projectRoot = resolve(__dirname, '..')
 const instructionsDir = resolve(projectRoot, 'src/constants/instructions')
 const mdDir = resolve(projectRoot, 'src/constants/instructions/markdown')
-const isCheckMode = process.argv.includes('--check')
+function isEnoent(err: unknown): boolean {
+    return typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT'
+}
+
+const rawArgs = process.argv.slice(2)
+let isCheckMode = false
+for (const arg of rawArgs) {
+    if (arg === '--check') {
+        isCheckMode = true
+    } else {
+        console.error(`Unknown argument: '${arg}'. Usage: generate-instructions.ts [--check]`)
+        process.exit(1)
+    }
+}
 
 /**
  * Escape content for use inside a JS/TS template literal.
@@ -68,7 +81,7 @@ if (isCheckMode) {
         try {
             current = readFileSync(targetPath, 'utf-8')
         } catch (err: unknown) {
-            if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+            if (!isEnoent(err)) throw err
         }
         if (current !== out.content) {
             drifted.push(`src/constants/instructions/${out.name}`)

@@ -98,13 +98,17 @@ export function createFastGitRepo(
         }
         if (spec.deletes) {
             for (const delPath of spec.deletes) {
-                chunks.push(`D ${delPath}\n`)
+                chunks.push(`D ${delPath.replaceAll('\\', '/')}\n`)
             }
         }
         if (spec.files) {
             for (const [filePath, content] of Object.entries(spec.files)) {
                 const buf = Buffer.from(content, 'utf-8')
-                chunks.push(`M 100644 inline ${filePath}\n`, `data ${String(buf.byteLength)}\n`, `${content}\n`)
+                chunks.push(
+                    `M 100644 inline ${filePath.replaceAll('\\', '/')}\n`,
+                    `data ${String(buf.byteLength)}\n`,
+                    `${content}\n`
+                )
             }
         }
         chunks.push('\n')

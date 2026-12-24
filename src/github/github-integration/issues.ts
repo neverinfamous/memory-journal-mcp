@@ -4,6 +4,7 @@ import type { GitHubClient } from './client.js'
 import type { GitHubIssue } from '../../types/index.js'
 import type { IssueDetails } from './types.js'
 import {
+    clampPositiveLimit,
     extractCachedLimitedSlice,
     isCachedGitHubIssues,
     isCachedIssueComments,
@@ -43,7 +44,7 @@ export class IssuesManager {
             throw new Error('GitHub API not available')
         }
 
-        const cappedLimit = Math.min(Math.max(1, limit), 100)
+        const cappedLimit = clampPositiveLimit(limit, 20, 100)
         const cacheKey = `issues:${owner}:${repo}:${state}`
         const cached = extractCachedLimitedSlice(
             this.client.getCached(cacheKey),
@@ -215,8 +216,8 @@ export class IssuesManager {
         issueNumber: number,
         limit = 30
     ): Promise<{ author: string; body: string; createdAt: string }[]> {
-        const _limit = Math.min(limit, 100)
-        if (_limit <= 0) return []
+        if (Number.isFinite(limit) && limit <= 0) return []
+        const _limit = clampPositiveLimit(limit, 30, 100)
         if (!this.client.octokit) {
             throw new Error('GitHub API not available')
         }

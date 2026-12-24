@@ -185,16 +185,22 @@ function handleConsolidateAuthors(context: ToolContext) {
                 project_number,
                 workspace_id
             )
+            if (scopedProject === undefined || scopedProject === null) {
+                throw new ValidationError(
+                    'team_consolidate_authors requires a valid project_number bound to the workspace.'
+                )
+            }
             const effectiveProject = alignedProjectFilter(
                 workspaceId,
-                scopedProject ?? undefined,
+                scopedProject,
                 activeProjectRegistry(context.config?.projectRegistry, context.config)
             )
 
-            const updatedCount =
-                effectiveProject !== undefined
-                    ? teamDb.consolidateAuthors(canonical_author, workspaceId, effectiveProject)
-                    : teamDb.consolidateAuthors(canonical_author, workspaceId)
+            const updatedCount = teamDb.consolidateAuthors(
+                canonical_author,
+                workspaceId,
+                effectiveProject
+            )
 
             if (updatedCount > 0) {
                 triggerTeamNotifications(context)

@@ -9,15 +9,15 @@ import * as utilTypes from 'node:util/types'
 export const MAX_ESTIMATE_DEPTH = 64
 
 const typedArrayProto: unknown = Object.getPrototypeOf(Uint8Array.prototype)
-const typedArrayBufferDesc =
-    typeof typedArrayProto === 'object' && typedArrayProto !== null
-        ? Object.getOwnPropertyDescriptor(typedArrayProto, 'buffer')
-        : undefined
 const typedArrayLengthDesc =
     typeof typedArrayProto === 'object' && typedArrayProto !== null
         ? Object.getOwnPropertyDescriptor(typedArrayProto, 'length')
         : undefined
-const dataViewBufferDesc = Object.getOwnPropertyDescriptor(DataView.prototype, 'buffer')
+const typedArrayByteLengthDesc =
+    typeof typedArrayProto === 'object' && typedArrayProto !== null
+        ? Object.getOwnPropertyDescriptor(typedArrayProto, 'byteLength')
+        : undefined
+const dataViewByteLengthDesc = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')
 const regExpSourceDesc = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')
 const arrayBufferByteLengthDesc = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')
 const sharedArrayBufferByteLengthDesc =
@@ -49,11 +49,13 @@ function readIntrinsicBufferBytes(val: object): number | null {
         return null
     }
     if (ArrayBuffer.isView(val)) {
-        if (utilTypes.isTypedArray(val) && typedArrayBufferDesc?.get !== undefined) {
-            return readBufSize(typedArrayBufferDesc.get.call(val))
+        if (utilTypes.isTypedArray(val) && typedArrayByteLengthDesc?.get !== undefined) {
+            const n: unknown = typedArrayByteLengthDesc.get.call(val)
+            return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null
         }
-        if (utilTypes.isDataView(val) && dataViewBufferDesc?.get !== undefined) {
-            return readBufSize(dataViewBufferDesc.get.call(val))
+        if (utilTypes.isDataView(val) && dataViewByteLengthDesc?.get !== undefined) {
+            const n: unknown = dataViewByteLengthDesc.get.call(val)
+            return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null
         }
         return null
     }

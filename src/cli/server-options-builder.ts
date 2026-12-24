@@ -50,7 +50,7 @@ function resolveOptionalPathOption(
     }
     const trimmed = val.trim()
     if (trimmed === '') {
-        if (resolver.isCliProvided(cliKey) || resolver.hasConfigFileKey(cliKey)) {
+        if (val !== '' || resolver.isCliProvided(cliKey) || resolver.hasConfigFileKey(cliKey)) {
             throw new Error(`Invalid blank ${cliKey} path.`)
         }
         return undefined

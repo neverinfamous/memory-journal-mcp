@@ -299,7 +299,16 @@ async function ensureArchiveFileMode(archivePath: string): Promise<void> {
     const archiveFh = await open(
         archivePath,
         fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
-    ).catch(() => null)
+    ).catch((err: unknown) => {
+        if (getErrnoCode(err) !== 'ENOENT') {
+            logger.debug('Unable to open rotated audit log archive to enforce mode 0600', {
+                module: 'AuditLogger',
+                archivePath,
+                error: err instanceof Error ? err.message : String(err),
+            })
+        }
+        return null
+    })
     if (archiveFh === null) return
     try {
         const archiveStat = await archiveFh.stat()

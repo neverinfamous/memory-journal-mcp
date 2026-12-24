@@ -181,7 +181,10 @@ function readOptionalSafeDbPath(val: unknown): string | undefined {
         throw new ValidationError('Unsafe database path rejected.')
     }
     if (val.trim() === '') return undefined
-    if (val !== ':memory:' && !isSafeCliPath(val)) {
+    if (val === ':memory:') {
+        throw new ValidationError("Database path requires an on-disk SQLite file (':memory:' is not supported).")
+    }
+    if (!isSafeCliPath(val)) {
         throw new ValidationError('Unsafe database path rejected.')
     }
     return val.trim()

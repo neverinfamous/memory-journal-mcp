@@ -54,12 +54,12 @@ export function parseRebuildOptions(options?: VectorRebuildOptions): ParsedRebui
     const rawBatch = options?.batchSize
     const batchSize =
         typeof rawBatch === 'number' && Number.isFinite(rawBatch) && rawBatch >= 1
-            ? Math.floor(rawBatch)
+            ? Math.min(Math.floor(rawBatch), 1000)
             : REBUILD_BATCH_SIZE
     const rawPage = options?.pageSize
     const pageSize =
         typeof rawPage === 'number' && Number.isFinite(rawPage) && rawPage >= 1
-            ? Math.floor(rawPage)
+            ? Math.min(Math.floor(rawPage), 5000)
             : REBUILD_PAGE_SIZE
     const rawDelay = options?.batchDelayMs
     const batchDelayMs =

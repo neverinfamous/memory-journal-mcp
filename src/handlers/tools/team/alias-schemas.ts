@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import {
     relaxedNumber,
+    RequiredProjectNumberSchema,
     StrictProjectNumberSchema,
     StrictWorkspaceIdSchema,
 } from '../schemas.js'
@@ -256,7 +257,7 @@ export const ConsolidateAuthorsSchema = z.preprocess(
             canonical_author: strictAuthorField(
                 "The canonical author name. All entries matching any of this author's aliases will be updated to use this canonical name (1-100 chars, no control characters)."
             ),
-            project_number: StrictProjectNumberSchema,
+            project_number: RequiredProjectNumberSchema,
             workspace_id: StrictWorkspaceIdSchema.optional().describe(WORKSPACE_FIELD_DESC),
         })
         .strict()

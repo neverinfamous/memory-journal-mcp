@@ -87,10 +87,14 @@ async function hydratePreparedBatchEntry(
     prefetchedCommitFiles?: ReadonlyMap<string, string[]>
 ): Promise<PreparedBatchEntry> {
     const { e, wsId, pNumber } = scoped
-    const [issueUrl, resolvedAnchors] = await Promise.all([
+    const [issueUrlRes, resolvedAnchorsRes] = await Promise.allSettled([
         resolveIssueUrl(context, pNumber, e.issue_number, e.issue_url, wsId),
         resolveEntryAnchors(e.anchors, e.auto_context, wsId, context, prefetchedCommitFiles),
     ])
+    if (issueUrlRes.status === 'rejected') throw issueUrlRes.reason
+    if (resolvedAnchorsRes.status === 'rejected') throw resolvedAnchorsRes.reason
+    const issueUrl = issueUrlRes.value
+    const resolvedAnchors = resolvedAnchorsRes.value
 
     return {
         shareWithTeam: e.share_with_team,

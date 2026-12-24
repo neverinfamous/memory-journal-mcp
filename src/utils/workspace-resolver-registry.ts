@@ -1,8 +1,9 @@
 import type { ProjectRegistryEntry, ToolHandlerConfig } from '../types/index.js'
-import * as os from 'node:os'
-import * as path from 'node:path'
 import { logger } from './logger.js'
-import { readCachedConfigObject } from './registry-config-file.js'
+import {
+    readCachedConfigObject,
+    resolveRegistryConfigPath,
+} from './registry-config-file.js'
 import { getRequestContext } from './request-context.js'
 import {
     filterRegistryForNetworkTransport,
@@ -40,11 +41,7 @@ function isTestRunner(): boolean {
 }
 
 function getConfigPath(): string {
-    const override = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-    if (override !== undefined && override !== '') {
-        return path.resolve(override)
-    }
-    return path.resolve(os.homedir(), '.gemini', 'config', 'memory-journal.config.json')
+    return resolveRegistryConfigPath()
 }
 
 function isValidLoadedRegistryEntry(

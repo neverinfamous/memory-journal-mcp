@@ -268,13 +268,17 @@ function parseOptimizePromptArgs(rawArgs: Record<string, string>): {
     )
     const targetDimension = dimRes.success ? dimRes.data : 'all'
     const isAutonomousFull = autoRun || mode === 'full'
-    const limitRes = optimizeJournalArgsSchema.shape.limit.safeParse(rawArgs['limit'])
+    const rawLimit = rawArgs['limit']
+    const hasExplicitLimit = typeof rawLimit === 'string' && rawLimit.trim() !== ''
+    const limitRes = optimizeJournalArgsSchema.shape.limit.safeParse(rawLimit)
     const entryLimit =
         limitRes.success && limitRes.data !== undefined
             ? limitRes.data
-            : isAutonomousFull
-              ? 0
-              : 500
+            : hasExplicitLimit
+              ? 500
+              : isAutonomousFull
+                ? 0
+                : 500
     return {
         lookback,
         targetProject,

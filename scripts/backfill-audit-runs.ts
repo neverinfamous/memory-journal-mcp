@@ -79,7 +79,10 @@ function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoP
             let repoStat: fs.Stats | undefined
             try {
                 repoStat = fs.lstatSync(resolved, { throwIfNoEntry: false })
-            } catch {
+            } catch (err: unknown) {
+                console.warn(
+                    `Warning: unable to inspect project path '${resolved}': ${err instanceof Error ? err.message : String(err)}`
+                )
                 continue
             }
             if (repoStat !== undefined && !repoStat.isSymbolicLink() && repoStat.isDirectory()) {

@@ -401,8 +401,16 @@ export function normalizeBatchDispatchItems(
         }
         if (typeof nextItem['target_workspace_id'] === 'string') {
             const trimmedTarget = nextItem['target_workspace_id'].trim()
-            if (trimmedTarget === '') delete nextItem['target_workspace_id']
-            else nextItem['target_workspace_id'] = trimmedTarget
+            if (trimmedTarget === '') {
+                return {
+                    errorResult: {
+                        success: false,
+                        error: 'target_workspace_id cannot be empty or whitespace.',
+                        code: 'VALIDATION_ERROR',
+                    },
+                }
+            }
+            nextItem['target_workspace_id'] = trimmedTarget
         }
         const itemAliasDerivedWs = nextItem['_alias_derived_workspace'] === true
         if (Object.hasOwn(nextItem, '_alias_derived_workspace')) {

@@ -31,9 +31,10 @@ export function parseCommitReferences(message: string): CommitReference[] {
         const repo = match.groups['repo']
         const numberStr = match.groups['number']
         const number = numberStr ? parseInt(numberStr, 10) : NaN
+        if (!Number.isSafeInteger(number) || number <= 0) continue
         const raw = match[0].trim()
 
-        const uniqueKey = `${owner ?? ''}/${repo ?? ''}#${String(number)}`
+        const uniqueKey = `${(owner ?? '').toLowerCase()}/${(repo ?? '').toLowerCase()}#${String(number)}`
         if (seen.has(uniqueKey)) continue
         seen.add(uniqueKey)
 

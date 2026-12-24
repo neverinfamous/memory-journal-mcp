@@ -58,6 +58,7 @@ async function readSingleExternalFile(
     } catch (err) {
         return { filename, error: sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err)) }
     } finally {
+        // Ignore close errors during finally cleanup after read/conversion completes.
         if (handle) await Promise.resolve(handle.close()).catch(() => undefined)
     }
 }

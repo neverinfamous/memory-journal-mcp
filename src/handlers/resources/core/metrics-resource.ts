@@ -30,6 +30,7 @@ import {
 } from '../shared.js'
 
 const EMPTY_METRICS_QUERY_KEYS = new Set<string>()
+const CANONICAL_RESOURCE_URI_RE = /^memory:\/\/[A-Za-z0-9_./-]+$/
 
 function nowIso(): string {
     return new Date().toISOString()
@@ -141,7 +142,6 @@ export const metricsResourcesResource: InternalResourceDef = {
             }
         }
 
-        const CANONICAL_RESOURCE_URI_RE = /^memory:\/\/[A-Za-z0-9_./-]+$/
         const rows = breakdown
             .map((r) => {
                 const safeUri = CANONICAL_RESOURCE_URI_RE.test(r.uri)

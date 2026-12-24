@@ -154,7 +154,12 @@ export function parseRawConfigFileWithContent(
         }
         const content = loaded.content
         const raw: unknown = isYaml
-            ? parseYaml(content)
+            ? parseYaml(content, {
+                  maxAliasCount: 0,
+                  uniqueKeys: true,
+                  schema: 'core',
+                  prettyErrors: false,
+              })
             : JSON.parse(content)
         if (!isRecord(raw)) {
             return { parsed: null, rawContent: content, missing: false }
@@ -215,7 +220,12 @@ export function persistDynamicConfigToFile(
         throw new Error('Configuration file not found')
     }
     const rawParsed: unknown = isYaml
-        ? parseYaml(loaded.content)
+        ? parseYaml(loaded.content, {
+              maxAliasCount: 0,
+              uniqueKeys: true,
+              schema: 'core',
+              prettyErrors: false,
+          })
         : JSON.parse(loaded.content)
     if (!isRecord(rawParsed)) {
         throw new Error('Configuration file root must be a JSON/YAML object')
