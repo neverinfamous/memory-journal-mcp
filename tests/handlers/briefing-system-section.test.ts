@@ -440,4 +440,55 @@ describe('buildBriefingSystemSummary', () => {
             }
         }
     })
+
+    it('skips git history subprocess when commitCount is NaN, Infinity, or fractional < 1', async () => {
+        const prevVitest = process.env['VITEST']
+        delete process.env['VITEST']
+        const uniqueRoot = path.join(os.tmpdir(), `mj-invalid-count-${crypto.randomUUID()}`)
+        const fetchSpy = vi.spyOn(systemSectionHelpers, 'fetchGitHistoryFromRepoAsync')
+        try {
+            for (const badCount of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0.5]) {
+                const res = await buildBriefingSystemSummary(
+                    {
+                        commitCount: badCount,
+                        entryCount: 3,
+                        includeTeam: false,
+                        issueCount: 0,
+                        prCount: 0,
+                        prStatusBreakdown: false,
+                        workflowCount: 0,
+                        workflowStatusBreakdown: false,
+                        copilotReviews: false,
+                    },
+                    null,
+                    uniqueRoot,
+                    0,
+                    'ws',
+                    { lite: true }
+                )
+                expect(res.gitHistory).toBeNull()
+            }
+            expect(fetchSpy).not.toHaveBeenCalled()
+        } finally {
+            fetchSpy.mockRestore()
+            if (prevVitest !== undefined) {
+                process.env['VITEST'] = prevVitest
+            }
+        }
+    })
+
+    it('readContainedBoundedFileAsync rejects colon, control chars, trailing dot/space, and Win32 reserved segments', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `mj-safe-seg-${crypto.randomUUID()}-`))
+        try {
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['a:stream'], 64, 'prefix')).toBeNull()
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['bad\x01name'], 64, 'prefix')).toBeNull()
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['trailing.'], 64, 'prefix')).toBeNull()
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['trailing '], 64, 'prefix')).toBeNull()
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['CON'], 64, 'prefix')).toBeNull()
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['NUL.txt'], 64, 'prefix')).toBeNull()
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['COM1'], 64, 'prefix')).toBeNull()
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
 })

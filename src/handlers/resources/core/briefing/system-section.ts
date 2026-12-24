@@ -125,7 +125,9 @@ async function loadCachedGitHistoryAsync(
     targetPath?: string | null,
     allowedIoRoots?: readonly string[]
 ): Promise<GitHistorySummary | null> {
-    if (commitCount <= 0 || targetPath === null) return null
+    if (!Number.isFinite(commitCount) || commitCount <= 0 || targetPath === null) return null
+    const normalizedCount = Math.floor(commitCount)
+    if (normalizedCount <= 0) return null
     const root =
         targetPath !== undefined && targetPath.length > 0
             ? targetPath
@@ -136,7 +138,7 @@ async function loadCachedGitHistoryAsync(
                   .sort()
                   .join('\0')
             : ''
-    const cacheKey = `${normalizeCacheRoot(root)}::${String(commitCount)}::${rootsKey}`
+    const cacheKey = `${normalizeCacheRoot(root)}::${String(normalizedCount)}::${rootsKey}`
     const summary = await loadWithTtlAndInFlight(
         cachedGitHistory,
         inflightGitHistory,
@@ -144,7 +146,12 @@ async function loadCachedGitHistoryAsync(
         async () => {
             try {
                 if (process.env['VITEST']) return null
-                return await fetchGitHistoryFromRepoAsync(root, commitCount, false, allowedIoRoots)
+                return await fetchGitHistoryFromRepoAsync(
+                    root,
+                    normalizedCount,
+                    false,
+                    allowedIoRoots
+                )
             } catch (err: unknown) {
                 logger.debug('Failed to get git history via child_process (non-critical)', {
                     module: 'BRIEFING',

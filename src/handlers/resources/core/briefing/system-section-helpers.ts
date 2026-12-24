@@ -218,7 +218,14 @@ export async function fetchGitHistoryFromRepoAsync(
     if (canonicalRoot === null) {
         throw new Error('Repository .git directory failed safety verification.')
     }
-    const fetchLimit = Math.max(1, commitCount) + BADGE_NOISE_FETCH_BUFFER
+    if (!Number.isFinite(commitCount) || commitCount <= 0) {
+        return parseGitCommitLines('', 0, fence)
+    }
+    const normalizedCount = Math.floor(commitCount)
+    if (normalizedCount <= 0) {
+        return parseGitCommitLines('', 0, fence)
+    }
+    const fetchLimit = normalizedCount + BADGE_NOISE_FETCH_BUFFER
     const { stdout } = await execFileAsync(
         'git',
         [
@@ -239,13 +246,17 @@ export async function fetchGitHistoryFromRepoAsync(
             env: buildRepoMapGitEnv(canonicalRoot),
         }
     )
-    return parseGitCommitLines(stdout, commitCount, fence)
+    return parseGitCommitLines(stdout, normalizedCount, fence)
 }
 
 function isMissingPathError(error: unknown): boolean {
     const code = getErrnoCode(error)
     return code === 'ENOENT' || code === 'ENOTDIR'
 }
+
+const UNSAFE_REL_CONTROL_RE = /\p{Cc}/u
+const WIN32_RESERVED_SEGMENT_RE =
+    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
 
 function isUnsafeRelSegment(seg: string | undefined): boolean {
     return (
@@ -255,7 +266,11 @@ function isUnsafeRelSegment(seg: string | undefined): boolean {
         seg === '..' ||
         seg.includes('/') ||
         seg.includes('\\') ||
-        seg.includes('\0')
+        seg.includes(':') ||
+        seg.includes('\0') ||
+        UNSAFE_REL_CONTROL_RE.test(seg) ||
+        /[. ]$/.test(seg) ||
+        WIN32_RESERVED_SEGMENT_RE.test(seg)
     )
 }
 
