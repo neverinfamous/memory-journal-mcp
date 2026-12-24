@@ -2,6 +2,7 @@ import * as path from 'node:path'
 import type { CliCommandLike, ConfigResolver } from '../utils/config-resolver.js'
 import { defaultDbPath } from './default-paths.js'
 import { logger } from '../utils/logger.js'
+import { isSafeCliPath } from '../utils/config-file-safety.js'
 import { parseByteSizeValue } from '../codemode/shared-context-parsers.js'
 import type { ServerOptions } from '../server/mcp-server/types.js'
 import {
@@ -43,6 +44,9 @@ function resolveOptionalPathOption(
     if (val === undefined || val === null) return undefined
     if (typeof val !== 'string') {
         throw new Error(`Invalid ${cliKey}: expected string, got ${typeof val}`)
+    }
+    if (val !== '' && val.trim() !== '' && !isSafeCliPath(val)) {
+        throw new Error(`Invalid unsafe ${cliKey} path.`)
     }
     const trimmed = val.trim()
     if (trimmed === '') {

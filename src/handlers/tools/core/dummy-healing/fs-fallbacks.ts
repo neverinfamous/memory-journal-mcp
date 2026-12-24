@@ -64,7 +64,7 @@ async function runFilesystemGrepSearch(
     if (stat === null) {
         return {
             success: false,
-            error: `Search path not found: '${searchPath}'`,
+            error: sanitizeErrorMessageForResponse(`Search path not found: '${searchPath}'`),
             code: 'RESOURCE_NOT_FOUND',
             category: 'resource',
             recoverable: true,

@@ -321,16 +321,21 @@ function extractOptimizeJournalAuditScope(
     }
     const cls = classifyAuditWorkspaceString(trimmed)
     if (cls === 'invalid' || cls === 'blank') return CONFLICT_SCOPE
-    if (cls === 'wildcard') return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
+    if (cls === 'wildcard') {
+        if (decoyWs.kind !== 'absent' || decoyProj.kind !== 'absent') {
+            return CONFLICT_SCOPE
+        }
+        return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
+    }
     if (
-        decoyWs.kind !== 'absent' &&
-        (decoyWs.kind !== 'valid' || decoyWs.workspaceId.toLowerCase() !== cls.workspaceId.toLowerCase())
+        (decoyWs.kind !== 'absent' &&
+            (decoyWs.kind !== 'valid' || decoyWs.workspaceId.toLowerCase() !== cls.workspaceId.toLowerCase())) ||
+        decoyProj.kind !== 'absent'
     ) {
         return CONFLICT_SCOPE
     }
     return {
         workspaceId: cls.workspaceId,
-        ...(decoyProj.kind === 'valid' ? { projectNumber: decoyProj.projectNumber } : {}),
         explicitWildcardWorkspace: false,
         suppressSessionFallback: true,
     }

@@ -162,6 +162,9 @@ function resolveProbeCandidateDb(
     const rawEnvDb = env['DB_PATH']
     if (rawEnvDb !== undefined && !isSafeRawProbePath(rawEnvDb)) return { ok: false }
     const envDb = rawEnvDb?.trim()
+    if (rawEnvDb !== undefined && envDb !== undefined && envDb !== '' && !isSafeCliPath(rawEnvDb)) {
+        return { ok: false }
+    }
     let rawCfgDb: string | undefined
     for (const key of ['db', 'database', 'dbPath'] as const) {
         const val = configObj?.[key]
@@ -169,6 +172,7 @@ function resolveProbeCandidateDb(
         if (!isSafeRawProbePath(val)) return { ok: false }
         const trimmed = val.trim()
         if (trimmed !== '') {
+            if (!isSafeCliPath(val)) return { ok: false }
             rawCfgDb = trimmed
             break
         }
@@ -282,7 +286,8 @@ export async function resolveStagedAuditTrustInProcess(
                     safeGitRoot,
                     runs,
                     undefined,
-                    stagedPaths.length > 0 ? stagedPaths : undefined
+                    stagedPaths.length > 0 ? stagedPaths : undefined,
+                    path.dirname(safeGitRoot)
                 )
                 const evalRes = evaluateGitAuditTrust({
                     runs,

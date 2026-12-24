@@ -43,11 +43,12 @@ import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 
 function readSafeOptionalDbPath(value: unknown): string | undefined {
     if (typeof value !== 'string') return undefined
-    if (value.length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(value)) {
+    const trimmed = value.trim()
+    if (trimmed === '') return undefined
+    if (!isSafeCliPath(value)) {
         throw new ValidationError('Unsafe database path rejected.')
     }
-    const trimmed = value.trim()
-    return trimmed !== '' ? trimmed : undefined
+    return trimmed
 }
 
 function resolveRecordDbAndRegistry(
@@ -135,7 +136,11 @@ async function resolveVerifiedRegistryTargetAsync(
     if (isValidProjectPath(regEntry.path)) {
         const safeGitRoot = await resolveSafeLocalGitRootAsync(regEntry.path)
         if (safeGitRoot !== null) {
-            headSha = await verifyGitCommitShaAsync(safeGitRoot, validated.headSha)
+            headSha = await verifyGitCommitShaAsync(
+                safeGitRoot,
+                validated.headSha,
+                path.dirname(safeGitRoot)
+            )
         }
     }
     return { canonicalKey, headSha }
@@ -177,7 +182,7 @@ function readSafePayloadPath(
     if (trimmed === '') {
         throw new ValidationError(`record-stdin-json requires a non-empty string ${key} when provided.`)
     }
-    if (!isSafeCliPath(trimmed)) {
+    if (!isSafeCliPath(v)) {
         throw new ValidationError(`record-stdin-json received an unsafe ${label}.`)
     }
     return trimmed

@@ -10,6 +10,8 @@ const SESSION_SUMMARY_PREFIX_RE = /^Session Summary:\s*/i
 const LINK_PRECEDING_IDENT_RE = /[A-Za-z0-9_$\\)\]]/
 const YAML_KEY_LINE_RE = /^[A-Za-z0-9_-]+\s*:/
 const MAX_FRONTMATTER_LINES = 120
+const MAX_LINK_DEST_SCAN = 2048
+const MAX_LINK_TITLE_SCAN = 512
 
 /** Mask balanced CommonMark inline backtick spans with `\0` of equal length. */
 export function maskBacktickSpans(text: string): string {
@@ -66,31 +68,33 @@ function stripBoldOutsideBackticks(text: string): string {
 }
 
 function findQuotedTitleClose(work: string, start: number): number {
+    const cap = Math.min(work.length, start + MAX_LINK_TITLE_SCAN)
     let i = start
-    while (i < work.length && (work[i] === ' ' || work[i] === '\t')) i++
+    while (i < cap && (work[i] === ' ' || work[i] === '\t')) i++
     const quote = work[i]
     if (quote !== '"' && quote !== "'") return -1
     i++
-    while (i < work.length && work[i] !== quote) {
+    while (i < cap && work[i] !== quote) {
         if (work[i] === '\0' || work[i] === '\r' || work[i] === '\n') return -1
-        if (work[i] === '\\' && i + 1 < work.length) i++
+        if (work[i] === '\\' && i + 1 < cap) i++
         i++
     }
-    if (work[i] !== quote) return -1
+    if (i >= cap || work[i] !== quote) return -1
     i++
-    while (i < work.length && (work[i] === ' ' || work[i] === '\t')) i++
-    return work[i] === ')' ? i : -1
+    while (i < cap && (work[i] === ' ' || work[i] === '\t')) i++
+    return i < cap && work[i] === ')' ? i : -1
 }
 
 function findLinkDestinationEnd(work: string, start: number): number {
+    const cap = Math.min(work.length, start + MAX_LINK_DEST_SCAN)
     let i = start
-    while (i < work.length && (work[i] === ' ' || work[i] === '\t')) i++
+    while (i < cap && (work[i] === ' ' || work[i] === '\t')) i++
     let depth = 1
     let sawUrlChar = false
-    while (i < work.length) {
+    while (i < cap) {
         const ch = work[i]
         if (ch === '\0' || ch === '\r' || ch === '\n') return -1
-        if (ch === '\\' && i + 1 < work.length) {
+        if (ch === '\\' && i + 1 < cap) {
             sawUrlChar = true
             i += 2
             continue

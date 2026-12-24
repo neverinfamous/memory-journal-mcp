@@ -1,5 +1,30 @@
 import { constants as fsConstants } from 'node:fs'
 import * as fs from 'node:fs'
+import {
+    hasTrailingDotOrSpaceSegment,
+    hasUncOrWinDevicePrefix,
+    hasUnsafeAdsColon,
+    hasWinReservedDeviceSegment,
+} from './path-safety.js'
+import { PROJECT_KEY_CONTROL_CHAR_RE } from './project-registry-guards.js'
+
+export const MAX_CLI_PATH_LENGTH = 4096
+const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
+const WIN_NT_OBJ_PREFIX_RE = /^[\\/]\?\?[\\/]/
+
+export function isSafeCliPath(p: string): boolean {
+    return (
+        p.length > 0 &&
+        p.length <= MAX_CLI_PATH_LENGTH &&
+        !PROJECT_KEY_CONTROL_CHAR_RE.test(p) &&
+        !WIN_DRIVE_RELATIVE_RE.test(p) &&
+        !WIN_NT_OBJ_PREFIX_RE.test(p) &&
+        !hasUncOrWinDevicePrefix(p, []) &&
+        !hasUnsafeAdsColon(p) &&
+        !hasWinReservedDeviceSegment(p) &&
+        !hasTrailingDotOrSpaceSegment(p)
+    )
+}
 
 export const MAX_CONFIG_FILE_BYTES = 5 * 1024 * 1024
 

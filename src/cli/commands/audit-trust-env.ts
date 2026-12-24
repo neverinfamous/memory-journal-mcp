@@ -10,13 +10,11 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { readSafeRegularConfigTextSync } from '../../utils/config-file-safety.js'
 import {
-    hasTrailingDotOrSpaceSegment,
-    hasUncOrWinDevicePrefix,
-    hasUnsafeAdsColon,
-    hasWinReservedDeviceSegment,
-} from '../../utils/path-safety.js'
+    MAX_CLI_PATH_LENGTH,
+    isSafeCliPath,
+    readSafeRegularConfigTextSync,
+} from '../../utils/config-file-safety.js'
 import { ValidationError } from '../../types/errors.js'
 import type { ProjectRegistryEntry } from '../../types/index.js'
 import {
@@ -27,29 +25,12 @@ import {
 } from '../../utils/project-registry-guards.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
+export { MAX_CLI_PATH_LENGTH, isSafeCliPath }
 export {
     MAX_STDIN_JSON_BYTES,
     readBoundedStdin,
     type ReadBoundedStdinOptions,
 } from './audit-trust-stdin.js'
-
-export const MAX_CLI_PATH_LENGTH = 4096
-const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
-const WIN_NT_OBJ_PREFIX_RE = /^[\\/]\?\?[\\/]/
-
-export function isSafeCliPath(p: string): boolean {
-    return (
-        p.length > 0 &&
-        p.length <= MAX_CLI_PATH_LENGTH &&
-        !PROJECT_KEY_CONTROL_CHAR_RE.test(p) &&
-        !WIN_DRIVE_RELATIVE_RE.test(p) &&
-        !WIN_NT_OBJ_PREFIX_RE.test(p) &&
-        !hasUncOrWinDevicePrefix(p, []) &&
-        !hasUnsafeAdsColon(p) &&
-        !hasWinReservedDeviceSegment(p) &&
-        !hasTrailingDotOrSpaceSegment(p)
-    )
-}
 
 const SQLITE_PLAIN_HEADER = Buffer.from('SQLite format 3\0', 'utf-8')
 

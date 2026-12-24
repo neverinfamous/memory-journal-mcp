@@ -185,12 +185,16 @@ export class ConfigManager extends EventEmitter {
             const roots = this.state.cliEnv.registryAllowedRoots
             const isNetwork = roots !== undefined
             const bc = newConfig.briefingConfig
+            const hasExplicitRegistry = 'projectRegistry' in bc && bc.projectRegistry !== undefined
+            const candidateReg = hasExplicitRegistry
+                ? bc.projectRegistry
+                : this.currentSnapshot.visibleProjectRegistry
             const filteredReg = isNetwork
-                ? filterRegistryForNetworkTransport(bc.projectRegistry, true, roots)
-                : bc.projectRegistry
+                ? filterRegistryForNetworkTransport(candidateReg, true, roots)
+                : candidateReg
             const stripped = isNetwork
                 ? stripRemovedNetworkDefaultScope(
-                      bc.projectRegistry,
+                      candidateReg,
                       filteredReg,
                       bc.defaultWorkspaceId,
                       bc.defaultProjectNumber

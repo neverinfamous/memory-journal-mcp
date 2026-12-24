@@ -23,7 +23,11 @@ import {
     ResourceNotFoundError,
     ValidationError,
 } from '../types/errors.js'
-import { formatHandlerError, formatZodError } from '../utils/error-helpers.js'
+import {
+    formatHandlerError,
+    formatZodError,
+    HOST_FILESYSTEM_PATH_RE,
+} from '../utils/error-helpers.js'
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
 import { getRequestContext, requestContextStorage } from '../utils/request-context.js'
 import {
@@ -34,12 +38,16 @@ import {
 import { getBaseUri } from '../handlers/resources/fencing-helpers.js'
 import type { ResourceDefinition, ResourceReadHandler } from './registration.js'
 
+function scrubResourceErrorMessage(message: string): string {
+    return sanitizeErrorForLogging(message).replace(HOST_FILESYSTEM_PATH_RE, '<sanitized_path>')
+}
+
 /**
  * Map domain/validation resource-read and subscription exceptions to scrubbed JSON-RPC ProtocolError codes.
  */
 export function mapResourceReadError(error: unknown): never {
     if (error instanceof ProtocolError) {
-        const scrubbed = sanitizeErrorForLogging(error.message)
+        const scrubbed = scrubResourceErrorMessage(error.message)
         if (scrubbed !== error.message) {
             throw new ProtocolError(error.code, scrubbed)
         }
@@ -56,19 +64,19 @@ export function mapResourceReadError(error: unknown): never {
     if (error instanceof ResourceNotFoundError) {
         throw new ProtocolError(
             ProtocolErrorCode.ResourceNotFound,
-            sanitizeErrorForLogging(error.message)
+            scrubResourceErrorMessage(error.message)
         )
     }
     if (error instanceof ValidationError) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            sanitizeErrorForLogging(error.message)
+            scrubResourceErrorMessage(error.message)
         )
     }
     if (error instanceof z.ZodError) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            sanitizeErrorForLogging(formatZodError(error))
+            scrubResourceErrorMessage(formatZodError(error))
         )
     }
     throw new ProtocolError(ProtocolErrorCode.InternalError, formatHandlerError(error).error)

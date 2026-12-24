@@ -58,14 +58,38 @@ export const OPEN_CAUSAL_NEIGHBORHOOD_EDGE_SQL = `r.relationship_type IN ('block
           AND res.from_entry_id != res.to_entry_id
     )`
 
-export function notInTagCteSql(alias: string, cteName: string): string {
+const ALLOWED_TAG_CTE_ALIASES = new Set<string>([
+    'm',
+    'm1',
+    'm2',
+    'mf',
+    'mh',
+    'ms',
+    'ms1',
+    'ms2',
+    'mt',
+])
+const ALLOWED_TAG_CTE_NAMES = new Set<string>([
+    'cn_tag',
+    'ss_tag',
+    'noise_tags',
+    'conflict_excluded_tags',
+])
+
+export type TagCteAlias = 'm' | 'm1' | 'm2' | 'mf' | 'mh' | 'ms' | 'ms1' | 'ms2' | 'mt'
+export type TagCteName = 'cn_tag' | 'ss_tag' | 'noise_tags' | 'conflict_excluded_tags'
+
+export function notInTagCteSql(alias: TagCteAlias, cteName: TagCteName): string {
+    if (!ALLOWED_TAG_CTE_ALIASES.has(alias) || !ALLOWED_TAG_CTE_NAMES.has(cteName)) {
+        throw new Error(`Disallowed tag CTE identifier: alias='${alias}', cteName='${cteName}'`)
+    }
     return `NOT EXISTS (
                     SELECT 1 FROM ${cteName} ct
                     CROSS JOIN entry_tags et ON et.entry_id = ${alias}.id AND et.tag_id = ct.tag_id
                 )`
 }
 
-const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)`
+const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR (typeof(m.impact_score) IN ('integer', 'real') AND m.impact_score >= 0.7))`
 /**
  * [INVARIANT] Single shared high-signal predicate over alias `m` (`memory_journal`) used by both the
  * stale-anchor summary and the dirty-path pivot so the two briefing signals cannot drift apart.

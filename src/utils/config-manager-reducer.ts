@@ -79,8 +79,13 @@ function reduceReloadCodemode(
         }
         // [INVARIANT] Hot-reload may downgrade `codemodeInternalFullAccess` to false (or restore startup `true`), never escalate false -> true.
         const allowed = !raw || state.cliEnv.initialCodemodeFullAccess
+        if (!allowed) {
+            warnings.push({
+                message: 'Ignoring codemodeInternalFullAccess escalation (false -> true) in reloaded config file',
+            })
+        }
         return {
-            diskVal: raw,
+            diskVal: allowed ? raw : state.disk.codemodeInternalFullAccess,
             active: allowed ? { kind: 'disk' } : state.active.codemode,
             changed: allowed,
         }

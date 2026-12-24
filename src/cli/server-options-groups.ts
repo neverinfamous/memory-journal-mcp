@@ -9,6 +9,7 @@ import type {
 import type { CliCommandLike, ConfigResolver } from '../utils/config-resolver.js'
 import { isPlaceholderAuthToken } from '../utils/security-utils.js'
 import { defaultDbPath, defaultTeamDbPath } from './default-paths.js'
+import { isSafeCliPath } from '../utils/config-file-safety.js'
 import { parseImportanceThresholdOption } from './server-options-parsers.js'
 import { resolveCorsOriginsOption, resolveOAuthJwksUriOption } from './server-options-scope.js'
 
@@ -34,6 +35,9 @@ function resolveValidatedDatabaseKey(
         if (val === undefined) return fallback
         if (typeof val !== 'string') {
             throw new Error(`Invalid ${label}: expected string path, got ${typeof val}.`)
+        }
+        if (val !== ':memory:' && val.trim() !== '' && !isSafeCliPath(val)) {
+            throw new Error(`Invalid unsafe ${label} database path.`)
         }
         const trimmed = val.trim()
         if (trimmed === '') {
@@ -342,6 +346,9 @@ function resolveMetricsPathOption(resolver: ConfigResolver): string | undefined 
     if (val === undefined || val === null) return undefined
     if (typeof val !== 'string') {
         throw new Error(`Invalid metricsPath: expected string, got ${typeof val}`)
+    }
+    if (val !== '' && val.trim() !== '' && !isSafeCliPath(val)) {
+        throw new Error('Invalid unsafe metricsPath.')
     }
     const trimmed = val.trim()
     if (trimmed === '') {

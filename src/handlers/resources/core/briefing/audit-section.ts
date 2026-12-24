@@ -142,7 +142,13 @@ async function computeBriefingAuditAssuranceAsync(
     let gitProbeFailed = false
     if (safeGitRoot !== null) {
         try {
-            snapshot = await buildGitAncestrySnapshotAsync(safeGitRoot, runs)
+            snapshot = await buildGitAncestrySnapshotAsync(
+                safeGitRoot,
+                runs,
+                undefined,
+                undefined,
+                path.dirname(safeGitRoot)
+            )
         } catch (err: unknown) {
             gitProbeFailed = true
             logger.warning('Briefing Assurance git ancestry probe failed; degrading to db_only', {
@@ -222,7 +228,8 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
             : null
     const headToken =
         safeGitRoot !== null
-            ? (await readFastGitHeadTokenAsync(safeGitRoot)) || (params.headHashHint ?? '')
+            ? (await readFastGitHeadTokenAsync(safeGitRoot, path.dirname(safeGitRoot))) ||
+              (params.headHashHint ?? '')
             : (params.headHashHint ?? '')
     const lane = getRequestContext()?.useTestDb === true ? 'test' : 'primary'
     const dbPathKey = params.db.getDbPath?.() ?? ''

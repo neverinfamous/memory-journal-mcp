@@ -4,10 +4,14 @@ import type { AuditConfig } from '../audit/index.js'
 import type { ConfigResolver } from '../utils/config-resolver.js'
 import { resolveAuditLogEnvKey, type CatchConfig } from './server-options-groups.js'
 import { parseAdditionalTeamDbsOption, parseAllowedIoRootsOption } from './server-options-parsers.js'
+import { isSafeCliPath } from '../utils/config-file-safety.js'
 
 function parseAuditLogPathOption(val: unknown): string {
     if (typeof val !== 'string') {
         throw new Error(`Invalid --audit-log: expected string path, got ${typeof val}.`)
+    }
+    if (val !== 'stderr' && val.trim() !== '' && !isSafeCliPath(val)) {
+        throw new Error('Invalid unsafe --audit-log path.')
     }
     const trimmed = val.trim()
     if (trimmed === '') {

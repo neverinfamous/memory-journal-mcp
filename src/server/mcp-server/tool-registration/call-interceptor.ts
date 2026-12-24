@@ -24,7 +24,12 @@ import {
 } from '../../../handlers/tools/dummy-filter-helpers.js'
 import { ZodError } from 'zod'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
-import { AuthorizationError, MemoryJournalMcpError, PermissionError } from '../../../types/errors.js'
+import { InsufficientScopeError } from '../../../auth/errors.js'
+import {
+    AuthorizationError,
+    MemoryJournalMcpError,
+    PermissionError,
+} from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import type { PromptDefinition } from '../../registration.js'
@@ -234,7 +239,13 @@ function handleInterceptedCallError(error: unknown, request: unknown): unknown {
     if (handled !== undefined) return handled
     if (error instanceof MemoryJournalMcpError || error instanceof ZodError) {
         const errorResult = { ...formatHandlerError(error) }
-        if (!(error instanceof PermissionError || error instanceof AuthorizationError)) {
+        if (
+            !(
+                error instanceof InsufficientScopeError ||
+                error instanceof PermissionError ||
+                error instanceof AuthorizationError
+            )
+        ) {
             const reqObj = isRecord(request) ? request : undefined
             const reqParams =
                 reqObj !== undefined && isRecord(reqObj['params']) ? reqObj['params'] : undefined

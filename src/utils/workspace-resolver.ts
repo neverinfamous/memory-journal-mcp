@@ -264,19 +264,12 @@ export function resolveProjectContext(
 ): ResolvedContext {
     const isNetwork = isEffectiveNetworkTransport(config?.runtime)
     const scopedConfig = sanitizeScopeConfigForNetwork(config, config?.runtime)
-    const effectiveRegistry = isNetwork
-        ? scopedConfig?.projectRegistry
-        : resolveEffectiveProjectRegistry(
-              config?.projectRegistry,
-              config?.runtime,
-              config?.allowedIoRoots
-          )
-    return resolveProjectContextWithRegistry(
-        input,
-        scopedConfig,
-        isNetwork ? undefined : effectiveRegistry,
-        isNetwork
+    const effectiveRegistry = resolveEffectiveProjectRegistry(
+        scopedConfig?.projectRegistry,
+        config?.runtime,
+        config?.allowedIoRoots
     )
+    return resolveProjectContextWithRegistry(input, scopedConfig, effectiveRegistry, isNetwork)
 }
 
 /**

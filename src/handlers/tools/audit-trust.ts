@@ -4,6 +4,7 @@
  * [BOUNDARY] Gates repo paths against `allowedIoRoots` under `networkTransport`, calls
  * `clearBriefingAssuranceCache()`, and egress-fences non-canonical values via `fenceNonCanonicalRefOrKey`.
  */
+import * as path from 'node:path'
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import type { ErrorResponse } from '../../types/error-types.js'
 import { QueryError, ValidationError } from '../../types/errors.js'
@@ -149,7 +150,11 @@ async function executeRecordAuditRun(
                 context.config?.allowedIoRoots
             )
             if (safeGitRoot !== null) {
-                headSha = await verifyGitCommitShaAsync(safeGitRoot, validated.headSha)
+                headSha = await verifyGitCommitShaAsync(
+                    safeGitRoot,
+                    validated.headSha,
+                    path.dirname(safeGitRoot)
+                )
             }
         }
         if (typeof context.db.recordAuditRun !== 'function') {
@@ -319,7 +324,13 @@ async function executeGetAuditTrust(
         let snapshot: Awaited<ReturnType<typeof buildGitAncestrySnapshotAsync>> | null = null
         if (gitCwd !== null) {
             try {
-                snapshot = await buildGitAncestrySnapshotAsync(gitCwd, runs, undefined, queryPaths)
+                snapshot = await buildGitAncestrySnapshotAsync(
+                    gitCwd,
+                    runs,
+                    undefined,
+                    queryPaths,
+                    path.dirname(gitCwd)
+                )
             } catch (err: unknown) {
                 logger.debug('Falling back to db_only audit trust after Git snapshot error', {
                     module: 'AuditTrust',

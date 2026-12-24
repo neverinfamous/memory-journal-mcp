@@ -313,7 +313,7 @@ export function buildScopedFtsImportanceCte(
     if (options?.extraConds !== undefined) {
         for (const c of options.extraConds) conds.push(c)
     }
-    const limitClause = options?.maxHits !== undefined ? '\n            ORDER BY fts.rank LIMIT ?' : ''
+    const limitClause = options?.maxHits !== undefined ? '\n            ORDER BY fts.rank, fts.rowid DESC LIMIT ?' : ''
     return `
         fts_hits AS MATERIALIZED (
             SELECT fts.rowid AS entry_id, fts.rank AS fts_rank, mj.workspace_id AS workspace_id,

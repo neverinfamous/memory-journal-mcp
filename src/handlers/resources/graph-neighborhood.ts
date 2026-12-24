@@ -17,7 +17,10 @@ import { logger } from '../../utils/logger.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { fenceNonCanonicalRefOrKey, markUntrustedContent } from '../../utils/security-utils.js'
 import { filterRegistryForNetworkTransport } from '../../utils/project-registry-guards.js'
-import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import {
+    loadProjectRegistryFromConfig,
+    sanitizeScopeConfigForNetwork,
+} from '../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
     hasInvalidRepoPathSegments,
@@ -82,11 +85,12 @@ function resolveGraphWorkspace(
         )
     }
     const isNetwork = context.runtime?.networkTransport === true
+    const safeBriefingConfig = sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime)
     const registry = filterRegistryForNetworkTransport(
-        context.briefingConfig?.projectRegistry ??
+        safeBriefingConfig?.projectRegistry ??
             (isNetwork ? undefined : loadProjectRegistryFromConfig()),
         isNetwork,
-        context.briefingConfig?.allowedIoRoots
+        safeBriefingConfig?.allowedIoRoots
     )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     const numericTarget = /^#?(\d+)$/.exec(trimmed)
@@ -97,7 +101,7 @@ function resolveGraphWorkspace(
         (parsedNum !== undefined ? uniqueWorkspaceForProject(parsedNum, registry) : undefined)
     if (matched !== undefined) return { ws: matched }
     if (trimmed.toLowerCase() === 'default') return { ws: 'default' }
-    const rawConfiguredWs = context.briefingConfig?.defaultWorkspaceId
+    const rawConfiguredWs = safeBriefingConfig?.defaultWorkspaceId
     const configuredDefaultWs = rawConfiguredWs?.trim()
     if (
         rawConfiguredWs !== undefined &&

@@ -69,7 +69,18 @@ const VERIFIED_COMMIT_SHA_CACHE = new Map<string, string>()
 const IMMUTABLE_COMMITS_CACHE = new Map<string, CachedCommitsEntry>()
 const INFLIGHT_COMMITS_READS = new Map<string, Promise<CachedCommitsEntry>>()
 
-export async function verifyGitCommitShaAsync(cwd: string, rawSha: string): Promise<string> {
+function buildGitEnv(ceilingDir?: string): NodeJS.ProcessEnv {
+    const base = getSanitizedGitEnv()
+    return ceilingDir !== undefined && ceilingDir !== ''
+        ? { ...base, GIT_CEILING_DIRECTORIES: ceilingDir }
+        : base
+}
+
+export async function verifyGitCommitShaAsync(
+    cwd: string,
+    rawSha: string,
+    ceilingDir?: string
+): Promise<string> {
     assertNonBlankCwd(cwd)
     const trimmed = rawSha.trim()
     if (!HEX_SHA_7_40_RE.test(trimmed)) {
@@ -87,13 +98,13 @@ export async function verifyGitCommitShaAsync(cwd: string, rawSha: string): Prom
     try {
         const { stdout } = await execFileAsync(
             'git',
-            ['--no-optional-locks', 'rev-parse', '--verify', `${trimmed}^{commit}`],
+            ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'rev-parse', '--verify', `${trimmed}^{commit}`],
             {
                 cwd,
                 encoding: 'utf-8',
                 windowsHide: true,
                 timeout: 5000,
-                env: getSanitizedGitEnv(),
+                env: buildGitEnv(ceilingDir),
             }
         )
         const canonical = stdout.trim().toLowerCase()
@@ -114,7 +125,11 @@ export async function verifyGitCommitShaAsync(cwd: string, rawSha: string): Prom
 
 // [INVARIANT] Requires canonical 40-hex commit OIDs, enforces `--full-tree` for subdirectory `cwd`
 // parity with `git log --name-status`, coalesces concurrent reads, and clears inflight state in `finally`.
-async function readGitTreeFilesAtShaAsync(cwd: string, sha: string): Promise<ReadonlySet<string>> {
+async function readGitTreeFilesAtShaAsync(
+    cwd: string,
+    sha: string,
+    ceilingDir?: string
+): Promise<ReadonlySet<string>> {
     if (!HEX_SHA_40_RE.test(sha)) {
         throw new ValidationError(`Git tree lookup requires a canonical 40-hex commit SHA, got '${sha}'.`)
     }
@@ -128,6 +143,8 @@ async function readGitTreeFilesAtShaAsync(cwd: string, sha: string): Promise<Rea
             const { stdout } = await execFileAsync(
                 'git',
                 [
+                    '-c',
+                    'core.fsmonitor=false',
                     '--no-optional-locks',
                     'ls-tree',
                     '--full-tree',
@@ -143,7 +160,7 @@ async function readGitTreeFilesAtShaAsync(cwd: string, sha: string): Promise<Rea
                     windowsHide: true,
                     timeout: 8000,
                     maxBuffer: 16 * 1024 * 1024,
-                    env: getSanitizedGitEnv(),
+                    env: buildGitEnv(ceilingDir),
                 }
             )
             const files = new Set<string>()
@@ -173,11 +190,14 @@ async function populateTreeBatchesAsync(
     cwd: string,
     coldShas: readonly string[],
     offset: number,
-    treeBySha: Map<string, ReadonlySet<string>>
+    treeBySha: Map<string, ReadonlySet<string>>,
+    ceilingDir?: string
 ): Promise<void> {
     if (offset >= coldShas.length) return
     const chunk = coldShas.slice(offset, offset + MAX_CONCURRENT_GIT_TREES)
-    const settled = await Promise.allSettled(chunk.map((s) => readGitTreeFilesAtShaAsync(cwd, s)))
+    const settled = await Promise.allSettled(
+        chunk.map((s) => readGitTreeFilesAtShaAsync(cwd, s, ceilingDir))
+    )
     let firstError: unknown
     for (let i = 0; i < chunk.length; i++) {
         const sha = chunk[i]
@@ -192,23 +212,23 @@ async function populateTreeBatchesAsync(
     if (firstError !== undefined) {
         throw toError(firstError)
     }
-    await populateTreeBatchesAsync(cwd, coldShas, offset + MAX_CONCURRENT_GIT_TREES, treeBySha)
+    await populateTreeBatchesAsync(cwd, coldShas, offset + MAX_CONCURRENT_GIT_TREES, treeBySha, ceilingDir)
 }
 
-export async function readFastGitHeadTokenAsync(cwd: string): Promise<string> {
+export async function readFastGitHeadTokenAsync(cwd: string, ceilingDir?: string): Promise<string> {
     if (cwd.trim() === '') return ''
     const looseOid = await readLooseGitHeadOidAsync(cwd)
     if (looseOid !== '') return looseOid
     try {
         const { stdout } = await execFileAsync(
             'git',
-            ['--no-optional-locks', 'rev-parse', '--verify', 'HEAD'],
+            ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'rev-parse', '--verify', 'HEAD'],
             {
                 cwd,
                 encoding: 'utf-8',
                 windowsHide: true,
                 timeout: 3000,
-                env: getSanitizedGitEnv(),
+                env: buildGitEnv(ceilingDir),
             }
         )
         const oid = stdout.trim().toLowerCase()
@@ -221,7 +241,8 @@ export async function readFastGitHeadTokenAsync(cwd: string): Promise<string> {
 
 async function readGitAncestryCommitsAsync(
     cwd: string,
-    maxCommits: number
+    maxCommits: number,
+    ceilingDir?: string
 ): Promise<CachedCommitsEntry> {
     // [INVARIANT] Use '--first-parent -m' (not '--no-merges') so merge-commit HEADs on main resolve
     // with linear first-parent file/rename diffs, and sanitize ambient GIT_* env overrides.
@@ -238,7 +259,7 @@ async function readGitAncestryCommitsAsync(
         String(maxCommits),
         'HEAD',
     ]
-    const sanitizedSpawn = createSanitizedGitSpawn()
+    const sanitizedSpawn = createSanitizedGitSpawn(ceilingDir)
     const commits: AncestryCommitRecord[] = []
     for await (const record of streamGitRecords(
         gitArgs,
@@ -277,12 +298,13 @@ async function readGitAncestryCommitsAsync(
 function loadCoalescedCommitsAsync(
     cwd: string,
     maxCommits: number,
-    commitsKey: string
+    commitsKey: string,
+    ceilingDir?: string
 ): Promise<CachedCommitsEntry> {
-    if (commitsKey === '') return readGitAncestryCommitsAsync(cwd, maxCommits)
+    if (commitsKey === '') return readGitAncestryCommitsAsync(cwd, maxCommits, ceilingDir)
     const inflight = INFLIGHT_COMMITS_READS.get(commitsKey)
     if (inflight !== undefined) return inflight
-    const promise = readGitAncestryCommitsAsync(cwd, maxCommits).finally(() => {
+    const promise = readGitAncestryCommitsAsync(cwd, maxCommits, ceilingDir).finally(() => {
         INFLIGHT_COMMITS_READS.delete(commitsKey)
     })
     INFLIGHT_COMMITS_READS.set(commitsKey, promise)
@@ -293,7 +315,8 @@ async function resolveCommitsAndHeadTreeAsync(
     cwd: string,
     normalizedRoot: string,
     fastHead: string,
-    maxCommits: number
+    maxCommits: number,
+    ceilingDir?: string
 ): Promise<{
     entry: CachedCommitsEntry
     preloadedFastHeadTree: ReadonlySet<string> | undefined
@@ -302,8 +325,10 @@ async function resolveCommitsAndHeadTreeAsync(
     const hit = commitsKey !== '' ? getBoundedLru(IMMUTABLE_COMMITS_CACHE, commitsKey) : undefined
     if (hit !== undefined) return { entry: hit, preloadedFastHeadTree: undefined }
     const [commitsSettled, headTreeSettled] = await Promise.allSettled([
-        loadCoalescedCommitsAsync(cwd, maxCommits, commitsKey),
-        fastHead !== '' ? readGitTreeFilesAtShaAsync(cwd, fastHead) : Promise.resolve(undefined),
+        loadCoalescedCommitsAsync(cwd, maxCommits, commitsKey, ceilingDir),
+        fastHead !== ''
+            ? readGitTreeFilesAtShaAsync(cwd, fastHead, ceilingDir)
+            : Promise.resolve(undefined),
     ])
     if (commitsSettled.status === 'rejected') {
         throw toError(commitsSettled.reason)
@@ -367,12 +392,13 @@ async function populateSnapshotTreesAsync(
     commits: readonly AncestryCommitRecord[],
     coldShas: readonly string[],
     treeBySha: Map<string, ReadonlySet<string>>,
-    queryPaths?: readonly string[]
+    queryPaths?: readonly string[],
+    ceilingDir?: string
 ): Promise<void> {
     const narrowMode =
         queryPaths !== undefined && queryPaths.length > 0 && !queryPaths.includes('*')
     if (narrowMode && headSha !== null && !treeBySha.has(headSha) && coldShas.includes(headSha)) {
-        treeBySha.set(headSha, await readGitTreeFilesAtShaAsync(cwd, headSha))
+        treeBySha.set(headSha, await readGitTreeFilesAtShaAsync(cwd, headSha, ceilingDir))
     }
     const remainingColdShas = coldShas.filter((sha) => !treeBySha.has(sha))
     if (narrowMode && headSha !== null && remainingColdShas.length > 0) {
@@ -383,14 +409,14 @@ async function populateSnapshotTreesAsync(
                 : null
         const batchRes =
             trackedPaths !== null
-                ? await checkGitTreeEntriesBatchAsync(cwd, remainingColdShas, trackedPaths)
+                ? await checkGitTreeEntriesBatchAsync(cwd, remainingColdShas, trackedPaths, ceilingDir)
                 : null
         if (batchRes !== null) {
             for (const [sha, files] of batchRes) treeBySha.set(sha, files)
             return
         }
     }
-    await populateTreeBatchesAsync(cwd, remainingColdShas, 0, treeBySha)
+    await populateTreeBatchesAsync(cwd, remainingColdShas, 0, treeBySha, ceilingDir)
 }
 
 // [INVARIANT] Short-circuits `git log` on 0-run repos with resolved loose/packed HEAD;
@@ -399,7 +425,8 @@ export async function buildGitAncestrySnapshotAsync(
     cwd: string,
     runs: readonly AuditRunRecord[],
     maxCommits = AUDIT_ANCESTRY_COMMIT_WINDOW,
-    queryPaths?: readonly string[]
+    queryPaths?: readonly string[],
+    ceilingDir?: string
 ): Promise<GitAncestrySnapshot> {
     assertNonBlankCwd(cwd)
     if (!Number.isSafeInteger(maxCommits) || maxCommits < 1) {
@@ -408,7 +435,7 @@ export async function buildGitAncestrySnapshotAsync(
     const normalizedRoot = normalizeCacheRoot(cwd)
     const fastHead = await readLooseGitHeadOidAsync(cwd)
     if (runs.length === 0 && fastHead !== '') {
-        const headTree = await readGitTreeFilesAtShaAsync(cwd, fastHead)
+        const headTree = await readGitTreeFilesAtShaAsync(cwd, fastHead, ceilingDir)
         return {
             headSha: fastHead,
             commits: Object.freeze([]),
@@ -421,7 +448,8 @@ export async function buildGitAncestrySnapshotAsync(
         cwd,
         normalizedRoot,
         fastHead,
-        maxCommits
+        maxCommits,
+        ceilingDir
     )
     const { commits, commitShas } = entry
     const headSha = commits[0]?.sha ?? null
@@ -452,7 +480,15 @@ export async function buildGitAncestrySnapshotAsync(
             coldShas.push(sha)
         }
     }
-    await populateSnapshotTreesAsync(cwd, headSha, commits, coldShas, treeBySha, queryPaths)
+    await populateSnapshotTreesAsync(
+        cwd,
+        headSha,
+        commits,
+        coldShas,
+        treeBySha,
+        queryPaths,
+        ceilingDir
+    )
     return {
         headSha,
         commits,

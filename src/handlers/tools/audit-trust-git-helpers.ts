@@ -257,7 +257,8 @@ function parseCatFileTreeCheckOutput(
 export function checkGitTreeEntriesBatchAsync(
     cwd: string,
     shas: readonly string[],
-    paths: readonly string[]
+    paths: readonly string[],
+    ceilingDir?: string
 ): Promise<Map<string, Set<string>> | null> {
     if (cwd.trim() === '') return Promise.resolve(null)
     if (shas.length === 0 || paths.length === 0) return Promise.resolve(new Map())
@@ -273,6 +274,10 @@ export function checkGitTreeEntriesBatchAsync(
             queries.push({ sha, path: p })
         }
     }
+    const env =
+        ceilingDir !== undefined && ceilingDir !== ''
+            ? { ...getSanitizedGitEnv(), GIT_CEILING_DIRECTORIES: ceilingDir }
+            : getSanitizedGitEnv()
     return new Promise((resolve) => {
         const child = spawn(
             'git',
@@ -280,7 +285,7 @@ export function checkGitTreeEntriesBatchAsync(
             {
                 cwd,
                 windowsHide: true,
-                env: getSanitizedGitEnv(),
+                env,
                 stdio: ['pipe', 'pipe', 'ignore'],
             }
         )

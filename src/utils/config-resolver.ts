@@ -3,7 +3,7 @@ import * as os from 'node:os'
 import { parse as parseYaml } from 'yaml'
 import { logger } from './logger.js'
 import { ConfigurationError } from '../types/errors.js'
-import { readSafeRegularConfigTextSync } from './config-file-safety.js'
+import { isSafeCliPath, readSafeRegularConfigTextSync } from './config-file-safety.js'
 import { isAllowedDotenvKey } from './dotenv-allowlist.js'
 import { isRecord } from './type-guards.js'
 
@@ -93,18 +93,29 @@ export class ConfigResolver {
         }
     }
 
-    private loadConfigFile(configPathOverride?: string): void {
+    private resolveConfigFileOverride(configPathOverride?: string): string | undefined {
         if (configPathOverride?.trim() === '') {
             throw new ConfigurationError('Invalid blank configuration file path.')
+        }
+        if (configPathOverride !== undefined && !isSafeCliPath(configPathOverride)) {
+            throw new ConfigurationError('Invalid unsafe configuration file path.')
         }
         const envOverride =
             configPathOverride === undefined ? this.env['MEMORY_JOURNAL_CONFIG'] : undefined
         if (envOverride !== undefined && envOverride !== '' && envOverride.trim() === '') {
             throw new ConfigurationError('Invalid blank configuration file path.')
         }
-        const effectiveOverride =
+        if (envOverride !== undefined && envOverride !== '' && !isSafeCliPath(envOverride)) {
+            throw new ConfigurationError('Invalid unsafe configuration file path.')
+        }
+        return (
             configPathOverride ??
             (envOverride !== undefined && envOverride.trim() !== '' ? envOverride : undefined)
+        )
+    }
+
+    private loadConfigFile(configPathOverride?: string): void {
+        const effectiveOverride = this.resolveConfigFileOverride(configPathOverride)
         const pathsToTry =
             effectiveOverride !== undefined
                 ? [path.resolve(effectiveOverride.trim())]

@@ -10,6 +10,11 @@ import { normalizePromptAliasForScope } from '../../../../auth/scope-map.js'
 import { getPrompt, getPrompts } from '../../../prompts/index.js'
 import { isAutonomousShimBlockedByFilter } from '../../dummy-filter-helpers.js'
 
+const GET_PROMPT_EXCLUDED_KEYS: ReadonlySet<string> = new Set([
+    ...PROMPT_NAME_ARG_KEYS,
+    'arguments',
+])
+
 function buildFilterBlockedPromptResponse(toolName: string, promptName: string): Record<string, unknown> {
     return {
         success: false,
@@ -150,9 +155,8 @@ export async function handleGetPrompt(
     if (blocked !== undefined) return blocked
     const nestedArgs = isRecord(rawArgs['arguments']) ? rawArgs['arguments'] : rawArgs
     const stringArgs = createNullProtoRecord<string>()
-    const excludedKeys = new Set<string>([...PROMPT_NAME_ARG_KEYS, 'arguments'])
     for (const [k, v] of Object.entries(nestedArgs)) {
-        if (!excludedKeys.has(k)) {
+        if (!GET_PROMPT_EXCLUDED_KEYS.has(k)) {
             if (typeof v === 'string') stringArgs[k] = v
             else if (typeof v === 'number' || typeof v === 'boolean') stringArgs[k] = String(v)
         }
