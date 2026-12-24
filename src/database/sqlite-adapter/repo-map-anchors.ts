@@ -67,7 +67,12 @@ export function normalizeAnchorFilePath(raw: string): string | null {
     if (leadingTrimmed === '') return null
     const hashIdx = leadingTrimmed.indexOf('#')
     const withoutSymbol = hashIdx === -1 ? leadingTrimmed : leadingTrimmed.slice(0, hashIdx)
-    if (withoutSymbol === '' || withoutSymbol.startsWith('//') || withoutSymbol.startsWith('\\\\')) {
+    if (
+        withoutSymbol === '' ||
+        withoutSymbol.startsWith('//') ||
+        withoutSymbol.startsWith('\\\\') ||
+        /^[A-Za-z]:/.test(withoutSymbol)
+    ) {
         return null
     }
     const base = withoutSymbol.replace(ANCHOR_LINE_SUFFIX_RE, '')

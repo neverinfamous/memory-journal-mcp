@@ -1947,9 +1947,28 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
                 'utf8'
             )
             expect(gitFilesSrc).toContain("'core.fsmonitor=false'")
+            expect(gitFilesSrc).toContain("'--literal-pathspecs'")
             expect(gitRecencySrc).toContain("'core.fsmonitor=false'")
         } finally {
             fs.rmSync(base, { recursive: true, force: true })
+        }
+    })
+
+    it('matches bracketed subpaths literally when loading git-allowed paths', async () => {
+        const bracketRepo = fs.mkdtempSync(path.join(os.tmpdir(), `mj-repomap-literal-${crypto.randomUUID()}-`))
+        try {
+            const pageDir = path.join(bracketRepo, 'src', 'app', 'users', '[id]')
+            fs.mkdirSync(pageDir, { recursive: true })
+            fs.writeFileSync(path.join(pageDir, 'page.ts'), 'export default function Page() {}\n', 'utf8')
+            runFastGit(bracketRepo, ['init'])
+            runFastGit(bracketRepo, ['add', '.'])
+
+            const allowed = await loadGitAllowedPathsAsync(bracketRepo, 'src/app/users/[id]')
+            expect(allowed).not.toBeNull()
+            expect(allowed?.files.has('src/app/users/[id]/page.ts')).toBe(true)
+            expect(allowed?.dirs.has('src/app/users/[id]')).toBe(true)
+        } finally {
+            fs.rmSync(bracketRepo, { recursive: true, force: true })
         }
     })
 })

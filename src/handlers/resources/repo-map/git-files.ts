@@ -210,6 +210,7 @@ export async function loadGitAllowedPathsAsync(
         '--no-optional-locks',
         '-c',
         'core.fsmonitor=false',
+        '--literal-pathspecs',
         'ls-files',
         '-z',
         '--cached',
