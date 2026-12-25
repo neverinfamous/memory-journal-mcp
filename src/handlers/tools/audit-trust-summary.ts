@@ -124,6 +124,7 @@ export function buildDbOnlyAuditTrustSummary(params: {
     ): void => {
         const { run: latest, activeCrit: crit } = selectDbOnlyDisplayRun(candidates)
         if (crit) criticalBlocker = true
+        // [INVARIANT] `latest_model` stays raw on internal AuditKindEvaluation; callers egress-fence via `serializeByAuditKindMap`.
         byAuditKind[kind] = {
             audit_kind: kind,
             tier,
@@ -133,7 +134,10 @@ export function buildDbOnlyAuditTrustSummary(params: {
             latest_model: latest?.model ?? null,
             outcome: latest?.outcome ?? null,
             pass_count: latest?.passCount ?? null,
-            outcome_weight: latest !== undefined && !crit ? computeOutcomeWeightFn(latest).outcomeWeight : 0,
+            outcome_weight:
+                latest !== undefined && !crit
+                    ? round4(computeOutcomeWeightFn(latest).outcomeWeight)
+                    : 0,
             commits_since: null,
             freshness: 0,
             earned_score: 0,

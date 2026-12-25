@@ -6,7 +6,10 @@
  */
 
 import { BASELINE_TRUST_SCORE } from '../../handlers/tools/audit-trust-paths.js'
-import { isSafeCliPath } from '../../utils/config-file-safety.js'
+import {
+    MAX_CLI_PATH_LENGTH,
+    isSafeCliPath,
+} from '../../utils/config-file-safety.js'
 import { isForbiddenProjectKey, PROJECT_KEY_CONTROL_CHAR_RE } from '../../utils/project-registry-guards.js'
 import { isRecord } from '../../utils/type-guards.js'
 
@@ -47,7 +50,7 @@ const STDIN_ALLOWED_KEYS = new Set([
 function isBoundedStringArray(val: unknown): val is string[] {
     if (!Array.isArray(val) || val.length > 5000) return false
     for (const item of val) {
-        if (typeof item !== 'string' || item.length > 4096) return false
+        if (typeof item !== 'string' || item.length > MAX_CLI_PATH_LENGTH) return false
     }
     return true
 }
@@ -58,7 +61,7 @@ export function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustReque
         if (!STDIN_ALLOWED_KEYS.has(key)) return null
     }
     if (typeof raw['cwd'] !== 'string') return null
-    if (raw['cwd'].length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(raw['cwd'])) return null
+    if (raw['cwd'].length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(raw['cwd'])) return null
     if (!isSafeCliPath(raw['cwd'])) return null
     const cwd = raw['cwd'].trim()
     if (cwd.length === 0) return null
@@ -82,7 +85,7 @@ export function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustReque
     if (raw['configPath'] !== undefined) {
         if (
             typeof raw['configPath'] !== 'string' ||
-            raw['configPath'].length > 4096 ||
+            raw['configPath'].length > MAX_CLI_PATH_LENGTH ||
             PROJECT_KEY_CONTROL_CHAR_RE.test(raw['configPath']) ||
             raw['configPath'].trim() === '' ||
             !isSafeCliPath(raw['configPath'])

@@ -49,10 +49,23 @@ function normalizeOptionalAuditModel(raw: string | null | undefined): string | n
 const AUDIT_RUN_COLUMNS_A = AUDIT_RUN_COLUMNS.split(', ').map((c) => `a.${c}`).join(', ')
 const SAFE_SCOPE_ARRAY_SQL = (alias: string): string =>
     `CASE WHEN json_valid(${alias}.scope_paths_json) AND json_type(${alias}.scope_paths_json) = 'array' THEN ${alias}.scope_paths_json ELSE '[]' END`
-const NORM_SCOPE_VAL_SQL = `rtrim(replace(je.value, '\\', '/'), '/')`
-const BATCH_LATEST_RUNS_SQL = `WITH top_ids AS MATERIALIZED (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY audited_at DESC, id DESC) AS rn FROM audit_runs WHERE audit_kind = ? AND workspace_id IN (SELECT value FROM json_each(?))) WHERE rn = 1) SELECT ${AUDIT_RUN_COLUMNS_A} FROM top_ids t CROSS JOIN audit_runs a ON a.id = t.id ORDER BY a.workspace_id ASC`
+const BATCH_LATEST_RUNS_SQL = `WITH top_ids AS MATERIALIZED (SELECT (SELECT r.id FROM audit_runs r WHERE r.workspace_id = w.value AND r.audit_kind = ? ORDER BY r.audited_at DESC, r.id DESC LIMIT 1) AS id FROM json_each(?) w) SELECT ${AUDIT_RUN_COLUMNS_A} FROM top_ids t CROSS JOIN audit_runs a ON a.id = t.id WHERE t.id IS NOT NULL ORDER BY a.workspace_id ASC`
 const BATCH_FULL_SCOPE_SQL = `WITH top_ids AS MATERIALIZED (SELECT (SELECT r.id FROM audit_runs r WHERE r.workspace_id = w.value AND r.audit_kind = ? AND (r.scope_paths_json = '["*"]' OR EXISTS (SELECT 1 FROM json_each(${SAFE_SCOPE_ARRAY_SQL('r')}) je WHERE je.type = 'text' AND je.value = '*')) ORDER BY r.audited_at DESC, r.id DESC LIMIT 1) AS id FROM json_each(?) w) SELECT ${AUDIT_RUN_COLUMNS_A} FROM top_ids t CROSS JOIN audit_runs a ON a.id = t.id WHERE t.id IS NOT NULL ORDER BY a.workspace_id ASC`
-const CUSTOM_FULL_SCOPE_SQL = `SELECT ${AUDIT_RUN_COLUMNS_A} FROM audit_runs a WHERE a.audit_kind = ? AND a.workspace_id = ? AND (a.scope_paths_json = '["*"]' OR EXISTS (SELECT 1 FROM json_each(${SAFE_SCOPE_ARRAY_SQL('a')}) je WHERE je.type = 'text' AND je.value = '*') OR NOT EXISTS (SELECT 1 FROM json_each(?) req WHERE NOT EXISTS (SELECT 1 FROM json_each(${SAFE_SCOPE_ARRAY_SQL('a')}) je WHERE je.type = 'text' AND (${NORM_SCOPE_VAL_SQL} = req.value OR (${NORM_SCOPE_VAL_SQL} != '' AND substr(req.value, 1, length(${NORM_SCOPE_VAL_SQL}) + 1) = ${NORM_SCOPE_VAL_SQL} || '/'))))) ORDER BY a.audited_at DESC, a.id DESC LIMIT 1`
+const CUSTOM_FULL_SCOPE_CANDIDATES_SQL = `SELECT ${AUDIT_RUN_COLUMNS} FROM audit_runs WHERE audit_kind = ? AND workspace_id = ? ORDER BY audited_at DESC, id DESC LIMIT 200`
+
+function rowCoversAllPrefixes(scopePaths: readonly string[], prefixes: readonly string[]): boolean {
+    let hasWildcard = false
+    const normalized: string[] = []
+    for (const raw of scopePaths) {
+        if (raw === '*') { hasWildcard = true; break }
+        normalized.push(raw.replace(/\\/g, '/').replace(/\/+$/, ''))
+    }
+    if (hasWildcard) return true
+    for (const req of prefixes) {
+        if (!normalized.some((s) => s === req || (s !== '' && req.startsWith(`${s}/`)))) return false
+    }
+    return true
+}
 
 function parseOptionalPositiveInt(value: number | null | undefined, fieldName: string): number | null {
     if (value === undefined || value === null) return null
@@ -120,7 +133,7 @@ function mapRowToAuditRun(row: Record<string, unknown>): AuditRunRecord {
     const outcome: AuditRunOutcome =
         outcomeRaw === 'converged' || outcomeRaw === 'passed' || outcomeRaw === 'findings_open'
             ? outcomeRaw
-            : 'passed'
+            : 'findings_open'
     return {
         id: Number(row['id']),
         workspaceId: String(row['workspace_id']),
@@ -191,6 +204,9 @@ export class AuditRunsManager {
     }
 
     recordAuditRun(input: RecordAuditRunInput): AuditRunRecord {
+        if (!Number.isSafeInteger(input.passCount) || input.passCount < 1) {
+            throw new ValidationError('passCount must be a positive safe integer.')
+        }
         if (isForbiddenProjectKey(input.workspaceId)) {
             throw new ValidationError(
                 'record_audit_run requires a concrete non-wildcard workspace_id.'
@@ -455,13 +471,13 @@ export class AuditRunsManager {
                 }
             }
             if (customWorkspaces.length > 0) {
-                const customStmt = nativeDb.prepare<[string, string, string], Record<string, unknown>>(CUSTOM_FULL_SCOPE_SQL)
+                const customStmt = nativeDb.prepare<[string, string], Record<string, unknown>>(CUSTOM_FULL_SCOPE_CANDIDATES_SQL)
                 for (const { ws, prefixes } of customWorkspaces) {
-                    const row = customStmt.get(auditKind, ws, JSON.stringify(prefixes))
-                    if (row !== undefined) {
-                        const mapped = mapRowToAuditRun(row)
-                        out.set(mapped.workspaceId, mapped)
-                    }
+                    const matched = customStmt
+                        .all(auditKind, ws)
+                        .map(mapRowToAuditRun)
+                        .find((mapped) => rowCoversAllPrefixes(mapped.scopePaths, prefixes))
+                    if (matched !== undefined) out.set(matched.workspaceId, matched)
                 }
             }
             return out

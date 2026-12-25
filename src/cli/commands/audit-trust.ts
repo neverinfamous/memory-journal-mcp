@@ -29,6 +29,7 @@ import { isRecord } from '../../utils/type-guards.js'
 import { findBestMatchingPathEntry, findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
 import { defaultDbPath } from '../default-paths.js'
 import {
+    MAX_CLI_PATH_LENGTH,
     discoverDefaultConfigPath,
     hasSymlinkAncestorSync,
     isSafeCliPath,
@@ -151,7 +152,7 @@ const EMPTY_PROBE_LOCATION = {
 } as const
 
 function isSafeRawProbePath(value: string): boolean {
-    return value.length <= 4096 && !PROJECT_KEY_CONTROL_CHAR_RE.test(value)
+    return value.length <= MAX_CLI_PATH_LENGTH && !PROJECT_KEY_CONTROL_CHAR_RE.test(value)
 }
 
 function resolveProbeCandidateDb(

@@ -31,6 +31,7 @@ import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
 import { defaultDbPath } from '../default-paths.js'
 import {
+    MAX_CLI_PATH_LENGTH,
     discoverDefaultConfigPath,
     hasSymlinkAncestorSync,
     isSafeCliPath,
@@ -43,7 +44,7 @@ import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 
 function readSafeOptionalDbPath(value: unknown): string | undefined {
     if (typeof value !== 'string') return undefined
-    if (value.length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(value)) {
+    if (value.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(value)) {
         throw new ValidationError('Unsafe database path rejected.')
     }
     if (value.trim() === '') return undefined
@@ -181,7 +182,7 @@ function readSafePayloadPath(
         throw new ValidationError(`record-stdin-json requires a non-empty string ${key} when provided.`)
     }
     const label = key === 'cwd' ? 'cwd path' : key
-    if (v.length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(v)) {
+    if (v.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(v)) {
         throw new ValidationError(`record-stdin-json received an unsafe ${label}.`)
     }
     const trimmed = v.trim()

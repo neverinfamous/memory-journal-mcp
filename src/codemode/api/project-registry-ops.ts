@@ -202,9 +202,9 @@ function validateAndPersistRegistryMutation(params: {
     try {
         if (configPath !== undefined) {
             saveRegistryConfig(configPath, config)
-            clearBriefingAssuranceCache()
         }
         configOpts?.onRegistryUpdate?.({ ...nextVisibleRegistry }, config, change, diskDefaultsChanged)
+        clearBriefingAssuranceCache()
     } catch (err) {
         return registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false)
     }
@@ -230,6 +230,10 @@ function buildRegisterKeyChange(
     }
 }
 
+/**
+ * [BOUNDARY] Positional Code Mode helper intentionally manages name/path/project_number only;
+ * `audit_profile` and `audit_matchers` are configured via the `register_project`/`update_project` MCP admin tools.
+ */
 export function createRegisterProjectFn(
     coreApi: GroupApiRecord,
     allowedIoRoots?: string[],
@@ -321,7 +325,10 @@ export function createUpdateProjectFn(
         if (rawProjectNumber !== undefined && rawProjectNumber !== null && projectNumber === undefined) {
             return Promise.resolve(registryFail('Invalid project_number: expected a positive integer.', 'VALIDATION_ERROR', 'validation', true))
         }
-        if (isForbiddenProjectKey(rawName) || (rawNewName !== undefined && rawNewName !== '' && isForbiddenProjectKey(rawNewName))) {
+        if (rawNewName?.trim() === '') {
+            return Promise.resolve(registryFail('Invalid project name.', 'VALIDATION_ERROR', 'validation', true))
+        }
+        if (isForbiddenProjectKey(rawName) || (rawNewName !== undefined && isForbiddenProjectKey(rawNewName))) {
             return Promise.resolve(registryFail('Invalid project name.', 'VALIDATION_ERROR', 'validation', true))
         }
         const effectiveRoots = resolveEffectiveAllowedRoots(allowedIoRoots, configOpts)
@@ -454,10 +461,10 @@ export function createListProjectsFn(
                 const mapped = entries.map(([name, val]) => {
                     const info = isRecord(val) ? val : {}
                     return {
+                        ...info,
                         name,
                         projectNumber: info['project_number'] ?? info['id'],
                         project_number: info['project_number'] ?? info['id'],
-                        ...info,
                     }
                 })
                 return Promise.resolve(sanitizeRegistryItemsForNetwork(mapped, configOpts))

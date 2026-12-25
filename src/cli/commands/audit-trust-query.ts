@@ -21,6 +21,7 @@ import { isForbiddenProjectKey, PROJECT_KEY_CONTROL_CHAR_RE } from '../../utils/
 import { findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
 import { defaultDbPath } from '../default-paths.js'
 import {
+    MAX_CLI_PATH_LENGTH,
     discoverDefaultConfigPath,
     hasSymlinkAncestorSync,
     isSafeCliPath,
@@ -32,7 +33,6 @@ import {
 import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 
 const MAX_QUERY_WORKSPACES = 64
-const MAX_CLI_PATH_LENGTH = 4096
 
 function assertSafeRawQueryString(value: string, label: string, maxLen: number): string {
     if (value.length > maxLen || PROJECT_KEY_CONTROL_CHAR_RE.test(value)) {

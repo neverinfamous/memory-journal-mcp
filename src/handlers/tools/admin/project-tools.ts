@@ -3,16 +3,15 @@ import { ConfigManager } from '../../../utils/config-manager.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import {
     RegisterProjectSchemaMcp, UpdateProjectSchemaMcp, DeleteProjectSchemaMcp, ProjectOutputSchema,
-    findForbiddenRawAuditMatcherKey,
 } from './schemas.js'
 import {
-    applyDefaultsChange, getProjectReadTools, hasExplicitRegistryConfigFile, projectConflictError,
+    applyDefaultsChange, getProjectReadTools, hasExplicitRegistryConfigFile,
     projectInvalidNameError, projectInvalidPathError, projectNotFoundError, projectValidationError,
     readLiveProjectRegistry, readRegistryObject, syncManagerRegistry, validateOptionalAuditMatchers,
     validateOptionalAuditProfile, type RegistryKeyChange, type RegistryMap,
 } from './project-read-tools.js'
 import {
-    findCaseInsensitiveKeyConflict, findProjectNumberConflict, isForbiddenProjectKey, isValidProjectPath,
+    isForbiddenProjectKey, isValidProjectPath,
 } from '../../../utils/project-registry-guards.js'
 import {
     findCanonicalRegistryKey,
@@ -25,11 +24,16 @@ import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit
 import { ADMIN_DESTRUCTIVE, ADMIN_IDEMPOTENT, ADMIN_WRITE } from '../../../utils/annotations.js'
 import {
     assertValidProjectedScope, checkHiddenNetworkConflict, checkManagerHiddenNetworkConflict,
-    coerceRegistryProjectNumber, filterValidDiskRegistry, invalidProjectNumber,
-    invalidProjectPathSuggestion, mergeLiveAndDiskRegistry, omitRegistryEntries,
-    syncActiveSessionAfterRegistryChange, syncContextScopeFromConfigManager,
+    coerceRegistryProjectNumber, filterValidDiskRegistry,
+    invalidProjectNumber, invalidProjectPathSuggestion, mergeLiveAndDiskRegistry,
+    omitRegistryEntries, syncActiveSessionAfterRegistryChange, syncContextScopeFromConfigManager,
     validateUpdateProjectInputs,
 } from './project-registry-merge.js'
+import {
+    buildRegisteredProjectMutation,
+    checkRegisterProjectConflicts,
+    rejectForbiddenRawAuditMatcherKey,
+} from './project-mutation-helpers.js'
 
 function getRegistryConfigPath(context?: ToolContext): string | undefined {
     if (isEffectiveNetworkTransport(context?.config?.runtime) && !hasExplicitRegistryConfigFile(context)) {
@@ -101,43 +105,6 @@ function saveConfig(
     syncContextScopeFromConfigManager(context.config, runtime?.configManager)
 }
 
-function buildRegisteredProjectMutation(params: {
-    cleanName: string
-    absolutePath: string
-    coercedNum: number | undefined
-    auditProfile: string[] | undefined
-    auditMatchers: Record<string, string[]> | undefined
-    diskRegistry: RegistryMap
-    mergedRegistry: RegistryMap
-}): { projectRef: ProjectRegistryEntry; keyChange: RegistryKeyChange | undefined } {
-    const { cleanName, absolutePath, coercedNum, auditProfile, auditMatchers, diskRegistry, mergedRegistry } = params
-    const existing = Object.hasOwn(mergedRegistry, cleanName)
-        ? mergedRegistry[cleanName]
-        : Object.hasOwn(diskRegistry, cleanName)
-          ? diskRegistry[cleanName]
-          : undefined
-    const previousProjNum = existing?.project_number
-    const keyChange: RegistryKeyChange | undefined =
-        existing !== undefined && coercedNum !== undefined && coercedNum !== previousProjNum
-            ? {
-                  from: cleanName,
-                  to: cleanName,
-                  ...(typeof previousProjNum === 'number'
-                      ? { previousProjectNumber: previousProjNum }
-                      : {}),
-                  projectNumber: coercedNum,
-              }
-            : undefined
-    const projectRef: ProjectRegistryEntry = {
-        ...(existing ?? { path: absolutePath }),
-        path: absolutePath,
-        ...(coercedNum !== undefined ? { project_number: coercedNum } : {}),
-        ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
-        ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
-    }
-    return { projectRef, keyChange }
-}
-
 // [BOUNDARY] Network transport partitions out-of-root registry entries into hidden* maps so callers cannot discover or wipe them while keeping collision checks.
 function resolveMutatingProjectRegistries(context: ToolContext): {
     diskConfig: Record<string, unknown>
@@ -179,45 +146,6 @@ function resolveMutatingProjectRegistries(context: ToolContext): {
     }
 }
 
-function rejectForbiddenRawAuditMatcherKey(params: unknown): Record<string, unknown> | undefined {
-    const badMatcherKey = findForbiddenRawAuditMatcherKey(params)
-    if (badMatcherKey === undefined) return undefined
-    return projectValidationError(
-        `Invalid audit_matchers: forbidden key '${badMatcherKey}'.`,
-        'Use lowercase audit_profile slugs matching /^[a-z][a-z0-9-]{1,63}$/.'
-    )
-}
-
-function checkRegisterProjectConflicts(
-    cleanName: string,
-    coercedNum: number | undefined,
-    regs: ReturnType<typeof resolveMutatingProjectRegistries>,
-    context: ToolContext
-): Record<string, unknown> | undefined {
-    const keyConflict = findCaseInsensitiveKeyConflict(regs.visibleMerged, cleanName, cleanName)
-    if (keyConflict !== undefined) {
-        return projectConflictError(`Project '${keyConflict}' already exists (conflicts with '${cleanName}').`)
-    }
-    if (coercedNum !== undefined) {
-        const numConflict = findProjectNumberConflict(regs.visibleMerged, coercedNum, [cleanName])
-        if (numConflict !== undefined) {
-            return projectConflictError(
-                `Project number ${String(coercedNum)} is already assigned to project '${numConflict}'.`
-            )
-        }
-    }
-    return (
-        checkManagerHiddenNetworkConflict(
-            context.config?.runtime?.configManager,
-            cleanName,
-            coercedNum,
-            regs.isNetwork
-        ) ??
-        checkHiddenNetworkConflict(cleanName, coercedNum, regs.hiddenMerged, regs.isNetwork) ??
-        checkHiddenNetworkConflict(cleanName, coercedNum, regs.hiddenDiskRegistry, regs.isNetwork)
-    )
-}
-
 function handleRegisterProject(
     params: unknown,
     context: ToolContext,
@@ -245,7 +173,15 @@ function handleRegisterProject(
 
     const regs = resolveMutatingProjectRegistries(context)
     const coercedNum = coerceRegistryProjectNumber(parsed.project_number)
-    const conflictErr = checkRegisterProjectConflicts(cleanName, coercedNum, regs, context)
+    const conflictErr = checkRegisterProjectConflicts(
+        cleanName,
+        coercedNum,
+        regs.hiddenMerged,
+        regs.hiddenDiskRegistry,
+        regs.visibleMerged,
+        regs.isNetwork,
+        context
+    )
     if (conflictErr !== undefined) return conflictErr
 
     const { projectRef, keyChange } = buildRegisteredProjectMutation({

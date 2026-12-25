@@ -39,11 +39,7 @@ import {
 function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoPaths: Map<string, string> } { // [INVARIANT] dbPath: explicitConfig > DB_PATH > default config > defaultDbPath; skips symlink/invalid registry paths.
     const cfgFile = explicitConfig ?? resolveRegistryConfigPath()
     if (!isSafeCliPath(cfgFile) || hasSymlinkAncestorSync(cfgFile)) throw new Error(`Unsafe config path: ${cfgFile}`)
-    let cfgObj: Record<string, unknown> | undefined
-    try { cfgObj = readCachedConfigObject(cfgFile) } catch (err: unknown) {
-        const code = isRecord(err) && typeof err['code'] === 'string' ? err['code'] : undefined
-        if (explicitConfig !== undefined || code !== 'ENOENT') throw err
-    }
+    const cfgObj = readCachedConfigObject(cfgFile)
     if (explicitConfig !== undefined && cfgObj === undefined) throw new Error(`Config file not found: ${cfgFile}`) // [INVARIANT] ENOENT returns undefined
     const readSafeOptionalDbPath = (val: unknown, label: string): string | undefined => {
         if (typeof val !== 'string') return undefined
@@ -133,6 +129,7 @@ async function batchVerifyRepoShasAsync(
     try {
         gitDirStat = await fs.promises.lstat(path.join(repoRoot, '.git'))
     } catch {
+        // Intentional fail-closed fallback: unverified SHAs map to null when .git cannot be lstat-ed.
         for (const item of validItems) out.set(item.key, null)
         return out
     }

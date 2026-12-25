@@ -170,7 +170,7 @@ export function withScopedSqlCipherEnv(
 export function discoverDefaultConfigPath(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
     const rawEnvCfg = env['MEMORY_JOURNAL_CONFIG']
     if (rawEnvCfg !== undefined) {
-        if (rawEnvCfg.length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(rawEnvCfg)) {
+        if (rawEnvCfg.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(rawEnvCfg)) {
             throw new ValidationError('Invalid MEMORY_JOURNAL_CONFIG path.')
         }
         const envCfg = rawEnvCfg.trim()

@@ -89,7 +89,7 @@ export async function verifyGitCommitShaAsync(
     const normalizedRoot = normalizeCacheRoot(cwd)
     const fastHead = await readLooseGitHeadOidAsync(cwd)
     if (lower.length === 40 && fastHead === lower) return lower
-    const verifyKey = fastHead !== '' ? `${normalizedRoot}\0${fastHead}\0${lower}` : ''
+    const verifyKey = fastHead !== '' ? `${normalizedRoot}\0${fastHead}\0${lower}\0${ceilingDir ?? ''}` : ''
     if (verifyKey !== '') {
         const cached = getBoundedLru(VERIFIED_COMMIT_SHA_CACHE, verifyKey)
         if (cached !== undefined) return cached
@@ -324,10 +324,14 @@ async function resolveCommitsAndHeadTreeAsync(
     preloadedFastHeadTree: ReadonlySet<string> | undefined
 }> {
     const commitsKey = fastHead !== '' ? `${normalizedRoot}\0${fastHead}\0${String(maxCommits)}` : ''
+    const inflightKey =
+        commitsKey !== ''
+            ? commitsKey
+            : `${normalizedRoot}\0HEAD\0${String(maxCommits)}\0${ceilingDir ?? ''}`
     const hit = commitsKey !== '' ? getBoundedLru(IMMUTABLE_COMMITS_CACHE, commitsKey) : undefined
     if (hit !== undefined) return { entry: hit, preloadedFastHeadTree: undefined }
     const [commitsSettled, headTreeSettled] = await Promise.allSettled([
-        loadCoalescedCommitsAsync(cwd, maxCommits, commitsKey, ceilingDir),
+        loadCoalescedCommitsAsync(cwd, maxCommits, inflightKey, ceilingDir),
         fastHead !== ''
             ? readGitTreeFilesAtShaAsync(cwd, fastHead, ceilingDir)
             : Promise.resolve(undefined),

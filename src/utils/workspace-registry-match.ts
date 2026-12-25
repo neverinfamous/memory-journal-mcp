@@ -385,7 +385,7 @@ export function pairStoredScope(
             const safeWs = Array.from(trimmedWs)
                 .filter((ch) => {
                     const code = ch.charCodeAt(0)
-                    return code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f)
+                    return code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f) && code !== 0x2028 && code !== 0x2029
                 })
                 .join('')
                 .slice(0, 64)
