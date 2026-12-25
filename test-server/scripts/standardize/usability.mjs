@@ -141,6 +141,30 @@ export function standardizeUsabilityPrompts(ctx) {
         `- **Workspace & Project Binding**: When testing entry-creation tools, ensure you query \`memory://agent-context/{+repo}\` or pass \`project_number\` / \`workspace_id\` explicitly. Creating entries under \`workspace_id: 'default'\` is strictly prohibited.${eol}- Note any errors, exceptions, or unexpected behavior.`
       );
     }
+    if (
+      (file === 'test-usability-admin-projects-part1.md' ||
+        file === 'test-usability-admin-projects-part2.md') &&
+      !updatedContent.includes('`audit_profile` and `audit_matchers`')
+    ) {
+      updatedContent = updatedContent.replace(
+        '- Note any errors, exceptions, or unexpected behavior.',
+        `- **Audit Profile & Matchers**: Fuzz \`audit_profile\` and \`audit_matchers\` (Big Four fail-closed rejection, own \`__proto__\`/\`constructor\`/\`prototype\` key rejection before Zod v4 \`z.record()\` stripping, \`null\` clearing on \`update_project\`, and \`1..32\` key/prefix bounds).${eol}- Note any errors, exceptions, or unexpected behavior.`
+      );
+    }
+    if (
+      (file === 'test-usability-core-mutations.md' ||
+        file === 'test-usability-admin-mutations-part2.md' ||
+        file === 'test-usability-admin-batch-part1.md' ||
+        file === 'test-usability-team-mutations-part1.md' ||
+        file === 'test-usability-team-mutations-part2.md' ||
+        file === 'test-usability-team-batch-part1.md') &&
+      !updatedContent.includes('**Vector Auto-Index (`auto_index`)**')
+    ) {
+      updatedContent = updatedContent.replace(
+        '- Note any errors, exceptions, or unexpected behavior.',
+        `- **Vector Auto-Index (\`auto_index\`)**: Fuzz optional \`auto_index\` boolean overrides (default \`true\`, non-boolean string/number rejection, and per-item batch \`auto_index\` overrides).${eol}- Note any errors, exceptions, or unexpected behavior.`
+      );
+    }
     if (file === 'test-usability-git-audit-trust.md') {
       updatedContent = updatedContent.replace(
         'while short aliases (`kind`, `sha`, `commit`, `passes`, `scope`, `repo`, `repo_name`) and lowercase/underscore `audit_kind` normalization are Code Mode-only (`mj.git.*`) and expected to be rejected on direct MCP `.strict()` calls.',

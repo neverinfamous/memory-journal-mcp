@@ -29,7 +29,6 @@
 
 ### Specific Domain Checks
 
-- **Duplicate Links**: Ensure calling `link_entries` with exactly the same parameters twice correctly returns `duplicate: true`.
 - **Visualize Tags**: Ensure `visualize_relationships` gracefully handles valid queries using tags instead of entry IDs.
 
 ## Success Criteria
@@ -37,4 +36,3 @@
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - Unknown entries gracefully rejected without raw `-32602` crashes.
-- Duplicate detection triggers reliably.

@@ -209,7 +209,7 @@ memory-journal-mcp --transport http --port 3000 --server-host 0.0.0.0
 | `POST /mcp`                                 | JSON-RPC requests (initialize, tools/call, etc.)                  | Both                       |
 | `GET /mcp`                                  | SSE stream for server-to-client notifications                     | Stateful                   |
 | `DELETE /mcp`                               | Session termination (`204 No Content`)                            | Both                       |
-| `GET / POST /sse`                           | Legacy SSE connection & stateless/stateful POST (MCP 2024-11-05)  | GET: Stateful / POST: Both |
+| `GET / POST /sse`                           | Legacy SSE connection (MCP 2024-11-05) & JSON-RPC POST dispatch   | Stateful                   |
 | `POST /messages`                            | Legacy SSE message endpoint                                       | Stateful                   |
 | `GET /health`                               | Health check (`{ status, timestamp }`)                            | Both                       |
 | `GET /metrics`                              | Prometheus metrics export (requires flag; Bearer token or OAuth `audit` scope when auth enabled) | Both                       |

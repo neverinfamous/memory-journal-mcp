@@ -21,6 +21,7 @@ Use the following tools in this test pass:
 - For mutation/destructive tools, call them without expected constraints (like omitting `expected_version`) to test optimistic concurrency and explicit traps.
 - Do not try to bypass the sandbox, simply test the API surface.
 - **Workspace & Project Binding**: When testing entry-creation tools, ensure you query `memory://agent-context/{+repo}` or pass `project_number` / `workspace_id` explicitly. Creating entries under `workspace_id: 'default'` is strictly prohibited.
+- **Vector Auto-Index (`auto_index`)**: Fuzz optional `auto_index` boolean overrides (default `true`, non-boolean string/number rejection, and per-item batch `auto_index` overrides).
 - Note any errors, exceptions, or unexpected behavior.
 
 ## 2. Heal Phase

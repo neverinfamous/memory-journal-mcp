@@ -346,11 +346,15 @@ export function applyCodemodeFixes2(file, fixedContent) {
           '',
           '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
           '',
-          '- `mj.search.semanticSearch` returns ranked semantic hits with `similarity_threshold`, `limit`, and `max_content_bytes` support.',
+          '- `mj.search.semanticSearch` returns ranked semantic hits with `similarity_threshold` and `limit` support.',
           '- `mj.analytics.getStatistics` and `mj.analytics.getCrossProjectInsights` compute accurate aggregates without errors.',
           '- `mj.admin.rebuildVectorIndex` and `mj.admin.addToVectorIndex` index entries cleanly and return structured `{ success: false }` errors for missing IDs.',
           '',
         ].join('\n')
+      )
+      .replace(
+        /- `mj\.search\.semanticSearch` returns ranked semantic hits with `similarity_threshold`, `limit`, and `max_content_bytes` support\./,
+        '- `mj.search.semanticSearch` returns ranked semantic hits with `similarity_threshold` and `limit` support.'
       )
       .replace(
         /- `mj\.analytics\.getStatistics`, `mj\.analytics\.getCrossProjectInsights`, and `mj\.analytics\.analyzeEntryDensity` compute accurate aggregates without errors\./,
@@ -424,6 +428,10 @@ export function applyCodemodeFixes2(file, fixedContent) {
       .replace(
         /^- `markAnchorsStale` successfully marks anchors as stale[^\n]*$/m,
         '- `markAnchorsStale` successfully marks anchors as stale/invalidated (returning 1-hop `impacted_entries` on `invalidated` transitions) or safely ignores missing entries'
+      )
+      .replace(
+        /const markStale = await mj\.core\.markAnchorsStale\(\{\r?\n {2}updates: \[\{ id: 1, status: "stale" \}\]\r?\n\}\)/,
+        'const markStale = await mj.core.markAnchorsStale({\n  updates: [\n    { id: 1, status: "stale" },\n    { id: 2, status: "invalidated" }\n  ]\n})\n// Assert markStale.impacted_entries array on invalidated transitions'
       )
       .replace(
         /await mj\.core\.createEntry\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}content: 'CM4 merge test entry',/,

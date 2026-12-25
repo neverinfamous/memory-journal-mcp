@@ -1,8 +1,10 @@
 /**
  * Audit-trust dual schemas and alias-promotion parsers.
  * [INTENT] Separates relaxed SDK-facing `*SchemaMcp` contracts from strict validation parsers.
- * [BOUNDARY] Pre-parse helpers (`parseRecordAuditRunInput`, `normalizeAuditReadAliases`,
- * `normalizeFindingCountsAliases`) promote aliases while throwing ValidationError immediately on conflicts.
+ * [BOUNDARY] `parseRecordAuditRunInput` and `normalizeAuditReadAliases` gate alias promotion
+ * (and nested `normalizeFindingCountsAliases` calls in `parseRecordAuditRunInput`) on
+ * `getRequestContext()?.agentHealing !== false` (leaving aliases unpromoted under `--no-agent-healing`),
+ * while direct `normalizeFindingCountsAliases` calls promote unconditionally and throw ValidationError on conflicts.
  */
 import { z } from 'zod'
 import type {
@@ -12,6 +14,7 @@ import type {
 } from '../../database/core/audit-runs-interfaces.js'
 import { ValidationError } from '../../types/errors.js'
 import { AUDIT_PROFILE_SLUG_RE } from '../../utils/project-registry-guards.js'
+import { getRequestContext } from '../../utils/request-context.js'
 import { parseCanonicalNonNegativeInt, parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { sameWorkspaceScope, type RegistryEntry } from '../../utils/workspace-registry-match.js'
@@ -284,39 +287,38 @@ export function parseRecordAuditRunInput(
     }
     const out: Record<string, unknown> = { ...params }
     const omitted = new Set<string>()
-    const eqSha = (a: unknown, b: unknown): boolean =>
-        typeof a === 'string' && typeof b === 'string'
-            ? a.trim().toLowerCase() === b.trim().toLowerCase()
-            : a === b
-    const eqWs = (a: unknown, b: unknown): boolean =>
-        typeof a === 'string' && typeof b === 'string' ? sameWorkspaceScope(a, b, registry) : a === b
-    promoteAliasField(params, out, 'workspace_id', 'workspaceId', eqWs, omitted)
-    promoteAliasField(params, out, 'workspace_id', 'repo', eqWs, omitted)
-    promoteAliasField(params, out, 'workspace_id', 'repo_name', eqWs, omitted)
-    promoteAliasField(params, out, 'project_number', 'projectNumber', eqScalar, omitted)
-    const eqTrim = (a: unknown, b: unknown): boolean =>
-        typeof a === 'string' && typeof b === 'string' ? a.trim() === b.trim() : a === b
-    promoteAliasField(params, out, 'audit_kind', 'auditKind', eqTrim, omitted)
-    promoteAliasField(params, out, 'audit_kind', 'kind', eqTrim, omitted)
-    promoteAliasField(params, out, 'scope_paths', 'scopePaths', undefined, omitted)
-    promoteAliasField(params, out, 'scope_paths', 'scope', undefined, omitted)
-    promoteAliasField(params, out, 'head_sha', 'headSha', eqSha, omitted)
-    promoteAliasField(params, out, 'head_sha', 'sha', eqSha, omitted)
-    promoteAliasField(params, out, 'head_sha', 'commit', eqSha, omitted)
-    promoteAliasField(params, out, 'pass_count', 'passCount', eqScalar, omitted)
-    promoteAliasField(params, out, 'pass_count', 'passes', eqScalar, omitted)
-    promoteAliasField(params, out, 'open_counts', 'openCounts', eqFindingCounts, omitted)
-    promoteAliasField(params, out, 'fixed_counts', 'fixedCounts', eqFindingCounts, omitted)
-    if (isRecord(out['open_counts'])) {
-        out['open_counts'] = normalizeFindingCountsAliases(out['open_counts'])
+    const healingEnabled = getRequestContext()?.agentHealing !== false
+    if (healingEnabled) {
+        const eqSha = (a: unknown, b: unknown): boolean =>
+            typeof a === 'string' && typeof b === 'string'
+                ? a.trim().toLowerCase() === b.trim().toLowerCase()
+                : a === b
+        const eqWs = (a: unknown, b: unknown): boolean =>
+            typeof a === 'string' && typeof b === 'string' ? sameWorkspaceScope(a, b, registry) : a === b
+        const eqTrim = (a: unknown, b: unknown): boolean =>
+            typeof a === 'string' && typeof b === 'string' ? a.trim() === b.trim() : a === b
+        promoteAliasField(params, out, 'workspace_id', 'workspaceId', eqWs, omitted)
+        promoteAliasField(params, out, 'workspace_id', 'repo', eqWs, omitted)
+        promoteAliasField(params, out, 'workspace_id', 'repo_name', eqWs, omitted)
+        promoteAliasField(params, out, 'project_number', 'projectNumber', eqScalar, omitted)
+        promoteAliasField(params, out, 'audit_kind', 'auditKind', eqTrim, omitted)
+        promoteAliasField(params, out, 'scope_paths', 'scopePaths', undefined, omitted)
+        promoteAliasField(params, out, 'scope_paths', 'scope', undefined, omitted)
+        promoteAliasField(params, out, 'head_sha', 'headSha', eqSha, omitted)
+        promoteAliasField(params, out, 'pass_count', 'passCount', eqScalar, omitted)
+        promoteAliasField(params, out, 'open_counts', 'openCounts', eqFindingCounts, omitted)
+        promoteAliasField(params, out, 'fixed_counts', 'fixedCounts', eqFindingCounts, omitted)
+        if (isRecord(out['open_counts'])) {
+            out['open_counts'] = normalizeFindingCountsAliases(out['open_counts'])
+        }
+        if (isRecord(out['fixed_counts'])) {
+            out['fixed_counts'] = normalizeFindingCountsAliases(out['fixed_counts'])
+        }
+        promoteAliasField(params, out, 'entry_id', 'entryId', eqScalar, omitted)
+        promoteAliasField(params, out, 'model', 'model_id', eqModel, omitted)
+        promoteAliasField(params, out, 'model', 'modelId', eqModel, omitted)
+        promoteAliasField(params, out, 'audited_at', 'auditedAt', undefined, omitted)
     }
-    if (isRecord(out['fixed_counts'])) {
-        out['fixed_counts'] = normalizeFindingCountsAliases(out['fixed_counts'])
-    }
-    promoteAliasField(params, out, 'entry_id', 'entryId', eqScalar, omitted)
-    promoteAliasField(params, out, 'model', 'model_id', eqModel, omitted)
-    promoteAliasField(params, out, 'model', 'modelId', eqModel, omitted)
-    promoteAliasField(params, out, 'audited_at', 'auditedAt', undefined, omitted)
     if (typeof out['head_sha'] === 'string') out['head_sha'] = out['head_sha'].trim()
     if (typeof out['audit_kind'] === 'string') out['audit_kind'] = out['audit_kind'].trim()
     // [INVARIANT] Skip trim when control chars are present so leading/trailing \n or \t cannot be stripped before StrictAuditModelSchema rejects them (shared guard at list_audit_runs).
@@ -447,20 +449,21 @@ export function normalizeAuditReadAliases(
     if (!isRecord(raw)) throw new ValidationError('Expected an options object.')
     const out: Record<string, unknown> = { ...raw }
     const omitted = new Set<string>()
-    const sameWs = (a: unknown, b: unknown): boolean =>
-        typeof a === 'string' && typeof b === 'string'
-            ? (a.trim() === '*' && b.trim() === '*') || sameWorkspaceScope(a, b, registry)
-            : a === b
-    promoteAliasField(raw, out, 'workspace_id', 'workspaceId', sameWs, omitted)
-    promoteAliasField(raw, out, 'workspace_id', 'repo', sameWs, omitted)
-    promoteAliasField(raw, out, 'workspace_id', 'repo_name', sameWs, omitted)
-    promoteAliasField(raw, out, 'project_number', 'projectNumber', eqScalar, omitted)
-    const eqTrim = (a: unknown, b: unknown): boolean =>
-        typeof a === 'string' && typeof b === 'string' ? a.trim() === b.trim() : a === b
-    promoteAliasField(raw, out, 'audit_kind', 'auditKind', eqTrim, omitted)
-    promoteAliasField(raw, out, 'audit_kind', 'kind', eqTrim, omitted)
-    promoteAliasField(raw, out, 'model', 'model_id', eqModel, omitted)
-    promoteAliasField(raw, out, 'model', 'modelId', eqModel, omitted)
+    if (getRequestContext()?.agentHealing !== false) {
+        const sameWs = (a: unknown, b: unknown): boolean =>
+            typeof a === 'string' && typeof b === 'string'
+                ? (a.trim() === '*' && b.trim() === '*') || sameWorkspaceScope(a, b, registry)
+                : a === b
+        const eqTrim = (a: unknown, b: unknown): boolean =>
+            typeof a === 'string' && typeof b === 'string' ? a.trim() === b.trim() : a === b
+        promoteAliasField(raw, out, 'workspace_id', 'workspaceId', sameWs, omitted)
+        promoteAliasField(raw, out, 'workspace_id', 'repo', sameWs, omitted)
+        promoteAliasField(raw, out, 'workspace_id', 'repo_name', sameWs, omitted)
+        promoteAliasField(raw, out, 'project_number', 'projectNumber', eqScalar, omitted)
+        promoteAliasField(raw, out, 'audit_kind', 'auditKind', eqTrim, omitted)
+        promoteAliasField(raw, out, 'model', 'model_id', eqModel, omitted)
+        promoteAliasField(raw, out, 'model', 'modelId', eqModel, omitted)
+    }
     if (typeof out['audit_kind'] === 'string' && out['audit_kind'].trim() !== '') {
         out['audit_kind'] = out['audit_kind'].trim()
     }

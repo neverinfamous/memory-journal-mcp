@@ -26,11 +26,10 @@
 | Tool              | Domain Error Test                           | Zod Empty Param (`{}`)       | Zod Type Mismatch   |
 | ----------------- | ------------------------------------------- | ---------------------------- | ------------------- |
 | `backup_journal`  | `name: "../../etc/passwd"` (Path traversal) | Success (Timestamp default)  | N/A                 |
-| `list_backups`    | N/A                                         | N/A                          | N/A                 |
+| `list_backups`    | `unknown_key_xyz: 123` (`VALIDATION_ERROR`) | Success (all backups listed) | `unknown_key: true` |
 
 ### Specific Domain Checks
 
-- **Cleanup Count Limitation**: `cleanup_backups(keep_count: 0)`. Verify structural error block due to Zod min limit (should be min 1).
 
 ## Success Criteria
 

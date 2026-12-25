@@ -32,7 +32,6 @@
 
 - **Duplicate Links**: Ensure calling `link_entries` with the same `(from_entry_id, to_entry_id, relationship_type)` twice returns atomic `{ success: true, duplicate: true }` and all 9 legacy synonyms normalize cleanly.
 - **Idempotent Unlinks**: Ensure calling `unlink_entries` on a missing edge returns `{ success: true, deleted: false, deleted_count: 0 }` and omitting `relationship_type` deletes all directed edges `(from -> to)` while preserving reverse `(to -> from)`.
-- **Visualize Tags**: Ensure `visualize_relationships` gracefully handles valid queries using tags instead of entry IDs.
 
 ## Success Criteria
 

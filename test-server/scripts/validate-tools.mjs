@@ -100,6 +100,12 @@ const missingInSSoT = mapTools.filter((tool) => !ssotSet.has(tool))
 const missingFromLiveInMap = liveTools.filter((tool) => !mapSet.has(tool))
 const extraInMapFromLive = mapTools.filter((tool) => !liveSet.has(tool))
 
+const NON_TOOL_STANDARD_FILES = new Set([
+    'test-resources-static.md',
+    'test-resources-template.md',
+    'test-schemas.md',
+])
+
 // Verify every prompt file listed in toolMap exists on disk under its track directory
 const missingPromptFiles = []
 const checkedFiles = new Set()
@@ -115,6 +121,23 @@ for (const files of Object.values(toolMapData.toolMap)) {
                   : 'standard'
         if (!existsSync(join(projectDir, 'test-server', subdir, file))) {
             missingPromptFiles.push(`${subdir}/${file}`)
+        }
+    }
+}
+
+// Reverse check: every on-disk codemode/standard tool test file must appear in tool-map.json
+const orphanPromptFiles = []
+for (const [subdir, allowlist] of [
+    ['codemode', new Set()],
+    ['standard', NON_TOOL_STANDARD_FILES],
+]) {
+    const dirPath = join(projectDir, 'test-server', subdir)
+    if (!existsSync(dirPath)) continue
+    for (const file of readdirSync(dirPath)) {
+        if (!file.startsWith('test-') || !file.endsWith('.md')) continue
+        if (allowlist.has(file)) continue
+        if (!checkedFiles.has(file)) {
+            orphanPromptFiles.push(`${subdir}/${file}`)
         }
     }
 }
@@ -404,6 +427,9 @@ if (missingFromLiveInMap.length > 0 || extraInMapFromLive.length > 0) {
 if (missingPromptFiles.length > 0) {
     console.error('Missing prompt files referenced in tool-map.json:', missingPromptFiles)
 }
+if (orphanPromptFiles.length > 0) {
+    console.error('Orphan codemode/standard prompt files missing from tool-map.json:', orphanPromptFiles)
+}
 if (totalToolsMismatch || testedToolsMismatch || missingToolsMismatch) {
     console.error('tool-map.json coverage summary mismatch:', {
         coverage: toolMapData.coverage,
@@ -421,6 +447,7 @@ if (
     missingFromLiveInMap.length > 0 ||
     extraInMapFromLive.length > 0 ||
     missingPromptFiles.length > 0 ||
+    orphanPromptFiles.length > 0 ||
     totalToolsMismatch ||
     testedToolsMismatch ||
     missingToolsMismatch ||

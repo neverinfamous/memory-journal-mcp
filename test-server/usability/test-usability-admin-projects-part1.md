@@ -20,6 +20,7 @@ Use the following tools in this test pass:
 - Try to execute MCP Prompts as if they were tools to verify that the server heals this.
 - For mutation/destructive tools, call them without expected constraints (like omitting `expected_version`) to test optimistic concurrency and explicit traps.
 - Do not try to bypass the sandbox, simply test the API surface.
+- **Audit Profile & Matchers**: Fuzz `audit_profile` and `audit_matchers` (Big Four fail-closed rejection, own `__proto__`/`constructor`/`prototype` key rejection before Zod v4 `z.record()` stripping, `null` clearing on `update_project`, and `1..32` key/prefix bounds).
 - Note any errors, exceptions, or unexpected behavior.
 
 ## 2. Heal Phase

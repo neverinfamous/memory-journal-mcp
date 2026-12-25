@@ -112,8 +112,12 @@ return {
 // Test code:
 // markAnchorsStale
 const markStale = await mj.core.markAnchorsStale({
-  updates: [{ id: 1, status: "stale" }]
+  updates: [
+    { id: 1, status: "stale" },
+    { id: 2, status: "invalidated" }
+  ]
 })
+// Assert markStale.impacted_entries array on invalidated transitions
 
 // runAutoPrune
 const prune = await mj.admin.runAutoPrune({

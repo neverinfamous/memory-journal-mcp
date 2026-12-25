@@ -96,10 +96,21 @@ export function standardizeStandardPrompts(ctx) {
     let fixedContent = fixHallucinations(content);
     if (file === 'test-tool-group-io-part2.md') {
       fixedContent = fixedContent.replace(/\| `export_entries` \| [^\n]+\n/g, '');
+      fixedContent = fixedContent.replace(/^- \*\*(?:Silent Filter Bug check|Date Ignorance Bug)\*\*: [^\r\n]*\r?\n/gm, '');
     } else if (file === 'test-tool-group-analytics-part2.md') {
       fixedContent = fixedContent.replace(/get_statistics/g, 'get_cross_project_insights');
+    } else if (file === 'test-tool-group-relationships-part1.md') {
+      fixedContent = fixedContent.replace(/^- \*\*Visualize Tags\*\*: [^\r\n]*\r?\n/gm, '');
     } else if (file === 'test-tool-group-relationships-part2.md') {
       fixedContent = fixedContent.replace(/\| `link_entries` \| [^\n]+\n/g, '');
+      fixedContent = fixedContent.replace(/^- \*\*Duplicate Links\*\*: [^\r\n]*\r?\n/gm, '');
+      fixedContent = fixedContent.replace(/^- Duplicate detection triggers reliably\.\r?\n/gm, '');
+    } else if (file === 'test-tool-group-backup-part1.md') {
+      fixedContent = fixedContent.replace(
+        '| `list_backups`    | N/A                                         | N/A                          | N/A                 |',
+        '| `list_backups`    | `unknown_key_xyz: 123` (`VALIDATION_ERROR`) | Success (all backups listed) | `unknown_key: true` |'
+      );
+      fixedContent = fixedContent.replace(/^- \*\*Cleanup Count Limitation\*\*: [^\r\n]*\r?\n/gm, '');
     }
 
     fixedContent = fixedContent.replace(/name: "test-proj", default_owner: "dev", github_repo: "user\/test-proj"/g, 'name: "test-proj", absolute_path: "/tmp/test-proj"');

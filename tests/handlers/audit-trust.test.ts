@@ -40,7 +40,11 @@ import {
 import { applyStalenessRepoInterception } from '../../src/codemode/normalizers/staleness-repo-interceptions.js'
 import { readFastGitHeadTokenAsync } from '../../src/handlers/tools/audit-trust-git.js'
 import { populateSnapshotTreesAsync } from '../../src/handlers/tools/audit-trust-git-trees.js'
-import { parseRecordAuditRunInput } from '../../src/handlers/tools/audit-trust-schemas.js'
+import {
+    normalizeAuditReadAliases,
+    parseRecordAuditRunInput,
+} from '../../src/handlers/tools/audit-trust-schemas.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
 import { getGitTools } from '../../src/handlers/tools/git.js'
 import type { ToolContext } from '../../src/types/index.js'
 
@@ -1657,5 +1661,72 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
         }
+    })
+
+    it('gates audit-trust alias promotion on agentHealing and rejects short aliases on direct MCP', () => {
+        const registry = { 'test-ws': { path: '/tmp/test-ws', project_number: 1 } }
+        const baseRecord = {
+            workspace_id: 'test-ws',
+            project_number: 1,
+            audit_kind: 'security',
+            scope_paths: ['src/index.ts'],
+            head_sha: 'a'.repeat(40),
+            pass_count: 1,
+            outcome: 'passed',
+        }
+
+        // Short aliases (kind, sha, commit, passes) must always be rejected on direct MCP .strict()
+        expect(() => parseRecordAuditRunInput({ ...baseRecord, kind: 'security' }, registry)).toThrow()
+        expect(() => parseRecordAuditRunInput({ ...baseRecord, sha: 'a'.repeat(40) }, registry)).toThrow()
+        expect(() => parseRecordAuditRunInput({ ...baseRecord, commit: 'a'.repeat(40) }, registry)).toThrow()
+        expect(() => parseRecordAuditRunInput({ ...baseRecord, passes: 1 }, registry)).toThrow()
+        expect(normalizeAuditReadAliases({ workspace_id: 'test-ws', kind: 'security' }, registry)).toHaveProperty('kind')
+
+        // Default healing accepts documented camelCase/healer aliases
+        const healedRecord = parseRecordAuditRunInput(
+            {
+                workspaceId: 'test-ws',
+                projectNumber: 1,
+                auditKind: 'security',
+                scopePaths: ['src/index.ts'],
+                headSha: 'a'.repeat(40),
+                passCount: 1,
+                outcome: 'passed',
+                open_counts: { critical: 0, high: 0, medium: 0, low: 0 },
+                modelId: 'Test Model',
+            },
+            registry
+        )
+        expect(healedRecord.workspaceId).toBe('test-ws')
+        expect(healedRecord.model).toBe('Test Model')
+        const healedRead = normalizeAuditReadAliases(
+            { repo: 'test-ws', auditKind: 'security', modelId: 'Test Model' },
+            registry
+        )
+        expect(healedRead).toMatchObject({ workspace_id: 'test-ws', audit_kind: 'security', model: 'Test Model' })
+
+        // --no-agent-healing (agentHealing: false) disables alias promotion so strict schemas reject aliases
+        requestContextStorage.run({ agentHealing: false }, () => {
+            expect(() => parseRecordAuditRunInput({ ...baseRecord, workspaceId: 'test-ws' }, registry)).toThrow()
+            expect(() => parseRecordAuditRunInput({ ...baseRecord, auditKind: 'security' }, registry)).toThrow()
+            expect(() => parseRecordAuditRunInput({ ...baseRecord, headSha: 'a'.repeat(40) }, registry)).toThrow()
+            expect(() => parseRecordAuditRunInput({ ...baseRecord, passCount: 1 }, registry)).toThrow()
+            expect(() =>
+                parseRecordAuditRunInput({ ...baseRecord, scopePaths: ['src/index.ts'] }, registry)
+            ).toThrow()
+            expect(() =>
+                parseRecordAuditRunInput({ ...baseRecord, open_counts: { medium: 0 } }, registry)
+            ).toThrow()
+            expect(() => parseRecordAuditRunInput({ ...baseRecord, modelId: 'Test Model' }, registry)).toThrow()
+
+            const unhealedRead = normalizeAuditReadAliases(
+                { repo: 'test-ws', auditKind: 'security', modelId: 'Test Model' },
+                registry
+            )
+            expect(unhealedRead).toHaveProperty('repo')
+            expect(unhealedRead).toHaveProperty('auditKind')
+            expect(unhealedRead).toHaveProperty('modelId')
+            expect(unhealedRead).not.toHaveProperty('workspace_id')
+        })
     })
 })
