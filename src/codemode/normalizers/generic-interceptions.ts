@@ -259,6 +259,7 @@ const GENERIC_CONTEXT_KEY_REMAPS = [
     ['metadata', 'context'],
 ] as const
 
+// [INVARIANT] Keep order in lockstep with isCleanCanonicalGenericRecord fast path: metadata -> search/grep -> context -> numeric coercion -> field aliases -> project context -> post-generic fields.
 export function applyGenericInterceptions(
     methodName: string,
     args: unknown[]

@@ -207,7 +207,7 @@ function buildTeamMemberAddRemoveTools(context: ToolContext): ToolDefinition[] {
             outputSchema: TeamAddMemberOutputSchema,
             annotations: ADMIN_WRITE,
             capabilities: {
-                requiresAdminScope: true, // This maps to requiring 'admin' role in wrapWithRbac
+                requiresAdminScope: true,
             },
             handler: (params: unknown) => {
                 try {

@@ -243,6 +243,7 @@ interface TeamAutoRouteOptions {
     copyFnSchema: (source: unknown, wrapper: (...args: unknown[]) => unknown) => void
 }
 
+// [INVARIANT] Explicit `source` suppresses silent personal-to-team fallback; fallback matches RESOURCE_NOT_FOUND + opts.suggestionHint wording.
 function wrapTeamAutoRoute(opts: TeamAutoRouteOptions): void {
     const primaryFn = opts.primaryGroup[opts.primaryMethod]
     const teamFn = opts.teamFn

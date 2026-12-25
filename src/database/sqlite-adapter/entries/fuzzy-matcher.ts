@@ -115,7 +115,6 @@ export function buildVocabulary(
         typeParams.push(projectNumber)
     }
 
-    // Get tag names
     try {
         const tags = db
             .prepare<unknown[], { name: string }>(
@@ -132,7 +131,6 @@ export function buildVocabulary(
         rethrowUnlessMissingTable(error)
     }
 
-    // Get all distinct entry types
     try {
         const types = db
             .prepare<unknown[], { entry_type: string }>(
@@ -213,7 +211,6 @@ export function expandFuzzyQuery(query: string, vocabulary: string[], autoCorrec
                 continue
             }
 
-            // Just collect suggestions
             for (const m of matches) {
                 allSuggestions.add(m.match)
             }

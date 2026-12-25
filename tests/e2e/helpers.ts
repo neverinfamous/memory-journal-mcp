@@ -156,8 +156,7 @@ export async function callToolAndParse(
             throw new Error(`Expected first content block to have type 'text', got: ${JSON.stringify(first)}`)
         }
 
-        // If the structed property was stripped by strict-schema SDK parsing, we cannot test the E2E JSON effectively from the test harness if it just says "[Structured output attached]".
-        // But since the original code was JSON stringified, if we encounter the optimization string, we have a problem.
+        // Guard against SDK strict-schema stripping leaving only "[Structured output attached]" instead of JSON.
         if (first.text === '[Structured output attached]') {
             throw new Error('SDK stripped structuredContent and only optimization text remains.')
         }

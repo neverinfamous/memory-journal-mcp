@@ -46,6 +46,7 @@ export class MaintenanceManager {
         }
     }
 
+    // [INVARIANT] Pair yieldJob/resumeJob strictly; activeJobDepth tracks ALS re-entrancy so activeJobs never deadlocks drains.
     yieldJob(): void {
         this.activeJobs--
         this.maybeResolveWaiter()

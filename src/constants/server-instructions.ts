@@ -99,7 +99,7 @@ function buildHelpPointers(groups: Set<ToolGroup>): string {
 }
 
 /**
- * Build active groups summary listing enabled group names with tool counts.
+ * Build active groups summary with total active tool count in the heading and enabled tool names per group.
  */
 function buildActiveGroupsSummary(enabledTools: Set<string>): string {
     const activeGroups: { group: ToolGroup; tools: string[] }[] = []

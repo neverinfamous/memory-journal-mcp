@@ -269,6 +269,7 @@ function loadExportAnchors(
     return result
 }
 
+// [BOUNDARY] [INVARIANT] Rejects OS temp dir pre/post-mkdir/realpath (incl. nearest existing ancestor); paired with per-chunk realpath re-pinning against TOCTOU symlink swaps.
 async function prepareSafeExportDir(
     outputDir: string,
     allowedRoots: string[]

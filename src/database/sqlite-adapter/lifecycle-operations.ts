@@ -159,6 +159,7 @@ function runLifecycleTx(
 ): LifecycleResult {
     const deletedAt = new Date().toISOString()
 
+    // [INVARIANT] Order hardDelete -> prune -> archive (matching collectDryRun) so dual-eligible rows are pruned, not archived and double-counted.
     const runTx = (): LifecycleResult =>
         runImmediateWriteTx(db, (): LifecycleResult => {
             const hardDeletedCount =

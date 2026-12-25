@@ -49,9 +49,6 @@ export function sanitizeHealthStatusPaths(
     return out
 }
 
-/**
- * Get total tool count for health status
- */
 function getTotalToolCount(): number {
     return getAllToolNames().length
 }

@@ -94,6 +94,7 @@ function resolveTargetWorkspace(
     return fallbackWs !== '*' ? fallbackWs : '*'
 }
 
+// [BOUNDARY] Evaluated under workspace '*' so workspace-scoped aliases cannot escalate to global membership/backup/vector-stats permissions.
 const GLOBAL_TEAM_TOOLS = new Set([
     'team_add_member',
     'team_remove_member',
@@ -207,7 +208,7 @@ export function enforceOwnership(
             `Access denied: role '${role ?? 'denied'}' cannot modify team entries.`
         )
     }
-    if (role === 'admin') return // Admins can bypass ownership checks
+    if (role === 'admin') return
     const canonicalize = canonicalizeFn ?? ((name: string, ws?: string) => canonicalizeTeamAuthor(teamDb, name, ws))
     const effectiveCaller = canonicalize(author, workspaceId)
     const effectiveOwner = canonicalize(resourceAuthor, workspaceId)

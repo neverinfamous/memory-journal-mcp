@@ -305,6 +305,7 @@ export function buildCliEntryUpdateObject(
             existingEntry?.workspaceId !== undefined &&
             !sameCliWorkspaceScope(existingEntry.workspaceId, targetWorkspace, registry)
         ) {
+            // [INVARIANT] Internal sentinel paired with targetWorkspaceId to bypass same-workspace guard after ownership check.
             updates.workspaceId = '*'
             updates.targetWorkspaceId = targetWorkspace
             if (payload.hasExplicitProject !== true) {

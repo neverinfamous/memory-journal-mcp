@@ -374,8 +374,9 @@ function appendTeamFtsFallback(
 }
 
 /**
- * Team hits for hybrid and semantic search. Vector hits come first. Full-text
- * hits fill the rest so include_team is not a no-op when the team index is absent.
+ * Team hits for semantic search. Vector hits come first; FTS fallback runs only when
+ * `enforceSimilarityThreshold !== true` and either no `similarityThreshold` is set or
+ * team vector search is absent/failed.
  */
 export async function collectTeamSearchEntries(
     query: string,

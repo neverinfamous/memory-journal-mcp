@@ -1,15 +1,6 @@
 import type { Database } from 'better-sqlite3'
 import type { Migration } from './migration.js'
 
-/**
- * [INTENT] Canonicalize legacy non-canonical `relationships.relationship_type` rows,
- * prune self-loops and `(from_entry_id, to_entry_id, relationship_type)` duplicates
- * (preserving rows with non-null `description`, then lowest `id`), and replace single-column
- * `idx_relationships_from` / `idx_relationships_to` with covering unique/reverse indexes plus
- * a 5-column covering `idx_relationships_created_at`.
- * [INVARIANT] Runs inside the migration manager's `.immediate()` transaction and guards
- * `sqlite_master` + `PRAGMA table_info(relationships)` for partial retrofit schemas.
- */
 function buildRelationshipCanonicalizationSql(descOrder: string): string {
     return `
         DELETE FROM relationships WHERE from_entry_id = to_entry_id;
@@ -62,6 +53,15 @@ function buildRelationshipCanonicalizationSql(descOrder: string): string {
     `
 }
 
+/**
+ * [INTENT] Canonicalize legacy non-canonical `relationships.relationship_type` rows,
+ * prune self-loops and `(from_entry_id, to_entry_id, relationship_type)` duplicates
+ * (preserving rows with non-null `description`, then lowest `id`), and replace single-column
+ * `idx_relationships_from` / `idx_relationships_to` with covering unique/reverse indexes plus
+ * a 5-column covering `idx_relationships_created_at`.
+ * [INVARIANT] Runs inside the migration manager's `.immediate()` transaction and guards
+ * `sqlite_master` + `PRAGMA table_info(relationships)` for partial retrofit schemas.
+ */
 export const Migration035CanonicalizeRelationshipsAndCoveringIndexes: Migration = {
     version: 35,
     name: '035-canonicalize-relationships-and-covering-indexes',

@@ -61,7 +61,7 @@ export interface AutoPruneOptions {
     hardDeleteOlderThanDays: number
     /** Importance score threshold — entries scoring below this are archived/pruned */
     importanceThreshold: number
-    /** If true, return candidates but do not soft-delete or create backups */
+    /** If true, log candidates and return counts without archiving, deleting, or creating backups */
     dryRun?: boolean | undefined
     /** Tags to exclude from auto-prune */
     excludeTags?: string[] | undefined

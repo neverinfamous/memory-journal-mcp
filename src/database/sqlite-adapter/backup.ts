@@ -320,7 +320,7 @@ export class BackupManager {
             await copyRegularFileNoFollow(backupPath, stagedTempPath)
             await assertIncomingBackupIntact(stagedTempPath)
             const previousEntryCount = countActiveEntries(this.ctx)
-            assertWalCheckpointComplete(this.ctx)
+            assertWalCheckpointComplete(this.ctx, 'restoreFromFile')
             this.ctx.closeDbBeforeRestore()
             await this.swapDatabase(stagedTempPath)
             this.invalidateBackupsCache()

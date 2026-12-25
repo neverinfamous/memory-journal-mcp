@@ -1,6 +1,6 @@
 /**
- * [INTENT]: Tool result inspection and error token estimation helpers extracted
- * from `src/audit/interceptor.ts` to keep the interceptor under the 470-line watch cap.
+ * [INTENT]: Tool result inspection, error/sandbox-metrics sanitization, and error-envelope
+ * token estimation helpers for audit entries.
  */
 
 import { isRecord } from '../utils/type-guards.js'

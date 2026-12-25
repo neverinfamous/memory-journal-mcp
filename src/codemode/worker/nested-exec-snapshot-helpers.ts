@@ -222,6 +222,7 @@ function snapshotUntrustedValue(
     return snapshotPlainRecord(val, depth, budget, active)
 }
 
+// [BOUNDARY] Deep-copies untrusted VM args into bounded null-prototype clones (depth/node/byte/BigInt caps) to block TOCTOU getters, proto pollution, and DoS.
 function snapshotUntrustedArg(arg: unknown): {
     safeArg: unknown
     argRec: Record<string, unknown> | undefined

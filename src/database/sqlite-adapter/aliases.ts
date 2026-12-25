@@ -194,7 +194,6 @@ export class AliasManager {
             }
             return rawAuthor
         } catch (error) {
-            // If table doesn't exist yet, just return the raw author
             if (isMissingTableError(error)) {
                 return rawAuthor
             }
@@ -254,7 +253,6 @@ export class AliasManager {
                 }
             }
         } catch (error) {
-            // Ignore missing table
             if (!isMissingTableError(error)) {
                 throw error
             }

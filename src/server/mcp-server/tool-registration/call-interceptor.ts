@@ -45,6 +45,7 @@ import type { ServerContext, ServerOptions } from '../types.js'
 import type { ToolRegistration, ToolHandlerConfig } from '../../../types/index.js'
 import type { RequestHandlerMap } from './list-interceptor.js'
 
+// [SIDE-EFFECT] Module-init registration avoids a circular import between interceptor and generic-field-aliases.
 setFallbackProjectRegistryLoader(loadProjectRegistryFromConfig)
 
 interface SyncedCallConfigState {

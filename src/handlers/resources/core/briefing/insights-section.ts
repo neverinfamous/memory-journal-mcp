@@ -15,7 +15,7 @@ import { extractPreview } from './preview-helpers.js'
 import { logger } from '../../../../utils/logger.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
 
-/** Compact insights payload for the briefing JSON */
+/** Compact insights payload for the briefing markdown renderer */
 export interface BriefingInsights {
     activityTrend: string
     significanceSpike: string | null
@@ -175,7 +175,9 @@ export function resolveCachedOrLiveDigest(
  * 1. Live compute with 60s TTL cache
  * 2. Persisted DB snapshot (survives server restarts / fallback if compute fails)
  *
- * Returns null only if compute itself fails or database has no entries.
+ * Returns null only when `resolveCachedOrLiveDigest` returns null (live `computeDigest`
+ * unavailable/throws and no valid persisted `'digest'` snapshot exists); empty-DB gating
+ * happens in caller `buildBriefingSyncSections`.
  */
 export function buildInsightsSection(
     context: ResourceContext,

@@ -83,6 +83,7 @@ function filterProjectRegistryEntries(
     return keptAll ? registry : frozenOut
 }
 
+// [BOUNDARY] [INVARIANT] Object context enforces allowedIoRoots on network transport; boolean only gates ambient fallback.
 export function activeProjectRegistry(
     registry?: Record<string, ProjectRegistryEntry>,
     suppressOrContext?: boolean | RegistryScopeContext

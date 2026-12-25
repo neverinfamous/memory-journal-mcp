@@ -11,7 +11,7 @@ export function isRecord(val: unknown): val is Record<string, unknown> {
 }
 
 /**
- * Type guard for read-only arrays without `val as unknown[]` assertions.
+ * Type guard for unknown arrays without `val as unknown[]` assertions.
  */
 export function isUnknownArray(val: unknown): val is unknown[] {
     return Array.isArray(val)

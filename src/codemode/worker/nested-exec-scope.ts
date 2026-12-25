@@ -276,6 +276,7 @@ function buildFastPathRpcOverrides(
     return Object.keys(raw).length > 0 ? raw : undefined
 }
 
+// [BOUNDARY] [INVARIANT] Reuses parent vm.Context only when no mode flag escalates and isolation is undefined; otherwise spawns isolated child vm.Context.
 async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<unknown> {
     const rawCtx = p.argRec?.['context']
     const parsedCtx = typeof rawCtx === 'string' ? parseNestedStringContextPayload(rawCtx) : undefined

@@ -213,9 +213,6 @@ function buildScopedWorkflowPromptDef(
     }
 }
 
-/**
- * Get workflow prompt definitions
- */
 export function getWorkflowPromptDefinitions(): InternalPromptDef[] {
     return [
         buildScopedWorkflowPromptDef(

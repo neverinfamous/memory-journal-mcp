@@ -32,6 +32,7 @@ export const VERSION_AWARE_TOOL_NAMES = new Set([
 ])
 
 export const ExecuteCodeSchema = z.preprocess((val) => {
+    // [INVARIANT] Promote dry_run aliases before agentHealing === false early return so disabling healing cannot turn dryRun into a live write.
     if (isRecord(val) && val['dry_run'] === undefined) {
         let matchedDryVal: boolean | undefined
         let validDryAlias = true

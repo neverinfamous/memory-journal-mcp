@@ -339,6 +339,10 @@ function runDirectStrategy(
     })
 }
 
+/**
+ * [INTENT] Page-1 text search cascade: `fts` -> `trigram` -> `fts_relaxed` -> `like` + fuzzy.
+ * [INVARIANT] `exhaustiveTrigramMiss` skips full-table `LIKE` when trigram was not truncated; page 2+ uses `runDirectStrategy`.
+ */
 function runPageOneTextCascade(
     context: EntriesSharedContext,
     queryStr: string,

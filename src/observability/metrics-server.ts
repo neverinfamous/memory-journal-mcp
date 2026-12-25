@@ -350,6 +350,11 @@ function createMetricsShutdown(
     };
 }
 
+/**
+ * Start the standalone Prometheus `/metrics` HTTP server.
+ * [BOUNDARY] Non-loopback binds require a non-placeholder bearer token; user breakdown requires `audit` scope.
+ * [SIDE-EFFECT] Binds a TCP listener with `server.unref()` and returns an idempotent close callback.
+ */
 export function startMetricsServer(
     runtime: ServerRuntime,
     metricsPort?: number,

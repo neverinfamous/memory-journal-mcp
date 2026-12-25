@@ -10,7 +10,7 @@ const MAX_ANCHOR_PATH_LEN = 500
  * Normalize and validate an `anchor_path` search filter fail-closed.
  * Rejects control chars, percent-encoded traversal/nulls, absolute/UNC/drive/ADS paths,
  * `..`/`.`/empty/Win32-reserved segments, and multiple `#` symbols, while allowing canonical
- * `:line`/`:line-range` suffixes (e.g. `src/core.ts:42`, `src/core.ts:L42-L58`).
+ * `:line`/`:line-range` suffixes (e.g. `path/to/file.ts:42`, `path/to/file.ts:L42-L58`).
  */
 export function normalizeSearchAnchorPath(raw: string): string {
     const trimmed = raw.trim()

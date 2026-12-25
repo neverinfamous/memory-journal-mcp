@@ -376,6 +376,7 @@ export function buildServerOptions(
         ...(authScopes !== undefined ? { authScopes } : {}),
     }
 
+    // [SIDE-EFFECT] Mutates resolver.env ?? process.env and global logger level unless applyEnvUpdates: false, dumpConfig: true, or errors exist.
     if (buildOptions?.applyEnvUpdates !== false && options['dumpConfig'] !== true && configErrors.length === 0) {
         const targetEnv = resolver.env ?? process.env
         for (const [envKey, envVal] of Object.entries(envUpdates)) {

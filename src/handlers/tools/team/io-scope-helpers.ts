@@ -238,6 +238,7 @@ export function resolveTeamImportScope(
     const rbacActive = context.teamDb?.isTeamRbacActive?.() === true
     const resolvedExplicitOrDir =
         (hasExplicitWs ? trimmedWs : undefined) ?? dirMatch?.workspaceId ?? projectOwner
+    // [BOUNDARY] When Team RBAC is active, pin a concrete workspace so frontmatter cannot override caller scope.
     const lockedWsId = rbacActive ? (resolvedExplicitOrDir ?? wsId) : resolvedExplicitOrDir
     const projectNumber =
         resolveTeamProjectNumber(context, wsId, explicitPn ?? dirMatch?.projectNumber, explicitWs) ??

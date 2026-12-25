@@ -4,7 +4,7 @@ import type { Migration } from './migration.js'
 /**
  * [INTENT] Rebuild `idx_relationships_created_at` with explicit `id DESC` immediately after
  * `created_at DESC` so recency queries ordering by `ORDER BY r.created_at DESC, r.id DESC`
- * (such as `queryRecentCrossProjectEdges`) read directly in index order without a temp B-tree
+ * (such as `getRecentGraphRelationships` / `queryCrossWorkspaceBridgePairEntries`) read directly in index order without a temp B-tree
  * sort across same-second `CURRENT_TIMESTAMP` ties, while preserving covering access for
  * `queryActiveThreads`.
  * [INVARIANT] Safe when `relationships` or `created_at` is absent on partial retrofit schemas.

@@ -77,6 +77,7 @@ function isCleanTagArray(val: unknown, isPositiveTags: boolean): boolean {
     return true
 }
 
+// [INVARIANT] Fast path bypasses full normalization/post-processing; add any new alias or post-process rule to FAST_BLOCKED_KEYS.
 function isCleanCanonicalSnakeRecord(
     obj: Record<string, unknown>,
     methodName: string | undefined

@@ -269,6 +269,7 @@ function isTestDbIssueInput(input: unknown): boolean {
     }
 }
 
+// [SIDE-EFFECT] [BOUNDARY] Fire-and-forget microtask write/rotation to logs/agent-issues.jsonl (10 MB x 3, 1000-line drop cap); suppressed in test env and use_test_db. Call flushAgentIssues() on teardown.
 export function logAgentIssue(
     issue: Omit<AgentIssue, 'timestamp' | 'level'>,
     dedupError?: unknown

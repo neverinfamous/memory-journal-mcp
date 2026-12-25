@@ -2,6 +2,7 @@ import { requestContextStorage } from '../../utils/request-context.js'
 import { ConfigurationError } from '../../types/errors.js'
 import type { IDatabaseAdapter } from './interfaces.js'
 
+// [BOUNDARY] [INVARIANT] Async methods reject on unconfigured testDb; meta props/symbols bypass the guard so await/inspect never throw; boundMethodCache checks cached.raw === fn.
 const ASYNC_ADAPTER_METHODS = new Set<PropertyKey>([
     'initialize',
     'exportToFile',

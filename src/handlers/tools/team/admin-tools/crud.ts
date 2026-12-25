@@ -426,7 +426,7 @@ export function getTeamAdminCrudTools(context: ToolContext): ToolDefinition[] {
                 'structure (## section headers). Do NOT restructure or add new top-level sections ' +
                 'unless explicitly requested. Pass expected_version for optimistic locking. ' +
                 'Pass null to clear a metadata field. Supports content, type, tags, and ' +
-                '11 metadata fields. Requires TEAM_DB_PATH.',
+                'metadata fields. Requires TEAM_DB_PATH.',
             group: 'team',
             inputSchema: TeamUpdateEntrySchemaMcp,
             outputSchema: TeamUpdateOutputSchema,

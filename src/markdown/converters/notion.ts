@@ -5,9 +5,9 @@
  * Features:
  * - No frontmatter parsing (Notion exports are plain MD)
  * - Derives tags from the directory hierarchy
- * - Preserves Notion callouts as markdown blockquotes
+ * - Converts markdown image links to `> _Image: ..._` blockquotes
  * - Strips Notion internal file links to plain text
- * - Shifts the H1 title into a body prefix if needed
+ * - Keeps an existing line-1 H1 title or synthesizes `# <filename>` if missing
  */
 
 import type { ConvertedFile } from './index.js'
@@ -57,7 +57,6 @@ export function convertNotion(
     const mergedTags = new Set<string>()
     extractNotionDirectoryTags(posixFile, mergedTags)
 
-    // 2. Process Body Text (preserve links and images inside fenced code blocks)
     let processedBody = transformOutsideCodeFences(content, (segment) => {
         let next = segment
         if (next.includes('](')) {
@@ -73,10 +72,7 @@ export function convertNotion(
     const firstNewline = processedBody.indexOf('\n')
     const firstLine = (firstNewline === -1 ? processedBody : processedBody.slice(0, firstNewline)).trim()
     
-    // Sometimes Notion puts the title as an H1 on line 1.
-    if (firstLine.startsWith('# ')) {
-        // Preserve existing H1 title
-    } else {
+    if (!firstLine.startsWith('# ')) {
         // Fallback title from filename (removing the hash)
         const base = posix.basename(posixFile).replace(NOTION_MD_EXT_RE, '')
         const cleanTitle = base.trim().replace(NOTION_HASH_SUFFIX_RE, '').trim()
@@ -89,7 +85,7 @@ export function convertNotion(
         mjMeta.tags = toBoundedTags(mergedTags)
     }
 
-    // 3. Heuristic Entry Type Inference
+    // Heuristic entry type inference
     if (!defaultEntryType) {
         if (mergedTags.has('meeting-notes') || /meeting notes/i.test(processedBody)) {
             mjMeta.entry_type = 'meeting_notes'

@@ -126,7 +126,6 @@ export class RepositoryManager {
                 }
             }
         } catch (parseError) {
-            // Not a valid URL
             logger.debug('Remote URL is not a parseable URL', {
                 module: 'GitHub',
                 error: parseError instanceof Error ? parseError.message : String(parseError),

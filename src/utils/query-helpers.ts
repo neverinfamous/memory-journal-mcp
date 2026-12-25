@@ -55,7 +55,8 @@ export function coerceBoolean(val: unknown): unknown {
  * - `NaN` → `defaultLimit`
  * - `0` → `null` (meaning "unlimited")
  * - negative → `defaultLimit`
- * - positive → the value itself
+ * - `0 < raw < 1`, non-finite, unsafe integers, or non-canonical strings → `defaultLimit`
+ * - positive numbers `>= 1` → `Math.floor(raw)`
  *
  * Works with both `z.preprocess(coerceNumber, ...)` and `z.coerce.number()`
  * outputs, safely handling NaN and undefined.

@@ -49,6 +49,7 @@ export function mapResourceReadError(error: unknown): never {
     if (error instanceof ProtocolError) {
         const scrubbed = scrubResourceErrorMessage(error.message)
         if (scrubbed !== error.message) {
+            // [BOUNDARY] Drop error.data when error.message needed scrubbing so paths/secrets cannot leak via data.
             throw new ProtocolError(error.code, scrubbed)
         }
         throw error
@@ -121,6 +122,7 @@ function getServerRequestHandlers(server: McpServer): RequestHandlerMap | undefi
         return undefined
     }
     const rawServer: object = server.server
+    // [BOUNDARY] Relies on private MCP SDK `_requestHandlers`; upgrade changes silently skip query stripping if renamed.
     const handlers: unknown = Reflect.get(rawServer, '_requestHandlers')
     if (isRequestHandlerMap(handlers)) {
         return handlers

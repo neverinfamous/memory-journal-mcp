@@ -210,7 +210,6 @@ class Logger {
 
         let line = `[${timestamp}] [${levelUpper}] ${mod}${op} ${safeMessage}`
 
-        // Add context as JSON if there are additional fields
         if (context !== undefined) {
             const sanitizedExtras = sanitizeContextExtras(context)
             if (sanitizedExtras !== undefined) {

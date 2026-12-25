@@ -1,7 +1,7 @@
 /**
  * Pure mutation-building and conflict-check helpers for `project-tools.ts`.
- * [INTENT] Keeps `project-tools.ts` under the 470-line watch threshold while centralizing
- * registered-project mutation construction and raw `audit_matchers` forbidden-key checks.
+ * [INTENT] Centralizes registered-project mutation construction, conflict checks,
+ * and raw `audit_matchers` forbidden-key validation for `project-tools.ts`.
  */
 import type { ProjectRegistryEntry, ToolContext } from '../../../types/index.js'
 import {

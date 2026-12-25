@@ -92,8 +92,8 @@ export const PARAM_ALIASES: Record<string, string> = createNullProtoRecord<strin
 
 /**
  * Common hallucinated entry types -> canonical types.
- * [INVARIANT] Single source of truth for Code Mode entry-type aliasing (key-normalizer and
- * generic-field-aliases both consume this map).
+ * [INVARIANT] Single source of truth for Code Mode entry-type aliasing (`key-normalizer`,
+ * `key-normalizer-postprocess`, `entry-mutation-synthesis`, and `generic-interceptions-fastpath`).
  */
 export const ENTRY_TYPE_ALIASES: Record<string, string> = createNullProtoRecord<string>({
     'session-summary': 'retrospective',

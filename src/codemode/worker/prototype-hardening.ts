@@ -289,6 +289,7 @@ function collectGeneratorAndIteratorPrototypes(): (object | null)[] {
  *
  * Returns the labels of hardening steps that failed (empty when all succeeded).
  * A single warning is written to stderr because the worker has no logger.
+ * [AGENT-HINT] Keep OUTER_BUILTIN_CTORS / OPTIONAL_RUNTIME_GLOBALS in lockstep with inner FREEZE_INNER_CONTEXT_SCRIPT.
  */
 export function hardenOuterFunctionPrototypes(): string[] {
     const failures: string[] = []

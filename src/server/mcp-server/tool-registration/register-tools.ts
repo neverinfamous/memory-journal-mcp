@@ -450,6 +450,7 @@ export function createServerInstance(
         )
     registerPrompts(server, prompts, db, teamDb ?? undefined, runtime, context.github, resolveLiveBriefingConfig)
 
+    // [INVARIANT] Attach interceptors after registration so SDK `_requestHandlers` entries exist.
     const requestHandlers = getRequestHandlers(server.server)
     attachListToolsInterceptor(
         requestHandlers,

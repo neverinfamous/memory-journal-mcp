@@ -63,7 +63,7 @@ export function bindSetColumnNameCheck(column: string): boolean {
     )
 }
 
-/** Assigns a bound value to its canonical journal field; returns false when the column is unknown. */
+/** Assigns a bound value to its canonical journal field; returns false when the column is unknown or the value is invalid. */
 export function assignColumn(payload: Record<string, unknown>, column: string, val: unknown): boolean {
     switch (column) {
         case 'id':

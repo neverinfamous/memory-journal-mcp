@@ -62,6 +62,7 @@ export function resolveCanonicalImportAuthorCached(
     return resolved
 }
 
+// [BOUNDARY] 3-way team ownership contract: allowAdminAuthorOverride bypass, strict null-author block, canonical resolveAuthor match.
 export function assertImportAuthorOwnership(
     db: IDatabaseAdapter,
     entryId: number,

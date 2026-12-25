@@ -408,7 +408,7 @@ function buildRecentNeighborhoodEdgesSql(endpointWs: string): string {
 
 /**
  * Compact recent neighborhood: edges touching an entry created on/after `sinceIso`
- * (newest relationships first, capped at `edgeLimit`), their endpoint nodes, and
+ * (prioritizing unresolved causal edges first, commit-narrative-only edges last, then newest by id DESC, capped at `edgeLimit`), their endpoint nodes, and
  * recent entries with zero live links.
  */
 export function queryRecentNeighborhood(

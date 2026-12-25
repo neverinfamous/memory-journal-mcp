@@ -108,7 +108,7 @@ function isMoveTargetProjectMismatch(
 }
 
 /**
- * Inherit root `project_number` for a batch update item only when the item omits
+ * Inherit root `project_number` for a batch create/update item only when the item omits
  * `workspace_id` or names the same concrete workspace (excluding `'default'`).
  */
 export function inheritBatchProjectNumber(

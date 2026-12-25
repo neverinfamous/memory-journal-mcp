@@ -25,6 +25,7 @@ export async function resolveReferences(
     }
 
     const promises = refs.map(async (ref): Promise<ResolvedReference> => {
+        // [BOUNDARY] Cross-repo commit references short-circuit to 'unknown' without issuing GitHub API calls.
         if (
             (ref.owner !== undefined && ref.owner.toLowerCase() !== defaultOwner.toLowerCase()) ||
             (ref.repo !== undefined && ref.repo.toLowerCase() !== defaultRepo.toLowerCase())

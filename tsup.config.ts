@@ -44,6 +44,7 @@ export default defineConfig([
             'worker-script': 'src/codemode/worker-script.ts',
         },
         clean: false,
+        // [INVARIANT] worker-script must remain self-contained (zero external/chunk imports) for worker_threads sandbox execution.
         splitting: false,
         external: [],
     },

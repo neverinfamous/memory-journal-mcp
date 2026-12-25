@@ -222,7 +222,7 @@ export function createStatefulGetHandler(
         // The session id selects an existing session. It does not skip authentication:
         // http-transport.ts already applied auth middleware, and verifySessionOwner runs
         // before that session is used. Omitting the id never opens another principal's session.
-        /* codeql[js/user-controlled-bypass] */
+        /* codeql[js/user-controlled-bypass] -- auth middleware already ran in http-transport.ts and verifySessionOwner guards existing-session dispatch */
         if (sid !== undefined && sid !== '') {
             const transport = sseTransports.get(sid)
             if (transport === undefined) {
@@ -380,7 +380,7 @@ export function createPostHandler(
             return
         }
         const sid = extractSessionId(req)
-        /* codeql[js/user-controlled-bypass] */
+        /* codeql[js/user-controlled-bypass] -- auth middleware already ran in http-transport.ts and verifySessionOwner guards existing-session dispatch */
         if (sid !== undefined && sid !== '') {
             handleExistingSessionPost(state, verifySessionOwner, req, res, next, sid)
         } else {

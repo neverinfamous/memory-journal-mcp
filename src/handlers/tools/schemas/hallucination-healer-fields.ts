@@ -1,5 +1,6 @@
 /**
- * Title and auto_context healers used by the shared hallucination healer.
+ * Field-level payload healers (`title`, `auto_context`, `session-summary`, `relationships`,
+ * `sort_by`, `include_archived`, `cursor`/`offset`, and `include_relationships`) plus `anchors` re-exports.
  */
 
 import {

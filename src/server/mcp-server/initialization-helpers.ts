@@ -317,14 +317,13 @@ function scheduleEagerVectorInits(
 export function createVectorManagers(inputs: VectorManagerInputs): VectorManagers {
     const { options, primaryDb, testDb, primaryTeamDb, testTeamDb, maintenanceManager } = inputs
 
-    // Initialize vector search manager (lazy loading - model loads on first use)
+    // Constructors are lazy; background eager init/auto-rebuild starts below unless VECTOR_EAGER_INIT=false
     const primaryVectorManager = new VectorSearchManager(primaryDb, { modelName: options.embeddingModel })
     const testVectorManager = testDb
         ? new VectorSearchManager(testDb, { modelName: options.embeddingModel })
         : undefined
     const vectorManager = VectorSearchManagerProxy.create(primaryVectorManager, testVectorManager)
 
-    // Initialize team vector search manager if team DB is configured
     let primaryTeamVectorManager: VectorSearchManager | undefined
     let testTeamVectorManager: VectorSearchManager | undefined
     let teamVectorManager: VectorSearchManagerProxyResult | undefined

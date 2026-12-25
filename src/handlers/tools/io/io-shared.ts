@@ -11,7 +11,7 @@ import { isCrossPlatformAbsolutePath } from '../git-workdir.js'
 /** Maximum size of a single markdown file accepted by the import tools. */
 export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
 
-/** Reject non-platform-absolute IO directory paths when `runtime.networkTransport === true`. */
+/** Reject non-platform-absolute IO directory paths when network transport is active (`isEffectiveNetworkTransport`). */
 export function assertAbsoluteIoPathOnNetworkTransport(
     dirPath: string,
     fieldName: 'output_dir' | 'source_dir',

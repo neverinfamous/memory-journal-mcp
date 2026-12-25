@@ -47,6 +47,7 @@ export class ConfigResolver {
         })
     }
 
+    // [SIDE-EFFECT] Mutates `this.env` in-place from allowlisted .env/secrets.env; cloneWithoutConfigFile passes skipEnvFiles: true.
     private loadEnvFiles(): void {
         const envPaths = [
             path.resolve(process.cwd(), '.env'),

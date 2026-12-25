@@ -222,6 +222,7 @@ function normalizeUpdateAndDeleteEntryArgs(
     return { cloned: alreadyCloned }
 }
 
+// [INVARIANT] Spills conflicting use_test_db/control/duplicate keys to useTestDb/entry_<k> so strict validation fails closed; skips prototype keys.
 function unwrapNestedEntryObject(obj: Record<string, unknown>): void {
     if (!isRecord(obj['entry'])) return
     const nested = obj['entry']

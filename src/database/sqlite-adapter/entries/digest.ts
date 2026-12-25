@@ -353,6 +353,7 @@ export function getLatestAnalyticsSnapshot(
          LIMIT 5`
         )
         .all(workspaceSnapshotType(type, workspaceId))
+    // [INVARIANT] Re-sort in JS after normalizing because mixed legacy SQLite/ISO timestamps misorder under SQL lexical sort.
     const normalized = rows.map((row) => {
         const createdAt = normalizeSqliteUtcTimestamp(row.created_at)
         return {

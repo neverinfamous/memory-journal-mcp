@@ -288,6 +288,7 @@ function appendQueryTextConditions(
     }
 }
 
+// [INVARIANT] Positional `?` bind order across optional CTEs must match `buildSearchSqlParts` assembly verbatim.
 function collectInitialSearchParams(args: {
     exclCteParams: readonly unknown[] | undefined
     anchorSeedParams: readonly string[] | undefined

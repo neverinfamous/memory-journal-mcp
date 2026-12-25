@@ -262,7 +262,8 @@ function feedPlainSpanToLiteralState(
 
 /**
  * Scans a quoted string literal starting just after its opening `quote` character.
- * Returns the unescaped content, the index after the closing quote, and sensitivity flag.
+ * Returns bounded, trimmed text (NFKC-normalized when `<= 64` chars; `''` when trimmed length exceeds 65 chars),
+ * the index after the closing quote, and the sensitivity flag.
  */
 export function scanQuotedLiteral(
     code: string,

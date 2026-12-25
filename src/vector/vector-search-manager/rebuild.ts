@@ -439,6 +439,7 @@ export async function rebuildIndex(
 
     const cleanupError = cleanupStaleVectorsSafely(dbAdapter)
     const cleanSuccess = stats.errorsCount === 0 && cleanupError === undefined
+    // [INVARIANT] Stamp embedding_format_version only on unscoped clean rebuilds so partial/failed runs cannot mask stale vectors.
     const canStampFormatVersion = !formatStale || effectiveForce || skipExistenceCheck
     if (isUnscoped && cleanSuccess && canStampFormatVersion && typeof dbAdapter.setVectorMetadata === 'function') {
         dbAdapter.setVectorMetadata('embedding_format_version', EMBEDDING_FORMAT_VERSION)

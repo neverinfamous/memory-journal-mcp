@@ -5,7 +5,7 @@
  * (`ARCH_FLOW` Mermaid diagram + `BLAST_RADIUS` change-trigger matrix + archetype contract sections)
  * discovered automatically by `memory://briefing/{+repo}` and `memory://repo-map/{+repo}`.
  * [BOUNDARY] `READ`-scoped (`READ_PROMPT_NAMES`), enforces `.strict()` argument parsing, suppresses
- * ambient `process.cwd()` guidance when `runtime.networkTransport === true`, and never echoes
+ * ambient `process.cwd()` guidance when network transport is active (`isEffectiveNetworkTransport`), and never echoes
  * unregistered `workspace_id` inputs unfenced.
  */
 

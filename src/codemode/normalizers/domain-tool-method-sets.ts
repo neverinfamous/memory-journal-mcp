@@ -54,6 +54,7 @@ export const STATISTICS_METHOD_NAMES: ReadonlySet<string> = new Set([
     'get_statistics', 'getStatistics', 'team_get_statistics', 'teamGetStatistics',
 ])
 
+// [INVARIANT] Personal-only: team_get_cross_project_insights accepts limit.
 export const CROSS_PROJECT_METHOD_NAMES: ReadonlySet<string> = new Set([
     'get_cross_project_insights', 'getCrossProjectInsights',
 ])

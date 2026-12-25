@@ -106,7 +106,7 @@ export interface HttpTransportConfig {
 
     /**
      * The public resource origin for OAuth RFC 9728 metadata (e.g. "https://example.com").
-     * If omitted, falls back to the dynamic http://${host}:${port}.
+     * Loopback hosts fall back to http://${host}:${port}; non-loopback OAuth requires this explicitly.
      */
     publicOrigin?: string | undefined
 

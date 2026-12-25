@@ -27,6 +27,7 @@ import {
 import { isRecord, isUnknownArray } from '../../utils/type-guards.js'
 import { SDK_PREPROCESSED_ARGS } from '../../server/mcp-server/tool-registration/healed-args-marker.js'
 
+// [SIDE-EFFECT] Module-init registration wires fallback config loader and ALS reader into generic-field-aliases to break circular imports.
 setFallbackProjectRegistryLoader(loadProjectRegistryFromConfig)
 setScopedProjectRegistryReader(() => {
     const reqCtx = getRequestContext()
@@ -252,6 +253,7 @@ function extractSafeUseTestDb(
         }
         seenBool = val
     }
+    // [INVARIANT] mj_execute_code retains use_test_db; other tools strip control keys and preserve SDK_PREPROCESSED_ARGS WeakSet membership.
     if (toolName === 'mj_execute_code') {
         return { cleanArgs: params, useTest: seenBool === true }
     }

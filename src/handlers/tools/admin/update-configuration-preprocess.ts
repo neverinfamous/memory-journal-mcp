@@ -164,6 +164,7 @@ function sameConfigScopeValue(
 
 const UPDATE_CONFIG_SNAKE_TARGETS = new Set(UPDATE_CONFIG_CAMEL_KEY_MAP.map(([, snakeKey]) => snakeKey))
 
+// [INVARIANT] Conflicting aliases stamp `'__conflicting_config_alias__'` so downstream `.strict()` Zod schemas fail closed.
 function reconcileDynamicConfigKeyAliases(obj: Record<string, unknown>): void {
     const legacyPrKeys: string[] = []
     for (const k of Object.keys(obj)) {

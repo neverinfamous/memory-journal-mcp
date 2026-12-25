@@ -217,14 +217,12 @@ export function parseFrontmatter(content: string): ParseResult {
         throw new Error('Invalid frontmatter: Parsed frontmatter must be a JSON object.')
     }
 
-    // Validate against schema
     const parseResult = FrontmatterSchema.safeParse(raw)
     if (!parseResult.success) {
         const issues = parseResult.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`)
         throw new Error(`Invalid frontmatter: ${issues.join('; ')}`)
     }
 
-    // Body is everything after the closing ---
     const rawBodySlice = withoutBom.slice(closingLineEnd)
     const normalizedBody = rawBodySlice.includes('\r')
         ? rawBodySlice.replace(/\r\n?/g, '\n')

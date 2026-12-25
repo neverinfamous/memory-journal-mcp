@@ -44,7 +44,7 @@ export function startConfiguredMetricsServer(
         rawAuthToken !== undefined && rawAuthToken !== '' ? rawAuthToken : undefined
     if (options.oauthEnabled === true && effectiveAuthToken === undefined) {
         logger.warning(
-            'Standalone metrics server (:9465) skipped because OAuth 2.1 is enabled without a static --auth-token / MCP_AUTH_TOKEN; scrape OAuth-protected /metrics on the HTTP transport instead.',
+            `Standalone metrics server (:${String(options.metricsPort ?? 9465)}) skipped because OAuth 2.1 is enabled without a static --auth-token / MCP_AUTH_TOKEN; scrape OAuth-protected /metrics on the HTTP transport instead.`,
             { module: 'MetricsServer' }
         )
         return undefined

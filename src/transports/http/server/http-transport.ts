@@ -97,7 +97,7 @@ function createWildcardHostValidationMiddleware(): RequestHandler {
  * HTTP Transport for Memory Journal MCP Server
  *
  * Supports two transport protocols simultaneously:
- * 1. Streamable HTTP (MCP 2025-03-26) via `/mcp` — preferred for modern clients
+ * 1. Streamable HTTP (MCP 2025-03-26 / 2025-11-25 / 2026-07-28) via `/mcp` — preferred for modern clients
  * 2. Legacy SSE (MCP 2024-11-05) via `/sse` + `/messages` — backward compatibility
  */
 export class HttpTransport {
@@ -195,6 +195,7 @@ export class HttpTransport {
             // [INVARIANT] Rate limiting and authentication run before body parsing so
             // rate-limited (429) and unauthenticated (401) requests never parse JSON bodies.
             this.installRateLimiting()
+            // [INVARIANT] Handle OPTIONS after CORS/rate-limiting and before auth so preflights succeed unauthenticated.
             this.app.use((req: Request, res: Response, next: () => void) => {
                 if (req.method === 'OPTIONS') {
                     res.status(204).end()
@@ -299,6 +300,7 @@ export class HttpTransport {
     /** Install per-IP rate limiting and its periodic cleanup timer. */
     private installRateLimiting(): void {
         if (this.config.enableRateLimit !== false) {
+            // [INVARIANT] Handle OPTIONS after CORS/rate-limiting and before auth so preflights succeed unauthenticated.
             this.app.use((req: Request, res: Response, next: () => void) => {
                 const result = checkRateLimit(req, this.config, this.rateLimitMap)
                 if (!result.allowed) {
@@ -335,7 +337,7 @@ export class HttpTransport {
         runtime: ServerRuntime,
         oauthInstalled = false
     ): void {
-        /* codeql[js/missing-rate-limiting] */ this.app.use(
+        /* codeql[js/missing-rate-limiting] -- installRateLimiting() mounts per-IP checkRateLimit earlier in start() */ this.app.use(
             createPropagateContextMiddleware(this.config.stateless, this.config.getDefaultRequestContext)
         )
 

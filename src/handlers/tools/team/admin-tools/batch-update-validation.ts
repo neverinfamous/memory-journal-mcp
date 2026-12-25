@@ -150,7 +150,7 @@ function validateSingleTeamBatchUpdate(
     }
     if (!hasNonProjectTeamUpdateFields(u) && existing.projectNumber === projectNumber) {
         throw new ValidationError(
-            'At least one updatable field must be specified in team_update_entry (empty metadata-only updates are rejected).'
+            'At least one updatable field must be specified in team_batch_update_entries (empty metadata-only updates are rejected).'
         )
     }
 

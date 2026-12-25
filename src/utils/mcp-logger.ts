@@ -301,7 +301,6 @@ export class McpLogger {
             { preserveNewlines: false }
         )
 
-        // Send via MCP protocol if server connected
         if (this.server) {
             try {
                 void Promise.resolve(
@@ -318,11 +317,9 @@ export class McpLogger {
             }
         }
 
-        // Always also log to stderr for local debugging
         console.error(this.formatSanitizedForStderr(level, safeLogger, sanitized))
     }
 
-    // Convenience methods
     debug(loggerName: string, message: string, context?: Record<string, unknown>): void {
         if (!this.shouldLog('debug')) return
         this.log('debug', loggerName, { ...context, message })
@@ -354,7 +351,6 @@ export class McpLogger {
     }
 }
 
-// Singleton instance
 export const mcpLogger = new McpLogger()
 onLogLevelChange((level) => {
     mcpLogger.setLevel(level)

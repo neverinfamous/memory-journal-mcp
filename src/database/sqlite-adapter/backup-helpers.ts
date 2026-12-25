@@ -58,7 +58,11 @@ export async function unlinkWithSidecars(filePath: string): Promise<void> {
 }
 
 /** Truncate the WAL. Throws unless the driver explicitly confirms `busy === 0`. */
-export function assertWalCheckpointComplete(ctx: IDatabaseConnection): void {
+export function assertWalCheckpointComplete(
+    ctx: IDatabaseConnection,
+    operation: 'exportToFile' | 'restoreFromFile' = 'exportToFile'
+): void {
+    const action = operation === 'restoreFromFile' ? 'restore' : 'backup'
     try {
         let firstRow: unknown
         if (typeof ctx.getNativeDb === 'function') {
@@ -82,18 +86,18 @@ export function assertWalCheckpointComplete(ctx: IDatabaseConnection): void {
                 : undefined
         if (busy !== 0) {
             throw new Error(
-                `WAL checkpoint incomplete (busy=${String(busy)}), backup aborted to prevent stale data`
+                `WAL checkpoint incomplete (busy=${String(busy)}), ${action} aborted to prevent stale data`
             )
         }
     } catch (checkpointErr) {
         const err =
             checkpointErr instanceof Error ? checkpointErr.message : String(checkpointErr)
-        logger.error('WAL checkpoint failed, aborting backup', {
+        logger.error(`WAL checkpoint failed, aborting ${action}`, {
             module: 'SqliteAdapter',
-            operation: 'exportToFile',
+            operation,
             error: err,
         })
-        throw new Error(`WAL checkpoint failed, backup aborted to prevent stale data: ${err}`, {
+        throw new Error(`WAL checkpoint failed, ${action} aborted to prevent stale data: ${err}`, {
             cause: checkpointErr,
         })
     }

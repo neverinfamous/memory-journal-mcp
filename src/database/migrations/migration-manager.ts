@@ -11,9 +11,6 @@ export function getExpectedUserVersion(isTeam: boolean): number {
     return LATEST_MIGRATION_VERSION * 2 + (isTeam ? 1 : 0)
 }
 
-/**
- * Ensures the schema_migrations table exists.
- */
 function ensureMigrationsTable(db: Database): void {
     db.exec(`
         CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -25,7 +22,6 @@ function ensureMigrationsTable(db: Database): void {
     `)
 }
 
-/** True when a table with the given name exists in the database. */
 function tableExists(db: Database, name: string): boolean {
     const row = db
         .prepare<unknown[], { name: string }>(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
@@ -129,6 +125,7 @@ export const MigrationManager = {
         const rawInitial: unknown = db.pragma('user_version', { simple: true })
         const initialUserVersion =
             typeof rawInitial === 'number' && Number.isSafeInteger(rawInitial) ? rawInitial : 0
+        // [INVARIANT] Non-team open accepts team-bit-set user_version; tableExists guards wiped DBs; LSB stays monotonic.
         const alreadySatisfied =
             expectedUserVersion > 0 &&
             (initialUserVersion === expectedUserVersion ||

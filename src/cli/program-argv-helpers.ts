@@ -55,6 +55,7 @@ const COMMIT_VALUE_FLAGS = [
 ] as const
 
 export function getDefaultSubcommand(cmd: Command): Command | undefined {
+    // [BOUNDARY] Commander exposes no public getter for default subcommand; re-verify on Commander major upgrades.
     const desc = Object.getOwnPropertyDescriptor(cmd, '_defaultCommandName')
     const defaultName = typeof desc?.value === 'string' ? desc.value : undefined
     if (defaultName === undefined) return undefined

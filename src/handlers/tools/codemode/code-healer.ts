@@ -373,10 +373,6 @@ function rewriteSandboxNodeAndContextCalls(src: string): { code: string; synthes
     return { code: rewriteContextJsonParseCalls(executionCode), synthesized: unwrapped.synthesized }
 }
 
-/**
- * Auto-heals common syntax, template literal, and LLM formatting errors in Code Mode execution payloads,
- * reporting whether SQL, prepared-statement, JSON, or nested-executeCode NL synthesis occurred.
- */
 interface HealScriptMetaResult {
     code: string
     synthesized: boolean
@@ -387,6 +383,10 @@ const MAX_HEAL_SCRIPT_CACHE = 256
 const MAX_HEAL_CACHE_CODE_LEN = 16_384
 const HEAL_SCRIPT_CACHE = new Map<string, HealScriptMetaResult>()
 
+/**
+ * Auto-heals common syntax, template literal, and LLM formatting errors in Code Mode execution payloads,
+ * reporting whether SQL, prepared-statement, JSON, or nested-executeCode NL synthesis occurred.
+ */
 export function healCodeModeScriptWithMeta(
     code: string,
     parsedJsonRecord?: Record<string, unknown>

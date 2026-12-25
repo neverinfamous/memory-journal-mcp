@@ -153,7 +153,7 @@ function appendImportanceScalarExtras(
 }
 
 /**
- * [INTENT] Build seed predicates for `ws_entries` (`tableAlias = ''`) or `fts_hits` (`tableAlias = 'mj'`)
+ * [INTENT] Build seed predicates for `ws_entries` (`tableAlias = 'memory_journal'`) or `fts_hits` (`tableAlias = 'mj'`)
  * so structural/tag/exclusion/date filters restrict `rel_stats`/`anchor_stats` and `fts_hits` `LIMIT` upfront.
  */
 export function buildImportanceSeedExtras(
@@ -219,7 +219,7 @@ function appendExcludedTagFiltersFromExpanded(
 }
 
 /**
- * Build a materialized `excl_tags` CTE for CTE-backed queries (`getRecentEntriesByImportance`).
+ * Build a materialized `excl_tags` CTE for tag-exclusion queries.
  */
 export function buildExcludedTagsCte(
     excludeTags: readonly string[] | undefined,

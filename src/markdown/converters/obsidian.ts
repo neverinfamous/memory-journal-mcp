@@ -7,7 +7,7 @@
  * - Strips `[[wikilinks]]` to plain text
  * - Converts `![[embeds]]` to blockquotes
  * - Extracts inline `#tags`
- * - Heuristics for `standup` (daily notes) vs `other`
+ * - Heuristics for `standup`, `project_decision`, `meeting_notes`, and `other`
  */
 
 import type { ConvertedFile } from './index.js'

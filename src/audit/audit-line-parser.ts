@@ -229,11 +229,6 @@ export function decodeResourceRepoSegment(rawRepo: string | undefined): string |
     }
 }
 
-/**
- * Detect raw `.`, `..`, `%2e`, host `%2f`, `%5c`, `\`, or ASCII/Unicode control chars (`\t`, `\r`, `\n`)
- * in a `memory://` URI BEFORE `new URL(uri)` strips `[\t\r\n]` or collapses dot-segments into a different
- * resource host or workspace, while permitting valid percent-encoded `owner%2Frepo` path segments (`idx >= 1`).
- */
 const URI_COLLAPSE_CTRL_RE = /[\t\r\n]+/g
 const URI_MEMORY_SCHEME_RE = /^memory:\/\//i
 const URI_ANY_CTRL_RE = /[\p{Cc}\u2028\u2029]/u
@@ -241,6 +236,11 @@ const URI_QUERY_OR_HASH_RE = /[?#]/
 const URI_HOST_BAD_ENC_RE = /%2f|%5c|\\/i
 const URI_SEG_BAD_ENC_RE = /%5c|\\/i
 
+/**
+ * Detect raw `.`, `..`, `%2e`, host `%2f`, `%5c`, `\`, or ASCII/Unicode control chars (`\t`, `\r`, `\n`)
+ * in a `memory://` URI BEFORE `new URL(uri)` strips `[\t\r\n]` or collapses dot-segments into a different
+ * resource host or workspace, while permitting valid percent-encoded `owner%2Frepo` path segments (`idx >= 1`).
+ */
 export function hasRawUriTraversalSegments(uri: string): boolean {
     const collapsed = uri.replace(URI_COLLAPSE_CTRL_RE, '').trim()
     if (!URI_MEMORY_SCHEME_RE.test(collapsed)) return false

@@ -17,6 +17,7 @@ export const Migration015AliasWorkspaceUnique: Migration = {
         if (table === undefined) return
         if (/UNIQUE\s*\(\s*alias\s*,\s*workspace_id\s*\)/i.test(table.sql)) return
 
+        // [INVARIANT] ALTER TABLE ... RENAME TO re-parses schema triggers and fails if fts_content_soft_delete references a missing fts_content table.
         const fts = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fts_content'`).get()
         if (fts === undefined) {
             db.exec(`DROP TRIGGER IF EXISTS fts_content_soft_delete`)

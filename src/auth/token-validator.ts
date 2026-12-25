@@ -178,7 +178,8 @@ export class TokenValidator {
     }
 
     /**
-     * Get or refresh the JWKS
+     * Get or refresh the JWKS.
+     * [INVARIANT] `preloadedJwksResponse` is single-use and cleared on first consumption (body cannot be read twice).
      */
     private getJwks(jose: JoseNamespace): JoseModule.JWTVerifyGetKey {
         if (this.jwks && Date.now() < this.jwksExpiry) {

@@ -113,7 +113,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
             applyNativePragmas(db)
             installStatementCache(db)
 
-            // Load sqlite-vec extension for vector search
             const loaded = await loadVecExtensionOnDb(db, () => this.db === db && this.initEpoch === epoch)
             if (!loaded || this.db !== db || this.initEpoch !== epoch) {
                 throw new ConnectionError('Database closed during initialization.')
@@ -255,7 +254,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
     exec(sql: string, params?: unknown[]): QueryResult[] {
         const db = this.ensureDb()
 
-        // Strip SQL comments and string/identifier literals safely before checking for multiple statements
         const strippedSql = stripSqlStringsAndComments(sql)
         const statements = strippedSql
             .split(';')
@@ -269,7 +267,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
             )
         }
 
-        // Use pre-compiled regex to detect true mutations that should return an empty set
         const isMutation = IS_MUTATION_RE.test(strippedSql)
 
         const stmt = db.prepare<unknown[], Record<string, unknown>>(sql)

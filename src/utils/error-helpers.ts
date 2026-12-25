@@ -243,7 +243,6 @@ export function formatHandlerError(err: unknown): ErrorResponse {
         return formatMcpErrorResponse(err)
     }
 
-    // Native AggregateError handling
     if (typeof AggregateError !== 'undefined' && err instanceof AggregateError) {
         const aggregatedErrors = err.errors.slice(0, MAX_LOG_SCRUB_ARRAY_ITEMS).map((e: unknown) => ({
             message: sanitizeErrorMessageForResponse(
@@ -271,7 +270,6 @@ export function formatHandlerError(err: unknown): ErrorResponse {
         }
     }
 
-    // Zod validation errors
     if (err instanceof ZodError) {
         const formatted = sanitizeErrorForLogging(sliceForLogScrub(formatZodError(err))).replace(
             HOST_FILESYSTEM_PATH_RE,

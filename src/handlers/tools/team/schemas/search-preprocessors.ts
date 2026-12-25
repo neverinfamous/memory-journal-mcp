@@ -16,7 +16,7 @@ import { isRecord } from '../../../../utils/type-guards.js'
 const TEAM_SEARCH_QUERY_ALIASES = ['q', 'text', 'message', 'description', 'content'] as const
 const TEAM_SEMANTIC_QUERY_ALIASES = ['q', 'text', 'message', 'description'] as const
 
-/** Preprocessor for team_get_recent: normalizes `sort_by` and `include_archived` aliases. */
+/** Preprocessor for team_get_recent: normalizes `sort_by`, `include_archived`, and numeric/offset `cursor` aliases. */
 export function preprocessTeamSortByOnly(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val

@@ -50,6 +50,7 @@ export function setFallbackProjectRegistryLoader(
     fallbackRegistryLoader = loader
 }
 
+// [INVARIANT] Precedence: ALS scopedRegistryReader (bound) > module-global activeProjectRegistry > fallbackRegistryLoader (omitted by getActiveProjectRegistry).
 export function resolveEffectiveProjectRegistry():
     | Record<string, ProjectRegistryEntry>
     | undefined {

@@ -163,7 +163,7 @@ function formatSandboxCallbackError(callbackError: unknown): string {
 
 /**
  * Shared spawn-disabled shim factory reused across sandbox process shims
- * and mj shim proxy mocks so blocked spawn/spawnSync/fork calls log consistently.
+ * and mj shim proxy mocks so blocked spawn/fork/execFile calls log consistently.
  */
 export function createDisabledSpawnShim(
     label = 'spawn'

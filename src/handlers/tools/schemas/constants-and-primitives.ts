@@ -53,7 +53,7 @@ export function rejectRelationshipSourceOnlyKey(item: unknown, ctx: z.Refinement
     }
 }
 
-/** Reject `cursor` + `offset` combinations when numeric cursor differs from offset or an opaque cursor accompanies a positive offset. */
+/** Reject any non-negative integer `cursor` (use `offset` instead) or any non-empty `cursor` paired with a positive `offset`. */
 export function rejectConflictingCursorOffset(
     data: { readonly cursor?: string | undefined; readonly offset: number },
     ctx: z.RefinementCtx
