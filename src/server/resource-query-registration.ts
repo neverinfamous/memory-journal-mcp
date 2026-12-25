@@ -15,6 +15,7 @@ import { z } from 'zod'
 import { hasRawUriTraversalSegments } from '../audit/audit-line-parser.js'
 import { auditOperation } from '../audit/interceptor.js'
 import { InsufficientScopeError } from '../auth/errors.js'
+import { isEffectiveNetworkTransport } from '../utils/workspace-resolver.js'
 import { enforceAccessBoundary } from '../auth/validation.js'
 import {
     AuthorizationError,
@@ -189,7 +190,7 @@ export function createAuditedResourceCallback(
                     runtime,
                 }
             )
-        }, runtime?.networkTransport === true)
+        }, isEffectiveNetworkTransport(runtime))
 }
 
 function recordUnrecordedResourceError(
@@ -230,7 +231,7 @@ async function executeResourceReadWithTelemetry(
                 mapResourceReadError(error)
             }
         })
-    , runtime?.networkTransport === true)
+    , isEffectiveNetworkTransport(runtime))
 }
 
 /**

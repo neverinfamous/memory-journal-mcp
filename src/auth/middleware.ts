@@ -345,7 +345,8 @@ export function oauthErrorHandler(
 
         res.json({
             error: error.code,
-            error_description: error.message,
+            error_description:
+                error.httpStatus >= 500 ? 'Internal authentication error' : error.message,
         })
         return
     }

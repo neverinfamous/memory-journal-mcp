@@ -194,7 +194,7 @@ export function stageGitPaths(cwd: string, relPaths: readonly string[]): void {
   const CHUNK_SIZE = 50;
   for (let i = 0; i < unique.length; i += CHUNK_SIZE) {
     const chunk = unique.slice(i, i + CHUNK_SIZE);
-    execFileSync('git', ['add', '--', ...chunk], {
+    execFileSync('git', ['-c', 'core.fsmonitor=false', 'add', '--', ...chunk], {
       cwd,
       stdio: 'inherit',
       windowsHide: true,

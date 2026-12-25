@@ -5,6 +5,7 @@ import { resolveEnvAuthScopes } from '../../auth/scopes.js'
 import { getResources } from '../../handlers/resources/index.js'
 import { getPrompts } from '../../handlers/prompts/index.js'
 import { sanitizeDefaultWorkspaceId } from '../../utils/workspace-registry-match.js'
+import { isEffectiveNetworkTransport } from '../../utils/workspace-resolver.js'
 import type { ToolHandlerConfig } from '../../types/index.js'
 import { toPromptDefinitions, toResourceDefinitions } from '../definition-parsers.js'
 
@@ -73,7 +74,7 @@ function buildServerToolConfigs(
         allowedIoRoots,
         initialDynamicConfig.toolFilterConfig
     )
-    const isNetwork = options.transport === 'http' || runtime.networkTransport
+    const isNetwork = options.transport === 'http' || isEffectiveNetworkTransport(runtime)
     baseConfig.briefingConfig = resolveActiveBriefingConfig(
         initialDynamicConfig.briefingConfig,
         allowedIoRoots,

@@ -229,7 +229,7 @@ function budgetAndRecurseError(
         })
     }
     for (const k of keys) {
-        if (k === 'name' || k === 'message' || k === 'stack') continue
+        if (k === 'name' || k === 'message' || k === 'stack' || k === 'cause' || k === 'errors') continue
         consumeStringBudget(budget, k.length)
         const nextVal = deepUnwrapResultProxies(Reflect.get(val, k), seen, depth + 1, budget)
         Object.defineProperty(clonedErr, k, {
@@ -287,7 +287,7 @@ function unwrapPlainObject(
 
 // [BOUNDARY] Deep-unwraps wrapResult proxies before MessagePort.postMessage (which rejects Proxies with DataCloneError).
 // [INVARIANT] Shares UnwrapBudget across variadic RPC args and defines __proto__ via Object.defineProperty.
-function deepUnwrapResultProxies(
+export function deepUnwrapResultProxies(
     val: unknown,
     seen: WeakMap<object, unknown>,
     depth = 0,

@@ -19,7 +19,11 @@ interface SessionProjectEntry {
 }
 
 function isEphemeralHttpStore(reqCtx: RequestContext): boolean {
-    return reqCtx.ephemeralSessionProject !== undefined || reqCtx.ip !== undefined
+    return (
+        reqCtx.ephemeralSessionProject !== undefined ||
+        reqCtx.ip !== undefined ||
+        reqCtx.networkTransport === true
+    )
 }
 
 const MAX_HTTP_SESSIONS = 1000

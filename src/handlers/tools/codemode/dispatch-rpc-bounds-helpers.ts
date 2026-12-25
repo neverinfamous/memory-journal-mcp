@@ -137,7 +137,7 @@ export function checkScopedRepoAndOwnerFields(
             )
         }
     }
-    for (const repoKey of ['repo', 'repo_name', 'repository'] as const) {
+    for (const repoKey of ['repo', 'repo_name', 'repoName', 'repository'] as const) {
         const rawRepo = rec[repoKey]
         if (typeof rawRepo !== 'string' || rawRepo.trim() === '') continue
         const trimmedRepo = rawRepo.trim()

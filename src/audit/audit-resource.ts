@@ -22,6 +22,7 @@ import { getGrantedAuthScopes } from '../auth/validation.js'
 import { HOST_FILESYSTEM_PATH_RE } from '../utils/error-helpers.js'
 import { redactHomePaths } from '../handlers/resources/core/briefing/preview-helpers.js'
 import { sanitizeDisplayIdentifier } from '../handlers/resources/fencing-helpers.js'
+import { stripAnsiAndControlChars } from '../utils/sanitize-value-helpers.js'
 import {
     parseAllowedResourceQuery,
     type InternalResourceDef,
@@ -409,7 +410,10 @@ async function handleAuditResourceRead(
         }
     }
 
-    const displayLogPath = sanitizeAuditLogPath(auditLogger.config.logPath, runtime)
+    const displayLogPath = stripAnsiAndControlChars(
+        sanitizeAuditLogPath(auditLogger.config.logPath, runtime),
+        { preserveNewlines: false }
+    )
     const entries = await fetchAuditEntries(auditLogger, scopeFilter)
     if (entries.length === 0) {
         const note =

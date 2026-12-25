@@ -80,9 +80,11 @@ function binarySearchExact(sorted: number[], value: number): number {
 export class LatencyTracker {
     private readonly data = new Map<string, ToolLatencyData>()
     private readonly maxSamplesPerTool: number
+    private readonly maxTools: number
 
-    constructor(maxSamplesPerTool = 1000) {
+    constructor(maxSamplesPerTool = 1000, maxTools = 1000) {
         this.maxSamplesPerTool = maxSamplesPerTool
+        this.maxTools = maxTools
     }
 
     private replaceInSortedWindow(sorted: number[], oldest: number, durationMs: number): boolean {
@@ -112,8 +114,12 @@ export class LatencyTracker {
         if (!Number.isFinite(durationMs) || durationMs < 0) return
         let entry = this.data.get(toolName)
         if (!entry) {
-            entry = { sorted: [], insertionOrder: [], head: 0 }
-            this.data.set(toolName, entry)
+            const key = this.data.size >= this.maxTools ? 'other' : toolName
+            entry = this.data.get(key)
+            if (!entry) {
+                entry = { sorted: [], insertionOrder: [], head: 0 }
+                this.data.set(key, entry)
+            }
         }
 
         // Evict oldest sample in O(1) via ring buffer if window exceeded

@@ -27,6 +27,18 @@ async function loadJose(): Promise<JoseNamespace> {
     return joseModulePromise
 }
 
+export const DEFAULT_SUPPORTED_ALGORITHMS: readonly string[] = Object.freeze([
+    'RS256',
+    'RS384',
+    'RS512',
+    'ES256',
+    'ES384',
+    'ES512',
+    'EdDSA',
+])
+
+const ALLOWED_ASYMMETRIC_ALGORITHMS = new Set<string>(DEFAULT_SUPPORTED_ALGORITHMS)
+
 /**
  * JWT Token Validator
  *
@@ -55,10 +67,18 @@ export class TokenValidator {
         this.audience = config.audience
         this.clockTolerance = config.clockTolerance ?? 60
         this.jwksCacheTtl = config.jwksCacheTtl ?? 3600
-        this.algorithms =
+        const candidateAlgorithms =
             config.algorithms !== undefined && config.algorithms.length > 0
                 ? config.algorithms
-                : ['RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512', 'EdDSA']
+                : [...DEFAULT_SUPPORTED_ALGORITHMS]
+        for (const alg of candidateAlgorithms) {
+            if (!ALLOWED_ASYMMETRIC_ALGORITHMS.has(alg)) {
+                throw new Error(
+                    `Security Violation: Unsupported or unsafe JWT algorithm '${alg.slice(0, 32)}'. Only asymmetric algorithms are permitted.`
+                )
+            }
+        }
+        this.algorithms = [...candidateAlgorithms]
         this.allowPlaintextLoopback = config.allowPlaintextLoopback === true
 
         const issuerUrl = new URL(this.issuer)
@@ -149,8 +169,10 @@ export class TokenValidator {
                     .toLowerCase()
                     .replace(/^application\//, '')
                 if (normalizedTyp !== 'jwt' && normalizedTyp !== 'at+jwt') {
+                    // eslint-disable-next-line no-control-regex -- strip untrusted C0/C1 controls before error/log interpolation
+                    const safeTyp = protectedHeader.typ.replace(/[\x00-\x1f\x7f-\x9f]/g, '').slice(0, 64)
                     throw new jose.errors.JWTClaimValidationFailed(
-                        `Unsupported JWT typ header: ${protectedHeader.typ}`,
+                        `Unsupported JWT typ header: ${safeTyp}`,
                         payload,
                         'typ',
                         'check_failed'

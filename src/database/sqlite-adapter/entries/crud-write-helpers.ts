@@ -116,7 +116,8 @@ function resolveInsertScope(
     const resolved = resolveProjectContextWithRegistry(
         resolutionInput,
         effectiveCfg,
-        effectiveRegistry
+        effectiveRegistry,
+        isNetwork
     )
     const paired = pairStoredScope(
         resolved.workspaceId,

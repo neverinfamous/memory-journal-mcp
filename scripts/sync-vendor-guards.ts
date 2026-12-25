@@ -300,7 +300,7 @@ export function assertSafeSyncWorktree(
   let gitDirRaw = resolveGitDirFast(cwd);
   if (gitDirRaw === null) {
     try {
-      gitDirRaw = execFileSync('git', ['--no-optional-locks', 'rev-parse', '--git-dir'], {
+      gitDirRaw = execFileSync('git', ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'rev-parse', '--git-dir'], {
         cwd,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -335,8 +335,8 @@ export function assertSafeSyncWorktree(
   if (allowDirty) return;
 
   const statusArgs = options?.vendorOnlyScope === true
-    ? ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', 'src/vendor']
-    : ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'];
+    ? ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', 'src/vendor']
+    : ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'];
   const rawStatus = execFileSync('git', statusArgs, {
     cwd,
     encoding: 'utf8',

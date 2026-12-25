@@ -111,9 +111,9 @@ function coerceNonNegativeDecimal(v: unknown): unknown {
 export const RunAutoPruneSchema = z
     .object({
         dry_run: z.boolean().optional().default(false),
-        archive_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0)).optional(),
-        prune_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0)).optional(),
-        hard_delete_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0)).optional(),
+        archive_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0).max(36500)).optional(),
+        prune_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0).max(36500)).optional(),
+        hard_delete_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0).max(36500)).optional(),
         importance_threshold: z.preprocess(coerceNonNegativeDecimal, z.number().min(0).max(1)).optional(),
         workspace_id: z.string().max(255).optional(),
         project_number: z

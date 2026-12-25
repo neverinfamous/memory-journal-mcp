@@ -4,21 +4,15 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { createRequire } from 'node:module'
 import {
+    assertSafeConfigAncestorDirsSync,
     assertSafeConfigWriteTargetSync,
+    isSafeCliPath,
     readSafeRegularConfigTextSync,
     type ConfigFileStatSummary,
 } from './config-file-safety.js'
 import { ValidationError } from '../types/errors.js'
-import {
-    hasTrailingDotOrSpaceSegment,
-    hasUncOrWinDevicePrefix,
-    hasUnsafeAdsColon,
-    hasWinReservedDeviceSegment,
-} from './path-safety.js'
-import { PROJECT_KEY_CONTROL_CHAR_RE } from './workspace-registry-paths.js'
 
 const MAX_REGISTRY_CONFIG_PATH_LENGTH = 4096
-const WIN_NT_OBJECT_PREFIX_RE = /^[\\/]\?\?[\\/]/
 
 interface YamlModule {
     parse: (text: string) => unknown
@@ -173,7 +167,7 @@ function statSafeRegistryFile(resolved: string, now: number): fs.BigIntStats | u
 
 function verifySafeRegistryAncestors(resolved: string, cacheKey: string): void {
     try {
-        assertSafeRegistryAncestorDirs(resolved)
+        assertSafeConfigAncestorDirsSync(resolved)
     } catch (err) {
         registryFileCache.delete(cacheKey)
         registryMissingFileCache.delete(cacheKey)
@@ -281,26 +275,9 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     return parsed
 }
 
-const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
-
-function assertSafeRegistryAncestorDirs(resolved: string): void {
-    let cur = path.dirname(resolved)
-    while (true) {
-        const st = fs.lstatSync(cur, { throwIfNoEntry: false })
-        const isDarwinRootAlias =
-            process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
-        if (st !== undefined && !isDarwinRootAlias && (st.isSymbolicLink() || !st.isDirectory())) {
-            throw new Error(`Ancestor directory is a symlink or non-directory: ${cur}`)
-        }
-        const parent = path.dirname(cur)
-        if (parent === cur) break
-        cur = parent
-    }
-}
-
 function assertSafeRegistryWriteTarget(resolved: string): void {
     try {
-        assertSafeRegistryAncestorDirs(resolved)
+        assertSafeConfigAncestorDirsSync(resolved)
         assertSafeConfigWriteTargetSync(resolved)
     } catch (err) {
         registryFileCache.delete(toRegistryCacheKey(resolved))
@@ -328,7 +305,7 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
     try {
         const fd = fs.openSync(
             tmpPath,
-            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0),
             0o600
         )
         wroteTemp = true
@@ -345,11 +322,13 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
         assertSafeRegistryWriteTarget(resolved)
         fs.renameSync(tmpPath, resolved)
         try {
-            const stat = fs.lstatSync(resolved)
+            const stat = fs.lstatSync(resolved, { bigint: true })
             if (!stat.isSymbolicLink() && stat.isFile()) {
                 setRegistryFileCacheEntry(resolved, {
-                    mtimeMs: Math.trunc(stat.mtimeMs),
-                    size: stat.size,
+                    mtimeMs: Math.trunc(Number(stat.mtimeMs)),
+                    size: Number(stat.size),
+                    ino: stat.ino,
+                    dev: stat.dev,
                     checkedAtMs: Date.now(),
                     // [INVARIANT] structuredClone normalizes nested null-proto maps to plain objects (matching JSON.parse); consumers guard prototype keys.
                     parsed: deepFreezeRecord(structuredClone(config)),
@@ -420,15 +399,7 @@ export function invalidateRegistryFileCache(configPath: string): void {
 }
 
 function assertSafeRegistryConfigPath(p: string, label: string): void {
-    if (
-        p.length > MAX_REGISTRY_CONFIG_PATH_LENGTH ||
-        PROJECT_KEY_CONTROL_CHAR_RE.test(p) ||
-        WIN_NT_OBJECT_PREFIX_RE.test(p) ||
-        hasUncOrWinDevicePrefix(p, []) ||
-        hasUnsafeAdsColon(p) ||
-        hasWinReservedDeviceSegment(p) ||
-        hasTrailingDotOrSpaceSegment(p)
-    ) {
+    if (!isSafeCliPath(p) || p.length > MAX_REGISTRY_CONFIG_PATH_LENGTH) {
         throw new ValidationError(`Unsafe ${label} rejected.`)
     }
 }
@@ -440,32 +411,16 @@ export function resolveRegistryConfigPath(
     homeDir: string = os.homedir()
 ): string {
     if (configuredPath !== undefined) {
-        if (
-            configuredPath.length > MAX_REGISTRY_CONFIG_PATH_LENGTH ||
-            PROJECT_KEY_CONTROL_CHAR_RE.test(configuredPath)
-        ) {
-            throw new ValidationError('Unsafe config path rejected.')
-        }
-        const trimmed = configuredPath.trim()
-        if (trimmed === '') {
+        if (configuredPath.trim() === '') {
             throw new ValidationError('Registry config path must not be blank.')
         }
-        assertSafeRegistryConfigPath(trimmed, 'config path')
-        return path.resolve(trimmed)
+        assertSafeRegistryConfigPath(configuredPath, 'config path')
+        return path.resolve(configuredPath.trim())
     }
     const rawEnvPath = env['MEMORY_JOURNAL_CONFIG']
-    if (rawEnvPath !== undefined) {
-        if (
-            rawEnvPath.length > MAX_REGISTRY_CONFIG_PATH_LENGTH ||
-            PROJECT_KEY_CONTROL_CHAR_RE.test(rawEnvPath)
-        ) {
-            throw new ValidationError('Unsafe MEMORY_JOURNAL_CONFIG rejected.')
-        }
-        const envPath = rawEnvPath.trim()
-        if (envPath !== '') {
-            assertSafeRegistryConfigPath(envPath, 'MEMORY_JOURNAL_CONFIG')
-            return path.resolve(envPath)
-        }
+    if (rawEnvPath !== undefined && rawEnvPath.trim() !== '') {
+        assertSafeRegistryConfigPath(rawEnvPath, 'MEMORY_JOURNAL_CONFIG')
+        return path.resolve(rawEnvPath.trim())
     }
     return path.resolve(homeDir, '.gemini', 'config', 'memory-journal.config.json')
 }

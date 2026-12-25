@@ -116,9 +116,13 @@ export class HttpTransport {
     private stopSessionSweep: (() => Promise<void>) | null = null
 
     constructor(config: HttpTransportConfig) {
+        const frozenCorsOrigins =
+            config.corsOrigins !== undefined ? [...config.corsOrigins] : undefined
+        if (frozenCorsOrigins !== undefined) Object.freeze(frozenCorsOrigins)
         this.config = {
             ...config,
             enableRateLimit: config.enableRateLimit ?? true,
+            ...(frozenCorsOrigins !== undefined ? { corsOrigins: frozenCorsOrigins } : {}),
         }
         this.app = express()
         this.app.disable?.('x-powered-by')

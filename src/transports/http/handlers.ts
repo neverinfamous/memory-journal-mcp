@@ -4,7 +4,7 @@
  * Standalone handler functions for utility endpoints and auth middleware.
  */
 
-import { timingSafeEqual, createHash } from 'node:crypto'
+import { timingSafeEqual, createHash, createHmac } from 'node:crypto'
 import type { Request, Response } from 'express'
 import type { TokenClaims } from '../../auth/types.js'
 import { logger } from '../../utils/logger.js'
@@ -156,8 +156,10 @@ export function createAuthMiddleware(
                 identityCache.set(clientIp, cached)
             }
         } else {
-            const hashInput = `${authToken}:${clientIp}`
-            const identityHash = createHash('sha256').update(hashInput).digest('hex').substring(0, 12)
+            const identityHash = createHmac('sha256', authToken)
+                .update(clientIp)
+                .digest('hex')
+                .substring(0, 24)
             const identity = `bearer-${identityHash}`
             const scopesCopy: string[] = [...defaultScopes]
             Object.freeze(scopesCopy)

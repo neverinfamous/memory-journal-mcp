@@ -200,7 +200,7 @@ export function runPassiveCheckpoint(db: Database): void {
     }
 }
 
-/** Run `PRAGMA optimize` and `wal_checkpoint(TRUNCATE)` safely before closing `db`. */
+/** Run `PRAGMA optimize` and best-effort `wal_checkpoint(TRUNCATE)` before closing `db` (backups fail closed via `assertWalCheckpointComplete`). */
 export function runOptimizeAndCheckpointBeforeClose(db: Database): void {
     try {
         db.pragma('optimize')
@@ -211,7 +211,18 @@ export function runOptimizeAndCheckpointBeforeClose(db: Database): void {
         })
     }
     try {
-        db.pragma('wal_checkpoint(TRUNCATE)')
+        const rows: unknown = db.pragma('wal_checkpoint(TRUNCATE)')
+        const first: unknown = Array.isArray(rows) ? rows[0] : undefined
+        const busy =
+            typeof first === 'object' && first !== null && 'busy' in first && typeof first.busy === 'number'
+                ? first.busy
+                : 0
+        if (busy !== 0) {
+            logger.warning('WAL truncate checkpoint remained busy on close', {
+                module: 'NativeConnectionManager',
+                busy,
+            })
+        }
     } catch (err: unknown) {
         logger.debug('WAL truncate checkpoint skipped on close', {
             module: 'NativeConnectionManager',

@@ -11,6 +11,7 @@ import { clearBriefingAssuranceCache } from '../../handlers/resources/core/brief
 import { logger } from '../../utils/logger.js'
 import { flushAgentIssues } from '../../utils/issue-logger.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
+import { isEffectiveNetworkTransport } from '../../utils/workspace-resolver.js'
 import { globalSubscriptionManager } from '../subscription-manager.js'
 import type { ServerOptions } from './types.js'
 import {
@@ -101,7 +102,7 @@ export function registerConfigChangeListener(params: {
         const isNetwork =
             params.options.transport === 'http' ||
             params.options.statelessHttp === true ||
-            baseConfig.runtime?.networkTransport === true
+            isEffectiveNetworkTransport(baseConfig.runtime)
         const nextBriefing = resolveActiveBriefingConfig(
             newConfig.briefingConfig,
             allowedIoRoots,

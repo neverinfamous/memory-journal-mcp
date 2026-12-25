@@ -351,8 +351,12 @@ export function canReuseInputBoundsMark(
  * TypedArray/ArrayBuffer/Map/Set/String/Array expando bounds) and aborts above `maxElements`.
  */
 export function exceedsMaxToolInputElements(value: unknown, maxElements: number): boolean {
-    if (!Number.isFinite(maxElements) || maxElements < 0) return false
-    if (value === null || typeof value !== 'object') return maxElements < 1
+    if (maxElements === Infinity) return false
+    const effectiveMax =
+        !Number.isFinite(maxElements) || maxElements < 0
+            ? DEFAULT_MAX_TOOL_INPUT_ELEMENTS
+            : maxElements
+    if (value === null || typeof value !== 'object') return effectiveMax < 1
     const stack: unknown[] = [value]
     const state: InputBoundsTraversalState = {
         count: 0,
@@ -370,11 +374,11 @@ export function exceedsMaxToolInputElements(value: unknown, maxElements: number)
         }
         if (cur === null || typeof cur !== 'object') {
             state.count++
-            if (state.count > maxElements) return true
+            if (state.count > effectiveMax) return true
             continue
         }
         if (state.active?.has(cur)) continue
-        if (visitInputContainerNode(cur, maxElements, state, stack)) {
+        if (visitInputContainerNode(cur, effectiveMax, state, stack)) {
             return true
         }
         if (cur === state.root && stack.length > 0 && state.active === undefined) {

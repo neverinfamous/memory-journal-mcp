@@ -365,8 +365,20 @@ function queryCompactionAndOrphans(
                AND memory_journal.is_archived = 0
                AND memory_journal.timestamp >= ?
                ${wsFilter}
-               AND NOT EXISTS (SELECT 1 FROM relationships r WHERE r.from_entry_id = memory_journal.id)
-               AND NOT EXISTS (SELECT 1 FROM relationships r WHERE r.to_entry_id = memory_journal.id)
+               AND NOT EXISTS (
+                   SELECT 1 FROM relationships r
+                   CROSS JOIN memory_journal p ON p.id = r.to_entry_id
+                   WHERE r.from_entry_id = memory_journal.id
+                     AND r.from_entry_id != r.to_entry_id
+                     AND p.deleted_at IS NULL
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM relationships r
+                   CROSS JOIN memory_journal p ON p.id = r.from_entry_id
+                   WHERE r.to_entry_id = memory_journal.id
+                     AND r.from_entry_id != r.to_entry_id
+                     AND p.deleted_at IS NULL
+               )
              ORDER BY memory_journal.timestamp DESC, memory_journal.id DESC`
         )
         .iterate(orphanCutoff, ...wsParams)

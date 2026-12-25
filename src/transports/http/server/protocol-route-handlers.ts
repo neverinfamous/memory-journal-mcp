@@ -49,8 +49,13 @@ function firstNonBlankToken(raw: unknown): string | undefined {
     return undefined
 }
 
+function normalizeRoutePath(req: Request): string {
+    return req.path.toLowerCase()
+}
+
 export function extractSessionId(req: Request): string | undefined {
-    if (req.path === '/mcp' || req.path === '/mcp/') {
+    const p = normalizeRoutePath(req)
+    if (p === '/mcp' || p === '/mcp/') {
         return firstNonBlankToken(req.headers?.['mcp-session-id'])
     }
     return firstNonBlankToken(req.query?.['sessionId']) ?? firstNonBlankToken(req.headers?.['mcp-session-id'])
@@ -206,8 +211,9 @@ export function createStatefulGetHandler(
 ): RouteHandler {
     const { config, sseTransports } = state
     return (req, res, next) => {
+        const p = normalizeRoutePath(req)
         if (config.stateless) {
-            if (req.path === '/sse' || req.path === '/sse/') {
+            if (p === '/sse' || p === '/sse/') {
                 next()
                 return
             }
@@ -231,9 +237,9 @@ export function createStatefulGetHandler(
             }
             if (!verifySessionOwner(res, sid)) return
             if (
-                ((req.path === '/mcp' || req.path === '/mcp/') &&
+                ((p === '/mcp' || p === '/mcp/') &&
                     transport instanceof LegacySSEServerTransport) ||
-                ((req.path === '/sse' || req.path === '/sse/') &&
+                ((p === '/sse' || p === '/sse/') &&
                     !(transport instanceof LegacySSEServerTransport))
             ) {
                 res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
@@ -248,7 +254,7 @@ export function createStatefulGetHandler(
                 })
             }
         } else {
-            if (req.path === '/sse' || req.path === '/sse/') {
+            if (p === '/sse' || p === '/sse/') {
                 createSessionAndHandle(req, res, next, randomUUID(), true)
                 return
             }
@@ -284,9 +290,10 @@ function handleExistingSessionPost(
         return
     }
     if (!verifySessionOwner(res, sid)) return
-    const isLegacyMessages = req.path === '/messages' || req.path === '/messages/'
-    const isLegacySse = req.path === '/sse' || req.path === '/sse/'
-    if ((req.path === '/mcp' || req.path === '/mcp/') && transport instanceof LegacySSEServerTransport) {
+    const p = normalizeRoutePath(req)
+    const isLegacyMessages = p === '/messages' || p === '/messages/'
+    const isLegacySse = p === '/sse' || p === '/sse/'
+    if ((p === '/mcp' || p === '/mcp/') && transport instanceof LegacySSEServerTransport) {
         res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
         return
     }
@@ -312,10 +319,17 @@ function handleSessionlessPost(
     next: NextFunction
 ): void {
     const acceptsSse = req.headers.accept?.includes('text/event-stream') ?? false
-    const isLegacyMessages = req.path === '/messages' || req.path === '/messages/'
+    const p = normalizeRoutePath(req)
+    const isLegacyMessages = p === '/messages' || p === '/messages/'
+    const isLegacySse = p === '/sse' || p === '/sse/'
 
     if (isLegacyMessages) {
         res.status(400).json({ error: { message: 'Missing sessionId parameter' } })
+        return
+    }
+    if (isLegacySse) {
+        res.setHeader('Allow', 'GET')
+        res.status(405).json({ error: { message: 'Method Not Allowed on /sse without an existing session' } })
         return
     }
     if (acceptsSse && !state.config.stateless && !isModernProtocolRequest(req)) {
@@ -358,12 +372,10 @@ export function createPostHandler(
     statelessMcpHandler: ReturnType<typeof toNodeHandler>
 ): RouteHandler {
     return (req, res, next) => {
+        const p = normalizeRoutePath(req)
         if (
             state.config.stateless &&
-            (req.path === '/sse' ||
-                req.path === '/sse/' ||
-                req.path === '/messages' ||
-                req.path === '/messages/')
+            (p === '/sse' || p === '/sse/' || p === '/messages' || p === '/messages/')
         ) {
             next()
             return
@@ -409,6 +421,10 @@ export function createDeleteHandler(
         const transport = sseTransports.get(sid)
         if (transport !== undefined) {
             if (!verifySessionOwner(res, sid)) return
+            if (transport instanceof LegacySSEServerTransport) {
+                res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
+                return
+            }
             closeTransportQuietly(transport, 'Failed to close SSE transport on DELETE')
             forgetSession(state, sid)
         }

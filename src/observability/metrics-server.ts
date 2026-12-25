@@ -202,12 +202,22 @@ const METRICS_RATE_WINDOW_MS = 60_000;
 const METRICS_RATE_MAX_REQUESTS = 120;
 const METRICS_RATE_MAX_KEYS = 1024;
 const METRICS_RATE_SWEEP_INTERVAL_MS = 5_000;
-const metricsRateBuckets = new Map<string, { count: number; resetAt: number }>();
-let metricsRateNextSweepAt = 0;
 
-function checkMetricsRateLimit(ip: string): { allowed: boolean; retryAfterSec: number } {
+interface MetricsRateLimiterState {
+    buckets: Map<string, { count: number; resetAt: number }>;
+    nextSweepAt: number;
+}
+
+function createMetricsRateLimiter(): MetricsRateLimiterState {
+    return { buckets: new Map(), nextSweepAt: 0 };
+}
+
+function checkMetricsRateLimit(
+    limiter: MetricsRateLimiterState,
+    ip: string
+): { allowed: boolean; retryAfterSec: number } {
     const now = Date.now();
-    const existing = metricsRateBuckets.get(ip);
+    const existing = limiter.buckets.get(ip);
     if (existing !== undefined && now < existing.resetAt) {
         if (existing.count >= METRICS_RATE_MAX_REQUESTS) {
             return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)) };
@@ -215,19 +225,22 @@ function checkMetricsRateLimit(ip: string): { allowed: boolean; retryAfterSec: n
         existing.count++;
         return { allowed: true, retryAfterSec: 0 };
     }
-    if (metricsRateBuckets.size >= METRICS_RATE_MAX_KEYS) {
-        if (now >= metricsRateNextSweepAt) {
-            metricsRateNextSweepAt = now + METRICS_RATE_SWEEP_INTERVAL_MS;
-            for (const [k, v] of metricsRateBuckets) {
-                if (now >= v.resetAt) metricsRateBuckets.delete(k);
+    if (existing !== undefined) {
+        limiter.buckets.delete(ip);
+    }
+    if (limiter.buckets.size >= METRICS_RATE_MAX_KEYS) {
+        if (now >= limiter.nextSweepAt) {
+            limiter.nextSweepAt = now + METRICS_RATE_SWEEP_INTERVAL_MS;
+            for (const [k, v] of limiter.buckets) {
+                if (now >= v.resetAt) limiter.buckets.delete(k);
             }
         }
-        if (metricsRateBuckets.size >= METRICS_RATE_MAX_KEYS) {
-            const oldestKey = metricsRateBuckets.keys().next().value;
-            if (oldestKey !== undefined) metricsRateBuckets.delete(oldestKey);
+        if (limiter.buckets.size >= METRICS_RATE_MAX_KEYS) {
+            const oldestKey = limiter.buckets.keys().next().value;
+            if (oldestKey !== undefined) limiter.buckets.delete(oldestKey);
         }
     }
-    metricsRateBuckets.set(ip, { count: 1, resetAt: now + METRICS_RATE_WINDOW_MS });
+    limiter.buckets.set(ip, { count: 1, resetAt: now + METRICS_RATE_WINDOW_MS });
     return { allowed: true, retryAfterSec: 0 };
 }
 
@@ -235,12 +248,13 @@ function handleMetricsRequest(
     req: http.IncomingMessage,
     res: http.ServerResponse,
     runtime: ServerRuntime,
-    config: ResolvedMetricsServerConfig
+    config: ResolvedMetricsServerConfig,
+    limiter: MetricsRateLimiterState
 ): void {
     const { host, isLoopbackBind, authToken } = config;
     const method = req.method ?? '';
     const clientIp = req.socket.remoteAddress ?? 'unknown';
-    const rate = checkMetricsRateLimit(clientIp);
+    const rate = checkMetricsRateLimit(limiter, clientIp);
     if (!rate.allowed) {
         res.writeHead(429, {
             'Retry-After': String(rate.retryAfterSec),
@@ -364,8 +378,9 @@ export function startMetricsServer(
     const { port, host } = config;
     const state = { closed: false, listenFailed: false };
 
+    const rateLimiter = createMetricsRateLimiter();
     const server = http.createServer((req, res) => {
-        handleMetricsRequest(req, res, runtime, config);
+        handleMetricsRequest(req, res, runtime, config, rateLimiter);
     });
     server.requestTimeout = 30_000;
     server.keepAliveTimeout = 65_000;

@@ -27,22 +27,20 @@ export function isSensitiveCliFlagToken(token: unknown): boolean {
     return typeof token === 'string' && !token.includes('=') && matchesSensitiveFlagName(token)
 }
 
-/** Redacts embedded password and non-allowlisted username userinfo on any URL scheme without unnecessary cloning. */
+/** Redacts embedded password and non-allowlisted username userinfo on any URL scheme without mutating caller URLs. */
 export function redactUrlPassword(url: URL): string {
     const needsPass = url.password !== '' && url.password !== 'REDACTED'
     const isAllowedGitUser =
         url.username === 'git' && (url.protocol === 'ssh:' || url.protocol === 'sftp:') && url.password === ''
     const needsUser = url.username !== '' && url.username !== 'REDACTED' && !isAllowedGitUser
     if (!needsPass && !needsUser) return url.href
-    const origPass = url.password
-    const origUser = url.username
     try {
-        if (needsPass) url.password = 'REDACTED'
-        if (needsUser) url.username = 'REDACTED'
-        return url.href
-    } finally {
-        if (needsPass) url.password = origPass
-        if (needsUser) url.username = origUser
+        const clone = new URL(url.href)
+        if (needsPass) clone.password = 'REDACTED'
+        if (needsUser) clone.username = 'REDACTED'
+        return clone.href
+    } catch {
+        return '[REDACTED_URL]'
     }
 }
 

@@ -3,12 +3,13 @@ import * as fsPromises from 'node:fs/promises'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SENSITIVE_KEY_RE, sanitizeErrorForLogging } from './security-utils.js'
+import { redactUrlPassword } from '../audit/audit-arg-scrubber.js'
 import { isCrossRealmDate, isCrossRealmError, stripAnsiAndControlChars, tryResolveToJson } from './sanitize-value-helpers.js'
 import { createNullProtoRecord, getErrnoCode, isRecord } from './type-guards.js'
 import { getRequestContext } from './request-context.js'
 
 const SENSITIVE_CLI_FLAG_RE =
-    /^--(?:[a-z0-9_-]+[-_])?(?:auth[-_]?token|token|secret|password|passwd|passphrase|api[-_]?key|apikey|webhook[-_]?auth|encryption[-_]?key|private[-_]?key|key)(?:=(.*))?$/i
+    /^--(?:[a-z0-9_-]+[-_])?(?:auth[-_]?token|authorization|auth[-_]?header|bearer|token|client[-_]?secret|secret|password|passwd|passphrase|api[-_]?key|apikey|webhook[-_]?auth|webhook[-_]?url|encryption[-_]?key|private[-_]?key|credential|cookie|key)(?:=(.*))?$/i
 
 const MAX_ISSUE_STRING_LENGTH = 500
 const MAX_ISSUE_RAW_SCRUB_CHARS = 1024
@@ -19,8 +20,11 @@ const MAX_ISSUE_LOG_BYTES = 10 * 1024 * 1024
 const MAX_ISSUE_ARCHIVES = 3
 
 function scrubAndTruncateIssueString(val: string, maxLen = MAX_ISSUE_STRING_LENGTH): string {
-    const bounded = val.length > MAX_ISSUE_RAW_SCRUB_CHARS ? val.slice(0, MAX_ISSUE_RAW_SCRUB_CHARS) : val
-    const clean = sanitizeErrorForLogging(bounded)
+    const rawCap = Math.max(MAX_ISSUE_RAW_SCRUB_CHARS, maxLen)
+    const bounded = val.length > rawCap ? val.slice(0, rawCap) : val
+    const clean = stripAnsiAndControlChars(sanitizeErrorForLogging(bounded), {
+        preserveNewlines: false,
+    })
     return clean.length > maxLen || val.length > maxLen ? `${clean.slice(0, maxLen)}...[truncated]` : clean
 }
 
@@ -78,7 +82,7 @@ export function sanitizeIssueInput(
     if (isCrossRealmDate(value)) {
         return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
     }
-    if (value instanceof URL) return scrubAndTruncateIssueString(value.href)
+    if (value instanceof URL) return scrubAndTruncateIssueString(redactUrlPassword(value))
     if (isCrossRealmError(value)) return scrubAndTruncateIssueString(`${value.name}: ${value.message}`)
     if (seen.has(value)) return '[Circular]'
     budget.count++
@@ -213,6 +217,16 @@ async function drainIssueQueue(): Promise<void> {
         }
         const logFile = path.join(logsDir, 'agent-issues.jsonl')
         if (!(await rotateIssueLogIfNeeded(logFile))) return
+        const useWin32StatPair = (fs.constants.O_NOFOLLOW ?? 0) === 0
+        let preStat: fs.BigIntStats | undefined
+        if (useWin32StatPair) {
+            const st = await fsPromises.lstat(logFile, { bigint: true }).catch((err: unknown) => {
+                if (getErrnoCode(err) === 'ENOENT') return undefined
+                throw err
+            })
+            if (st !== undefined && (st.isSymbolicLink() || !st.isFile())) return
+            preStat = st
+        }
         const fh = await fsPromises.open(
             logFile,
             fs.constants.O_WRONLY |
@@ -222,10 +236,13 @@ async function drainIssueQueue(): Promise<void> {
             0o600
         )
         try {
-            const fhStat = await fh.stat()
+            const fhStat = await fh.stat({ bigint: true })
             if (!fhStat.isFile()) return
+            if (preStat !== undefined && (preStat.dev !== fhStat.dev || preStat.ino !== fhStat.ino)) {
+                return
+            }
             await fh.writeFile(batch, 'utf8')
-            if (process.platform !== 'win32' && (fhStat.mode & 0o777) !== 0o600) {
+            if (process.platform !== 'win32' && (Number(fhStat.mode) & 0o777) !== 0o600) {
                 await fh.chmod(0o600).catch(() => undefined)
             }
         } finally {

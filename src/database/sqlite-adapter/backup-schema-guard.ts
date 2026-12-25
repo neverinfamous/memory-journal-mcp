@@ -30,6 +30,10 @@ export async function assertBackupHeaderAndCipherFormat(
     backupPath: string,
     cipherRequired: boolean
 ): Promise<void> {
+    const preStat = await fs.promises.lstat(backupPath)
+    if (preStat.isSymbolicLink() || !preStat.isFile()) {
+        throw new Error('Incoming backup target is not a regular file')
+    }
     const handle = await fs.promises.open(
         backupPath,
         fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)

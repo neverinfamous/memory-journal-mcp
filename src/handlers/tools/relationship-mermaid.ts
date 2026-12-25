@@ -14,7 +14,7 @@ const ANSI_OSC_OR_CSI_RE = /\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1B\[[0-?]*[ -/]*
 const CONTROL_OR_LINE_SEP_RE = /[\p{Cc}\u2028\u2029]+/gu
 const TRAILING_BACKSLASH_RE = /\\+$/g
 const MERMAID_NODE_ID_CLEAN_RE = /[^A-Za-z0-9_-]/g
-const MERMAID_LABEL_TOKEN_RE = /[\r\n`"[\]&<>]/g
+const MERMAID_LABEL_TOKEN_RE = /[\r\n`";[\]&<>]/g
 const MERMAID_SUBGRAPH_TOKEN_RE = /[\r\n`";[\]&<>]/g
 const MERMAID_EDGE_TOKEN_RE = /[\r\n`|&<>]/g
 

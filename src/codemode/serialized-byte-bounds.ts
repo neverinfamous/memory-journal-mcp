@@ -455,7 +455,9 @@ export function checkSerializedByteLimit(
     try {
         if (typeof val === 'string') {
             if (val.length > limitBytes) return errorMsg
-            return Buffer.byteLength(val, 'utf-8') > limitBytes ? errorMsg : null
+            const rawBytes = Buffer.byteLength(val, 'utf-8')
+            if (rawBytes > limitBytes) return errorMsg
+            return rawBytes * 6 + 2 <= limitBytes || Buffer.byteLength(JSON.stringify(val), 'utf-8') <= limitBytes ? null : errorMsg
         }
         if (
             elementLimit !== undefined &&

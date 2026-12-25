@@ -258,16 +258,16 @@ export async function appendRegularFileNoFollow(filePath: string, payload: strin
         if (preStat !== undefined && preStat !== null && (preStat.dev !== info.dev || preStat.ino !== info.ino)) {
             throw new Error(`Refusing to write log to swapped file target: ${filePath}`)
         }
-        await fh.writeFile(payload, 'utf-8')
         if (process.platform !== 'win32' && (Number(info.mode) & 0o777) !== 0o600) {
             await fh.chmod(0o600).catch((err: unknown) => {
-                logger.debug('Unable to enforce mode 0600 on audit log file', {
+                logger.warning('Unable to enforce mode 0600 on audit log file', {
                     module: 'AuditLogger',
                     filePath,
                     error: err instanceof Error ? err.message : String(err),
                 })
             })
         }
+        await fh.writeFile(payload, 'utf-8')
         await fh.close()
         closed = true
     } finally {

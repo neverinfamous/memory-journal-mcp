@@ -167,7 +167,8 @@ export function formatOAuthError(error: unknown): {
             status: error.httpStatus,
             body: {
                 error: errorCode,
-                error_description: error.message,
+                error_description:
+                    error.httpStatus >= 500 ? 'Internal authentication error' : error.message,
             },
         }
     }

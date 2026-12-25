@@ -159,14 +159,48 @@ export class MembersManager {
             const nativeDb = this.db.getNativeDb?.()
             if (nativeDb !== undefined) {
                 const row = nativeDb
-                    .prepare<unknown[], Record<string, unknown>>(
-                        `UPDATE team_members
-                         SET role = ?, updated_at = datetime('now')
-                         WHERE author = ? COLLATE NOCASE
-                         RETURNING ${TEAM_MEMBER_COLUMNS}`
-                    )
-                    .get(newRole, author)
+                    .transaction(() => {
+                        if (newRole !== 'admin') {
+                            const current = nativeDb
+                                .prepare<unknown[], { role: string }>(
+                                    `SELECT role FROM team_members WHERE author = ? COLLATE NOCASE`
+                                )
+                                .get(author)
+                            if (current?.role === 'admin') {
+                                const adminCount = nativeDb
+                                    .prepare<[], { cnt: number }>(
+                                        `SELECT COUNT(*) AS cnt FROM team_members WHERE role = 'admin'`
+                                    )
+                                    .get()
+                                if ((adminCount?.cnt ?? 0) <= 1) {
+                                    throw new QueryError(
+                                        'Cannot demote the last admin member. Promote another admin first.'
+                                    )
+                                }
+                            }
+                        }
+                        return nativeDb
+                            .prepare<unknown[], Record<string, unknown>>(
+                                `UPDATE team_members
+                                 SET role = ?, updated_at = datetime('now')
+                                 WHERE author = ? COLLATE NOCASE
+                                 RETURNING ${TEAM_MEMBER_COLUMNS}`
+                            )
+                            .get(newRole, author)
+                    })
+                    .immediate()
                 return row ? this.mapToTeamMember(row) : null
+            }
+            if (newRole !== 'admin') {
+                const current = this.getMember(author)
+                if (current?.role === 'admin') {
+                    const admins = this.listMembers().filter((m) => m.role === 'admin')
+                    if (admins.length <= 1) {
+                        throw new QueryError(
+                            'Cannot demote the last admin member. Promote another admin first.'
+                        )
+                    }
+                }
             }
             const sql = `UPDATE team_members 
                  SET role = ?, updated_at = datetime('now') 
@@ -174,6 +208,9 @@ export class MembersManager {
             this.db.run(sql, [newRole, author])
             return this.getMember(author)
         } catch (error) {
+            if (error instanceof QueryError) {
+                throw error
+            }
             if (error instanceof Error) {
                 throw new QueryError(`Failed to update member role: ${error.message}`)
             }

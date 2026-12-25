@@ -266,7 +266,9 @@ async function executeRegisteredTool(
                 currentConfig.briefingConfig,
                 allowedIoRoots,
                 undefined,
-                options.transport === 'http' || isEffectiveNetworkTransport(context.runtime)
+                options.transport === 'http' ||
+                options.statelessHttp === true ||
+                isEffectiveNetworkTransport(context.runtime)
             )
             syncLiveHandlerConfig(customToolHandlerConfig, currentConfig, options, nextBriefing)
             syncCache.rawConfig = currentConfig
@@ -353,7 +355,7 @@ function attachResourceAndSubscriptionHandlers(
     )
 
     server.server.setRequestHandler('resources/unsubscribe', (request, extra) => {
-        if (Buffer.byteLength(request.params.uri, 'utf8') > 8192) {
+        if (request.params.uri.length * 3 > 8192 && Buffer.byteLength(request.params.uri, 'utf8') > 8192) {
             throw new ProtocolError(
                 ProtocolErrorCode.InvalidParams,
                 'Resource URI exceeds maximum length of 8192 bytes'
@@ -400,7 +402,10 @@ export function createServerInstance(
     customToolHandlerConfig: ToolHandlerConfig
 ): McpServer {
     const { configManager, db, teamDb, allowedIoRoots, runtime } = context
-    const isNetwork = options.transport === 'http' || isEffectiveNetworkTransport(runtime)
+    const isNetwork =
+        options.transport === 'http' ||
+        options.statelessHttp === true ||
+        isEffectiveNetworkTransport(runtime)
     configManager.seedMissingScopeDefaults({
         ...(options.defaultProjectNumber !== undefined
             ? { defaultProjectNumber: options.defaultProjectNumber }

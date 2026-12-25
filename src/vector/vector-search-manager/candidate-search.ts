@@ -392,7 +392,7 @@ export async function runVectorCandidateQuery(opts: {
     } catch (error) {
         logger.error(opts.logLabel, {
             error: error instanceof Error ? error.message : String(error),
-            query: opts.query,
+            queryLength: opts.query.length,
         })
         throw error
     }

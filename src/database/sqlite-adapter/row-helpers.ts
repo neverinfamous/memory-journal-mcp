@@ -6,6 +6,7 @@
  */
 
 import type { Database } from 'better-sqlite3'
+import { createNullProtoRecord } from '../../utils/type-guards.js'
 
 /** Acquire `BEGIN IMMEDIATE` for top-level write transactions so WAL writers honor `busy_timeout`, keeping savepoints when nested. */
 export function runImmediateWriteTx<T>(db: Database, fn: () => T): T {
@@ -32,10 +33,10 @@ export function getSingleRow(queryResult: SqliteQueryResult[]): Record<string, u
         return null
     }
 
-    const result: Record<string, unknown> = {}
+    const result = createNullProtoRecord()
     for (let i = 0; i < first.columns.length; i++) {
         const col = first.columns[i]
-        if (col) {
+        if (col && col !== '__proto__' && col !== 'constructor' && col !== 'prototype') {
             result[col] = row[i]
         }
     }

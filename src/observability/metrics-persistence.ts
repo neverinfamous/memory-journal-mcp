@@ -154,11 +154,14 @@ export async function readMetricsSnapshotFile(filePath: string): Promise<string 
     }
     let handle: fs.FileHandle
     try {
-        handle = await fs.open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
+        handle = await fs.open(
+            filePath,
+            fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)
+        )
     } catch (err: unknown) {
         const code = readErrCode(err)
         if (code === 'ENOENT') return undefined
-        if (code === 'ELOOP') {
+        if (code === 'ELOOP' || code === 'ENXIO') {
             throw new Error(`Refusing to load symlink or non-regular metrics file: ${filePath}`, {
                 cause: err,
             })

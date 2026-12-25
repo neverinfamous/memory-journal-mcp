@@ -11,6 +11,7 @@ import type { RequestHandler } from 'express'
 import type { ProtectedResourceMetadata, ResourceServerConfig } from './types.js'
 import { isValidScope, SUPPORTED_SCOPES } from './scopes.js'
 import { logger } from '../utils/logger.js'
+import { DEFAULT_SUPPORTED_ALGORITHMS } from './token-validator.js'
 
 /**
  * OAuth 2.0 Protected Resource Server
@@ -53,7 +54,7 @@ export class OAuthResourceServer {
             scopes_supported: this.config.scopesSupported,
             bearer_methods_supported: this.config.bearerMethodsSupported,
             resource_documentation: `${this.config.resource}/docs`,
-            resource_signing_alg_values_supported: ['RS256', 'ES256'],
+            resource_signing_alg_values_supported: [...DEFAULT_SUPPORTED_ALGORITHMS],
         }
     }
 

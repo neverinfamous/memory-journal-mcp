@@ -1,7 +1,12 @@
 import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { assertSafeConfigWriteTargetSync, readSafeRegularConfigTextSync } from './config-file-safety.js'
+import {
+    assertSafeConfigAncestorDirsSync,
+    assertSafeConfigWriteTargetSync,
+    readSafeRegularConfigTextSync,
+} from './config-file-safety.js'
 import { invalidateRegistryFileCache, RegistryConfigError } from './registry-config-file.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
 import {
@@ -181,7 +186,9 @@ export function writeTempAndRenameConfig(
     targetPath: string,
     serialized: string
 ): void {
-    assertSafeConfigWriteTargetSync(targetPath)
+    const resolvedTarget = path.resolve(targetPath)
+    assertSafeConfigAncestorDirsSync(resolvedTarget)
+    assertSafeConfigWriteTargetSync(resolvedTarget)
     const tmpPath = `${targetPath}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
     let wroteTemp = false
     try {
@@ -199,7 +206,8 @@ export function writeTempAndRenameConfig(
         } finally {
             fs.closeSync(fd)
         }
-        assertSafeConfigWriteTargetSync(targetPath)
+        assertSafeConfigAncestorDirsSync(resolvedTarget)
+        assertSafeConfigWriteTargetSync(resolvedTarget)
         invalidateRegistryFileCache(targetPath)
         fs.renameSync(tmpPath, targetPath)
     } catch (writeErr: unknown) {

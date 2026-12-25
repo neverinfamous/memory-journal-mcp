@@ -339,8 +339,9 @@ export function resolveProjectContextWithRegistry(
         typeof rawWorkspaceId === 'string' &&
         (rawWorkspaceId.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(rawWorkspaceId))
     ) {
-        throw new ValidationError(`Invalid workspace_id '${rawWorkspaceId.trim()}'.`, {
-            workspaceId: rawWorkspaceId,
+        const safeWs = rawWorkspaceId.replace(/[\p{Cc}\u2028\u2029]+/gu, '').trim().slice(0, 64)
+        throw new ValidationError(`Invalid workspace_id '${safeWs}'.`, {
+            workspaceId: safeWs,
         })
     }
     const trimmedWorkspaceId =

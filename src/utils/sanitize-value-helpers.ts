@@ -23,7 +23,9 @@ export function sliceForLogScrub(raw: string): string {
 // eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
 const ANSI_CSI_RE = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g
 // eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
-const ANSI_OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
+const ANSI_OSC_RE = /(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
+const ANSI_STRING_SEQ_RE = /(?:\x1b[PX^_]|\x90|\x98|\x9e|\x9f)[^\x1b\x9c]*(?:\x1b\\|\x9c)/g
 // eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
 const ANSI_ESC_RE = /\x1b[@-Z\\-_]/g
 // eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
@@ -38,6 +40,7 @@ export function stripAnsiAndControlChars(
 ): string {
     const stripped = input
         .replace(ANSI_OSC_RE, '')
+        .replace(ANSI_STRING_SEQ_RE, '')
         .replace(ANSI_CSI_RE, '')
         .replace(ANSI_ESC_RE, '')
     if (options?.preserveNewlines === false) {

@@ -12,6 +12,7 @@ import {
     stripRemovedNetworkDefaultScope,
 } from '../../utils/project-registry-guards.js'
 import { sanitizeDefaultWorkspaceId } from '../../utils/workspace-registry-match.js'
+import { isEffectiveNetworkTransport } from '../../utils/workspace-resolver.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import {
     resolveToolFilterConfig,
@@ -197,7 +198,7 @@ export async function initConfigAndStartupJobs(params: {
 }): Promise<{ configManager: ConfigManager; effectiveOptions: ServerOptions }> {
     const { options, db, runtime, allowedIoRoots } = params
     const registryAllowedRoots =
-        options.transport === 'http' || runtime.networkTransport
+        options.transport === 'http' || isEffectiveNetworkTransport(runtime)
             ? (allowedIoRoots ?? options.allowedIoRoots ?? [])
             : undefined
     const filterConfig = resolveToolFilterConfig(options)

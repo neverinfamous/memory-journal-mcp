@@ -130,8 +130,12 @@ export async function importMarkdownEntries(
             })
         }
     }
+    const safeLimit =
+        Number.isSafeInteger(limit) && limit >= 0
+            ? Math.min(limit, MAX_IMPORT_DIR_ENTRIES)
+            : MAX_IMPORT_DIR_ENTRIES
     allMdFiles.sort((a, b) => NUMERIC_FILENAME_COLLATOR.compare(a, b))
-    const mdFiles = allMdFiles.slice(0, Math.max(0, limit))
+    const mdFiles = allMdFiles.slice(0, safeLimit)
 
     const result: ImportResult = {
         success: true,

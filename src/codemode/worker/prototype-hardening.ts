@@ -372,7 +372,7 @@ const FREEZE_INNER_CONTEXT_SCRIPT = new vm.Script(`"use strict";
             SegmentIterProto = Object.getPrototypeOf(segs[Symbol.iterator]());
         } catch(e) {}
     }
-    for (const proto of [Function.prototype, AsyncFnProto, GenFnProto, AsyncGenFnProto, GenProto, AsyncGenProto]) {
+    for (const proto of [Object.prototype, Function.prototype, AsyncFnProto, GenFnProto, AsyncGenFnProto, GenProto, AsyncGenProto]) {
         if (proto) {
             try {
                 Object.defineProperty(proto, "constructor", {

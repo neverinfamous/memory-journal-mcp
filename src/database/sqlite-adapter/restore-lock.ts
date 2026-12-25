@@ -13,19 +13,35 @@ function normalizeLockDirKey(lockDir: string): string {
         : resolved
 }
 
+const MAX_RESTORE_LOCK_BYTES = 4096
+
 function readRegularLockFileNoFollow(lockFile: string): string {
+    const preStat = fs.lstatSync(lockFile, { bigint: true })
+    if (preStat.isSymbolicLink() || !preStat.isFile()) {
+        const err = new Error('Restore lock file is not a regular file') as NodeJS.ErrnoException
+        err.code = 'ELOOP'
+        throw err
+    }
     const fd = fs.openSync(
         lockFile,
         fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
     )
     try {
-        const stat = fs.fstatSync(fd)
-        if (!stat.isFile()) {
+        const stat = fs.fstatSync(fd, { bigint: true })
+        if (!stat.isFile() || stat.dev !== preStat.dev || stat.ino !== preStat.ino) {
             const err = new Error('Restore lock file is not a regular file') as NodeJS.ErrnoException
             err.code = 'ELOOP'
             throw err
         }
-        return fs.readFileSync(fd, 'utf-8').trim()
+        if (stat.size > BigInt(MAX_RESTORE_LOCK_BYTES)) {
+            throw new Error(`Restore lock file exceeds maximum allowed size (${String(MAX_RESTORE_LOCK_BYTES)} bytes)`)
+        }
+        const buf = Buffer.allocUnsafe(MAX_RESTORE_LOCK_BYTES + 1)
+        const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0)
+        if (bytesRead > MAX_RESTORE_LOCK_BYTES) {
+            throw new Error(`Restore lock file exceeds maximum allowed size (${String(MAX_RESTORE_LOCK_BYTES)} bytes)`)
+        }
+        return buf.subarray(0, bytesRead).toString('utf-8').trim()
     } finally {
         fs.closeSync(fd)
     }

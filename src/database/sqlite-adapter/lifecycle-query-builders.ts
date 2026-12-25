@@ -79,10 +79,17 @@ const tagExclusionSql = (idColumn: string, hasExcludedTags: boolean): string =>
             )`
         : ''
 
+const MAX_LIFECYCLE_DAYS = 36_500
+
+function clampLifecycleDays(days: number): number {
+    if (!Number.isFinite(days) || days < 0) return 0
+    return Math.min(days, MAX_LIFECYCLE_DAYS)
+}
+
 function resolveLifecycleUpperIso(options: LifecycleOptions): string | undefined {
     const activeDays: number[] = []
-    if (options.pruneOlderThanDays > 0) activeDays.push(options.pruneOlderThanDays)
-    if (options.archiveOlderThanDays > 0) activeDays.push(options.archiveOlderThanDays)
+    if (options.pruneOlderThanDays > 0) activeDays.push(clampLifecycleDays(options.pruneOlderThanDays))
+    if (options.archiveOlderThanDays > 0) activeDays.push(clampLifecycleDays(options.archiveOlderThanDays))
     if (activeDays.length === 0 || activeDays.some((d) => d <= 1)) return undefined
     const minDays = Math.min(...activeDays)
     return new Date(Date.now() - (minDays - 1) * 86_400_000).toISOString()
@@ -127,16 +134,17 @@ function ageRangeFilter(
     col: string,
     days: number
 ): { sql: string; params: unknown[] } {
-    if (days > 1) {
-        const upperIso = new Date(Date.now() - (days - 1) * 86_400_000).toISOString()
+    const safeDays = clampLifecycleDays(days)
+    if (safeDays > 1) {
+        const upperIso = new Date(Date.now() - (safeDays - 1) * 86_400_000).toISOString()
         return {
             sql: `AND ${col} < ? AND julianday('now') - julianday(${col}) > ?`,
-            params: [upperIso, days],
+            params: [upperIso, safeDays],
         }
     }
     return {
         sql: `AND julianday('now') - julianday(${col}) > ?`,
-        params: [days],
+        params: [safeDays],
     }
 }
 

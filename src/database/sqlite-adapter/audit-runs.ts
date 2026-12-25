@@ -207,17 +207,10 @@ export class AuditRunsManager {
         if (!Number.isSafeInteger(input.passCount) || input.passCount < 1) {
             throw new ValidationError('passCount must be a positive safe integer.')
         }
-        if (isForbiddenProjectKey(input.workspaceId)) {
-            throw new ValidationError(
-                'record_audit_run requires a concrete non-wildcard workspace_id.'
-            )
+        if (isForbiddenProjectKey(input.workspaceId) || input.workspaceId.trim() === '' || input.workspaceId.trim() === '*') {
+            throw new ValidationError('record_audit_run requires a concrete non-wildcard workspace_id.')
         }
         const workspaceId = input.workspaceId.trim()
-        if (workspaceId === '' || workspaceId === '*') {
-            throw new ValidationError(
-                'record_audit_run requires a concrete non-wildcard workspace_id.'
-            )
-        }
         const nativeDb = this.requireNativeDb()
         const openCounts = normalizeCountsInput(input.openCounts)
         const fixedJson =
@@ -229,6 +222,14 @@ export class AuditRunsManager {
             typeof input.auditedAt === 'string' && input.auditedAt.trim() !== ''
                 ? input.auditedAt.trim()
                 : new Date().toISOString()
+        const hasOpenFindings =
+            openCounts.critical > 0 || openCounts.high > 0 || openCounts.moderate > 0 || openCounts.low > 0
+        if (input.headSha.trim() === '' || input.auditKind.trim() === '') {
+            throw new ValidationError('head_sha and audit_kind must be non-empty strings')
+        }
+        if (input.outcome !== 'findings_open' && hasOpenFindings) {
+            throw new ValidationError(`outcome '${input.outcome}' cannot have open findings; use 'findings_open'`)
+        }
         const projectNumber = parseOptionalPositiveInt(input.projectNumber, 'project_number')
         const entryId = parseOptionalPositiveInt(input.entryId, 'entry_id')
         const model = normalizeOptionalAuditModel(input.model)

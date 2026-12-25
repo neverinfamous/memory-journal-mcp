@@ -157,19 +157,23 @@ function queryAuthorActivityAndTotals(
         GROUP BY author, raw.period
         ORDER BY raw.period DESC, entryCount DESC, author ASC`
 
-    const rows = connection
+    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 0
+    const maxActivityRows = Math.min(safeLimit * 10, 5000)
+    const stmt = connection
         .getNativeDb()
         .prepare<unknown[], { author: string; period: string; entryCount: number }>(sql)
-        .all(...clause.params)
+    const authorActivity: { author: string; period: string; entryCount: number }[] = []
     const distinctAuthors = new Set<string>()
     let totalEntries = 0
-    for (const row of rows) {
+    for (const row of stmt.iterate(...clause.params)) {
         distinctAuthors.add(row.author)
         totalEntries += row.entryCount
+        if (authorActivity.length < maxActivityRows) {
+            authorActivity.push(row)
+        }
     }
-    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 0
     return {
-        authorActivity: rows.slice(0, safeLimit * 10),
+        authorActivity,
         totalAuthors: distinctAuthors.size,
         totalEntries,
     }
@@ -203,20 +207,19 @@ function queryRelationshipMetrics(
         GROUP BY fromAuthor, toAuthor
         ORDER BY linkCount DESC, fromAuthor ASC, toAuthor ASC`
 
-    const rows = connection
+    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 0
+    const stmt = connection
         .getNativeDb()
         .prepare<unknown[], { fromAuthor: string; toAuthor: string; linkCount: number }>(sql)
-        .all(...c1.params, ...c2.params)
 
     const crossAuthorLinks: { fromAuthor: string; toAuthor: string; linkCount: number }[] = []
     const inboundTotals = new Map<string, number>()
-    for (const row of rows) {
+    for (const row of stmt.iterate(...c1.params, ...c2.params)) {
         inboundTotals.set(row.toAuthor, (inboundTotals.get(row.toAuthor) ?? 0) + row.linkCount)
-        if (row.fromAuthor !== row.toAuthor) {
+        if (row.fromAuthor !== row.toAuthor && crossAuthorLinks.length < safeLimit) {
             crossAuthorLinks.push(row)
         }
     }
-    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 0
     const impactFactor = Array.from(inboundTotals, ([author, inboundLinks]) => ({
         author,
         inboundLinks,
@@ -225,7 +228,7 @@ function queryRelationshipMetrics(
         .slice(0, safeLimit)
 
     return {
-        crossAuthorLinks: crossAuthorLinks.slice(0, safeLimit),
+        crossAuthorLinks,
         impactFactor,
     }
 }

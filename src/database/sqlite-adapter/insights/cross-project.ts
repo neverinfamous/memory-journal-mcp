@@ -136,9 +136,10 @@ function deriveInactiveProjectsFromSummary(
 ): { project_number: number; last_entry_date: string }[] {
     if (
         !Number.isFinite(inactiveThresholdDays) ||
-        inactiveThresholdDays < 0
+        inactiveThresholdDays < 0 ||
+        inactiveThresholdDays > 36_500
     ) {
-        throw new RangeError('inactiveThresholdDays must be a finite non-negative number')
+        throw new RangeError('inactiveThresholdDays must be a finite number between 0 and 36500')
     }
     const cutoffDate = new Date(Date.now() - inactiveThresholdDays * 86_400_000)
         .toISOString()
@@ -239,8 +240,11 @@ function queryInactiveProjects(
     wsFilter: string,
     wsParams: unknown[]
 ): { project_number: number; last_entry_date: string }[] {
+    const safeDays = Number.isFinite(inactiveThresholdDays)
+        ? Math.min(Math.max(0, inactiveThresholdDays), 36_500)
+        : 0
     const msPerDay = 86_400_000
-    const cutoffDate = new Date(Date.now() - inactiveThresholdDays * msPerDay)
+    const cutoffDate = new Date(Date.now() - safeDays * msPerDay)
         .toISOString()
         .split('T')[0]
 

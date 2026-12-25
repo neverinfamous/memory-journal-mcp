@@ -354,7 +354,9 @@ export function createResourceReadHandler(
             currentConfig.briefingConfig,
             allowedIoRoots,
             undefined,
-            options.transport === 'http' || isEffectiveNetworkTransport(runtime)
+            options.transport === 'http' ||
+            options.statelessHttp === true ||
+            isEffectiveNetworkTransport(runtime)
         )
         const activeBriefingConfig =
             options.instructionLevel !== undefined

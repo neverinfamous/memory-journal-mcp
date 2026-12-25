@@ -1,5 +1,6 @@
 import { constants as fsConstants } from 'node:fs'
 import * as fs from 'node:fs'
+import * as path from 'node:path'
 import {
     hasTrailingDotOrSpaceSegment,
     hasUncOrWinDevicePrefix,
@@ -137,6 +138,26 @@ export function readSafeRegularConfigTextSync(
         return { content: Buffer.concat(chunks, totalRead).toString('utf-8').replace(/^\uFEFF/, ''), stat }
     } finally {
         fs.closeSync(fd)
+    }
+}
+
+const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
+
+/**
+ * Rejects symlinked or non-directory ancestor segments for a resolved config file path.
+ */
+export function assertSafeConfigAncestorDirsSync(resolvedPath: string): void {
+    let cur = path.dirname(resolvedPath)
+    while (true) {
+        const st = fs.lstatSync(cur, { throwIfNoEntry: false })
+        const isDarwinRootAlias =
+            process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
+        if (st !== undefined && !isDarwinRootAlias && (st.isSymbolicLink() || !st.isDirectory())) {
+            throw new Error(`Ancestor directory is a symlink or non-directory: ${cur}`)
+        }
+        const parent = path.dirname(cur)
+        if (parent === cur) break
+        cur = parent
     }
 }
 

@@ -107,7 +107,7 @@ export async function tryHandleResourceUriFallback(
         !isDummyToolAllowedByFilter(
             'read_resource',
             context.config.filterConfig,
-            true,
+            context.config.agentHealing !== false,
             context.config.codemodeInternalFullAccess === true
         )
     ) {

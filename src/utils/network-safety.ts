@@ -2,29 +2,44 @@
  * Network address safety helpers shared by SSRF guards.
  */
 
-const IPV4_DOTTED_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
+const IPV4_DOTTED_RE = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/
+const NON_CANONICAL_IPV4_RE = /^(?:\d+(?:\.\d+){0,2}|0x[0-9a-f]+)$/i
+
+function hasLeadingZeroOctet(parts: readonly string[]): boolean {
+    return parts.some((p) => p.length > 1 && p.startsWith('0'))
+}
 
 function wordsToIpv4(hi: number, lo: number): string {
     return `${String((hi >> 8) & 0xff)}.${String(hi & 0xff)}.${String((lo >> 8) & 0xff)}.${String(lo & 0xff)}`
 }
 
 function isRestrictedIpv4(address: string): boolean {
+    if (NON_CANONICAL_IPV4_RE.test(address)) return true
     const m = IPV4_DOTTED_RE.exec(address)
     if (!m) return false
-    const a = Number(m[1])
-    const b = Number(m[2])
-    const c = Number(m[3])
-    const d = Number(m[4])
-    if (a > 255 || b > 255 || c > 255 || d > 255) return false
+    const p1 = m[1] ?? ''
+    const p2 = m[2] ?? ''
+    const p3 = m[3] ?? ''
+    const p4 = m[4] ?? ''
+    // Reject ambiguous octal-style leading-zero octets (e.g., 0177.0.0.1, 012.0.0.1).
+    if (hasLeadingZeroOctet([p1, p2, p3, p4])) return true
+    const a = Number(p1)
+    const b = Number(p2)
+    const c = Number(p3)
+    const d = Number(p4)
+    if (a > 255 || b > 255 || c > 255 || d > 255) return true
     return (
         a === 0 ||
         a === 10 ||
         a === 127 ||
         (a === 169 && b === 254) ||
         (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 0 && (c === 0 || c === 2)) ||
         (a === 192 && b === 168) ||
         (a === 100 && b >= 64 && b <= 127) ||
         (a === 198 && (b === 18 || b === 19)) ||
+        (a === 198 && b === 51 && c === 100) ||
+        (a === 203 && b === 0 && c === 113) ||
         a >= 224
     )
 }
@@ -39,7 +54,9 @@ function parseHexWords(section: string): number[] | null {
         if (i === rawParts.length - 1 && part.includes('.')) {
             const m = IPV4_DOTTED_RE.exec(part)
             if (!m) return null
-            const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])]
+            const rawOctets = [m[1] ?? '', m[2] ?? '', m[3] ?? '', m[4] ?? '']
+            if (hasLeadingZeroOctet(rawOctets)) return null
+            const octets = rawOctets.map(Number)
             if (octets.some((o) => o > 255)) return null
             words.push(((octets[0] ?? 0) << 8) | (octets[1] ?? 0))
             words.push(((octets[2] ?? 0) << 8) | (octets[3] ?? 0))
@@ -119,6 +136,12 @@ export function isPrivateOrLoopbackAddress(address: string): boolean {
         return true
     }
     if (isRestrictedIpv4(normalized)) return true
-    const v6 = parseIpv6Groups(normalized)
-    return v6 !== null ? isRestrictedIpv6(v6) : false
+    if (normalized.includes(':')) {
+        const v6 = parseIpv6Groups(normalized)
+        if (v6 === null) {
+            return /^[0-9a-f:.]+$/.test(normalized)
+        }
+        return isRestrictedIpv6(v6)
+    }
+    return false
 }

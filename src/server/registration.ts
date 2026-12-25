@@ -13,6 +13,7 @@ import { getPrompt } from '../handlers/prompts/index.js'
 import { auditOperation } from '../audit/interceptor.js'
 import { extractAuditScopeFromPromptArgs } from '../audit/audit-query-helpers.js'
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
+import { isEffectiveNetworkTransport } from '../utils/workspace-resolver.js'
 import { getRequestContext, requestContextStorage } from '../utils/request-context.js'
 import {
     generateFenceNonce,
@@ -381,7 +382,7 @@ function createPromptCallback(
                                 briefingConfig,
                                 runtime
                             ),
-                        runtime.networkTransport
+                        isEffectiveNetworkTransport(runtime)
                     )
                 ),
             {

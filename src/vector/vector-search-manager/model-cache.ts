@@ -119,14 +119,34 @@ export function resolveEmbeddingCacheDir(dbPath: string | undefined): string {
     return path.join(os.homedir(), '.cache', 'huggingface')
 }
 
+// eslint-disable-next-line no-control-regex -- reject C0/C1 control characters in model identifiers
+const MODEL_CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f]/
+const ENCODED_TRAVERSAL_RE = /%(?:2e|2f|5c|00)/i
+const WIN_RESERVED_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
+
 function resolveSafeModelPaths(
     cacheDir: string,
     modelName: string
 ): { onnxPath: string; configPath: string } | null {
-    if (modelName === '' || modelName.includes('\\')) return null
+    if (
+        modelName === '' ||
+        modelName.includes('\\') ||
+        modelName.includes(':') ||
+        MODEL_CONTROL_CHAR_RE.test(modelName) ||
+        ENCODED_TRAVERSAL_RE.test(modelName)
+    ) {
+        return null
+    }
     const modelParts = modelName.split('/')
     for (const part of modelParts) {
-        if (part === '' || part === '.' || part === '..' || /^[a-zA-Z]:$/.test(part)) {
+        if (
+            part === '' ||
+            part === '.' ||
+            part === '..' ||
+            part.endsWith('.') ||
+            part.endsWith(' ') ||
+            WIN_RESERVED_DEVICE_RE.test(part)
+        ) {
             return null
         }
     }
@@ -142,11 +162,23 @@ function resolveSafeModelPaths(
     }
 }
 
+function isContainedRegularFileSync(rootReal: string, filePath: string): boolean {
+    const st = fs.lstatSync(filePath, { throwIfNoEntry: false })
+    if (st === undefined || st.isSymbolicLink() || !st.isFile()) return false
+    const fileReal = fs.realpathSync.native(filePath)
+    const rel = path.relative(rootReal, fileReal)
+    return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+}
+
 export function isModelCachedOnDisk(cacheDir: string, modelName: string): boolean {
     try {
         const paths = resolveSafeModelPaths(cacheDir, modelName)
         if (paths === null) return false
-        return fs.existsSync(paths.onnxPath) && fs.existsSync(paths.configPath)
+        const rootReal = fs.realpathSync.native(path.resolve(cacheDir))
+        return (
+            isContainedRegularFileSync(rootReal, paths.onnxPath) &&
+            isContainedRegularFileSync(rootReal, paths.configPath)
+        )
     } catch (err) {
         logger.debug('Failed to check whether embedding model is cached on disk', {
             module: 'VectorSearch',
@@ -158,12 +190,24 @@ export function isModelCachedOnDisk(cacheDir: string, modelName: string): boolea
     }
 }
 
+async function isContainedRegularFileAsync(rootReal: string, filePath: string): Promise<boolean> {
+    const st = await fs.promises.lstat(filePath)
+    if (st.isSymbolicLink() || !st.isFile()) return false
+    const fileReal = await fs.promises.realpath(filePath)
+    const rel = path.relative(rootReal, fileReal)
+    return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+}
+
 export async function isModelCachedOnDiskAsync(cacheDir: string, modelName: string): Promise<boolean> {
     try {
         const paths = resolveSafeModelPaths(cacheDir, modelName)
         if (paths === null) return false
-        await Promise.all([fs.promises.access(paths.onnxPath), fs.promises.access(paths.configPath)])
-        return true
+        const rootReal = await fs.promises.realpath(path.resolve(cacheDir))
+        const [onnxOk, configOk] = await Promise.all([
+            isContainedRegularFileAsync(rootReal, paths.onnxPath),
+            isContainedRegularFileAsync(rootReal, paths.configPath),
+        ])
+        return onnxOk && configOk
     } catch (err: unknown) {
         const code: unknown =
             typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined
