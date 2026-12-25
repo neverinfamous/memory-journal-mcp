@@ -30,10 +30,16 @@ import {
     pruneConciseArrows,
     resetPendingAsyncFlags,
 } from './security-stripper-async.js'
-import { nextTokenContinuesExpression } from './security-stripper-continuation.js'
+import {
+    createContinuationMemo,
+    memoizedNextTokenContinuesExpression,
+    nextTokenContinuesExpression,
+    type ContinuationMemo,
+} from './security-stripper-continuation.js'
 
 export {
     canStartRegexLiteral,
+    createContinuationMemo,
     createDelimiterState,
     decodeEscapeAt,
     findNextJsLineTerminator,
@@ -41,6 +47,7 @@ export {
     hasUnbalancedClosingDelimiter,
     isJsLineTerminator,
     markLineTerminator,
+    memoizedNextTokenContinuesExpression,
     nextTokenContinuesExpression,
     onQuotedLiteralAsync,
     pruneConciseArrows,
@@ -51,6 +58,7 @@ export {
     trackIdentifierToken,
     trackPunctuationToken,
     trackTwoCharOperatorToken,
+    type ContinuationMemo,
     type DelimiterState,
 }
 
@@ -70,7 +78,7 @@ const flushArrowOnNonBrace = flushPendingArrowOnNonBrace
 const onQuotedAsync = onQuotedLiteralAsync
 const pruneArrows = pruneConciseArrows
 const resetAsyncFlags = resetPendingAsyncFlags
-const nextContinuesExpr = nextTokenContinuesExpression
+const memoNextContinuesExpr = memoizedNextTokenContinuesExpression
 const decodeEscAt = decodeEscapeAt
 
 function isAsciiIdentCode(cc: number): boolean {
@@ -265,6 +273,7 @@ function advanceNonLiteralToken(
     next: string,
     lastNonWsToken: string,
     state: ReturnType<typeof newDelimiterState>,
+    contMemo: ContinuationMemo,
     step: StripperStepCursor
 ): void {
     step.lineReset = false
@@ -296,7 +305,7 @@ function advanceNonLiteralToken(
         return
     }
     if (isLineBreakChar(ch)) {
-        markLineTerm(state, lastNonWsToken, nextContinuesExpr(code, i + 1))
+        markLineTerm(state, lastNonWsToken, memoNextContinuesExpr(contMemo, code, i + 1))
         step.next = i + 1
         step.lastToken = lastNonWsToken
         step.lineReset = true
@@ -324,6 +333,7 @@ export function stripCommentsAndStrings(code: string): string {
     let lastNonWsToken = ''
     let lineOnlyWsOrComments = true
     const state = newDelimiterState()
+    const contMemo = createContinuationMemo()
     const step: StripperStepCursor = {
         next: 0,
         lastToken: '',
@@ -342,7 +352,7 @@ export function stripCommentsAndStrings(code: string): string {
             out += comment.out
             if (comment.hasNewline === true) {
                 lineOnlyWsOrComments = true
-                markLineTerm(state, lastNonWsToken, nextContinuesExpr(code, comment.next))
+                markLineTerm(state, lastNonWsToken, memoNextContinuesExpr(contMemo, code, comment.next))
             }
             i = comment.next
             sliceStart = i
@@ -359,7 +369,7 @@ export function stripCommentsAndStrings(code: string): string {
             lineOnlyWsOrComments = false
             continue
         }
-        advanceNonLiteralToken(code, i, ch, next, lastNonWsToken, state, step)
+        advanceNonLiteralToken(code, i, ch, next, lastNonWsToken, state, contMemo, step)
         if (step.identWord !== undefined) {
             if (sliceStart < i) out += code.slice(sliceStart, i)
             out += step.identWord

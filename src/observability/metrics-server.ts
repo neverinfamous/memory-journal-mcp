@@ -198,6 +198,39 @@ function parseMetricsPathname(rawUrl: string | undefined): string {
     }
 }
 
+const METRICS_RATE_WINDOW_MS = 60_000;
+const METRICS_RATE_MAX_REQUESTS = 120;
+const METRICS_RATE_MAX_KEYS = 1024;
+const METRICS_RATE_SWEEP_INTERVAL_MS = 5_000;
+const metricsRateBuckets = new Map<string, { count: number; resetAt: number }>();
+let metricsRateNextSweepAt = 0;
+
+function checkMetricsRateLimit(ip: string): { allowed: boolean; retryAfterSec: number } {
+    const now = Date.now();
+    const existing = metricsRateBuckets.get(ip);
+    if (existing !== undefined && now < existing.resetAt) {
+        if (existing.count >= METRICS_RATE_MAX_REQUESTS) {
+            return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)) };
+        }
+        existing.count++;
+        return { allowed: true, retryAfterSec: 0 };
+    }
+    if (metricsRateBuckets.size >= METRICS_RATE_MAX_KEYS) {
+        if (now >= metricsRateNextSweepAt) {
+            metricsRateNextSweepAt = now + METRICS_RATE_SWEEP_INTERVAL_MS;
+            for (const [k, v] of metricsRateBuckets) {
+                if (now >= v.resetAt) metricsRateBuckets.delete(k);
+            }
+        }
+        if (metricsRateBuckets.size >= METRICS_RATE_MAX_KEYS) {
+            const oldestKey = metricsRateBuckets.keys().next().value;
+            if (oldestKey !== undefined) metricsRateBuckets.delete(oldestKey);
+        }
+    }
+    metricsRateBuckets.set(ip, { count: 1, resetAt: now + METRICS_RATE_WINDOW_MS });
+    return { allowed: true, retryAfterSec: 0 };
+}
+
 function handleMetricsRequest(
     req: http.IncomingMessage,
     res: http.ServerResponse,
@@ -206,6 +239,18 @@ function handleMetricsRequest(
 ): void {
     const { host, isLoopbackBind, authToken } = config;
     const method = req.method ?? '';
+    const clientIp = req.socket.remoteAddress ?? 'unknown';
+    const rate = checkMetricsRateLimit(clientIp);
+    if (!rate.allowed) {
+        res.writeHead(429, {
+            'Retry-After': String(rate.retryAfterSec),
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(method === 'HEAD' ? undefined : 'Too Many Requests');
+        return;
+    }
     if (!isMetricsHostHeaderAllowed(req.headers.host, host, isLoopbackBind, authToken !== undefined)) {
         res.writeHead(403, {
             'Content-Type': 'text/plain; charset=utf-8',

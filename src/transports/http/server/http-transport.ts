@@ -176,10 +176,13 @@ export class HttpTransport {
         const hasAuth =
             (typeof authToken === 'string' && authToken.trim() !== '') ||
             this.config.oauthEnabled === true
+        this.app.use((_req: Request, res: Response, next: () => void) => {
+            setSecurityHeaders(res, this.config)
+            next()
+        })
         this.installHostValidation(host, isLocalhost, hasAuth)
 
         this.app.use((req: Request, res: Response, next: () => void) => {
-            setSecurityHeaders(res, this.config)
             const allowed = setCorsHeaders(req, res, this.config)
             if (!allowed) {
                 res.status(403).json({ error: 'CORS policy violation' })

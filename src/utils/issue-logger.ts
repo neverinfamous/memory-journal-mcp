@@ -3,7 +3,7 @@ import * as fsPromises from 'node:fs/promises'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SENSITIVE_KEY_RE, sanitizeErrorForLogging } from './security-utils.js'
-import { isCrossRealmDate, isCrossRealmError, tryResolveToJson } from './sanitize-value-helpers.js'
+import { isCrossRealmDate, isCrossRealmError, stripAnsiAndControlChars, tryResolveToJson } from './sanitize-value-helpers.js'
 import { createNullProtoRecord, getErrnoCode, isRecord } from './type-guards.js'
 import { getRequestContext } from './request-context.js'
 
@@ -233,7 +233,11 @@ async function drainIssueQueue(): Promise<void> {
         }
     } catch (e) {
         // Fail silently so we don't crash the main process if logging fails
-        console.error('Failed to write to agent-issues.jsonl:', e)
+        const safeErr = stripAnsiAndControlChars(
+            sanitizeErrorForLogging(e instanceof Error ? e.message : String(e)),
+            { preserveNewlines: false }
+        )
+        console.error('Failed to write to agent-issues.jsonl:', safeErr)
     }
 }
 

@@ -39,9 +39,11 @@ function readMetadataResponseBody(
     res.on('error', safeReject)
     if (res.statusCode === undefined || res.statusCode < 200 || res.statusCode >= 300) {
         req.destroy()
+        // eslint-disable-next-line no-control-regex -- strip C0/C1 control chars from remote HTTP statusMessage
+        const safeStatusMsg = (res.statusMessage ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, '').slice(0, 128)
         safeReject(
             new ConfigurationError(
-                `HTTP ${String(res.statusCode ?? 'unknown')}: ${res.statusMessage ?? ''}`
+                `HTTP ${String(res.statusCode ?? 'unknown')}: ${safeStatusMsg}`
             )
         )
         return

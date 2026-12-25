@@ -191,10 +191,10 @@ export async function searchAuditFileBackward(
     }
     let fh: Awaited<ReturnType<typeof open>>
     try {
-        fh = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
+        fh = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0))
     } catch (err: unknown) {
         const code = getErrnoCode(err)
-        if (code === 'ENOENT' || code === 'EISDIR' || code === 'ELOOP') {
+        if (code === 'ENOENT' || code === 'EISDIR' || code === 'ELOOP' || code === 'ENXIO') {
             return { skippedLines: 0, limitReached: false }
         }
         throw err
@@ -230,16 +230,19 @@ export async function appendRegularFileNoFollow(filePath: string, payload: strin
     if (preStat === 'unsafe') {
         throw new Error(`Refusing to write log to symlink or non-regular file: ${filePath}`)
     }
+    const noFollowNonBlock = (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)
     const openFlags =
         useWin32StatPair && preStat === null
             ? fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL
-            : fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | (fsConstants.O_NOFOLLOW ?? 0)
+            : useWin32StatPair && preStat !== null
+              ? fsConstants.O_WRONLY | fsConstants.O_APPEND
+              : fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | noFollowNonBlock
     let fh: Awaited<ReturnType<typeof open>>
     try {
         fh = await open(filePath, openFlags, 0o600)
     } catch (err: unknown) {
         const errCode = getErrnoCode(err)
-        if (errCode === 'ELOOP' || (useWin32StatPair && preStat === null && errCode === 'EEXIST')) {
+        if (errCode === 'ELOOP' || errCode === 'ENXIO' || (useWin32StatPair && preStat === null && errCode === 'EEXIST')) {
             throw new Error(`Refusing to write log to symlink or non-regular file: ${filePath}`, {
                 cause: err,
             })
@@ -304,7 +307,7 @@ async function ensureArchiveFileMode(archivePath: string): Promise<void> {
     if (process.platform === 'win32') return
     const archiveFh = await open(
         archivePath,
-        fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
+        fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)
     ).catch((err: unknown) => {
         if (getErrnoCode(err) !== 'ENOENT') {
             logger.debug('Unable to open rotated audit log archive to enforce mode 0600', {

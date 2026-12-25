@@ -210,6 +210,32 @@ export class CodeModeSecurityManager {
 
     // Result Validation
 
+    private checkPreSerializedBounds(result: unknown): {
+        error?: string
+        bounds?: ReturnType<typeof estimateSerializedByteBounds>
+    } {
+        const preBounds = estimateSerializedByteBounds(
+            result,
+            this.config.maxResultSize + 1,
+            new Set(),
+            0,
+            { count: 0, max: 25_000 }
+        )
+        if (preBounds.overDepth === true) {
+            return {
+                error: `Result exceeds maximum nesting depth of ${String(MAX_ESTIMATE_DEPTH)}. Flatten the returned object.`,
+            }
+        }
+        if (preBounds.lowerBytes > this.config.maxResultSize || preBounds.overElements === true) {
+            const limitKb = Math.ceil(this.config.maxResultSize / 1024)
+            const approxKb = Math.ceil(Math.max(preBounds.lowerBytes, this.config.maxResultSize + 1) / 1024)
+            return {
+                error: `Result size (${String(approxKb)} KB) exceeds maximum limit of ${String(limitKb)} KB. Extract specific fields or aggregate data.`,
+            }
+        }
+        return { bounds: preBounds }
+    }
+
     /**
      * Validate that a result does not exceed size limits.
      */
@@ -233,6 +259,13 @@ export class CodeModeSecurityManager {
         }
 
         try {
+            // Enforce serialized depth/byte bound BEFORE v8.serialize so DAG-shared objects or
+            // oversized typed arrays cannot bypass maxResultSize or allocate huge buffers first.
+            const preCheck = this.checkPreSerializedBounds(result)
+            if (preCheck.error !== undefined) {
+                errors.push(preCheck.error)
+                return { valid: false, errors }
+            }
             // Use v8.serialize for high-performance memory footprint calculation
             // without triggering V8 cross-thread string allocation limits.
             let actualBytes = 0
@@ -240,13 +273,7 @@ export class CodeModeSecurityManager {
                 actualBytes = v8.serialize(result).length
             } catch {
                 // Fallback to safe JSON serialization if v8 encounters uncloneable data or cyclic references.
-                // Enforce serialized depth/byte bound first so hostile deep/DAG objects cannot OOM JSON.stringify.
-                const bounded = estimateSerializedByteBounds(
-                    result,
-                    this.config.maxResultSize + 1,
-                    new Set(),
-                    0
-                )
+                const bounded = preCheck.bounds ?? estimateSerializedByteBounds(result, this.config.maxResultSize + 1, new Set(), 0)
                 if (bounded.overDepth === true) {
                     errors.push(
                         `Result exceeds maximum nesting depth of ${String(MAX_ESTIMATE_DEPTH)}. Flatten the returned object.`

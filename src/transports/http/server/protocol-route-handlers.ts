@@ -285,11 +285,12 @@ function handleExistingSessionPost(
     }
     if (!verifySessionOwner(res, sid)) return
     const isLegacyMessages = req.path === '/messages' || req.path === '/messages/'
+    const isLegacySse = req.path === '/sse' || req.path === '/sse/'
     if ((req.path === '/mcp' || req.path === '/mcp/') && transport instanceof LegacySSEServerTransport) {
         res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
         return
     }
-    if (isLegacyMessages && !(transport instanceof LegacySSEServerTransport)) {
+    if ((isLegacyMessages || isLegacySse) && !(transport instanceof LegacySSEServerTransport)) {
         res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
         return
     }

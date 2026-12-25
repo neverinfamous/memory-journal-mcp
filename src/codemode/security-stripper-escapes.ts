@@ -271,10 +271,12 @@ export function scanQuotedLiteral(
 ): { content: string; next: number; sensitive: boolean } {
     const len = code.length
     let i = start
+    let bs = code.indexOf('\\', i)
+    let q = code.indexOf(quote, i)
     const literalState: BoundedLiteralState = { body: '', pendingWs: '', pendingWsLen: 0, tooLong: false }
     while (i < len) {
-        const bs = code.indexOf('\\', i)
-        const q = code.indexOf(quote, i)
+        if (bs !== -1 && bs < i) bs = code.indexOf('\\', i)
+        if (q !== -1 && q < i) q = code.indexOf(quote, i)
         const nextSpecial = bs === -1 ? q : q === -1 ? bs : bs < q ? bs : q
         const spanEnd = nextSpecial === -1 ? len : nextSpecial
         feedPlainSpanToLiteralState(code, i, spanEnd, literalState)
@@ -318,13 +320,16 @@ export function scanTemplateLiteral(
     const len = code.length
     let out = resumed ? ')`' : '`'
     let i = start
+    let bs = code.indexOf('\\', i)
+    let bt = code.indexOf('`', i)
+    let interp = code.indexOf('${', i)
     let lastToken: string | undefined
 
     const literalState: BoundedLiteralState = { body: '', pendingWs: '', pendingWsLen: 0, tooLong: false }
     while (i < len) {
-        const bs = code.indexOf('\\', i)
-        const bt = code.indexOf('`', i)
-        const interp = code.indexOf('${', i)
+        if (bs !== -1 && bs < i) bs = code.indexOf('\\', i)
+        if (bt !== -1 && bt < i) bt = code.indexOf('`', i)
+        if (interp !== -1 && interp < i) interp = code.indexOf('${', i)
         let nextSpecial = bs === -1 ? bt : bt === -1 ? bs : bs < bt ? bs : bt
         if (interp !== -1 && (nextSpecial === -1 || interp < nextSpecial)) nextSpecial = interp
         const spanEnd = nextSpecial === -1 ? len : nextSpecial

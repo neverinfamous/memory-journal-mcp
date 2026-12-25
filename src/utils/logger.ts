@@ -16,6 +16,7 @@ import {
     MAX_LOG_SCRUB_TOTAL_NODES,
     type ScrubBudget,
     sliceForLogScrub,
+    stripAnsiAndControlChars,
     tryResolveToJson,
 } from './sanitize-value-helpers.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
@@ -49,14 +50,23 @@ function sanitizeLogValue(
     budget: ScrubBudget = { count: 0 }
 ): unknown {
     if (isCrossRealmError(value)) {
-        return sanitizeErrorForLogging(sliceForLogScrub(`${value.name}: ${value.message}`))
+        return stripAnsiAndControlChars(
+            sanitizeErrorForLogging(sliceForLogScrub(`${value.name}: ${value.message}`)),
+            { preserveNewlines: false }
+        )
     }
     if (isCrossRealmDate(value)) return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
     if (value instanceof URL) {
-        return sanitizeErrorForLogging(sliceForLogScrub(value.toString())).replace(/[\r\n]+/g, ' ')
+        return stripAnsiAndControlChars(
+            sanitizeErrorForLogging(sliceForLogScrub(value.toString())).replace(/[\r\n]+/g, ' '),
+            { preserveNewlines: false }
+        )
     }
     if (typeof value === 'string') {
-        return sanitizeErrorForLogging(sliceForLogScrub(value)).replace(/[\r\n]+/g, ' ')
+        return stripAnsiAndControlChars(
+            sanitizeErrorForLogging(sliceForLogScrub(value)).replace(/[\r\n]+/g, ' '),
+            { preserveNewlines: false }
+        )
     }
     if (typeof value === 'function') return '[Function]'
     if (typeof value === 'bigint') return value.toString()
@@ -92,7 +102,10 @@ function sanitizeLogValue(
                     continue
                 }
                 count++
-                const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' ')
+                const safeKey = stripAnsiAndControlChars(
+                    sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' '),
+                    { preserveNewlines: false }
+                )
                 out[safeKey] =
                     SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
                         ? '[REDACTED]'
@@ -128,15 +141,24 @@ class Logger {
 
         // Sanitize all user-controlled inputs to prevent log injection (CodeQL js/log-injection).
         // Each .replace() must be applied inline — CodeQL cannot track sanitization through method calls.
-        const safeMessage = sanitizeErrorForLogging(sliceForLogScrub(message)).replace(/\n|\r/g, '')
+        const safeMessage = stripAnsiAndControlChars(
+            sanitizeErrorForLogging(sliceForLogScrub(message)),
+            { preserveNewlines: false }
+        ).replace(/\n|\r/g, '')
         const timestamp = new Date().toISOString()
         const levelUpper = level.toUpperCase().padEnd(8)
 
         const mod = context?.module
-            ? `[${sanitizeErrorForLogging(sliceForLogScrub(context.module)).replace(/\n|\r/g, '')}]`
+            ? `[${stripAnsiAndControlChars(
+                  sanitizeErrorForLogging(sliceForLogScrub(context.module)),
+                  { preserveNewlines: false }
+              ).replace(/\n|\r/g, '')}]`
             : ''
         const op = context?.operation
-            ? `[${sanitizeErrorForLogging(sliceForLogScrub(context.operation)).replace(/\n|\r/g, '')}]`
+            ? `[${stripAnsiAndControlChars(
+                  sanitizeErrorForLogging(sliceForLogScrub(context.operation)),
+                  { preserveNewlines: false }
+              ).replace(/\n|\r/g, '')}]`
             : ''
 
         let line = `[${timestamp}] [${levelUpper}] ${mod}${op} ${safeMessage}`
@@ -171,7 +193,10 @@ class Logger {
                     rootSeen = new WeakSet()
                     rootSeen.add(context)
                 }
-                const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' ')
+                const safeKey = stripAnsiAndControlChars(
+                    sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' '),
+                    { preserveNewlines: false }
+                )
                 sanitizedExtras[safeKey] =
                     SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
                         ? '[REDACTED]'

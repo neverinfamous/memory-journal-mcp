@@ -80,15 +80,27 @@ function isContinuationWs(code: string, idx: number, ch: string): boolean {
     return unit === 0x20 || unit === 0x09 || unit === 0x0b || unit === 0x0c || (unit > 0x7f && /\s/.test(ch))
 }
 
+export interface ContinuationMemo {
+    untilCall: number
+    valCall: boolean
+    untilNoCall: number
+    valNoCall: boolean
+}
+
+export function createContinuationMemo(): ContinuationMemo {
+    return { untilCall: -1, valCall: false, untilNoCall: -1, valNoCall: false }
+}
+
 /**
- * Returns true if the next non-whitespace, non-comment token at or after `start`
- * continues an expression across a line terminator rather than terminating via ASI.
+ * Returns whether the next non-whitespace, non-comment token at or after `start`
+ * continues an expression across a line terminator, along with its index so callers
+ * can memoize across consecutive newlines/comments in O(1).
  */
-export function nextTokenContinuesExpression(
+export function nextTokenContinuesExpressionWithCursor(
     code: string,
     start: number,
     allowCallOrIndex = true
-): boolean {
+): { continues: boolean; nextTokenIndex: number } {
     let lineOnlyWs = true
     for (let j = start; j < code.length; j++) {
         const ch = code[j] ?? ''
@@ -103,18 +115,56 @@ export function nextTokenContinuesExpression(
             j = comment.next - 1
             continue
         }
-        if (!allowCallOrIndex && (ch === '(' || ch === '[' || ch === '`')) return false
+        if (!allowCallOrIndex && (ch === '(' || ch === '[' || ch === '`')) {
+            return { continues: false, nextTokenIndex: j }
+        }
         const next = code[j + 1] ?? ''
-        if (isContinuationOperator(code, j, ch, next)) return true
+        if (isContinuationOperator(code, j, ch, next)) return { continues: true, nextTokenIndex: j }
         if (code.startsWith('in', j)) {
             const afterIn = code.charCodeAt(j + 2)
-            if (Number.isNaN(afterIn) || !isAsciiIdentCharCode(afterIn)) return true
+            if (Number.isNaN(afterIn) || !isAsciiIdentCharCode(afterIn)) {
+                return { continues: true, nextTokenIndex: j }
+            }
         }
         if (code.startsWith('instanceof', j)) {
             const afterInst = code.charCodeAt(j + 10)
-            if (Number.isNaN(afterInst) || !isAsciiIdentCharCode(afterInst)) return true
+            if (Number.isNaN(afterInst) || !isAsciiIdentCharCode(afterInst)) {
+                return { continues: true, nextTokenIndex: j }
+            }
         }
-        return false
+        return { continues: false, nextTokenIndex: j }
     }
-    return false
+    return { continues: false, nextTokenIndex: code.length }
+}
+
+export function memoizedNextTokenContinuesExpression(
+    memo: ContinuationMemo,
+    code: string,
+    start: number,
+    allowCallOrIndex = true
+): boolean {
+    if (allowCallOrIndex) {
+        if (start < memo.untilCall) return memo.valCall
+        const res = nextTokenContinuesExpressionWithCursor(code, start, true)
+        memo.untilCall = res.nextTokenIndex
+        memo.valCall = res.continues
+        return res.continues
+    }
+    if (start < memo.untilNoCall) return memo.valNoCall
+    const res = nextTokenContinuesExpressionWithCursor(code, start, false)
+    memo.untilNoCall = res.nextTokenIndex
+    memo.valNoCall = res.continues
+    return res.continues
+}
+
+/**
+ * Returns true if the next non-whitespace, non-comment token at or after `start`
+ * continues an expression across a line terminator rather than terminating via ASI.
+ */
+export function nextTokenContinuesExpression(
+    code: string,
+    start: number,
+    allowCallOrIndex = true
+): boolean {
+    return nextTokenContinuesExpressionWithCursor(code, start, allowCallOrIndex).continues
 }

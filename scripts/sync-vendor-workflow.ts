@@ -77,7 +77,7 @@ function resolveUpstreamRootForLib(
 }
 
 function readUpstreamHeadSha(upstreamRoot: string): string {
-  return execFileSync('git', ['--no-optional-locks', 'rev-parse', 'HEAD'], {
+  return execFileSync('git', ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'rev-parse', 'HEAD'], {
     cwd: upstreamRoot,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],

@@ -239,6 +239,11 @@ export async function loadDefaultEmbeddingSession(
     onPipelineLoaded: (pipeline: unknown) => void
 ): Promise<number> {
     const cacheDir = resolveEmbeddingCacheDir(dbPathFromAdapter(dbAdapter))
+    if (resolveSafeModelPaths(cacheDir, modelName) === null) {
+        // eslint-disable-next-line no-control-regex -- strip C0/C1 control chars from untrusted model name
+        const safeLabel = modelName.replace(/[\x00-\x1f\x7f-\x9f]/g, '').slice(0, 128)
+        throw new Error(`Invalid embedding model name: ${safeLabel}`)
+    }
     const transformersModule = existingTransformers ?? (await loadTransformersModule())
     onTransformersLoaded(transformersModule)
     const cachedLocally = await isModelCachedOnDiskAsync(cacheDir, modelName)

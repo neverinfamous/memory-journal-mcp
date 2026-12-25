@@ -17,8 +17,9 @@ import {
     findNextJsLineTerminator,
     skipRegexLiteralBody,
     canStartRegexLiteral,
+    createContinuationMemo,
     markLineTerminator,
-    nextTokenContinuesExpression,
+    memoizedNextTokenContinuesExpression,
     onQuotedLiteralAsync,
     pruneConciseArrows,
     resetPendingAsyncFlags,
@@ -38,7 +39,7 @@ const _findNextJsLineTerminator = findNextJsLineTerminator
 const _skipRegexLiteralBody = skipRegexLiteralBody
 const _canStartRegexLiteral = canStartRegexLiteral
 const _markLineTerminator = markLineTerminator
-const _nextTokenContinuesExpression = nextTokenContinuesExpression
+const _memoNextContinues = memoizedNextTokenContinuesExpression
 const _onQuotedLiteralAsync = onQuotedLiteralAsync
 const _pruneConciseArrows = pruneConciseArrows
 const _resetPendingAsyncFlags = resetPendingAsyncFlags
@@ -129,6 +130,11 @@ interface BoundaryScanState {
     depth: number
     prevToken: string
     lineOnlyWsOrComments: boolean
+    strCursorFor: string | null
+    strBs: number
+    strEndQ: number
+    strInterp: number
+    readonly contMemo: ReturnType<typeof createContinuationMemo>
     readonly delim: ReturnType<typeof createDelimiterState>
 }
 
@@ -163,14 +169,14 @@ function stepBoundaryPunctuationOrWs(
             ch === ';' ||
             (_isJsLineTerminator(ch) &&
                 !CONTINUATION_PREV_TOKENS.has(s.prevToken) &&
-                !_nextTokenContinuesExpression(trimmed, i + 1, allowCallOrIndex))
+                !_memoNextContinues(s.contMemo, trimmed, i + 1, allowCallOrIndex))
         ) {
             s.lastBoundary = i
         }
     }
     if (_isJsLineTerminator(ch)) {
         s.lineOnlyWsOrComments = true
-        _markLineTerminator(s.delim, undefined, _nextTokenContinuesExpression(trimmed, i + 1))
+        _markLineTerminator(s.delim, undefined, _memoNextContinues(s.contMemo, trimmed, i + 1))
     } else if (!isBoundaryWsChar(trimmed.charCodeAt(i), ch)) {
         s.prevToken = _trackPunctuationToken(ch, s.prevToken, s.delim)
         s.lineOnlyWsOrComments = false
@@ -232,14 +238,19 @@ function stepBoundaryCodeChar(trimmed: string, i: number, ch: string, s: Boundar
     return i
 }
 
-function findNextStringSpecial(trimmed: string, i: number, inString: string): number {
-    const bs = trimmed.indexOf('\\', i)
-    const endQ = trimmed.indexOf(inString, i)
-    let min = bs === -1 ? endQ : endQ === -1 ? bs : bs < endQ ? bs : endQ
-    if (inString === '`') {
-        const interp = trimmed.indexOf('${', i)
-        if (interp !== -1 && (min === -1 || interp < min)) min = interp
+function findNextStringSpecialCached(trimmed: string, i: number, inString: string, s: BoundaryScanState): number {
+    if (s.strCursorFor !== inString) {
+        s.strCursorFor = inString
+        s.strBs = trimmed.indexOf('\\', i)
+        s.strEndQ = trimmed.indexOf(inString, i)
+        s.strInterp = inString === '`' ? trimmed.indexOf('${', i) : -1
+    } else {
+        if (s.strBs !== -1 && s.strBs < i) s.strBs = trimmed.indexOf('\\', i)
+        if (s.strEndQ !== -1 && s.strEndQ < i) s.strEndQ = trimmed.indexOf(inString, i)
+        if (inString === '`' && s.strInterp !== -1 && s.strInterp < i) s.strInterp = trimmed.indexOf('${', i)
     }
+    let min = s.strBs === -1 ? s.strEndQ : s.strEndQ === -1 ? s.strBs : s.strBs < s.strEndQ ? s.strBs : s.strEndQ
+    if (inString === '`' && s.strInterp !== -1 && (min === -1 || s.strInterp < min)) min = s.strInterp
     return min
 }
 
@@ -251,6 +262,11 @@ function findLastStatementBoundary(trimmed: string): number {
         depth: 0,
         prevToken: '',
         lineOnlyWsOrComments: true,
+        strCursorFor: null,
+        strBs: -1,
+        strEndQ: -1,
+        strInterp: -1,
+        contMemo: createContinuationMemo(),
         delim: _createDelimiterState(),
     }
 
@@ -258,11 +274,12 @@ function findLastStatementBoundary(trimmed: string): number {
         const ch = trimmed[i] ?? ''
         if (s.inString !== null) {
             if (!s.isEscaped) {
-                const jump = findNextStringSpecial(trimmed, i, s.inString)
+                const jump = findNextStringSpecialCached(trimmed, i, s.inString, s)
                 if (jump === -1) break
                 i = jump
             }
             const step = scanStringStep(trimmed, i, s.inString, s.isEscaped, s.delim)
+            if (step.inString === null) s.strCursorFor = null
             s.inString = step.inString
             s.isEscaped = step.isEscaped
             if (step.prevToken !== undefined) {
@@ -282,12 +299,12 @@ function findLastStatementBoundary(trimmed: string): number {
                     s.depth === 0 &&
                     s.delim.templateBraces.length === 0 &&
                     !CONTINUATION_PREV_TOKENS.has(s.prevToken) &&
-                    !_nextTokenContinuesExpression(trimmed, comment.next, allowCallOrIndex)
+                    !_memoNextContinues(s.contMemo, trimmed, comment.next, allowCallOrIndex)
                 ) {
                     s.lastBoundary = comment.next - 1
                 }
                 s.lineOnlyWsOrComments = true
-                _markLineTerminator(s.delim, undefined, _nextTokenContinuesExpression(trimmed, comment.next))
+                _markLineTerminator(s.delim, undefined, _memoNextContinues(s.contMemo, trimmed, comment.next))
             }
             if (comment.next === trimmed.length && _findNextJsLineTerminator(trimmed, i) === -1) break
             i = comment.next - 1

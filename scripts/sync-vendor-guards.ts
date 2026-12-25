@@ -264,7 +264,7 @@ export function assertCleanUpstreamLibPaths(
   const normalizedDirs = [...new Set(sourceDirs.map((d) => d.replace(/\\/g, '/').replace(/\/+$/, '')))];
   const rawStatus = execFileSync(
     'git',
-    ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...normalizedDirs],
+    ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...normalizedDirs],
     {
       cwd: upstreamRoot,
       encoding: 'utf8',

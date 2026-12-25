@@ -186,11 +186,21 @@ export function writeTempAndRenameConfig(
     const tmpPath = `${targetPath}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
     let wroteTemp = false
     try {
-        fs.writeFileSync(tmpPath, serialized, { encoding: 'utf-8', flag: 'wx', mode: 0o600 })
+        const fd = fs.openSync(
+            tmpPath,
+            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0),
+            0o600
+        )
         wroteTemp = true
-        if (process.platform !== 'win32') {
-            fs.chmodSync(tmpPath, 0o600)
+        try {
+            fs.writeFileSync(fd, serialized, 'utf-8')
+            if (process.platform !== 'win32') {
+                fs.fchmodSync(fd, 0o600)
+            }
+        } finally {
+            fs.closeSync(fd)
         }
+        assertSafeConfigWriteTargetSync(targetPath)
         invalidateRegistryFileCache(targetPath)
         fs.renameSync(tmpPath, targetPath)
     } catch (writeErr: unknown) {

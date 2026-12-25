@@ -16,6 +16,34 @@ const COMPACTED_ARRAY_TRIGGER_LENGTH = 25
 const COMPACTED_OBJECT_MAX_KEYS = 100
 const TRUNCATED_STRING_THRESHOLD_CHARS = 400
 const TRUNCATED_STRING_PREVIEW_CHARS = 300
+const MAX_EGRESS_BIGINT_ABS = 1n << 4096n
+
+function formatBoundedBigInt(value: bigint): string {
+    if (value > MAX_EGRESS_BIGINT_ABS || value < -MAX_EGRESS_BIGINT_ABS) {
+        throw new Error('EgressLimitExceeded:bigint')
+    }
+    return value.toString()
+}
+
+function formatErrorMessageSafe(msg: unknown): string {
+    if (typeof msg === 'string') return msg
+    if (typeof msg === 'bigint') {
+        return msg > MAX_EGRESS_BIGINT_ABS || msg < -MAX_EGRESS_BIGINT_ABS
+            ? '[BigInt exceeds egress limit]'
+            : msg.toString()
+    }
+    if (typeof msg === 'object' && msg !== null && utilTypes.isBigIntObject(msg)) {
+        try {
+            const prim = BigInt.prototype.valueOf.call(msg)
+            return prim > MAX_EGRESS_BIGINT_ABS || prim < -MAX_EGRESS_BIGINT_ABS
+                ? '[BigInt exceeds egress limit]'
+                : prim.toString()
+        } catch {
+            return '[Unserializable]'
+        }
+    }
+    return String(msg)
+}
 
 class CompactionBudgetExceeded extends Error {
     constructor() {
@@ -96,7 +124,7 @@ function compactOversizedObject(
                 `${v.slice(0, TRUNCATED_STRING_PREVIEW_CHARS)}... [truncated by Code Mode result size guardrail]`
         } else if (typeof v === 'bigint') {
             consumeCompactionBudget(budget)
-            compactedObj[k] = v.toString()
+            compactedObj[k] = formatBoundedBigInt(v)
         } else if (typeof v === 'object' && v !== null) {
             compactedObj[k] = compactOversizedResult(v, limitBytes, depth + 1, seen, budget)
         } else {
@@ -143,7 +171,7 @@ export function compactOversizedResult(
 ): unknown {
     consumeCompactionBudget(budget)
     const val = unwrapResultProxy(rawVal)
-    if (typeof val === 'bigint') return val.toString()
+    if (typeof val === 'bigint') return formatBoundedBigInt(val)
     if (val === null || val === undefined || typeof val !== 'object') return val
     if (depth > MAX_COMPACTION_DEPTH) return '[MaxDepthExceeded]'
     if (seen.has(val)) return '[Circular]'
@@ -163,7 +191,7 @@ export function compactOversizedResult(
         if (isCrossRealmError(val)) {
             const errObj: Record<string, unknown> = {
                 name: typeof val.name === 'string' ? val.name : 'Error',
-                message: typeof val.message === 'string' ? val.message : String(val.message),
+                message: formatErrorMessageSafe(val.message),
             }
             const errKeys = Object.keys(val)
             const maxErrKeys = errKeys.length > COMPACTED_OBJECT_MAX_KEYS ? COMPACTED_OBJECT_MAX_KEYS : errKeys.length
@@ -186,7 +214,7 @@ export function compactOversizedResult(
             if (typeof prim === 'string' && prim.length > TRUNCATED_STRING_THRESHOLD_CHARS) {
                 return `${prim.slice(0, TRUNCATED_STRING_PREVIEW_CHARS)}... [truncated by Code Mode result size guardrail]`
             }
-            return typeof prim === 'bigint' ? prim.toString() : prim
+            return typeof prim === 'bigint' ? formatBoundedBigInt(prim) : prim
         }
         return compactOversizedObject(val, limitBytes, depth, seen, budget)
     } finally {
@@ -244,7 +272,7 @@ function buildReplacerErrorClone(
     egressLimit: number
 ): Record<string, unknown> {
     const errName = typeof value.name === 'string' ? value.name : 'Error'
-    const errMsg = typeof value.message === 'string' ? value.message : String(value.message)
+    const errMsg = formatErrorMessageSafe(value.message)
     state.bytes += errName.length + errMsg.length + 24
     if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
     const plainErr: Record<string, unknown> = { name: errName, message: errMsg }
@@ -290,7 +318,7 @@ function createEgressReplacer(
                     return prim
                 }
                 if (typeof prim === 'bigint') {
-                    const str = prim.toString()
+                    const str = formatBoundedBigInt(prim)
                     state.bytes += str.length + 2
                     if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
                     return str
@@ -316,7 +344,7 @@ function createEgressReplacer(
             // Fast UTF-16 code unit lower-bound in replacer; exact UTF-8 byte length is checked once on resultJson
             state.bytes += value.length + 2
         } else if (typeof value === 'bigint') {
-            const str = value.toString()
+            const str = formatBoundedBigInt(value)
             state.bytes += str.length + 2
             if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
             return str

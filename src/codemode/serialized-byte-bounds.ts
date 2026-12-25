@@ -7,6 +7,18 @@
 import * as utilTypes from 'node:util/types'
 
 export const MAX_ESTIMATE_DEPTH = 64
+const MAX_SERIALIZED_BIGINT_ABS = 1n << 4096n
+
+function checkBigIntBound(val: unknown, limitBytes: number): SerializedByteBoundsResult {
+    try {
+        const prim = typeof val === 'bigint' ? val : BigInt.prototype.valueOf.call(val)
+        return prim > MAX_SERIALIZED_BIGINT_ABS || prim < -MAX_SERIALIZED_BIGINT_ABS
+            ? { lowerBytes: limitBytes + 1, exactBytes: null }
+            : { lowerBytes: 0, exactBytes: null }
+    } catch {
+        return { lowerBytes: limitBytes + 1, exactBytes: null }
+    }
+}
 
 const typedArrayProto: unknown = Object.getPrototypeOf(Uint8Array.prototype)
 const typedArrayLengthDesc =
@@ -215,6 +227,10 @@ function estimateCollectionByteBounds(
     depth: number,
     elementBudget?: SerializedElementBudget
 ): SerializedByteBoundsResult | null {
+    if (utilTypes.isBigIntObject(val)) {
+        seen.delete(val)
+        return checkBigIntBound(val, limitBytes)
+    }
     if (utilTypes.isStringObject(val)) {
         const prim = String.prototype.valueOf.call(val)
         if (consumeElementBudgetDelta(elementBudget, prim.length)) {
@@ -253,7 +269,7 @@ function estimateCollectionByteBounds(
             if (subK.circular === true || subK.overDepth === true || subK.overElements === true) return subK
             const subV = estimateSerializedByteBounds(v, limitBytes, seen, depth + 1, elementBudget)
             if (subV.circular === true || subV.overDepth === true || subV.overElements === true) return subV
-            mapLower += subK.lowerBytes + subV.lowerBytes
+            mapLower += Math.max(1, subK.lowerBytes + subV.lowerBytes)
             if (mapLower > limitBytes) {
                 seen.delete(val)
                 return { lowerBytes: mapLower, exactBytes: null }
@@ -269,7 +285,7 @@ function estimateCollectionByteBounds(
         for (const item of Set.prototype.values.call(val)) {
             const sub = estimateSerializedByteBounds(item, limitBytes, seen, depth + 1, elementBudget)
             if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
-            setLower += sub.lowerBytes
+            setLower += Math.max(1, sub.lowerBytes)
             if (setLower > limitBytes) {
                 seen.delete(val)
                 return { lowerBytes: setLower, exactBytes: null }
@@ -371,7 +387,7 @@ export function estimateSerializedByteBounds(
         return { lowerBytes: rawBytes + 2, exactBytes: rawBytes > limitBytes ? null : rawBytes * 6 + 2 }
     }
     if (typeof val === 'number' || typeof val === 'boolean') return { lowerBytes: 1, exactBytes: 24 }
-    if (typeof val === 'bigint') return { lowerBytes: 0, exactBytes: null }
+    if (typeof val === 'bigint') return checkBigIntBound(val, limitBytes)
     if (typeof val !== 'object') return { lowerBytes: 0, exactBytes: 0 }
     if (depth > MAX_ESTIMATE_DEPTH) {
         return { lowerBytes: limitBytes + 1, exactBytes: null, overDepth: true }

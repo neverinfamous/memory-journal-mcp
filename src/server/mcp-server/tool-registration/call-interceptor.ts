@@ -399,7 +399,10 @@ async function executeInterceptedToolCall(
             options.transport === 'http' ||
             options.statelessHttp === true ||
             isEffectiveNetworkTransport(context.runtime)
-        if (params !== undefined && healingEnabled) {
+        const isRegisteredOrAliased =
+            (preHealName !== undefined && allToolNames.has(preHealName)) ||
+            (preHealAlias !== undefined && allToolNames.has(preHealAlias))
+        if (params !== undefined && healingEnabled && isRegisteredOrAliased) {
             const healError = healIncomingToolCallParams(params, options, liveBriefing, isNetwork)
             if (healError !== undefined) return healError
             if (typeof extra === 'object' && extra !== null) ALREADY_HEALED_REQUESTS.add(extra)

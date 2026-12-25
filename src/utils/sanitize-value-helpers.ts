@@ -20,6 +20,32 @@ export function sliceForLogScrub(raw: string): string {
     return raw.length > MAX_LOG_SCRUB_RAW_CHARS ? raw.slice(0, MAX_LOG_SCRUB_RAW_CHARS) : raw
 }
 
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
+const ANSI_CSI_RE = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
+const ANSI_OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
+const ANSI_ESC_RE = /\x1b[@-Z\\-_]/g
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
+const CONTROL_CHARS_PRESERVE_NL_RE = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/g
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
+const CONTROL_CHARS_ALL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g
+
+/** Strip ANSI escape sequences, Unicode line separators, bare CR, and C0/C1 control characters from untrusted text. */
+export function stripAnsiAndControlChars(
+    input: string,
+    options?: { preserveNewlines?: boolean }
+): string {
+    const stripped = input
+        .replace(ANSI_OSC_RE, '')
+        .replace(ANSI_CSI_RE, '')
+        .replace(ANSI_ESC_RE, '')
+    if (options?.preserveNewlines === false) {
+        return stripped.replace(CONTROL_CHARS_ALL_RE, '')
+    }
+    return stripped.replace(/\r\n/g, '\n').replace(CONTROL_CHARS_PRESERVE_NL_RE, '')
+}
+
 export function isCrossRealmError(value: unknown): value is Error {
     if (typeof value !== 'object' || value === null) return false
     return Error.isError(value) || value instanceof Error

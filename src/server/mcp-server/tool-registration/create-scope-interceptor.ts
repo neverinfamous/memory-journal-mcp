@@ -1,7 +1,7 @@
 import type { ProjectRegistryEntry, ToolHandlerConfig } from '../../../types/index.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import {
-    isNetworkTransportRuntime,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     resolveProjectContext,
 } from '../../../utils/workspace-resolver.js'
@@ -139,7 +139,7 @@ function resolveBatchCreateScope(
         return
     }
 
-    const isNetwork = isNetworkTransportRuntime(resolverConfig.runtime)
+    const isNetwork = isEffectiveNetworkTransport(resolverConfig.runtime)
     const rootProj = parsePositiveProjectNumber(toolArgs['project_number'])
     const registry = activeProjectRegistry(
         resolveEffectiveProjectRegistry(

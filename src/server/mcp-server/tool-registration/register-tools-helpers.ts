@@ -11,7 +11,7 @@ import { markResourceReadTelemetryRecorded } from '../../resource-query-registra
 import {
     findCanonicalRegistryKey,
     getActiveSessionProject,
-    isNetworkTransportRuntime,
+    isEffectiveNetworkTransport,
 } from '../../../utils/workspace-resolver.js'
 import {
     filterRegistryForNetworkTransport,
@@ -231,7 +231,7 @@ export function resolveActiveBriefingConfig(
     sessionRuntime?: object | null,
     isNetworkTransport?: boolean
 ): typeof DEFAULT_BRIEFING_CONFIG {
-    const effectiveNetwork = isNetworkTransport === true || isNetworkTransportRuntime(sessionRuntime)
+    const effectiveNetwork = isNetworkTransport === true || isEffectiveNetworkTransport(sessionRuntime)
     const sessionCtx: { workspaceId?: string; projectNumber?: number } =
         sessionRuntime !== undefined ? getActiveSessionProject(sessionRuntime) : {}
     const hasSessionOverride =
@@ -354,7 +354,7 @@ export function createResourceReadHandler(
             currentConfig.briefingConfig,
             allowedIoRoots,
             undefined,
-            options.transport === 'http' || runtime.networkTransport
+            options.transport === 'http' || isEffectiveNetworkTransport(runtime)
         )
         const activeBriefingConfig =
             options.instructionLevel !== undefined

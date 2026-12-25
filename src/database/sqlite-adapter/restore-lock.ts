@@ -13,12 +13,30 @@ function normalizeLockDirKey(lockDir: string): string {
         : resolved
 }
 
+function readRegularLockFileNoFollow(lockFile: string): string {
+    const fd = fs.openSync(
+        lockFile,
+        fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
+    )
+    try {
+        const stat = fs.fstatSync(fd)
+        if (!stat.isFile()) {
+            const err = new Error('Restore lock file is not a regular file') as NodeJS.ErrnoException
+            err.code = 'ELOOP'
+            throw err
+        }
+        return fs.readFileSync(fd, 'utf-8').trim()
+    } finally {
+        fs.closeSync(fd)
+    }
+}
+
 /** Read pid/nonce metadata from an OS restore lock file on disk, or null if absent/invalid. */
 export function readDiskRestoreLockInfo(
     lockFile: string
 ): { pid?: number | undefined; nonce?: string | undefined } | null {
     try {
-        const raw = fs.readFileSync(lockFile, 'utf-8').trim()
+        const raw = readRegularLockFileNoFollow(lockFile)
         if (!raw) return null
         const parsed: unknown = JSON.parse(raw)
         if (isRecord(parsed)) {
@@ -151,7 +169,8 @@ function writeLockFileGuarded(lockDir: string, lockFile: string, nonce: string):
 
 function isOrphanedLockDir(lockDir: string): boolean {
     try {
-        const stat = fs.statSync(lockDir)
+        const stat = fs.lstatSync(lockDir)
+        if (!stat.isDirectory() || stat.isSymbolicLink()) return false
         return Date.now() - stat.mtimeMs > 2000
     } catch (err: unknown) {
         logger.debug('Failed to stat restore lock directory while checking staleness', {
@@ -186,7 +205,7 @@ function parseLockRecord(
     lockFile: string
 ): { ok: true; record: LockRecord | null } | { ok: false } {
     try {
-        const raw = fs.readFileSync(lockFile, 'utf-8').trim()
+        const raw = readRegularLockFileNoFollow(lockFile)
         return { ok: true, record: parseLockRecordText(raw) }
     } catch (err: unknown) {
         if (hasErrorCode(err, 'ENOENT')) return { ok: true, record: null }
@@ -201,7 +220,11 @@ function parseLockRecord(
 
 function isLockStale(lockDir: string, lockFile: string, runtime: unknown): LockStaleCheck {
     try {
-        const lockContent = fs.readFileSync(lockFile, 'utf-8').trim()
+        const dirStat = fs.lstatSync(lockDir)
+        if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+            return { stale: false, observed: null }
+        }
+        const lockContent = readRegularLockFileNoFollow(lockFile)
         if (!lockContent) return { stale: isOrphanedLockDir(lockDir), observed: null }
         const observed = parseLockRecordText(lockContent)
         if (observed?.holdingPid === undefined || Number.isNaN(observed.holdingPid)) {
@@ -283,6 +306,10 @@ function clearStaleLock(
             throwContendedLockError(lockDir, renameErr)
         }
         try {
+            const dirStat = fs.lstatSync(lockDir)
+            if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+                throwContendedLockError(lockDir, renameErr)
+            }
             try {
                 fs.unlinkSync(lockFile)
             } catch (unlinkErr: unknown) {

@@ -132,6 +132,10 @@ function assignDefined(target: Record<string, unknown>, source: Record<string, u
             preserveControlFlagAlias(target, flagInfo, value)
             continue
         }
+        if (Object.hasOwn(target, key) && target[key] !== undefined && !Object.is(target[key], value)) {
+            target[`positional_${key}`] = value
+            continue
+        }
         target[key] = value
     }
 }

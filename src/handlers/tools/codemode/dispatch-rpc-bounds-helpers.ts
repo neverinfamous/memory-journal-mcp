@@ -195,6 +195,7 @@ const DB_WIDE_BACKUP_TOOL_NAMES: ReadonlySet<string> = new Set([
     'cleanup_backups',
     'backup_journal',
     'list_backups',
+    'optimize_database',
     'team_backup',
     'team_list_backups',
 ])

@@ -16,6 +16,7 @@ import {
     MAX_LOG_SCRUB_TOTAL_NODES,
     type ScrubBudget,
     sliceForLogScrub,
+    stripAnsiAndControlChars,
     tryResolveToJson,
 } from './sanitize-value-helpers.js'
 import { onLogLevelChange } from './logger.js'
@@ -129,13 +130,19 @@ export class McpLogger {
         budget: ScrubBudget = { count: 0 }
     ): unknown {
         if (isCrossRealmError(value)) {
-            return sanitizeErrorForLogging(sliceForLogScrub(`${value.name}: ${value.message}`)).replace(
-                /[\r\n]+/g,
-                ' '
+            return stripAnsiAndControlChars(
+                sanitizeErrorForLogging(sliceForLogScrub(`${value.name}: ${value.message}`)).replace(
+                    /[\r\n]+/g,
+                    ' '
+                ),
+                { preserveNewlines: false }
             )
         }
         if (typeof value === 'string') {
-            return sanitizeErrorForLogging(sliceForLogScrub(value)).replace(/[\r\n]+/g, ' ')
+            return stripAnsiAndControlChars(
+                sanitizeErrorForLogging(sliceForLogScrub(value)).replace(/[\r\n]+/g, ' '),
+                { preserveNewlines: false }
+            )
         }
         if (typeof value === 'bigint') {
             return value.toString()
@@ -144,7 +151,10 @@ export class McpLogger {
             return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
         }
         if (value instanceof URL) {
-            return sanitizeErrorForLogging(sliceForLogScrub(value.toString())).replace(/[\r\n]+/g, ' ')
+            return stripAnsiAndControlChars(
+                sanitizeErrorForLogging(sliceForLogScrub(value.toString())).replace(/[\r\n]+/g, ' '),
+                { preserveNewlines: false }
+            )
         }
         if (typeof value === 'function') {
             return '[Function]'
@@ -211,7 +221,10 @@ export class McpLogger {
                 continue
             }
             count++
-            const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' ')
+            const safeKey = stripAnsiAndControlChars(
+                sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' '),
+                { preserveNewlines: false }
+            )
             sanitized[safeKey] =
                 SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
                     ? '[REDACTED]'
@@ -226,7 +239,10 @@ export class McpLogger {
     private sanitizeData(data: LogData): Record<string, unknown> {
         const cleanedMessage =
             typeof data.message === 'string'
-                ? sanitizeErrorForLogging(sliceForLogScrub(data.message)).replace(/[\r\n]+/g, ' ')
+                ? stripAnsiAndControlChars(
+                      sanitizeErrorForLogging(sliceForLogScrub(data.message)).replace(/[\r\n]+/g, ' '),
+                      { preserveNewlines: false }
+                  )
                 : ''
         const rootSeen = new WeakSet()
         rootSeen.add(data)
@@ -277,9 +293,9 @@ export class McpLogger {
         if (!this.shouldLog(level)) return
 
         const sanitized = this.sanitizeData(data)
-        const safeLogger = sanitizeErrorForLogging(sliceForLogScrub(loggerName)).replace(
-            /[\r\n]+/g,
-            ' '
+        const safeLogger = stripAnsiAndControlChars(
+            sanitizeErrorForLogging(sliceForLogScrub(loggerName)).replace(/[\r\n]+/g, ' '),
+            { preserveNewlines: false }
         )
 
         // Send via MCP protocol if server connected

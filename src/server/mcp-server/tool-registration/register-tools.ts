@@ -23,6 +23,7 @@ import { VERSION } from '../../../version.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { createMcpSdkLogger, logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { hasRawUriTraversalSegments } from '../../../audit/audit-line-parser.js'
 import type { ServerContext, ServerOptions } from '../types.js'
@@ -265,7 +266,7 @@ async function executeRegisteredTool(
                 currentConfig.briefingConfig,
                 allowedIoRoots,
                 undefined,
-                options.transport === 'http' || context.runtime.networkTransport
+                options.transport === 'http' || isEffectiveNetworkTransport(context.runtime)
             )
             syncLiveHandlerConfig(customToolHandlerConfig, currentConfig, options, nextBriefing)
             syncCache.rawConfig = currentConfig
@@ -377,7 +378,7 @@ function attachResourceAndSubscriptionHandlers(
         if (
             (options.transport === 'http' ||
                 options.statelessHttp === true ||
-                context.runtime.networkTransport) &&
+                isEffectiveNetworkTransport(context.runtime)) &&
             (sessionId === undefined || sessionId === '')
         ) {
             return {}
@@ -399,7 +400,7 @@ export function createServerInstance(
     customToolHandlerConfig: ToolHandlerConfig
 ): McpServer {
     const { configManager, db, teamDb, allowedIoRoots, runtime } = context
-    const isNetwork = options.transport === 'http' || runtime.networkTransport
+    const isNetwork = options.transport === 'http' || isEffectiveNetworkTransport(runtime)
     configManager.seedMissingScopeDefaults({
         ...(options.defaultProjectNumber !== undefined
             ? { defaultProjectNumber: options.defaultProjectNumber }

@@ -5,7 +5,8 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 async function main(): Promise<void> {
-    const dbPath = path.join(os.tmpdir(), `mj-print-summary-${String(process.pid)}-${String(Date.now())}.db`)
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-print-summary-'))
+    const dbPath = path.join(tmpDir, 'summary.db')
     const db = new DatabaseAdapter(dbPath)
 
     try {
@@ -14,9 +15,7 @@ async function main(): Promise<void> {
         console.log(result.messages[0]?.content.text ?? '')
     } finally {
         db.close()
-        if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath)
-        if (fs.existsSync(`${dbPath}-shm`)) fs.unlinkSync(`${dbPath}-shm`)
-        if (fs.existsSync(`${dbPath}-wal`)) fs.unlinkSync(`${dbPath}-wal`)
+        fs.rmSync(tmpDir, { recursive: true, force: true })
     }
 }
 
