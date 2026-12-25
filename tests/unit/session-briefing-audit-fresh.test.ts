@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { sanitizeAuditEntryForEgress } from '../../src/audit/audit-resource.js'
 import { extractAuditScopeFromPromptArgs } from '../../src/audit/audit-query-helpers.js'
 import { notInTagCteSql } from '../../src/database/sqlite-adapter/graph-pivots-signals.js'
@@ -9,6 +9,11 @@ import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/briefing-c
 import { loadActivePr } from '../../src/handlers/resources/core/briefing/github-section-settle.js'
 import { stripMarkdownLinksOutsideBackticks } from '../../src/handlers/resources/core/briefing/preview-markdown-helpers.js'
 import { resolveBriefingScope } from '../../src/handlers/resources/core/briefing/scope-resolver.js'
+import { rulesResource } from '../../src/handlers/resources/core/utilities.js'
+import { peelZodType } from '../../src/handlers/resources/help-schema-params.js'
+import { inspectProtectedNetworkDiskScope } from '../../src/utils/config-manager-persist.js'
+import { logger } from '../../src/utils/logger.js'
+import { resolveEffectiveProjectRegistry } from '../../src/utils/workspace-resolver.js'
 import { isAutonomousShimBlockedByFilter } from '../../src/handlers/tools/dummy-filter-helpers.js'
 import { handleSubscribeRequest } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
 import { mapResourceReadError } from '../../src/server/resource-query-registration.js'
@@ -229,5 +234,101 @@ describe('Session briefing fresh audit regressions', () => {
             parseToolFilter('-optimize-journal')
         )
         expect(blocked).toBe(true)
+    })
+
+    it('preserves initialConfig.rawToolFilter when explicitCliEnvBaseline omits rawToolFilter and disk has none (M1)', () => {
+        const state = createInitialConfigState(
+            {
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+                rawToolFilter: '-admin',
+                toolFilterConfig: parseToolFilter('-admin'),
+            },
+            {},
+            { defaultWorkspaceId: 'alpha' }
+        )
+        expect(state.cliEnv.rawToolFilter).toBe('-admin')
+        expect(deriveEffectiveConfig(state).dynamicConfig.rawToolFilter).toBe('-admin')
+    })
+
+    it('rejects over-length and control-character workspace IDs pre-trim in inspectProtectedNetworkDiskScope (L1)', () => {
+        const overLen = inspectProtectedNetworkDiskScope(
+            { defaultWorkspaceId: `  ${'a'.repeat(300)}  ` },
+            ['C:\\allowed']
+        )
+        expect(overLen.diskWs).toBeUndefined()
+
+        const ctrlChar = inspectProtectedNetworkDiskScope(
+            { defaultWorkspaceId: 'alpha\x00' },
+            ['C:\\allowed']
+        )
+        expect(ctrlChar.diskWs).toBeUndefined()
+    })
+
+    it('suppresses duplicate scope-pairing warnings during speculative reload probes (L2)', () => {
+        const warnSpy = vi.spyOn(logger, 'warning').mockImplementation(() => {})
+        try {
+            const reg = { alpha: { path: 'C:\\repo\\alpha', project_number: 1 } }
+            const state = createInitialConfigState(
+                { briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: reg } },
+                { projectRegistry: reg }
+            )
+            reduceFileReload(state, {
+                projectRegistry: reg,
+                defaultWorkspaceId: 'alpha',
+                defaultProjectNumber: 99,
+            })
+            const pairingWarnings = warnSpy.mock.calls.filter((call) =>
+                String(call[0]).includes('Failed to pair derived default scope')
+            )
+            expect(pairingWarnings.length).toBe(0)
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('filters network registry with explicit empty allowedIoRoots and returns null-proto copied maps (L4)', () => {
+        const raw = { alpha: { path: 'C:\\repo\\alpha', project_number: 1 } }
+        const filtered = resolveEffectiveProjectRegistry(raw, { networkTransport: true }, [])
+        expect(filtered).toBeDefined()
+        expect(Object.keys(filtered ?? {})).toEqual([])
+        expect(Object.getPrototypeOf(filtered)).toBeNull()
+        const copied = resolveEffectiveProjectRegistry(
+            undefined,
+            { networkTransport: false, dbScopeConfig: { projectRegistry: raw } } as never,
+            undefined
+        )
+        expect(copied).toBeDefined()
+        expect(Object.getPrototypeOf(copied)).toBeNull()
+        expect(copied?.['alpha']).toEqual(raw.alpha)
+    })
+
+    it('guards ZOD_TYPE_DISPLAY lookups against prototype keys in peelZodType (L7)', () => {
+        const res = peelZodType({ typeName: 'toString' })
+        expect(typeof res.typeName).toBe('string')
+        expect(res.typeName).toBe('tostring')
+        const ctorRes = peelZodType({ typeName: 'constructor' })
+        expect(typeof ctorRes.typeName).toBe('string')
+        expect(ctorRes.typeName).toBe('constructor')
+    })
+
+    it('rejects relative RULES_FILE_PATH on network transports even inside allowedIoRoots (L8)', async () => {
+        const cwd = process.cwd()
+        const prevEnv = process.env['RULES_FILE_PATH']
+        delete process.env['RULES_FILE_PATH']
+        try {
+            await expect(
+                rulesResource.handler('memory://rules', {
+                    runtime: { networkTransport: true },
+                    briefingConfig: {
+                        ...DEFAULT_BRIEFING_CONFIG,
+                        rulesFilePath: 'README.md',
+                        allowedIoRoots: [cwd],
+                    },
+                } as never)
+            ).rejects.toThrow(/failed path safety validation/i)
+        } finally {
+            if (prevEnv === undefined) delete process.env['RULES_FILE_PATH']
+            else process.env['RULES_FILE_PATH'] = prevEnv
+        }
     })
 })

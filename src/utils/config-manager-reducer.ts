@@ -286,10 +286,13 @@ function validateReloadedCandidateScope(
         isSameFieldSource(activeScope.proj, probeState.active.scope.proj)
     const candidateDerived = isSameScope
         ? precomputedProbeDerived
-        : deriveEffectiveConfig({
-              ...probeState,
-              active: { ...state.active, scope: activeScope },
-          })
+        : deriveEffectiveConfig(
+              {
+                  ...probeState,
+                  active: { ...state.active, scope: activeScope },
+              },
+              { suppressScopeWarning: true }
+          )
     try {
         pairStoredScope(
             candidateDerived.dynamicConfig.briefingConfig.defaultWorkspaceId,
@@ -334,7 +337,7 @@ function resolveReloadedScopeState(
         },
         runtime: regChanged ? { ...state.runtime, runtimeVisibleRegistry: undefined } : state.runtime,
     }
-    const probeDerived = deriveEffectiveConfig(probeState)
+    const probeDerived = deriveEffectiveConfig(probeState, { suppressScopeWarning: true })
     const strippedFile = isNetwork
         ? stripRemovedNetworkDefaultScope(
               probeDerived.unfilteredMergedRegistry,

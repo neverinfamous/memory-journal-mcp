@@ -13,10 +13,9 @@ import {
     parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../../../utils/project-registry-guards.js'
-import { isRecord } from '../../../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../../../utils/type-guards.js'
 import {
     isEffectiveNetworkTransport,
-    isNetworkTransportRuntime,
     resolveEffectiveProjectRegistry,
 } from '../../../utils/workspace-resolver.js'
 import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit-section.js'
@@ -159,7 +158,7 @@ function toProjectRegistryMap(
     raw: Record<string, unknown>,
     context: ToolContext
 ): Record<string, ProjectRegistryEntry> {
-    const rawMap: Record<string, ProjectRegistryEntry> = {}
+    const rawMap = createNullProtoRecord<ProjectRegistryEntry>()
     for (const [key, val] of Object.entries(raw)) {
         if (isForbiddenProjectKey(key)) continue
         if (!isRecord(val)) continue
@@ -191,7 +190,7 @@ function toProjectRegistryMap(
 
 function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
     const cfgMgr = context.config?.runtime?.configManager
-    const isNetwork = isNetworkTransportRuntime(context.config?.runtime)
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     return {
         getConfigFilePath: (): string | undefined =>
             cfgMgr instanceof ConfigManager ? cfgMgr.getConfigFilePath() : undefined,
@@ -284,12 +283,14 @@ export function getOrCreateCodemodeBundle(
     const journalApi = createJournalApi(
         filtered.tools,
         contextualDispatcher,
-        () =>
-            resolveEffectiveProjectRegistry(
+        () => {
+            const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
+            return resolveEffectiveProjectRegistry(
                 getCodemodeInvocationState()?.projectRegistry ?? context.config?.projectRegistry,
                 context.config?.runtime,
-                context.config?.allowedIoRoots
-            ),
+                isNetwork ? (context.config?.allowedIoRoots ?? []) : context.config?.allowedIoRoots
+            )
+        },
         buildRegistryOpsConfig(context),
         healingEnabled
     )

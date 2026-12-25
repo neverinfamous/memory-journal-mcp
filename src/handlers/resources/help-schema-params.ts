@@ -262,7 +262,8 @@ function peelSingleZodStep(
         return { kind: 'continue', schema: next.schema, def: next.def, optionalDecided }
     }
     const normalized = tn.replace('Zod', '').toLowerCase()
-    let displayName = ZOD_TYPE_DISPLAY[tn] ?? normalized
+    const mapped = Object.hasOwn(ZOD_TYPE_DISPLAY, tn) ? ZOD_TYPE_DISPLAY[tn] : undefined
+    let displayName = mapped ?? normalized
     if (displayName === 'union') {
         displayName = resolveUnionDisplayName(currentDef, visitedLazy) ?? displayName
     }

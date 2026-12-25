@@ -308,6 +308,9 @@ export const rulesResource: InternalResourceDef = {
                 : hasUncOrWinDevicePrefix(rulesPath, allowedRoots)
                   ? [...allowedRoots]
                   : [...allowedRoots, path.dirname(rulesPath)]
+            if (enforceAllowedRoots && !path.isAbsolute(rulesPath)) {
+                throw new Error('RULES_FILE_PATH must be an absolute path on network transports')
+            }
             await assertSafeFilePathAsync(rulesPath, safeRoots)
             await assertOperatorPathNotSymlinkEscapeAsync(rulesPath, allowedRoots, false)
         } catch (err) {

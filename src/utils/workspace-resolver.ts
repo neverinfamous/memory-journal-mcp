@@ -5,7 +5,7 @@ import {
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
 import { getRequestContext } from './request-context.js'
-import { isRecord } from './type-guards.js'
+import { createNullProtoRecord, isRecord } from './type-guards.js'
 import { isForbiddenProjectKey } from './workspace-registry-match.js'
 import {
     findCanonicalRegistryKey,
@@ -72,7 +72,7 @@ function toProjectRegistryRecord(val: unknown): Record<string, ProjectRegistryEn
         const cached = FROZEN_REGISTRY_RECORD_CACHE.get(val)
         if (cached !== undefined) return cached
     }
-    const out: Record<string, ProjectRegistryEntry> = {}
+    const out = createNullProtoRecord<ProjectRegistryEntry>()
     for (const k in val) {
         if (!Object.hasOwn(val, k)) continue
         if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue

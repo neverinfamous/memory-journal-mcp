@@ -16,6 +16,7 @@ import {
     parseFileDefaultProjectNumber,
     readFileDefaultProjectEntry,
     readFileDefaultWorkspaceEntry,
+    sanitizeValidWorkspaceString,
     type DynamicConfig,
 } from './config-manager-types.js'
 import type {
@@ -52,9 +53,7 @@ export function inspectProtectedNetworkDiskScope(
     cliProjectRegistry?: Record<string, ProjectRegistryEntry>
 ): ProtectedNetworkDiskScopeInfo {
     const wsEntry = readFileDefaultWorkspaceEntry(parsed)
-    const rawWs = typeof wsEntry.value === 'string' ? wsEntry.value.trim() : ''
-    const diskWs =
-        rawWs !== '' && rawWs !== '*' && !isForbiddenProjectKey(rawWs) ? rawWs : undefined
+    const diskWs = sanitizeValidWorkspaceString(wsEntry.value)
     const diskProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(parsed).value)
     if (registryAllowedRoots === undefined) {
         return { protected: false, diskWs, diskProj }

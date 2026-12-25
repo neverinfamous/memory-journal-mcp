@@ -236,7 +236,7 @@ function applyScopeConfigurationUpdate(
     const registry = resolveEffectiveProjectRegistry(
         rawRegistry,
         config.runtime,
-        config.allowedIoRoots
+        isNetwork ? (config.allowedIoRoots ?? []) : config.allowedIoRoots
     )
     const { nextWorkspaceId, nextProjectNumber } = resolveScopeWorkspaceAndProject(
         args,

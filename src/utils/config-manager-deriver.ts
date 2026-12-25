@@ -163,7 +163,8 @@ function resolveEffectiveScopePair(
     state: ConfigState,
     unfilteredMerged: Record<string, StructuralRegistryEntry> | undefined,
     visibleReg: Record<string, ProjectRegistryEntry> | undefined,
-    isNetwork: boolean
+    isNetwork: boolean,
+    suppressScopeWarning = false
 ): ScopePair {
     const strippedCli = isNetwork
         ? stripRemovedNetworkDefaultScope(
@@ -211,10 +212,12 @@ function resolveEffectiveScopePair(
             projectNumber: typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
         }
     } catch (err: unknown) {
-        logger.warning('Failed to pair derived default scope; retaining unvalidated candidate', {
-            module: 'ConfigManager',
-            error: err instanceof Error ? err.message : String(err),
-        })
+        if (!suppressScopeWarning) {
+            logger.warning('Failed to pair derived default scope; retaining unvalidated candidate', {
+                module: 'ConfigManager',
+                error: err instanceof Error ? err.message : String(err),
+            })
+        }
         return {
             workspaceId: strippedCandidate.defaultWorkspaceId,
             projectNumber: strippedCandidate.defaultProjectNumber,
@@ -223,7 +226,10 @@ function resolveEffectiveScopePair(
 }
 
 /** Pure selector computing effective `DynamicConfig`, visible registry, and private hidden network registry. */
-export function deriveEffectiveConfig(state: ConfigState): DerivedConfigSnapshot {
+export function deriveEffectiveConfig(
+    state: ConfigState,
+    options?: { suppressScopeWarning?: boolean }
+): DerivedConfigSnapshot {
     const roots = state.cliEnv.registryAllowedRoots
     const isNetwork = roots !== undefined
     const unfilteredMergedRegistry = mergeRegistryLayers(state, isNetwork)
@@ -268,7 +274,13 @@ export function deriveEffectiveConfig(state: ConfigState): DerivedConfigSnapshot
         briefingValues[target] = resolved ?? baselineVal
     }
 
-    const scope = resolveEffectiveScopePair(state, unfilteredMergedRegistry, visibleProjectRegistry, isNetwork)
+    const scope = resolveEffectiveScopePair(
+        state,
+        unfilteredMergedRegistry,
+        visibleProjectRegistry,
+        isNetwork,
+        options?.suppressScopeWarning === true
+    )
     const briefingConfig: BriefingConfig = {
         ...DEFAULT_BRIEFING_CONFIG,
         ...state.runtime.baseBriefingExtras,

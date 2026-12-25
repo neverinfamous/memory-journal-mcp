@@ -238,10 +238,16 @@ function resolveInitialCliInputs(
             Object.hasOwn(explicitCliEnvBaseline, 'projectRegistry') ||
             Object.hasOwn(explicitCliEnvBaseline, 'briefingOverrides'))
     const toolFilterFromFile = hasExplicitCliFields
-        ? explicitCliEnvBaseline.rawToolFilter === undefined && initialConfig.rawToolFilter !== undefined
+        ? explicitCliEnvBaseline.rawToolFilter === undefined &&
+          disk.toolFilter !== undefined &&
+          initialConfig.rawToolFilter === disk.toolFilter
         : disk.toolFilter !== undefined && initialConfig.rawToolFilter === disk.toolFilter
     const cliRawToolFilter = hasExplicitCliFields
-        ? explicitCliEnvBaseline.rawToolFilter
+        ? Object.hasOwn(explicitCliEnvBaseline, 'rawToolFilter')
+            ? explicitCliEnvBaseline.rawToolFilter
+            : toolFilterFromFile
+              ? undefined
+              : initialConfig.rawToolFilter
         : toolFilterFromFile
           ? undefined
           : initialConfig.rawToolFilter
