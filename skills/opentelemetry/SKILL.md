@@ -83,7 +83,7 @@ tracer.startActiveSpan('database.query', (span) => {
 ## 7. Security Gates
 
 - **PII / Secrets Scrubbing**: Scrub sensitive PII, API keys, and secrets before attaching attributes to spans, metrics, or logs. Never include passwords or tokens in trace attributes.
-- **Audit Logging**: Configure `AUDIT_LOG_PATH` / `--audit-log` to emit JSONL audit events (read by `memory://audit` and `search_audit_log`, whereas `stderr` disables disk read-back), kept separate from optional metrics persistence (`--persist-metrics` / `METRICS_PATH`).
+- **Audit Logging**: Configure `AUDIT_LOG_PATH` / `--audit-log` to emit JSONL audit events (read by `memory://audit` and `search_audit_log`, whereas `stderr` disables disk read-back), kept separate from optional metrics persistence (`--persist-metrics` / `PERSIST_METRICS` and `--metrics-path` / `METRICS_PATH`).
 
 ## 8. memory-journal-mcp Telemetry
 

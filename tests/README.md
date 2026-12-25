@@ -47,9 +47,11 @@
 | `constants/`     | Server instructions, icons, and briefing constant verification  |
 | `database/`      | SQLite adapter, entry CRUD, search, tags, backup, migrations    |
 | `e2e/`           | Playwright HTTP/SSE transport and protocol E2E suite            |
+| `examples/`      | Example-stack integration tests (`oauth-keycloak.test.ts`)      |
 | `filtering/`     | Tool filter parsing, presets, group/tool exclusion and inclusion |
 | `github/`        | GitHub REST & Projects v2 GraphQL client integration            |
 | `handlers/`      | Tool, resource, and prompt handlers (including CLI/git handlers) |
+| `helpers/`       | Shared test fixtures and helpers (`git-test-repo.ts`)           |
 | `integration/`   | Cross-module end-to-end pipeline and RBAC boundary tests        |
 | `markdown/`      | Markdown frontmatter parsing, import, and export                |
 | `observability/` | Metrics interceptor, Prometheus exporter, token estimator       |
