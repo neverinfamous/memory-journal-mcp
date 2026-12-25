@@ -268,7 +268,7 @@ To complete this task, you MUST first read the following resource to obtain the 
 
 If doing a summary: Provide summary of changes, decisions made, testing done.
 If doing a review: Provide review checklist, areas of concern, testing recommendations.
-If doing deps/changelog: Audit updates and backfill SHA provenance.`,
+If doing dependencies: Audit updates and backfill SHA provenance.`,
                         },
                     },
                 ],

@@ -153,7 +153,9 @@ function buildExecutionBanner(
         const hitlLine = autoRun
             ? `> - **DO NOT** pause to ask the user for confirmation, approval, or thoroughness preferences.
 > - **Data-Plane First**: Mutate SQLite and Vector Index via MCP tools only and skip builds/tests during database curation.
-> - **Post-Run Closed-Loop Self-Improvement**: After curation, trace Phase 1–3 data/ledger/graph/hook anomalies upstream and ship fail-closed prevention fixes + regression tests alongside refinements to BOTH this \`optimize-journal\` prompt AND its executing automation/sidecar prompt (plus docs/instructions) on unlocked repos using targeted validation (skipping builds/tests for data/markdown-only edits).`
+> - **Post-Run Closed-Loop Self-Improvement**: After curation, trace Phase 1–3 data/ledger/graph/hook anomalies upstream:
+>   - Ship fail-closed prevention fixes and regression tests on clean unlocked repos.
+>   - Refine BOTH this \`optimize-journal\` prompt AND its executing automation/sidecar prompt (plus docs/instructions) using targeted validation (skipping builds/tests for data/markdown-only edits).`
             : `> - **Full-Depth Curation**: Execute Option A, Option B, AND Option C continuously (\`limit: ${limitDisplay}\`) using soft-deletion/archival as a safe first pass.
 > - **Interactive Closed-Loop HITL**: After curation, present **Prompt & Automation Self-Improvement Proposals (\`AP1\`–\`APn\` / \`SP1\`–\`SPn\`)** for \`optimize-journal\`, its sidecar prompt, and docs — awaiting approval before editing repo files.
 >   - Re-run targeted validation and rebuild/restart MCP if prompt handlers change.`

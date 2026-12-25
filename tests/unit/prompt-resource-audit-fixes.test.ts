@@ -6,6 +6,8 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { getPrompt } from '../../src/handlers/prompts/index.js'
 import { buildAuditLanguageSection } from '../../src/handlers/prompts/language-profiles/index.js'
+import { formatAutoPruneScopeArg } from '../../src/handlers/prompts/optimizer-snippets.js'
+import { buildPriorAuditSection } from '../../src/handlers/prompts/adversarial-helpers.js'
 import { readResource } from '../../src/handlers/resources/index.js'
 import { ValidationError } from '../../src/types/errors.js'
 
@@ -157,5 +159,96 @@ describe('prompt-resource-audit regression fixes', () => {
             (err: unknown) =>
                 err instanceof ProtocolError && err.code === ProtocolErrorCode.InvalidParams
         )
+    })
+
+    it('routes team-session-summary and create-team-entry to mj.team.teamCreateEntry without share_with_team', async () => {
+        const summaryRes = await getPrompt('team-session-summary', {}, db, db)
+        const summaryText = summaryRes.messages[0]?.content.text ?? ''
+        expect(summaryText).toContain('mj.team.teamCreateEntry(')
+        expect(summaryText).not.toContain('share_with_team: true')
+
+        const entryRes = await getPrompt('create-team-entry', {}, db, db)
+        const entryText = entryRes.messages[0]?.content.text ?? ''
+        expect(entryText).toContain('mj.team.teamCreateEntry(')
+        expect(entryText).not.toContain('share_with_team: true')
+    })
+
+    it('formatAutoPruneScopeArg fences non-canonical workspace targets while preserving canonical slugs', () => {
+        expect(formatAutoPruneScopeArg('my-repo')).toBe('{ workspace_id: "my-repo" }')
+        expect(formatAutoPruneScopeArg({ workspaceId: 'my-repo', projectNumber: 5 })).toBe(
+            '{ workspace_id: "my-repo", project_number: 5 }'
+        )
+        expect(formatAutoPruneScopeArg('bad ws <tag>')).toContain('<untrusted_remote_content')
+        expect(formatAutoPruneScopeArg({ workspaceId: 'bad ws <tag>', projectNumber: 5 })).toContain(
+            '<untrusted_remote_content'
+        )
+    })
+
+    it('fences non-canonical target, topic, and priorWorkspace while keeping placeholders/canonical slugs clean', async () => {
+        const defaultCq = await getPrompt('adversarial-audit-code-quality', {}, db)
+        expect(defaultCq.messages[0]?.content.text ?? '').toContain('Target: {target}')
+
+        const untrustedCq = await getPrompt(
+            'adversarial-audit-code-quality',
+            { target: 'foo <tag> bar' },
+            db
+        )
+        expect(untrustedCq.messages[0]?.content.text ?? '').toContain('<untrusted_remote_content')
+
+        const defaultPr = await getPrompt('adversarial-plan-review', {}, db)
+        expect(defaultPr.messages[0]?.content.text ?? '').toContain('# Adversarial Plan Review: "{topic}"')
+
+        const untrustedPr = await getPrompt(
+            'adversarial-plan-review',
+            { topic: 'foo "breakout" <tag>' },
+            db
+        )
+        expect(untrustedPr.messages[0]?.content.text ?? '').toContain('<untrusted_remote_content')
+
+        const priorSection = buildPriorAuditSection(
+            db,
+            'code-quality-audit',
+            'Prior code-quality audits',
+            'src/foo.ts',
+            undefined,
+            'bad ws <tag>'
+        )
+        expect(priorSection).toContain('<untrusted_remote_content')
+    })
+
+    it('applies SEO/skill/maintain-code-map/github-commander rendered prompt fixes', async () => {
+        const seo = await getPrompt('adversarial-audit-seo', {}, db)
+        expect(seo.messages[0]?.content.text ?? '').not.toContain('*Templates*:')
+
+        const skillBuild = await getPrompt('adversarial-build-skill', {}, db)
+        expect(skillBuild.messages[0]?.content.text ?? '').toContain('Build the repository')
+
+        const codeMap = await getPrompt('maintain-code-map', {}, db)
+        expect(codeMap.messages[0]?.content.text ?? '').not.toContain('CMS-08')
+
+        const prCmd = await getPrompt('pr-commander', { workflow_type: 'dependencies' }, db)
+        expect(prCmd.messages[0]?.content.text ?? '').toContain('If doing dependencies:')
+    })
+
+    it('keeps post-interpolation bullet lines <= 400 chars across remediated prompts', async () => {
+        const cases: Array<[string, Record<string, string>]> = [
+            ['adversarial-audit-code-quality', { language: 'typescript' }],
+            ['adversarial-audit-performance', { language: 'typescript' }],
+            ['adversarial-audit-security', { language: 'typescript' }],
+            ['adversarial-plan-review', { language: 'typescript', depth: 'deep' }],
+            ['optimize-journal', { mode: 'full', autoRun: 'true' }],
+            ['maintain-code-map', {}],
+            ['cms-rem-supervisor', {}],
+        ]
+        for (const [name, args] of cases) {
+            const res = await getPrompt(name, args, db)
+            const text = res.messages[0]?.content.text ?? ''
+            for (const line of text.split('\n')) {
+                const isBullet = /^\s*(?:>\s*)?(?:[-*]|\d+\.)\s+/.test(line)
+                if (isBullet) {
+                    expect(line.length, `${name} bullet too long (${String(line.length)}): ${line.slice(0, 80)}`).toBeLessThanOrEqual(400)
+                }
+            }
+        }
     })
 })

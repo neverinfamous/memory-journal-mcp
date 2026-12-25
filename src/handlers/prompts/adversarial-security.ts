@@ -27,7 +27,8 @@ function buildSecurityAuditBody(ctx: AuditPromptBodyContext): string {
 ${buildSharedAuditPreamble(ctx.target, 'file or module')}
 
 1. Run a multi-pass security audit treating external inputs as untrusted. For focused/changed-file scopes (\`<= 20\` source files), audit directly without subagents.
-   - *Large-scope baseline*: Run scans ${SHARED_BASELINE_SCAN_CONTRACT} before spawning read-only subagents across trust-boundary **partitions**.
+   - *Large-scope baseline*: Run baseline scans before spawning read-only subagents across trust-boundary **partitions**:
+     - ${SHARED_BASELINE_SCAN_CONTRACT}
    - *Partitioning & convergence*: In multi-pass loops, \`3\` consecutive passes with \`0\` open findings [\`3/3\`] mark a partition permanently passed (unfixed \`Low\` keeps \`recordAuditRun\` at \`'findings_open'\`).
    - *Large-scope probes*: Run a worker/chunk-graph probe for bundled sandboxes (zero host-only or CJS \`__require\` shims) and an auth-surface probe (scope/RBAC maps, tool/route filters, \`openWorldHint\`).
 ${languageSection}
@@ -48,13 +49,19 @@ ${languageSection}
         - *When code sandboxes/isolates exist*: Verify strict isolation, prototype/shim immutability, bridge/timer teardown latched before egress formatting, env scrubbing, bounded pre-IPC caps (depth/nodes/bytes/timers), and fatal eviction (see \`memory://help/audit/{lang}\` for runtime-specific details).
         - *When \`unsafe\`/FFI/cgo exists*: Verify concrete safety proofs, FFI panic-catching boundaries, and zero multi-threaded env-mutation races.
      3. **Multi-Tenant Parameter Threading, Scoped State & Path Confinement Audit**:
-        - *Tenant scope*: Trace workspace/tenant and numeric project/owner scopes end-to-end across SQL \`WHERE\` clauses, \`PRAGMA trusted_schema = OFF\`, comment-stripped DDL/backup allowlists, exclusive lock-before-staging, atomic scope snapshot/restore, and wildcard \`*\`/unregistered workspace rejections on single-root mutations. Never reuse \`WHERE\` validators on \`ORDER BY\`/\`PARTITION BY\`.
-        - *Env & path confinement*: Allowlist \`.env\` keys and sanitize subprocess env. Enforce TOCTOU-free confinement: reject blank paths, root-replacing joins, symlinks, Win32 UNC/device/ADS/reserved names, and wildcard path params via confined descriptor handles (\`O_NOFOLLOW\` paired with \`lstat\`, since \`O_NOFOLLOW\` is a no-op on \`win32\`, + \`fstat\` / \`realpath\` containment, \`0o600\`/\`0o700\` + \`O_EXCL\`).
+        - *Tenant scope*:
+          - Trace workspace/tenant and numeric project/owner scopes end-to-end across SQL \`WHERE\` clauses, \`PRAGMA trusted_schema = OFF\`, and comment-stripped DDL/backup allowlists.
+          - Require exclusive lock-before-staging, atomic scope snapshot/restore, and wildcard \`*\`/unregistered workspace rejections on single-root mutations. Never reuse \`WHERE\` validators on \`ORDER BY\`/\`PARTITION BY\`.
+        - *Env & path confinement*:
+          - Allowlist \`.env\` keys and sanitize subprocess env. Enforce TOCTOU-free confinement rejecting blank paths, root-replacing joins, symlinks, Win32 UNC/device/ADS/reserved names, and wildcard path params.
+          - Use confined descriptor handles (\`O_NOFOLLOW\` paired with \`lstat\`, since \`O_NOFOLLOW\` is a no-op on \`win32\`, + \`fstat\` / \`realpath\` containment, \`0o600\`/\`0o700\` + \`O_EXCL\`).
      4. **Execution-Layer Filter, Namespace & RBAC Parity Check**:
         - Verify tool/route filters and hot-reload never bypass authN/authZ before healing; enforce readonly/filter and pre-dispatch caps across aliases, meta-dispatchers, sandboxes, fallbacks, and CLI; exclude admin/config tools from sandboxes by default.
         - Enforce OAuth/RBAC tier parity across tool calls, resource reads/subscriptions, prompt gets, and HTTP JSON-RPC batches; suppress host CWD/VCS/SCM probes on remote network transports; reject fail-open empty-identifier guards; and recognize all subcommand value flags in pre-interceptor \`--help\` scanners.
      5. **SSRF, Token/JWKS Fetch, Secret Redaction & Prompt-Injection Taint Trace**:
-        - *SSRF & auth tokens*: Enforce deadlines, streaming body caps, disabled/validated redirects, \`https:\`-only origins without embedded credentials, and DNS-pinned private/reserved IPv4+IPv6 CIDR blocks (unmapping IPv4-mapped IPv6 addresses) across both webhooks and telemetry/OTLP exporters, plus JWT \`typ\` allowlists, non-whitespace \`sub\`, verified-email checks, and Host-header delimiter rejection.
+        - *SSRF & auth tokens*:
+          - Enforce deadlines, streaming body caps, disabled/validated redirects, \`https:\`-only origins without embedded credentials, and DNS-pinned private/reserved IPv4+IPv6 CIDR blocks (unmapping IPv4-mapped IPv6) on webhooks and telemetry/OTLP exporters.
+          - Enforce JWT \`typ\` allowlists, non-whitespace \`sub\`, verified-email checks, and Host-header delimiter rejection.
         - *Secret redaction & stderr sanitization*: Redact secrets across logs, errors, CLI dumps, and DB pragmas; use prototype-safe maps; keep 1:1 redaction/fencing parity between resources and tools on shared tables; and sanitize remote HTTP \`statusText\` and untrusted CLI/path diagnostic tokens against ANSI/control-char/CRLF injection before \`stderr\` logging.
         - *Untrusted egress fencing*: Strip control chars, truncate before fencing, and apply per-response 128-bit nonce XML fencing (never caching pre-fenced strings across requests) on external, git, and DB text.
 2. **External Validation (Copilot — Opt-In)**: ${ctx.copilotInstruction}

@@ -26,7 +26,9 @@ import { buildAuditLanguageSection } from './language-profiles/index.js'
 export const CODE_QUALITY_PROMPT_REVISION = AUDIT_PROMPT_REVISION
 
 const DETECTORS = `     1. **Silent Error / Catch Block Detector**: Inspect error handlers in production source (language-specific forms in \`memory://help/audit/{lang}\`). Flag handlers that neither log, rethrow/propagate, nor return structured errors. Quote handler; ignore documented cleanup fallbacks.
-     2. **Cross-Platform Path & OS Boundary Detector**: Flag prefix checks without separator boundaries, hardcoded path separators, root-replacing joins, blank paths collapsing to CWD, case-sensitive guards on case-insensitive OSes, percent-decoded vs raw symlink-check mismatches, and missing Win32 reserved-device/trailing-dot/UNC/ADS rejections. Ignore URLs, globs, SQL slashes, and \`owner/repo\` slugs.
+     2. **Cross-Platform Path & OS Boundary Detector**:
+        - Flag prefix checks without separator boundaries, hardcoded path separators, root-replacing joins, blank paths collapsing to CWD, and case-sensitive guards on case-insensitive OSes.
+        - Flag percent-decoded vs raw symlink-check mismatches and missing Win32 reserved-device/trailing-dot/UNC/ADS rejections. Ignore URLs, globs, SQL slashes, and \`owner/repo\` slugs.
      3. **Cognitive Complexity, Nesting & Bundle Graph Scan (parent-owned)**:
         - *Thresholds*: Flag functions > 80 lines or nesting > 4 across non-test source (counting \`else if\`/\`elif\` & chained ternaries as 1; exempting outer registration wrappers in \`exemptedOver80\` while measuring inner closures).
         - *Scratch execution*: ${TEMP_SCRIPT_EXECUTION} per \`memory://help/audit/{lang}\`.
@@ -46,7 +48,9 @@ const DETECTORS = `     1. **Silent Error / Catch Block Detector**: Inspect erro
      8. **Accepted-but-Ignored Parameters**: Flag schema/CLI/URI parameters dropped in normalization shims, allowlist copies, or delegators, shadowed by config defaults ahead of explicit CLI/env provenance, or omitted on batch/fallback paths. Verify \`limit + 1\` pagination lookahead and ensure shared fetches preserve downstream accuracy.
      9. **False Success & Truncated Decisions**:
         - *Dropped side effects*: Flag \`success: true\` (or exit \`0\` / \`[]\` fallback) after skipped ops or dropped side effects (pre-authz reads, blank paths opening temp files, catches returning success, ignored writable close errors, hard exits bypassing teardown).
-        - *Integrity & truncation*: Flag unfrozen read-only shims, prototype-unsafe dynamic maps, uncapped serializer cycles/depth, truncate-before-redact ordering (always redact secrets/SQL literals before slicing), null-body HTTP status codes (\`204\`/\`205\`/\`304\`) passed with non-null bodies or unguarded \`new Response(...)\` constructors inside async EventEmitter callbacks, or post-fetch filtering over a capped query deciding counts/status without continuing or failing closed.
+        - *Integrity & truncation*:
+          - Flag unfrozen read-only shims, prototype-unsafe dynamic maps, uncapped serializer cycles/depth, and truncate-before-redact ordering (always redact secrets/SQL literals before slicing).
+          - Flag null-body HTTP statuses (\`204\`/\`205\`/\`304\`) passed with non-null bodies, unguarded \`new Response(...)\` in async EventEmitter callbacks, or post-fetch filtering over a capped query deciding counts/status without continuing or failing closed.
     10. **Sentinel Scope & Project/Workspace Isolation**:
         - *Explicit sentinels*: Phrase findings in the target's terms. Distinguish explicit sentinels (\`'default'\`, \`'*'\`) from omitted scope: never rewrite an explicit sentinel via CWD, env, or prose heuristics on writes.
         - *Fail-closed parity*: Reject mismatched \`(workspace_id, project_number)\` fail-closed across ingress, dispatch, batch/move, nested executors, CLI, and storage; isolate per-request async state; iterate batch arrays in authz; enforce scope/RBAC parity on secondary paths.
@@ -69,7 +73,9 @@ ${languageSection}
        - *Convergence*: In multi-pass loops, \`3\` consecutive passes with \`0\` open findings [\`3/3\`] mark a partition permanently passed; unfixed \`Low\` keeps \`recordAuditRun\` at \`'findings_open'\`.
    ${buildSubagentProtocolGuidance('code', '   ')}
    - **Severity Calibration**:
-     - *Levels*: Unblocked cross-workspace mutation or authz bypass past storage backstops is **Critical**; wrong-tool dispatch, false success, dropped isolation/panic/race reaching execution without backstop rejection, file > 500 lines, or destructive restore/backup race is **High**; upstream defense-in-depth cleanup when backstops already hold (or unexecutable prompt/skill template drift) is **Moderate** or **Low** (zero Critical/High is valid).
+     - *Levels*:
+       - Unblocked cross-workspace mutation or authz bypass past storage backstops is **Critical**.
+       - Wrong-tool dispatch, false success, dropped isolation/panic/race reaching execution without backstop rejection, file > 500 lines, or destructive restore/backup race is **High**; upstream defense-in-depth cleanup (or unexecutable template drift) is **Moderate** or **Low**.
      - *Caps & tracking*: Cap parent table at 12 Moderate, 8 Low (never cap Critical/High). Record opened directories and clean detectors.
      - *Remediation default*: Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default, while always presenting **Low** findings and offering the user the choice to fix **Low** issues at approval).
    - **Mandatory Deep-Quality Detectors**: Run all 11 detectors on every audit (Detector 3 by parent only).

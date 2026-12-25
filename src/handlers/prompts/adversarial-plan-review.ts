@@ -4,6 +4,7 @@
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef, PromptMessage } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
@@ -103,11 +104,15 @@ function buildShiftLeftDesignGates(depth: ReviewDepth): string {
   - *Structural parsing over fragile regexes*: Reject multi-token/nested regexes or joined argv strings for CLI flags, shell/SQL/JS/Markdown/YAML syntax, URLs, or paths; require single-pass lexers/IRs, standard CLI option parsers / option-arity scanners, AST APIs, or standard URL/path parsers.
   - *Schema-to-handler & multi-surface parity*: Trace every schema field, alias, CLI flag, and URI query param across sibling surfaces (single/batch, personal/team, direct/sandbox/CLI/resources/importers); prevent silent drops, \`.default()\` masking aliases, loose numeric/boolean parsing, and blank-path fallbacks.
   - *Fail-closed contracts & dispatch*: Ban silent \`catch\` blocks and false \`success: true\` (pre-authz or dropped side effects), and prefer exact \`Map\`/\`switch\` dispatch over fuzzy \`startsWith\`/\`includes\`.
-  - *Atomicity, migrations & teardown*: Specify transaction/lock boundaries (\`.immediate()\`, backup-before-destructive-ops, rollback on partial failure), pre-index collision deduplication + self-constraint cleanup tested on seeded duplicate fixtures when migrations add \`UNIQUE\` indexes or canonicalize values, and teardown owners (\`try/finally\`, \`unref()\`, \`Promise.allSettled\` for parallel subprocesses).
+  - *Atomicity, migrations & teardown*:
+    - Specify transaction/lock boundaries (\`.immediate()\`, backup-before-destructive-ops, rollback on partial failure) and teardown owners (\`try/finally\`, \`unref()\`, \`Promise.allSettled\` for parallel subprocesses).
+    - When migrations add \`UNIQUE\` indexes or canonicalize values, specify pre-index collision deduplication + self-constraint cleanup tested on seeded duplicate fixtures.
 - **Security**:
   - *Ingress defense ordering*: Enforce *rate limit -> byte/element/depth caps -> authN/authZ/filter/readonly -> strict validation -> normalization/healing -> execution* (never run healers/splitters before caps/authz).
   - *New surface RBAC & audit parity*: When registering a new prompt, tool, or resource, verify RBAC/scope classification and audit-attribution allowlists include it; for new mutating tools/endpoints, trace readonly/filter blocklists, auth/scope override maps, ownership/RBAC checks, and schema-sweep E2E tests.
-  - *Tenant scope & isolation*: Specify ingress + storage scope pair-validation; distinguish explicit sentinels (\`default\`, \`*\`) from omitted scope; ban heuristic write-path inference; require pre-handler authz extractors to cover every accepted alias and reject conflicting canonical-vs-alias inputs fail-closed; enforce per-request isolation (no module-global mutation across \`await\`).
+  - *Tenant scope & isolation*:
+    - Specify ingress + storage scope pair-validation, distinguish explicit sentinels (\`default\`, \`*\`) from omitted scope, and ban heuristic write-path inference.
+    - Require pre-handler authz extractors to cover every accepted alias and reject conflicting canonical-vs-alias inputs fail-closed; enforce per-request isolation (no module-global mutation across \`await\`).
   - *Path, env & SSRF confinement*: Require normalized relative-path containment and symlink-safe reads (non-following open + canonical path checks, platform reserved-device/UNC/ADS/case guards), subprocess env allowlisting, and SSRF-safe outbound fetches (DNS-pinned, no redirects, private-CIDR block, body caps).
   - *Egress fencing, maps & docs boundaries*: Require truncate-before-fencing + outer XML/nonce security fences applied *after* generic tag/HTML sanitizers + secret redaction across error/log/CLI outputs, tenant-filtered (or disabled) resource-update subscription broadcasts on per-principal resources, null-prototype/own-key dynamic maps, and \`SECURITY.md\` sync.`
 
@@ -117,7 +122,9 @@ function buildShiftLeftDesignGates(depth: ReviewDepth): string {
 
     const standardAndDeepGates = `${coreGates}
 - **Performance**:
-  - *Query plans & indexes*: Name target indexes (verifying \`JOIN\` order and \`WHERE\` table aliases actually probe new indexes), SARGable predicates, partial-index alignment, \`AS MATERIALIZED\` on multi-ref CTEs, post-\`LIMIT\` deferral of wide columns, bucketed \`IN (...)\` binds, deterministic tie-breakers, narrow projections (no \`SELECT *\` / full-row \`INSERT OR REPLACE\`), and \`EXPLAIN QUERY PLAN\` (pre/post-\`ANALYZE\`) checks.
+  - *Query plans & indexes*:
+    - Name target indexes (verifying \`JOIN\` order and \`WHERE\` table aliases actually probe new indexes), SARGable predicates, partial-index alignment, and \`AS MATERIALIZED\` on multi-ref CTEs.
+    - Defer wide columns post-\`LIMIT\`, bucket \`IN (...)\` binds, add deterministic tie-breakers, use narrow projections (no \`SELECT *\` / full-row \`INSERT OR REPLACE\`), and verify with \`EXPLAIN QUERY PLAN\` (pre/post-\`ANALYZE\`).
   - *N+1 & async I/O*: Ban DB/vector/subprocess calls inside loops; batch upfront, defer heavy enrichment post-\`LIMIT\`, bound concurrent I/O, and ban blocking sync filesystem/subprocess calls on async handlers (and paired exists+stat double syscalls).
   - *Hot paths, caches & bundles*: Hoist schemas/regexes/collators, preserve reference-identity caches across normalizers, avoid hot-path object-shape mutations and duplicate serialization, and keep lightweight CLI/worker entrypoints free of heavy transitive imports.
 - **Maintainability & Completeness**:
@@ -174,7 +181,9 @@ function buildPlanReviewPromptText(
     const shiftLeftGates = buildShiftLeftDesignGates(depth)
     const languageSection = buildAuditLanguageSection('plan-review', language, rawTopic)
 
-    return `# Adversarial Plan Review: "${topic}"
+    const fencedTopic = topic === '{topic}' ? topic : fenceNonCanonicalRefOrKey(topic, true)
+    const headingTopic = fencedTopic === topic ? `"${topic}"` : fencedTopic
+    return `# Adversarial Plan Review: ${headingTopic}
 
 ${buildSharedAuditPreamble(topic, 'topic or module', { label: 'Topic', placeholder: '{topic}', actionVerb: 'Review' })}
 

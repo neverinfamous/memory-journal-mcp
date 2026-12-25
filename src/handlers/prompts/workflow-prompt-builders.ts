@@ -68,7 +68,7 @@ ${registryHint}- If you lose track of your project number, workspace, or agent I
 ${markUntrustedContent(entrySummary)}
 
 **Execution:**
-- **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`mj.core.createEntry({ content: "...", entry_type: "retrospective", tags: ["session-summary"], auto_context: { commits: ["<sha>"] }${attributionArgs}${target === 'team' ? ', share_with_team: true' : ''} })\` (omit \`auto_context\` on zero-commit sessions).
+- **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`${target === 'team' ? 'mj.team.teamCreateEntry' : 'mj.core.createEntry'}({ content: "...", entry_type: "retrospective", tags: ["session-summary"], auto_context: { commits: ["<sha>"] }${attributionArgs} })\` (omit \`auto_context\` on zero-commit sessions).
 - **Option 2 (CLI Scratch File):** Write markdown file (with YAML frontmatter) to your scratch directory (e.g. \`<scratch_dir>\`) then execute: \`memory-journal-mcp entry create ${target === 'team' ? '--team ' : ''}${cliFlags}--file <scratch_dir>/session.md\``
 }
 
@@ -178,6 +178,6 @@ Just provide a concise markdown description of the specific architectural decisi
 ${registryHint}- If you lose track of your project number, workspace, or agent ID, read the \`memory://agent-context/{repo}\` resource to retrieve it instead of reloading the full briefing (which wastes tokens)
 
 **Execution:**
-- **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`mj.core.createEntry({ content: "...", entry_type: "project_decision", tags: ["tag1"]${attributionArgs}${target === 'team' ? ', share_with_team: true' : ''} })\`.
+- **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`${target === 'team' ? 'mj.team.teamCreateEntry' : 'mj.core.createEntry'}({ content: "...", entry_type: "project_decision", tags: ["tag1"]${attributionArgs} })\`.
 - **Option 2 (CLI Scratch File):** Write markdown file (with YAML frontmatter) to your scratch directory (e.g. \`<scratch_dir>\`) then execute: \`memory-journal-mcp entry create ${target === 'team' ? '--team ' : ''}${cliFlags}--file <scratch_dir>/entry.md\``
 }

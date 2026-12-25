@@ -190,7 +190,8 @@ Follow these 4 steps sequentially so agents receive both the live directory tree
   2. \`## Architecture & Request Flow\` (\`27\` chars): Enclose a single fenced \`\`\`mermaid \`flowchart TD\` (or \`flowchart LR\`, \`<= 40\` lines) inside \`<!-- BEGIN: ARCH_FLOW -->\` … \`<!-- END: ARCH_FLOW -->\`:
      - Quote every node label containing colons, slashes, or parentheses, citing **concrete repo-relative file or directory paths** (e.g. \`Entry["src/index.ts: HTTP entrypoint"] --> Auth["src/middleware/auth.ts: JWT guard"]\`).
      - Trace end-to-end execution from ingress -> auth/validation -> core domain -> storage/external APIs. Omit emojis, ASCII box art, HTML tags, and \`click\` directives.
-  3. \`## Blast-Radius & Change-Trigger Matrix\` (\`36\` chars): Enclose a Markdown table (\`Change Trigger\` | \`Coupled Surfaces That Break If Missed\` | \`Verification Gate\`) inside \`<!-- BEGIN: BLAST_RADIUS -->\` … \`<!-- END: BLAST_RADIUS -->\` covering repo-specific high-coupling changes (schemas/migrations, auth/middleware, public routes/CLI flags/exports, env/config keys, shared monorepo/peer-repo contracts).
+  3. \`## Blast-Radius & Change-Trigger Matrix\` (\`36\` chars): Enclose a Markdown table (\`Change Trigger\` | \`Coupled Surfaces That Break If Missed\` | \`Verification Gate\`) inside \`<!-- BEGIN: BLAST_RADIUS -->\` … \`<!-- END: BLAST_RADIUS -->\`.
+     - Cover high-coupling changes: schemas/migrations, auth/middleware, public routes/CLI flags/exports, env/config keys, and shared monorepo/peer-repo contracts.
   4. **H2 #4–#5 (Archetype Sections)**: Add the archetype-tailored contract section(s) listed above.
 - **No Duplicate Static Directory Tree**: Do **not** paste a manual directory tree into \`docs/code-map.md\` (unless the repository already runs an automated \`generate:code-map\` script) — \`${repoUri}\` serves the live tree with zero commit churn. Add a 1-line pointer to \`${repoUri}\` instead.
 
@@ -201,7 +202,7 @@ Follow these 4 steps sequentially so agents receive both the live directory tree
 
 ## 4. Review & Commit Gate
 - **Interactive Sessions**: Present a concise summary of created/updated sections and await user review before committing.
-- **Pre-Authorized Scheduled Automations (\`CMS-08\`)**: Stage only the explicit code-map path (\`--add docs/code-map.md\`, never \`--add .\`) and commit locally without pushing.
+- **Pre-Authorized Scheduled Automations**: Stage only the explicit code-map path (never \`git add .\`) and commit locally without pushing.
 - **Closed-Loop Self-Improvement (\`CM1\`–\`CMn\`)**: If archetype detection or section constraints encountered friction, note concise portable improvement proposals (or \`None needed\`). ${buildClosedLoopApplySentence({ proposalTags: '`CM*`', includeAuditRevision: false })}`
 }
 

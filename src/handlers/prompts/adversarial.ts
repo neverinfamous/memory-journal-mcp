@@ -32,7 +32,7 @@ const seoAudit = buildAuditPromptDefinition({
 ${buildSharedAuditPreamble(target, 'file or module')}
 
 1. Perform a **deep multi-pass SEO audit** (mark a partition permanently passed after 3 consecutive passes with \`0\` Critical/High/Moderate [\`3/3\`], max 5 passes total). For a large site, split parallel read-only subagents into route/section **partitions** using the host's read-only subagent tool.
-   ${buildSubagentProtocolGuidance('general', '   ')}
+   ${buildSubagentProtocolGuidance('seo', '   ')}
    - **Technical SEO & Crawlability/Indexability**: Meta tags, Open Graph/Twitter cards, canonicals, viewport, hreflang, \`robots.txt\`, XML sitemaps, HTTP status/redirect chains, and duplicate/thin routes.
    - **Semantic HTML & Accessibility (a11y)**: Landmark/heading hierarchy, ARIA roles/labels, alt text, keyboard focus order, and form labels.
    - **Core Web Vitals (LCP, CLS, INP)**: Render-blocking assets, image sizing/preload/lazy-loading, DOM depth/size, layout shifts, and main-thread/hydration bottlenecks.
@@ -86,7 +86,7 @@ const skillBuild = buildAuditPromptDefinition({
     copilotCommand: (t) =>
         `gh copilot -- -p "Evaluate the agent skill at ${t} for trigger reliability, safety gates, and frontmatter compliance. When viewing or reading files, always provide the 'path' parameter correctly." --allow-all`,
     body: ({ target, copilotInstruction, priorAuditSection }) => `# Adversarial Skill Builder
-${buildSharedAuditPreamble(target, 'skill (existing path to refine, or a new skill name and purpose to create)', { workflowNoun: 'build' })}
+${buildSharedAuditPreamble(target, 'skill (existing path to refine, or a new skill name and purpose to create)', { actionVerb: 'Build', workflowNoun: 'build' })}
 
 This prompt supplements \`adversarial-audit-skill\`: that prompt researches and audits an existing skill, while this one guides authoring, refining, and trigger-tuning a skill to portable 2026 Agent Skills (\`agentskills.io\`) standards. Discover the target repository's skill roots, manifest, and validator instead of assuming a layout.
 

@@ -257,8 +257,8 @@ export function formatAutoPruneScopeArg(
                 : '{ workspace_id: "*" }'
         }
         return target.projectNumber !== undefined
-            ? `{ workspace_id: ${JSON.stringify(target.workspaceId)}, project_number: ${String(target.projectNumber)} }`
-            : `{ workspace_id: ${JSON.stringify(target.workspaceId)} }`
+            ? `{ workspace_id: ${JSON.stringify(fenceNonCanonicalRefOrKey(target.workspaceId))}, project_number: ${String(target.projectNumber)} }`
+            : `{ workspace_id: ${JSON.stringify(fenceNonCanonicalRefOrKey(target.workspaceId))} }`
     }
     const numMatch = /^#?([1-9]\d*)$/.exec(target.trim())
     if (numMatch?.[1] !== undefined) {
@@ -267,7 +267,7 @@ export function formatAutoPruneScopeArg(
             return `{ project_number: ${String(parsed)} }`
         }
     }
-    return `{ workspace_id: ${JSON.stringify(target)} }`
+    return `{ workspace_id: ${JSON.stringify(fenceNonCanonicalRefOrKey(target))} }`
 }
 
 export interface OptimizeWorkflowBodyInput {

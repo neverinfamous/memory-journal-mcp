@@ -11,6 +11,7 @@ import type { InternalPromptDef } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
 import type { AuditLanguage } from './language-profiles/types.js'
 import type { BIG_FOUR_CORE_AUDITS } from '../tools/audit-trust-paths.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
 import {
     auditArgsSchema,
     auditArgsNoLanguageSchema,
@@ -23,12 +24,12 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-25-audit-pass209'
+export const AUDIT_PROMPT_REVISION = '2026-12-25-audit-pass210'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
     placeholder?: '{target}' | '{topic}'
-    actionVerb?: 'Audit' | 'Review'
+    actionVerb?: 'Audit' | 'Review' | 'Build'
     workflowNoun?: 'audit' | 'review' | 'build'
 }
 
@@ -42,8 +43,9 @@ export function buildSharedAuditPreamble(
     const placeholder = options?.placeholder ?? '{target}'
     const actionVerb = options?.actionVerb ?? 'Audit'
     const workflowNoun = options?.workflowNoun ?? (actionVerb === 'Review' ? 'review' : 'audit')
+    const renderedTarget = target === placeholder ? target : fenceNonCanonicalRefOrKey(target, true)
     return `Prompt revision: ${AUDIT_PROMPT_REVISION}.
-${label}: ${target}
+${label}: ${renderedTarget}
 
 If the ${labelLower} is '${placeholder}', determine it from the user's request. If the user hasn't specified a ${targetKind}, ask them for it now.
 
@@ -172,7 +174,8 @@ export function buildClosedLoopProposalGuidance(
         ? `\`${promptName}\` or \`memory://help/audit/{lang}\``
         : `\`${promptName}\``
     return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**:
-  - *Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)*: Log blind spots, false-positive traps, or tooling friction and emit a table (or \`None needed\`) for ${targetSurface} — 100% repo-neutral failure classes only (NEVER append repo-specific symbol names, internal filenames, fix histories, host paths, or host tools; bump \`AUDIT_PROMPT_REVISION\` and tests when applied).
+  - *Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)*: Log blind spots, false-positive traps, or tooling friction and emit a table (or \`None needed\`) for ${targetSurface}.
+    - Keep proposals strictly 100% repo-neutral failure classes (NEVER append repo-specific symbol names, internal filenames, fix histories, host paths, or host tools; bump \`AUDIT_PROMPT_REVISION\` and tests when applied).
   - *Shift-Left Graduation First*: Graduate mechanically enforceable checks (linter, \`PreToolUse\` hook, schema/type check, or invariant test) and prune prose instead of lengthening the prompt.
   - *Starter Prompt Proposals (\`SP1\`–\`SPn\`)*: Route repo/harness invariants to \`AGENTS.md\` or the starter prompt.`
 }
