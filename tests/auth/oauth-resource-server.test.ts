@@ -52,7 +52,15 @@ describe('OAuthResourceServer', () => {
             const server = new OAuthResourceServer(config)
             const metadata = server.getMetadata()
 
-            expect(metadata.resource_signing_alg_values_supported).toEqual(['RS256', 'ES256'])
+            expect(metadata.resource_signing_alg_values_supported).toEqual([
+                'RS256',
+                'RS384',
+                'RS512',
+                'ES256',
+                'ES384',
+                'ES512',
+                'EdDSA',
+            ])
         })
 
         it('should include documentation link', () => {

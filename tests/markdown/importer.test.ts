@@ -12,9 +12,22 @@ vi.mock('node:fs/promises', () => ({
     realpath: vi.fn((p: unknown) => Promise.resolve(String(p))),
     open: vi.fn().mockImplementation(async (path) => {
         const fsPromises = await import('node:fs/promises')
+        let cached: Buffer | undefined
+        let cursor = 0
         return {
             stat: vi.fn().mockResolvedValue({ isFile: () => true, size: 100 }),
             readFile: () => fsPromises.readFile(path),
+            read: vi.fn(async (buf: Buffer, offset: number, length: number) => {
+                if (cached === undefined) {
+                    const data = await fsPromises.readFile(path)
+                    cached = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf-8')
+                }
+                if (cursor >= cached.length) return { bytesRead: 0, buffer: buf }
+                const bytesRead = Math.min(length, cached.length - cursor)
+                cached.copy(buf, offset, cursor, cursor + bytesRead)
+                cursor += bytesRead
+                return { bytesRead, buffer: buf }
+            }),
             close: vi.fn(),
         }
     }),
