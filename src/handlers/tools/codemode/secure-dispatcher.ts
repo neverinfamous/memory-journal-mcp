@@ -220,7 +220,7 @@ function checkDispatcherModeBlock(
             success: false,
             error: `🛠️ AUTONOMOUS HEALING: Operation '${tool.name}' is blocked in readonly mode. Read operations only.`,
             code: 'PERMISSION_DENIED',
-            category: 'auth',
+            category: 'authorization',
             recoverable: true,
         }
     }

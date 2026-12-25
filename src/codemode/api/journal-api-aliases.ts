@@ -40,6 +40,20 @@ function replaceAliasedFn(
     }
 }
 
+function checkProjectNameConflict(positionalName: string, options: Record<string, unknown>): Record<string, unknown> | undefined {
+    const optName = options['name']
+    if (optName !== undefined && optName !== positionalName) {
+        return {
+            success: false,
+            error: `Conflicting project name: positional '${positionalName}' does not match options.name '${typeof optName === 'string' ? optName : JSON.stringify(optName)}'.`,
+            code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: true,
+        }
+    }
+    return undefined
+}
+
 function wireProjectMutationWrappers(deps: ProjectAndTeamAliasDeps): void {
     const { core, search, admin, hasDispatcher, registryOpsConfig, copyFnSchema } = deps
 
@@ -55,6 +69,8 @@ function wireProjectMutationWrappers(deps: ProjectAndTeamAliasDeps): void {
             if (isRecord(args[0])) return await existingRegisterProject(args[0])
             if (typeof args[0] === 'string') {
                 if (isRecord(args[1])) {
+                    const conflict = checkProjectNameConflict(args[0], args[1])
+                    if (conflict !== undefined) return conflict
                     return await existingRegisterProject({ ...args[1], name: args[0] })
                 }
                 return await existingRegisterProject({
@@ -78,6 +94,8 @@ function wireProjectMutationWrappers(deps: ProjectAndTeamAliasDeps): void {
             if (isRecord(args[0])) return await existingUpdateProject(args[0])
             if (typeof args[0] === 'string') {
                 if (isRecord(args[1])) {
+                    const conflict = checkProjectNameConflict(args[0], args[1])
+                    if (conflict !== undefined) return conflict
                     return await existingUpdateProject({ ...args[1], name: args[0] })
                 }
                 return await existingUpdateProject({

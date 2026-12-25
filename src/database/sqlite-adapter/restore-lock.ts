@@ -252,6 +252,19 @@ function throwContendedLockError(lockDir: string, cause?: unknown): never {
     )
 }
 
+function isMovedLockRecordStillLive(
+    lockDir: string,
+    staleDir: string,
+    movedObserved: LockRecord | null,
+    runtime: unknown
+): boolean {
+    if (movedObserved === null) return !isOrphanedLockDir(staleDir)
+    if (movedObserved.holdingPid === undefined || Number.isNaN(movedObserved.holdingPid)) {
+        return true
+    }
+    return !isHoldingPidStale(movedObserved.holdingPid, lockDir, runtime, movedObserved.nonce)
+}
+
 /** Remove a stale lock directory via atomic rename, re-checking staleness before any fallback cleanup. */
 function clearStaleLock(
     lockDir: string,
@@ -271,7 +284,12 @@ function clearStaleLock(
         let movedStillLive = !movedRes.ok
         if (movedRes.ok && lockRecordChanged(expected, movedRes.record)) {
             try {
-                movedStillLive = !isLockStale(lockDir, movedLockFile, runtime).stale
+                movedStillLive = isMovedLockRecordStillLive(
+                    lockDir,
+                    staleDir,
+                    movedRes.record,
+                    runtime
+                )
             } catch {
                 movedStillLive = true
             }

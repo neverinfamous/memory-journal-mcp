@@ -110,10 +110,12 @@ function sanitizeLoadedProjectRegistry(
                 v.audit_profile !== undefined ? parseAuditProfileArray(v.audit_profile) : undefined
             const normalizedMatchers =
                 v.audit_matchers !== undefined ? parseAuditMatchersRecord(v.audit_matchers) : undefined
+            const promoteLegacyId = v.project_number === undefined && legacyId !== undefined
             clean[k] =
-                normalizedProfile !== undefined || normalizedMatchers !== undefined
+                promoteLegacyId || normalizedProfile !== undefined || normalizedMatchers !== undefined
                     ? {
                           ...v,
+                          ...(promoteLegacyId ? { project_number: legacyId } : {}),
                           ...(normalizedProfile !== undefined ? { audit_profile: normalizedProfile } : {}),
                           ...(normalizedMatchers !== undefined ? { audit_matchers: normalizedMatchers } : {}),
                       }

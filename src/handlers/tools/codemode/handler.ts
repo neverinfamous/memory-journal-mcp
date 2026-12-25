@@ -318,21 +318,27 @@ async function executeSandboxedInvocation(options: {
         throw new ValidationError("Conflicting values provided for 'auto_version' and 'autoVersion'.")
     }
     let mutatedDuringRun = false
-    const { userContext, requestedMaxResultSize, pinnedWorkspace, pinnedProject, projectRegistry } =
-        buildSandboxUserContext(
-            input,
-            sessionContext,
-            projectId,
-            numericProjectId,
-            workspaceId
-        )
+    const {
+        userContext,
+        requestedMaxResultSize,
+        pinnedWorkspace,
+        pinnedProject,
+        rawProjectRegistry,
+        projectRegistry,
+    } = buildSandboxUserContext(
+        input,
+        sessionContext,
+        projectId,
+        numericProjectId,
+        workspaceId
+    )
     const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     return await runWithCodemodeInvocation(
         {
             sessionContext, projectId, workspaceId, explicitWorkspace, explicitProject, sessionId,
             autoVersion: input.auto_version ?? input.autoVersion ?? true,
             dryRun: isDryRun,
-            projectRegistry,
+            projectRegistry: rawProjectRegistry,
             onMutatingDispatch: () => { mutatedDuringRun = true },
         },
         () =>
@@ -343,7 +349,7 @@ async function executeSandboxedInvocation(options: {
                 requestedMaxResultSize, maxToolInputElements: context.config?.maxToolInputElements,
                 pinnedWorkspace, pinnedProject, sandboxProjectRegistry: projectRegistry,
                 healingEnabled: context.config?.agentHealing !== false,
-                projectRegistry,
+                projectRegistry: rawProjectRegistry,
                 forceBindRegistry: isNetwork,
                 rawParams,
                 forbidMutatingRecovery,

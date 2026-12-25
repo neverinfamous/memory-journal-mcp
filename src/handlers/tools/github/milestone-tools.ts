@@ -353,7 +353,9 @@ async function executeDeleteGitHubMilestone(
                 success: false,
                 milestoneNumber: input.milestone_number,
                 message: `Failed to delete milestone #${String(input.milestone_number)}`,
-                error: result.error ?? undefined,
+                error:
+                    result.error ??
+                    `Failed to delete milestone #${String(input.milestone_number)}`,
                 code: 'GITHUB_API_ERROR',
                 category: 'github',
                 suggestion: 'Verify the milestone exists and GITHUB_TOKEN has repo scope.',

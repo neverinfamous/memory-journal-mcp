@@ -119,6 +119,7 @@ export function buildSandboxUserContext(
     requestedMaxResultSize: number | undefined
     pinnedWorkspace: string | undefined
     pinnedProject: number | undefined
+    rawProjectRegistry: Record<string, ProjectRegistryEntry> | undefined
     projectRegistry: Record<string, ProjectRegistryEntry> | undefined
 } {
     let userContext: Record<string, unknown>
@@ -183,6 +184,7 @@ export function buildSandboxUserContext(
         requestedMaxResultSize,
         pinnedWorkspace: pinnedWs,
         pinnedProject,
+        rawProjectRegistry: rawEffReg,
         projectRegistry: reg,
     }
 }

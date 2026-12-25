@@ -246,7 +246,9 @@ export class AuditLogger {
      */
     async recent(count: number = DEFAULT_RECENT_COUNT): Promise<AuditEntry[]> {
         // Stderr mode has no file to read from
-        if (this.stderrMode || count <= 0) return []
+        if (this.stderrMode || !Number.isFinite(count) || count <= 0) return []
+        const safeCount = Math.floor(count)
+        if (!Number.isSafeInteger(safeCount) || safeCount <= 0) return []
 
         // Force flush buffered entries to ensure the read includes up-to-the-millisecond events
         await this.flush()
@@ -256,7 +258,7 @@ export class AuditLogger {
             const { skippedLines } = await searchAuditFileBackward(
                 this.config.logPath,
                 {},
-                count,
+                safeCount,
                 results
             )
             if (skippedLines > 0) {
@@ -285,7 +287,9 @@ export class AuditLogger {
 
         const results: AuditEntry[] = []
         const limit = filters.limit ?? 100
-        if (limit <= 0) return []
+        if (!Number.isFinite(limit) || limit <= 0) return []
+        const safeLimit = Math.floor(limit)
+        if (!Number.isSafeInteger(safeLimit) || safeLimit <= 0) return []
 
         const compiledFilters = compileAuditSearchFilters(filters)
         const files = [this.config.logPath]
@@ -299,7 +303,7 @@ export class AuditLogger {
             async (accPromise, file) => {
                 const acc = await accPromise
                 if (acc.limitReached) return acc
-                const res = await searchAuditFileBackward(file, compiledFilters, limit, results)
+                const res = await searchAuditFileBackward(file, compiledFilters, safeLimit, results)
                 return {
                     skippedLines: acc.skippedLines + res.skippedLines,
                     limitReached: res.limitReached,

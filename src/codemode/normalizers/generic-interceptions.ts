@@ -193,13 +193,21 @@ function normalizePostGenericFields(methodName: string, obj: Record<string, unkn
 
     if (EXECUTE_METHODS.has(methodName)) {
         if (obj['query'] === undefined) {
-            const qAlias = obj['search'] ?? obj['q'] ?? obj['term'] ?? obj['keyword']
-            if (typeof qAlias === 'string') {
-                obj['query'] = qAlias
-                delete obj['search']
-                delete obj['q']
-                delete obj['term']
-                delete obj['keyword']
+            for (const aliasKey of ['search', 'q', 'term', 'keyword'] as const) {
+                const aliasVal = obj[aliasKey]
+                if (aliasVal === undefined) continue
+                if (typeof aliasVal === 'string') {
+                    obj['query'] = aliasVal
+                    Reflect.deleteProperty(obj, aliasKey)
+                    break
+                }
+            }
+        }
+        if (typeof obj['query'] === 'string') {
+            for (const aliasKey of ['search', 'q', 'term', 'keyword'] as const) {
+                if (obj[aliasKey] === obj['query']) {
+                    Reflect.deleteProperty(obj, aliasKey)
+                }
             }
         }
         normalizeExecuteCodeAliases(obj)
@@ -263,6 +271,16 @@ export function applyGenericInterceptions(
     }
 
     args = mergePositionalStringAndOptions(methodName, args)
+
+    if (BATCH_CREATE_ENTRY_METHODS.has(methodName) && args.length === 1) {
+        if (Array.isArray(args[0])) {
+            args = [{ entries: args[0] }]
+        } else if (isRecord(args[0]) && args[0]['entries'] === undefined && Array.isArray(args[0]['items'])) {
+            const cloned = { ...args[0], entries: args[0]['items'] }
+            Reflect.deleteProperty(cloned, 'items')
+            args = [cloned]
+        }
+    }
 
     if (args.length !== 1 || !isRecord(args[0])) return { args }
     if (isCleanCanonicalGenericRecord(args[0], methodName)) return { args }

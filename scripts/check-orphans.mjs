@@ -23,7 +23,16 @@ const ORPHAN_ENTRIES_SQL = `
 
 function checkOrphans() {
     const defaultDbPath = resolve(process.cwd(), 'data', 'memory_journal.db')
-    const cliArg = process.argv[2]
+    const rawArgs = process.argv.slice(2)
+    if (rawArgs.length > 1) {
+        console.error('Usage: node scripts/check-orphans.mjs [dbPath]')
+        process.exit(1)
+    }
+    const cliArg = rawArgs[0]
+    if (cliArg !== undefined && cliArg.startsWith('-')) {
+        console.error(`Error: Unknown flag '${cliArg}'. Usage: node scripts/check-orphans.mjs [dbPath]`)
+        process.exit(1)
+    }
     if (cliArg !== undefined && cliArg.trim() === '') {
         console.error('Error: Database path argument must not be blank.')
         process.exit(1)

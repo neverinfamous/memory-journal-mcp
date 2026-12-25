@@ -80,7 +80,8 @@ async function runTeamVectorQuery(
         input.end_date !== undefined ||
         input.issue_number !== undefined ||
         input.pr_number !== undefined ||
-        input.workflow_run_id !== undefined
+        input.workflow_run_id !== undefined ||
+        input.session_id !== undefined
     const internalLimit = hasFilters
         ? Math.min(Math.max(input.limit * 10, 100), 1000)
         : input.limit * 2
@@ -122,6 +123,7 @@ async function runTeamVectorQuery(
             prNumber: input.pr_number,
             workflowRunId: input.workflow_run_id,
             includeArchived: input.include_archived,
+            ...(input.session_id !== undefined ? { sessionId: input.session_id } : {}),
         },
         hasTagFilters,
         hasPostFilters: hasFilters,
@@ -186,6 +188,7 @@ function hydrateAndFilterTeamSemanticHits(
         prNumber: input.pr_number,
         workflowRunId: input.workflow_run_id,
         includeArchived: input.include_archived,
+        ...(input.session_id !== undefined ? { sessionId: input.session_id } : {}),
     }
     const prefetchedAnchors = alreadyFiltered
         ? undefined

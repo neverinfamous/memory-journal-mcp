@@ -67,7 +67,6 @@ export function shouldPreserveConflictingCamelAlias(
         scopeKind === 'project_number' ||
         scopeKind === 'target_workspace_id' ||
         scopeKind === 'target_project_number'
-    const isConfigSlot = UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)
     const hasSnakeInObj = Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined
     if (hasSnakeInObj) {
         if (value === undefined) return 'skip-camel'
@@ -82,7 +81,7 @@ export function shouldPreserveConflictingCamelAlias(
             : isScopeSlot && Object.hasOwn(result, scopeKind) && result[scopeKind] !== undefined
               ? result[scopeKind]
               : undefined
-    if ((isScopeSlot || isConfigSlot) && existingResultVal !== undefined) {
+    if (existingResultVal !== undefined) {
         if (value === undefined) return 'skip-camel'
         if (isScopeSlot) {
             return !sameScopeFieldValue(scopeKind, existingResultVal, value) ? 'keep-camel' : 'skip-camel'

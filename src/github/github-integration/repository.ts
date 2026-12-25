@@ -36,7 +36,7 @@ function normalizeWorkflowConclusion(conclusion: string | null): GitHubWorkflowR
     }
 }
 
-const RESOLVES_ISSUE_PATTERN = /(?:fix|fixes|resolve|resolves|close|closes)\s+#(\d+)/gi
+const RESOLVES_ISSUE_PATTERN = /\b(?:fix|fixes|resolve|resolves|close|closes)\s+#(\d+)\b/gi
 
 /** Extract unique issue numbers referenced by "fixes #N"-style keywords in commit messages. */
 function extractResolvedIssueNumbers(messages: string[]): number[] {
@@ -59,6 +59,9 @@ export class RepositoryManager {
     async getRepoInfo(): Promise<RepoInfo> {
         const cached = this.getCachedRepoInfo()
         if (cached) return cached
+        if (this.client.localGitDisabled) {
+            return { owner: null, repo: null, branch: null, remoteUrl: null }
+        }
 
         try {
             const [branchSettled, remotesSettled] = await Promise.allSettled([
@@ -189,6 +192,14 @@ export class RepositoryManager {
     }
 
     async getLocalGitStatus(options?: { includeResolvedIssues?: boolean }): Promise<LocalGitStatus> {
+        if (this.client.localGitDisabled) {
+            return {
+                modified: 0,
+                untracked: 0,
+                isClean: false,
+                error: 'Local git status is disabled on network transport without an absolute working directory.',
+            }
+        }
         try {
             const includeResolved = options?.includeResolvedIssues ?? true
             const [statusSettled, logSettled] = await Promise.allSettled([

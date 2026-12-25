@@ -7,6 +7,7 @@ import {
     sanitizeScopeConfigForNetwork,
 } from '../../../utils/workspace-resolver.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
+import { logger } from '../../../utils/logger.js'
 import { normalizeProjectFields } from '../schemas/hallucination-healer-scope.js'
 
 const WORKSPACE_SCOPE_KEYS = [
@@ -157,7 +158,11 @@ function resolveWorkspaceFromContainers(
     }
     try {
         return resolveWorkspaceId(rawWs !== '' ? rawWs : undefined, numProj, config)
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('RBAC workspace pre-resolution failed; deferring to handler', {
+            module: 'TeamRbac',
+            error: err instanceof Error ? err.message : String(err),
+        })
         return rawWs !== undefined && rawWs !== '' ? rawWs : undefined
     }
 }
@@ -217,7 +222,11 @@ function tryFastItemCanonicalWorkspace(
         let resolved: string | undefined
         try {
             resolved = resolveWorkspaceId(rawWs !== '' ? rawWs : undefined, numProj, config)
-        } catch {
+        } catch (err: unknown) {
+            logger.debug('RBAC fast-path workspace resolution failed; deferring to handler', {
+                module: 'TeamRbac',
+                error: err instanceof Error ? err.message : String(err),
+            })
             resolved = rawWs !== undefined && rawWs !== '' ? rawWs : undefined
         }
         resolvedCache.set(cacheKey, resolved)

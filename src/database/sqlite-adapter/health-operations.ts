@@ -11,7 +11,7 @@ export class HealthOperations {
     ) {}
 
     private readDbFileSizeBytes(dbPath: string): number {
-        if (dbPath === ':memory:') return 0
+        if (dbPath === ':memory:' || dbPath.startsWith('file::memory:')) return 0
         let sizeBytes = 0
         try {
             sizeBytes = fs.statSync(dbPath).size

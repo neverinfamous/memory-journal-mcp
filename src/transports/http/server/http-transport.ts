@@ -219,7 +219,12 @@ export class HttpTransport {
                 clearInterval(this.rateLimitCleanupTimer)
                 this.rateLimitCleanupTimer = null
             }
-            await this.stopSessionSweep?.().catch(() => undefined)
+            await this.stopSessionSweep?.().catch((sweepError: unknown) => {
+                logger.error('Error closing protocol handlers during startup rollback', {
+                    module: 'HTTP',
+                    error: sweepError instanceof Error ? sweepError.message : String(sweepError),
+                })
+            })
             this.stopSessionSweep = null
             throw error
         }

@@ -57,6 +57,7 @@ export interface BadgeApplyResult {
     content: string
     changed: boolean
     missingCoverageAnchor: boolean
+    missingE2eAnchor: boolean
 }
 
 export interface UpdateBadgesOptions {
@@ -157,6 +158,7 @@ export function applyBadgesToContent(
     const originalNormalized = rawContent.includes('\r') ? rawContent.replace(CRLF_RE, '\n') : rawContent
     let updated = originalNormalized
     let missingCoverageAnchor = false
+    let missingE2eAnchor = false
 
     if (options.coverageBadge) {
         const covRes = applySingleBadge(updated, COVERAGE_BADGE_RE, options.coverageBadge)
@@ -165,13 +167,16 @@ export function applyBadgesToContent(
     }
 
     if (options.e2eBadge) {
-        updated = applySingleBadge(updated, E2E_BADGE_RE, options.e2eBadge, options.coverageBadge).content
+        const e2eRes = applySingleBadge(updated, E2E_BADGE_RE, options.e2eBadge, options.coverageBadge)
+        updated = e2eRes.content
+        missingE2eAnchor = e2eRes.missingAnchor
     }
 
     return {
         content: updated,
         changed: updated !== originalNormalized,
         missingCoverageAnchor,
+        missingE2eAnchor,
     }
 }
 
@@ -213,6 +218,16 @@ export function updateBadgeTargetFile(
             if (isStrict) {
                 console.error(
                     `Strict mode active: could not find anchor to insert coverage badge in ${file}.`
+                )
+                process.exitCode = 1
+                return false
+            }
+        }
+        if (applied.missingE2eAnchor) {
+            console.warn(`Could not find anchor to insert E2E badge in ${file}`)
+            if (isStrict) {
+                console.error(
+                    `Strict mode active: could not find anchor to insert E2E badge in ${file}.`
                 )
                 process.exitCode = 1
                 return false

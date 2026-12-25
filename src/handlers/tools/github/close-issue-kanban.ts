@@ -32,7 +32,10 @@ export async function moveIssueToDone(
         if (!addResult.success || !addResult.itemId) {
             return {
                 moved: false,
-                error: addResult.error ?? 'Failed to resolve project item ID',
+                error:
+                    addResult.error !== undefined
+                        ? sanitizeErrorMessageForResponse(addResult.error)
+                        : 'Failed to resolve project item ID',
                 projectNumber,
             }
         }

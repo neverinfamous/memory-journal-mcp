@@ -67,7 +67,14 @@ function executeTeamGetStatistics(
         ...stats,
         authors,
         ...(authorStatsError !== undefined
-            ? { warning: `Author statistics failed: ${authorStatsError}` }
+            ? {
+                  error: authorStatsError,
+                  code: 'DATABASE_ERROR',
+                  category: 'database',
+                  suggestion: 'Verify the team database schema is initialized and retry.',
+                  recoverable: true,
+                  warning: `Author statistics failed: ${authorStatsError}`,
+              }
             : {}),
     }
 }

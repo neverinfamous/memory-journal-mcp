@@ -191,7 +191,8 @@ export const GetRecentEntriesSchema = z.preprocess(
 
 export const GetRecentEntriesSchemaMcp = z.preprocess(
     preprocessSortByOnly,
-    z.object({
+    z
+        .object({
         limit: relaxedNumber()
             .optional()
             .default(10)
@@ -235,7 +236,7 @@ export const GetRecentEntriesSchemaMcp = z.preprocess(
         max_content_bytes: relaxedNumber()
             .optional()
             .describe('Code-point-safe maximum UTF-8 content bytes per entry (50-150000)'),
-    })
+    }).loose()
 )
 
 export const GetEntryHistorySchema = z
@@ -246,16 +247,18 @@ export const GetEntryHistorySchema = z
     })
     .strict()
 
-export const GetEntryHistorySchemaMcp = z.object({
-    entry_id: relaxedNumber().optional().describe('The numeric ID of the entry'),
-    project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the lookup'),
-    workspace_id: z
-        .string()
-        .optional()
-        .describe(
-            'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-        ),
-})
+export const GetEntryHistorySchemaMcp = z
+    .object({
+        entry_id: relaxedNumber().optional().describe('The numeric ID of the entry'),
+        project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the lookup'),
+        workspace_id: z
+            .string()
+            .optional()
+            .describe(
+                'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
+            ),
+    })
+    .loose()
 
 export const GetEntryHistoryOutputSchema = z
     .object({
@@ -305,18 +308,20 @@ export const ListTagsSchema = z
     })
     .strict()
 
-export const ListTagsSchemaMcp = z.object({
-    project_number: relaxedNumber()
-        .optional()
-        .describe('Optional numeric project ID to filter tag usage counts'),
-    workspace_id: z
-        .string()
-        .optional()
-        .describe('Optional workspace isolation identifier (e.g. "alpha", or "*" for all workspaces).'),
-    limit: relaxedNumber()
-        .optional()
-        .describe('Optional maximum number of tags to return (1-5000, ordered by usage count descending)'),
-})
+export const ListTagsSchemaMcp = z
+    .object({
+        project_number: relaxedNumber()
+            .optional()
+            .describe('Optional numeric project ID to filter tag usage counts'),
+        workspace_id: z
+            .string()
+            .optional()
+            .describe('Optional workspace isolation identifier (e.g. "alpha", or "*" for all workspaces).'),
+        limit: relaxedNumber()
+            .optional()
+            .describe('Optional maximum number of tags to return (1-5000, ordered by usage count descending)'),
+    })
+    .loose()
 
 export const TestSimpleSchema = z
     .object({

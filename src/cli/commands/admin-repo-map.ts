@@ -258,16 +258,16 @@ function validateCliRepoMapBounds(options: RepoMapCliOptions): {
 }
 
 export async function repoMapAction(options: RepoMapCliOptions, command: Command): Promise<void> {
-    const { depth, maxEntries, subpath } = validateCliRepoMapBounds(options)
-
-    const includeGit = options.git !== false
-    const includeAnchors = options.anchors !== false
     const { serverOptions, dumpConfigPayload, teamDb } = resolveCliServerOptions(options, command)
     if (options.dumpConfig === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
         await dumpConfigAndExit(dumpConfigPayload ?? serverOptions)
         return
     }
+    const { depth, maxEntries, subpath } = validateCliRepoMapBounds(options)
+
+    const includeGit = options.git !== false
+    const includeAnchors = options.anchors !== false
     let db: Awaited<ReturnType<typeof getDb>>['db'] | undefined
     let exitCode = 0
     try {

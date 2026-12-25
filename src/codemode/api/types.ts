@@ -382,9 +382,9 @@ export function parseProjectRegistry(source?: unknown): unknown[] | undefined {
     const arr: ProjectArrayItem[] = Object.entries(parsed).map(([name, val]) => {
         const info: ProjectInfo = isRecord(val) ? val : {}
         return {
+            ...info,
             name,
             ...(info.project_number !== undefined ? { projectNumber: info.project_number } : {}),
-            ...info,
         }
     })
     return arr

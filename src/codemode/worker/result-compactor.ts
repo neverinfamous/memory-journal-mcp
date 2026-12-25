@@ -363,8 +363,18 @@ function handleEgressSerializationFailure(
 ): void {
     if (err instanceof Error && err.message.startsWith('EgressLimitExceeded:')) {
         const actualBytesStr = err.message.split(':')[1]
-        const actualBytes =
+        if (actualBytesStr === 'bigint') {
+            if (!tryCompactIntoResult(result, egressLimit)) {
+                result.success = false
+                result.error =
+                    '🛠️ AUTONOMOUS HEALING: Output limit exceeded: Result contains a BigInt exceeding the maximum allowed magnitude (4096 bits). Convert or truncate BigInt values before returning.'
+                result.result = undefined
+            }
+            return
+        }
+        const parsedActualBytes =
             actualBytesStr !== undefined ? Number(actualBytesStr) : egressLimit + 1
+        const actualBytes = Number.isFinite(parsedActualBytes) ? parsedActualBytes : egressLimit + 1
         const actualKb = (actualBytes / 1024).toFixed(1)
 
         if (!tryCompactIntoResult(result, egressLimit)) {

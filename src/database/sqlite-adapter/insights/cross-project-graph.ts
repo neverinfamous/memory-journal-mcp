@@ -241,6 +241,13 @@ function queryGraphEntries(
     options: GraphQueryOptions,
     scopeId: string
 ): GraphEntryRow[] {
+    if (
+        options.tags !== undefined &&
+        options.tags.length > 0 &&
+        expandTagFilterValues(options.tags).length === 0
+    ) {
+        return []
+    }
     const f = buildGraphScopeFilters(options, scopeId)
     if (options.entryId !== undefined) {
         return queryConnectedGraphEntries(connection, options.entryId, options.depth, options.limit, f)

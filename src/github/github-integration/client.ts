@@ -88,6 +88,7 @@ export class GitHubClient {
     public octokit: OctokitClient | null = null
     public graphqlWithAuth: OctokitGraphqlFn | null = null
     public git: simpleGitImport.SimpleGit
+    public readonly localGitDisabled: boolean
     public latestRateLimit: RateLimitSnapshot | null = null
 
     public readonly apiCache = new Map<string, CacheEntry<unknown>>()
@@ -95,28 +96,34 @@ export class GitHubClient {
     private readonly MAX_CACHE_BYTES = 50 * 1024 * 1024 // 50MB global limit
     private readonly MAX_ENTRY_BYTES = 10 * 1024 * 1024 // 10MB per-item limit
 
-    constructor(workingDir = '.', token?: string) {
+    constructor(workingDir = '.', token?: string, disableLocalGit = false) {
         const resolvedToken = token ?? process.env['GITHUB_TOKEN']
+        this.localGitDisabled = disableLocalGit
 
         const effectiveDir = workingDir
 
-        const resolvedDir = effectiveDir === '.' ? process.cwd() : effectiveDir
+        const resolvedDir = disableLocalGit
+            ? workingDir
+            : effectiveDir === '.'
+              ? process.cwd()
+              : effectiveDir
         logger.info('GitHub integration using directory', {
             module: 'GitHub',
             workingDir,
             effectiveDir,
             resolvedDir,
-            cwd: process.cwd(),
+            ...(disableLocalGit ? { localGitDisabled: true } : { cwd: process.cwd() }),
         })
 
         // [INVARIANT] Pass '--no-optional-locks' via simple-git's binary tuple so read-only briefing
         // git probes never acquire .git/index.lock while inheriting process.env (PATH, SystemRoot, HOME)
         // and letting simple-git v4.3+ automatically strip ambient guarded GIT_*, EDITOR, and PAGER vars.
         const gitOptions: Partial<simpleGitImport.SimpleGitOptions> = {
-            baseDir: effectiveDir,
+            ...(disableLocalGit ? {} : { baseDir: effectiveDir }),
             binary: ['git', '--no-optional-locks'],
             config: ['core.fsmonitor=false'],
             allowConfig: ['core.fsmonitor'],
+            timeout: { block: 15_000 },
         }
         this.git = simpleGit(gitOptions)
 

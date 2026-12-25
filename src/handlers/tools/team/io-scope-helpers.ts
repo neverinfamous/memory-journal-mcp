@@ -9,6 +9,7 @@ import { z } from 'zod'
 import type { EntryType, JournalEntry, ToolContext } from '../../../types/index.js'
 import { AggregateMcpError, ValidationError } from '../../../types/errors.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
+import { logger } from '../../../utils/logger.js'
 import { getAuthContext } from '../../../auth/auth-context.js'
 import { resolveAuthenticatedAuthor } from '../../../utils/security-utils.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
@@ -285,7 +286,15 @@ async function readAndConvertSingleExternalFile(
             error: sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err)),
         }
     } finally {
-        if (handle) await Promise.resolve(handle.close()).catch(() => undefined)
+        if (handle) {
+            await Promise.resolve(handle.close()).catch((closeErr: unknown) => {
+                logger.debug('Failed to close external markdown file handle', {
+                    module: 'TeamIo',
+                    filename,
+                    error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+                })
+            })
+        }
     }
 }
 

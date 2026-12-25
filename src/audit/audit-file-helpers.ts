@@ -181,7 +181,7 @@ export async function searchAuditFileBackward(
     remainingLimit: number,
     results: AuditEntry[]
 ): Promise<{ skippedLines: number; limitReached: boolean }> {
-    if (remainingLimit <= 0) {
+    if (!Number.isFinite(remainingLimit) || remainingLimit <= 0) {
         return { skippedLines: 0, limitReached: true }
     }
     const useWin32StatPair = (fsConstants.O_NOFOLLOW ?? 0) === 0

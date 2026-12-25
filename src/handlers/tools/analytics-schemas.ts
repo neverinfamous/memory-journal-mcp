@@ -223,7 +223,7 @@ export const GetStatisticsSchemaMcp = z.object({
         .unknown()
         .optional()
         .describe('Anti-Hallucination Hint: Use group_by instead of timeframe or time.'),
-})
+}).loose()
 
 export const CrossProjectInsightsInputSchema = z
     .object({
@@ -276,4 +276,4 @@ export const CrossProjectInsightsInputSchemaMcp = z.object({
         .unknown()
         .optional()
         .describe('Anti-Hallucination Hint: get_cross_project_insights does not take a limit.'),
-})
+}).loose()

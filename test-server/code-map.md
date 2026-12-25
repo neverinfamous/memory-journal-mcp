@@ -415,6 +415,7 @@ src/
 │   ├── commit-references/          # Commit message parser and issue/PR reference resolver (index.ts, parser.ts, resolver.ts, enricher.ts)
 │   └── github-integration/
 │       ├── index.ts                # GitHubIntegration class (facade for all GitHub operations)
+│       ├── factory.ts              # getGitHubIntegration runtime-pooled factory (network CWD guard)
 │       ├── client.ts               # GitHub REST API client (Octokit wrapper)
 │       ├── cache-helpers.ts        # Runtime type guards for cached GitHub payloads
 │       ├── octokit-runtime.js      # Runtime @octokit/rest & @octokit/graphql re-exports

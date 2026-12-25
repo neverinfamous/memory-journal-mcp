@@ -66,6 +66,7 @@ export class ConfigManager extends EventEmitter {
     private configFilePath?: string | undefined
     private watcher: fs.FSWatcher | undefined
     private debounceTimer?: ReturnType<typeof setTimeout> | undefined
+    private pendingRename = false
     private lastPersistedContent: string | undefined
     private closed = false
 
@@ -250,6 +251,7 @@ export class ConfigManager extends EventEmitter {
 
     public close(): void {
         this.closed = true
+        this.pendingRename = false
         if (this.debounceTimer !== undefined) {
             clearTimeout(this.debounceTimer)
             this.debounceTimer = undefined
@@ -263,10 +265,14 @@ export class ConfigManager extends EventEmitter {
         if (this.closed || this.debounceTimer === undefined) return
         clearTimeout(this.debounceTimer)
         this.debounceTimer = undefined
+        const shouldRewatch = this.pendingRename
+        this.pendingRename = false
         this.reloadFromFile()
+        if (shouldRewatch) this.rewatchAfterRename()
     }
 
     private rewatchAfterRename(): void {
+        this.pendingRename = false
         if (!this.closed && this.watcher !== undefined && this.configFilePath !== undefined) {
             if (fs.lstatSync(this.configFilePath, { throwIfNoEntry: false }) !== undefined) {
                 this.watcher.close()
@@ -306,16 +312,17 @@ export class ConfigManager extends EventEmitter {
         } catch (e: unknown) {
             const message = e instanceof Error ? e.message : String(e)
             logger.error('Failed to persist configuration to file', { module: 'ConfigManager', error: message })
+            if (this.pendingRename) this.rewatchAfterRename()
             return message
         }
         return undefined
     }
 
-    private runDebouncedReload(state: { pendingRename: boolean }): void {
+    private runDebouncedReload(): void {
         this.debounceTimer = undefined
         if (this.closed) return
-        const shouldRewatch = state.pendingRename
-        state.pendingRename = false
+        const shouldRewatch = this.pendingRename
+        this.pendingRename = false
         try {
             this.reloadFromFile()
             if (shouldRewatch) this.rewatchAfterRename()
@@ -330,13 +337,12 @@ export class ConfigManager extends EventEmitter {
     private watchFile(): void {
         if (this.closed || !this.configFilePath) return
         try {
-            const state = { pendingRename: false }
             this.watcher = fs.watch(this.configFilePath, { persistent: false }, (eventType) => {
                 if ((eventType !== 'change' && eventType !== 'rename') || this.closed) return
-                if (eventType === 'rename') state.pendingRename = true
+                if (eventType === 'rename') this.pendingRename = true
                 if (this.debounceTimer !== undefined) clearTimeout(this.debounceTimer)
                 this.debounceTimer = setTimeout(() => {
-                    this.runDebouncedReload(state)
+                    this.runDebouncedReload()
                 }, CONFIG_RELOAD_DEBOUNCE_MS)
                 this.debounceTimer.unref()
             })

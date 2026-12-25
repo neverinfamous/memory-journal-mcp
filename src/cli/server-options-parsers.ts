@@ -14,6 +14,7 @@ import {
     MAX_AUDIT_MATCHER_KEYS,
     MAX_AUDIT_MATCHER_PREFIXES,
     MAX_AUDIT_PROFILE_ITEMS,
+    PROJECT_KEY_CONTROL_CHAR_RE,
     isForbiddenProjectKey,
     isValidProjectPath,
     parseAuditMatchersRecord,
@@ -279,7 +280,13 @@ export function parseAllowedIoRootsOption(
             if (raw.trim().startsWith('[')) {
                 parsed = JSON.parse(raw)
             } else {
-                const items = raw.split(',').map((s) => s.trim()).filter(Boolean)
+                if (PROJECT_KEY_CONTROL_CHAR_RE.test(raw)) {
+                    throw new Error('Invalid path syntax in ALLOWED_IO_ROOTS')
+                }
+                const items = raw
+                    .split(',')
+                    .map((s) => s.replace(/^ +| +$/g, ''))
+                    .filter(Boolean)
                 if (items.length === 0) {
                     throw new Error('Must contain at least one absolute path')
                 }

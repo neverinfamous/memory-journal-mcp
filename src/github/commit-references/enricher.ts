@@ -142,6 +142,7 @@ export async function enrichCommits(
         binary: ['git', '--no-optional-locks'],
         config: ['core.fsmonitor=false'],
         allowConfig: ['core.fsmonitor'],
+        timeout: { block: 15_000 },
     }
     const git = simpleGit(gitOptions)
     const enriched: EnrichedCommit[] = []

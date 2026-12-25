@@ -131,8 +131,9 @@ export const MarkAnchorsStaleSchema = z.preprocess(
 
 export const MarkAnchorsStaleSchemaMcp = z.preprocess(
     preprocessMarkAnchorsStale,
-    z.object({
-        updates: z
+    z
+        .object({
+            updates: z
             .array(
                 z
                     .object({
@@ -159,7 +160,7 @@ export const MarkAnchorsStaleSchemaMcp = z.preprocess(
         project_number: relaxedNumber()
             .optional()
             .describe('Optional numeric project ID to scope the anchor update'),
-    })
+    }).loose()
 )
 
 const DownstreamImpactItemSchema = z.object({

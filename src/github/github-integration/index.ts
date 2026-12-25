@@ -29,45 +29,9 @@ import type {
 import type { CreateProjectResult } from './project-create.js'
 
 export type { RepoInfo, IssueDetails, PullRequestDetails }
+export { getGitHubIntegration } from './factory.js'
 
-import { createHash } from 'node:crypto'
-import * as path from 'node:path'
-import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { logger } from '../../utils/logger.js'
-
-/**
- * Factory method for creating a GitHubIntegration instance.
- * Pools instances by normalized working directory and a 12-char SHA-256 prefix
- * of `effectiveToken` on ServerRuntime to prevent state bleed and cross-project coupling.
- */
-export function getGitHubIntegration(
-    workingDir = '.',
-    runtime?: ServerRuntime,
-    token?: string
-): GitHubIntegration {
-    const resolvedDir = path.resolve(workingDir === '.' ? process.cwd() : workingDir)
-    const normalizedDir = process.platform === 'win32' ? resolvedDir.toLowerCase() : resolvedDir
-
-    const effectiveToken = token !== undefined && token !== '' ? token : process.env['GITHUB_TOKEN']
-
-    // Support instance-scoped runtime pools for multi-tenant isolation
-    if (runtime) {
-        runtime.githubClientPool ??= new Map<string, GitHubIntegration>()
-        const cacheKey =
-            effectiveToken !== undefined && effectiveToken !== ''
-                ? `${normalizedDir}:${createHash('sha256').update(effectiveToken).digest('hex').substring(0, 12)}`
-                : normalizedDir
-        let instance = runtime.githubClientPool.get(cacheKey)
-        if (!instance) {
-            instance = new GitHubIntegration(resolvedDir, effectiveToken)
-            runtime.githubClientPool.set(cacheKey, instance)
-        }
-        return instance
-    }
-
-    // Fallback to non-pooled transient instances if no runtime is provided
-    return new GitHubIntegration(resolvedDir, effectiveToken)
-}
 
 /**
  * GitHubIntegration - Handles GitHub API and local git operations
@@ -82,8 +46,8 @@ export class GitHubIntegration {
     private insightsManager: InsightsManager
     private repositoryManager: RepositoryManager
 
-    constructor(workingDir = '.', token?: string) {
-        this.client = new GitHubClient(workingDir, token)
+    constructor(workingDir = '.', token?: string, disableLocalGit = false) {
+        this.client = new GitHubClient(workingDir, token, disableLocalGit)
         this.issuesManager = new IssuesManager(this.client)
         this.pullRequestsManager = new PullRequestsManager(this.client)
         this.projectsManager = new ProjectsManager(this.client)
@@ -287,7 +251,7 @@ export class GitHubIntegration {
         target?: { owner: string; repo: string },
         options?: { skipLocalGit?: boolean }
     ): Promise<ProjectContext> {
-        const skipLocalGit = options?.skipLocalGit === true
+        const skipLocalGit = options?.skipLocalGit === true || this.client.localGitDisabled
         const cacheKeyBase =
             target !== undefined ? `context:repo:${target.owner}/${target.repo}` : 'context:repo'
         const cacheKey = skipLocalGit ? `${cacheKeyBase}:nolocal` : cacheKeyBase

@@ -185,7 +185,7 @@ export class PullRequestsManager {
                 author: r.user?.login ?? 'unknown',
                 state: normalizeReviewState(r.state),
                 body: r.body ?? '',
-                submittedAt: r.submitted_at ?? r.commit_id ?? new Date().toISOString(),
+                submittedAt: r.submitted_at ?? new Date().toISOString(),
                 isCopilot: PullRequestsManager.isCopilotAuthor(
                     r.user?.login ?? '',
                     r.user?.type

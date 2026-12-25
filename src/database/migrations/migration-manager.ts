@@ -126,11 +126,14 @@ export const MigrationManager = {
      */
     runMigrations(db: Database, isTeam = false): void {
         const expectedUserVersion = getExpectedUserVersion(isTeam)
-        if (
+        const rawInitial: unknown = db.pragma('user_version', { simple: true })
+        const initialUserVersion =
+            typeof rawInitial === 'number' && Number.isSafeInteger(rawInitial) ? rawInitial : 0
+        const alreadySatisfied =
             expectedUserVersion > 0 &&
-            db.pragma('user_version', { simple: true }) === expectedUserVersion &&
-            tableExists(db, 'memory_journal')
-        ) {
+            (initialUserVersion === expectedUserVersion ||
+                (!isTeam && initialUserVersion === getExpectedUserVersion(true)))
+        if (alreadySatisfied && tableExists(db, 'memory_journal')) {
             return
         }
 
@@ -171,9 +174,11 @@ export const MigrationManager = {
                         ? rawCurrent
                         : 0
                 const nextUserVersion = isTeam
-                    ? expectedUserVersion
+                    ? Math.max(currentUserVersion | 1, expectedUserVersion)
                     : Math.max(currentUserVersion, expectedUserVersion)
-                db.pragma(`user_version = ${String(nextUserVersion)}`)
+                if (nextUserVersion !== currentUserVersion) {
+                    db.pragma(`user_version = ${String(nextUserVersion)}`)
+                }
             }
         })
     },

@@ -2,6 +2,7 @@ import Database from 'better-sqlite3'
 import * as path from 'node:path'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
+import { parseArgs } from 'node:util'
 
 function isRecordObj(val: unknown): val is Record<string, unknown> {
     return typeof val === 'object' && val !== null && !Array.isArray(val)
@@ -110,9 +111,26 @@ function openReadonlyDatabase(dbPath: string, rawKey: string | undefined): Datab
     }
 }
 
+function parseCliStrictFlag(argv: string[]): boolean {
+    try {
+        const parsed = parseArgs({
+            args: argv,
+            options: { strict: { type: 'boolean', default: false } },
+            strict: true,
+            allowPositionals: false,
+        })
+        return parsed.values.strict === true
+    } catch (err: unknown) {
+        console.error(
+            `❌ Invalid arguments: ${err instanceof Error ? err.message : String(err)}. Usage: check-unassigned-entries [--strict]`
+        )
+        process.exit(1)
+    }
+}
+
 function checkUnassignedEntries(): void {
+    const isStrict = parseCliStrictFlag(process.argv.slice(2)) || process.env['CI'] === 'true'
     const dbPath = getDatabasePath()
-    const isStrict = process.argv.includes('--strict') || process.env['CI'] === 'true'
     if (!fs.existsSync(dbPath)) {
         const message = `Database file not found at '${dbPath}', skipping workspace isolation check.`
         if (isStrict || Boolean(process.env['MJ_DB_ENCRYPTION_KEY']) || Boolean(process.env['DB_ENCRYPTION_KEY'])) {

@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { ValidationError } from '../../types/errors.js'
 import {
     cwdMatchesRegistryPath,
-    isNetworkTransportRuntime,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 import {
@@ -340,6 +340,6 @@ export function validateAdversarialPromptScope(
         return { effectiveWorkspaceId: resolveUniqueProjectWorkspace(projectNumber, registry), projectNumber }
     }
     const canonical = exactRegistryKey(effectiveWs, registry) ?? effectiveWs
-    pairStoredScope(canonical, projectNumber, activeProjectRegistry(registry, isNetworkTransportRuntime(runtime)))
+    pairStoredScope(canonical, projectNumber, activeProjectRegistry(registry, isEffectiveNetworkTransport(runtime)))
     return { effectiveWorkspaceId: canonical, projectNumber }
 }

@@ -107,7 +107,10 @@ function sanitizeLogValue(
                     { preserveNewlines: false }
                 )
                 out[safeKey] =
-                    SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
+                    (SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))) &&
+                    v !== undefined &&
+                    v !== null &&
+                    v !== ''
                         ? '[REDACTED]'
                         : sanitizeLogValue(v, seen, depth + 1, budget)
             }
@@ -119,6 +122,50 @@ function sanitizeLogValue(
     } finally {
         seen.delete(value)
     }
+}
+
+function sanitizeContextExtras(context: LogContext): Record<string, unknown> | undefined {
+    let sanitizedExtras: Record<string, unknown> | undefined
+    let rootSeen: WeakSet<object> | undefined
+    const budget: ScrubBudget = { count: 0 }
+    let keyCount = 0
+    for (const k in context) {
+        if (!Object.hasOwn(context, k)) continue
+        const v = context[k]
+        if (
+            k === 'module' ||
+            k === 'operation' ||
+            k === '__proto__' ||
+            k === 'constructor' ||
+            k === 'prototype' ||
+            k === 'toJSON' ||
+            typeof v === 'function'
+        ) {
+            continue
+        }
+        if (keyCount++ >= MAX_LOG_SCRUB_OBJECT_KEYS || budget.count >= MAX_LOG_SCRUB_TOTAL_NODES) {
+            sanitizedExtras ??= createNullProtoRecord()
+            sanitizedExtras['_truncatedKeys'] = true
+            break
+        }
+        if (sanitizedExtras === undefined || rootSeen === undefined) {
+            sanitizedExtras = createNullProtoRecord()
+            rootSeen = new WeakSet()
+            rootSeen.add(context)
+        }
+        const safeKey = stripAnsiAndControlChars(
+            sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' '),
+            { preserveNewlines: false }
+        )
+        sanitizedExtras[safeKey] =
+            (SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))) &&
+            v !== undefined &&
+            v !== null &&
+            v !== ''
+                ? '[REDACTED]'
+                : sanitizeLogValue(v, rootSeen, 0, budget)
+    }
+    return sanitizedExtras
 }
 
 class Logger {
@@ -165,44 +212,7 @@ class Logger {
 
         // Add context as JSON if there are additional fields
         if (context !== undefined) {
-            let sanitizedExtras: Record<string, unknown> | undefined
-            let rootSeen: WeakSet<object> | undefined
-            const budget: ScrubBudget = { count: 0 }
-            let keyCount = 0
-            for (const k in context) {
-                if (!Object.hasOwn(context, k)) continue
-                const v = context[k]
-                if (
-                    k === 'module' ||
-                    k === 'operation' ||
-                    k === '__proto__' ||
-                    k === 'constructor' ||
-                    k === 'prototype' ||
-                    k === 'toJSON' ||
-                    typeof v === 'function'
-                ) {
-                    continue
-                }
-                if (keyCount++ >= MAX_LOG_SCRUB_OBJECT_KEYS || budget.count >= MAX_LOG_SCRUB_TOTAL_NODES) {
-                    sanitizedExtras ??= createNullProtoRecord()
-                    sanitizedExtras['_truncatedKeys'] = true
-                    break
-                }
-                if (sanitizedExtras === undefined || rootSeen === undefined) {
-                    sanitizedExtras = createNullProtoRecord()
-                    rootSeen = new WeakSet()
-                    rootSeen.add(context)
-                }
-                const safeKey = stripAnsiAndControlChars(
-                    sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' '),
-                    { preserveNewlines: false }
-                )
-                sanitizedExtras[safeKey] =
-                    SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
-                        ? '[REDACTED]'
-                        : sanitizeLogValue(v, rootSeen, 0, budget)
-            }
-
+            const sanitizedExtras = sanitizeContextExtras(context)
             if (sanitizedExtras !== undefined) {
                 try {
                     const serialized = JSON.stringify(sanitizedExtras)

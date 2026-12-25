@@ -11,6 +11,7 @@ import {
     StrictTagNameSchema,
     StrictWorkspaceIdSchema,
 } from '../../schemas.js'
+import { StrictSearchSessionIdSchema } from '../../search/schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { TeamEntryOutputSchema } from './core-search-schemas.js'
 import { preprocessSemanticSearchQuery } from './search-preprocessors.js'
@@ -147,7 +148,7 @@ export const TeamSemanticSearchSchema = z.preprocess(
                 .optional()
                 .describe('Filter results by GitHub Actions workflow run ID'),
             include_archived: z.boolean().optional().default(false),
-            session_id: z.string().max(255).optional(),
+            session_id: StrictSearchSessionIdSchema.optional(),
         })
         .strict()
 )

@@ -8,7 +8,7 @@
 import { ZodError } from 'zod'
 import type { ToolDefinition } from '../../types/index.js'
 import { MemoryJournalMcpError } from '../../types/errors.js'
-import { formatHandlerError } from '../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import {
     METHOD_ALIASES,
     GROUP_EXAMPLES,
@@ -25,7 +25,7 @@ import {
     getValidatedToolInputMax,
     markValidatedToolInput,
 } from '../../utils/tool-input-bounds.js'
-import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
+import { isCrossRealmError } from '../../utils/sanitize-value-helpers.js'
 
 /**
  * Convert tool name to camelCase method name.
@@ -115,13 +115,13 @@ function invokeGroupToolMethod(
             }
             return {
                 success: false,
-                error: sanitizeErrorForLogging(
-                    error instanceof Error ? error.message : String(error)
+                error: sanitizeErrorMessageForResponse(
+                    isCrossRealmError(error) ? error.message : String(error)
                 ),
                 code:
                     isRecord(error) && typeof error['code'] === 'string'
                         ? error['code']
-                        : error instanceof Error
+                        : isCrossRealmError(error)
                           ? error.name
                           : undefined,
                 category: 'internal',

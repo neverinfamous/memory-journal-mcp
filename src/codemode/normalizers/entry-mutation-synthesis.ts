@@ -60,24 +60,31 @@ function applyStructuredSynthesisFields(obj: Record<string, unknown>, isUpdate: 
     const contentParts: string[] = []
 
     const consumeGroup = (keys: string[], format: (val: unknown) => string): void => {
-        let found: unknown
+        const seenValues = new Set<string>()
         for (const k of keys) {
-            if (found === undefined && obj[k] !== undefined) found = obj[k]
+            const val = obj[k]
             Reflect.deleteProperty(obj, k)
-        }
-        if (found !== undefined) {
-            const s = format(found)
-            if (s !== '') contentParts.push(s)
+            if (val !== undefined) {
+                const s = format(val)
+                if (s !== '' && !seenValues.has(s)) {
+                    seenValues.add(s)
+                    contentParts.push(s)
+                }
+            }
         }
     }
 
     if (isUpdate) {
-        if (obj['title'] === undefined) {
-            const altTitle = obj['heading'] ?? obj['subject']
-            if (altTitle !== undefined) obj['title'] = altTitle
+        for (const aliasKey of ['heading', 'subject'] as const) {
+            const aliasVal = obj[aliasKey]
+            if (aliasVal === undefined) continue
+            if (obj['title'] === undefined) {
+                obj['title'] = aliasVal
+                Reflect.deleteProperty(obj, aliasKey)
+            } else if (obj['title'] === aliasVal) {
+                Reflect.deleteProperty(obj, aliasKey)
+            }
         }
-        Reflect.deleteProperty(obj, 'heading')
-        Reflect.deleteProperty(obj, 'subject')
         if (obj['content'] === undefined) {
             return
         }

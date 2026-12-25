@@ -253,6 +253,16 @@ async function finalizeIssueJournalEntry(
 
     return {
         success: projectItemError === undefined,
+        ...(projectItemError !== undefined
+            ? {
+                  error: projectItemError,
+                  code: 'GITHUB_API_ERROR',
+                  category: 'github',
+                  suggestion:
+                      'Add or move the created issue on the Project v2 board manually once the project number and status column are verified.',
+                  recoverable: true,
+              }
+            : {}),
         ...(combinedWarning !== undefined ? { warning: combinedWarning } : {}),
         ...(projectItemError !== undefined ? { projectItemError } : {}),
         issue: {

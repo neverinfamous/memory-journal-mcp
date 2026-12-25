@@ -226,7 +226,10 @@ export class McpLogger {
                 { preserveNewlines: false }
             )
             sanitized[safeKey] =
-                SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
+                (SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))) &&
+                v !== undefined &&
+                v !== null &&
+                v !== ''
                     ? '[REDACTED]'
                     : this.sanitizeValue(v, depth + 1, seen, budget)
         }
