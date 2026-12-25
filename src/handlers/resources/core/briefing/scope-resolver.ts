@@ -286,6 +286,22 @@ function resolveExplicitBriefingTarget(
             pinSession
         )
     }
+    if (
+        isEffectiveNetworkTransport(context.runtime) &&
+        (context.isRestrictedNetworkProjectSlug?.(trimmed) === true ||
+            (parsedTarget !== undefined &&
+                context.isRestrictedNetworkProjectSlug?.(String(parsedTarget)) === true))
+    ) {
+        return {
+            registry,
+            hasRegistry,
+            activeWorkspaceId: undefined,
+            activeProjectNumber: undefined,
+            activeRepoPath: undefined,
+            activeGithub: undefined,
+            unresolvedRepo: trimmed,
+        }
+    }
     if (trimmed.toLowerCase() === 'default') {
         return resolveNamedDefaultBriefingScope(
             context,

@@ -5,6 +5,7 @@ import { InsufficientScopeError } from '../../../auth/errors.js'
 import { AuthorizationError, PermissionError } from '../../../types/errors.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
 import { logger } from '../../../utils/logger.js'
 import { mapResourceReadError } from '../../resource-query-registration.js'
@@ -67,7 +68,7 @@ export function handleSubscribeRequest(
     const isNetworkTransport =
         options.transport === 'http' ||
         options.statelessHttp === true ||
-        context.runtime.networkTransport
+        isEffectiveNetworkTransport(context.runtime)
 
     if (isNetworkTransport && (sessionId === undefined || sessionId === '')) {
         throw new ProtocolError(

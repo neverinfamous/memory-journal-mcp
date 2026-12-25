@@ -411,10 +411,10 @@ function executeGetProject(
     return {
         success: true,
         project: {
-            name: match.foundName,
             id: resolvedId,
             project_number: resolvedId,
             ...match.projectInfo,
+            name: match.foundName,
         },
     }
 }

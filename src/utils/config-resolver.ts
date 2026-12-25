@@ -230,7 +230,8 @@ export class ConfigResolver {
             // 3. Config File
             else if (
                 Object.hasOwn(this.configFileOptions, cliKey) &&
-                this.configFileOptions[cliKey] !== undefined
+                this.configFileOptions[cliKey] !== undefined &&
+                this.configFileOptions[cliKey] !== null
             ) {
                 value = this.configFileOptions[cliKey]
                 source = 'config'

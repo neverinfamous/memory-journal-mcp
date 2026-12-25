@@ -172,8 +172,8 @@ export async function loadActivePr(
     },
 ): Promise<BriefingGitHub['activePr']> {
     const activePrData =
-        localBranch !== undefined && localBranch !== '' && allPrs !== undefined
-            ? allPrs.find((pr) => pr.headRef === localBranch)
+        typeof localBranch === 'string' && localBranch !== '' && allPrs !== undefined
+            ? allPrs.find((pr) => pr.state === 'OPEN' && pr.headRef === localBranch)
             : undefined
     if (activePrData === undefined) return undefined
 

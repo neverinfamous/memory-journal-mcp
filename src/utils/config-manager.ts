@@ -312,6 +312,7 @@ export class ConfigManager extends EventEmitter {
     }
 
     private runDebouncedReload(state: { pendingRename: boolean }): void {
+        this.debounceTimer = undefined
         if (this.closed) return
         const shouldRewatch = state.pendingRename
         state.pendingRename = false

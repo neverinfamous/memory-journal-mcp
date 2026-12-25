@@ -19,6 +19,7 @@ import * as path from 'node:path'
 import { getAuthContext } from '../auth/auth-context.js'
 import { hasScope, SCOPES } from '../auth/scopes.js'
 import { getGrantedAuthScopes } from '../auth/validation.js'
+import { HOST_FILESYSTEM_PATH_RE } from '../utils/error-helpers.js'
 import { redactHomePaths } from '../handlers/resources/core/briefing/preview-helpers.js'
 import { sanitizeDisplayIdentifier } from '../handlers/resources/fencing-helpers.js'
 import {
@@ -128,7 +129,7 @@ const MAX_AUDIT_EGRESS_SCOPES = 32
 const scrubAuditText = (raw: string): string =>
     sanitizeErrorForLogging(
         raw.length > MAX_AUDIT_EGRESS_RAW_CHARS ? raw.slice(0, MAX_AUDIT_EGRESS_RAW_CHARS) : raw
-    )
+    ).replace(HOST_FILESYSTEM_PATH_RE, '<sanitized_path>')
 
 function fenceNonCanonicalAuditId(value: unknown): string {
     if (typeof value !== 'string') return ''

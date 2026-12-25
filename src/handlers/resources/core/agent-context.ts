@@ -112,6 +112,12 @@ function resolveExplicitTarget(
             resolveOwnedDefaultProjectNumber(config, matched, registry)
         return { workspaceId: matched, projectNumber }
     }
+    if (
+        isRestrictedNetworkProjectSlug?.(trimmed) === true ||
+        (numericRepo !== undefined && isRestrictedNetworkProjectSlug?.(String(numericRepo)) === true)
+    ) {
+        return { unresolvedRepo: trimmed }
+    }
     const rawConfiguredWs = config?.defaultWorkspaceId
     const configuredDefaultWs = rawConfiguredWs?.trim()
     if (
@@ -125,12 +131,6 @@ function resolveExplicitTarget(
             workspaceId: configuredDefaultWs,
             projectNumber: resolveOwnedDefaultProjectNumber(config, configuredDefaultWs, registry),
         }
-    }
-    if (
-        isRestrictedNetworkProjectSlug?.(trimmed) === true ||
-        (numericRepo !== undefined && isRestrictedNetworkProjectSlug?.(String(numericRepo)) === true)
-    ) {
-        return { unresolvedRepo: trimmed }
     }
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     if (hasRegistry) {

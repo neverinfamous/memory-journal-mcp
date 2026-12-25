@@ -35,7 +35,7 @@ function reduceReloadToolFilter(
     parsed: Record<string, unknown>,
     warnings: ReloadWarning[]
 ): { diskVal: string | undefined; active: FieldSource<string | undefined>; changed: boolean } {
-    if ('toolFilter' in parsed && parsed['toolFilter'] !== null && parsed['toolFilter'] !== undefined) {
+    if (Object.hasOwn(parsed, 'toolFilter') && parsed['toolFilter'] !== null && parsed['toolFilter'] !== undefined) {
         const raw = parsed['toolFilter']
         if (typeof raw !== 'string' || raw.trim() === '') {
             warnings.push({ message: 'Ignoring invalid toolFilter in reloaded config file' })
@@ -58,7 +58,7 @@ function reduceReloadCodemode(
     warnings: ReloadWarning[]
 ): { diskVal: boolean | undefined; active: FieldSource<boolean | undefined>; changed: boolean } {
     if (
-        'codemodeInternalFullAccess' in parsed &&
+        Object.hasOwn(parsed, 'codemodeInternalFullAccess') &&
         parsed['codemodeInternalFullAccess'] !== null &&
         parsed['codemodeInternalFullAccess'] !== undefined
     ) {
@@ -247,7 +247,7 @@ function parseReloadedDiskRegistry(
     parsed: Record<string, unknown>,
     warnings: ReloadWarning[]
 ): { nextDiskReg: Record<string, StructuralRegistryEntry> | undefined; regChanged: boolean } {
-    if ('projectRegistry' in parsed && parsed['projectRegistry'] !== undefined && parsed['projectRegistry'] !== null) {
+    if (Object.hasOwn(parsed, 'projectRegistry') && parsed['projectRegistry'] !== undefined && parsed['projectRegistry'] !== null) {
         if (isRecord(parsed['projectRegistry'])) {
             const parsedReg = parseStructuralDiskRegistry(parsed['projectRegistry'])
             if (!areProjectRegistriesEqual(parsedReg, state.disk.unfilteredProjectRegistry)) {
@@ -312,30 +312,18 @@ function validateReloadedCandidateScope(
     return { accepted: true, scopeChanged }
 }
 
-function reduceReloadScopeAndRegistry(
+function resolveReloadedScopeState(
     state: ConfigState,
-    parsed: Record<string, unknown>,
-    warnings: ReloadWarning[]
+    inputs: ReturnType<typeof parseReloadedScopeInputs>,
+    nextDiskReg: Record<string, StructuralRegistryEntry> | undefined,
+    rawLastWs: string | undefined,
+    rawLastProj: number | undefined,
+    regChanged: boolean
 ): {
-    diskRegistry: Record<string, StructuralRegistryEntry> | undefined
-    diskRawScope: DiskLayer['rawScope']
+    probeState: ConfigState
+    probeDerived: ReturnType<typeof deriveEffectiveConfig>
     activeScope: ScopeActiveSource
-    changed: boolean
 } {
-    const { nextDiskReg, regChanged } = parseReloadedDiskRegistry(state, parsed, warnings)
-    const inputs = parseReloadedScopeInputs(parsed, warnings)
-    const rawLastWs =
-        inputs.wsState === 'valid'
-            ? inputs.wsVal
-            : inputs.wsState === 'invalid'
-              ? state.disk.rawScope.workspaceId
-              : undefined
-    const rawLastProj =
-        inputs.projState === 'valid'
-            ? inputs.projVal
-            : inputs.projState === 'invalid'
-              ? state.disk.rawScope.projectNumber
-              : undefined
     const isNetwork = state.cliEnv.registryAllowedRoots !== undefined
     const probeState: ConfigState = {
         ...state,
@@ -344,6 +332,7 @@ function reduceReloadScopeAndRegistry(
             unfilteredProjectRegistry: nextDiskReg,
             rawScope: { workspaceId: rawLastWs, projectNumber: rawLastProj },
         },
+        runtime: regChanged ? { ...state.runtime, runtimeVisibleRegistry: undefined } : state.runtime,
     }
     const probeDerived = deriveEffectiveConfig(probeState)
     const strippedFile = isNetwork
@@ -360,12 +349,52 @@ function reduceReloadScopeAndRegistry(
         inputs.projState === 'valid' && strippedFile.defaultProjectNumber === undefined
             ? 'absent'
             : inputs.projState
-    const activeScope = reconcileReloadedScopeSources(
+    return {
+        probeState,
+        probeDerived,
+        activeScope: reconcileReloadedScopeSources(
+            state,
+            effWsState,
+            effProjState,
+            strippedFile.defaultWorkspaceId,
+            strippedFile.defaultProjectNumber
+        ),
+    }
+}
+
+function reduceReloadScopeAndRegistry(
+    state: ConfigState,
+    parsed: Record<string, unknown>,
+    warnings: ReloadWarning[]
+): {
+    diskRegistry: Record<string, StructuralRegistryEntry> | undefined
+    diskRawScope: DiskLayer['rawScope']
+    activeScope: ScopeActiveSource
+    changed: boolean
+    regChanged: boolean
+} {
+    const { nextDiskReg, regChanged } = parseReloadedDiskRegistry(state, parsed, warnings)
+    const inputs = parseReloadedScopeInputs(parsed, warnings)
+    const rawLastWs =
+        inputs.wsState === 'valid'
+            ? inputs.wsVal
+            : inputs.wsState === 'invalid'
+              ? state.disk.rawScope.workspaceId
+              : undefined
+    const rawLastProj =
+        inputs.projState === 'valid'
+            ? inputs.projVal
+            : inputs.projState === 'invalid'
+              ? state.disk.rawScope.projectNumber
+              : undefined
+    const isNetwork = state.cliEnv.registryAllowedRoots !== undefined
+    const { probeState, probeDerived, activeScope } = resolveReloadedScopeState(
         state,
-        effWsState,
-        effProjState,
-        strippedFile.defaultWorkspaceId,
-        strippedFile.defaultProjectNumber
+        inputs,
+        nextDiskReg,
+        rawLastWs,
+        rawLastProj,
+        regChanged
     )
     const validated = validateReloadedCandidateScope(
         state,
@@ -381,6 +410,7 @@ function reduceReloadScopeAndRegistry(
             diskRawScope: state.disk.rawScope,
             activeScope: state.active.scope,
             changed: false,
+            regChanged: false,
         }
     }
     return {
@@ -388,6 +418,7 @@ function reduceReloadScopeAndRegistry(
         diskRawScope: { workspaceId: rawLastWs, projectNumber: rawLastProj },
         activeScope,
         changed: regChanged || validated.scopeChanged,
+        regChanged,
     }
 }
 
@@ -409,7 +440,9 @@ export function reduceFileReload(state: ConfigState, parsedFile: Record<string, 
             rawScope: scopeRes.diskRawScope,
             unfilteredProjectRegistry: scopeRes.diskRegistry,
         },
-        runtime: state.runtime,
+        runtime: scopeRes.regChanged
+            ? { ...state.runtime, runtimeVisibleRegistry: undefined }
+            : state.runtime,
         active: {
             toolFilter: filterRes.active,
             codemode: codemodeRes.active,

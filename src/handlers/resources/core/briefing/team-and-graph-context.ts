@@ -176,6 +176,11 @@ function canBuildScopedTeamContext(
         runtime,
         config.allowedIoRoots
     )
+    const hasActiveRegistry =
+        resolvedRegistry !== undefined && Object.keys(resolvedRegistry).length > 0
+    if (typeof projectNumber !== 'number' && hasActiveRegistry) {
+        return false
+    }
     const accessAllowed = canAccessTeamSilently(
         'search_entries',
         {
@@ -197,11 +202,7 @@ function canBuildScopedTeamContext(
         },
         teamWorkspace
     )
-    if (!accessAllowed) return false
-
-    const hasActiveRegistry =
-        resolvedRegistry !== undefined && Object.keys(resolvedRegistry).length > 0
-    return !(typeof projectNumber !== 'number' && hasActiveRegistry)
+    return accessAllowed
 }
 
 export function buildTeamContext(

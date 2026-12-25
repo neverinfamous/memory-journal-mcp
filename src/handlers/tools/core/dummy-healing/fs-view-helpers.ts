@@ -67,7 +67,9 @@ export async function readSafeViewFile(
         if (opened.errorCode === 'ENOENT') {
             return {
                 success: false,
-                error: `🛠️ AUTONOMOUS HEALING: File not found at '${targetPath}'.`,
+                error: sanitizeErrorMessageForResponse(
+                    `🛠️ AUTONOMOUS HEALING: File not found at '${targetPath}'.`
+                ),
                 code: 'NOT_FOUND',
                 category: 'filesystem',
                 recoverable: true,
@@ -75,7 +77,9 @@ export async function readSafeViewFile(
         }
         return {
             success: false,
-            error: `Cannot safely open file at '${targetPath}'${opened.errorCode !== undefined ? ` (${opened.errorCode})` : ''}.`,
+            error: sanitizeErrorMessageForResponse(
+                `Cannot safely open file at '${targetPath}'${opened.errorCode !== undefined ? ` (${opened.errorCode})` : ''}.`
+            ),
             code: 'IO_ERROR',
             category: 'filesystem',
             recoverable: false,

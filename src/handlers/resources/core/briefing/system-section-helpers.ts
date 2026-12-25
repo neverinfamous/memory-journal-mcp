@@ -6,7 +6,6 @@ import * as fs from 'node:fs'
 import * as fsPromises from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import * as path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
@@ -32,35 +31,6 @@ export function isBadgeNoiseCommitSubject(subject: string): boolean {
     return CHORE_BADGES_SUBJECT_RE.test(trimmed) || CHORE_DOCS_BADGES_SUBJECT_RE.test(trimmed)
 }
 
-/** Walk upward from `startDir` looking for a directory containing `package.json`. */
-function findPackageJsonRoot(startDir: string): string | undefined {
-    let current = path.resolve(startDir)
-    while (current !== path.dirname(current)) {
-        if (fs.existsSync(path.join(current, 'package.json'))) {
-            return current
-        }
-        current = path.dirname(current)
-    }
-    return undefined
-}
-
-/**
- * Resolve project root via package.json location.
- *
- * [INVARIANT] Inspect `startPath` / `process.cwd()` before falling back to
- * `import.meta.url` so cross-repo runs inspect the active workspace rather than
- * `memory-journal-mcp`'s own install directory.
- */
-export function resolveProjectRoot(startPath?: string): string {
-    const cwdTarget =
-        startPath !== undefined && startPath !== '' ? startPath : process.cwd()
-    return (
-        findPackageJsonRoot(cwdTarget) ??
-        findPackageJsonRoot(path.dirname(fileURLToPath(import.meta.url))) ??
-        process.cwd()
-    )
-}
-
 async function findPackageJsonRootAsync(startDir: string): Promise<string | undefined> {
     let current = path.resolve(startDir)
     while (current !== path.dirname(current)) {
@@ -76,9 +46,9 @@ async function findPackageJsonRootAsync(startDir: string): Promise<string | unde
 }
 
 /**
- * Async non-blocking variant of `resolveProjectRoot` for briefing reads.
+ * Async non-blocking project-root resolver for briefing reads.
  *
- * [BOUNDARY] Unlike the sync variant, never falls back to the server's own install directory:
+ * [BOUNDARY] Never falls back to the server's own install directory:
  * an unregistered cwd without a `package.json` ancestor must not render memory-journal-mcp's own
  * Git History / Code map. Falls back to the resolved cwd itself (non-Node repos still get `git log`).
  */
@@ -425,24 +395,4 @@ export async function readLocalCheckAsync(root: string | null): Promise<boolean 
     if (content === null) return null
     const parsed: unknown = JSON.parse(content)
     return isRecord(parsed) && typeof parsed['ok'] === 'boolean' ? parsed['ok'] : null
-}
-
-/** Async non-blocking repository indicator probe for briefing system summary. */
-export async function readRepoIndicatorsAsync(root: string | null): Promise<{
-    hasCodeMap: boolean
-    codeMapPath: string | null
-    localCheck: boolean | null
-}> {
-    if (root === null) return { hasCodeMap: false, codeMapPath: null, localCheck: null }
-    const [codeMapPath, localCheck] = await Promise.all([
-        readCodeMapPathAsync(root),
-        readLocalCheckAsync(root).catch((error: unknown) => {
-            logger.debug('Failed to read or parse .test-output/health-status.json', {
-                module: 'BRIEFING',
-                error: error instanceof Error ? error.message : String(error),
-            })
-            return null
-        }),
-    ])
-    return { hasCodeMap: codeMapPath !== null, codeMapPath, localCheck }
 }

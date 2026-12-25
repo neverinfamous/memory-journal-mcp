@@ -17,6 +17,7 @@ import { findBlockedSecondaryToolTarget } from '../../../handlers/tools/call-gua
 import type { FallbackAccessTarget } from './fallback-interceptors.js'
 import type { PromptDefinition } from '../../registration.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 import type { ToolRegistration, ToolHandlerConfig, ToolContext } from '../../../types/index.js'
 
@@ -47,7 +48,7 @@ async function tryAutonomousUnknownToolFallback(
             undefined,
             options.transport === 'http' ||
                 options.statelessHttp === true ||
-                runtime.networkTransport
+                isEffectiveNetworkTransport(runtime)
         )
     )
     const toolContext: ToolContext = {

@@ -284,6 +284,20 @@ export function handleListTools(toolName: string, context?: ToolContext): unknow
     }
 }
 
+function buildServerInfoErrorFields(
+    healthReadFailed: boolean,
+    context: ToolContext | undefined,
+    healthReadError: string | undefined
+): Record<string, unknown> {
+    if (!healthReadFailed) return {}
+    return {
+        error: healthReadError ?? 'Failed to read server health status',
+        code: context === undefined ? 'CONFIGURATION_ERROR' : 'RESOURCE_ERROR',
+        category: context === undefined ? 'configuration' : 'resource',
+        recoverable: true,
+    }
+}
+
 export async function handleServerInfo(
     _params: unknown,
     toolName: string,
@@ -291,6 +305,7 @@ export async function handleServerInfo(
 ): Promise<unknown> {
     let healthData: Record<string, unknown> | undefined
     let healthReadFailed = context === undefined
+    let healthReadError: string | undefined = context === undefined ? 'Server context is unavailable' : undefined
     if (context !== undefined) {
         try {
             const res = await readResource(
@@ -304,13 +319,12 @@ export async function handleServerInfo(
                 context.config?.runtime,
                 context.teamVectorManager
             )
-            if (isRecord(res.data)) {
-                healthData = res.data
-            }
+            if (isRecord(res.data)) healthData = res.data
         } catch (err: unknown) {
             // [BOUNDARY]: Auth/permission errors must rethrow rather than degrade into fallback responses.
             if (err instanceof PermissionError || err instanceof AuthorizationError) throw err
             healthReadFailed = true
+            healthReadError = sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err))
         }
     }
 
@@ -323,12 +337,9 @@ export async function handleServerInfo(
             )
         } catch (err: unknown) {
             healthReadFailed = true
-            dbHealth = {
-                status: 'degraded',
-                error: sanitizeErrorMessageForResponse(
-                err instanceof Error ? err.message : String(err)
-            ),
-            }
+            const msg = sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err))
+            healthReadError = healthReadError ?? msg
+            dbHealth = { status: 'degraded', error: msg }
         }
     }
     const reportedStatus =
@@ -340,6 +351,7 @@ export async function handleServerInfo(
 
     return {
         success: !healthReadFailed,
+        ...buildServerInfoErrorFields(healthReadFailed, context, healthReadError),
         status: reportedStatus,
         server: {
             name: 'memory-journal-mcp',

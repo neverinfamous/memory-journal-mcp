@@ -21,6 +21,7 @@ import type { ToolFilterConfig } from '../../../../filtering/tool-filter.js'
 import { getPrompts } from '../../../prompts/index.js'
 import { logger } from '../../../../utils/logger.js'
 import { isRecord } from '../../../../utils/type-guards.js'
+import { isEffectiveNetworkTransport } from '../../../../utils/workspace-resolver.js'
 import type { BriefingConfig } from '../../shared.js'
 import {
     fenceGitHistorySummary,
@@ -347,6 +348,7 @@ async function resolveTargetRootForSummary(
 ): Promise<string | null> {
     if (targetRepoPath === null) return null
     if (targetRepoPath !== undefined && targetRepoPath !== '') return targetRepoPath
+    if (isEffectiveNetworkTransport()) return null
     try {
         return await resolveProjectRootAsync()
     } catch (error: unknown) {

@@ -20,7 +20,7 @@ import {
     type ScopeActiveSource,
     type UpdateConfigOptions,
 } from './config-manager-layers.js'
-import { deriveEffectiveConfig } from './config-manager-deriver.js'
+import { areProjectRegistriesEqual, deriveEffectiveConfig } from './config-manager-deriver.js'
 import { filterRegistryForNetworkTransport } from './project-registry-guards.js'
 
 export interface PersistProvenanceFlags {
@@ -277,7 +277,12 @@ export function planRuntimeUpdate(
     const nextRuntime = {
         ...state.runtime,
         runtimeVisibleRegistry:
-            patch.briefingConfig !== undefined && 'projectRegistry' in patch.briefingConfig
+            patch.briefingConfig !== undefined &&
+            Object.hasOwn(patch.briefingConfig, 'projectRegistry') &&
+            !areProjectRegistriesEqual(
+                patch.briefingConfig.projectRegistry,
+                prevCfg.briefingConfig.projectRegistry
+            )
                 ? patch.briefingConfig.projectRegistry
                 : state.runtime.runtimeVisibleRegistry,
         toolFilterConfigOverride:
@@ -390,7 +395,7 @@ function applyExternalScopeChange(
 export function reduceExternalDiskWrite(state: ConfigState, params: ExternalDiskWriteParams): ConfigState {
     const prevBc = deriveEffectiveConfig(state).dynamicConfig.briefingConfig
     const nextDiskReg =
-        params.diskConfig !== undefined && 'projectRegistry' in params.diskConfig
+        params.diskConfig !== undefined && Object.hasOwn(params.diskConfig, 'projectRegistry')
             ? parseStructuralDiskRegistry(params.diskConfig['projectRegistry'])
             : state.disk.unfilteredProjectRegistry
     const { omittedKeys, omittedNums } = updateCliTombstones(state, params)

@@ -229,7 +229,12 @@ export function isAutonomousShimBlockedByFilter(
     const shimInfo = resolveDummyTargetInfo(requestedTool)
     const rawTargets =
         shimInfo !== undefined
-            ? [requestedTool, shimInfo.target, shimInfo.group]
+            ? [
+                  requestedTool,
+                  shimInfo.target,
+                  shimInfo.group,
+                  ...(matchingPromptName !== undefined ? [matchingPromptName] : []),
+              ]
             : /^memory:\/\//i.test(requestedTool)
               ? [requestedTool, 'read_resource', 'resources']
               : matchingPromptName !== undefined

@@ -37,7 +37,10 @@ import { logAgentIssue } from '../../../utils/issue-logger.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
 import { generateFenceNonce, isValidFenceNonce } from '../../../utils/security-utils.js'
 import { setFallbackProjectRegistryLoader } from '../../../codemode/normalizers/generic-field-aliases.js'
-import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
+import {
+    isEffectiveNetworkTransport,
+    loadProjectRegistryFromConfig,
+} from '../../../utils/workspace-resolver.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 import type { ToolRegistration, ToolHandlerConfig } from '../../../types/index.js'
 import type { RequestHandlerMap } from './list-interceptor.js'
@@ -47,6 +50,7 @@ setFallbackProjectRegistryLoader(loadProjectRegistryFromConfig)
 interface SyncedCallConfigState {
     rawConfig: ReturnType<ServerContext['configManager']['getConfig']>
     liveBriefing: ReturnType<typeof resolveActiveBriefingConfig>
+    isNetwork: boolean
 }
 
 function resolveAndSyncLiveBriefing(
@@ -56,24 +60,23 @@ function resolveAndSyncLiveBriefing(
     syncedState?: SyncedCallConfigState
 ): ReturnType<typeof resolveActiveBriefingConfig> {
     const liveConfig = context.configManager.getConfig()
+    const isNetwork =
+        options.transport === 'http' ||
+        options.statelessHttp === true ||
+        isEffectiveNetworkTransport(context.runtime)
     const canReuseSynced =
         syncedState?.rawConfig === liveConfig &&
+        syncedState.isNetwork === isNetwork &&
         customToolHandlerConfig.briefingConfig === syncedState.liveBriefing
     const liveBriefing = canReuseSynced
         ? syncedState.liveBriefing
-        : resolveActiveBriefingConfig(
-              liveConfig.briefingConfig,
-              context.allowedIoRoots,
-              undefined,
-              options.transport === 'http' ||
-                  options.statelessHttp === true ||
-                  context.runtime.networkTransport
-          )
+        : resolveActiveBriefingConfig(liveConfig.briefingConfig, context.allowedIoRoots, undefined, isNetwork)
     if (!canReuseSynced) {
         syncLiveHandlerConfig(customToolHandlerConfig, liveConfig, options, liveBriefing)
         if (syncedState !== undefined) {
             syncedState.rawConfig = liveConfig
             syncedState.liveBriefing = liveBriefing
+            syncedState.isNetwork = isNetwork
         }
     }
     return liveBriefing
@@ -343,7 +346,7 @@ function dispatchUnknownToolWithNonce(
     const isNetwork =
         options.transport === 'http' ||
         options.statelessHttp === true ||
-        context.runtime.networkTransport
+        isEffectiveNetworkTransport(context.runtime)
     const hasNonce = isValidFenceNonce(existingUnknownCtx?.fenceNonce)
     const hasNet = !isNetwork || existingUnknownCtx?.networkTransport === true
     return hasNonce && hasNet
@@ -395,7 +398,7 @@ async function executeInterceptedToolCall(
         const isNetwork =
             options.transport === 'http' ||
             options.statelessHttp === true ||
-            context.runtime.networkTransport
+            isEffectiveNetworkTransport(context.runtime)
         if (params !== undefined && healingEnabled) {
             const healError = healIncomingToolCallParams(params, options, liveBriefing, isNetwork)
             if (healError !== undefined) return healError
@@ -450,15 +453,18 @@ export function attachCallToolInterceptor(
     const originalHandler = requestHandlers?.get('tools/call')
     if (originalHandler === undefined || requestHandlers === undefined) return
     const initialConfig = context.configManager.getConfig()
+    const initialIsNetwork =
+        options.transport === 'http' ||
+        options.statelessHttp === true ||
+        isEffectiveNetworkTransport(context.runtime)
     const syncedState: SyncedCallConfigState = {
         rawConfig: initialConfig,
+        isNetwork: initialIsNetwork,
         liveBriefing: resolveActiveBriefingConfig(
             initialConfig.briefingConfig,
             context.allowedIoRoots,
             undefined,
-            options.transport === 'http' ||
-                options.statelessHttp === true ||
-                context.runtime.networkTransport
+            initialIsNetwork
         ),
     }
 

@@ -1,14 +1,25 @@
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { sanitizeAuditEntryForEgress } from '../../src/audit/audit-resource.js'
 import { extractAuditScopeFromPromptArgs } from '../../src/audit/audit-query-helpers.js'
 import { notInTagCteSql } from '../../src/database/sqlite-adapter/graph-pivots-signals.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/briefing-config.js'
+import { loadActivePr } from '../../src/handlers/resources/core/briefing/github-section-settle.js'
 import { stripMarkdownLinksOutsideBackticks } from '../../src/handlers/resources/core/briefing/preview-markdown-helpers.js'
+import { resolveBriefingScope } from '../../src/handlers/resources/core/briefing/scope-resolver.js'
+import { isAutonomousShimBlockedByFilter } from '../../src/handlers/tools/dummy-filter-helpers.js'
+import { handleSubscribeRequest } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
 import { mapResourceReadError } from '../../src/server/resource-query-registration.js'
 import { ValidationError } from '../../src/types/errors.js'
 import { deriveEffectiveConfig } from '../../src/utils/config-manager-deriver.js'
 import { createInitialConfigState } from '../../src/utils/config-manager-layers.js'
 import { reduceFileReload } from '../../src/utils/config-manager-reducer.js'
+import { planRuntimeUpdate } from '../../src/utils/config-manager-update-reducer.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
+import { ConfigResolver } from '../../src/utils/config-resolver.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
 
 describe('Session briefing fresh audit regressions', () => {
@@ -98,5 +109,125 @@ describe('Session briefing fresh audit regressions', () => {
         expect(() => {
             notInTagCteSql('m; DROP TABLE x' as never, 'noise_tags')
         }).toThrow(/Disallowed tag CTE identifier/)
+    })
+
+    it('does not shadow hot-reloaded projectRegistry edits after briefing update (F1)', () => {
+        const initialReg = { alpha: { path: 'C:\\repo\\alpha', project_number: 1 } }
+        const state = createInitialConfigState(
+            { briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: initialReg } },
+            { projectRegistry: initialReg }
+        )
+        const updated = planRuntimeUpdate(
+            state,
+            {
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    commitCount: 9,
+                    projectRegistry: initialReg,
+                },
+            },
+            false
+        )
+        expect(updated.fallbackInMemoryState.runtime.runtimeVisibleRegistry).toBeUndefined()
+
+        const withOverride = {
+            ...updated.fallbackInMemoryState,
+            runtime: {
+                ...updated.fallbackInMemoryState.runtime,
+                runtimeVisibleRegistry: initialReg,
+            },
+        }
+        const reloaded = reduceFileReload(withOverride, {
+            projectRegistry: { beta: { path: 'C:\\repo\\beta', project_number: 2 } },
+        })
+        expect(reloaded.nextState.runtime.runtimeVisibleRegistry).toBeUndefined()
+        expect(deriveEffectiveConfig(reloaded.nextState).visibleProjectRegistry).toHaveProperty('beta')
+        expect(deriveEffectiveConfig(reloaded.nextState).visibleProjectRegistry).not.toHaveProperty('alpha')
+    })
+
+    it('blocks restricted out-of-sandbox slug in resolveExplicitBriefingTarget over network transport (F2)', () => {
+        const res = resolveBriefingScope(
+            {
+                runtime: { networkTransport: true },
+                isRestrictedNetworkProjectSlug: (slug: string) => slug === 'secret-repo',
+            } as never,
+            { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: {} },
+            'secret-repo',
+            { pinSession: false }
+        )
+        expect(res.unresolvedRepo).toBe('secret-repo')
+        expect(res.activeWorkspaceId).toBeUndefined()
+    })
+
+    it('scrubs host filesystem paths from audit egress entries (F3)', () => {
+        const entry = sanitizeAuditEntryForEgress({
+            timestamp: '2026-12-25T00:00:00.000Z',
+            tool: 'read_resource',
+            success: false,
+            error: "ENOENT: open 'C:\\Users\\alice\\secret\\db.sqlite' and /var/lib/app/secrets.db",
+            args: { path: 'C:\\Users\\alice\\private.txt' },
+        } as never)
+        expect(entry.error).toContain('&lt;sanitized_path&gt;')
+        expect(entry.error).not.toContain('alice')
+        expect(entry.error).not.toContain('/var/lib/app/secrets.db')
+    })
+
+    it('fails closed on sessionless subscribe under ALS RequestContext.networkTransport (F4)', () => {
+        expect(() => {
+            requestContextStorage.run({ networkTransport: true }, () => {
+                handleSubscribeRequest(
+                    {} as never,
+                    {
+                        runtime: { networkTransport: false },
+                        configManager: { getConfig: () => ({ briefingConfig: { ...DEFAULT_BRIEFING_CONFIG } }) },
+                    } as never,
+                    { transport: 'stdio', statelessHttp: false } as never,
+                    'memory://health',
+                    {}
+                )
+            })
+        }).toThrow(/active stateful MCP session/i)
+    })
+
+    it('treats config-file null as unset in ConfigResolver.resolve (F7)', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-f7-'))
+        const cfgPath = path.join(tmpDir, 'config.json')
+        try {
+            fs.writeFileSync(cfgPath, JSON.stringify({ auditLog: null }), 'utf8')
+            const resolver = new ConfigResolver(
+                { getOptionValueSource: () => 'default' } as never,
+                { auditLog: undefined },
+                cfgPath,
+                { skipEnvFiles: true, env: {} }
+            )
+            const val = resolver.resolve('auditLog', undefined, (raw) => {
+                if (typeof raw !== 'string') throw new Error(`expected string, got ${typeof raw}`)
+                return raw
+            })
+            expect(val).toBeUndefined()
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('ignores closed/merged PRs when selecting active PR for local branch (F10)', async () => {
+        const pr = await loadActivePr(
+            {} as never,
+            'owner',
+            'repo',
+            [{ number: 12, state: 'MERGED', headRef: 'feat/x', title: 'Old' } as never],
+            'feat/x',
+            { includeCopilot: false, includeCi: false }
+        )
+        expect(pr).toBeUndefined()
+    })
+
+    it('blocks get_prompt shims when specific prompt name is excluded by filter (O1)', () => {
+        const blocked = isAutonomousShimBlockedByFilter(
+            'get_prompt',
+            'optimize-journal',
+            parseToolFilter('-optimize-journal')
+        )
+        expect(blocked).toBe(true)
     })
 })
