@@ -279,22 +279,7 @@ export interface OptimizeWorkflowBodyInput {
     mandatoryReport: string
 }
 
-export function buildOptimizeWorkflowBody(input: OptimizeWorkflowBodyInput): string {
-    const {
-        targetDimension,
-        optionCHeading,
-        targetProject,
-        limitDisplay,
-        autoPruneArg,
-        mandatoryReport,
-    } = input
-    const scopeLabel =
-        targetProject !== undefined && targetProject !== ''
-            ? fenceNonCanonicalRefOrKey(targetProject)
-            : 'all projects'
-    return `## Workflow Execution Options
-
-### Option A: Quick Health & Priority Workspace Unassigned Audit (Executed Automatically)
+const OPTIMIZE_WORKFLOW_OPTIONS_AB_STATIC = `### Option A: Quick Health & Priority Workspace Unassigned Audit (Executed Automatically)
 1. **Safety Backup & Retention**: Inspect \`memory://health\` first to check whether \`teamDatabase.configured\` is \`true\`. Call \`backup_journal\` and \`cleanup_backups({ keep_count: 15 })\` before any mutations (abort if backup creation fails); when \`teamDatabase.configured\` is \`true\`, also call \`team_backup\` (\`mj.team.teamBackup({})\`).
 2. **Priority Zero-Tolerance Unassigned & Default Scan & Auto-Repair**:
    - Run \`mj.admin.getConsolidationPlan({ workspace_id: '*', older_than_days: 14, orphan_window_days: 14, sample_limit: 20 })\` in a \`readonly: true\` call first to surface \`scopeMismatches\`, \`nonPrimaryTypes\`, \`failedNonZeroTrust\`, \`compactionBacklog\`, \`recentOrphans\`, \`synonymTagGroups\`, \`anchorBacklog\`, and \`auditLedgerHealth\` (reserve fallback \`getRecentEntries\` for archived history).
@@ -317,7 +302,24 @@ export function buildOptimizeWorkflowBody(input: OptimizeWorkflowBodyInput): str
      - *Scope rules*: Do **NOT** pass \`readonly: true\` on \`mj_execute_code\` when calling \`checkEntryStaleness\` (it persists refreshed statuses). Pass \`workspace_id: '*'\` on inner \`getEntryById\`, and concrete \`workspace_id\` + \`project_number\` on \`linkEntries\` (never \`'*'\`).
    - **Audit-Trust Ledger Hygiene**: Run \`mj.git.listAuditRuns({ workspace_id: '*', limit: 500 })\` alongside \`mj.admin.listProjects({})\`:
      - *Repair drift*: Canonicalize rogue/unconfigured \`audit_kind\` slugs outside Big Four + each repo's \`audit_profile\` (and \`tier\`) when an unambiguous registered slug exists, and fix drifted \`project_number\` or unregistered \`workspace_id\` rows.
-     - *Surface gaps*: Flag configured \`audit_profile\` slugs with \`0\` runs and workspaces where \`mj.git.getAuditTrust\` reports \`critical_blocker: true\` in Part 5 (\`CMS-04\` Handoff).
+     - *Surface gaps*: Flag configured \`audit_profile\` slugs with \`0\` runs and workspaces where \`mj.git.getAuditTrust\` reports \`critical_blocker: true\` in Part 5 (\`CMS-04\` Handoff).`
+
+export function buildOptimizeWorkflowBody(input: OptimizeWorkflowBodyInput): string {
+    const {
+        targetDimension,
+        optionCHeading,
+        targetProject,
+        limitDisplay,
+        autoPruneArg,
+        mandatoryReport,
+    } = input
+    const scopeLabel =
+        targetProject !== undefined && targetProject !== ''
+            ? fenceNonCanonicalRefOrKey(targetProject)
+            : 'all projects'
+    return `## Workflow Execution Options
+
+${OPTIMIZE_WORKFLOW_OPTIONS_AB_STATIC}
 2. **Quality Dimension Audit (\`${targetDimension}\`)**:
    - \`unassigned\`: Audit only unassigned or default workspace entries.
    - \`relationships\`: Audit only orphan entries lacking graph anchors.

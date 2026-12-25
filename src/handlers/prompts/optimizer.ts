@@ -321,37 +321,16 @@ function buildOptimizePromptResponse(params: {
         params.targetProject !== undefined && params.targetProject !== ''
             ? ` | **Target Project**: \`${fenceNonCanonicalRefOrKey(params.targetProject)}\``
             : ''
-    const limitDisplay =
-        params.entryLimit === 0 ? '0 (Unlimited / All Time)' : String(params.entryLimit)
-    const limitText = ` | **Entry Limit**: \`${limitDisplay}\``
-    const autoRunText = params.autoRun ? ` | **Auto-Run**: \`true\`` : ''
-    const executionBanner = buildExecutionBanner(
-        params.isAutonomousFull,
-        params.autoRun,
-        params.targetProject,
-        limitDisplay
-    )
+    const limitDisplay = params.entryLimit === 0 ? '0 (Unlimited / All Time)' : String(params.entryLimit)
+    const executionBanner = buildExecutionBanner(params.isAutonomousFull, params.autoRun, params.targetProject, limitDisplay)
     const optionCHeading = params.isAutonomousFull
         ? '### Option C: Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Executed Automatically in Full/AutoRun Mode)'
         : '### Comprehensive Multi-Agent Domain Audit & Noise Pruning (Presented to User for Choice)'
     const scanLoopCondition =
-        params.entryLimit === 0
-            ? 'for (let _page = 0; _page < 200; _page++)'
-            : `while (processed < ${String(params.entryLimit)})`
-
-    const standardsAndScripts = buildOptimizeStandardsAndScripts(
-        params.targetProject,
-        scanLoopCondition,
-        params.mjProjectNumber
-    )
+        params.entryLimit === 0 ? 'for (let _page = 0; _page < 200; _page++)' : `while (processed < ${String(params.entryLimit)})`
+    const standardsAndScripts = buildOptimizeStandardsAndScripts(params.targetProject, scanLoopCondition, params.mjProjectNumber)
     const workflowOptions = buildOptimizeWorkflowOptionsSection(
-        params.targetDimension,
-        optionCHeading,
-        params.targetProject,
-        limitDisplay,
-        params.isAutonomousFull,
-        params.autoRun,
-        params.targetScope
+        params.targetDimension, optionCHeading, params.targetProject, limitDisplay, params.isAutonomousFull, params.autoRun, params.targetScope
     )
 
     return {
@@ -364,7 +343,7 @@ function buildOptimizePromptResponse(params: {
 
 You are executing the guided workflow for intelligently pruning, verifying, consolidating, and auditing the global memory journal database. Every operation uses soft-deletion or archival as a safe first pass.
 
-**Requested Mode**: \`${params.mode}\` | **Quality Dimension**: \`${params.targetDimension}\`${targetProjectText}${limitText}${autoRunText}
+**Requested Mode**: \`${params.mode}\` | **Quality Dimension**: \`${params.targetDimension}\`${targetProjectText} | **Entry Limit**: \`${limitDisplay}\`${params.autoRun ? ' | **Auto-Run**: `true`' : ''}
 
 ${params.statsSnippet}
 

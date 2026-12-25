@@ -632,5 +632,34 @@ describe('Registration Helpers', () => {
                 registerSpy.mockRestore()
             }
         })
+
+        it('emits ttlMs: 0 in cacheHint when cacheScope is none even if ttlMs is omitted or positive', () => {
+            const server = new McpServer({ name: 'test', version: '1.0' })
+            server.registerResource = vi.fn()
+            registerResources(
+                server,
+                [
+                    {
+                        name: 'no-cache-test',
+                        uri: 'memory://no-cache-test',
+                        annotations: { cacheScope: 'none' },
+                    },
+                    {
+                        name: 'no-cache-override-test',
+                        uri: 'memory://no-cache-override-test',
+                        annotations: { cacheScope: 'none', ttlMs: 60_000 },
+                    },
+                ],
+                vi.fn()
+            )
+            const meta1 = vi.mocked(server.registerResource).mock.calls[0]?.[2] as
+                | { cacheHint?: { ttlMs?: number; cacheScope?: string } }
+                | undefined
+            const meta2 = vi.mocked(server.registerResource).mock.calls[1]?.[2] as
+                | { cacheHint?: { ttlMs?: number; cacheScope?: string } }
+                | undefined
+            expect(meta1?.cacheHint).toEqual({ ttlMs: 0, cacheScope: 'private' })
+            expect(meta2?.cacheHint).toEqual({ ttlMs: 0, cacheScope: 'private' })
+        })
     })
 })

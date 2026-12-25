@@ -23,12 +23,13 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-24-audit-pass208'
+export const AUDIT_PROMPT_REVISION = '2026-12-25-audit-pass209'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
     placeholder?: '{target}' | '{topic}'
     actionVerb?: 'Audit' | 'Review'
+    workflowNoun?: 'audit' | 'review' | 'build'
 }
 
 export function buildSharedAuditPreamble(
@@ -40,6 +41,7 @@ export function buildSharedAuditPreamble(
     const labelLower = label.toLowerCase()
     const placeholder = options?.placeholder ?? '{target}'
     const actionVerb = options?.actionVerb ?? 'Audit'
+    const workflowNoun = options?.workflowNoun ?? (actionVerb === 'Review' ? 'review' : 'audit')
     return `Prompt revision: ${AUDIT_PROMPT_REVISION}.
 ${label}: ${target}
 
@@ -47,7 +49,7 @@ If the ${labelLower} is '${placeholder}', determine it from the user's request. 
 
 This prompt is shared by every project. ${actionVerb} the repository the user named. Do not assume it is memory-journal-mcp or copy this server's directory layout, commit script, or normalizer filenames onto another codebase; discover them in the ${labelLower}.
 
-If \`memory://briefing/{repo}\` cannot be read, continue the audit (and use \`memory://agent-context/{repo}\` rather than bare \`memory://agent-id\` for mid-task recovery in multi-project setups). Record the resource failure.`
+If \`memory://briefing/{repo}\` cannot be read, continue the ${workflowNoun} (and use \`memory://agent-context/{repo}\` rather than bare \`memory://agent-id\` for mid-task recovery in multi-project setups). Record the resource failure.`
 }
 
 export interface AuditPromptBodyContext {

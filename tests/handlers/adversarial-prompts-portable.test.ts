@@ -242,6 +242,11 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
         expect(codeMapText).not.toContain('AUDIT_PROMPT_REVISION')
         expect(codeMapText).toContain('`CM*`')
 
+        const buildSkillRes = await getPrompt('adversarial-build-skill', { target: 'example-skill' }, mockDb)
+        const buildSkillText = buildSkillRes.messages[0]?.content.text ?? ''
+        expect(buildSkillText).toContain('continue the build')
+        expect(buildSkillText).not.toContain('continue the audit')
+
         const onboardRes = await getPrompt('onboard-audit', { audit_kind: 'custom-audit' }, mockDb)
         const onboardText = onboardRes.messages[0]?.content.text ?? ''
         expect(onboardText).not.toContain('AUDIT_PROMPT_REVISION')

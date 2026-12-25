@@ -51,6 +51,21 @@ describe('load-briefing prompt', () => {
             const text = await runPrompt()
             expect(text).toContain('**Active**: core-platform (#16)')
         })
+
+        it('handles undefined args without throwing TypeError', async () => {
+            const def = getLoadBriefingPromptDefinitions().find((d) => d.name === 'load-briefing')
+            if (!def) throw new Error('load-briefing prompt not registered')
+            const result = await def.handler(
+                undefined as unknown as Record<string, string>,
+                undefined,
+                undefined,
+                undefined,
+                config
+            )
+            const first = result.messages[0]
+            if (first?.content.type !== 'text') throw new Error('Expected a text message')
+            expect(first.content.text).toContain('| Project # | Name | Path |')
+        })
     })
 
     describe('resolution', () => {

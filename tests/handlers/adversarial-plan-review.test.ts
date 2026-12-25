@@ -31,8 +31,12 @@ describe('adversarial-plan-review prompt', () => {
         fs.rmSync(tempDir, { recursive: true, force: true })
     })
 
-    it('matches AUDIT_PROMPT_REVISION', () => {
+    it('matches AUDIT_PROMPT_REVISION and derives review workflow noun in shared preamble', async () => {
         expect(PLAN_REVIEW_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
+        const res = await getPrompt('adversarial-plan-review', { topic: 'auth' }, db)
+        const text = res.messages[0]?.content.text ?? ''
+        expect(text).toContain('continue the review')
+        expect(text).not.toContain('continue the audit')
     })
 
     it('renders light depth with Correctness and Security shift-left gates only', async () => {

@@ -86,7 +86,7 @@ const skillBuild = buildAuditPromptDefinition({
     copilotCommand: (t) =>
         `gh copilot -- -p "Evaluate the agent skill at ${t} for trigger reliability, safety gates, and frontmatter compliance. When viewing or reading files, always provide the 'path' parameter correctly." --allow-all`,
     body: ({ target, copilotInstruction, priorAuditSection }) => `# Adversarial Skill Builder
-${buildSharedAuditPreamble(target, 'skill (existing path to refine, or a new skill name and purpose to create)')}
+${buildSharedAuditPreamble(target, 'skill (existing path to refine, or a new skill name and purpose to create)', { workflowNoun: 'build' })}
 
 This prompt supplements \`adversarial-audit-skill\`: that prompt researches and audits an existing skill, while this one guides authoring, refining, and trigger-tuning a skill to portable 2026 Agent Skills (\`agentskills.io\`) standards. Discover the target repository's skill roots, manifest, and validator instead of assuming a layout.
 

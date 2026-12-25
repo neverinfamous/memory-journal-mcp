@@ -240,11 +240,11 @@ function buildBriefingLoadErrorResponse(
 }
 
 function handleLoadBriefingPrompt(
-    args: Record<string, string>,
+    args: Record<string, string> | undefined,
     briefingConfig?: BriefingConfig,
     runtime?: object | null
 ): { messages: PromptMessage[] } {
-    const projectsArg = args['projects']
+    const projectsArg = args?.['projects']
     const requestedProjects = projectsArg
         ? projectsArg
               .split(',')

@@ -175,8 +175,9 @@ function buildResourceRegistrationMeta(
 
     let cacheHint: { ttlMs?: number; cacheScope?: 'public' | 'private' } | undefined
     if (rawAnn?.ttlMs !== undefined || rawAnn?.cacheScope !== undefined) {
+        const resolvedTtlMs = rawAnn.cacheScope === 'none' ? 0 : rawAnn.ttlMs
         cacheHint = {
-            ...(rawAnn.ttlMs !== undefined ? { ttlMs: rawAnn.ttlMs } : {}),
+            ...(resolvedTtlMs !== undefined ? { ttlMs: resolvedTtlMs } : {}),
             cacheScope: rawAnn.cacheScope === 'global' ? 'public' : 'private',
         }
     }
