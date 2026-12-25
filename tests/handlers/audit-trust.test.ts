@@ -1033,21 +1033,21 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         ]
         for (const c of cases) {
             const registry = {
-                adamic: c.audit_profile !== undefined
-                    ? { path: '/repo/adamic', audit_profile: [...c.audit_profile] }
-                    : { path: '/repo/adamic' },
+                'test-ws': c.audit_profile !== undefined
+                    ? { path: '/repo/test-ws', audit_profile: [...c.audit_profile] }
+                    : { path: '/repo/test-ws' },
             }
             const effective = resolveEffectiveAuditProfile(c.audit_profile)
             expect(effective.length).toBeGreaterThan(0)
             for (const slug of effective) {
-                expect(() => assertAllowedAuditKind(slug, 'adamic', registry)).not.toThrow()
+                expect(() => assertAllowedAuditKind(slug, 'test-ws', registry)).not.toThrow()
             }
-            expect(() => assertAllowedAuditKind('observability', 'adamic', registry)).toThrow(/observability-audit/)
-            expect(() => assertAllowedAuditKind('doc', 'adamic', registry)).toThrow(/doc-audit/)
-            expect(() => assertAllowedAuditKind('code-quality-audit', 'adamic', registry)).toThrow(/Did you mean 'code-quality'\?/)
-            expect(() => assertAllowedAuditKind('comments-audit', 'adamic', registry)).toThrow(/Did you mean 'comments'\?/)
-            expect(() => assertAllowedAuditKind('performance-audit', 'adamic', registry)).toThrow(/Did you mean 'performance'\?/)
-            expect(() => assertAllowedAuditKind('security-audit', 'adamic', registry)).toThrow(/Did you mean 'security'\?/)
+            expect(() => assertAllowedAuditKind('observability', 'test-ws', registry)).toThrow(/observability-audit/)
+            expect(() => assertAllowedAuditKind('doc', 'test-ws', registry)).toThrow(/doc-audit/)
+            expect(() => assertAllowedAuditKind('code-quality-audit', 'test-ws', registry)).toThrow(/Did you mean 'code-quality'\?/)
+            expect(() => assertAllowedAuditKind('comments-audit', 'test-ws', registry)).toThrow(/Did you mean 'comments'\?/)
+            expect(() => assertAllowedAuditKind('performance-audit', 'test-ws', registry)).toThrow(/Did you mean 'performance'\?/)
+            expect(() => assertAllowedAuditKind('security-audit', 'test-ws', registry)).toThrow(/Did you mean 'security'\?/)
         }
     })
 
