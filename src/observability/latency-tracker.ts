@@ -83,6 +83,12 @@ export class LatencyTracker {
     private readonly maxTools: number
 
     constructor(maxSamplesPerTool = 1000, maxTools = 1000) {
+        if (!Number.isSafeInteger(maxSamplesPerTool) || maxSamplesPerTool < 1) {
+            throw new RangeError('maxSamplesPerTool must be a positive safe integer')
+        }
+        if (!Number.isSafeInteger(maxTools) || maxTools < 1) {
+            throw new RangeError('maxTools must be a positive safe integer')
+        }
         this.maxSamplesPerTool = maxSamplesPerTool
         this.maxTools = maxTools
     }

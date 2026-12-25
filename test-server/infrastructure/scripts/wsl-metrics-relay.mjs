@@ -74,7 +74,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname !== '/metrics' && pathname !== '/health') {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Not Found');
+        res.end(method === 'HEAD' ? undefined : 'Not Found');
         return;
     }
 

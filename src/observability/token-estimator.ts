@@ -214,7 +214,7 @@ export function getSerializedPayloadJson(payload: unknown): string {
 // Injection Helper
 
 const TOKEN_EMPTY_META_ESTIMATE = Math.ceil(
-    Buffer.byteLength('{"_meta":{"tokenEstimate":0}}', 'utf8') / BYTES_PER_TOKEN_JSON
+    Buffer.byteLength('{}', 'utf8') / BYTES_PER_TOKEN_JSON
 )
 const TOKEN_EMPTY_META_JSON = `{"_meta":{"tokenEstimate":${String(TOKEN_EMPTY_META_ESTIMATE)}}}`
 const TOKEN_EXISTING_META_NEEDLE = `"tokenEstimate":"${TOKEN_ESTIMATE_SENTINEL}"`

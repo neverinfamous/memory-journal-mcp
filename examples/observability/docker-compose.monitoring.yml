@@ -141,6 +141,7 @@ services:
   alloy:
     image: grafana/alloy:v1.23.0
     container_name: mj-monitoring-alloy
+    user: '1001:1001'
     command: run --server.http.listen-addr=0.0.0.0:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
     restart: unless-stopped
     stop_grace_period: 30s
@@ -151,8 +152,8 @@ services:
     cap_drop:
       - ALL
     tmpfs:
-      - /tmp
-      - /var/lib/alloy
+      - /tmp:uid=1001,gid=1001,mode=0700
+      - /var/lib/alloy:uid=1001,gid=1001,mode=0700
     logging:
       driver: json-file
       options:

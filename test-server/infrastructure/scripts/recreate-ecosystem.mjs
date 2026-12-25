@@ -25,7 +25,7 @@ function resolveDockerCommand() {
         return { cmd: 'docker', prefixArgs: [], shellPrefix: 'docker' };
     }
     try {
-        execFileSync('docker', ['info'], { stdio: 'pipe' });
+        execFileSync('docker', ['info'], { stdio: 'pipe', timeout: 5000 });
         return { cmd: 'docker', prefixArgs: [], shellPrefix: 'docker' };
     } catch {
         return { cmd: 'wsl', prefixArgs: ['--exec', 'docker'], shellPrefix: 'wsl --exec docker' };
@@ -161,7 +161,7 @@ try {
             'set -e',
             'mkdir -p ~/.local/share/memory-journal-mcp ~/.config/systemd/user',
             'cat > ~/.local/share/memory-journal-mcp/wsl-metrics-relay.mjs << \'EOF_RELAY\'',
-            relaySource.trimEnd(),
+            relaySource.replace(/\r\n/g, '\n').trimEnd(),
             'EOF_RELAY',
             'DOCKER0_IP=$(ip -4 addr show docker0 2>/dev/null | awk \'/inet / {split($2,a,"/"); print a[1]; exit}\')',
             'RELAY_HOST=${DOCKER0_IP:-172.17.0.1}',

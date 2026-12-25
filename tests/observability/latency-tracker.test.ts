@@ -12,6 +12,15 @@ describe('LatencyTracker', () => {
         tracker = new LatencyTracker()
     })
 
+    describe('constructor validation', () => {
+        it('throws RangeError for non-positive or non-integer bounds', () => {
+            expect(() => new LatencyTracker(0)).toThrow(RangeError)
+            expect(() => new LatencyTracker(-1)).toThrow(RangeError)
+            expect(() => new LatencyTracker(Number.NaN)).toThrow(RangeError)
+            expect(() => new LatencyTracker(10, 0)).toThrow(RangeError)
+        })
+    })
+
     describe('record()', () => {
         it('maintains sorted order after random insertions', () => {
             const values = [42, 7, 99, 1, 55, 23, 88, 3, 67, 15]

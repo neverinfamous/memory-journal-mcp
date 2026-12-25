@@ -163,4 +163,15 @@ describe('injectTokenEstimate', () => {
             expect((meta['tokenEstimate'] as number) >= 0).toBe(true)
         }
     })
+
+    it('returns deterministic tokenEstimate 1 for empty objects with or without prior cache population', () => {
+        const uncached = {}
+        const cached = {}
+        expect(estimatePayloadTokens(cached)).toBe(1)
+
+        const uncachedRes = injectTokenEstimate(uncached) as { _meta: { tokenEstimate: number } }
+        const cachedRes = injectTokenEstimate(cached) as { _meta: { tokenEstimate: number } }
+        expect(uncachedRes._meta.tokenEstimate).toBe(1)
+        expect(cachedRes._meta.tokenEstimate).toBe(1)
+    })
 })
