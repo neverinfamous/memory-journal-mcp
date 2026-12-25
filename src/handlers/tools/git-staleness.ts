@@ -155,7 +155,8 @@ function collectStalenessTargetsForWorkspace(
     rawProj: number | undefined,
     resolvedEntryId: number | undefined,
     maxRecentEntries = 20,
-    sessionId?: string
+    sessionId?: string,
+    statusFilter?: StalenessStatusFilter
 ): { id: number; timestamp: string }[] {
     if (resolvedEntryId !== undefined) {
         const isWildcard = rawWs?.trim() === '*'
@@ -168,7 +169,13 @@ function collectStalenessTargetsForWorkspace(
     }
     const projectNumber = typeof rawProj === 'number' ? rawProj : undefined
     if (typeof db.getRecentAnchoredEntries === 'function') {
-        return db.getRecentAnchoredEntries(maxRecentEntries, wsId, projectNumber, sessionId)
+        return db.getRecentAnchoredEntries(
+            maxRecentEntries,
+            wsId,
+            projectNumber,
+            sessionId,
+            statusFilter
+        )
     }
     const { entries: recent } = db.getRecentEntries(maxRecentEntries, undefined, undefined, undefined, false, wsId, projectNumber)
     const trimmedSession = sessionId !== undefined && sessionId.trim() !== '' ? sessionId.trim() : undefined
@@ -283,7 +290,14 @@ export async function evaluateWorkspaceAnchors(
         preResolvedTargets !== undefined
             ? [...preResolvedTargets]
             : collectStalenessTargetsForWorkspace(
-                  db, wsId, rawWs, rawProj, resolvedEntryId, maxRecentEntries ?? 20, sessionId
+                  db,
+                  wsId,
+                  rawWs,
+                  rawProj,
+                  resolvedEntryId,
+                  maxRecentEntries ?? 20,
+                  sessionId,
+                  statusFilter
               )
     const anchorJobs = filterAnchorJobsByStatus(
         buildAnchorJobsForTargets(db, wsId, targets, includeInvalidated),

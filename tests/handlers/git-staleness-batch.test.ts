@@ -128,6 +128,62 @@ describe('check_entry_staleness batch entry_ids and status_filter', () => {
         expect(staleOnly.results[0]?.oldStatus).toBe('stale')
     })
 
+    it('pushes status_filter into SQL so stale entries do not starve pending sweeps under tight limit', async () => {
+        // Older pending entry
+        const pendingEntry = db.createEntry({
+            content: 'Older pending entry',
+            workspaceId: 'ws-a',
+            projectNumber: 1,
+            anchors: [{ anchorPath: 'a.ts', anchorType: 'file' }],
+        })
+        // Newer stale entries that would otherwise fill limit=1 under default stale-first ordering
+        for (let i = 0; i < 3; i++) {
+            const staleEntry = db.createEntry({
+                content: `Stale entry ${String(i)}`,
+                workspaceId: 'ws-a',
+                projectNumber: 1,
+                anchors: [{ anchorPath: 'b.ts', anchorType: 'file' }],
+            })
+            const a = db.getAnchorsByEntryId(staleEntry.id, 'ws-a')
+            db.updateAnchorStatus(a[0]!.id, 'stale', 'ws-a')
+        }
+
+        // Verify partial index usage on narrowed SQL
+        const nativeDb = db.connection.getNativeDb()
+        const plan = nativeDb
+            .prepare<unknown[], { detail: string }>(
+                `EXPLAIN QUERY PLAN
+                 WITH anchored AS (
+                     SELECT DISTINCT entry_id
+                     FROM entry_anchors
+                     WHERE status = 'pending'
+                 )
+                 SELECT m.id AS id, m.timestamp AS timestamp
+                 FROM anchored a
+                 CROSS JOIN memory_journal m ON m.id = a.entry_id
+                 WHERE m.deleted_at IS NULL AND m.is_archived = 0 AND m.workspace_id = ?
+                 ORDER BY m.timestamp DESC, m.id DESC
+                 LIMIT ?`
+            )
+            .all('ws-a', 1)
+        expect(plan.some((row) => row.detail.includes('idx_entry_anchors_pending'))).toBe(true)
+
+        const pendingRes = (await runCheckEntryStaleness(
+            { workspace_id: 'ws-a', status_filter: 'pending', limit: 1 },
+            makeContext(),
+            async () => 0
+        )) as {
+            success: boolean
+            results: { path: string; oldStatus: string; newStatus: string }[]
+            summary: { checked: number; changed: number }
+        }
+        expect(pendingRes.success).toBe(true)
+        expect(pendingRes.summary.checked).toBe(1)
+        expect(pendingRes.summary.changed).toBe(1)
+        expect(pendingRes.results.map((r) => r.path)).toEqual(['a.ts'])
+        expect(db.getAnchorsByEntryId(pendingEntry.id, 'ws-a')[0]?.status).toBe('valid')
+    })
+
     it('M2-security: nonce-fences tainted anchor_path with markup or control chars while preserving canonical paths', async () => {
         const eTainted = db.createEntry({
             content: 'Tainted anchor',

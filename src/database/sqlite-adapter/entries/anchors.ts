@@ -86,25 +86,74 @@ export function getAnchorsByEntryId(
     return stmt.all(entryId)
 }
 
+function buildRecentAnchoredEntriesSql(
+    joinedClauses: readonly string[],
+    narrowedStatusLiteral: "'pending'" | "'stale'" | undefined
+): string {
+    if (narrowedStatusLiteral !== undefined) {
+        return `WITH anchored AS (
+                     SELECT DISTINCT entry_id
+                     FROM entry_anchors
+                     WHERE status = ${narrowedStatusLiteral}
+                 )
+                 SELECT m.id AS id, m.timestamp AS timestamp
+                 FROM anchored a
+                 CROSS JOIN memory_journal m ON m.id = a.entry_id
+                 WHERE ${joinedClauses.join(' AND ')}
+                 ORDER BY
+                     CASE
+                         WHEN m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7 THEN 0
+                         ELSE 1
+                     END ASC,
+                     m.timestamp DESC,
+                     m.id DESC
+                 LIMIT ?`
+    }
+    return `WITH anchored AS (
+                 SELECT entry_id, MAX(CASE WHEN status = 'stale' THEN 1 ELSE 0 END) AS has_stale
+                 FROM entry_anchors
+                 GROUP BY entry_id
+             )
+             SELECT m.id AS id, m.timestamp AS timestamp
+             FROM anchored a
+             CROSS JOIN memory_journal m ON m.id = a.entry_id
+             WHERE ${joinedClauses.join(' AND ')}
+             ORDER BY
+                 CASE
+                     WHEN a.has_stale = 1 THEN 0
+                     WHEN m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7 THEN 1
+                     ELSE 2
+                 END ASC,
+                 m.timestamp DESC,
+                 m.id DESC
+             LIMIT ?`
+}
+
 /**
  * Select anchored live non-archived entries for batch staleness sweeps so unanchored and
  * `commit-narrative` floods do not push persisted `stale` or high-signal anchored entries out of scope.
+ * [INTENT] When `statusFilter` is `'pending'` or `'stale'`, push the literal status predicate down into
+ * SQLite so partial covering indexes (`idx_entry_anchors_pending` / `idx_entry_anchors_stale`) match
+ * and stale/valid entries never starve `pending` sweeps behind `LIMIT ?`.
  */
 export function getRecentAnchoredEntries(
     context: EntriesSharedContext,
     limit: number,
     workspaceId?: string,
     projectNumber?: number,
-    sessionId?: string
+    sessionId?: string,
+    statusFilter?: 'pending' | 'stale' | 'all'
 ): { id: number; timestamp: string }[] {
     if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
-    const clauses = [
-        'm.deleted_at IS NULL',
-        'm.is_archived = 0',
-        'EXISTS (SELECT 1 FROM entry_anchors ea WHERE ea.entry_id = m.id)',
-    ]
+    const narrowedStatusLiteral =
+        statusFilter === 'pending' ? "'pending'" : statusFilter === 'stale' ? "'stale'" : undefined
+    const existsClause =
+        narrowedStatusLiteral !== undefined
+            ? `EXISTS (SELECT 1 FROM entry_anchors ea WHERE ea.entry_id = m.id AND ea.status = ${narrowedStatusLiteral})`
+            : 'EXISTS (SELECT 1 FROM entry_anchors ea WHERE ea.entry_id = m.id)'
+    const clauses = ['m.deleted_at IS NULL', 'm.is_archived = 0', existsClause]
     const params: unknown[] = []
     if (scopeId !== '*') {
         clauses.push('m.workspace_id = ?')
@@ -133,32 +182,14 @@ export function getRecentAnchoredEntries(
             .all(...params)
     }
 
-    // [INTENT] Drive unscoped/workspace-scoped anchor sweeps from covering index `idx_entry_anchors_entry_status_path`
-    // so sparse-anchor journals do O(A) PK lookups instead of scanning all live `memory_journal` rows with dual EXISTS probes.
-    const joinedClauses = clauses.filter(
-        (c) => c !== 'EXISTS (SELECT 1 FROM entry_anchors ea WHERE ea.entry_id = m.id)'
-    )
+    // [INTENT] Drive unscoped/workspace-scoped anchor sweeps from covering partial indexes
+    // (`idx_entry_anchors_pending` / `idx_entry_anchors_stale` when narrowed, or
+    // `idx_entry_anchors_entry_status_path` when unfiltered) so sparse-anchor journals do O(A) PK lookups.
+    const joinedClauses = clauses.filter((c) => c !== existsClause)
     params.push(limit)
     return db
         .prepare<unknown[], { id: number; timestamp: string }>(
-            `WITH anchored AS (
-                 SELECT entry_id, MAX(CASE WHEN status = 'stale' THEN 1 ELSE 0 END) AS has_stale
-                 FROM entry_anchors
-                 GROUP BY entry_id
-             )
-             SELECT m.id AS id, m.timestamp AS timestamp
-             FROM anchored a
-             CROSS JOIN memory_journal m ON m.id = a.entry_id
-             WHERE ${joinedClauses.join(' AND ')}
-             ORDER BY
-                 CASE
-                     WHEN a.has_stale = 1 THEN 0
-                     WHEN m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7 THEN 1
-                     ELSE 2
-                 END ASC,
-                 m.timestamp DESC,
-                 m.id DESC
-             LIMIT ?`
+            buildRecentAnchoredEntriesSql(joinedClauses, narrowedStatusLiteral)
         )
         .all(...params)
 }

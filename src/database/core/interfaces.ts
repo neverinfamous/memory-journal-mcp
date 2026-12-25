@@ -140,7 +140,8 @@ export interface IDatabaseAdapter
         limit: number,
         workspaceId?: string,
         projectNumber?: number,
-        sessionId?: string
+        sessionId?: string,
+        statusFilter?: 'pending' | 'stale' | 'all'
     ): { id: number; timestamp: string }[]
     getImportanceScoresByIds?(entryIds: number[], workspaceId?: string): Map<number, ImportanceResult>
     getEntryHistory(id: number, workspaceId?: string): EntryRevision[]

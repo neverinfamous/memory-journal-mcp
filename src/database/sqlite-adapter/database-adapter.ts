@@ -190,9 +190,16 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
         limit: number,
         workspaceId?: string,
         projectNumber?: number,
-        sessionId?: string
+        sessionId?: string,
+        statusFilter?: 'pending' | 'stale' | 'all'
     ): { id: number; timestamp: string }[] {
-        return this.entriesMgr.getRecentAnchoredEntries(limit, workspaceId, projectNumber, sessionId)
+        return this.entriesMgr.getRecentAnchoredEntries(
+            limit,
+            workspaceId,
+            projectNumber,
+            sessionId,
+            statusFilter
+        )
     }
 
     getEntriesByIdsIncludeDeleted(ids: number[], workspaceId?: string): Map<number, JournalEntry> {

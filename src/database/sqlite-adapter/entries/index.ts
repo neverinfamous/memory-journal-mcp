@@ -408,14 +408,16 @@ export class EntriesManager {
         limit: number,
         workspaceId?: string,
         projectNumber?: number,
-        sessionId?: string
+        sessionId?: string,
+        statusFilter?: 'pending' | 'stale' | 'all'
     ): { id: number; timestamp: string }[] {
         return getRecentAnchoredEntries(
             this.sharedContext,
             limit,
             workspaceId,
             projectNumber,
-            sessionId
+            sessionId,
+            statusFilter
         )
     }
 
