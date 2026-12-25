@@ -6,14 +6,16 @@ import {
     ValidationError,
 } from '../../types/errors.js'
 import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
-import { logger } from '../../utils/logger.js'
-import { isRecord } from '../../utils/type-guards.js'
+import {
+    mapRowToAuditRun,
+    normalizeCountsInput,
+    normalizeOptionalAuditModel,
+    parseOptionalPositiveInt,
+    rowCoversAllPrefixes,
+} from './audit-runs-helpers.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import type {
-    AuditFindingCounts,
-    AuditRunOutcome,
     AuditRunRecord,
-    AuditRunTier,
     GetLatestAuditRunsOptions,
     ListAuditRunsOptions,
     RecordAuditRunInput,
@@ -25,147 +27,12 @@ import { isMissingTableError } from './schema-errors.js'
 const AUDIT_RUN_COLUMNS =
     'id, workspace_id, project_number, audit_kind, tier, scope_paths_json, head_sha, pass_count, outcome, open_critical, open_high, open_moderate, open_low, fixed_counts_json, entry_id, model, audited_at'
 
-const MAX_AUDIT_MODEL_LENGTH = 128
-const AUDIT_MODEL_CONTROL_RE = /[\p{Cc}\u2028\u2029]/u
-
-function normalizeOptionalAuditModel(raw: string | null | undefined): string | null {
-    if (raw === undefined || raw === null) return null
-    if (typeof raw !== 'string') {
-        throw new ValidationError('model must be a string when provided.')
-    }
-    if (AUDIT_MODEL_CONTROL_RE.test(raw)) {
-        throw new ValidationError('model must not contain control characters or line separators.')
-    }
-    const trimmed = raw.trim()
-    if (trimmed === '') {
-        throw new ValidationError('model cannot be empty or whitespace when provided.')
-    }
-    if (trimmed.length > MAX_AUDIT_MODEL_LENGTH) {
-        throw new ValidationError(`model exceeds maximum length of ${String(MAX_AUDIT_MODEL_LENGTH)} characters.`)
-    }
-    return trimmed
-}
-
 const AUDIT_RUN_COLUMNS_A = AUDIT_RUN_COLUMNS.split(', ').map((c) => `a.${c}`).join(', ')
 const SAFE_SCOPE_ARRAY_SQL = (alias: string): string =>
     `CASE WHEN json_valid(${alias}.scope_paths_json) AND json_type(${alias}.scope_paths_json) = 'array' THEN ${alias}.scope_paths_json ELSE '[]' END`
 const BATCH_LATEST_RUNS_SQL = `WITH top_ids AS MATERIALIZED (SELECT (SELECT r.id FROM audit_runs r WHERE r.workspace_id = w.value AND r.audit_kind = ? ORDER BY r.audited_at DESC, r.id DESC LIMIT 1) AS id FROM json_each(?) w) SELECT ${AUDIT_RUN_COLUMNS_A} FROM top_ids t CROSS JOIN audit_runs a ON a.id = t.id WHERE t.id IS NOT NULL ORDER BY a.workspace_id ASC`
 const BATCH_FULL_SCOPE_SQL = `WITH top_ids AS MATERIALIZED (SELECT (SELECT r.id FROM audit_runs r WHERE r.workspace_id = w.value AND r.audit_kind = ? AND (r.scope_paths_json = '["*"]' OR EXISTS (SELECT 1 FROM json_each(${SAFE_SCOPE_ARRAY_SQL('r')}) je WHERE je.type = 'text' AND je.value = '*')) ORDER BY r.audited_at DESC, r.id DESC LIMIT 1) AS id FROM json_each(?) w) SELECT ${AUDIT_RUN_COLUMNS_A} FROM top_ids t CROSS JOIN audit_runs a ON a.id = t.id WHERE t.id IS NOT NULL ORDER BY a.workspace_id ASC`
 const CUSTOM_FULL_SCOPE_CANDIDATES_SQL = `SELECT ${AUDIT_RUN_COLUMNS} FROM audit_runs WHERE audit_kind = ? AND workspace_id = ? ORDER BY audited_at DESC, id DESC LIMIT 200`
-
-function rowCoversAllPrefixes(scopePaths: readonly string[], prefixes: readonly string[]): boolean {
-    let hasWildcard = false
-    const normalized: string[] = []
-    for (const raw of scopePaths) {
-        if (raw === '*') { hasWildcard = true; break }
-        normalized.push(raw.replace(/\\/g, '/').replace(/\/+$/, ''))
-    }
-    if (hasWildcard) return true
-    for (const req of prefixes) {
-        if (!normalized.some((s) => s === req || (s !== '' && req.startsWith(`${s}/`)))) return false
-    }
-    return true
-}
-
-function parseOptionalPositiveInt(value: number | null | undefined, fieldName: string): number | null {
-    if (value === undefined || value === null) return null
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
-        throw new ValidationError(`${fieldName} must be a positive safe integer`)
-    }
-    return value
-}
-
-function normalizeFindingCount(val: unknown): number {
-    return typeof val === 'number' && Number.isSafeInteger(val) && val >= 0 ? val : 0
-}
-
-function normalizeCountsInput(raw?: Partial<AuditFindingCounts> | null, strict = false): AuditFindingCounts {
-    const parse = (v: unknown, k: string): number => {
-        if (strict && v !== undefined && !(typeof v === 'number' && Number.isSafeInteger(v) && v >= 0)) {
-            throw new ValidationError(`open_counts.${k} must be a non-negative safe integer`)
-        }
-        return normalizeFindingCount(v)
-    }
-    return { critical: parse(raw?.critical, 'critical'), high: parse(raw?.high, 'high'), moderate: parse(raw?.moderate, 'moderate'), low: parse(raw?.low, 'low') }
-}
-
-function parseScopePathsJson(raw: unknown): string[] {
-    if (typeof raw !== 'string' || raw === '') return []
-    try {
-        const parsed: unknown = JSON.parse(raw)
-        if (!Array.isArray(parsed)) return []
-        return parsed.filter((item): item is string => typeof item === 'string' && item !== '')
-    } catch (err: unknown) {
-        logger.debug('Failed to parse audit_runs.scope_paths_json; returning empty list', {
-            module: 'AuditRuns',
-            error: err instanceof Error ? err.message : String(err),
-        })
-        return []
-    }
-}
-
-function parseFixedCountsJson(raw: unknown): AuditFindingCounts | null {
-    if (typeof raw !== 'string' || raw === '') return null
-    try {
-        const parsed: unknown = JSON.parse(raw)
-        if (!isRecord(parsed)) return null
-        return {
-            critical: normalizeFindingCount(parsed['critical']),
-            high: normalizeFindingCount(parsed['high']),
-            moderate: normalizeFindingCount(parsed['moderate']),
-            low: normalizeFindingCount(parsed['low']),
-        }
-    } catch (err: unknown) {
-        logger.debug('Failed to parse audit_runs.fixed_counts_json; returning null', {
-            module: 'AuditRuns',
-            error: err instanceof Error ? err.message : String(err),
-        })
-        return null
-    }
-}
-
-function mapRowToAuditRun(row: Record<string, unknown>): AuditRunRecord {
-    const tierRaw = row['tier']
-    const tier: AuditRunTier =
-        tierRaw === 'core' || tierRaw === 'supplementary' || tierRaw === 'domain'
-            ? tierRaw
-            : 'supplementary'
-    const outcomeRaw = row['outcome']
-    const outcome: AuditRunOutcome =
-        outcomeRaw === 'converged' || outcomeRaw === 'passed' || outcomeRaw === 'findings_open'
-            ? outcomeRaw
-            : 'findings_open'
-    return {
-        id: Number(row['id']),
-        workspaceId: String(row['workspace_id']),
-        projectNumber:
-            typeof row['project_number'] === 'number' && Number.isSafeInteger(row['project_number'])
-                ? row['project_number']
-                : null,
-        auditKind: String(row['audit_kind']),
-        tier,
-        scopePaths: parseScopePathsJson(row['scope_paths_json']),
-        headSha: String(row['head_sha']),
-        passCount: Number(row['pass_count']),
-        outcome,
-        openCounts: {
-            critical: normalizeFindingCount(row['open_critical']),
-            high: normalizeFindingCount(row['open_high']),
-            moderate: normalizeFindingCount(row['open_moderate']),
-            low: normalizeFindingCount(row['open_low']),
-        },
-        fixedCounts: parseFixedCountsJson(row['fixed_counts_json']),
-        entryId:
-            typeof row['entry_id'] === 'number' && Number.isSafeInteger(row['entry_id'])
-                ? row['entry_id']
-                : null,
-        model:
-            typeof row['model'] === 'string' && row['model'].trim() !== ''
-                ? row['model']
-                : null,
-        auditedAt: String(row['audited_at']),
-    }
-}
 
 export class AuditRunsManager {
     private readonly db: IDatabaseConnection
@@ -213,10 +80,10 @@ export class AuditRunsManager {
         }
         const workspaceId = input.workspaceId.trim()
         const nativeDb = this.requireNativeDb()
-        const openCounts = normalizeCountsInput(input.openCounts, true)
+        const openCounts = normalizeCountsInput(input.openCounts, true, 'open_counts')
         const fixedJson =
             input.fixedCounts !== undefined && input.fixedCounts !== null
-                ? JSON.stringify(normalizeCountsInput(input.fixedCounts))
+                ? JSON.stringify(normalizeCountsInput(input.fixedCounts, true, 'fixed_counts'))
                 : null
         const scopePathsJson = JSON.stringify([...input.scopePaths])
         const auditedAt =

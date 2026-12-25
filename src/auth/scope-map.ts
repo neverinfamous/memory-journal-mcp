@@ -162,27 +162,37 @@ export function normalizePromptAliasForScope(name: string): string {
         .toLowerCase()
 }
 
+export function isTeamResourceUri(normalizedTarget: string): boolean {
+    const lowerTarget = normalizedTarget.toLowerCase()
+    return (
+        lowerTarget === 'memory://team' ||
+        lowerTarget.startsWith('memory://team/') ||
+        lowerTarget.startsWith('memory://team?') ||
+        lowerTarget === 'memory://insights/team-collaboration' ||
+        lowerTarget.startsWith('memory://insights/team-collaboration/') ||
+        lowerTarget.startsWith('memory://insights/team-collaboration?')
+    )
+}
+
+export function isAuditResourceUri(normalizedTarget: string): boolean {
+    const lowerTarget = normalizedTarget.toLowerCase()
+    return (
+        lowerTarget === 'memory://audit' ||
+        lowerTarget.startsWith('memory://audit/') ||
+        lowerTarget.startsWith('memory://audit?') ||
+        lowerTarget === 'memory://metrics/users' ||
+        lowerTarget.startsWith('memory://metrics/users/') ||
+        lowerTarget.startsWith('memory://metrics/users?')
+    )
+}
+
 /** Resource URIs that require a non-READ scope. */
 function scopeForResourceUri(uri: string): StandardScope {
-    const baseUri = canonicalizeMemoryResourceUri(uri).toLowerCase()
-    if (
-        baseUri === 'memory://team' ||
-        baseUri.startsWith('memory://team/') ||
-        baseUri.startsWith('memory://team?') ||
-        baseUri === 'memory://insights/team-collaboration' ||
-        baseUri.startsWith('memory://insights/team-collaboration/') ||
-        baseUri.startsWith('memory://insights/team-collaboration?')
-    ) {
+    const baseUri = canonicalizeMemoryResourceUri(uri)
+    if (isTeamResourceUri(baseUri)) {
         return SCOPES.TEAM
     }
-    if (
-        baseUri === 'memory://audit' ||
-        baseUri.startsWith('memory://audit/') ||
-        baseUri.startsWith('memory://audit?') ||
-        baseUri === 'memory://metrics/users' ||
-        baseUri.startsWith('memory://metrics/users/') ||
-        baseUri.startsWith('memory://metrics/users?')
-    ) {
+    if (isAuditResourceUri(baseUri)) {
         return SCOPES.AUDIT
     }
     return SCOPES.READ

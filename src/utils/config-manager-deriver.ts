@@ -11,7 +11,6 @@ import type { ProjectRegistryEntry } from '../types/index.js'
 import {
     areProjectRegistriesEqual,
     BRIEFING_CONFIG_KEY_MAP,
-    type BriefingConfigurableKey,
     type ConfigState,
     type DynamicConfig,
     type FieldSource,
@@ -27,10 +26,10 @@ import {
     mergeLiveAndDiskRegistry,
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
-import { createNullProtoRecord } from './type-guards.js'
+import { createNullProtoRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 
-const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const PROTO_KEYS = PROTOTYPE_POLLUTION_KEYS
 
 export interface DerivedConfigSnapshot {
     readonly dynamicConfig: DynamicConfig
@@ -342,5 +341,3 @@ export function findHiddenNetworkScopeConflict(
     }
     return undefined
 }
-
-export type BriefingKeyCheck = BriefingConfigurableKey

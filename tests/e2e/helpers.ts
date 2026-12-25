@@ -164,7 +164,11 @@ export async function callToolAndParse(
             throw new Error(`Expected text field on content block, got: ${JSON.stringify(first)}`)
         }
 
-        payload = JSON.parse(first.text) as Record<string, unknown>
+        const parsed: unknown = JSON.parse(first.text)
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error(`Expected JSON object tool payload, got: ${typeof parsed}`)
+        }
+        payload = parsed as Record<string, unknown>
     }
 
     // Structured handler failures set isError and still return { success: false }.
@@ -244,8 +248,12 @@ interface ManagedServer {
 
 const managedServers = new Map<number, ManagedServer>()
 
+function hasProcessExited(proc: ChildProcess): boolean {
+    return proc.exitCode !== null || proc.signalCode !== null
+}
+
 function killProcessTreeSync(proc: ChildProcess): void {
-    if (proc.exitCode !== null) return
+    if (hasProcessExited(proc)) return
     try {
         proc.kill('SIGKILL')
     } catch {
@@ -265,7 +273,7 @@ function killProcessTreeSync(proc: ChildProcess): void {
 }
 
 async function terminateChildProcess(proc: ChildProcess, gracefulMs = 3000): Promise<void> {
-    if (proc.exitCode !== null) return
+    if (hasProcessExited(proc)) return
 
     const exitPromise = new Promise<boolean>((resolve) => {
         proc.once('exit', () => resolve(true))
@@ -287,7 +295,7 @@ async function terminateChildProcess(proc: ChildProcess, gracefulMs = 3000): Pro
     ])
     if (timer !== undefined) clearTimeout(timer)
 
-    if (!exited && proc.exitCode === null) {
+    if (!exited && !hasProcessExited(proc)) {
         try {
             proc.kill('SIGKILL')
         } catch {
@@ -404,17 +412,21 @@ export async function startServer(
 
     const deadline = Date.now() + 90_000
     while (Date.now() < deadline) {
-        if (startupFailure !== undefined || serverProcess.exitCode !== null) {
+        if (startupFailure !== undefined || hasProcessExited(serverProcess)) {
             await stopServer(port)
             throw new Error(
-                `Server on port ${String(port)} failed during startup: ${startupFailure ?? `exit code ${String(serverProcess.exitCode)}`}`
+                `Server on port ${String(port)} failed during startup: ${startupFailure ?? `exit code ${String(serverProcess.exitCode)} signal ${String(serverProcess.signalCode)}`}`
             )
         }
         try {
             const res = await fetch(`http://localhost:${port}/health`, {
                 signal: AbortSignal.timeout(1000),
             })
-            if (res.ok) return
+            try {
+                if (res.ok) return
+            } finally {
+                await res.body?.cancel().catch(() => undefined)
+            }
         } catch {
             // Server not ready yet
         }
@@ -437,12 +449,4 @@ export async function stopServer(port: number): Promise<void> {
     } finally {
         server.logStream?.end()
     }
-}
-
-/**
- * Stop all managed servers tracked by this worker.
- */
-export async function stopAllServers(): Promise<void> {
-    const ports = Array.from(managedServers.keys())
-    await Promise.allSettled(ports.map((port) => stopServer(port)))
 }

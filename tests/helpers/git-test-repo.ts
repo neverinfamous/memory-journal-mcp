@@ -6,10 +6,13 @@
 
 import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
-import * as path from 'node:path'
+
+const BASE_TEST_ENV: NodeJS.ProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k))
+)
 
 export const FAST_TEST_GIT_ENV: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...BASE_TEST_ENV,
     GIT_AUTHOR_NAME: 'Test User',
     GIT_AUTHOR_EMAIL: 'test@example.com',
     GIT_COMMITTER_NAME: 'Test User',
@@ -137,13 +140,4 @@ export function createFastGitRepo(
 
     const revList = runFastGit(repoDir, ['rev-list', '--reverse', 'HEAD'])
     return revList ? revList.split(/\r?\n/).filter(Boolean) : []
-}
-
-/**
- * Ensures parent directories exist before copying a template git repository into `targetDir`.
- */
-export function cloneTemplateGitRepo(templateDir: string, targetDir: string): string {
-    fs.mkdirSync(path.dirname(targetDir), { recursive: true })
-    fs.cpSync(templateDir, targetDir, { recursive: true })
-    return targetDir
 }

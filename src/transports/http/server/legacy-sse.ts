@@ -42,7 +42,7 @@ export class LegacySSEServerTransport implements Transport {
         // The transport is "started" implicitly when connected.
     }
 
-    close(): Promise<void> {
+    async close(): Promise<void> {
         const res = this.res
         const detach = this.detachStreamListeners
         const onclose = this.onclose
@@ -59,10 +59,16 @@ export class LegacySSEServerTransport implements Transport {
             if (res && !res.writableEnded && !res.destroyed) {
                 res.end()
             }
+        } catch (err: unknown) {
+            logger.debug('Legacy SSE response end threw during close', {
+                module: 'LegacySSE',
+                sessionId: this.sessionId,
+                error: err instanceof Error ? err.message : String(err),
+            })
         } finally {
             onclose?.()
         }
-        return Promise.resolve()
+        await Promise.resolve()
     }
 
     send(message: JSONRPCMessage): Promise<void> {

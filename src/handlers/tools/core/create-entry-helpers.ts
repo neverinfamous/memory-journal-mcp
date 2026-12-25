@@ -6,6 +6,7 @@ import { sendProgress, type ProgressContext } from '../../../utils/progress-util
 import { resolveAuthenticatedAuthor } from '../../../utils/security-utils.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { canonicalizeTeamAuthor, enforceTeamRbac, getCallerIdentity } from '../team/rbac.js'
 import {
     TEAM_DB_ERROR_RESPONSE,
@@ -308,7 +309,11 @@ export function tryResolveEntryResourceUri(
     params: unknown,
     context: ToolContext
 ): Promise<unknown> | undefined {
-    if (context.config?.agentHealing === false || !isRecord(params)) {
+    if (
+        context.config?.agentHealing === false ||
+        getRequestContext()?.agentHealing === false ||
+        !isRecord(params)
+    ) {
         return undefined
     }
     const obj = params

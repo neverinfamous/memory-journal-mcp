@@ -10,9 +10,8 @@ import {
     readSafeRegularConfigTextSync,
     type ConfigFileStatSummary,
 } from './config-file-safety.js'
+import { isRecord } from './type-guards.js'
 import { ValidationError } from '../types/errors.js'
-
-const MAX_REGISTRY_CONFIG_PATH_LENGTH = 4096
 
 interface YamlModule {
     parse: (text: string) => unknown
@@ -84,10 +83,6 @@ function deepFreezeRecord<T>(value: T, seen = new WeakSet()): T {
     seen.add(value)
     for (const child of Object.values(value)) deepFreezeRecord(child, seen)
     return Object.freeze(value)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function isYamlPath(configPath: string): boolean {
@@ -399,7 +394,7 @@ export function invalidateRegistryFileCache(configPath: string): void {
 }
 
 function assertSafeRegistryConfigPath(p: string, label: string): void {
-    if (!isSafeCliPath(p) || p.length > MAX_REGISTRY_CONFIG_PATH_LENGTH) {
+    if (!isSafeCliPath(p)) {
         throw new ValidationError(`Unsafe ${label} rejected.`)
     }
 }

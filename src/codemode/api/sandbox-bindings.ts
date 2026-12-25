@@ -47,7 +47,7 @@ function isResourceUri(uri: string, base: string): boolean {
     return uri === base || uri.startsWith(base + '?') || uri.startsWith(base + '#')
 }
 
-export function createHandleReadResource(api: SandboxBindingsSource): (uri?: string) => unknown {
+function createHandleReadResource(api: SandboxBindingsSource): (uri?: string) => unknown {
     return (uri?: string): unknown => {
         if (typeof uri === 'string') {
             if (isResourceUri(uri, 'memory://briefing') && typeof api.core['getBriefing'] === 'function') return api.core['getBriefing']()
@@ -81,7 +81,7 @@ export function createHandleReadResource(api: SandboxBindingsSource): (uri?: str
     }
 }
 
-export function createSchemaCallable(_analyticsApi: GroupApiRecord): unknown {
+function createSchemaCallable(): unknown {
     const usage =
         'Call mj.core.createEntry.schema() for parameter validation details, or mj.analytics.getStatistics() for database statistics.'
     const schemaHelpFn = (): Promise<unknown> => getSchemaHelp(usage)
@@ -208,7 +208,7 @@ export function buildSandboxBindingsMap(
     progressCtx?: ProgressContext | (() => ProgressContext | undefined)
 ): Record<string, unknown> {
     const handleReadResource = createHandleReadResource(api)
-    const schemaCallable = createSchemaCallable(api.analytics)
+    const schemaCallable = createSchemaCallable()
 
     const bindings: Record<string, unknown> = {
         ...buildCoreNamespaceAndMethodBindings(api, handleReadResource, schemaCallable),

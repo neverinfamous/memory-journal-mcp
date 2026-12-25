@@ -4,6 +4,8 @@ import {
     ADMIN_PROMPT_NAMES,
     canonicalizeMemoryResourceUri,
     getRequiredScope,
+    isAuditResourceUri,
+    isTeamResourceUri,
     normalizePromptAliasForScope,
     TEAM_PROMPT_NAMES,
 } from './scope-map.js'
@@ -29,18 +31,6 @@ export function getGrantedAuthScopes(
     return []
 }
 
-function isTeamResourceUri(normalizedTarget: string): boolean {
-    const lowerTarget = normalizedTarget.toLowerCase()
-    return (
-        lowerTarget === 'memory://team' ||
-        lowerTarget.startsWith('memory://team/') ||
-        lowerTarget.startsWith('memory://team?') ||
-        lowerTarget === 'memory://insights/team-collaboration' ||
-        lowerTarget.startsWith('memory://insights/team-collaboration/') ||
-        lowerTarget.startsWith('memory://insights/team-collaboration?')
-    )
-}
-
 function isTeamToolOrPromptName(targetName: string): boolean {
     if (
         targetName === 'cross_team_search' ||
@@ -57,18 +47,6 @@ function isTeamToolOrPromptName(targetName: string): boolean {
         return group === 'team'
     }
     return TEAM_PROMPT_NAMES.has(normalizePromptAliasForScope(targetName))
-}
-
-function isAuditResourceUri(normalizedTarget: string): boolean {
-    const lowerTarget = normalizedTarget.toLowerCase()
-    return (
-        lowerTarget === 'memory://audit' ||
-        lowerTarget.startsWith('memory://audit/') ||
-        lowerTarget.startsWith('memory://audit?') ||
-        lowerTarget === 'memory://metrics/users' ||
-        lowerTarget.startsWith('memory://metrics/users/') ||
-        lowerTarget.startsWith('memory://metrics/users?')
-    )
 }
 
 const HAS_URL_STRIPPED_WS_RE = /[\t\r\n]/

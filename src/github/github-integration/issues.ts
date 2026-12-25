@@ -54,37 +54,50 @@ export class IssuesManager {
         if (cached !== null) return cached
 
         try {
-            const perPage = Math.min(cappedLimit + 5, 100)
-            const response = await this.client.octokit.issues.listForRepo({
-                owner,
-                repo,
-                state,
-                per_page: perPage,
-                sort: 'updated',
-                direction: 'desc',
-                request: { signal: abortSignal },
-            })
+            const perPage = 100
+            const maxPages = 3
+            const collected: GitHubIssue[] = []
+            let exhaustive = false
+            for (let page = 1; page <= maxPages; page++) {
+                // eslint-disable-next-line no-await-in-loop -- Bounded pagination stops once cappedLimit non-PR issues are collected
+                const response = await this.client.octokit.issues.listForRepo({
+                    owner,
+                    repo,
+                    state,
+                    per_page: perPage,
+                    page,
+                    sort: 'updated',
+                    direction: 'desc',
+                    request: { signal: abortSignal },
+                })
+                for (const issue of response.data) {
+                    if (issue.pull_request) continue
+                    collected.push({
+                        number: issue.number,
+                        title: issue.title,
+                        url: issue.html_url,
+                        state: issue.state === 'open' ? ('OPEN' as const) : ('CLOSED' as const),
+                        milestone: issue.milestone
+                            ? {
+                                  number: issue.milestone.number,
+                                  title: issue.milestone.title,
+                              }
+                            : null,
+                    })
+                    if (collected.length >= cappedLimit) break
+                }
+                if (response.data.length < perPage) {
+                    exhaustive = true
+                    break
+                }
+                if (collected.length >= cappedLimit) break
+            }
 
-            const result = response.data
-                .filter((issue) => !issue.pull_request)
-                .slice(0, cappedLimit)
-                .map((issue) => ({
-                    number: issue.number,
-                    title: issue.title,
-                    url: issue.html_url,
-                    state: issue.state === 'open' ? ('OPEN' as const) : ('CLOSED' as const),
-                    milestone: issue.milestone
-                        ? {
-                              number: issue.milestone.number,
-                              title: issue.milestone.title,
-                          }
-                        : null,
-                }))
-
+            const result = collected.slice(0, cappedLimit)
             this.client.setCache(cacheKey, {
-                requestedLimit: cappedLimit,
+                requestedLimit: exhaustive || result.length >= cappedLimit ? cappedLimit : result.length,
                 items: result,
-                exhaustive: response.data.length < perPage,
+                exhaustive,
             })
             return result
         } catch (error) {

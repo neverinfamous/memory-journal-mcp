@@ -15,7 +15,7 @@ import {
     MAX_LOG_SCRUB_OBJECT_KEYS,
     MAX_LOG_SCRUB_TOTAL_NODES,
     type ScrubBudget,
-    sliceForLogScrub,
+    scrubBoundedLogString,
     stripAnsiAndControlChars,
     tryResolveToJson,
 } from './sanitize-value-helpers.js'
@@ -51,20 +51,20 @@ function sanitizeLogValue(
 ): unknown {
     if (isCrossRealmError(value)) {
         return stripAnsiAndControlChars(
-            sanitizeErrorForLogging(sliceForLogScrub(`${value.name}: ${value.message}`)),
+            scrubBoundedLogString(`${value.name}: ${value.message}`, sanitizeErrorForLogging),
             { preserveNewlines: false }
         )
     }
     if (isCrossRealmDate(value)) return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
     if (value instanceof URL) {
         return stripAnsiAndControlChars(
-            sanitizeErrorForLogging(sliceForLogScrub(value.toString())).replace(/[\r\n]+/g, ' '),
+            scrubBoundedLogString(value.toString(), sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
             { preserveNewlines: false }
         )
     }
     if (typeof value === 'string') {
         return stripAnsiAndControlChars(
-            sanitizeErrorForLogging(sliceForLogScrub(value)).replace(/[\r\n]+/g, ' '),
+            scrubBoundedLogString(value, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
             { preserveNewlines: false }
         )
     }
@@ -103,7 +103,7 @@ function sanitizeLogValue(
                 }
                 count++
                 const safeKey = stripAnsiAndControlChars(
-                    sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' '),
+                    scrubBoundedLogString(k, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
                     { preserveNewlines: false }
                 )
                 out[safeKey] =
@@ -154,7 +154,7 @@ function sanitizeContextExtras(context: LogContext): Record<string, unknown> | u
             rootSeen.add(context)
         }
         const safeKey = stripAnsiAndControlChars(
-            sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' '),
+            scrubBoundedLogString(k, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
             { preserveNewlines: false }
         )
         sanitizedExtras[safeKey] =
@@ -189,7 +189,7 @@ class Logger {
         // Sanitize all user-controlled inputs to prevent log injection (CodeQL js/log-injection).
         // Each .replace() must be applied inline — CodeQL cannot track sanitization through method calls.
         const safeMessage = stripAnsiAndControlChars(
-            sanitizeErrorForLogging(sliceForLogScrub(message)),
+            scrubBoundedLogString(message, sanitizeErrorForLogging),
             { preserveNewlines: false }
         ).replace(/\n|\r/g, '')
         const timestamp = new Date().toISOString()
@@ -197,13 +197,13 @@ class Logger {
 
         const mod = context?.module
             ? `[${stripAnsiAndControlChars(
-                  sanitizeErrorForLogging(sliceForLogScrub(context.module)),
+                  scrubBoundedLogString(context.module, sanitizeErrorForLogging),
                   { preserveNewlines: false }
               ).replace(/\n|\r/g, '')}]`
             : ''
         const op = context?.operation
             ? `[${stripAnsiAndControlChars(
-                  sanitizeErrorForLogging(sliceForLogScrub(context.operation)),
+                  scrubBoundedLogString(context.operation, sanitizeErrorForLogging),
                   { preserveNewlines: false }
               ).replace(/\n|\r/g, '')}]`
             : ''

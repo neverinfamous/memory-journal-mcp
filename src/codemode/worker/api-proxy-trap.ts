@@ -36,8 +36,6 @@ const KNOWN_PROMPTS = [
 export interface ApiRootTrapContext {
     api: Record<string, unknown>
     concreteApiKeys?: readonly string[] | undefined
-    rootOwnKeys?: readonly string[] | undefined
-    rootOwnKeySet?: ReadonlySet<string> | undefined
     methods: Record<string, string[]>
     schemas: Record<string, Record<string, string>> | undefined
     readonlyMode: boolean | undefined
@@ -349,8 +347,6 @@ export function wrapRootApiProxy(
     const getTrap = createApiRootGetTrap({
         api,
         concreteApiKeys,
-        rootOwnKeys,
-        rootOwnKeySet: rootOwnKeysSet,
         methods,
         schemas,
         readonlyMode,

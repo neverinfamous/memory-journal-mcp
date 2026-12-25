@@ -20,6 +20,7 @@ import {
     workspacesForProject,
 } from '../../utils/write-scope.js'
 import type { BriefingConfig } from '../resources/shared.js'
+import { sanitizeDisplayIdentifier } from '../resources/fencing-helpers.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { AUDIT_LANGUAGES, preprocessAuditLanguage } from './language-profiles/types.js'
 
@@ -251,7 +252,7 @@ function assertTargetWorkspaceCompatibility(
                       targetMatch.toLowerCase()
         if (conflicts) {
             throw new ValidationError(
-                `workspace_id '${effectiveWs}' conflicts with target '${cleanTarget}' (registered workspace '${targetMatch}').`
+                `workspace_id '${effectiveWs}' conflicts with target '${sanitizeDisplayIdentifier(cleanTarget, 120)}' (registered workspace '${targetMatch}').`
             )
         }
     }

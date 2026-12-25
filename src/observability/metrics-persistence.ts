@@ -2,17 +2,12 @@ import { constants as fsConstants, promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { logger } from '../utils/logger.js'
+import { getErrnoCode as readErrCode } from '../utils/type-guards.js'
 
 export const MAX_METRICS_SNAPSHOT_BYTES = 10 * 1024 * 1024
 export const DEFAULT_STALE_TMP_AGE_MS = 5 * 60 * 1000
 const WINDOWS_RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
 const MAX_RENAME_RETRIES = 3
-
-function readErrCode(error: unknown): string | undefined {
-    return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
-        ? error.code
-        : undefined
-}
 
 function escapeRegexLiteral(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

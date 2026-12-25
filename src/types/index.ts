@@ -94,7 +94,7 @@ export interface ToolAnnotations {
  */
 export interface ResourceAnnotations {
     /** Intended audience: 'user' or 'assistant' */
-    audience?: ('user' | 'assistant')[]
+    audience?: readonly ('user' | 'assistant')[]
 
     /** Importance level from 0.0 (optional) to 1.0 (required) */
     priority?: number

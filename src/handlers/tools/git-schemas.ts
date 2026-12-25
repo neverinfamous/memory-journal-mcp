@@ -178,11 +178,15 @@ function normalizeGitHistoryOrSearchInput(raw: unknown): unknown {
 
     const needsMaxCountCoerce = typeof rawMaxCount === 'string'
     const needsProjCoerce = typeof raw['project_number'] === 'string'
+    const hasMaxUnderscoreKey = Object.hasOwn(raw, 'max_count')
+    const hasLimitKey = Object.hasOwn(raw, 'limit')
+    const hasSortByKey = Object.hasOwn(raw, 'sort_by')
+    const hasTechDebtKey = Object.hasOwn(raw, 'tech_debt_audit')
     if (
-        rawMaxUnderscore === undefined &&
-        rawLimit === undefined &&
-        raw['sort_by'] === undefined &&
-        raw['tech_debt_audit'] === undefined &&
+        !hasMaxUnderscoreKey &&
+        !hasLimitKey &&
+        !hasSortByKey &&
+        !hasTechDebtKey &&
         !needsMaxCountCoerce &&
         !needsProjCoerce
     ) {
@@ -191,17 +195,17 @@ function normalizeGitHistoryOrSearchInput(raw: unknown): unknown {
 
     const out: Record<string, unknown> = { ...raw }
     const effectiveMax = rawMaxCount ?? rawMaxUnderscore ?? rawLimit
-    if (rawMaxUnderscore !== undefined) Reflect.deleteProperty(out, 'max_count')
-    if (rawLimit !== undefined) Reflect.deleteProperty(out, 'limit')
+    if (hasMaxUnderscoreKey) Reflect.deleteProperty(out, 'max_count')
+    if (hasLimitKey) Reflect.deleteProperty(out, 'limit')
     if (effectiveMax !== undefined && (needsMaxCountCoerce || rawMaxCount === undefined)) {
         out['maxCount'] = coerceGitCountValue(effectiveMax)
     }
-    if (raw['sort_by'] !== undefined) {
-        out['sortBy'] ??= raw['sort_by']
+    if (hasSortByKey) {
+        if (raw['sort_by'] !== undefined) out['sortBy'] ??= raw['sort_by']
         Reflect.deleteProperty(out, 'sort_by')
     }
-    if (raw['tech_debt_audit'] !== undefined) {
-        out['techDebtAudit'] ??= raw['tech_debt_audit']
+    if (hasTechDebtKey) {
+        if (raw['tech_debt_audit'] !== undefined) out['techDebtAudit'] ??= raw['tech_debt_audit']
         Reflect.deleteProperty(out, 'tech_debt_audit')
     }
     if (typeof raw['project_number'] === 'string') {

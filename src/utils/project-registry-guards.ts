@@ -7,7 +7,7 @@ import {
     hasWinReservedDeviceSegment,
 } from './path-safety.js'
 import { assertSafeDirectoryPath } from './security-utils.js'
-import { createNullProtoRecord } from './type-guards.js'
+import { createNullProtoRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import {
     PROJECT_KEY_CONTROL_CHAR_RE,
     isForbiddenProjectKey,
@@ -253,7 +253,7 @@ export function findProjectNumberConflict(
     return undefined
 }
 
-const REGISTRY_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const REGISTRY_PROTO_KEYS = PROTOTYPE_POLLUTION_KEYS
 
 function resolveMergedEntryNumber(entry: ProjectRegistryEntry & { id?: number }): number | undefined {
     if (typeof entry.project_number === 'number') return entry.project_number

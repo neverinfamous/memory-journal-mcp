@@ -8,7 +8,7 @@ import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { OPEN_WORLD_READ } from '../../../utils/annotations.js'
-import { coerceIntString, relaxedNumber, MAX_QUERY_LIMIT } from '../schemas.js'
+import { coerceIntString, relaxedNumber } from '../schemas.js'
 import {
     GitHubIssuesListOutputSchema,
     GitHubIssueResultOutputSchema,
@@ -134,12 +134,12 @@ const GetGitHubIssuesSchemaMcp = z.object({
     owner: z.string().optional().describe('Repository owner - LEAVE EMPTY to auto-detect from git. Only specify if user explicitly provides.'),
     repo: z.string().optional().describe('Repository name - LEAVE EMPTY to auto-detect from git. Accepts repository name or full "owner/repo" slug.'),
     state: z.string().optional().default('open').describe('Filter by state: open (default), closed, or all'),
-    limit: relaxedNumber().optional().default(20).describe('Max items to return (1-500, default 20)'),
+    limit: relaxedNumber().optional().default(20).describe('Max items to return (1-100, default 20)'),
 })
 const GetGitHubListInputSchema = z.object({
     ...githubOwnerRepoParseFields,
     state: z.enum(['open', 'closed', 'all']).optional().default('open'),
-    limit: z.preprocess(coerceIntString, z.number().int().min(1).max(MAX_QUERY_LIMIT)).optional().default(20),
+    limit: z.preprocess(coerceIntString, z.number().int().min(1).max(100)).optional().default(20),
 }).strict()
 const GetGitHubIssueSchemaMcp = z.object({
     ...githubScopeInputFields,

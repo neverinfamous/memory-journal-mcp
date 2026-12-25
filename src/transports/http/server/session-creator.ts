@@ -215,7 +215,6 @@ function connectTransportToServer(
             logger.error('Error connecting server to transport', { error: String(err) })
             eventStore?.clear()
             activeServers.delete(server)
-            sseTransports.delete(sessionId)
             forgetSession(state, sessionId)
             if (!res.headersSent) {
                 res.status(500).json({

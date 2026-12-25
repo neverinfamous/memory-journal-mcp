@@ -109,6 +109,7 @@ src/
 │   │   ├── tool-registration/            # Tool/resource/prompt registration & interceptors
 │   │   │   ├── index.ts                  # Registration barrel
 │   │   │   ├── register-tools.ts         # Main tool registration logic
+│   │   │   ├── register-tools-sync.ts    # Live briefing/config sync cache with networkTransport invalidation
 │   │   │   ├── register-tools-helpers.ts # Registration helper utilities
 │   │   │   ├── resource-read-errors.ts   # Shared resource-read/subscribe error mapping & RFC3339 helper
 │   │   │   ├── schema-relaxation.ts      # Dual-schema .partial().loose() / .loose() relaxation helpers
@@ -272,6 +273,7 @@ src/
 │   ├── security.ts                       # Code validation (blocked patterns, 50KB code size limit, injection prevention)
 │   ├── security-stripper.ts              # Lexical comment/regex/string stripper (+ security-stripper-async.ts, security-stripper-continuation.ts, security-stripper-delimiters.ts, security-stripper-escapes.ts, security-stripper-forof.ts, security-stripper-state.ts, security-stripper-ternary.ts, security-stripper-types.ts)
 │   ├── serialized-byte-bounds.ts         # Shared DAG-aware serialized byte-size & depth bounds for Code Mode payloads & RPC args
+│   ├── serialized-byte-bounds-intrinsics.ts # Cached intrinsic prototype readers & primitive helpers for serialized byte bounds
 │   ├── type-generator.ts                 # Zod schema-to-TypeScript declaration generator
 │   ├── types.ts                          # Sandbox TypeScript types
 │   └── index.ts                          # Barrel
@@ -296,6 +298,7 @@ src/
 │       ├── adapter-base-delegates.ts     # Base delegate layer (connection, managers, operations, audit_runs)
 │       ├── adapter-delegates.ts          # Domain operation delegate wiring
 │       ├── audit-runs.ts                 # STRICT audit_runs ledger CRUD, partitioned top-N per-kind lookup & same-workspace entry_id guard
+│       ├── audit-runs-helpers.ts         # Pure validation, normalization, and row-mapping helpers for audit_runs
 │       ├── native-connection.ts          # better-sqlite3-multiple-ciphers connection management
 │       ├── connection-pragmas.ts         # SQLite PRAGMA, extension loading & FTS rebuild detection
 │       ├── sqlcipher-key.ts              # SQLCipher key resolution & pragma application
@@ -537,7 +540,7 @@ src/
     │   │   ├── update-configuration-preprocess.ts # Per-layer config unwrap & alias normalization for update_configuration
     │   │   └── update_configuration.ts   # Runtime config update tool (update_configuration)
     │   ├── backup.ts                     # Backup tool group
-    │   ├── codemode/                     # Code Mode tool group (index.ts, schemas.ts, handler.ts, invocation-store.ts, secure-dispatcher.ts, dispatch-scope.ts, dispatch-target-scope.ts, dispatch-batch-scope.ts, dispatch-batch-wildcard.ts, dispatch-github-urls.ts, dispatch-key-normalizer.ts, dispatch-rpc-bounds.ts, dispatch-rpc-bounds-helpers.ts, dispatch-schema-introspection.ts, entry-synthesis-flags.ts, code-healer.ts, code-healer-rewrites.ts, code-healer-module-rewrites.ts, context-payload-recovery.ts, json-entry-recovery.ts, json-entry-content.ts, json-entry-field-scanner.ts, json-entry-scope.ts, json-entry-structured.ts, natural-language-synthesizer.ts, payload-byte-bounds.ts, payload-synthesizer.ts, safe-json-js.ts, sandbox-user-context.ts, session-alias-conflicts.ts, session-context-cwd.ts, session-context.ts, singleton-state.ts, sql-recovery.ts, sql-prepared-recovery.ts)
+    │   ├── codemode/                     # Code Mode tool group (index.ts, schemas.ts, handler.ts, invocation-store.ts, secure-dispatcher.ts, dispatch-scope.ts, dispatch-target-scope.ts, dispatch-batch-scope.ts, dispatch-batch-scope-helpers.ts, dispatch-batch-wildcard.ts, dispatch-github-urls.ts, dispatch-key-normalizer.ts, dispatch-rpc-bounds.ts, dispatch-rpc-bounds-helpers.ts, dispatch-schema-introspection.ts, entry-synthesis-flags.ts, code-healer.ts, code-healer-rewrites.ts, code-healer-module-rewrites.ts, context-payload-recovery.ts, json-entry-recovery.ts, json-entry-content.ts, json-entry-field-scanner.ts, json-entry-scope.ts, json-entry-structured.ts, natural-language-synthesizer.ts, payload-byte-bounds.ts, payload-synthesizer.ts, safe-json-js.ts, sandbox-user-context.ts, session-alias-conflicts.ts, session-context-cwd.ts, session-context.ts, singleton-state.ts, sql-recovery.ts, sql-prepared-recovery.ts)
     │   ├── team/                         # Team tool group
     │   │   ├── index.ts                  # Barrel — composes all team sub-modules
     │   │   ├── helpers.ts                # Shared team helpers (author batch-fetch, constants)

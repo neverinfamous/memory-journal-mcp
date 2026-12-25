@@ -41,7 +41,6 @@ export async function autoPopulateCliSuggestedLinks(params: {
     relationships: { target_id: number; relation_type: RelationshipType }[]
     relatedIds: number[]
     autoLink: boolean | undefined
-    isTeam?: boolean | undefined
 }): Promise<void> {
     if (
         params.relationships.length > 0 ||

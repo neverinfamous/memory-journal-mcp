@@ -6,8 +6,6 @@
  * multiple registered workspaces in a single Node SQLCipher subprocess.
  */
 
-import * as fs from 'node:fs'
-import * as path from 'node:path'
 import type { AuditFindingCounts, AuditRunOutcome } from '../../database/core/audit-runs-interfaces.js'
 import { DatabaseAdapter } from '../../database/sqlite-adapter/database-adapter.js'
 import { ValidationError } from '../../types/errors.js'
@@ -15,22 +13,17 @@ import type { ProjectRegistryEntry } from '../../types/index.js'
 import { AUDIT_PROFILE_SLUG_RE } from '../../utils/audit-profile-guards.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
 import { logger } from '../../utils/logger.js'
-import { readCachedConfigObject } from '../../utils/registry-config-file.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { isForbiddenProjectKey, PROJECT_KEY_CONTROL_CHAR_RE } from '../../utils/project-registry-guards.js'
 import { findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
-import { defaultDbPath } from '../default-paths.js'
 import {
     MAX_CLI_PATH_LENGTH,
-    discoverDefaultConfigPath,
-    hasSymlinkAncestorSync,
     isSafeCliPath,
-    normalizeAuditProjectRegistry,
-    parseEnvProjectRegistry,
     readBoundedStdin,
+    resolveAuditCliDbAndRegistry,
     withScopedSqlCipherEnv,
 } from './audit-trust-env.js'
-import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
+import { stripAnsiAndControlChars } from './cli-output.js'
 
 const MAX_QUERY_WORKSPACES = 64
 
@@ -40,21 +33,6 @@ function assertSafeRawQueryString(value: string, label: string, maxLen: number):
             const safeVal = stripAnsiAndControlChars(value, { preserveNewlines: false }).slice(0, 64)
             throw new ValidationError(`Invalid ${label} '${safeVal}'.`)
         }
-        throw new ValidationError(`Unsafe ${label} rejected.`)
-    }
-    return value.trim()
-}
-
-function readSafeOptionalDbPath(value: unknown, label: string): string | undefined {
-    if (typeof value !== 'string') return undefined
-    if (value.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(value)) {
-        throw new ValidationError(`Unsafe ${label} rejected.`)
-    }
-    if (value.trim() === '') return undefined
-    if (value === ':memory:') {
-        throw new ValidationError(`${label} requires an on-disk SQLite file (':memory:' is not supported).`)
-    }
-    if (!isSafeCliPath(value)) {
         throw new ValidationError(`Unsafe ${label} rejected.`)
     }
     return value.trim()
@@ -245,46 +223,7 @@ function resolveQueryDbAndRegistry(
     configPath?: string,
     env: NodeJS.ProcessEnv = process.env
 ): { dbPath: string; registry: Record<string, ProjectRegistryEntry> | undefined } {
-    const hasExplicitConfig = configPath !== undefined
-    const resolvedConfigFile = hasExplicitConfig ? path.resolve(cwd, configPath) : discoverDefaultConfigPath(cwd, env)
-    if (!isSafeCliPath(resolvedConfigFile) || hasSymlinkAncestorSync(resolvedConfigFile)) {
-        throw new ValidationError('Unsafe resolved config path rejected.')
-    }
-    let configObj: Record<string, unknown> | undefined
-    try {
-        configObj = readCachedConfigObject(resolvedConfigFile)
-    } catch (err: unknown) {
-        throw new ValidationError(`Failed to read config file: ${formatCliError(err)}`)
-    }
-    // [INVARIANT] readCachedConfigObject returns undefined on ENOENT; fail closed for explicit configs.
-    if (hasExplicitConfig && configObj === undefined) {
-        throw new ValidationError(`Config file not found: '${resolvedConfigFile}'.`)
-    }
-    const rawCfgDb =
-        readSafeOptionalDbPath(configObj?.['db'], 'database path') ??
-        readSafeOptionalDbPath(configObj?.['database'], 'database path') ??
-        readSafeOptionalDbPath(configObj?.['dbPath'], 'database path')
-    const hasExplicitCfgDb = hasExplicitConfig && rawCfgDb !== undefined
-    const nonEmptyEnvDb = hasExplicitCfgDb ? undefined : readSafeOptionalDbPath(env['DB_PATH'], 'DB_PATH')
-    const fromConfig = rawCfgDb !== undefined && (hasExplicitConfig || nonEmptyEnvDb === undefined)
-    const rawCandidateDb = fromConfig ? rawCfgDb : (nonEmptyEnvDb ?? defaultDbPath)
-    if (!isSafeCliPath(rawCandidateDb)) throw new ValidationError('Unsafe database path rejected.')
-    const candidateDb = fromConfig
-        ? path.isAbsolute(rawCandidateDb)
-            ? rawCandidateDb
-            : path.resolve(path.dirname(resolvedConfigFile), rawCandidateDb)
-        : path.resolve(cwd, rawCandidateDb)
-    if (!isSafeCliPath(candidateDb) || hasSymlinkAncestorSync(candidateDb)) {
-        throw new ValidationError('Unsafe resolved database path rejected.')
-    }
-    const dbStat = fs.lstatSync(candidateDb, { throwIfNoEntry: false })
-    if (dbStat === undefined || dbStat.isSymbolicLink() || !dbStat.isFile()) {
-        throw new ValidationError(`Database file not found or unsafe: '${candidateDb}'.`)
-    }
-    const rawReg =
-        (!hasExplicitConfig ? parseEnvProjectRegistry(env) : undefined) ??
-        (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
-    return { dbPath: candidateDb, registry: normalizeAuditProjectRegistry(rawReg) }
+    return resolveAuditCliDbAndRegistry(cwd, configPath, env)
 }
 
 function formatQueryError(err: unknown): ReturnType<typeof formatHandlerError> {

@@ -171,16 +171,8 @@ export function setSecurityHeaders(res: Response, config: HttpTransportConfig): 
 
 // CORS
 
-/** True when a hostname/bind host refers to a loopback interface. */
-export function isLoopbackHost(host: string): boolean {
-    const normalized = host.trim().toLowerCase()
-    return (
-        normalized === 'localhost' ||
-        normalized === '127.0.0.1' ||
-        normalized === '::1' ||
-        normalized === '[::1]'
-    )
-}
+import { isLoopbackHost } from '../../utils/network-safety.js'
+export { isLoopbackHost }
 
 /** Brackets bare IPv6 literals for safe URL interpolation. */
 export function formatHostForUrl(host: string): string {

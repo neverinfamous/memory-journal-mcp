@@ -209,6 +209,7 @@ export async function initConfigAndStartupJobs(params: {
     // effective default workspace/project.
     const loadedBriefing = configManager.getConfig().briefingConfig
     await runStartupAutoPrune(db, options, {
+        ...(allowedIoRoots !== undefined ? { allowedIoRoots } : {}),
         ...(loadedBriefing.defaultWorkspaceId !== undefined
             ? { defaultWorkspaceId: loadedBriefing.defaultWorkspaceId }
             : {}),

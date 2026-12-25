@@ -12,6 +12,7 @@ import type { ProjectRegistry } from '../../../utils/write-scope.js'
 import { insertAnchors } from './anchors.js'
 import { snapshotAndEvictRevisions } from './revisions.js'
 import { guardEntryTypeWrite } from './entry-type-guard.js'
+import { runImmediateWriteTx } from '../row-helpers.js'
 
 interface UpdateEntryStmts {
     selectBySql: Map<string, Statement<unknown[], ExistingEntryRow>>
@@ -385,7 +386,7 @@ export function performUpdateEntry(
     }
 
     try {
-        return db.inTransaction ? doUpdate() : db.transaction(doUpdate).immediate()
+        return runImmediateWriteTx(db, doUpdate)
     } catch (err) {
         if (err instanceof NoRowsUpdatedError) return false
         throw err

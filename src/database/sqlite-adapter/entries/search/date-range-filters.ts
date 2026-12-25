@@ -73,19 +73,6 @@ function buildPositiveTagSeedFromExpanded(
     )
 }
 
-/**
- * [INTENT] Builds a standalone positive-tag membership predicate for CTE seeding
- * (`ws_entries` or `fts_hits`) so importance aggregation runs only over matching rows.
- */
-export function buildPositiveTagSeedCondition(
-    tags: readonly string[] | undefined,
-    idExpr = 'id',
-    maxInline = MAX_INLINE_POSITIVE_TAG_SEED
-): { sql: string; params: unknown[] } | null {
-    if (tags === undefined || tags.length === 0) return null
-    return buildPositiveTagSeedFromExpanded(expandTagFilterValues(tags), idExpr, maxInline)
-}
-
 function appendImportanceScalarExtras(
     conds: string[],
     params: unknown[],
@@ -248,26 +235,6 @@ export function buildExcludedTagsCte(
         cteParams: membership.params,
         conds,
     }
-}
-
-/**
- * Append `excludeTags` (plus legacy commit-narrative exclusion) onto `conditions`/`params`.
- */
-export function appendExcludedTagFilters(
-    conditions: string[],
-    params: unknown[],
-    excludeTags: string[] | undefined,
-    maxInline = 240,
-    tableAlias = 'e'
-): void {
-    if (excludeTags === undefined || excludeTags.length === 0) return
-    appendExcludedTagFiltersFromExpanded(
-        conditions,
-        params,
-        expandTagFilterValues(excludeTags),
-        maxInline,
-        tableAlias
-    )
 }
 
 /** Build a materialized seed CTE for selective positive tag queries. */

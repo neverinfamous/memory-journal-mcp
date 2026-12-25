@@ -190,14 +190,15 @@ function toProjectRegistryMap(
 
 function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
     const cfgMgr = context.config?.runtime?.configManager
-    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     return {
         getConfigFilePath: (): string | undefined =>
             cfgMgr instanceof ConfigManager ? cfgMgr.getConfigFilePath() : undefined,
         ...(context.config?.allowedIoRoots !== undefined
             ? { allowedIoRoots: context.config.allowedIoRoots }
             : {}),
-        networkTransport: isNetwork,
+        get networkTransport(): boolean {
+            return isEffectiveNetworkTransport(context.config?.runtime)
+        },
         findHiddenNetworkConflict: (name, projectNumber): string | undefined => {
             if (!isEffectiveNetworkTransport(context.config?.runtime) || !(cfgMgr instanceof ConfigManager)) {
                 return undefined

@@ -2,7 +2,7 @@ import {
     BIG_FOUR_CORE_AUDIT_SET,
     normalizeAuditRepoPath,
 } from '../handlers/tools/audit-trust-paths.js'
-import { createNullProtoRecord, isRecord } from './type-guards.js'
+import { createNullProtoRecord, isRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import { isForbiddenProjectKey } from './workspace-registry-match.js'
 
 /** Canonical audit slug format (`1..32` items per project `audit_profile`). */
@@ -81,7 +81,7 @@ export function parseAuditMatchersRecord(raw: unknown): Record<string, string[]>
     return out
 }
 
-const MATCHER_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const MATCHER_PROTO_KEYS = PROTOTYPE_POLLUTION_KEYS
 
 /** Key-order-insensitive structural equality (prefix arrays compared positionally) for `ProjectRegistryEntry.audit_matchers`. */
 export function areAuditMatchersEqual(

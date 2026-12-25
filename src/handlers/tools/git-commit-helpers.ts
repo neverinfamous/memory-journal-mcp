@@ -1,6 +1,6 @@
 import { ValidationError } from '../../types/errors.js'
 import { isEffectiveNetworkTransport } from '../../utils/workspace-resolver.js'
-import { createSanitizedGitSpawn } from './audit-trust-git-helpers.js'
+import { createSanitizedGitSpawn, parseNameStatusTokens } from './audit-trust-git-helpers.js'
 import {
     fenceNonCanonicalRefOrKey,
     isAlreadyFencedUntrustedContent,
@@ -229,45 +229,6 @@ export async function fetchCommits(
     return applyCommitFilterSort(commits, input).slice(0, maxCount)
 }
 
-const MAX_PREFETCH_FILES_PER_COMMIT = 500
-const RENAME_OR_COPY_STATUS_RE = /^[RC]\d*$/
-
-function parsePrefetchFileTokens(filesBlock: string): {
-    files: { file: string; oldFile?: string | undefined }[]
-    isFilesTruncated: boolean
-} {
-    const files: { file: string; oldFile?: string | undefined }[] = []
-    let isFilesTruncated = false
-    let idx = 0
-    while (idx < filesBlock.length) {
-        const nulIdx = filesBlock.indexOf('\0', idx)
-        const end = nulIdx === -1 ? filesBlock.length : nulIdx
-        const status = filesBlock.slice(idx, end).trim()
-        idx = nulIdx === -1 ? filesBlock.length : nulIdx + 1
-        if (status === '') continue
-        let oldFile: string | undefined
-        if (RENAME_OR_COPY_STATUS_RE.test(status)) {
-            if (idx >= filesBlock.length) break
-            const oldNul = filesBlock.indexOf('\0', idx)
-            const oldEnd = oldNul === -1 ? filesBlock.length : oldNul
-            oldFile = filesBlock.slice(idx, oldEnd)
-            idx = oldNul === -1 ? filesBlock.length : oldNul + 1
-        }
-        if (idx >= filesBlock.length) break
-        const fileNul = filesBlock.indexOf('\0', idx)
-        const fileEnd = fileNul === -1 ? filesBlock.length : fileNul
-        const file = filesBlock.slice(idx, fileEnd)
-        idx = fileNul === -1 ? filesBlock.length : fileNul + 1
-        if (file === '') continue
-        if (files.length >= MAX_PREFETCH_FILES_PER_COMMIT) {
-            isFilesTruncated = true
-            break
-        }
-        files.push(oldFile !== undefined && oldFile !== '' ? { file, oldFile } : { file })
-    }
-    return { files, isFilesTruncated }
-}
-
 /** Lightweight git log prefetch returning only committer date and changed/renamed paths (`--name-status -z`). */
 export async function prefetchCommitFilesSince(
     since: string,
@@ -315,7 +276,7 @@ export async function prefetchCommitFilesSince(
             })
             continue
         }
-        const { files, isFilesTruncated } = parsePrefetchFileTokens(record.slice(nlIdx + 1))
+        const { files, isFilesTruncated } = parseNameStatusTokens(record.slice(nlIdx + 1))
         commits.push({
             date,
             files,

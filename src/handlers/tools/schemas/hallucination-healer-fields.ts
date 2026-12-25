@@ -305,6 +305,9 @@ export function healRelationshipFields(obj: Record<string, unknown>): boolean {
 
         const items = Array.isArray(val) ? val : [val]
         if (items.length === 0) continue
+        if (obj['relationships'] !== undefined && !isUnknownArray(obj['relationships'])) {
+            continue
+        }
         let hasInvalidItem = false
         for (const item of items) {
             const parsed = readRelationshipItem(item, canonicalType)

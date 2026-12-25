@@ -153,14 +153,6 @@ function buildPlan(db: Database): {
     }
 }
 
-/**
- * Dry run: report what migration 019 would change, without writing.
- * [SIDE-EFFECT] None (SELECT-only); safe on a read-only connection.
- */
-export function planLegacyCommitNormalization(db: Database): LegacyCommitNormalizationReport {
-    return buildPlan(db).report
-}
-
 function tagCommitRows(db: Database, ids: readonly number[]): void {
     if (ids.length === 0) return
     db.prepare('INSERT OR IGNORE INTO tags (name, usage_count) VALUES (?, 0)').run(

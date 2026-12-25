@@ -215,11 +215,6 @@ export function extractProjectNumberSlotFromResourceUrl(parsed: URL): ExtractedU
     return { kind: 'absent' }
 }
 
-export function extractProjectNumberFromResourceUrl(parsed: URL): number | undefined {
-    const slot = extractProjectNumberSlotFromResourceUrl(parsed)
-    return slot.kind === 'valid' ? slot.projectNumber : undefined
-}
-
 export function decodeResourceRepoSegment(rawRepo: string | undefined): string | null | undefined {
     if (rawRepo === undefined) return undefined
     try {

@@ -4,6 +4,7 @@
  */
 
 import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
 import type { RepoMapAnchorSummary } from '../../../database/sqlite-adapter/repo-map-anchors.js'
@@ -106,6 +107,9 @@ async function validateRepoRootPathAsync(params: GenerateRepoMapParams): Promise
               ? [...roots]
               : [...roots, params.repoPath]
     try {
+        if (params.enforceAllowedRoots === true && !path.isAbsolute(params.repoPath)) {
+            throw new Error('Repository path must be absolute on network transports')
+        }
         await assertSafeDirectoryPathAsync(params.repoPath, safeRoots)
         await assertOperatorPathNotSymlinkEscapeAsync(params.repoPath, roots, true)
     } catch {

@@ -218,15 +218,9 @@ export class MetricsAccumulator {
         }
     }
 
-    forEachToolMetric(cb: (toolName: string, data: ToolMetrics) => void): void {
-        this.toolData.forEach((data, toolName) => { cb(toolName, toToolMetrics(data)) })
-    }
     /** Zero-allocation read-only counter iteration for Prometheus scrapes (omits ISO timestamp formatting). */
     forEachToolCounters(cb: (toolName: string, data: Readonly<ToolCounters>) => void): void {
         this.toolData.forEach((data, toolName) => { cb(toolName, data) })
-    }
-    forEachResourceMetric(cb: (uri: string, data: ResourceMetrics) => void): void {
-        this.resourceData.forEach((data, uri) => { cb(uri, toResourceMetrics(data)) })
     }
     /** Zero-allocation read-only counter iteration for Prometheus scrapes (omits ISO timestamp formatting). */
     forEachResourceCounters(cb: (uri: string, data: Readonly<ResourceCounters>) => void): void {

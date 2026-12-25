@@ -8,7 +8,7 @@
 
 import { POSITIONAL_PARAM_MAP } from '../api-constants.js'
 import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
-import { isRecord } from '../normalizers/shared-utils.js'
+import { isRecord, safeString } from '../normalizers/shared-utils.js'
 import { convertKeysToSnakeCase } from './key-normalizer.js'
 import { preserveControlFlagAlias } from './key-normalizer-postprocess.js'
 
@@ -92,7 +92,7 @@ function synthesizeMissingEntryContent(
         if (key.startsWith('_') || value === undefined || VALID_ENTRY_FIELDS.has(key)) continue
         let strValue = ''
         if (typeof value === 'object' && value !== null) {
-            strValue = JSON.stringify(value, null, 2)
+            strValue = safeString(value)
         } else if (typeof value === 'string') {
             strValue = value
         } else if (typeof value === 'number' || typeof value === 'boolean' || value === null) {

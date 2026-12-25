@@ -16,7 +16,6 @@ import type {
     AnchorStatus,
     Anchor,
     CreateEntryInput as BaseCreateEntryInput,
-    CreateTeamEntryInput as BaseCreateTeamEntryInput,
 } from '../../types/index.js'
 import type { IDatabaseVectorAndAdminAdapter } from './vector-and-admin-interfaces.js'
 import type { IDatabaseAuditRunsAdapter } from './audit-runs-interfaces.js'
@@ -25,9 +24,6 @@ export type * from './vector-and-admin-interfaces.js'
 export type * from './audit-runs-interfaces.js'
 
 export type CreateEntryInput = Omit<BaseCreateEntryInput, 'anchors'> & {
-    anchors?: { anchorPath: string; anchorType: string; status?: string | undefined }[] | undefined
-}
-export type CreateTeamEntryInput = Omit<BaseCreateTeamEntryInput, 'anchors'> & {
     anchors?: { anchorPath: string; anchorType: string; status?: string | undefined }[] | undefined
 }
 

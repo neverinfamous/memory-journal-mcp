@@ -59,11 +59,11 @@ export function convertNotion(
 
     let processedBody = transformOutsideCodeFences(content, (segment) => {
         let next = segment
-        if (next.includes('](')) {
-            next = next.replace(NOTION_MD_LINK_RE, '$1')
-        }
         if (next.includes('![') && next.includes('](')) {
             next = next.replace(NOTION_IMAGE_LINK_RE, '> _Image: $1_')
+        }
+        if (next.includes('](')) {
+            next = next.replace(NOTION_MD_LINK_RE, '$1')
         }
         return next
     })

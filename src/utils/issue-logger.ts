@@ -20,7 +20,7 @@ const MAX_ISSUE_LOG_BYTES = 10 * 1024 * 1024
 const MAX_ISSUE_ARCHIVES = 3
 
 function scrubAndTruncateIssueString(val: string, maxLen = MAX_ISSUE_STRING_LENGTH): string {
-    const rawCap = Math.max(MAX_ISSUE_RAW_SCRUB_CHARS, maxLen)
+    const rawCap = Math.max(MAX_ISSUE_RAW_SCRUB_CHARS, maxLen) + 1024
     const bounded = val.length > rawCap ? val.slice(0, rawCap) : val
     const clean = stripAnsiAndControlChars(sanitizeErrorForLogging(bounded), {
         preserveNewlines: false,

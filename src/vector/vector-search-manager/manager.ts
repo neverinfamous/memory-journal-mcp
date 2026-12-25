@@ -4,7 +4,7 @@ import type { JournalEntry } from '../../types/index.js'
 import type { ProgressContext } from '../../utils/progress-utils.js'
 
 import {
-    DEFAULT_MODEL, type BackgroundRebuildStartResult, type SemanticSearchResult,
+    DEFAULT_MODEL, MAX_VECTOR_SEARCH_LIMIT, type BackgroundRebuildStartResult, type SemanticSearchResult,
     type VectorRebuildOptions, type VectorRebuildProgress,
 } from './types.js'
 import { rebuildIndex, verifyVecTableSchema } from './rebuild.js'
@@ -29,8 +29,6 @@ function isMissingDbAdapter(instance: object): boolean {
     const val: unknown = Reflect.get(instance, 'dbAdapter')
     return val === undefined || val === null
 }
-
-const MAX_VECTOR_SEARCH_LIMIT = 10_000
 
 export class VectorSearchManager {
     private dbAdapter: IDatabaseAdapter

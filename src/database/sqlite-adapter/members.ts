@@ -131,10 +131,35 @@ export class MembersManager {
         try {
             const nativeDb = this.db.getNativeDb?.()
             if (nativeDb !== undefined) {
-                const info = nativeDb
-                    .prepare(`DELETE FROM team_members WHERE author = ? COLLATE NOCASE`)
-                    .run(author)
-                if (info.changes === 0) return false
+                const runDelete = (): boolean => {
+                    const current = nativeDb
+                        .prepare<unknown[], { role: string }>(
+                            `SELECT role FROM team_members WHERE author = ? COLLATE NOCASE`
+                        )
+                        .get(author)
+                    if (current === undefined) return false
+                    if (current.role === 'admin') {
+                        const counts = nativeDb
+                            .prepare<[], { total: number; admins: number }>(
+                                `SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE role = 'admin') AS admins FROM team_members`
+                            )
+                            .get()
+                        if ((counts?.admins ?? 0) <= 1 && (counts?.total ?? 0) > 1) {
+                            throw new QueryError(
+                                'Cannot remove the last admin member while other team members exist. Promote another admin first.'
+                            )
+                        }
+                    }
+                    const info = nativeDb
+                        .prepare(`DELETE FROM team_members WHERE author = ? COLLATE NOCASE`)
+                        .run(author)
+                    return info.changes > 0
+                }
+                const deleted =
+                    typeof nativeDb.transaction === 'function'
+                        ? runImmediateWriteTx(nativeDb, runDelete)
+                        : runDelete()
+                if (!deleted) return false
                 this.invalidateCache()
                 return true
             }
@@ -142,11 +167,21 @@ export class MembersManager {
             if (existing === null) {
                 return false
             }
+            if (existing.role === 'admin') {
+                const all = this.listMembers()
+                const admins = all.filter((m) => m.role === 'admin')
+                if (admins.length <= 1 && all.length > 1) {
+                    throw new QueryError(
+                        'Cannot remove the last admin member while other team members exist. Promote another admin first.'
+                    )
+                }
+            }
 
             this.db.run(`DELETE FROM team_members WHERE author = ? COLLATE NOCASE`, [author])
             this.invalidateCache()
             return true
         } catch (error) {
+            if (error instanceof QueryError) throw error
             if (error instanceof Error) {
                 throw new QueryError(`Failed to remove team member: ${error.message}`)
             }
@@ -158,37 +193,39 @@ export class MembersManager {
         try {
             const nativeDb = this.db.getNativeDb?.()
             if (nativeDb !== undefined) {
-                const row = nativeDb
-                    .transaction(() => {
-                        if (newRole !== 'admin') {
-                            const current = nativeDb
-                                .prepare<unknown[], { role: string }>(
-                                    `SELECT role FROM team_members WHERE author = ? COLLATE NOCASE`
+                const doUpdate = (): Record<string, unknown> | undefined => {
+                    if (newRole !== 'admin') {
+                        const current = nativeDb
+                            .prepare<unknown[], { role: string }>(
+                                `SELECT role FROM team_members WHERE author = ? COLLATE NOCASE`
+                            )
+                            .get(author)
+                        if (current?.role === 'admin') {
+                            const adminCount = nativeDb
+                                .prepare<[], { cnt: number }>(
+                                    `SELECT COUNT(*) AS cnt FROM team_members WHERE role = 'admin'`
                                 )
-                                .get(author)
-                            if (current?.role === 'admin') {
-                                const adminCount = nativeDb
-                                    .prepare<[], { cnt: number }>(
-                                        `SELECT COUNT(*) AS cnt FROM team_members WHERE role = 'admin'`
-                                    )
-                                    .get()
-                                if ((adminCount?.cnt ?? 0) <= 1) {
-                                    throw new QueryError(
-                                        'Cannot demote the last admin member. Promote another admin first.'
-                                    )
-                                }
+                                .get()
+                            if ((adminCount?.cnt ?? 0) <= 1) {
+                                throw new QueryError(
+                                    'Cannot demote the last admin member. Promote another admin first.'
+                                )
                             }
                         }
-                        return nativeDb
-                            .prepare<unknown[], Record<string, unknown>>(
-                                `UPDATE team_members
-                                 SET role = ?, updated_at = datetime('now')
-                                 WHERE author = ? COLLATE NOCASE
-                                 RETURNING ${TEAM_MEMBER_COLUMNS}`
-                            )
-                            .get(newRole, author)
-                    })
-                    .immediate()
+                    }
+                    return nativeDb
+                        .prepare<unknown[], Record<string, unknown>>(
+                            `UPDATE team_members
+                             SET role = ?, updated_at = datetime('now')
+                             WHERE author = ? COLLATE NOCASE
+                             RETURNING ${TEAM_MEMBER_COLUMNS}`
+                        )
+                        .get(newRole, author)
+                }
+                const row =
+                    typeof nativeDb.transaction === 'function'
+                        ? runImmediateWriteTx(nativeDb, doUpdate)
+                        : doUpdate()
                 return row ? this.mapToTeamMember(row) : null
             }
             if (newRole !== 'admin') {

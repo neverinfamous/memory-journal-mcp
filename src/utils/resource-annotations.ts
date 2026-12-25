@@ -9,37 +9,37 @@
 export type ResourceCacheScope = 'session' | 'global' | 'none'
 
 interface ResourceAnnotation {
-    audience?: ('user' | 'assistant')[]
-    priority?: number
-    autoRead?: boolean
-    sessionInit?: boolean
-    ttlMs?: number
-    cacheScope?: ResourceCacheScope
+    readonly audience?: readonly ('user' | 'assistant')[]
+    readonly priority?: number
+    readonly autoRead?: boolean
+    readonly sessionInit?: boolean
+    readonly ttlMs?: number
+    readonly cacheScope?: ResourceCacheScope
 }
 
 /** Critical state resources (briefing, health, agent-context) — priority 0.9 */
-export const HIGH_PRIORITY: ResourceAnnotation = {
+export const HIGH_PRIORITY: ResourceAnnotation = Object.freeze({
     priority: 0.9,
-    audience: ['user', 'assistant'],
-}
+    audience: Object.freeze(['user', 'assistant'] as const),
+})
 
 /** Analysis/monitoring resources (statistics, graph, insights) — priority 0.6 */
-export const MEDIUM_PRIORITY: ResourceAnnotation = {
+export const MEDIUM_PRIORITY: ResourceAnnotation = Object.freeze({
     priority: 0.6,
-    audience: ['user', 'assistant'],
-}
+    audience: Object.freeze(['user', 'assistant'] as const),
+})
 
 /** Supplementary resources (actions, staleness, milestones) — priority 0.4 */
-export const LOW_PRIORITY: ResourceAnnotation = {
+export const LOW_PRIORITY: ResourceAnnotation = Object.freeze({
     priority: 0.4,
-    audience: ['user', 'assistant'],
-}
+    audience: Object.freeze(['user', 'assistant'] as const),
+})
 
 /** Agent-only resources (instructions, skills, help, repo-map) — priority 0.5 */
-export const ASSISTANT_FOCUSED: ResourceAnnotation = {
+export const ASSISTANT_FOCUSED: ResourceAnnotation = Object.freeze({
     priority: 0.5,
-    audience: ['assistant'],
-}
+    audience: Object.freeze(['assistant'] as const),
+})
 
 /**
  * Create a custom-priority annotation, optionally extending a base preset.

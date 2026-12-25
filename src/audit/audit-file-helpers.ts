@@ -43,8 +43,6 @@ export { registerDynamicMemoryUriRoots }
 const AUDIT_SEARCH_CHUNK_BYTES = 65_536
 const DUMMY_FILE_VIEW_TOOL_SET = new Set<string>(DUMMY_FILE_VIEW_TOOL_NAMES)
 
-export { getErrnoCode as nodeErrorCode }
-
 /**
  * Returns true if `filePath` exists as a symbolic link or non-regular file (directory, FIFO, device).
  * Returns false on `ENOENT` so callers can create new log files normally.

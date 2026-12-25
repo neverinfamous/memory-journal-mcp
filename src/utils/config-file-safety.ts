@@ -8,6 +8,7 @@ import {
     hasWinReservedDeviceSegment,
 } from './path-safety.js'
 import { PROJECT_KEY_CONTROL_CHAR_RE } from './project-registry-guards.js'
+import { getErrnoCode as readFsCode } from './type-guards.js'
 
 export const MAX_CLI_PATH_LENGTH = 4096
 const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
@@ -28,12 +29,6 @@ export function isSafeCliPath(p: string): boolean {
 }
 
 export const MAX_CONFIG_FILE_BYTES = 5 * 1024 * 1024
-
-function readFsCode(err: unknown): string | undefined {
-    return typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
-        ? err.code
-        : undefined
-}
 
 export interface ConfigFileStatSummary {
     size: number

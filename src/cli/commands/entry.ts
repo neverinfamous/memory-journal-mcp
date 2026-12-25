@@ -293,7 +293,7 @@ async function runCreateEntry(
         await autoPopulateCliSuggestedLinks({
             db, entry: newEntry, workspaceId: resolvedWs, projectNumber: payload.projectNumber,
             sessionId: payload.sessionId, relationships: payload.relationships,
-            relatedIds: payload.relatedIds, autoLink: payload.autoLink, isTeam: options.team,
+            relatedIds: payload.relatedIds, autoLink: payload.autoLink,
         })
         const effectiveProjectNumber =
             typeof newEntry.projectNumber === 'number' && newEntry.projectNumber > 0

@@ -35,7 +35,7 @@ const CONTROL_CHARS_RE = /[\r\n\u2028\u2029\p{Cc}]+/gu
 const FENCE_OR_COMMENT_RE = /`{3,}|<!--|--!?>/g
 const WHITESPACE_COLLAPSE_RE = /\s+/g
 
-function sliceSurrogateSafe(text: string, maxUnits: number): string {
+export function sliceSurrogateSafe(text: string, maxUnits: number): string {
     if (maxUnits <= 0) return ''
     if (text.length <= maxUnits) return text
     let end = maxUnits
@@ -242,7 +242,7 @@ function findHtmlCommentEnd(
  * `-->` and HTML5 `--!>` comment closers (matching `FENCE_OR_COMMENT_RE`).
  * [BOUNDARY] An unterminated `<!--` drops everything after it, matching Markdown renderers.
  */
-function stripHtmlComments(text: string): string {
+export function stripHtmlComments(text: string): string {
     let current = text
     while (current.includes('<!--')) {
         let result = ''

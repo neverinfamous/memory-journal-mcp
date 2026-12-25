@@ -74,6 +74,7 @@ export interface OctokitClient {
             repo: string
             state?: 'open' | 'closed' | 'all'
             per_page?: number
+            page?: number
             sort?: 'created' | 'updated' | 'comments'
             direction?: 'asc' | 'desc'
             request?: { signal?: AbortSignal | undefined }

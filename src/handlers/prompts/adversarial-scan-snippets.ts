@@ -12,8 +12,6 @@ export const TEMP_SCRIPT_EXECUTION =
 export const TEMP_SCRIPT_CLEANUP =
     'Clean up while preserving exit code: PowerShell `$ec = 0; try { node $scratchFile; $ec = $LASTEXITCODE } finally { Remove-Item -LiteralPath $scratchFile -Force -ErrorAction SilentlyContinue }; if ($ec -ne 0) { exit $ec }` or POSIX `trap \'rm -f "$f"\' EXIT`'
 
-export const TEMP_SCRIPT_RULE = `${TEMP_SCRIPT_EXECUTION}. ${TEMP_SCRIPT_CLEANUP}`
-
 export const POLYGLOT_SCAN_METHOD_1 = `     \`\`\`powershell
      $skip = @('.git','vendor','third_party','node_modules','dist','coverage','build','target','.venv','venv','__pycache__','.mypy_cache','.ruff_cache','.pytest_cache','.next','out','.wrangler','.turbo','.output','.svelte-kit','.test-output','benches','migrations')
      $n = 0

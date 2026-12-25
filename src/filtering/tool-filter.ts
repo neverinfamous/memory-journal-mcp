@@ -193,23 +193,14 @@ export function parseToolFilter(filterString: string): ToolFilterConfig {
         enabledTools = new Set(getAllToolNames())
     }
 
-    for (let i = 0; i < parts.length; i++) {
-        const part = parts[i]
+    for (const part of parts) {
         if (!part) continue
 
         const isAdd = part.startsWith('+')
         const isRemove = part.startsWith('-')
         const name = isAdd || isRemove ? part.slice(1) : part
 
-        if (i === 0 && !isAdd && !isRemove) {
-            applyInclude(enabledTools, name, unknownTokens)
-
-            rules.push({
-                type: 'include',
-                target: name,
-                isGroup: isGroup(name) || isMetaGroup(name) || name === 'write',
-            })
-        } else if (isRemove) {
+        if (isRemove) {
             applyExclude(enabledTools, name)
 
             rules.push({

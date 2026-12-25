@@ -190,6 +190,19 @@ function readOptionalSafeDbPath(val: unknown): string | undefined {
     return val.trim()
 }
 
+function assertCwdMatchesTargetWorkspace(
+    cwd: string,
+    resolvedKey: string,
+    registry: Record<string, ProjectRegistryEntry>
+): void {
+    const cwdMatch = findBestMatchingPathEntry(cwd, registry)
+    if (cwdMatch !== undefined && cwdMatch.workspaceId.toLowerCase() !== resolvedKey.toLowerCase()) {
+        throw new ValidationError(
+            `cwd belongs to workspace '${cwdMatch.workspaceId}', conflicting with requested workspace '${resolvedKey}'.`
+        )
+    }
+}
+
 function resolveTargetWorkspaceId(
     request: CommitRemapRequest,
     cwd: string,
@@ -203,12 +216,7 @@ function resolveTargetWorkspaceId(
         }
         const resolvedKey = canon ?? request.workspaceId
         if (registry !== undefined) {
-            const cwdMatch = findBestMatchingPathEntry(cwd, registry)
-            if (cwdMatch !== undefined && cwdMatch.workspaceId.toLowerCase() !== resolvedKey.toLowerCase()) {
-                throw new ValidationError(
-                    `cwd belongs to workspace '${cwdMatch.workspaceId}', conflicting with requested workspace '${resolvedKey}'.`
-                )
-            }
+            assertCwdMatchesTargetWorkspace(cwd, resolvedKey, registry)
         }
         if (request.projectNumber !== undefined && registry !== undefined) {
             const regProj = canon !== undefined ? registry[canon]?.project_number : undefined
@@ -234,7 +242,10 @@ function resolveTargetWorkspaceId(
         const matches = Object.entries(registry)
             .filter(([, entry]) => entry.project_number === request.projectNumber)
             .map(([k]) => k)
-        if (matches.length === 1 && matches[0] !== undefined) return matches[0]
+        if (matches.length === 1 && matches[0] !== undefined) {
+            assertCwdMatchesTargetWorkspace(cwd, matches[0], registry)
+            return matches[0]
+        }
         throw new ValidationError(
             `Could not uniquely resolve workspace for projectNumber ${String(request.projectNumber)}.`
         )

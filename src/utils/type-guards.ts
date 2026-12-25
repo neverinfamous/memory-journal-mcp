@@ -3,6 +3,12 @@
  * [BOUNDARY] Zero imports so worker scripts and leaf utilities can reuse without server pulls.
  */
 
+export const PROTOTYPE_POLLUTION_KEYS: ReadonlySet<string> = new Set([
+    '__proto__',
+    'constructor',
+    'prototype',
+])
+
 /**
  * Type guard for non-null plain/dictionary objects (excludes arrays and primitives).
  */

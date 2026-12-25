@@ -111,7 +111,7 @@ function isCleanCanonicalSnakeRecord(
         if (
             key === 'content' &&
             typeof val === 'string' &&
-            val.includes('Accomplished') &&
+            val.includes('#') &&
             SESSION_ACCOMPLISHED_RE.test(val)
         ) {
             return false

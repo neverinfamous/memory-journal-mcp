@@ -133,28 +133,45 @@ export function serializeFrontmatter(data: FrontmatterData | null | undefined): 
 
 const MAX_FM_HEADER_SCAN_CHARS = 200_005
 
+function findNextLineBreak(
+    text: string,
+    fromIndex: number
+): { lineEnd: number; nextStart: number } | null {
+    for (let i = fromIndex; i < text.length; i++) {
+        const ch = text.charCodeAt(i)
+        if (ch === 10) return { lineEnd: i, nextStart: i + 1 }
+        if (ch === 13) {
+            return {
+                lineEnd: i,
+                nextStart: text.charCodeAt(i + 1) === 10 ? i + 2 : i + 1,
+            }
+        }
+    }
+    return null
+}
+
 function findFrontmatterClosingFence(
     withoutBom: string,
-    firstNl: number
+    contentStart: number
 ): { closingLineStart: number; closingLineEnd: number } {
-    // Scan lines in header only via indexOf to avoid splitting/rejoining multi-MB bodies.
+    // Scan lines in header only to avoid splitting/rejoining multi-MB bodies.
     // Cap scan window at 200_005 raw chars (~2x the 100KB post-CRLF limit) so huge headers fail fast.
-    const scanLimit = Math.min(withoutBom.length, firstNl + 1 + MAX_FM_HEADER_SCAN_CHARS)
-    let pos = firstNl + 1
+    const scanLimit = Math.min(withoutBom.length, contentStart + MAX_FM_HEADER_SCAN_CHARS)
+    let pos = contentStart
     let exceededScanLimit = false
     while (pos <= scanLimit) {
-        const nextNl = withoutBom.indexOf('\n', pos)
-        if (nextNl === -1 || nextNl > scanLimit) {
-            if (nextNl === -1 && withoutBom.length <= scanLimit && withoutBom.slice(pos).trim() === '---') {
+        const br = findNextLineBreak(withoutBom, pos)
+        if (br === null || br.lineEnd > scanLimit) {
+            if (br === null && withoutBom.length <= scanLimit && withoutBom.slice(pos).trim() === '---') {
                 return { closingLineStart: pos, closingLineEnd: withoutBom.length }
             }
-            exceededScanLimit = nextNl !== -1 || withoutBom.length > scanLimit
+            exceededScanLimit = br !== null || withoutBom.length > scanLimit
             break
         }
-        if (withoutBom.slice(pos, nextNl).trim() === '---') {
-            return { closingLineStart: pos, closingLineEnd: nextNl + 1 }
+        if (withoutBom.slice(pos, br.lineEnd).trim() === '---') {
+            return { closingLineStart: pos, closingLineEnd: br.nextStart }
         }
-        pos = nextNl + 1
+        pos = br.nextStart
     }
     if (exceededScanLimit) {
         throw new Error('Invalid frontmatter: Frontmatter block exceeds maximum size of 100KB.')
@@ -173,8 +190,8 @@ function findFrontmatterClosingFence(
  */
 export function parseFrontmatter(content: string): ParseResult {
     const withoutBom = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
-    const firstNl = withoutBom.indexOf('\n')
-    const firstLineRaw = firstNl === -1 ? withoutBom : withoutBom.slice(0, firstNl)
+    const firstBr = findNextLineBreak(withoutBom, 0)
+    const firstLineRaw = firstBr === null ? withoutBom : withoutBom.slice(0, firstBr.lineEnd)
     const firstLine = firstLineRaw.trim()
 
     // Must start with --- (slice line 1 before full-body CRLF normalization).
@@ -184,13 +201,13 @@ export function parseFrontmatter(content: string): ParseResult {
             : withoutBom
         return { metadata: {}, body: bodyNormalized }
     }
-    if (firstNl === -1) {
+    if (firstBr === null) {
         throw new Error('Invalid frontmatter: Found opening --- fence but no closing --- fence')
     }
 
-    const { closingLineStart, closingLineEnd } = findFrontmatterClosingFence(withoutBom, firstNl)
+    const { closingLineStart, closingLineEnd } = findFrontmatterClosingFence(withoutBom, firstBr.nextStart)
 
-    const rawFmSlice = withoutBom.slice(firstNl + 1, closingLineStart)
+    const rawFmSlice = withoutBom.slice(firstBr.nextStart, closingLineStart)
     const rawFmText = rawFmSlice.includes('\r') ? rawFmSlice.replace(/\r\n?/g, '\n') : rawFmSlice
     if (rawFmText.length > 100_000) {
         throw new Error('Invalid frontmatter: Frontmatter block exceeds maximum size of 100KB.')

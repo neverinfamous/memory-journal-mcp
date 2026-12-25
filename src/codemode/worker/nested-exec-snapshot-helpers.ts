@@ -6,6 +6,7 @@
 import { types as utilTypes } from 'node:util'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { isPlainRecord, matchesNormalizedModeFlagKey } from './nested-exec-validation.js'
+import { unboxPrimitiveSafely } from './rpc-bridge-intrinsics.js'
 
 const NESTED_OPT_CONFLICT_GROUPS: readonly (readonly string[])[] = [
     ['workspace_id', 'workspaceId', 'workspace', 'project_name', 'projectName'],
@@ -90,19 +91,6 @@ function assertSafeSnapshotBigInt(val: bigint): void {
     if (val > MAX_SNAPSHOT_BIGINT_ABS || val < -MAX_SNAPSHOT_BIGINT_ABS) {
         throw new Error('Nested executeCode argument exceeds snapshot BigInt magnitude limit')
     }
-}
-
-/** Unboxes boxed primitives via intrinsic slot accessors without invoking subclass `valueOf()` overrides. */
-function unboxPrimitiveSafely(
-    val: object
-): { isSymbol: true } | { isSymbol: false; prim: string | number | boolean | bigint } | undefined {
-    if (!utilTypes.isBoxedPrimitive(val)) return undefined
-    if (utilTypes.isStringObject(val)) return { isSymbol: false, prim: String.prototype.valueOf.call(val) }
-    if (utilTypes.isNumberObject(val)) return { isSymbol: false, prim: Number.prototype.valueOf.call(val) }
-    if (utilTypes.isBooleanObject(val)) return { isSymbol: false, prim: Boolean.prototype.valueOf.call(val) }
-    if (utilTypes.isBigIntObject(val)) return { isSymbol: false, prim: BigInt.prototype.valueOf.call(val) }
-    if (utilTypes.isSymbolObject(val)) return { isSymbol: true }
-    return undefined
 }
 
 interface SnapshotBudget {

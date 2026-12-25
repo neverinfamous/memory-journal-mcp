@@ -14,6 +14,7 @@ import {
 } from './graph-pivots-section.js'
 import { fenceNonCanonicalRefOrKey } from '../../../../utils/security-utils.js'
 import { isForbiddenProjectKey } from '../../../../utils/write-scope.js'
+import { normalizeSqliteUtcTimestamp } from '../../../tools/git-staleness-noise.js'
 import {
     escapeCell,
     escapeLinkLabel,
@@ -74,7 +75,7 @@ const SAFE_GITHUB_URL_RE = /^https:\/\/github\.com\/[^\s()<>[\]|\\'"\p{Cc}\p{Zl}
 /** Compute a short relative-age string (e.g. '3d ago', '5h ago') from an ISO timestamp */
 export const relativeAge = (isoTimestamp: string): string | null => {
     try {
-        const diffMs = Date.now() - new Date(isoTimestamp).getTime()
+        const diffMs = Date.now() - new Date(normalizeSqliteUtcTimestamp(isoTimestamp)).getTime()
         if (!Number.isFinite(diffMs) || diffMs < 0) return null
         const minutes = Math.floor(diffMs / 60_000)
         if (minutes < 60) return `${String(minutes)}m ago`

@@ -6,13 +6,9 @@
 
 import * as fs from 'node:fs'
 import { hasUncOrWinDevicePrefix, selectPathModule } from './path-safety.js'
-
-function getNodeErrnoCode(err: unknown): string | undefined {
-    if (typeof err !== 'object' || err === null || !('code' in err)) return undefined
-    return typeof err.code === 'string' ? err.code : undefined
-}
 import { assertSafeDirectoryPathAsync, assertSafeFilePathAsync } from './path-safety-async.js'
 import { assertSafeDirectoryPath, assertSafeFilePath } from './security-utils.js'
+import { getErrnoCode as getNodeErrnoCode } from './type-guards.js'
 
 /** Return true if `currentPath` or any ancestor up to `root` is a symbolic link. */
 async function hasSymlinkAncestorAsync(
@@ -44,6 +40,9 @@ export async function assertOperatorPathNotSymlinkEscapeAsync(
     allowedRoots: readonly string[],
     isDirectory: boolean
 ): Promise<void> {
+    if (targetPath.trim() === '') {
+        throw new Error('Operator path cannot be empty or whitespace')
+    }
     if (hasUncOrWinDevicePrefix(targetPath, allowedRoots)) {
         throw new Error('UNC or Win32 device path is not permitted outside configured allowed roots')
     }
@@ -67,6 +66,9 @@ export function assertOperatorPathNotSymlinkEscape(
     allowedRoots: readonly string[],
     isDirectory: boolean
 ): void {
+    if (targetPath.trim() === '') {
+        throw new Error('Operator path cannot be empty or whitespace')
+    }
     if (hasUncOrWinDevicePrefix(targetPath, allowedRoots)) {
         throw new Error('UNC or Win32 device path is not permitted outside configured allowed roots')
     }

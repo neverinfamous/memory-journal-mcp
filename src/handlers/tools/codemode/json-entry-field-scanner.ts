@@ -210,7 +210,7 @@ export function findBalancedDelimitedBlockEnd(
 }
 
 const NESTED_PROP_BLOCK_RE =
-    /\b(?:auto_context|autoContext|relationships|anchors)\s*:\s*(?:JSON\.stringify\s*(\()|([{[]))/gi
+    /\b(?:auto_context|autoContext|relationships|anchors|tags)\s*:\s*(?:JSON\.stringify\s*(\()|([{[]))/gi
 
 export function stripNestedPropBlocks(code: string): string {
     if (!code.includes(':')) return code

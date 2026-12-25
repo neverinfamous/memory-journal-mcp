@@ -21,26 +21,9 @@ export { assertOperatorPathNotSymlinkEscape, assertOperatorPathNotSymlinkEscapeA
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 import { parseAllowedResourceQuery, sliceUntrustedInline, withResourceTokenMeta } from '../shared.js'
 import { extractPreview } from './briefing/preview-helpers.js'
+import { stripHtmlComments } from '../repo-map/labels.js'
 
 const SKILL_EXCERPT_LENGTH = 160
-
-/** Linearly strip HTML comments (`<!-- ... -->`) without regex backtracking. */
-function stripHtmlComments(text: string): string {
-    let out = ''
-    let cursor = 0
-    while (cursor < text.length) {
-        const start = text.indexOf('<!--', cursor)
-        if (start === -1) {
-            out += text.slice(cursor)
-            break
-        }
-        out += text.slice(cursor, start)
-        const end = text.indexOf('-->', start + 4)
-        if (end === -1) break
-        cursor = end + 3
-    }
-    return out
-}
 
 export const READ_NOFOLLOW_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
 
@@ -208,6 +191,9 @@ async function validateUserSkillsDir(
     enforceAllowedRoots = false
 ): Promise<void> {
     try {
+        if (enforceAllowedRoots && !path.isAbsolute(userSkillsDir)) {
+            throw new Error('SKILLS_DIR_PATH must be an absolute path on network transports')
+        }
         const safeRoots = enforceAllowedRoots
             ? [...allowedIoRoots]
             : hasUncOrWinDevicePrefix(userSkillsDir, allowedIoRoots)

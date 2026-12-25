@@ -8,6 +8,7 @@ import type { SandboxResult } from '../types.js'
 import { unwrapResultProxy } from '../worker-result-proxy.js'
 import { isCallable } from './result-proxy-aliases.js'
 import { isCrossRealmError, safeFormatSandboxError } from './script-and-metadata-cache.js'
+import { readIntrinsicBinaryByteLength, unboxPrimitiveSafely } from './rpc-bridge-intrinsics.js'
 
 const MAX_COMPACTION_DEPTH = 6
 const MAX_COMPACTION_NODES = 2_000
@@ -142,18 +143,6 @@ function compactOversizedObject(
     return compactedObj
 }
 
-function unboxPrimitiveSafely(
-    val: object
-): { isSymbol: true } | { isSymbol: false; prim: string | number | boolean | bigint } | undefined {
-    if (!utilTypes.isBoxedPrimitive(val)) return undefined
-    if (utilTypes.isStringObject(val)) return { isSymbol: false, prim: String.prototype.valueOf.call(val) }
-    if (utilTypes.isNumberObject(val)) return { isSymbol: false, prim: Number.prototype.valueOf.call(val) }
-    if (utilTypes.isBooleanObject(val)) return { isSymbol: false, prim: Boolean.prototype.valueOf.call(val) }
-    if (utilTypes.isBigIntObject(val)) return { isSymbol: false, prim: BigInt.prototype.valueOf.call(val) }
-    if (utilTypes.isSymbolObject(val)) return { isSymbol: true }
-    return undefined
-}
-
 /**
  * Automatically compacts oversized structured result payloads (objects and collections)
  * so that queries returning large datasets (e.g. 50 entries with markdown content)
@@ -205,7 +194,8 @@ export function compactOversizedResult(
             return compactOversizedObject(errObj, limitBytes, depth, seen, budget)
         }
         if (ArrayBuffer.isView(val) || utilTypes.isAnyArrayBuffer(val)) {
-            return `[BinaryData(${String(val.byteLength)} bytes) truncated by Code Mode result size guardrail]`
+            const byteLen = readIntrinsicBinaryByteLength(val)
+            return `[BinaryData(${byteLen !== null ? String(byteLen) : 'unknown'} bytes) truncated by Code Mode result size guardrail]`
         }
         const boxed = unboxPrimitiveSafely(val)
         if (boxed !== undefined) {

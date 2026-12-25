@@ -131,7 +131,7 @@ function getServerRequestHandlers(server: McpServer): RequestHandlerMap | undefi
     return undefined
 }
 
-function runWithResourceFenceNonce<T>(
+export function runWithFenceNonce<T>(
     fn: () => Promise<T>,
     isNetworkTransport = false
 ): Promise<T> {
@@ -162,7 +162,7 @@ export function createAuditedResourceCallback(
     runtime: ServerRuntime | undefined
 ): (matchedUri: URL) => ReturnType<ResourceReadHandler> {
     return async (matchedUri: URL) =>
-        runWithResourceFenceNonce(async () => {
+        runWithFenceNonce(async () => {
             if (!runtime) {
                 throw new ConfigurationError(
                     'ServerRuntime is logically required for secure resource execution.'
@@ -222,7 +222,7 @@ async function executeResourceReadWithTelemetry(
         recorded: false,
         ...(parsedUri !== undefined ? { uri: parsedUri } : {}),
     }
-    return runWithResourceFenceNonce(() =>
+    return runWithFenceNonce(() =>
         pendingResourceReadStorage.run(requestState, async () => {
             try {
                 return await originalHandler(request, extra)

@@ -128,17 +128,17 @@ export function copyOptionalEntryFields(
     const projNum = readProjectNumber(target)
     if (projNum !== undefined) entryParams['project_number'] = projNum
     else if (isUpdate && firstDefinedAlias(target, undefined, PROJECT_NUMBER_KEYS) === null) entryParams['project_number'] = null
-    for (const [outKey, aliases, nonBlank, nullableOnUpdate] of [
-        ['target_workspace_id', ['target_workspace_id', 'targetWorkspaceId'], false, false],
-        ['session_id', ['session_id', 'sessionId'], false, true],
-        ['validation_status', ['validation_status', 'validationStatus'], false, false],
-        ['significance_type', ['significance_type', 'significanceType'], false, true],
+    for (const [outKey, aliases, nullableOnUpdate] of [
+        ['target_workspace_id', ['target_workspace_id', 'targetWorkspaceId'], false],
+        ['session_id', ['session_id', 'sessionId'], true],
+        ['validation_status', ['validation_status', 'validationStatus'], false],
+        ['significance_type', ['significance_type', 'significanceType'], true],
     ] as const) {
         const raw = firstDefinedAlias(target, fallback, aliases)
         if (raw === null && isUpdate && nullableOnUpdate) {
             entryParams[outKey] = null
-        } else if (typeof raw === 'string' && (!nonBlank || raw.trim() !== '')) {
-            entryParams[outKey] = nonBlank ? raw.trim() : raw
+        } else if (typeof raw === 'string') {
+            entryParams[outKey] = raw
         }
     }
     for (const [outKey, aliases] of [

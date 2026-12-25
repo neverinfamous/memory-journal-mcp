@@ -227,7 +227,7 @@ function handleTeamStatisticsResource(uri: string, context: ResourceContext): Re
     }))
     const responseData = {
         configured: true,
-        ...(stats as object),
+        ...stats,
         authors: sanitizedAuthors,
         source: 'team',
         ...(authorStatsWarning !== undefined

@@ -14,12 +14,8 @@ import { auditOperation } from '../audit/interceptor.js'
 import { extractAuditScopeFromPromptArgs } from '../audit/audit-query-helpers.js'
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
 import { isEffectiveNetworkTransport } from '../utils/workspace-resolver.js'
-import { getRequestContext, requestContextStorage } from '../utils/request-context.js'
-import {
-    generateFenceNonce,
-    isValidFenceNonce,
-    sanitizeErrorForLogging,
-} from '../utils/security-utils.js'
+import { getRequestContext } from '../utils/request-context.js'
+import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
 import {
     AuthorizationError,
@@ -40,6 +36,7 @@ import type { GitHubIntegration } from '../github/github-integration/index.js'
 import {
     attachResourceQueryHandler,
     createAuditedResourceCallback,
+    runWithFenceNonce,
 } from './resource-query-registration.js'
 
 /** Raw resource definition from getResources() */
@@ -252,25 +249,6 @@ function extractPromptStringArgs(providedArgs: unknown): Record<string, string> 
     return args
 }
 
-function runWithPromptFenceNonce<T>(
-    fn: () => Promise<T>,
-    isNetworkTransport = false
-): Promise<T> {
-    const existingCtx = getRequestContext()
-    const hasNonce = isValidFenceNonce(existingCtx?.fenceNonce)
-    const hasNet = !isNetworkTransport || existingCtx?.networkTransport === true
-    return hasNonce && hasNet
-        ? fn()
-        : requestContextStorage.run(
-              {
-                  ...(existingCtx ?? {}),
-                  ...(hasNonce ? {} : { fenceNonce: generateFenceNonce() }),
-                  ...(isNetworkTransport ? { networkTransport: true } : {}),
-              },
-              fn
-          )
-}
-
 async function executePromptDefinition(
     promptDef: PromptDefinition,
     providedArgs: unknown,
@@ -371,7 +349,7 @@ function createPromptCallback(
             promptDef.name,
             async () =>
                 await runtime.maintenanceManager.withActiveJob(() =>
-                    runWithPromptFenceNonce(
+                    runWithFenceNonce(
                         () =>
                             executePromptDefinition(
                                 promptDef,

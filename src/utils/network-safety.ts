@@ -2,6 +2,17 @@
  * Network address safety helpers shared by SSRF guards.
  */
 
+/** True when a hostname/bind host refers to a loopback interface. */
+export function isLoopbackHost(host: string): boolean {
+    const normalized = host.trim().toLowerCase()
+    return (
+        normalized === 'localhost' ||
+        normalized === '127.0.0.1' ||
+        normalized === '::1' ||
+        normalized === '[::1]'
+    )
+}
+
 const IPV4_DOTTED_RE = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/
 const NON_CANONICAL_IPV4_RE = /^(?:\d+(?:\.\d+){0,2}|0x[0-9a-f]+)$/i
 

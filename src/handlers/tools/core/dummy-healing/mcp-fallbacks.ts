@@ -22,6 +22,7 @@ import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { isDummyToolAllowedByFilter } from '../../dummy-filter-helpers.js'
 import { registerDynamicMemoryUriRoots } from '../../../../audit/audit-file-helpers.js'
 import { isRecord } from '../../../../utils/type-guards.js'
+import { getRequestContext } from '../../../../utils/request-context.js'
 import { isEffectiveNetworkTransport } from '../../../../utils/workspace-resolver.js'
 import { handlePrompt, handleListPrompts, handleGetPrompt } from './mcp-prompt-fallbacks.js'
 import { READ_ONLY } from '../../../../utils/annotations.js'
@@ -107,7 +108,7 @@ export async function tryHandleResourceUriFallback(
         !isDummyToolAllowedByFilter(
             'read_resource',
             context.config.filterConfig,
-            context.config.agentHealing !== false,
+            context.config.agentHealing !== false && getRequestContext()?.agentHealing !== false,
             context.config.codemodeInternalFullAccess === true
         )
     ) {

@@ -184,7 +184,7 @@ function populateRecoveredAutoContext(payload: Record<string, unknown>, scanCode
 function populateRecoveredArrayAndContextFields(
     payload: Record<string, unknown>,
     scanCode: string,
-    topLevelScanCode: string
+    _topLevelScanCode: string
 ): void {
     const arraySpecs = [
         ['relationships', /\brelationships\s*:/gi, /\brelationships\s*:\s*\[/i],
@@ -196,7 +196,7 @@ function populateRecoveredArrayAndContextFields(
         const parsed = parseRelaxedJsonArray(rawArr)
         if (parsed !== undefined) payload[key] = parsed
     }
-    populateRecoveredTags(payload, topLevelScanCode)
+    populateRecoveredTags(payload, scanCode)
     populateRecoveredAutoContext(payload, scanCode)
 }
 

@@ -24,8 +24,7 @@ import {
 
 export { verifyVecTableSchema }
 
-// Allow mocking in tests
-export const setTimeoutFn = globalThis.setTimeout
+const setTimeoutFn = globalThis.setTimeout
 
 function isManagerDisposed(manager: VectorSearchManager): boolean {
     return typeof manager.isDisposed === 'function' && manager.isDisposed()

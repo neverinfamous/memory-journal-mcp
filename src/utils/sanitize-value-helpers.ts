@@ -8,6 +8,7 @@
 import { types as utilTypes } from 'node:util'
 
 export const MAX_LOG_SCRUB_RAW_CHARS = 4096
+export const MAX_LOG_SCRUB_LOOKAHEAD_CHARS = 1024
 export const MAX_LOG_SCRUB_ARRAY_ITEMS = 50
 export const MAX_LOG_SCRUB_OBJECT_KEYS = 50
 export const MAX_LOG_SCRUB_TOTAL_NODES = 250
@@ -18,6 +19,21 @@ export interface ScrubBudget {
 
 export function sliceForLogScrub(raw: string): string {
     return raw.length > MAX_LOG_SCRUB_RAW_CHARS ? raw.slice(0, MAX_LOG_SCRUB_RAW_CHARS) : raw
+}
+
+/**
+ * Redact secrets with a bounded lookahead margin past `maxOut` so credentials straddling
+ * the truncation boundary are redacted before slicing to `maxOut`.
+ */
+export function scrubBoundedLogString(
+    raw: string,
+    sanitize: (input: string) => string,
+    maxOut = MAX_LOG_SCRUB_RAW_CHARS
+): string {
+    const rawCap = maxOut + MAX_LOG_SCRUB_LOOKAHEAD_CHARS
+    const bounded = raw.length > rawCap ? raw.slice(0, rawCap) : raw
+    const scrubbed = sanitize(bounded)
+    return scrubbed.length > maxOut ? scrubbed.slice(0, maxOut) : scrubbed
 }
 
 // eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety

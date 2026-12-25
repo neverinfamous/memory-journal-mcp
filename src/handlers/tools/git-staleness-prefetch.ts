@@ -336,7 +336,7 @@ export function formatStalenessResponse(
 
 export interface PrefetchedCommitFiles {
     date: string
-    files?: { file: string; oldFile?: string | undefined }[] | undefined
+    files?: readonly { file: string; oldFile?: string | undefined }[] | undefined
     isFilesTruncated?: boolean | undefined
     nonSemantic?: boolean | undefined
 }

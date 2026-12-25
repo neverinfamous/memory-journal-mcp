@@ -6,7 +6,6 @@
 import { isRecord, TAG_ALIASES, ENTRY_TYPE_ALIASES, healSessionSummaryContent, healAutoContext } from '../normalizers/shared-utils.js'
 import { healAnchorsField, healSortByField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
 import { RELATIONSHIP_TARGET_KEYS, RELATIONSHIP_TYPE_KEYS, pickRecordField } from '../../handlers/tools/schemas/entry-constants.js'
-import type { ControlFlagAliasInfo } from '../../utils/use-test-db-key.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { READ_ONLY_PROJECT_FILTER_METHODS } from '../normalizers/generic-field-aliases.js'
 import { toSnakeCaseKey } from '../../utils/snake-case-key.js'
@@ -228,7 +227,7 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
     if ('content' in result && typeof result['content'] === 'string') {
         const c = result['content']
         if (
-            c.includes('Accomplished') &&
+            c.includes('#') &&
             SESSION_ACCOMPLISHED_RE.test(c) &&
             SESSION_UNFINISHED_RE.test(c)
         ) {
@@ -274,16 +273,6 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
     }
 
     healAutoContext(result)
-}
-
-const USE_TEST_DB_FLAG_INFO: ControlFlagAliasInfo = {
-    kind: 'usetestdb',
-    canonical: 'use_test_db',
-    secondary: 'useTestDb',
-}
-
-export function preserveUseTestDbAlias(result: Record<string, unknown>, value: unknown): boolean {
-    return preserveControlFlagAlias(result, USE_TEST_DB_FLAG_INFO, value)
 }
 
 export function healArchitectureAndDecisionType(

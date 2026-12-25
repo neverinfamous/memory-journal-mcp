@@ -15,7 +15,7 @@ import {
     MAX_LOG_SCRUB_OBJECT_KEYS,
     MAX_LOG_SCRUB_TOTAL_NODES,
     type ScrubBudget,
-    sliceForLogScrub,
+    scrubBoundedLogString,
     stripAnsiAndControlChars,
     tryResolveToJson,
 } from './sanitize-value-helpers.js'
@@ -131,7 +131,7 @@ export class McpLogger {
     ): unknown {
         if (isCrossRealmError(value)) {
             return stripAnsiAndControlChars(
-                sanitizeErrorForLogging(sliceForLogScrub(`${value.name}: ${value.message}`)).replace(
+                scrubBoundedLogString(`${value.name}: ${value.message}`, sanitizeErrorForLogging).replace(
                     /[\r\n]+/g,
                     ' '
                 ),
@@ -140,7 +140,7 @@ export class McpLogger {
         }
         if (typeof value === 'string') {
             return stripAnsiAndControlChars(
-                sanitizeErrorForLogging(sliceForLogScrub(value)).replace(/[\r\n]+/g, ' '),
+                scrubBoundedLogString(value, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
                 { preserveNewlines: false }
             )
         }
@@ -152,7 +152,7 @@ export class McpLogger {
         }
         if (value instanceof URL) {
             return stripAnsiAndControlChars(
-                sanitizeErrorForLogging(sliceForLogScrub(value.toString())).replace(/[\r\n]+/g, ' '),
+                scrubBoundedLogString(value.toString(), sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
                 { preserveNewlines: false }
             )
         }
@@ -222,7 +222,7 @@ export class McpLogger {
             }
             count++
             const safeKey = stripAnsiAndControlChars(
-                sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' '),
+                scrubBoundedLogString(k, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
                 { preserveNewlines: false }
             )
             sanitized[safeKey] =
@@ -243,7 +243,7 @@ export class McpLogger {
         const cleanedMessage =
             typeof data.message === 'string'
                 ? stripAnsiAndControlChars(
-                      sanitizeErrorForLogging(sliceForLogScrub(data.message)).replace(/[\r\n]+/g, ' '),
+                      scrubBoundedLogString(data.message, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
                       { preserveNewlines: false }
                   )
                 : ''
@@ -297,7 +297,7 @@ export class McpLogger {
 
         const sanitized = this.sanitizeData(data)
         const safeLogger = stripAnsiAndControlChars(
-            sanitizeErrorForLogging(sliceForLogScrub(loggerName)).replace(/[\r\n]+/g, ' '),
+            scrubBoundedLogString(loggerName, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
             { preserveNewlines: false }
         )
 

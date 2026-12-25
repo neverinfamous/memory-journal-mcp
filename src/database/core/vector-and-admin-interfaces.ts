@@ -10,17 +10,20 @@ import type {
     StaleAnchorSummary,
 } from '../sqlite-adapter/graph-pivots.js'
 import type { RepoMapAnchorSummary } from '../sqlite-adapter/repo-map-anchors.js'
+import type { RegistryEntry } from '../../utils/workspace-registry-match.js'
+import type {
+    AuditLedgerAnomaly,
+    AuditLedgerHealth,
+    ConsolidationPlanOptions,
+    ConsolidationPlanResult,
+    WorkspaceBacklogSummary,
+} from '../sqlite-adapter/consolidation-plan.js'
 
 export type { DecisionConflictPair, DownstreamImpactEntry }
 
 export interface VectorSearchRow {
     entry_id: number
     distance: number
-}
-
-export interface SearchVectorsOptions {
-    workspaceId?: string | undefined
-    projectNumber?: number | undefined
 }
 
 export interface CrossProjectBridgeSampleEdge {
@@ -179,15 +182,6 @@ export interface DataLifecycleResult {
         hardDeleted: { id: number; age_days: number }[]
     }
 }
-
-import type { RegistryEntry } from '../../utils/workspace-registry-match.js'
-import type {
-    AuditLedgerAnomaly,
-    AuditLedgerHealth,
-    ConsolidationPlanOptions,
-    ConsolidationPlanResult,
-    WorkspaceBacklogSummary,
-} from '../sqlite-adapter/consolidation-plan.js'
 
 export type {
     AuditLedgerAnomaly,

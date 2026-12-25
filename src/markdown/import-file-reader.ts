@@ -9,10 +9,11 @@ import { parseFrontmatter } from './frontmatter.js'
 import { assertSafeChildFileAsync } from '../utils/security-utils.js'
 import { logger } from '../utils/logger.js'
 import { getErrnoCode } from '../utils/type-guards.js'
+import { MAX_CONTENT_LENGTH } from '../handlers/tools/schemas/entry-constants.js'
 import type { ParsedFile } from './importer.js'
 
 const MAX_IMPORT_FILE_SIZE_BYTES = 5 * 1024 * 1024
-const MAX_IMPORT_CONTENT_LENGTH = 50_000
+const MAX_IMPORT_CONTENT_LENGTH = MAX_CONTENT_LENGTH
 
 async function readBoundedUtf8FromHandle(
     handle: Awaited<ReturnType<typeof open>>,

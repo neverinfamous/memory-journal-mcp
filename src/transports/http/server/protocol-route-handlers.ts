@@ -7,6 +7,7 @@ import { createMcpSdkLogger, logger } from '../../../utils/logger.js'
 import { isPlaceholderAuthToken } from '../../../utils/security-utils.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { isLoopbackHost } from '../../../utils/network-safety.js'
 import type { HttpTransportConfig } from '../types.js'
 import { DEFAULT_MAX_BODY_BYTES, SESSION_TIMEOUT_MS, SESSION_SWEEP_INTERVAL_MS } from '../types.js'
 import { LegacySSEServerTransport } from './legacy-sse.js'
@@ -77,12 +78,7 @@ export function assertHttpBindIsSafe(
     logWarning: (msg: string) => void,
     logError: (msg: string) => void
 ): void {
-    const normalizedHost = host.trim().toLowerCase()
-    const isLocalhost =
-        normalizedHost === 'localhost' ||
-        normalizedHost === '127.0.0.1' ||
-        normalizedHost === '::1' ||
-        normalizedHost === '[::1]'
+    const isLocalhost = isLoopbackHost(host)
     const hasCorsOpen = corsOrigins?.includes('*') ?? false
     if (authToken !== undefined && authToken !== '' && authToken.trim() === '') {
         const errorMsg = 'FATAL: Authentication token cannot be whitespace-only.'

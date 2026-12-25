@@ -106,8 +106,13 @@ export function shortClusterExpectsValue(arg: string, valueFlags: ReadonlySet<st
     return false
 }
 
-export function collectValueTakingFlags(argv: readonly string[], rootProgram?: Command): Set<string> {
-    if (rootProgram === undefined) return FALLBACK_VALUE_FLAGS
+function collectArgvFlags(
+    argv: readonly string[],
+    rootProgram?: Command
+): { valueFlags: Set<string>; optionalFlags: Set<string> } {
+    if (rootProgram === undefined) {
+        return { valueFlags: FALLBACK_VALUE_FLAGS, optionalFlags: new Set<string>() }
+    }
     const flags = new Set<string>()
     const optionalFlags = new Set<string>()
     const defaultFlags = new Set<string>()
@@ -116,8 +121,7 @@ export function collectValueTakingFlags(argv: readonly string[], rootProgram?: C
     addCommandValueFlags(currentCmd, flags)
     addCommandOptionalValueFlags(currentCmd, optionalFlags)
     const refreshDefaultFlags = (cmd: Command): void => {
-        defaultFlags.clear()
-        defaultOptionalFlags.clear()
+        defaultFlags.clear(); defaultOptionalFlags.clear()
         const def = getDefaultSubcommand(cmd)
         if (def !== undefined) {
             addCommandValueFlags(def, defaultFlags)
@@ -125,7 +129,6 @@ export function collectValueTakingFlags(argv: readonly string[], rootProgram?: C
         }
     }
     refreshDefaultFlags(currentCmd)
-
     const combinedHasValueFlag = (tok: string): { hasValue: boolean; optional: boolean } => {
         if (!/^-[^-]+$/.test(tok)) return { hasValue: false, optional: false }
         for (let i = 1; i < tok.length; i++) {
@@ -133,10 +136,7 @@ export function collectValueTakingFlags(argv: readonly string[], rootProgram?: C
             if (ch === undefined) continue
             const shortFlag = `-${ch}`
             if (flags.has(shortFlag) || defaultFlags.has(shortFlag)) {
-                return {
-                    hasValue: i === tok.length - 1,
-                    optional: optionalFlags.has(shortFlag) || defaultOptionalFlags.has(shortFlag),
-                }
+                return { hasValue: i === tok.length - 1, optional: optionalFlags.has(shortFlag) || defaultOptionalFlags.has(shortFlag) }
             }
         }
         return { hasValue: false, optional: false }
@@ -183,34 +183,12 @@ export function collectValueTakingFlags(argv: readonly string[], rootProgram?: C
         }
     }
     for (const f of defaultFlags) flags.add(f)
-    return flags
+    for (const f of defaultOptionalFlags) optionalFlags.add(f)
+    return { valueFlags: flags, optionalFlags }
 }
 
-function collectOptionalFlagsForArgv(
-    argv: readonly string[],
-    rootProgram?: Command
-): Set<string> {
-    const optionalFlags = new Set<string>()
-    if (rootProgram === undefined) return optionalFlags
-    addCommandOptionalValueFlags(rootProgram, optionalFlags)
-    const def = getDefaultSubcommand(rootProgram)
-    if (def !== undefined) addCommandOptionalValueFlags(def, optionalFlags)
-    let currentCmd: Command = rootProgram
-    for (let i = 2; i < argv.length; i++) {
-        const tok = argv[i]
-        if (tok === undefined || tok === '--') break
-        if (tok.startsWith('-')) continue
-        const sub = currentCmd.commands.find(
-            (c) => c.name() === tok || c.aliases().includes(tok)
-        )
-        if (sub !== undefined) {
-            currentCmd = sub
-            addCommandOptionalValueFlags(currentCmd, optionalFlags)
-            const subDef = getDefaultSubcommand(currentCmd)
-            if (subDef !== undefined) addCommandOptionalValueFlags(subDef, optionalFlags)
-        }
-    }
-    return optionalFlags
+export function collectValueTakingFlags(argv: readonly string[], rootProgram?: Command): Set<string> {
+    return collectArgvFlags(argv, rootProgram).valueFlags
 }
 
 function applyJsonHelpLongFlag(
@@ -241,8 +219,7 @@ function applyJsonHelpLongFlag(
 }
 
 export function resolveJsonHelpFlag(argv: readonly string[], rootProgram: Command): boolean {
-    const valueFlags = collectValueTakingFlags(argv, rootProgram)
-    const optionalFlags = collectOptionalFlagsForArgv(argv, rootProgram)
+    const { valueFlags, optionalFlags } = collectArgvFlags(argv, rootProgram)
     let isJsonHelp = false
     let expectValue = false
     for (let i = 2; i < argv.length; i++) {
@@ -267,8 +244,7 @@ export function resolveJsonHelpFlag(argv: readonly string[], rootProgram: Comman
 
 /** Auto-heal snake_case flag names to kebab-case while preserving flag values and post-'--' arguments. */
 export function normalizeCliArgv(argv: readonly string[], rootProgram?: Command): string[] {
-    const valueFlags = collectValueTakingFlags(argv, rootProgram)
-    const optionalFlags = collectOptionalFlagsForArgv(argv, rootProgram)
+    const { valueFlags, optionalFlags } = collectArgvFlags(argv, rootProgram)
     let pastDoubleDash = false
     let expectValue = false
     return argv.map((arg, idx) => {

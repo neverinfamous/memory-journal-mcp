@@ -96,7 +96,7 @@ export async function invokeSingleEmbeddingPipeline(
     return new Float32Array(data)
 }
 
-export function dbPathFromAdapter(adapter: { getDbPath?: () => string }): string | undefined {
+function dbPathFromAdapter(adapter: { getDbPath?: () => string }): string | undefined {
     if (typeof adapter.getDbPath !== 'function') {
         return undefined
     }
@@ -223,7 +223,7 @@ export async function isModelCachedOnDiskAsync(cacheDir: string, modelName: stri
     }
 }
 
-export function isTransientFileLockError(err: unknown): boolean {
+function isTransientFileLockError(err: unknown): boolean {
     const msg = err instanceof Error ? err.message : String(err)
     return msg.includes('EPERM') || msg.includes('EBUSY') || msg.includes('EACCES')
 }

@@ -82,15 +82,6 @@ export function logShutdownError(step: string, error: unknown): void {
     })
 }
 
-/** Run a shutdown step; failures are logged so later steps (DB close, exit) still run. */
-export async function runShutdownStep(step: string, fn: () => Promise<void>): Promise<void> {
-    try {
-        await fn()
-    } catch (error: unknown) {
-        logShutdownError(step, error)
-    }
-}
-
 /**
  * Wait briefly for any in-flight background vector initialization to settle so DB
  * handles are not closed mid-write during rapid shutdown or aborted startup.

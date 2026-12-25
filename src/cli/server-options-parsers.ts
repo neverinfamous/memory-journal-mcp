@@ -207,18 +207,6 @@ export function validateProjectRegistryObject(
     }
 }
 
-/** Validate and normalise PROJECT_REGISTRY; also mirrors the validated value into env. */
-export function parseProjectRegistryOption(
-    raw: unknown,
-    env: NodeJS.ProcessEnv = process.env
-): Record<string, ProjectRegistryEntry> | undefined {
-    const validated = validateProjectRegistryObject(raw)
-    if (validated !== undefined) {
-        env['PROJECT_REGISTRY'] = JSON.stringify(validated)
-    }
-    return validated
-}
-
 /** Validate ADDITIONAL_TEAM_DBS (label -> absolute path, no symlinks). */
 export function parseAdditionalTeamDbsOption(
     raw: unknown,

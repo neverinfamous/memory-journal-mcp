@@ -52,7 +52,6 @@ import {
     relaxInputSchemaForMcp,
     relaxOutputSchemaForMcp,
     resolveActiveBriefingConfig,
-    syncLiveHandlerConfig,
 } from './register-tools-helpers.js'
 
 import {
@@ -206,11 +205,10 @@ function formatRegisteredToolResponse(
     }
 }
 
-interface SyncBriefingCache {
-    rawConfig?: unknown
-    allowedIoRoots?: string[]
-    resolvedBriefing?: unknown
-}
+import {
+    syncBriefingConfigIfNeeded,
+    type SyncBriefingCache,
+} from './register-tools-sync.js'
 
 function prepareToolArgsWithMarkers(
     args: unknown,
@@ -247,8 +245,7 @@ async function executeRegisteredTool(
     customToolHandlerConfig: ToolHandlerConfig,
     syncCache: SyncBriefingCache
 ): Promise<CallToolResult> {
-    const { configManager, db, teamDb, vectorManager, teamVectorManager, github, allowedIoRoots } =
-        context
+    const { db, teamDb, vectorManager, teamVectorManager, github } = context
     try {
         const progressToken = extractProgressToken(extra)
         const progressContext =
@@ -256,25 +253,7 @@ async function executeRegisteredTool(
                 ? { server: extractProgressSender(server, extra), progressToken }
                 : undefined
 
-        const currentConfig = configManager.getConfig()
-        if (
-            syncCache.rawConfig !== currentConfig ||
-            syncCache.allowedIoRoots !== allowedIoRoots ||
-            customToolHandlerConfig.briefingConfig !== syncCache.resolvedBriefing
-        ) {
-            const nextBriefing = resolveActiveBriefingConfig(
-                currentConfig.briefingConfig,
-                allowedIoRoots,
-                undefined,
-                options.transport === 'http' ||
-                options.statelessHttp === true ||
-                isEffectiveNetworkTransport(context.runtime)
-            )
-            syncLiveHandlerConfig(customToolHandlerConfig, currentConfig, options, nextBriefing)
-            syncCache.rawConfig = currentConfig
-            syncCache.allowedIoRoots = allowedIoRoots
-            syncCache.resolvedBriefing = nextBriefing
-        }
+        syncBriefingConfigIfNeeded(context, options, customToolHandlerConfig, syncCache)
 
         const toolArgs = prepareToolArgsWithMarkers(args, hasInputSchema, extra, options)
         const result = await callTool(

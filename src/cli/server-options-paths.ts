@@ -159,7 +159,7 @@ export function resolvePublicOriginOption(resolver: ConfigResolver): string | un
         if (val !== undefined) return validatePublicOriginValue(val, '--public-origin')
     }
     const rawEnv = (resolver.env ?? process.env)['PUBLIC_ORIGIN']
-    if (rawEnv !== undefined && stripAsciiSpaces(rawEnv) !== '') {
+    if (rawEnv !== undefined && rawEnv !== '') {
         return validatePublicOriginValue(rawEnv, 'PUBLIC_ORIGIN')
     }
     if (typeof resolver.hasConfigFileKey === 'function' && resolver.hasConfigFileKey('publicOrigin')) {

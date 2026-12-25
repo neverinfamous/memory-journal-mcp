@@ -273,33 +273,22 @@ export class CodeModeSecurityManager {
                 actualBytes = v8.serialize(result).length
             } catch {
                 // Fallback to safe JSON serialization if v8 encounters uncloneable data or cyclic references.
-                const bounded = preCheck.bounds ?? estimateSerializedByteBounds(result, this.config.maxResultSize + 1, new Set(), 0)
-                if (bounded.overDepth === true) {
-                    errors.push(
-                        `Result exceeds maximum nesting depth of ${String(MAX_ESTIMATE_DEPTH)}. Flatten the returned object.`
-                    )
-                    return { valid: false, errors }
-                }
-                if (bounded.lowerBytes > this.config.maxResultSize || bounded.overElements === true) {
-                    actualBytes = bounded.lowerBytes > this.config.maxResultSize ? bounded.lowerBytes : this.config.maxResultSize + 1
-                } else {
-                    const ancestors: object[] = []
-                    actualBytes = Buffer.byteLength(
-                        JSON.stringify(result, function (this: unknown, _key: string, value: unknown): unknown {
-                            if (typeof value === 'bigint') return value.toString()
-                            if (typeof value === 'object' && value !== null) {
-                                const holderIdx =
-                                    typeof this === 'object' && this !== null ? ancestors.lastIndexOf(this) : -1
-                                if (holderIdx !== -1) ancestors.length = holderIdx + 1
-                                else if (ancestors.length > 0) ancestors.length = 0
-                                if (ancestors.includes(value)) return '[Circular]'
+                const ancestors: object[] = []
+                actualBytes = Buffer.byteLength(
+                    JSON.stringify(result, function (this: unknown, _key: string, value: unknown): unknown {
+                        if (typeof value === 'bigint') return value.toString()
+                        if (typeof value === 'object' && value !== null) {
+                            const holderIdx =
+                                typeof this === 'object' && this !== null ? ancestors.lastIndexOf(this) : -1
+                            if (holderIdx !== -1) ancestors.length = holderIdx + 1
+                            else if (ancestors.length > 0) ancestors.length = 0
+                            if (ancestors.includes(value)) return '[Circular]'
                                 ancestors.push(value)
                             }
                             return value
                         }) || '',
                         'utf-8'
                     )
-                }
             }
 
             if (actualBytes > this.config.maxResultSize) {

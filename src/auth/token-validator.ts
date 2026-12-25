@@ -443,13 +443,7 @@ export class TokenValidator {
      * Preload JWKS to validate availability at startup
      */
     async preload(): Promise<void> {
-        const jwksHost = (() => {
-            try {
-                return new URL(this.jwksUri).hostname
-            } catch {
-                return '[configured]'
-            }
-        })()
+        const jwksHost = this.jwksHost || '[configured]'
 
         logger.info(`Pre-fetching JWKS from: ${jwksHost}`, {
             module: 'AUTH',

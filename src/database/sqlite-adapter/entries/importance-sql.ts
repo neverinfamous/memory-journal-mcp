@@ -50,10 +50,6 @@ export const IMPORTANCE_WEIGHTS = {
 export const MAX_WEIGHTED_REL_AT = 2.5
 /** Weighted peer-trust causal authority sum at which the causal component reaches 1.0 */
 export const MAX_WEIGHTED_CAUSAL_AT = 1.5
-/** Legacy unweighted relationship count saturation constant retained for compatibility */
-export const MAX_RELATIONSHIP_SCORE_AT = 5
-/** Legacy unweighted causal relationship count saturation constant retained for compatibility */
-export const MAX_CAUSAL_SCORE_AT = 3
 /** Number of days after which the recency component decays to zero */
 export const RECENCY_WINDOW_DAYS = 90
 /** Baseline significance value when significance_type is set without a higher impact_score */
@@ -128,12 +124,6 @@ END`
 export function buildPeerTrustSql(peerAlias: PeerSqlAlias): string {
     assertAllowedPeerAlias(peerAlias)
     return `(CASE WHEN ${peerAlias}.validation_status = 'failed' THEN 0.0 WHEN typeof(${peerAlias}.trust_score) IN ('integer', 'real') THEN MIN(1.0, MAX(0.0, ${peerAlias}.trust_score * 1.0)) ELSE ${String(DEFAULT_TRUST_BASELINE)} END)`
-}
-
-/** Peer citation trust scaled by `0.5` when the peer is archived (0 positional `?` bind placeholders). */
-export function buildPeerCitationTrustSql(peerAlias: PeerSqlAlias): string {
-    assertAllowedPeerAlias(peerAlias)
-    return `(${buildPeerTrustSql(peerAlias)} * (CASE WHEN COALESCE(${peerAlias}.is_archived, 0) != 0 THEN ${String(ARCHIVED_PEER_CITATION_FACTOR)} ELSE 1.0 END))`
 }
 
 const SUP_NOISE_TAG_NAMES_SQL =

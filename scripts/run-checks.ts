@@ -12,6 +12,8 @@ export type ParsedCliArgs =
 export interface HealthStatus {
     lintOk: boolean
     typecheckOk: boolean
+    codeMapOk?: boolean
+    unassignedOk?: boolean
 }
 
 export interface FileLengthResult {
@@ -220,7 +222,7 @@ function hasLintableSkillFiles(dir = 'skills'): boolean {
 }
 
 export function loadHealthStatus(filePath: string): HealthStatus {
-    const defaults: HealthStatus = { lintOk: true, typecheckOk: true }
+    const defaults: HealthStatus = { lintOk: true, typecheckOk: true, codeMapOk: true, unassignedOk: true }
     let rawText: string
     try {
         rawText = readFileSync(filePath, 'utf-8')
@@ -242,6 +244,14 @@ export function loadHealthStatus(filePath: string): HealthStatus {
             typecheckOk:
                 'typecheckOk' in parsed && typeof parsed.typecheckOk === 'boolean'
                     ? parsed.typecheckOk
+                    : true,
+            codeMapOk:
+                'codeMapOk' in parsed && typeof parsed.codeMapOk === 'boolean'
+                    ? parsed.codeMapOk
+                    : true,
+            unassignedOk:
+                'unassignedOk' in parsed && typeof parsed.unassignedOk === 'boolean'
+                    ? parsed.unassignedOk
                     : true,
         }
     } catch (error: unknown) {
@@ -304,8 +314,8 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     const existing = loadHealthStatus(healthStatusFile)
     let lintOk = existing.lintOk
     let typecheckOk = existing.typecheckOk
-    let codeMapOk = true
-    let unassignedOk = true
+    let codeMapOk = existing.codeMapOk ?? true
+    let unassignedOk = existing.unassignedOk ?? true
     let success = true
 
     mkdirSync(testOutputDir, { recursive: true })

@@ -8,6 +8,7 @@
 
 import { markUntrustedContent } from '../../../utils/security-utils.js'
 import { fenceUntrustedInline, sanitizeDisplayIdentifier } from '../fencing-helpers.js'
+import { sliceSurrogateSafe } from './labels.js'
 import type {
     CodeMapSummary,
     RepoMapNode,
@@ -26,17 +27,6 @@ function selectDrillTarget(nodes: readonly RepoMapNode[], relSubpath: string): s
     const firstDir = dirs[0]
     if (firstDir !== undefined) return firstDir.relPath
     return relSubpath || 'src'
-}
-
-function sliceSurrogateSafe(text: string, maxUnits: number): string {
-    if (maxUnits <= 0) return ''
-    if (text.length <= maxUnits) return text
-    let end = maxUnits
-    const prev = text.charCodeAt(end - 1)
-    if (prev >= 0xd800 && prev <= 0xdbff) {
-        end -= 1
-    }
-    return text.slice(0, end)
 }
 
 function sanitizeInlineFragment(raw: string, maxLen = 80): string {

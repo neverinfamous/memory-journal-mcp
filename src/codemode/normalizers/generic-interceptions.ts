@@ -55,11 +55,30 @@ function firstPositionalKey(methodName: string): string | undefined {
  */
 function mergePositionalStringAndOptions(methodName: string, args: unknown[]): unknown[] {
     if (args.length !== 2 || typeof args[0] !== 'string' || !isRecord(args[1])) return args
+    if (
+        methodName === 'update_entry' ||
+        methodName === 'updateEntry' ||
+        methodName === 'team_update_entry' ||
+        methodName === 'teamUpdateEntry'
+    ) {
+        return args
+    }
     const firstKey = firstPositionalKey(methodName)
     const firstStr = args[0].trim()
     const mergedObj: Record<string, unknown> = { ...args[1] }
     if (firstKey !== undefined && !WORKSPACE_POSITIONAL_KEYS.has(firstKey)) {
-        if (mergedObj[firstKey] === undefined) mergedObj[firstKey] = firstStr
+        if (mergedObj[firstKey] === undefined) {
+            mergedObj[firstKey] = firstStr
+        } else {
+            const existing = mergedObj[firstKey]
+            const existingStr =
+                typeof existing === 'string' || typeof existing === 'number'
+                    ? String(existing).trim()
+                    : undefined
+            if (existingStr !== firstStr) {
+                mergedObj[`positional_${firstKey}`] = firstStr
+            }
+        }
         return [mergedObj]
     }
     if (mergedObj['workspace_id'] === undefined && mergedObj['workspaceId'] === undefined) {

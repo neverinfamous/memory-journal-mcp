@@ -23,6 +23,7 @@ import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
 import { enforceAccessBoundary } from '../../auth/validation.js'
 import type { AuditLogger } from '../../audit/index.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { sanitizeDisplayIdentifier } from '../resources/fencing-helpers.js'
 import { sanitizeScopeConfigForNetwork } from '../../utils/workspace-resolver.js'
 
 function isAuditLoggerLike(val: unknown): val is AuditLogger {
@@ -91,7 +92,7 @@ export function getPrompt(
             const val = args[key]
             if (typeof val === 'string' && val.length > 10_000) {
                 throw new ValidationError(
-                    `Prompt argument '${key}' exceeds maximum length of 10000 characters`
+                    `Prompt argument '${sanitizeDisplayIdentifier(key, 64)}' exceeds maximum length of 10000 characters`
                 )
             }
         }

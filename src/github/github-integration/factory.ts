@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import * as path from 'node:path'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { isEffectiveNetworkTransport } from '../../utils/workspace-resolver.js'
+import { isCrossPlatformAbsolutePath } from '../../handlers/tools/git-schemas.js'
 import { GitHubIntegration } from './index.js'
 
 const NETWORK_NO_CWD_KEY = '<network-no-cwd>'
@@ -25,7 +26,7 @@ export function getGitHubIntegration(
 ): GitHubIntegration {
     const isNetwork = isEffectiveNetworkTransport(runtime)
     const disableLocalGit =
-        isNetwork && (workingDir === '' || workingDir === '.' || !path.isAbsolute(workingDir))
+        isNetwork && (workingDir === '' || workingDir === '.' || !isCrossPlatformAbsolutePath(workingDir))
     const resolvedDir = disableLocalGit
         ? NETWORK_NO_CWD_KEY
         : path.resolve(workingDir === '.' ? process.cwd() : workingDir)

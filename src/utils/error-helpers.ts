@@ -18,7 +18,7 @@ import {
     MAX_LOG_SCRUB_OBJECT_KEYS,
     MAX_LOG_SCRUB_TOTAL_NODES,
     type ScrubBudget,
-    sliceForLogScrub,
+    scrubBoundedLogString,
     tryResolveToJson,
 } from './sanitize-value-helpers.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
@@ -49,7 +49,7 @@ function scrubObjectRecord(
     }
     const out = createNullProtoRecord()
     if (isCrossRealmError(value)) {
-        out['name'] = sanitizeErrorForLogging(sliceForLogScrub(value.name))
+        out['name'] = scrubBoundedLogString(value.name, sanitizeErrorForLogging)
         out['message'] = sanitizeErrorMessageForResponse(value.message)
     }
     if (isRecord(value)) {
@@ -66,7 +66,7 @@ function scrubObjectRecord(
                 continue
             }
             count++
-            const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k))
+            const safeKey = scrubBoundedLogString(k, sanitizeErrorForLogging)
             out[safeKey] =
                 SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
                     ? '[REDACTED]'
@@ -86,7 +86,7 @@ function scrubDetailsValue(
     budget: ScrubBudget
 ): unknown {
     if (typeof value === 'string') {
-        return sanitizeErrorForLogging(sliceForLogScrub(value)).replace(HOST_FILESYSTEM_PATH_RE, '<sanitized_path>')
+        return scrubBoundedLogString(value, sanitizeErrorForLogging).replace(HOST_FILESYSTEM_PATH_RE, '<sanitized_path>')
     }
     if (typeof value === 'function') return '[Function]'
     if (typeof value === 'bigint') return value.toString()
@@ -95,7 +95,7 @@ function scrubDetailsValue(
         return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
     }
     if (value instanceof URL) {
-        return sanitizeErrorForLogging(sliceForLogScrub(value.href))
+        return scrubBoundedLogString(value.href, sanitizeErrorForLogging)
     }
     if (seen.has(value)) return '[Circular]'
     if (depth >= MAX_ERROR_DETAILS_SCRUB_DEPTH || budget.count >= MAX_LOG_SCRUB_TOTAL_NODES) {
@@ -137,7 +137,7 @@ export function formatZodError(error: ZodError): string {
 }
 
 export function sanitizeErrorMessageForResponse(message: string): string {
-    return sanitizeErrorForLogging(sliceForLogScrub(message)).replace(
+    return scrubBoundedLogString(message, sanitizeErrorForLogging).replace(
         /(?<![\w])(?:[A-Za-z]:(?:\\|\/(?!\/))[\w.-]*(?:[\\/][\w.-]+)*[\\/]?|(?<![:/])(?:[\\/][\w.-]+)+[\\/]?)/g,
         '<sanitized_path>'
     )
@@ -182,7 +182,7 @@ function formatUnknownHandlerError(err: unknown): ErrorResponse {
 
 function formatMcpErrorResponse(err: MemoryJournalMcpError): ErrorResponse {
     const response = err.toResponse()
-    response.error = sanitizeErrorForLogging(sliceForLogScrub(response.error)).replace(
+    response.error = scrubBoundedLogString(response.error, sanitizeErrorForLogging).replace(
         HOST_FILESYSTEM_PATH_RE,
         '<sanitized_path>'
     )
@@ -249,7 +249,7 @@ export function formatHandlerError(err: unknown): ErrorResponse {
                 isCrossRealmError(e) ? e.message : String(e)
             ),
             ...(isCrossRealmError(e) && e.name
-                ? { name: sanitizeErrorForLogging(sliceForLogScrub(e.name)) }
+                ? { name: scrubBoundedLogString(e.name, sanitizeErrorForLogging) }
                 : {}),
         }))
         const healingSubError = aggregatedErrors.find((sub) =>
@@ -271,7 +271,7 @@ export function formatHandlerError(err: unknown): ErrorResponse {
     }
 
     if (err instanceof ZodError) {
-        const formatted = sanitizeErrorForLogging(sliceForLogScrub(formatZodError(err))).replace(
+        const formatted = scrubBoundedLogString(formatZodError(err), sanitizeErrorForLogging).replace(
             HOST_FILESYSTEM_PATH_RE,
             '<sanitized_path>'
         )

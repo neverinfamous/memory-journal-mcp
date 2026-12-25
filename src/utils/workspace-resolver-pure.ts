@@ -10,7 +10,9 @@ import {
     findCanonicalRegistryKey,
     findWorkspaceByProjectNumber,
     isForbiddenProjectKey,
+    MAX_WORKSPACE_ID_LENGTH,
     matchRegistryByTagsOrContent,
+    PROJECT_KEY_CONTROL_CHAR_RE,
     findBestMatchingPathEntry,
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
@@ -337,7 +339,7 @@ export function resolveProjectContextWithRegistry(
     const rawWorkspaceId = input.workspace_id
     if (
         typeof rawWorkspaceId === 'string' &&
-        (rawWorkspaceId.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(rawWorkspaceId))
+        (rawWorkspaceId.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(rawWorkspaceId))
     ) {
         const safeWs = rawWorkspaceId.replace(/[\p{Cc}\u2028\u2029]+/gu, '').trim().slice(0, 64)
         throw new ValidationError(`Invalid workspace_id '${safeWs}'.`, {

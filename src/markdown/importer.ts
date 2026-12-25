@@ -41,6 +41,8 @@ import {
 
 // Types
 
+const MAX_IMPORT_DIR_ENTRIES = 10_000
+
 /** Options for the import operation */
 export interface ImportOptions {
     /** Parse and validate without writing to database */
@@ -109,7 +111,6 @@ export async function importMarkdownEntries(
     await assertSafeDirectoryPathAsync(pinnedSourceDir, allowedRoots)
 
     const allMdFiles: string[] = []
-    const MAX_IMPORT_DIR_ENTRIES = 10_000
     let scannedEntries = 0
     const dir = await fsPromises.opendir(pinnedSourceDir)
     try {
@@ -377,8 +378,12 @@ export async function processImportBatch(
     vectorManager: VectorSearchManager | undefined
 ): Promise<ImportResult> {
     const { dry_run = false, limit } = options
+    const effectiveLimit =
+        limit !== undefined && Number.isSafeInteger(limit) && limit >= 0
+            ? Math.min(limit, MAX_IMPORT_DIR_ENTRIES)
+            : MAX_IMPORT_DIR_ENTRIES
     // [BOUNDARY] Direct callers (e.g. team import) bypass the directory scan, so enforce limit here too.
-    const files = limit !== undefined ? parsedFiles.slice(0, Math.max(0, limit)) : parsedFiles
+    const files = parsedFiles.slice(0, effectiveLimit)
 
     const result: ImportResult = {
         success: true,

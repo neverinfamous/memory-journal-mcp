@@ -47,11 +47,19 @@ export async function handleCreateEntry(
     if (preArgs['topic'] !== undefined) {
         if (preArgs['tags'] === undefined) {
             preArgs['tags'] = [preArgs['topic']]
+            delete preArgs['topic']
         } else if (Array.isArray(preArgs['tags'])) {
             const existingTags: unknown[] = preArgs['tags']
             preArgs['tags'] = [...existingTags, preArgs['topic']]
+            delete preArgs['topic']
+        } else if (typeof preArgs['tags'] === 'string') {
+            const splitTags = preArgs['tags']
+                .split(',')
+                .map((t) => t.trim())
+                .filter(Boolean)
+            preArgs['tags'] = [...splitTags, preArgs['topic']]
+            delete preArgs['topic']
         }
-        delete preArgs['topic']
     }
 
     if (preArgs['category'] !== undefined && preArgs['entry_type'] === undefined) {

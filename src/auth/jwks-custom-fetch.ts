@@ -14,15 +14,11 @@ import {
     type ResolvedPublicAddress,
 } from './jwks-ssrf-guard.js'
 import { isRecord } from '../utils/type-guards.js'
+import { isLoopbackHost } from '../utils/network-safety.js'
 
 const MAX_JWKS_RESPONSE_BYTES = 1024 * 1024
 const JWKS_TIMEOUT_MS = 10_000
 const NATIVE_FETCH = globalThis.fetch
-
-function isExplicitLoopbackHost(hostname: string): boolean {
-    const h = hostname.toLowerCase()
-    return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]'
-}
 
 function readHttpsJwksBody(
     req: ReturnType<typeof https.request>,
@@ -49,16 +45,20 @@ function readHttpsJwksBody(
         chunks.push(chunk)
     })
     res.on('end', () => {
-        const contentType =
-            typeof res.headers['content-type'] === 'string'
-                ? res.headers['content-type']
-                : 'application/json'
-        safeResolve(
-            new Response(Buffer.concat(chunks), {
-                status: 200,
-                headers: { 'content-type': contentType },
-            })
-        )
+        try {
+            const contentType =
+                typeof res.headers['content-type'] === 'string'
+                    ? res.headers['content-type']
+                    : 'application/json'
+            safeResolve(
+                new Response(Buffer.concat(chunks), {
+                    status: 200,
+                    headers: { 'content-type': contentType },
+                })
+            )
+        } catch (err: unknown) {
+            safeReject(err)
+        }
     })
 }
 
@@ -92,9 +92,9 @@ async function fetchLoopbackJwks(urlStr: string, init?: RequestInit): Promise<Re
         signal: init?.signal ?? AbortSignal.timeout(JWKS_TIMEOUT_MS),
         redirect: 'error',
     })
-    if (!response.ok) {
+    if (response.status !== 200) {
         await response.body?.cancel?.().catch(() => undefined)
-        throw new Error(`HTTP error! status: ${String(response.status)}`)
+        throw new Error(`JWKS HTTP error! status: ${String(response.status)}`)
     }
     const contentLen = Number(response.headers?.get?.('content-length'))
     if (Number.isFinite(contentLen) && contentLen > MAX_JWKS_RESPONSE_BYTES) {
@@ -112,7 +112,7 @@ async function fetchLoopbackJwks(urlStr: string, init?: RequestInit): Promise<Re
     }
     const contentType = response.headers?.get?.('content-type') ?? 'application/json'
     return new Response(buf, {
-        status: response.status,
+        status: 200,
         headers: { 'content-type': contentType },
     })
 }
@@ -240,7 +240,7 @@ export function createPinnedJwksFetch(options?: PinnedJwksFetchOptions): typeof 
         }
 
         const parsedUrl = new URL(urlStr)
-        if (isExplicitLoopbackHost(parsedUrl.hostname)) {
+        if (isLoopbackHost(parsedUrl.hostname)) {
             if (parsedUrl.protocol === 'http:' && !allowPlaintextLoopback) {
                 throw new Error(
                     `JWKS URI must use HTTPS unless allowPlaintextLoopback is enabled: ${urlStr}`

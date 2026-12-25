@@ -70,7 +70,7 @@ function extractAgreedStringAlias(
     rec: Record<string, unknown>,
     keys: readonly string[],
     polymorphicKeys?: readonly string[]
-): { kind: 'absent' } | { kind: 'invalid' } | { kind: 'valid'; value: string; overlong: boolean } {
+): { kind: 'absent' } | { kind: 'invalid' } | { kind: 'valid'; value: string } {
     const vals: unknown[] = []
     for (const k of keys) {
         if (Object.hasOwn(rec, k) && rec[k] !== undefined && rec[k] !== null) vals.push(rec[k])
@@ -89,7 +89,6 @@ function extractAgreedStringAlias(
     }
     if (vals.length === 0) return { kind: 'absent' }
     let agreed: string | undefined
-    let overlong = false
     for (const v of vals) {
         if (typeof v !== 'string') return { kind: 'invalid' }
         const cls = classifyAuditWorkspaceString(v)
@@ -99,9 +98,8 @@ function extractAgreedStringAlias(
             return { kind: 'invalid' }
         }
         agreed = cls.workspaceId
-        if (v.length > 255) overlong = true
     }
-    return agreed !== undefined ? { kind: 'valid', value: agreed, overlong } : { kind: 'absent' }
+    return agreed !== undefined ? { kind: 'valid', value: agreed } : { kind: 'absent' }
 }
 
 function resolveRepoOrNameToScope(
@@ -247,10 +245,7 @@ function extractSingleExecuteCodeRecordScope(
         projClass.kind === 'valid' ? projClass.projectNumber : undefined
     )
     if (aliased === 'conflict') return CONFLICT_SCOPE
-    const inputOverlong =
-        (wsClass.kind === 'valid' && wsClass.overlong === true) ||
-        (repoAlias.kind === 'valid' && repoAlias.overlong) ||
-        (projNameAlias.kind === 'valid' && projNameAlias.overlong)
+    const inputOverlong = wsClass.kind === 'valid' && wsClass.overlong === true
     return finalizeResolvedCodeScope(
         aliased.workspaceId,
         aliased.projectNumber,

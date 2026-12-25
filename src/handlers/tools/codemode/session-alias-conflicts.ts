@@ -173,48 +173,6 @@ export function collectAndValidateCodeModeControlFlags(
     }
 }
 
-export function validateReadonlyAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
-    validateNormalizedBooleanFlagConflicts(
-        input,
-        rawParams,
-        'readonly',
-        CONTROL_FLAG_CONFLICT_MESSAGES.readonly
-    )
-}
-
-function hasNormalizedBooleanAliasTrue(
-    input: ExecuteCodeInput,
-    rawParams: unknown,
-    normalizedName: ControlFlagKind
-): boolean {
-    const hasTrue = (rec: Record<string, unknown>): boolean => {
-        for (const k in rec) {
-            if (!Object.hasOwn(rec, k)) continue
-            const kind = classifyControlFlagKey(k)
-            if (kind === 'overpadded' && rec[k] !== undefined) {
-                throw new ValidationError(`Invalid over-padded control flag key '${k.slice(0, 32)}…'.`)
-            }
-            if (kind === normalizedName && rec[k] === true) {
-                return true
-            }
-        }
-        return false
-    }
-    return hasTrue(input) || (isRecord(rawParams) && hasTrue(rawParams))
-}
-
-export function hasReadonlyAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
-    return hasNormalizedBooleanAliasTrue(input, rawParams, 'readonly')
-}
-
-export function hasDryRunAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
-    return hasNormalizedBooleanAliasTrue(input, rawParams, 'dryrun')
-}
-
-export function hasUseTestDbAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
-    return hasNormalizedBooleanAliasTrue(input, rawParams, 'usetestdb')
-}
-
 function validateNormalizedBooleanFlagConflicts(
     input: ExecuteCodeInput,
     rawParams: unknown,
@@ -247,22 +205,38 @@ function validateNormalizedBooleanFlagConflicts(
     check(input, rawRec)
 }
 
-export function validateDryRunAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
+export function validateReadonlyAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
     validateNormalizedBooleanFlagConflicts(
         input,
         rawParams,
-        'dryrun',
-        CONTROL_FLAG_CONFLICT_MESSAGES.dryrun
+        'readonly',
+        CONTROL_FLAG_CONFLICT_MESSAGES.readonly
     )
 }
 
-export function validateUseTestDbAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
-    validateNormalizedBooleanFlagConflicts(
-        input,
-        rawParams,
-        'usetestdb',
-        CONTROL_FLAG_CONFLICT_MESSAGES.usetestdb
-    )
+function hasNormalizedBooleanAliasTrue(
+    input: ExecuteCodeInput,
+    rawParams: unknown,
+    normalizedName: ControlFlagKind
+): boolean {
+    const hasTrue = (rec: Record<string, unknown>): boolean => {
+        for (const k in rec) {
+            if (!Object.hasOwn(rec, k)) continue
+            const kind = classifyControlFlagKey(k)
+            if (kind === 'overpadded' && rec[k] !== undefined) {
+                throw new ValidationError(`Invalid over-padded control flag key '${k.slice(0, 32)}…'.`)
+            }
+            if (kind === normalizedName && rec[k] === true) {
+                return true
+            }
+        }
+        return false
+    }
+    return hasTrue(input) || (isRecord(rawParams) && hasTrue(rawParams))
+}
+
+export function hasReadonlyAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
+    return hasNormalizedBooleanAliasTrue(input, rawParams, 'readonly')
 }
 
 function resolveNonConflictingStringAlias(

@@ -23,7 +23,6 @@ export {
     AUDIT_URI_KEY_PAIRS,
     classifyAuditWorkspaceString,
     decodeResourceRepoSegment,
-    extractProjectNumberFromResourceUrl,
     extractProjectNumberSlotFromResourceUrl,
     extractProjectRegistryNamedProject,
     extractProjectRegistryNamedWorkspace,

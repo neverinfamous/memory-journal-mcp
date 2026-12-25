@@ -148,12 +148,12 @@ function stringifyWithBigintFallback(value: unknown): string {
 }
 
 /** Fast-path native `JSON.stringify` avoiding V8 JS-replacer deopt; falls back to `safeJsonStringify` on error. */
-function fastJsonStringify(payload: unknown): string {
+function fastJsonStringify(payload: unknown, fallbackOnError = false): string {
     try {
         const json = JSON.stringify(payload)
         return typeof json === 'string' ? json : 'null'
     } catch {
-        return safeJsonStringify(payload, 32, false)
+        return safeJsonStringify(payload, 32, fallbackOnError)
     }
 }
 
@@ -204,11 +204,11 @@ export function getSerializedPayloadJson(payload: unknown): string {
     if (typeof payload === 'object' && payload !== null) {
         const cached = serializedPayloadCache.get(payload)
         if (cached !== undefined) return cached
-        const json = fastJsonStringify(payload)
+        const json = fastJsonStringify(payload, true)
         serializedPayloadCache.set(payload, json)
         return json
     }
-    return fastJsonStringify(payload)
+    return fastJsonStringify(payload, true)
 }
 
 // Injection Helper

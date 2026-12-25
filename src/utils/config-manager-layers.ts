@@ -33,12 +33,12 @@ import {
     parseAuditProfileArray,
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
-import { createNullProtoRecord, isRecord } from './type-guards.js'
+import { createNullProtoRecord, isRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 
 export * from './config-manager-types.js'
 
-const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const PROTO_KEYS = PROTOTYPE_POLLUTION_KEYS
 
 /**
  * [INVARIANT] Structural disk-registry parser: promotes positive-int legacy `id -> project_number`,

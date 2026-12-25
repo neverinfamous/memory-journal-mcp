@@ -6,6 +6,15 @@
 
 import type { ProjectRegistryEntry } from '../types/index.js'
 import { ValidationError } from '../types/errors.js'
+import { PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
+import {
+    cwdMatchesRegistryPath,
+    findBestMatchingPathEntry,
+    hasInvalidRepoPathSegments,
+    isUntaintedBlankString,
+    MAX_WORKSPACE_ID_LENGTH,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from './workspace-registry-paths.js'
 
 export interface ResolutionInput {
     workspace_id?: string | undefined
@@ -32,16 +41,8 @@ export type ProjectRegistry = Record<string, Pick<ProjectRegistryEntry, 'project
 /** Placeholder registry keys that must never be matched as real projects by keyword. */
 const SENTINEL_PROJECT_KEYS: readonly string[] = ['default', 'test']
 
-const FORBIDDEN_PROJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const FORBIDDEN_PROJECT_KEYS = PROTOTYPE_POLLUTION_KEYS
 
-import {
-    cwdMatchesRegistryPath,
-    findBestMatchingPathEntry,
-    hasInvalidRepoPathSegments,
-    isUntaintedBlankString,
-    MAX_WORKSPACE_ID_LENGTH,
-    PROJECT_KEY_CONTROL_CHAR_RE,
-} from './workspace-registry-paths.js'
 export {
     cwdMatchesRegistryPath,
     findBestMatchingPathEntry,
