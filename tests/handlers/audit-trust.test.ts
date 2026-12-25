@@ -31,12 +31,13 @@ import {
     type GitAncestrySnapshot,
 } from '../../src/handlers/tools/audit-trust-scoring.js'
 import {
-    KNOWN_DOMAIN_AUDIT_SET,
     assertAllowedAuditKind,
     assertMonotonicOutcomeCounts,
+    KNOWN_DOMAIN_AUDIT_SET,
     normalizeScopePathsList,
     resolveEffectiveAuditProfile,
 } from '../../src/handlers/tools/audit-trust-paths.js'
+import { parseAuditProfileArray } from '../../src/utils/audit-profile-guards.js'
 import { applyStalenessRepoInterception } from '../../src/codemode/normalizers/staleness-repo-interceptions.js'
 import { readFastGitHeadTokenAsync } from '../../src/handlers/tools/audit-trust-git.js'
 import { populateSnapshotTreesAsync } from '../../src/handlers/tools/audit-trust-git-trees.js'
@@ -1728,5 +1729,26 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             expect(unhealedRead).toHaveProperty('modelId')
             expect(unhealedRead).not.toHaveProperty('workspace_id')
         })
+    })
+
+    it('rejects prototype keys in parseAuditProfileArray and invalid passCount in assertMonotonicOutcomeCounts', () => {
+        expect(parseAuditProfileArray(['constructor'])).toBeUndefined()
+        expect(parseAuditProfileArray(['prototype'])).toBeUndefined()
+        expect(parseAuditProfileArray(['doc-audit', 'prototype'])).toBeUndefined()
+        expect(parseAuditProfileArray(['doc-audit'])).toEqual(['doc-audit'])
+
+        const zeroOpen = { critical: 0, high: 0, moderate: 0, low: 0 }
+        const oneOpen = { critical: 0, high: 0, moderate: 0, low: 1 }
+        for (const badPass of [0, -1, 1.5, Number.NaN]) {
+            expect(() => assertMonotonicOutcomeCounts('passed', badPass, zeroOpen)).toThrow(
+                /positive safe integer/i
+            )
+            expect(() => assertMonotonicOutcomeCounts('findings_open', badPass, oneOpen)).toThrow(
+                /positive safe integer/i
+            )
+        }
+        expect(() =>
+            assertMonotonicOutcomeCounts('passed', 1, { critical: 1, high: -1, moderate: 0, low: 0 })
+        ).toThrow(/non-negative safe integer/i)
     })
 })

@@ -470,4 +470,32 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
             expect(db.getRecentAuditRunsByKind('memory-journal-mcp', bad)).toEqual([])
         }
     })
+
+    it('trims padded auditKind and headSha before persisting in recordAuditRun', () => {
+        const rec = db.recordAuditRun({
+            workspaceId: 'memory-journal-mcp',
+            projectNumber: 5,
+            auditKind: '  security  ',
+            tier: 'core',
+            scopePaths: ['src/index.ts'],
+            headSha: `  ${'f'.repeat(40)}  `,
+            passCount: 1,
+            outcome: 'passed',
+        })
+        expect(rec.auditKind).toBe('security')
+        expect(rec.headSha).toBe('f'.repeat(40))
+        expect(() =>
+            db.recordAuditRun({
+                workspaceId: 'memory-journal-mcp',
+                projectNumber: 5,
+                auditKind: 'security',
+                tier: 'core',
+                scopePaths: ['src/index.ts'],
+                headSha: 'f'.repeat(40),
+                passCount: 1,
+                outcome: 'passed',
+                openCounts: { critical: -1, high: 0, moderate: 0, low: 0 },
+            })
+        ).toThrow(ValidationError)
+    })
 })

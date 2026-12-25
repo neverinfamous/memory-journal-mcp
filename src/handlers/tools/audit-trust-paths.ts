@@ -380,6 +380,19 @@ export function assertMonotonicOutcomeCounts(
     passCount: number,
     open: AuditFindingCounts
 ): void {
+    if (!Number.isSafeInteger(passCount) || passCount < 1) {
+        throw new ValidationError('pass_count must be a positive safe integer.')
+    }
+    for (const [k, v] of [
+        ['critical', open.critical],
+        ['high', open.high],
+        ['moderate', open.moderate],
+        ['low', open.low],
+    ] as const) {
+        if (!Number.isSafeInteger(v) || v < 0) {
+            throw new ValidationError(`open_counts.${k} must be a non-negative safe integer.`)
+        }
+    }
     const totalOpen = open.critical + open.high + open.moderate + open.low
     if (outcome === 'converged') {
         if (passCount < 2) {

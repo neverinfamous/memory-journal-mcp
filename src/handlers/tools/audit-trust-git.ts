@@ -341,7 +341,7 @@ async function resolveCommitsAndHeadTreeAsync(
     }
     const entry = commitsSettled.value
     const actualHead = entry.commits[0]?.sha
-    if (actualHead !== undefined) {
+    if (fastHead !== '' && actualHead !== undefined) {
         setBoundedLru(
             IMMUTABLE_COMMITS_CACHE,
             MAX_COMMITS_CACHE_ENTRIES,

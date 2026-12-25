@@ -22,7 +22,7 @@ export function parseAuditProfileArray(raw: unknown): string[] | undefined {
     const deduped: string[] = []
     const seen = new Set<string>()
     for (const item of raw) {
-        if (typeof item !== 'string' || !AUDIT_PROFILE_SLUG_RE.test(item)) {
+        if (typeof item !== 'string' || isForbiddenProjectKey(item) || !AUDIT_PROFILE_SLUG_RE.test(item)) {
             return undefined
         }
         if (!seen.has(item)) {

@@ -79,13 +79,14 @@ function normalizeFindingCount(val: unknown): number {
     return typeof val === 'number' && Number.isSafeInteger(val) && val >= 0 ? val : 0
 }
 
-function normalizeCountsInput(raw?: Partial<AuditFindingCounts> | null): AuditFindingCounts {
-    return {
-        critical: normalizeFindingCount(raw?.critical),
-        high: normalizeFindingCount(raw?.high),
-        moderate: normalizeFindingCount(raw?.moderate),
-        low: normalizeFindingCount(raw?.low),
+function normalizeCountsInput(raw?: Partial<AuditFindingCounts> | null, strict = false): AuditFindingCounts {
+    const parse = (v: unknown, k: string): number => {
+        if (strict && v !== undefined && !(typeof v === 'number' && Number.isSafeInteger(v) && v >= 0)) {
+            throw new ValidationError(`open_counts.${k} must be a non-negative safe integer`)
+        }
+        return normalizeFindingCount(v)
     }
+    return { critical: parse(raw?.critical, 'critical'), high: parse(raw?.high, 'high'), moderate: parse(raw?.moderate, 'moderate'), low: parse(raw?.low, 'low') }
 }
 
 function parseScopePathsJson(raw: unknown): string[] {
@@ -212,7 +213,7 @@ export class AuditRunsManager {
         }
         const workspaceId = input.workspaceId.trim()
         const nativeDb = this.requireNativeDb()
-        const openCounts = normalizeCountsInput(input.openCounts)
+        const openCounts = normalizeCountsInput(input.openCounts, true)
         const fixedJson =
             input.fixedCounts !== undefined && input.fixedCounts !== null
                 ? JSON.stringify(normalizeCountsInput(input.fixedCounts))
@@ -253,10 +254,10 @@ export class AuditRunsManager {
                     .get(
                         workspaceId,
                         projectNumber,
-                        input.auditKind,
+                        input.auditKind.trim(),
                         input.tier,
                         scopePathsJson,
-                        input.headSha,
+                        input.headSha.trim(),
                         input.passCount,
                         input.outcome,
                         openCounts.critical,
