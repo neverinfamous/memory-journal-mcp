@@ -71,7 +71,8 @@ function statOpenConfigFd(
 }
 
 /**
- * Safely reads a regular non-symlink config file with `O_NOFOLLOW` and a 5 MB byte limit.
+ * Safely reads a regular non-symlink config file with `O_NOFOLLOW | O_NONBLOCK` (preventing
+ * blocking on FIFOs/pipes before `fstatSync` rejects non-regular files) and a 5 MB byte limit.
  * Returns `undefined` when the file does not exist (`ENOENT`).
  */
 export function readSafeRegularConfigTextSync(
@@ -100,7 +101,10 @@ export function readSafeRegularConfigTextSync(
 
     let fd: number
     try {
-        fd = fs.openSync(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
+        fd = fs.openSync(
+            filePath,
+            fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)
+        )
     } catch (err: unknown) {
         const code = readFsCode(err)
         if (code === 'ENOENT') return undefined

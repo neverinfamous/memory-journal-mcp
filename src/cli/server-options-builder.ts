@@ -293,7 +293,7 @@ function resolveServerOptionsCore(
     codemodeMaxResultSize: number | undefined
     authScopes: string | undefined
 } {
-    const host = resolveServerHostOption(activeResolver, catchConfig)
+    const host = resolveServerHostOption(activeResolver, catchConfig, isNetworkTransport)
     const { db, testDb, teamDb, testTeamDb } = resolveDatabasePaths(activeResolver, catchConfig)
     const { envUpdates, logLevel, codemodeMaxResultSize, authScopes, metricsPort } = resolveEnvironmentOverrides(activeResolver, catchConfig)
     const instructionLevel = resolveInstructionLevelOption(activeResolver, catchConfig)

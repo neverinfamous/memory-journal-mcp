@@ -271,9 +271,12 @@ export function resolveStartupProjectRegistry(
     }
 }
 
+// [INVARIANT] Precedence: --server-host > MCP_HOST > config serverHost > ambient HOST.
+// Ambient HOST is only consulted on network transports so stdio / --dump-config stays loopback-clean.
 export function resolveServerHostOption(
     resolver: ConfigResolver,
-    catchConfig: CatchConfig
+    catchConfig: CatchConfig,
+    isNetworkTransport = false
 ): string | undefined {
     return catchConfig(() => {
         if (resolver.isCliProvided('serverHost')) {
@@ -288,10 +291,6 @@ export function resolveServerHostOption(
         if (rawMcpHost !== undefined && rawMcpHost.trim() !== '') {
             return rawMcpHost.trim()
         }
-        const rawHostEnv = (resolver.env ?? process.env)['HOST']
-        if (rawHostEnv !== undefined && rawHostEnv.trim() !== '') {
-            return rawHostEnv.trim()
-        }
         if (resolver.hasConfigFileKey('serverHost')) {
             const configHost = resolver.resolveString('serverHost')
             if (configHost !== undefined) {
@@ -300,6 +299,12 @@ export function resolveServerHostOption(
                     throw new Error('Invalid blank serverHost in configuration file.')
                 }
                 return trimmed
+            }
+        }
+        if (isNetworkTransport) {
+            const rawHostEnv = (resolver.env ?? process.env)['HOST']
+            if (rawHostEnv !== undefined && rawHostEnv.trim() !== '') {
+                return rawHostEnv.trim()
             }
         }
         return undefined

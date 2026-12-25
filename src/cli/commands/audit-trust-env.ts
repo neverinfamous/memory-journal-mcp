@@ -44,7 +44,9 @@ function isEncryptedSqliteFile(dbPath: string): boolean {
     if (preStat.isSymbolicLink() || !preStat.isFile()) {
         return false
     }
-    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
+    // [INVARIANT] O_NONBLOCK prevents openSync from blocking if a FIFO is swapped in between lstatSync and openSync before fstatSync verifies isFile().
+    const flags =
+        fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
     let fd: number
     try {
         fd = fs.openSync(dbPath, flags)

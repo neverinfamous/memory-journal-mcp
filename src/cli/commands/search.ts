@@ -22,6 +22,50 @@ function preValidateSearchScope(
     return preResolved
 }
 
+function firstNonBlankQuery(...vals: (string | undefined)[]): string | undefined {
+    for (const v of vals) {
+        if (typeof v === 'string' && v.trim() !== '') return v.trim()
+    }
+    return undefined
+}
+
+async function executeCliSearch(
+    db: Awaited<ReturnType<typeof getDb>>['db'],
+    serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions'],
+    finalQuery: string,
+    options: z.infer<typeof searchSchema>
+): Promise<unknown> {
+    const mode = options.mode ?? 'auto'
+    // [INTENT] Match live `search --help` default ("50").
+    const limit = options.limit ?? 50
+    const { workspaceId, projectNumber } = resolveCliReadScope(db, serverOptions, options)
+    const workspaceFilter = workspaceId !== undefined ? { workspaceId } : {}
+    const projectFilter = projectNumber !== undefined ? { projectNumber } : {}
+
+    if (mode === 'semantic' || mode === 'hybrid') {
+        const { VectorSearchManager } = await import('../../vector/vector-search-manager/index.js')
+        const manager = new VectorSearchManager(db, { modelName: serverOptions.embeddingModel })
+        try {
+            if (mode === 'semantic') {
+                return await manager.search(finalQuery, limit, 0.25, workspaceId, projectNumber)
+            }
+            const { hybridSearch } = await import('../../handlers/tools/search/hybrid.js')
+            return await hybridSearch(finalQuery, db, manager, { limit, ...workspaceFilter, ...projectFilter })
+        } finally {
+            await manager.dispose().catch((err: unknown) => {
+                process.stderr.write(`Warning: failed to dispose vector manager: ${formatCliError(err)}\n`)
+            })
+        }
+    }
+    return db.searchEntries(finalQuery, {
+        limit,
+        fuzzy_match: mode === 'auto',
+        auto_correct: mode === 'auto',
+        ...workspaceFilter,
+        ...projectFilter,
+    })
+}
+
 export async function searchAction(query: string | undefined, options: z.infer<typeof searchSchema>, command: Command): Promise<void> {
     if (options.dumpConfig === true) {
         await getDb(options, command)
@@ -30,12 +74,6 @@ export async function searchAction(query: string | undefined, options: z.infer<t
     if (options.workspace?.trim() === '') {
         process.stderr.write("Search failed: Invalid --workspace '': expected a non-empty workspace identifier.\n")
         process.exit(1)
-    }
-    const firstNonBlankQuery = (...vals: (string | undefined)[]): string | undefined => {
-        for (const v of vals) {
-            if (typeof v === 'string' && v.trim() !== '') return v.trim()
-        }
-        return undefined
     }
     const finalQuery = firstNonBlankQuery(query, options.query, options.term, options.keyword)
     if (finalQuery === undefined) {
@@ -53,39 +91,9 @@ export async function searchAction(query: string | undefined, options: z.infer<t
     }
     const { db, serverOptions } = await getDb(options, command, { preResolved })
     let failed = false
-    let vectorManager: { dispose: () => Promise<void> } | undefined
 
     try {
-        const mode = options.mode ?? 'auto'
-        const limit = options.limit ?? 100
-        const { workspaceId, projectNumber } = resolveCliReadScope(db, serverOptions, options)
-        const workspaceFilter = workspaceId !== undefined ? { workspaceId } : {}
-        const projectFilter = projectNumber !== undefined ? { projectNumber } : {}
-        let result: unknown
-
-        if (mode === 'semantic') {
-            const { VectorSearchManager } = await import('../../vector/vector-search-manager/index.js')
-            const manager = new VectorSearchManager(db, { modelName: serverOptions.embeddingModel })
-            vectorManager = manager
-            result = await manager.search(finalQuery, limit, 0.25, workspaceId, projectNumber)
-        } else if (mode === 'hybrid') {
-            const [{ VectorSearchManager }, { hybridSearch }] = await Promise.all([
-                import('../../vector/vector-search-manager/index.js'),
-                import('../../handlers/tools/search/hybrid.js'),
-            ])
-            const manager = new VectorSearchManager(db, { modelName: serverOptions.embeddingModel })
-            vectorManager = manager
-            result = await hybridSearch(finalQuery, db, manager, { limit, ...workspaceFilter, ...projectFilter })
-        } else {
-            result = db.searchEntries(finalQuery, {
-                limit,
-                fuzzy_match: mode === 'auto',
-                auto_correct: mode === 'auto',
-                ...workspaceFilter,
-                ...projectFilter,
-            })
-        }
-
+        const result = await executeCliSearch(db, serverOptions, finalQuery, options)
         const matchCount = Array.isArray(result)
             ? result.length
             : isRecord(result) && Array.isArray(result['results'])
@@ -96,9 +104,6 @@ export async function searchAction(query: string | undefined, options: z.infer<t
         failed = true
         process.stderr.write(`Search failed: ${formatCliError(e)}\n`)
     } finally {
-        await vectorManager?.dispose().catch((err: unknown) => {
-            process.stderr.write(`Warning: failed to dispose vector manager: ${formatCliError(err)}\n`)
-        })
         db.close()
     }
     if (failed) {

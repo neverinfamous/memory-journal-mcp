@@ -129,8 +129,15 @@ export async function assertNonSymlinkCliAncestors(dirPath: string): Promise<voi
     }
 }
 
-/** Validate a CLI directory flag against null bytes, ancestor symlinks, and path traversal. */
-export async function assertSafeCliDir(dir: string | undefined, label: string): Promise<string> {
+/**
+ * Validate a CLI directory flag against null bytes, ancestor symlinks, path traversal,
+ * and `configuredAllowedRoots` containment (falling back to `[resolvedDir]` when unset or empty).
+ */
+export async function assertSafeCliDir(
+    dir: string | undefined,
+    label: string,
+    configuredAllowedRoots?: readonly string[]
+): Promise<string> {
     if (dir === undefined) {
         throw new Error(`--dir is required for ${label}`)
     }
@@ -142,7 +149,11 @@ export async function assertSafeCliDir(dir: string | undefined, label: string): 
     assertSyntacticallySafeCliPath(trimmed, '--dir')
     const resolvedDir = path.resolve(trimmed)
     await assertNonSymlinkCliAncestors(resolvedDir)
-    assertSafeDirectoryPath(resolvedDir, [resolvedDir])
+    const allowedRoots =
+        configuredAllowedRoots !== undefined && configuredAllowedRoots.length > 0
+            ? [...configuredAllowedRoots]
+            : [resolvedDir]
+    assertSafeDirectoryPath(resolvedDir, allowedRoots)
     return resolvedDir
 }
 

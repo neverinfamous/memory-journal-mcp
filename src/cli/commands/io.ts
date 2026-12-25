@@ -131,7 +131,11 @@ export async function exportMarkdownAction(options: z.infer<typeof exportMarkdow
     if (options.dumpConfig !== true) {
         try {
             preResolvedScope = resolvePreDbExportScope(options, command, 'single-directory')
-            preResolvedDir = await assertSafeCliDir(options.dir, 'markdown export')
+            preResolvedDir = await assertSafeCliDir(
+                options.dir,
+                'markdown export',
+                preResolvedScope.preResolved.serverOptions.allowedIoRoots
+            )
         } catch (e) {
             process.stderr.write(`Markdown export failed: ${formatCliError(e)}\n`)
             process.exit(1)
@@ -144,7 +148,9 @@ export async function exportMarkdownAction(options: z.infer<typeof exportMarkdow
     )
     let exitCode = 0
     try {
-        const resolvedDir = preResolvedDir ?? (await assertSafeCliDir(options.dir, 'markdown export'))
+        const resolvedDir =
+            preResolvedDir ??
+            (await assertSafeCliDir(options.dir, 'markdown export', serverOptions.allowedIoRoots))
         const { workspaceId, projectNumber } =
             preResolvedScope ?? resolveCliQueryScope(options.workspace, options.defaultProject, serverOptions)
         if (workspaceId === '*') throw new Error("Workspace '*' cannot be used for a single-directory export.")
@@ -201,8 +207,12 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
             process.exit(1)
         }
         try {
-            preResolvedDir = await assertSafeCliDir(options.dir, 'markdown import')
             preResolved = resolveCliServerOptions(options, command)
+            preResolvedDir = await assertSafeCliDir(
+                options.dir,
+                'markdown import',
+                preResolved.serverOptions.allowedIoRoots
+            )
             resolveImportWriteScope(options, preResolved.serverOptions)
         } catch (e) {
             process.stderr.write(`Import markdown failed: ${formatCliError(e)}\n`)
@@ -213,7 +223,9 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
     let exitCode = 0
     let vectorManager: VectorSearchManager | undefined
     try {
-        const resolvedDir = preResolvedDir ?? (await assertSafeCliDir(options.dir, 'markdown import'))
+        const resolvedDir =
+            preResolvedDir ??
+            (await assertSafeCliDir(options.dir, 'markdown import', serverOptions.allowedIoRoots))
         const { workspaceId, projectNumber } = resolveImportWriteScope(options, serverOptions)
         const { VectorSearchManager: VectorSearchManagerCtor } = await import(
             '../../vector/vector-search-manager/index.js'
@@ -277,8 +289,8 @@ export async function importExternalAction(options: z.infer<typeof importExterna
             process.exit(1)
         }
         try {
-            preResolvedDir = await assertSafeCliDir(options.dir, 'external import')
             preResolved = resolveCliServerOptions(options, command)
+            preResolvedDir = await assertSafeCliDir(options.dir, 'external import', preResolved.serverOptions.allowedIoRoots)
             resolveImportWriteScope(options, preResolved.serverOptions)
         } catch (e) {
             process.stderr.write(`Import external failed: ${formatCliError(e)}\n`)
@@ -290,7 +302,7 @@ export async function importExternalAction(options: z.infer<typeof importExterna
     let vectorManager: VectorSearchManager | undefined
     try {
         if (!options.format) throw new Error('--format is required for external import')
-        const resolvedDir = preResolvedDir ?? (await assertSafeCliDir(options.dir, 'external import'))
+        const resolvedDir = preResolvedDir ?? (await assertSafeCliDir(options.dir, 'external import', serverOptions.allowedIoRoots))
         const { workspaceId, projectNumber } = resolveImportWriteScope(options, serverOptions)
         const { VectorSearchManager: VectorSearchManagerCtor } = await import(
             '../../vector/vector-search-manager/index.js'

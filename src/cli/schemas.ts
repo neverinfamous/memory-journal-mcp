@@ -82,13 +82,31 @@ export const safeCoerceValidationStatus = z.preprocess((val) => {
     return val
 }, z.enum(['passed', 'failed', 'none']).optional())
 
+const strictLogLevelSchema = z.preprocess((val) => {
+    if (typeof val === 'string') return val.trim()
+    return val
+}, z.enum(['debug', 'info', 'warning', 'error']).optional())
+
+const strictInstructionLevelSchema = z.preprocess((val) => {
+    if (typeof val === 'string') return val.trim()
+    return val
+}, z.enum(['essential', 'detailed', 'full']).optional())
+
+const strictMaxToolInputElementsSchema = z.string().refine((val) => {
+    const trimmed = val.trim()
+    if (trimmed.toLowerCase() === 'infinity') return true
+    if (!/^(?:0|[1-9]\d*)$/.test(trimmed)) return false
+    const parsed = Number(trimmed)
+    return Number.isSafeInteger(parsed) && parsed >= 0
+}, { error: 'Expected a non-negative safe integer or "infinity".' }).optional()
+
 export const coreOptionsSchema = z.object({
     config: z.string().optional(),
     dumpConfig: z.boolean().optional(),
-    logLevel: z.string().optional(),
-    maxToolInputElements: z.string().optional(),
+    logLevel: strictLogLevelSchema,
+    maxToolInputElements: strictMaxToolInputElementsSchema,
     agentHealing: z.boolean().optional(),
-    instructionLevel: z.string().optional()
+    instructionLevel: strictInstructionLevelSchema
 })
 
 export const databaseOptionsSchema = z.object({

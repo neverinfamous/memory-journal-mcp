@@ -381,7 +381,8 @@ async function resolveAgentSelection(
         process.stderr.isTTY &&
         !explicitJson &&
         !process.env['CI'] &&
-        !process.env['NonInteractive']
+        !process.env['NonInteractive'] &&
+        process.env['TERM']?.trim().toLowerCase() !== 'dumb'
     if (!canPrompt) {
         throw new ValidationError(
             `Missing required --agent <client> flag in non-interactive or --json mode. Valid targets: ${INIT_AGENT_CLIENTS.join(', ')}.`

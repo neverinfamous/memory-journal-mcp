@@ -91,7 +91,7 @@ export function projectListAction(options: Record<string, unknown>, command: Com
             const projNum =
                 typeof data['project_number'] === 'number' ? data['project_number'] : 'None'
             process.stdout.write(
-                `${stripAnsiAndControlChars(name)}: ${stripAnsiAndControlChars(projPath)} (Project Number: ${String(projNum)})\n`
+                `${stripAnsiAndControlChars(name, { preserveNewlines: false })}: ${stripAnsiAndControlChars(projPath, { preserveNewlines: false })} (Project Number: ${String(projNum)})\n`
             )
         }
     })

@@ -12,6 +12,7 @@ import { defaultDbPath, defaultTeamDbPath } from './default-paths.js'
 import { isSafeCliPath } from '../utils/config-file-safety.js'
 import { parseImportanceThresholdOption } from './server-options-parsers.js'
 import { resolveCorsOriginsOption, resolveOAuthJwksUriOption } from './server-options-scope.js'
+import { resolvePublicOriginOption } from './server-options-paths.js'
 
 export type CatchConfig = <T>(fn: () => T, fallback: T) => T
 
@@ -206,7 +207,7 @@ export function buildOAuthOptionsGroup(resolver: ConfigResolver, catchConfig: Ca
         oauthClockTolerance: catchConfig(() => resolver.resolveInt('oauthClockTolerance', 'OAUTH_CLOCK_TOLERANCE', 0, 3600) ?? 60, 60),
         allowPlaintextLoopbackOAuth: catchConfig(() => resolver.resolveBool('oauthAllowPlaintextLoopback', 'OAUTH_ALLOW_PLAINTEXT_LOOPBACK') ?? false, false),
         trustProxy: catchConfig(() => resolver.resolveBool('trustProxy', 'TRUST_PROXY') ?? false, false),
-        publicOrigin: catchConfig(() => resolveNonBlankStringOption(resolver, 'publicOrigin', 'PUBLIC_ORIGIN'), undefined),
+        publicOrigin: catchConfig(() => resolvePublicOriginOption(resolver), undefined),
     }
 }
 

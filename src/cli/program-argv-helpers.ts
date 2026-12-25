@@ -51,6 +51,7 @@ const COMMIT_VALUE_FLAGS = [
     '--tags',
     '--tag',
     '--relate',
+    '--rescore',
 ] as const
 
 export function getDefaultSubcommand(cmd: Command): Command | undefined {
