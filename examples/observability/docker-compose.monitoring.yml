@@ -178,7 +178,7 @@ services:
     container_name: mj-monitoring-grafana
     restart: unless-stopped
     stop_grace_period: 30s
-    mem_limit: 512m
+    mem_limit: 768m
     read_only: true
     security_opt:
       - no-new-privileges:true

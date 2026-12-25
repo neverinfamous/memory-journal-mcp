@@ -110,9 +110,9 @@ const TOKEN_PATTERNS: readonly { pattern: RegExp; replacement: string }[] = [
     { pattern: /Authorization:(?:\s+(?:token|Bearer|Basic))?\s+(?!(?:token|Bearer|Basic)\s+\[REDACTED\])["']?[A-Za-z0-9._~+/#=-]+["']?/gi, replacement: '[REDACTED]' },
     { pattern: /Bearer\s+["']?[A-Za-z0-9._~+/#=-]+["']?/gi, replacement: '[REDACTED]' },
     { pattern: /Basic\s+["']?[A-Za-z0-9._~+/#=-]+["']?/gi, replacement: '[REDACTED]' },
-    // CLI secret flags (--auth-token, --github-token, --oauth-client-secret, --token, --secret, --password, --passphrase, --api-key, --webhook-auth, --encryption-key, --key)
+    // CLI secret flags (--auth-token, --github-token, --oauth-client-secret, --token, --secret, --password, --passwd, --passphrase, --authorization, --auth-header, --api-key, --apikey, --webhook-auth, --webhook-url, --encryption-key, --private-key, --credential, --cookie, --bearer, --key)
     {
-        pattern: /(?<![A-Za-z0-9_-])(--(?:(?:[a-z0-9]{1,32}[-_]){0,4}(?:auth[-_]?token|token|secret|password|passphrase|api[-_]?key|webhook[-_]?auth|encryption[-_]?key|private[-_]?key)|key)(?:=|\s+))("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']+)/gi,
+        pattern: /(?<![A-Za-z0-9_-])(--(?:(?:[a-z0-9]{1,32}[-_]){0,4}(?:auth[-_]?token|token|secret|password|passwd|passphrase|authorization|auth[-_]?header|api[-_]?key|apikey|webhook[-_]?(?:auth|url)|encryption[-_]?key|private[-_]?key|credential|cookie|bearer)|key)(?:=|\s+))("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']+)/gi,
         replacement: '$1[REDACTED]',
     },
     // SQLCipher key/rekey pragmas (handles escaped '' / \' within single quotes and "" / \" within double quotes)
@@ -131,7 +131,7 @@ const TOKEN_PATTERNS: readonly { pattern: RegExp; replacement: string }[] = [
 // [INVARIANT]: sanitizeErrorForLogging() short-circuits on POTENTIAL_SECRET_RE;
 // keep it in sync with every pattern added to TOKEN_PATTERNS above.
 const POTENTIAL_SECRET_RE =
-    /(?:gh[pousr]_|github_pat_|eyJ|xox[baprs]-|AKIA|ABIA|ACCA|ASIA|Authorization:\s+(?!\s*(?:(?:Bearer|Basic|token)\s+)?\[REDACTED\])|Bearer\s+(?!\s*\[REDACTED\])|Basic\s+(?!\s*\[REDACTED\])|(?<![A-Za-z0-9_-])--(?:(?:[a-z0-9]{1,32}[-_]){0,4}(?:auth[-_]?token|token|secret|password|passphrase|api[-_]?key|webhook[-_]?auth|encryption[-_]?key|private[-_]?key)|key)(?:=|\s+)(?!\s*["']?\[REDACTED\])|pragma\s+(?:re)?key\s*=(?!\s*["']?\[REDACTED\])|(?:https?|rediss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|amqps?|s?ftp|ssh):\/\/[^/\s:@]*:(?!\[REDACTED\]@)[^/\s@]+@)/i
+    /(?:gh[pousr]_|github_pat_|eyJ|xox[baprs]-|AKIA|ABIA|ACCA|ASIA|Authorization:\s+(?!\s*(?:(?:Bearer|Basic|token)\s+)?\[REDACTED\])|Bearer\s+(?!\s*\[REDACTED\])|Basic\s+(?!\s*\[REDACTED\])|(?<![A-Za-z0-9_-])--(?:(?:[a-z0-9]{1,32}[-_]){0,4}(?:auth[-_]?token|token|secret|password|passwd|passphrase|authorization|auth[-_]?header|api[-_]?key|apikey|webhook[-_]?(?:auth|url)|encryption[-_]?key|private[-_]?key|credential|cookie|bearer)|key)(?:=|\s+)(?!\s*["']?\[REDACTED\])|pragma\s+(?:re)?key\s*=(?!\s*["']?\[REDACTED\])|(?:https?|rediss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|amqps?|s?ftp|ssh):\/\/[^/\s:@]*:(?!\[REDACTED\]@)[^/\s@]+@)/i
 
 const DEFAULT_PLACEHOLDER_AUTH_TOKEN = 'change_this_to_a_secure_token_for_production'
 

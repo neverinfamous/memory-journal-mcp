@@ -16,7 +16,7 @@ const MAX_AUDIT_RAW_SCRUB_CHARS = 4096
 
 const MAX_CLI_FLAG_NAME_LENGTH = 128
 const SENSITIVE_CLI_FLAG_NAME_RE =
-    /^--(?:[a-z0-9_-]+[-_])?(?:auth[-_]?token|token|secret|password|passwd|passphrase|api[-_]?key|apikey|webhook[-_]?auth|encryption[-_]?key|private[-_]?key|key)$/i
+    /^--(?:[a-z0-9_-]+[-_])?(?:auth[-_]?token|token|secret|password|passwd|passphrase|authorization|auth[-_]?header|api[-_]?key|apikey|webhook[-_]?(?:auth|url)|encryption[-_]?key|private[-_]?key|credential|cookie|bearer|key)$/i
 
 function matchesSensitiveFlagName(flagName: string): boolean {
     return flagName.length > 0 && flagName.length <= MAX_CLI_FLAG_NAME_LENGTH && SENSITIVE_CLI_FLAG_NAME_RE.test(flagName)

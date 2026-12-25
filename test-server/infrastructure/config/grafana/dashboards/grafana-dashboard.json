@@ -176,12 +176,12 @@
             "type": "prometheus",
             "uid": "prometheus_datasource"
           },
-          "expr": "sum(rate(mcp_tool_calls_by_name_total{tool=~\"$tool\"}[1m])) by (tool)",
+          "expr": "sum(rate(mcp_tool_calls_by_name_total{tool=~\"$tool\"}[$__rate_interval])) by (tool)",
           "legendFormat": "{{tool}}",
           "refId": "A"
         }
       ],
-      "title": "Tool Calls Rate (1m)",
+      "title": "Tool Calls Rate",
       "type": "timeseries"
     },
     {
@@ -389,12 +389,12 @@
             "type": "prometheus",
             "uid": "prometheus_datasource"
           },
-          "expr": "sum(rate(mcp_tool_errors_by_name_total{tool=~\"$tool\"}[1m])) by (tool)",
+          "expr": "sum(rate(mcp_tool_errors_by_name_total{tool=~\"$tool\"}[$__rate_interval])) by (tool)",
           "legendFormat": "{{tool}}",
           "refId": "A"
         }
       ],
-      "title": "Tool Errors Rate (1m)",
+      "title": "Tool Errors Rate",
       "type": "timeseries"
     },
     {
@@ -730,12 +730,12 @@
             "type": "prometheus",
             "uid": "prometheus_datasource"
           },
-          "expr": "sum(rate(mcp_tool_tokens_by_name_total{tool=~\"$tool\"}[5m])) by (tool)",
+          "expr": "sum(rate(mcp_tool_tokens_by_name_total{tool=~\"$tool\"}[$__rate_interval])) by (tool)",
           "legendFormat": "{{tool}}",
           "refId": "A"
         }
       ],
-      "title": "Token Rate by Tool (5m avg)",
+      "title": "Token Rate by Tool",
       "type": "timeseries"
     },
     {

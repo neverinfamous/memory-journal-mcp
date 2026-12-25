@@ -59,7 +59,7 @@ services:
       - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
     stop_grace_period: 30s
-    mem_limit: 512m
+    mem_limit: 768m
     logging:
       driver: json-file
       options:

@@ -12,7 +12,7 @@ function resolveDockerCommand() {
         return { cmd: 'docker', prefixArgs: [] };
     }
     try {
-        execFileSync('docker', ['info'], { stdio: 'pipe' });
+        execFileSync('docker', ['info'], { stdio: 'pipe', timeout: 5000 });
         return { cmd: 'docker', prefixArgs: [] };
     } catch {
         return { cmd: 'wsl', prefixArgs: ['--exec', 'docker'] };
@@ -27,6 +27,7 @@ const execDocker = (args, ignoreError = false) => {
             encoding: 'utf-8',
             stdio: 'pipe',
             cwd: REPO_ROOT,
+            timeout: 15000,
         });
     } catch (e) {
         if (!ignoreError) {
@@ -205,25 +206,25 @@ const promStatus = await checkHttpEndpoint(
     'Prometheus (:9091)',
     'http://localhost:9091/-/healthy',
     'mj-prometheus',
-    ['wget', '-qO-', 'http://localhost:9090/-/healthy']
+    ['wget', '-T', '4', '-qO-', 'http://localhost:9090/-/healthy']
 );
 const grafStatus = await checkHttpEndpoint(
     'Grafana (:3002)',
     'http://localhost:3002/api/health',
     'mj-grafana',
-    ['curl', '-sf', 'http://localhost:3000/api/health']
+    ['curl', '-sf', '--max-time', '4', 'http://localhost:3000/api/health']
 );
 const lokiStatus = await checkHttpEndpoint(
     'Loki (:3102)',
     'http://localhost:3102/ready',
     'mj-prometheus',
-    ['wget', '-qO-', 'http://loki:3100/ready']
+    ['wget', '-T', '4', '-qO-', 'http://loki:3100/ready']
 );
 const lokiQueryStatus = await checkHttpEndpoint(
     'Loki Query (:3102)',
     'http://localhost:3102/loki/api/v1/labels',
     'mj-prometheus',
-    ['wget', '-qO-', 'http://loki:3100/loki/api/v1/labels']
+    ['wget', '-T', '4', '-qO-', 'http://loki:3100/loki/api/v1/labels']
 );
 if (!promStatus.ok || !grafStatus.ok || !lokiStatus.ok || !lokiQueryStatus.ok) {
     allUp = false;
@@ -232,7 +233,7 @@ if (!promStatus.ok || !grafStatus.ok || !lokiStatus.ok || !lokiQueryStatus.ok) {
 const alloyInfo = runningContainers['mj-alloy'];
 if (alloyInfo && alloyInfo.state === 'running') {
     const alloyMetrics = execDocker(
-        ['exec', 'mj-prometheus', 'wget', '-qO-', 'http://alloy:12345/metrics'],
+        ['exec', 'mj-prometheus', 'wget', '-T', '4', '-qO-', 'http://alloy:12345/metrics'],
         true
     );
     if (alloyMetrics) {
@@ -283,7 +284,7 @@ if (promStatus.ok) {
             }
         } else {
             const raw = execDocker(
-                ['exec', 'mj-prometheus', 'wget', '-qO-', 'http://localhost:9090/api/v1/targets?state=active'],
+                ['exec', 'mj-prometheus', 'wget', '-T', '4', '-qO-', 'http://localhost:9090/api/v1/targets?state=active'],
                 true
             );
             if (raw) {
