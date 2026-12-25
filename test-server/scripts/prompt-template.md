@@ -5,6 +5,7 @@
 - Confirm MCP server instructions were auto-received before starting.
 - {{TOOL_EXECUTION_INSTRUCTION}}
 - Seed data from `test-seed.md` must be present.
+- **Test DB Isolation:** Pass `use_test_db: true` on every live tool call (and top-level `mj_execute_code` call) so `mj-production.db` and `memory-journal-team.db` remain untouched.
 
 **Workflow after testing:**
 

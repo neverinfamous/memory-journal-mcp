@@ -105,9 +105,16 @@ export function standardizeCodemodePrompts(ctx) {
       fixedContent = fixedContent.replace(/project_number: pNum/g, 'name: pNum');
     }
 
+    const hadCrlf = content.includes('\r\n');
+    if (hadCrlf) {
+      fixedContent = fixedContent.replace(/\r\n/g, '\n');
+    }
     fixedContent = applyCodemodeFixes1(file, fixedContent);
     fixedContent = applyCodemodeFixes2(file, fixedContent);
     fixedContent = applyCodemodeFixes3(file, fixedContent);
+    if (hadCrlf) {
+      fixedContent = fixedContent.replace(/\n/g, '\r\n');
+    }
 
     fixedContent = injectPromptBoilerplate(
       ctx,

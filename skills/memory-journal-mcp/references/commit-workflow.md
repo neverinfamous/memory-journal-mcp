@@ -42,6 +42,9 @@ memory-journal-mcp commit \
 | `--category <cat>` | Optional | Override `History-Category` (`Added`, `Changed`, `Fixed`, `Removed`, `Security`, `Deprecated`). |
 | `--cwd <path>` | Optional | Run git operations in an explicit repository directory. |
 | `--no-auto-link`, `--dry-run-links` | Optional | Disable frontmatter `auto_link: true` or preview `suggested_links` without persisting. |
+| `--amend` | Optional | Amend the local unpushed tip commit (reuses HEAD message/history when omitted; updates journal/audit SHAs). |
+| `--rescore <sha>` | Optional | Rewrite `History-Impact` (and optional `--category`) on a local unpushed commit via zero-shell Git plumbing. |
+| `--strict-impact` | Optional | Fail pre-commit when a non-breaking `feat`/`perf` commit is scored below `0.4` (env: `COMMIT_STRICT_IMPACT=1`). |
 
 ## 3. Scoring Guide
 

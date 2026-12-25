@@ -101,7 +101,7 @@ export function standardizeUsabilityPrompts(ctx) {
     updatedContent = stripLegacyUseTestDbCallouts(updatedContent);
     if (updatedContent.includes('**Instructions:**')) {
       const additions = [];
-      if (!updatedContent.includes('use_test_db: true')) {
+      if (!updatedContent.includes('Pass `use_test_db: true` on every live tool call')) {
         additions.push(
           '- Pass `use_test_db: true` on every live tool call so `mj-production.db` remains untouched.'
         );
@@ -128,6 +128,23 @@ export function standardizeUsabilityPrompts(ctx) {
       updatedContent = updatedContent.replace(
         /\*\*Instructions:\*\*/,
         `> [!IMPORTANT]${eol}> **GitHub UI Cleanup Reminder:** Whenever \`create_github_project\` creates a disposable GitHub test project during fuzzing, record its \`title\`, \`#projectNumber\`, and \`url\`, and explicitly remind the user in your final report to delete the test project(s) in the GitHub UI.${eol}${eol}**Instructions:**`
+      );
+    }
+    if (
+      (file === 'test-usability-team-mutations-part1.md' ||
+        file === 'test-usability-admin-batch-part1.md' ||
+        file === 'test-usability-team-batch-part1.md') &&
+      !updatedContent.includes('**Workspace & Project Binding**')
+    ) {
+      updatedContent = updatedContent.replace(
+        '- Note any errors, exceptions, or unexpected behavior.',
+        `- **Workspace & Project Binding**: When testing entry-creation tools, ensure you query \`memory://agent-context/{+repo}\` or pass \`project_number\` / \`workspace_id\` explicitly. Creating entries under \`workspace_id: 'default'\` is strictly prohibited.${eol}- Note any errors, exceptions, or unexpected behavior.`
+      );
+    }
+    if (file === 'test-usability-git-audit-trust.md') {
+      updatedContent = updatedContent.replace(
+        'while short aliases (`kind`, `sha`, `commit`, `passes`, `scope`, `repo`, `repo_name`) and lowercase/underscore `audit_kind` normalization are Code Mode-only (`mj.git.*`) and expected to be rejected on direct MCP `.strict()` calls.',
+        'plus `scope`, `repo`, `repo_name`, and lowercase/underscore `audit_kind` normalization (which are healed on default direct MCP calls too via `staleness-repo-interceptions.ts` / `audit-trust-schemas.ts`), while short aliases (`kind`, `sha`, `commit`, `passes`) — or all healed aliases when `--no-agent-healing` is active — are expected to be rejected on direct MCP `.strict()` calls.'
       );
     }
 
