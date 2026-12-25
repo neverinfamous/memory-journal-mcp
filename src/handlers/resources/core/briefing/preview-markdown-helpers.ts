@@ -12,6 +12,7 @@ const YAML_KEY_LINE_RE = /^[A-Za-z0-9_-]+\s*:/
 const MAX_FRONTMATTER_LINES = 120
 const MAX_LINK_DEST_SCAN = 2048
 const MAX_LINK_TITLE_SCAN = 512
+const MAX_LINK_PAREN_DEPTH = 32
 
 /** Mask balanced CommonMark inline backtick spans with `\0` of equal length. */
 export function maskBacktickSpans(text: string): string {
@@ -109,6 +110,7 @@ function findLinkDestinationEnd(work: string, start: number): number {
         if (ch === '(') {
             sawUrlChar = true
             depth++
+            if (depth > MAX_LINK_PAREN_DEPTH) return -1
             i++
             continue
         }
@@ -146,12 +148,14 @@ function findLabelCloseBracket(
 export function stripMarkdownLinksOutsideBackticks(text: string): string {
     if (!text.includes('](')) return text
     const work = text.includes('`') ? maskBacktickSpans(text) : text
+    const lastCloseParen = work.lastIndexOf(')')
+    if (lastCloseParen === -1) return text
     let out = ''
     let segStart = 0
     let i = 0
     while (i < work.length) {
         const openBracket = work.indexOf('[', i)
-        if (openBracket === -1) break
+        if (openBracket === -1 || openBracket >= lastCloseParen) break
         const isImage = openBracket > 0 && work[openBracket - 1] === '!'
         const tokenStart = isImage ? openBracket - 1 : openBracket
         const prevChar = tokenStart > 0 ? work[tokenStart - 1] : undefined
