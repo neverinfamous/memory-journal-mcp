@@ -1044,6 +1044,10 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             }
             expect(() => assertAllowedAuditKind('observability', 'adamic', registry)).toThrow(/observability-audit/)
             expect(() => assertAllowedAuditKind('doc', 'adamic', registry)).toThrow(/doc-audit/)
+            expect(() => assertAllowedAuditKind('code-quality-audit', 'adamic', registry)).toThrow(/Did you mean 'code-quality'\?/)
+            expect(() => assertAllowedAuditKind('comments-audit', 'adamic', registry)).toThrow(/Did you mean 'comments'\?/)
+            expect(() => assertAllowedAuditKind('performance-audit', 'adamic', registry)).toThrow(/Did you mean 'performance'\?/)
+            expect(() => assertAllowedAuditKind('security-audit', 'adamic', registry)).toThrow(/Did you mean 'security'\?/)
         }
     })
 

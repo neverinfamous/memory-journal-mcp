@@ -343,10 +343,13 @@ export function assertAllowedAuditKind(
     const profileSet = new Set(effectiveProfile)
     if (profileSet.has(auditKind)) return
     const withAuditSuffix = `${auditKind}-audit`
+    const withoutAuditSuffix = auditKind.endsWith('-audit') ? auditKind.slice(0, -6) : ''
     const suggestion =
         KNOWN_DOMAIN_AUDIT_SET.has(withAuditSuffix) || profileSet.has(withAuditSuffix)
             ? ` Did you mean '${withAuditSuffix}'?`
-            : ''
+            : BIG_FOUR_CORE_AUDIT_SET.has(withoutAuditSuffix)
+              ? ` Did you mean '${withoutAuditSuffix}'?`
+              : ''
     const configured = ` Effective audit_profile for '${effectiveWs}': [${effectiveProfile.join(', ')}].`
     throw new ValidationError(
         `Unrecognized audit_kind '${auditKind}' for workspace '${effectiveWs}'.${suggestion}${configured} Use a Big Four slug (${BIG_FOUR_CORE_AUDITS.join(', ')}), a built-in domain audit, or register custom slugs in projectRegistry.audit_profile via update_project / onboard-audit.`
