@@ -64,6 +64,8 @@ export class RegistryConfigError extends Error {
 interface CachedRegistryFile {
     mtimeMs: number
     size: number
+    ino?: bigint | undefined
+    dev?: bigint | undefined
     checkedAtMs: number
     parsed: Record<string, unknown> | undefined
 }
@@ -121,7 +123,7 @@ function toRegistryCacheKey(resolved: string): string {
 
 function setRegistryFileCacheEntry(
     resolved: string,
-    entry: { mtimeMs: number; size: number; checkedAtMs: number; parsed: Record<string, unknown> | undefined }
+    entry: CachedRegistryFile
 ): void {
     const cacheKey = toRegistryCacheKey(resolved)
     registryMissingFileCache.delete(cacheKey)
@@ -169,14 +171,45 @@ function statSafeRegistryFile(resolved: string, now: number): fs.BigIntStats | u
     return preStat
 }
 
+function verifySafeRegistryAncestors(resolved: string, cacheKey: string): void {
+    try {
+        assertSafeRegistryAncestorDirs(resolved)
+    } catch (err) {
+        registryFileCache.delete(cacheKey)
+        registryMissingFileCache.delete(cacheKey)
+        throw new RegistryConfigError(
+            `Refusing to load project registry from ${resolved}: ${err instanceof Error ? err.message : String(err)}`,
+            { cause: err }
+        )
+    }
+}
+
+function isSameCachedStat(cached: CachedRegistryFile, preStat: fs.BigIntStats): boolean {
+    if (
+        cached.mtimeMs !== Number(preStat.mtimeMs) ||
+        cached.size !== Number(preStat.size)
+    ) {
+        return false
+    }
+    if (cached.ino !== undefined && cached.ino !== 0n && preStat.ino !== 0n && cached.ino !== preStat.ino) {
+        return false
+    }
+    if (cached.dev !== undefined && cached.dev !== 0n && preStat.dev !== 0n && cached.dev !== preStat.dev) {
+        return false
+    }
+    return true
+}
+
 /**
- * Read and parse a config file object with `(mtimeMs, size)` and 1,000 ms stat-TTL caching;
+ * Read and parse a config file object with `(mtimeMs, size, ino, dev)` and 1,000 ms stat-TTL caching;
  * returns a deeply frozen object (`deepFreezeRecord` — clone before mutating) or `undefined` on `ENOENT`.
  */
 export function readCachedConfigObject(configPath: string): Record<string, unknown> | undefined {
     const resolved = path.resolve(configPath)
     const cacheKey = toRegistryCacheKey(resolved)
     const now = Date.now()
+    // [BOUNDARY] Verify ancestor dirs even on TTL cache hits so mid-TTL symlink swaps fail closed.
+    verifySafeRegistryAncestors(resolved, cacheKey)
     const preCached = registryFileCache.get(cacheKey)
     if (preCached !== undefined && now >= preCached.checkedAtMs && now - preCached.checkedAtMs < REGISTRY_STAT_TTL_MS) {
         return preCached.parsed
@@ -186,11 +219,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     const preStat =
         hasNoFollow && preCached === undefined ? undefined : statSafeRegistryFile(resolved, now)
     if (preStat !== undefined) {
-        if (
-            preCached?.parsed !== undefined &&
-            preCached.mtimeMs === Number(preStat.mtimeMs) &&
-            preCached.size === Number(preStat.size)
-        ) {
+        if (preCached?.parsed !== undefined && isSameCachedStat(preCached, preStat)) {
             preCached.checkedAtMs = now
             return preCached.parsed
         }
@@ -222,7 +251,8 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     if (
         cached?.parsed !== undefined &&
         cached.mtimeMs === statMtimeMs &&
-        cached.size === stat.size
+        cached.size === stat.size &&
+        (preStat === undefined || isSameCachedStat(cached, preStat))
     ) {
         cached.checkedAtMs = now
         return cached.parsed
@@ -241,26 +271,36 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
         )
     }
     deepFreezeRecord(parsed)
-    setRegistryFileCacheEntry(resolved, { mtimeMs: statMtimeMs, size: stat.size, checkedAtMs: now, parsed })
+    setRegistryFileCacheEntry(resolved, {
+        mtimeMs: statMtimeMs,
+        size: stat.size,
+        ...(preStat !== undefined ? { ino: preStat.ino, dev: preStat.dev } : {}),
+        checkedAtMs: now,
+        parsed,
+    })
     return parsed
 }
 
 const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
 
+function assertSafeRegistryAncestorDirs(resolved: string): void {
+    let cur = path.dirname(resolved)
+    while (true) {
+        const st = fs.lstatSync(cur, { throwIfNoEntry: false })
+        const isDarwinRootAlias =
+            process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
+        if (st !== undefined && !isDarwinRootAlias && (st.isSymbolicLink() || !st.isDirectory())) {
+            throw new Error(`Ancestor directory is a symlink or non-directory: ${cur}`)
+        }
+        const parent = path.dirname(cur)
+        if (parent === cur) break
+        cur = parent
+    }
+}
+
 function assertSafeRegistryWriteTarget(resolved: string): void {
     try {
-        let cur = path.dirname(resolved)
-        while (true) {
-            const st = fs.lstatSync(cur, { throwIfNoEntry: false })
-            const isDarwinRootAlias =
-                process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
-            if (st !== undefined && !isDarwinRootAlias && (st.isSymbolicLink() || !st.isDirectory())) {
-                throw new Error(`Ancestor directory is a symlink or non-directory: ${cur}`)
-            }
-            const parent = path.dirname(cur)
-            if (parent === cur) break
-            cur = parent
-        }
+        assertSafeRegistryAncestorDirs(resolved)
         assertSafeConfigWriteTargetSync(resolved)
     } catch (err) {
         registryFileCache.delete(toRegistryCacheKey(resolved))

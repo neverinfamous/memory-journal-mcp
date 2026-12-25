@@ -315,12 +315,12 @@ function applyProjectUpdateFields(
     const rawRename = options['rename']
     if (
         rawRename !== undefined &&
-        (typeof rawRename !== 'string' || !isValidExplicitProjectName(rawRename.trim()))
+        (typeof rawRename !== 'string' || !isValidExplicitProjectName(rawRename))
     ) {
         process.stderr.write('--rename requires a valid non-empty project name.\n')
         process.exit(1)
     }
-    const targetName = typeof rawRename === 'string' ? rawRename.trim() : name
+    const targetName = typeof rawRename === 'string' ? rawRename : name
     if (targetName !== name) {
         // [INVARIANT] Renaming must never silently overwrite another registered project.
         if (Object.hasOwn(registry, targetName)) {

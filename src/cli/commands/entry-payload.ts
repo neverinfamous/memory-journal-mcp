@@ -10,10 +10,12 @@ import type { ServerOptions } from '../../server/mcp-server/types.js'
 import { resolveProjectContext } from '../../utils/workspace-resolver.js'
 import { activeProjectRegistry, pairStoredScope } from '../../utils/write-scope.js'
 import { ValidationError } from '../../types/errors.js'
+import { isRecord } from '../../utils/type-guards.js'
 import type { BaseEntryOptionsSchema } from '../schemas.js'
 import { readBoundedCliInputFile, readPipedStdinWithTimeout } from './cli-input-reader.js'
 import { CliExitError, getCliCommandDb } from './db-core.js'
 import {
+    MAX_ENTRY_RELATIONSHIPS,
     assertNoForbiddenProtoKeys,
     createNullProtoRecord,
     parseFrontmatter,
@@ -22,7 +24,6 @@ import {
 } from './entry-payload-parsers.js'
 export { parseFrontmatter }
 import {
-    UNKNOWN_RECORD_SCHEMA,
     applyCliEntryFlagAliases,
     parseRelationshipArray,
     relationshipsFromMetadata,
@@ -148,9 +149,13 @@ export function parseRelatedTo(relatedToStr: unknown): number[] {
     if (trimmedAll === '') {
         throw new ValidationError('Invalid --related-to value: cannot be blank.')
     }
-    return trimmedAll
-        .split(',')
-        .map((s) => {
+    const tokens = trimmedAll.split(',')
+    if (tokens.length > MAX_ENTRY_RELATIONSHIPS) {
+        throw new ValidationError(
+            `Too many --related-to entries (${String(tokens.length)}). Maximum allowed is ${String(MAX_ENTRY_RELATIONSHIPS)}.`
+        )
+    }
+    return tokens.map((s) => {
             const token = s.trim()
             if (token === '' || !POSITIVE_INT_RE.test(token)) {
                 throw new ValidationError(
@@ -211,9 +216,9 @@ export function parseMetadata(metadataFile: unknown): Record<string, unknown> {
             `Failed to parse --metadata JSON: ${e instanceof Error ? e.message : String(e)}`
         )
     }
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+    if (isRecord(parsed)) {
         assertNoForbiddenProtoKeys(parsed, '--metadata')
-        return sanitizeProtoSafeRecord(UNKNOWN_RECORD_SCHEMA.parse(parsed))
+        return sanitizeProtoSafeRecord(parsed)
     }
     throw new ValidationError('Failed to parse --metadata JSON: expected a JSON object')
 }
@@ -249,6 +254,11 @@ function parseMetadataRelatedTo(raw: unknown): number[] {
             'Invalid metadata related_to: expected an array of positive integers.'
         )
     }
+    if (raw.length > MAX_ENTRY_RELATIONSHIPS) {
+        throw new ValidationError(
+            `Too many metadata related_to entries (${String(raw.length)}). Maximum allowed is ${String(MAX_ENTRY_RELATIONSHIPS)}.`
+        )
+    }
     return raw.map((item) => {
         if (typeof item === 'number') {
             if (Number.isSafeInteger(item) && item > 0) {
@@ -272,7 +282,8 @@ function parseMetadataRelatedTo(raw: unknown): number[] {
 
 function resolvePayloadRelationships(
     options: HealedEntryOptions,
-    metadata: Record<string, unknown>
+    metadata: Record<string, unknown>,
+    preParsedRelationships?: { target_id: number; relation_type: RelationshipType }[]
 ): {
     relationships: { target_id: number; relation_type: RelationshipType }[]
     relatedIds: number[]
@@ -283,11 +294,13 @@ function resolvePayloadRelationships(
         throw new ValidationError('Invalid metadata.relationships: expected an array.')
     }
     const hasCliRels = options.relationships !== undefined || options.relFile !== undefined
-    const relationships = hasCliRels
-        ? parseRelationships(options.relationships, options.relFile)
-        : Array.isArray(rawMetaRels)
-          ? relationshipsFromMetadata(rawMetaRels)
-          : []
+    const relationships =
+        preParsedRelationships ??
+        (hasCliRels
+            ? parseRelationships(options.relationships, options.relFile)
+            : Array.isArray(rawMetaRels)
+              ? relationshipsFromMetadata(rawMetaRels)
+              : [])
 
     let relatedIds = parseRelatedTo(options.relatedTo)
     if (metadata['related_to'] !== undefined && metadata['related_to'] !== null) {
@@ -295,6 +308,11 @@ function resolvePayloadRelationships(
         if (relatedIds.length === 0) {
             relatedIds = metaRelatedIds
         }
+    }
+    if (relationships.length + relatedIds.length > MAX_ENTRY_RELATIONSHIPS) {
+        throw new ValidationError(
+            `Too many combined relationships and related_to entries (${String(relationships.length + relatedIds.length)}). Maximum allowed is ${String(MAX_ENTRY_RELATIONSHIPS)}.`
+        )
     }
     return { relationships, relatedIds }
 }
@@ -304,7 +322,8 @@ export function buildEntryPayload(
     metadata: Record<string, unknown>,
     config?: ToolHandlerConfig,
     _content?: string,
-    fallbackWorkspaceId?: string
+    fallbackWorkspaceId?: string,
+    preParsedRelationships?: { target_id: number; relation_type: RelationshipType }[]
 ): EntryPayload {
     const normalizedOptions: HealedEntryOptions = { ...options }
     applyCliEntryFlagAliases(normalizedOptions)
@@ -328,7 +347,11 @@ export function buildEntryPayload(
         normalizedOptions.autoContextFile,
         metadata
     )
-    const { relationships, relatedIds } = resolvePayloadRelationships(normalizedOptions, metadata)
+    const { relationships, relatedIds } = resolvePayloadRelationships(
+        normalizedOptions,
+        metadata,
+        preParsedRelationships
+    )
     const anchors = parseMetadataAnchors(metadata['anchors'])
 
     const autoLink =

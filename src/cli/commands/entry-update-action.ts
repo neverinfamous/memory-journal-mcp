@@ -1,6 +1,7 @@
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
-import type { ToolHandlerConfig } from '../../types/index.js'
+import type { RelationshipType, ToolHandlerConfig } from '../../types/index.js'
 import { ValidationError, AuthorizationError } from '../../types/errors.js'
+import { readBoundedCliInputFile } from './cli-input-reader.js'
 import { CliExitError, resolveCliServerOptions } from './db-core.js'
 import {
     extractUpdateEntryCliOptions,
@@ -12,6 +13,7 @@ import {
     parseContent,
     parseFrontmatter,
     parseMetadata,
+    parseRelationships,
     buildEntryPayload,
     type EntryPayload,
 } from './entry-payload.js'
@@ -28,12 +30,43 @@ import {
     writeCliEntryResult,
 } from './entry.js'
 
+interface PreReadUpdateInputs {
+    parsedMetadata?: Record<string, unknown> | undefined
+    parsedRelationships?: { target_id: number; relation_type: RelationshipType }[] | undefined
+    autoContextFileContent?: string | undefined
+}
+
+function readPreValidatedUpdateInputs(options: HealedEntryOptions): PreReadUpdateInputs {
+    const preRead: PreReadUpdateInputs = {}
+    if (typeof options.metadata === 'string') {
+        preRead.parsedMetadata = parseMetadata(options.metadata)
+    }
+    if (typeof options.relFile === 'string') {
+        preRead.parsedRelationships = parseRelationships(options.relationships, options.relFile)
+    }
+    if (typeof options.autoContextFile === 'string') {
+        try {
+            preRead.autoContextFileContent = readBoundedCliInputFile(
+                options.autoContextFile,
+                '--auto-context-file'
+            )
+        } catch (e) {
+            throw new Error(
+                `Failed to read --auto-context-file: ${e instanceof Error ? e.message : String(e)}`,
+                { cause: e }
+            )
+        }
+    }
+    return preRead
+}
+
 function buildUpdatedEntryPayload(
     options: HealedEntryOptions,
     config: ToolHandlerConfig,
     rawContent: string,
     trimmedTargetWs: string | undefined,
-    existingWorkspaceId: string | undefined
+    existingWorkspaceId: string | undefined,
+    preReadInputs?: PreReadUpdateInputs
 ): { content: string; payload: EntryPayload; metaSourceWs: string | undefined } {
     const { frontmatter, body } = parseFrontmatter(rawContent)
     let content = body
@@ -43,7 +76,8 @@ function buildUpdatedEntryPayload(
     validateCliEntryContent(content)
     const metadata: Record<string, unknown> = {}
     Object.setPrototypeOf(metadata, null)
-    Object.assign(metadata, frontmatter, parseMetadata(options.metadata))
+    const parsedMeta = preReadInputs?.parsedMetadata ?? parseMetadata(options.metadata)
+    Object.assign(metadata, frontmatter, parsedMeta)
     const metaSourceWs = firstNonBlankString(
         metadata['workspace_id'],
         metadata['workspaceId'],
@@ -55,15 +89,21 @@ function buildUpdatedEntryPayload(
             { workspaceId: '*' }
         )
     }
+    const baseOptions: HealedEntryOptions = {
+        ...options,
+        ...(preReadInputs?.autoContextFileContent !== undefined
+            ? { autoContext: preReadInputs.autoContextFileContent, autoContextFile: undefined }
+            : {}),
+    }
     const effectiveOptions =
         trimmedTargetWs !== undefined
             ? {
-                  ...options,
+                  ...baseOptions,
                   workspaceId: trimmedTargetWs,
                   workspace: trimmedTargetWs,
                   workspace_id: trimmedTargetWs,
               }
-            : options
+            : baseOptions
     let effectiveMetadata = metadata
     if (trimmedTargetWs !== undefined) {
         effectiveMetadata = {}
@@ -78,7 +118,8 @@ function buildUpdatedEntryPayload(
         effectiveMetadata,
         config,
         content,
-        existingWorkspaceId
+        existingWorkspaceId,
+        preReadInputs?.parsedRelationships
     )
     return { content, payload, metaSourceWs }
 }
@@ -118,20 +159,23 @@ async function preValidateAndOpenUpdateDb(
     db: IDatabaseAdapter
     config: ToolHandlerConfig
     preParsedContent: string | undefined
+    preReadInputs: PreReadUpdateInputs
 }> {
     const preResolved = resolveCliServerOptions(options, command, { throwOnExit: true })
     const hasExplicitContent = options.file !== undefined || options.content !== undefined
     const preParsedContent = hasExplicitContent ? await parseContent(options) : undefined
+    const preReadInputs = readPreValidatedUpdateInputs(options)
     // Validate supplied payload/metadata/relationship/auto-context/type/significance/session-id flags before opening DB.
     buildUpdatedEntryPayload(
         options,
         preResolved.serverOptions,
         preParsedContent ?? 'placeholder',
         trimmedTargetWs,
-        rawWorkspaceOpt
+        rawWorkspaceOpt,
+        preReadInputs
     )
     const opened = await getDb(options, command, { throwOnExit: true, preResolved })
-    return { db: opened.db, config: opened.config, preParsedContent }
+    return { db: opened.db, config: opened.config, preParsedContent, preReadInputs }
 }
 
 export async function updateEntryAction(...args: unknown[]): Promise<void> {
@@ -164,7 +208,8 @@ export async function updateEntryAction(...args: unknown[]): Promise<void> {
             config,
             rawContent,
             trimmedTargetWs,
-            existingEntry.workspaceId
+            existingEntry.workspaceId,
+            opened.preReadInputs
         )
         const updates = await prepareCliEntryUpdate({
             entryId,

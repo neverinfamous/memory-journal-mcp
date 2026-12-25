@@ -52,8 +52,8 @@ describe('CLI Audit Hardening Regressions', () => {
         }
         const out = redactConfig(input) as Record<string, unknown>
         expect(Object.getPrototypeOf(out)).toBeNull()
-        expect(Object.keys(out)).toEqual(['repo31mname', 'api_key0m'])
-        expect(out['api_key0m']).toBe('[REDACTED]')
+        expect(Object.keys(out)).toEqual(['reponame', 'api_key'])
+        expect(out['api_key']).toBe('[REDACTED]')
     })
 
     it('L1: dumpConfigAndExit awaits stdout flush and calls opts.exit(0) when provided', () => {

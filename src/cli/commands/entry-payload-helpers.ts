@@ -34,6 +34,10 @@ export {
 const TAG_SPLIT_RE = /[,\s]+/
 const PROJECT_PREFIX_RE = /^p/i
 const PREFIXED_POSITIVE_INT_RE = /^p?[1-9]\d*$/i
+const MAX_AUTO_CONTEXT_LENGTH = 100_000
+const MAX_ENTRY_TAGS = 100
+const MAX_ENTRY_TAG_LENGTH = 100
+const MAX_SESSION_ID_LENGTH = 255
 
 export type HealedEntryOptions = z.infer<typeof createEntryOptionsSchema> & {
     tag?: string | undefined
@@ -200,6 +204,11 @@ export function resolveAutoContext(
     ) {
         autoContextStr = stringifyMetadataValue(metadata['autoContext'])
     }
+    if (autoContextStr !== undefined && autoContextStr.length > MAX_AUTO_CONTEXT_LENGTH) {
+        throw new ValidationError(
+            `auto_context exceeds maximum length of ${String(MAX_AUTO_CONTEXT_LENGTH)} characters.`
+        )
+    }
     return autoContextStr
 }
 
@@ -227,13 +236,30 @@ export function resolveEntryTypeAndTags(
     const tagsStr = options.tags
     let tags: string[] | undefined
     if (tagsStr !== undefined) {
-        tags = tagsStr
-            .split(TAG_SPLIT_RE)
-            .map((t) => t.trim())
-            .filter(Boolean)
+        tags = []
+        for (const rawTag of tagsStr.split(TAG_SPLIT_RE)) {
+            const trimmed = rawTag.trim()
+            if (trimmed.length === 0) continue
+            if (tags.length >= MAX_ENTRY_TAGS) {
+                throw new ValidationError(
+                    `Too many tags (exceeds maximum allowed of ${String(MAX_ENTRY_TAGS)}).`
+                )
+            }
+            if (trimmed.length > MAX_ENTRY_TAG_LENGTH) {
+                throw new ValidationError(
+                    `Tag exceeds maximum length of ${String(MAX_ENTRY_TAG_LENGTH)} characters.`
+                )
+            }
+            tags.push(trimmed)
+        }
     } else if (metadata['tags'] !== undefined && metadata['tags'] !== null) {
         if (!Array.isArray(metadata['tags'])) {
             throw new ValidationError('Invalid metadata.tags: expected an array of non-empty strings.')
+        }
+        if (metadata['tags'].length > MAX_ENTRY_TAGS) {
+            throw new ValidationError(
+                `Too many tags (${String(metadata['tags'].length)}). Maximum allowed is ${String(MAX_ENTRY_TAGS)}.`
+            )
         }
         tags = metadata['tags'].map((t, idx) => {
             if (typeof t !== 'string' || t.trim().length === 0) {
@@ -241,7 +267,13 @@ export function resolveEntryTypeAndTags(
                     `Invalid metadata.tags[${String(idx)}]: expected a non-empty string.`
                 )
             }
-            return t.trim()
+            const trimmed = t.trim()
+            if (trimmed.length > MAX_ENTRY_TAG_LENGTH) {
+                throw new ValidationError(
+                    `Tag exceeds maximum length of ${String(MAX_ENTRY_TAG_LENGTH)} characters.`
+                )
+            }
+            return trimmed
         })
     }
     return { entryType, tags }
@@ -411,6 +443,11 @@ export function resolveScoresAndValidation(
         metadata['session_id'],
         metadata['sessionId']
     )
+    if (sessionId !== undefined && sessionId.length > MAX_SESSION_ID_LENGTH) {
+        throw new ValidationError(
+            `Session ID exceeds maximum length of ${String(MAX_SESSION_ID_LENGTH)} characters.`
+        )
+    }
 
     return {
         trustScore,

@@ -12,8 +12,25 @@ import {
     resolvePublicOriginOption,
 } from '../../src/cli/server-options-paths.js'
 import { assertSafeCliDir } from '../../src/cli/commands/db-helper.js'
-import { parseContent } from '../../src/cli/commands/entry-payload.js'
+import {
+    buildEntryPayload,
+    parseContent,
+    parseRelatedTo,
+} from '../../src/cli/commands/entry-payload.js'
+import {
+    parseMetadataAnchors,
+    parseRelationshipArray,
+} from '../../src/cli/commands/entry-payload-parsers.js'
+import {
+    resolveAutoContext,
+    resolveEntryTypeAndTags,
+    resolveScoresAndValidation,
+} from '../../src/cli/commands/entry-payload-helpers.js'
+import { projectUpdateAction } from '../../src/cli/commands/project.js'
+import { updateEntryAction } from '../../src/cli/commands/entry-update-action.js'
+import * as cliInputReader from '../../src/cli/commands/cli-input-reader.js'
 import { searchAction } from '../../src/cli/commands/search.js'
+import { readProjectRegistryFile } from '../../src/utils/registry-config-file.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { createProgram } from '../../src/cli/program.js'
@@ -212,6 +229,173 @@ describe('CLI Audit Fresh Sweep Regressions', () => {
             expect(stdoutSpy).toHaveBeenCalled()
             const parsed = JSON.parse(stdoutChunks.join('')) as { entries?: unknown[] }
             expect(parsed.entries?.length).toBe(50)
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('M1: readProjectRegistryFile rejects config path under a symlinked ancestor directory', () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `mj-cli-sym-${crypto.randomUUID()}-`))
+        try {
+            const realDir = path.join(tmpRoot, 'real')
+            const linkDir = path.join(tmpRoot, 'link')
+            fs.mkdirSync(realDir, { recursive: true })
+            fs.writeFileSync(path.join(realDir, 'config.json'), JSON.stringify({ projectRegistry: {} }))
+            fs.symlinkSync(realDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir')
+            expect(() => readProjectRegistryFile(path.join(linkDir, 'config.json'))).toThrow(
+                /Ancestor directory is a symlink/i
+            )
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('M2: CLI relationship and anchor parsers enforce MCP CreateEntrySchema caps', () => {
+        const tooManyRels = Array.from({ length: 101 }, (_, i) => ({
+            target_id: i + 1,
+            relation_type: 'references',
+        }))
+        expect(() => parseRelationshipArray(tooManyRels, '--relationships')).toThrow(
+            /Too many relationships/i
+        )
+        const tooManyIds = Array.from({ length: 101 }, (_, i) => String(i + 1)).join(',')
+        expect(() => parseRelatedTo(tooManyIds)).toThrow(/Too many --related-to entries/i)
+        expect(() =>
+            buildEntryPayload(
+                {
+                    relationships: JSON.stringify(
+                        Array.from({ length: 60 }, (_, i) => ({
+                            target_id: i + 1,
+                            relation_type: 'references',
+                        }))
+                    ),
+                    relatedTo: Array.from({ length: 41 }, (_, i) => String(i + 100)).join(','),
+                },
+                {}
+            )
+        ).toThrow(/Too many combined relationships/i)
+        expect(() =>
+            parseMetadataAnchors(Array.from({ length: 101 }, (_, i) => `src/f${String(i)}.ts`))
+        ).toThrow(/Too many metadata\.anchors/i)
+        expect(() => parseMetadataAnchors([`src/${'a'.repeat(500)}.ts`])).toThrow(
+            /anchor_path exceeds maximum length/i
+        )
+        expect(() =>
+            parseMetadataAnchors([{ anchor_path: 'src/a.ts', anchor_type: 't'.repeat(65) }])
+        ).toThrow(/anchor_type exceeds maximum length/i)
+    })
+
+    it('M3: auto_context, tags, and sessionId enforce MCP CreateEntrySchema length/count caps', () => {
+        expect(() => resolveAutoContext('x'.repeat(100_001), undefined, {})).toThrow(
+            /auto_context exceeds maximum length/i
+        )
+        expect(() =>
+            resolveEntryTypeAndTags(
+                { tags: Array.from({ length: 101 }, (_, i) => `t${String(i)}`).join(',') },
+                {}
+            )
+        ).toThrow(/Too many tags/i)
+        expect(() => resolveEntryTypeAndTags({ tags: 'a'.repeat(101) }, {})).toThrow(
+            /Tag exceeds maximum length/i
+        )
+        expect(() =>
+            resolveScoresAndValidation({ sessionId: 's'.repeat(256) }, {})
+        ).toThrow(/Session ID exceeds maximum length/i)
+    })
+
+    it('L1: project update --rename rejects leading/trailing control whitespace before trim', () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `mj-cli-ren-${crypto.randomUUID()}-`))
+        try {
+            const cfgPath = path.join(tmpRoot, 'memory-journal.config.json')
+            const repoDir = path.join(tmpRoot, 'repo')
+            fs.mkdirSync(repoDir, { recursive: true })
+            fs.writeFileSync(
+                cfgPath,
+                JSON.stringify({ projectRegistry: { myproj: { path: repoDir } } })
+            )
+            const stderrChunks: string[] = []
+            vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+                stderrChunks.push(String(chunk))
+                return true
+            })
+            const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+                throw new Error(`EXIT_${String(code ?? 0)}`)
+            }) as never)
+            const cmd = new Command()
+            cmd.option('--config <path>')
+            cmd.option('--rename <name>')
+            cmd.setOptionValueWithSource('config', cfgPath, 'cli')
+            cmd.setOptionValueWithSource('rename', '\nrenamed\r\n', 'cli')
+            expect(() =>
+                projectUpdateAction('myproj', { config: cfgPath, rename: '\nrenamed\r\n' }, cmd)
+            ).toThrow('EXIT_1')
+            expect(exitSpy).toHaveBeenCalledWith(1)
+            expect(stderrChunks.join('')).toContain('--rename requires a valid non-empty project name')
+            const after = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+                projectRegistry: Record<string, unknown>
+            }
+            expect(Object.hasOwn(after.projectRegistry, 'myproj')).toBe(true)
+            expect(Object.hasOwn(after.projectRegistry, 'renamed')).toBe(false)
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('L2: updateEntryAction reads --metadata, --rel-file, and --auto-context-file only once', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `mj-cli-upd-${crypto.randomUUID()}-`))
+        try {
+            const dbPath = path.join(tmpRoot, 'test.db')
+            const metaFile = path.join(tmpRoot, 'meta.json')
+            const relFile = path.join(tmpRoot, 'rels.json')
+            const ctxFile = path.join(tmpRoot, 'ctx.json')
+            fs.writeFileSync(metaFile, JSON.stringify({ tags: ['cli-single-read'] }))
+            fs.writeFileSync(relFile, JSON.stringify([]))
+            fs.writeFileSync(ctxFile, JSON.stringify({ source: 'test' }))
+            const seedDb = new DatabaseAdapter(dbPath)
+            await seedDb.initialize()
+            let entryId: number
+            try {
+                const created = seedDb.createEntry({
+                    content: 'Original body',
+                    workspaceId: 'cli-test-ws',
+                })
+                entryId = created.id
+            } finally {
+                seedDb.close()
+            }
+            const readSpy = vi.spyOn(cliInputReader, 'readBoundedCliInputFile')
+            const stdoutChunks: string[] = []
+            vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+                stdoutChunks.push(String(chunk))
+                return true
+            })
+            const cmd = new Command()
+            cmd.option('--db <path>')
+            cmd.option('--workspace <id>')
+            cmd.option('--json')
+            cmd.setOptionValueWithSource('db', dbPath, 'cli')
+            cmd.setOptionValueWithSource('workspace', 'cli-test-ws', 'cli')
+            cmd.setOptionValueWithSource('json', true, 'cli')
+            await updateEntryAction(
+                {
+                    id: String(entryId),
+                    expectedVersion: '1',
+                    db: dbPath,
+                    workspace: 'cli-test-ws',
+                    content: 'Updated body',
+                    metadata: metaFile,
+                    relFile,
+                    autoContextFile: ctxFile,
+                    json: true,
+                },
+                cmd
+            )
+            expect(readSpy.mock.calls.filter((c) => c[1] === '--metadata')).toHaveLength(1)
+            expect(readSpy.mock.calls.filter((c) => c[1] === '--rel-file')).toHaveLength(1)
+            expect(readSpy.mock.calls.filter((c) => c[1] === '--auto-context-file')).toHaveLength(1)
+            const out = JSON.parse(stdoutChunks.join('')) as { status?: string; id?: number }
+            expect(out.status).toBe('success')
+            expect(out.id).toBe(entryId)
         } finally {
             fs.rmSync(tmpRoot, { recursive: true, force: true })
         }

@@ -70,7 +70,7 @@ afterEach(() => {
 
 describe('CLI Hardening Audit Regression Tests', () => {
     it('strips ANSI CSI/OSC and C0/C1 control sequences unconditionally in formatCliError', () => {
-        const dirty = '\x1b[31mError:\x1b[0m \x1b]0;title\x07bad\x00\x07\x9bmsg\nnext'
+        const dirty = '\x1b[31mError:\x1b[0m \x1b]0;title\x07bad\x00\x07\x9b31mmsg\nnext'
         const cleaned = formatCliError(new Error(dirty))
         expect(cleaned).toBe('Error: badmsg\nnext')
         expect(cleaned).not.toContain('\x1b')

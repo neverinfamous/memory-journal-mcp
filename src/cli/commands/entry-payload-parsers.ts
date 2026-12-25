@@ -4,6 +4,7 @@ import type { RelationshipType } from '../../types/index.js'
 import { ENTRY_TYPES, RELATIONSHIP_TYPES } from '../../types/entities.js'
 import { ValidationError } from '../../types/errors.js'
 import { logger } from '../../utils/logger.js'
+import { isRecord } from '../../utils/type-guards.js'
 import {
     RELATIONSHIP_TARGET_KEYS,
     RELATIONSHIP_TYPE_KEYS,
@@ -14,6 +15,10 @@ import { normalizeRelationshipTypeInput } from '../../handlers/tools/schemas/ent
 const POSITIVE_INT_RE = /^[1-9]\d*$/
 
 export const CLI_MAX_CONTENT_LENGTH = 50_000
+export const MAX_ENTRY_RELATIONSHIPS = 100
+export const MAX_ENTRY_ANCHORS = 100
+export const MAX_ANCHOR_PATH_LENGTH = 500
+export const MAX_ANCHOR_TYPE_LENGTH = 64
 export const UNKNOWN_RECORD_SCHEMA = z.record(z.string(), z.unknown())
 export const relationTypeSchema = z.enum(RELATIONSHIP_TYPES)
 export const entryTypeSchema = z.enum(ENTRY_TYPES)
@@ -58,25 +63,28 @@ export function assertNoForbiddenProtoKeys(
     }
 }
 
-export function sanitizeProtoSafeRecord(obj: Record<string, unknown>, depth = 0): Record<string, unknown> {
+export function sanitizeProtoSafeRecord(
+    obj: Record<string, unknown>,
+    depth = 0,
+    seen = new WeakMap<object, Record<string, unknown>>()
+): Record<string, unknown> {
     if (depth > 16) return createNullProtoRecord()
+    const cached = seen.get(obj)
+    if (cached !== undefined) return cached
     const out = createNullProtoRecord()
+    seen.set(obj, out)
     for (const key of Object.keys(obj)) {
         if (!Object.hasOwn(obj, key) || FORBIDDEN_PROTO_KEYS.has(key)) continue
         const val = obj[key]
         if (Array.isArray(val)) {
             out[key] = val.map((item: unknown): unknown => {
-                if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
-                    const itemRec = UNKNOWN_RECORD_SCHEMA.safeParse(item)
-                    return itemRec.success ? sanitizeProtoSafeRecord(itemRec.data, depth + 1) : item
+                if (isRecord(item)) {
+                    return sanitizeProtoSafeRecord(item, depth + 1, seen)
                 }
                 return item
             })
-        } else if (typeof val === 'object' && val !== null) {
-            const valRec = UNKNOWN_RECORD_SCHEMA.safeParse(val)
-            if (valRec.success) {
-                out[key] = sanitizeProtoSafeRecord(valRec.data, depth + 1)
-            }
+        } else if (isRecord(val)) {
+            out[key] = sanitizeProtoSafeRecord(val, depth + 1, seen)
         } else {
             out[key] = val
         }
@@ -140,6 +148,11 @@ export function parseRelationshipArray(
     raw: unknown[],
     source: string
 ): { target_id: number; relation_type: RelationshipType }[] {
+    if (raw.length > MAX_ENTRY_RELATIONSHIPS) {
+        throw new ValidationError(
+            `Too many relationships in ${source} (${String(raw.length)}). Maximum allowed is ${String(MAX_ENTRY_RELATIONSHIPS)}.`
+        )
+    }
     return raw.map((r: unknown, index: number) => {
         if (typeof r !== 'object' || r === null || Array.isArray(r)) {
             throw new ValidationError(
@@ -262,8 +275,19 @@ export function parseFrontmatter(rawContent: string): {
 
 function normalizeEntryAnchor(rawPath: string, rawType?: unknown): { anchor_path: string; anchor_type: string } {
     const normalizedPath = rawPath.trim().replace(/\\/g, '/')
+    if (normalizedPath.length > MAX_ANCHOR_PATH_LENGTH) {
+        throw new ValidationError(
+            `Invalid metadata.anchors entry: anchor_path exceeds maximum length of ${String(MAX_ANCHOR_PATH_LENGTH)} characters.`
+        )
+    }
     const customType = typeof rawType === 'string' && rawType.trim().length > 0 ? rawType.trim() : undefined
-    return { anchor_path: normalizedPath, anchor_type: customType ?? (normalizedPath.includes('#') ? 'symbol' : 'file') }
+    const anchorType = customType ?? (normalizedPath.includes('#') ? 'symbol' : 'file')
+    if (anchorType.length > MAX_ANCHOR_TYPE_LENGTH) {
+        throw new ValidationError(
+            `Invalid metadata.anchors entry: anchor_type exceeds maximum length of ${String(MAX_ANCHOR_TYPE_LENGTH)} characters.`
+        )
+    }
+    return { anchor_path: normalizedPath, anchor_type: anchorType }
 }
 
 function extractAnchorPathFromObject(rec: Record<string, unknown>): string | undefined {
@@ -284,6 +308,11 @@ export function parseMetadataAnchors(
         throw new ValidationError('Invalid metadata.anchors: expected an array of anchor strings or objects.')
     }
     if (raw.length === 0) return undefined
+    if (raw.length > MAX_ENTRY_ANCHORS) {
+        throw new ValidationError(
+            `Too many metadata.anchors entries (${String(raw.length)}). Maximum allowed is ${String(MAX_ENTRY_ANCHORS)}.`
+        )
+    }
     const parsed: { anchor_path: string; anchor_type: string }[] = []
     for (const item of raw) {
         if (typeof item === 'string') {
