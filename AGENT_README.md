@@ -139,7 +139,7 @@ memory-journal-mcp/
 │   └── setup-prompt.md                      # Zero-Friction Agent Setup Prompt (`memory-journal-mcp`)
 ├── examples/                                # Portable monitoring, Keycloak OAuth, YAML config, and CMS automation templates
 │   ├── automations/ (8 files)               # Portable Antigravity CMS sidecar and Antigravity/Cursor hook starter templates
-│   ├── configs/ (2 files)                   # Annotated YAML configuration example and precedence guide
+│   ├── configs/ (1 file)                    # Annotated YAML configuration example and precedence guide
 │   ├── oauth-keycloak/ (3 files)            # Local Keycloak OAuth 2.1 Compose stack and realm export
 │   ├── observability/ (15 files)            # Prometheus, Grafana, Loki, Alloy, and Datadog AD templates
 │   └── README.md                            # Examples index and deployment cross-links
@@ -169,7 +169,7 @@ memory-journal-mcp/
 │   └── vendor-import-scanner.ts             # Lightweight comment/string-aware ESM module specifier scanner for sync-vendor
 ├── skills/ (68 files)                       # Bundled SEP-2640 agent skills (memory-journal-mcp, datadog, opentelemetry)
 ├── src/                                     # Memory Journal MCP Server TypeScript source
-│   ├── audit/ (16 files)                    # AuditInterceptor and JSONL audit log writers
+│   ├── audit/ (17 files)                    # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
 │   ├── cli/ (50 files)                      # CLI option parsing, config loading, and subcommands (serve, init, project, exec, admin, entry, search, io, visualize, analytics, session, commit)
 │   ├── codemode/ (95 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges

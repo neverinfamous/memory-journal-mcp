@@ -80,11 +80,11 @@ const SECRET_EXACT_NAMES = new Set([
     'id_dsa',
 ])
 
-const SAFE_ENV_TEMPLATE_RE = /^\.(?:env|dev\.vars)\.(?:example|sample|template)$/
+const SAFE_ENV_TEMPLATE_RE = /^(?:\.(?:env|dev\.vars)|secrets\.env)\.(?:example|sample|template)$/
 const SAFE_SECRET_CONFIG_TEMPLATE_RE =
-    /^(?:mcp_config|cursor-mcp|memory-journal[.-]config)[._-](?:example|sample|template)\.json$/
-const SECRET_CONFIG_JSON_RE =
-    /^(?:mcp_config|cursor-mcp|memory-journal[.-]config)(?:[._-][^/\\]+)?\.json$/
+    /^(?:(?:mcp_config|cursor-mcp)[._-](?:example|sample|template)\.json|memory-journal[.-]config[._-](?:example|sample|template)\.(?:json|ya?ml))$/
+const SECRET_CONFIG_FILE_RE =
+    /^(?:(?:mcp_config|cursor-mcp)(?:[._-][^/\\]+)?\.json|memory-journal[.-]config(?:[._-][^/\\]+)?\.(?:json|ya?ml))$/
 const SECRET_EXT_RE = /\.(?:pem|key|p12|pfx|jks|keystore|tfvars)$/
 const SECRET_KEY_PREFIX_RE = /^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)\./
 const CODE_MAP_UPDATED_RE = /Last updated:[ \t]*([^ \t\r\n][^\r\n]*)?/i
@@ -172,8 +172,8 @@ export function isSecretFileName(fileName: string): boolean {
     if (SAFE_SECRET_CONFIG_TEMPLATE_RE.test(lower)) return false
     if (SECRET_EXACT_NAMES.has(lower)) return true
     if (lower.startsWith('.env.') || lower.startsWith('.dev.vars.')) return true
-    if (lower.endsWith('.secrets.env')) return true
-    if (SECRET_CONFIG_JSON_RE.test(lower)) return true
+    if (lower.startsWith('secrets.env.') || lower.endsWith('.secrets.env')) return true
+    if (SECRET_CONFIG_FILE_RE.test(lower)) return true
     if (SECRET_EXT_RE.test(lower)) return true
     return SECRET_KEY_PREFIX_RE.test(lower)
 }

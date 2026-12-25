@@ -407,6 +407,7 @@ src/
 │   ├── audit-line-parser.ts        # Safe JSONL audit line parsing helpers
 │   ├── audit-prompt-codemode-scope.ts # MCP prompt dispatch & target/topic audit scope attribution
 │   ├── audit-query-helpers.ts      # JSONL audit parsing & workspace/project scope extraction
+│   ├── audit-uri-scope.ts          # memory:// URI path/query scope extraction & traversal checks
 │   ├── audit-result-inspector.ts   # Tool result inspection, token estimation & sandbox metrics extraction
 │   ├── interceptor.ts              # createAuditInterceptor() — scope-based filtering, token estimation, duration timing, error capture
 │   └── audit-resource.ts           # memory://audit resource handler (last 50 entries via recent(), session summary)

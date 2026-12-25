@@ -180,7 +180,7 @@ Follow these 4 steps sequentially so agents receive both the live directory tree
 
 ## 1. Orient via Live Repo Map & Structural Delta
 - Read \`${repoUri}?depth=2\` (stateless — omit \`pin_session\`) to inspect directory counts, polyglot file-header labels (TS/JS, Python, Go, Rust, PowerShell/Shell, \`package.json\`, \`pyproject.toml\`, \`Cargo.toml\`), git recency, and any existing \`Code map:\` line.
-- When refreshing an existing code map, check recent commits via \`mj.git.getCommitHistory({ limit: 15, summary: true })\` (when registered). If no entrypoints, routes, CLI flags, schemas, packages, or architectural boundaries changed and all cited paths still exist on disk, **fast-exit without modifying files**.
+- When refreshing an existing code map, check recent commits via \`mj.git.getCommitHistory({ maxCount: 15, summary: true })\` (when registered). If no entrypoints, routes, CLI flags, schemas, packages, or architectural boundaries changed and all cited paths still exist on disk, **fast-exit without modifying files**.
 - If multiple repositories are registered (\`mj.admin.listProjects\`), note any direct upstream/downstream peer repositories that share contracts with this codebase.
 
 ## 2. Author or Update \`docs/code-map.md\` Within the Discovery Window

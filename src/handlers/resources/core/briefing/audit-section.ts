@@ -38,6 +38,7 @@ interface TtlEntry {
 
 const ASSURANCE_CACHE_TTL_MS = 60_000
 const ASSURANCE_CACHE_MAX = 32
+const NATIVE_ABS_PATH_RE = process.platform === 'win32' ? /^[A-Za-z]:[\\/]/ : /^\//
 let cacheEpoch = 0
 let assuranceCacheByDb = new WeakMap<object, Map<string, TtlEntry>>()
 let assuranceInflightByDb = new WeakMap<object, Map<string, Promise<BriefingAuditAssurance>>>()
@@ -202,8 +203,14 @@ async function resolveEffectiveAssuranceRootAsync(
     networkTransport: boolean | undefined
 ): Promise<string | null> {
     if (repoRoot === null) return null
-    if (repoRoot !== undefined && repoRoot !== '') return repoRoot
-    if (isEffectiveNetworkTransport(networkTransport === true ? { networkTransport: true } : undefined)) {
+    const isNetwork = isEffectiveNetworkTransport(
+        networkTransport === true ? { networkTransport: true } : undefined
+    )
+    if (repoRoot !== undefined && repoRoot !== '') {
+        if (isNetwork && !NATIVE_ABS_PATH_RE.test(repoRoot)) return null
+        return repoRoot
+    }
+    if (isNetwork) {
         return null
     }
     return resolveProjectRootAsync().catch((err: unknown) => {

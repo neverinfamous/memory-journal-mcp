@@ -19,7 +19,6 @@ export interface LineSlice {
 const INTENT_LINE_RE = /\[INTENT\]:?[ \t]*([^ \t\r\n][^\r\n]*)/i
 const BARE_INTENT_RE = /^\[INTENT\]:?$/i
 const BLOCK_LINE_PREFIX_RE = /^[ \t]*\*?[ \t]?/
-const PKG_DESC_RE = /"description"\s*:\s*"((?:[^"\\\r\n]|\\.)+)"/
 const BASIC_STRING_ESCAPE_RE = /\\(["\\/bfnrt])/g
 const DIVIDER_LINE_RE = /^[=\-*#_~`]+$/
 
@@ -155,12 +154,69 @@ export function scanSlashHeaderComments(
     return { intent: null, firstBlockBody, firstInnerLineDoc }
 }
 
+function readJsonStringToken(
+    input: string,
+    start: number
+): { value: string; end: number } | null {
+    if (input[start] !== '"') return null
+    let i = start + 1
+    while (i < input.length) {
+        const ch = input[i]
+        if (ch === '\\') {
+            i += 2
+            continue
+        }
+        if (ch === '"') {
+            return { value: input.slice(start + 1, i), end: i + 1 }
+        }
+        if (ch === '\r' || ch === '\n') return null
+        i += 1
+    }
+    return null
+}
+
+function skipJsonWhitespace(input: string, start: number): number {
+    let j = start
+    while (
+        j < input.length &&
+        (input[j] === ' ' || input[j] === '\t' || input[j] === '\r' || input[j] === '\n')
+    ) {
+        j += 1
+    }
+    return j
+}
+
+function readTopLevelDescriptionValue(head: string, afterKey: number): string | null {
+    const colonIdx = skipJsonWhitespace(head, afterKey)
+    if (head[colonIdx] !== ':') return null
+    const valStart = skipJsonWhitespace(head, colonIdx + 1)
+    const valTok = readJsonStringToken(head, valStart)
+    return valTok !== null ? unescapeBasicString(valTok.value) : null
+}
+
 export function extractPackageJsonDescription(
     head: string,
     sanitize: SanitizeLabelFn
 ): string | null {
-    const descMatch = PKG_DESC_RE.exec(head)
-    return descMatch?.[1] !== undefined ? sanitize(unescapeBasicString(descMatch[1])) : null
+    let depth = 0
+    let i = 0
+    while (i < head.length) {
+        const ch = head[i]
+        if (ch === '"') {
+            const keyTok = readJsonStringToken(head, i)
+            if (keyTok === null) return null
+            i = keyTok.end
+            if (depth === 1 && keyTok.value === 'description') {
+                const desc = readTopLevelDescriptionValue(head, i)
+                if (desc !== null) return sanitize(desc)
+            }
+            continue
+        }
+        if (ch === '{') depth += 1
+        else if (ch === '}') depth = Math.max(0, depth - 1)
+        i += 1
+    }
+    return null
 }
 
 export function extractTomlSectionDescription(

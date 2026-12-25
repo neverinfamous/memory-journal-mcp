@@ -248,4 +248,21 @@ describe('repo-map polyglot Tier 2 file-header & manifest labels', () => {
             ).toBeNull()
         })
     })
+
+    it('extracts top-level package.json description and ignores nested description keys', async () => {
+        await withTempRepo(async (root) => {
+            fs.writeFileSync(
+                path.join(root, 'package.json'),
+                JSON.stringify({
+                    name: 'nested-desc-test',
+                    contributes: { description: 'Nested wrong description' },
+                    description: 'Top-level right description',
+                }),
+                'utf8'
+            )
+            expect(await extractDeterministicFileLabelAsync(root, 'package.json')).toBe(
+                'Top-level right description'
+            )
+        })
+    })
 })

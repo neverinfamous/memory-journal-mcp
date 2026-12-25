@@ -57,6 +57,7 @@ describe('maintain-code-map prompt', () => {
             expect(text).toContain('<!-- BEGIN: ARCH_FLOW -->')
             expect(text).toContain('<!-- BEGIN: BLAST_RADIUS -->')
             expect(text).toContain('memory://repo-map/acme-web')
+            expect(text).toContain('maxCount: 15')
         }
     })
 

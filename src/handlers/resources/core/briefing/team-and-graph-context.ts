@@ -4,7 +4,7 @@
 
 import { sliceUntrustedInline, type BriefingConfig, type ResourceContext } from '../../shared.js'
 import { logger } from '../../../../utils/logger.js'
-import { isRecord } from '../../../../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../../../../utils/type-guards.js'
 import { resolveEffectiveProjectRegistry } from '../../../../utils/workspace-resolver.js'
 import { canAccessTeamSilently, isTeamFilterAllowed } from '../../../tools/search/helpers.js'
 import type { JournalEntry } from '../../../../types/index.js'
@@ -303,7 +303,7 @@ function parseRelationshipComplexity(
 
 function parseCausalMetrics(val: unknown): Record<string, number> | undefined {
     if (!isRecord(val)) return undefined
-    const out: Record<string, number> = {}
+    const out: Record<string, number> = createNullProtoRecord<number>()
     for (const [k, v] of Object.entries(val)) {
         if (typeof v === 'number') {
             out[k] = v

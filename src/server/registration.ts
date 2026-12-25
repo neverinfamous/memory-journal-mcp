@@ -300,7 +300,7 @@ async function executePromptDefinition(
                 '<sanitized_path>'
             )
             if (scrubbed !== error.message) {
-                throw new ProtocolError(error.code, scrubbed, error.data)
+                throw new ProtocolError(error.code, scrubbed)
             }
             throw error
         }

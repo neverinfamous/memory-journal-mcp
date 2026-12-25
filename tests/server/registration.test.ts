@@ -244,7 +244,8 @@ describe('Registration Helpers', () => {
                 getRecentEntries: vi.fn().mockImplementation(() => {
                     throw new ProtocolError(
                         ProtocolErrorCode.InvalidParams,
-                        'Bad path at C:\\Users\\dev\\secret\\file.ts'
+                        'Bad path at C:\\Users\\dev\\secret\\file.ts',
+                        { leakedPath: 'C:\\Users\\dev\\secret\\file.ts' }
                     )
                 }),
             } as unknown as IDatabaseAdapter
@@ -259,7 +260,8 @@ describe('Registration Helpers', () => {
                     err instanceof ProtocolError &&
                     err.code === ProtocolErrorCode.InvalidParams &&
                     !err.message.includes('C:\\Users\\dev') &&
-                    err.message.includes('<sanitized_path>')
+                    err.message.includes('<sanitized_path>') &&
+                    err.data === undefined
             )
         })
 
