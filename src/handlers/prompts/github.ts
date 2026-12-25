@@ -117,9 +117,6 @@ ${spec.items}`,
     }
 }
 
-/**
- * Get GitHub prompt definitions
- */
 export function getGitHubPromptDefinitions(): InternalPromptDef[] {
     return [
         ...getGitHubCommanderPromptDefinitions(),

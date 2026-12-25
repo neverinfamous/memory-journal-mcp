@@ -334,4 +334,41 @@ describe('check_entry_staleness batch entry_ids and status_filter', () => {
             fs.rmSync(outsideDir, { recursive: true, force: true })
         }
     })
+
+    it('does not promote corrupt TEXT impact_score rows into the high-signal tier in getRecentAnchoredEntries', () => {
+        const validHigh = db.createEntry({
+            content: 'Valid numeric high-signal entry',
+            entryType: 'technical_note',
+            impactScore: 0.7,
+            workspaceId: 'ws-a',
+            projectNumber: 1,
+            anchors: [{ anchorPath: 'a.ts', anchorType: 'file' }],
+        })
+        const corruptText = db.createEntry({
+            content: 'Corrupt text impact_score entry',
+            entryType: 'technical_note',
+            impactScore: 0.1,
+            workspaceId: 'ws-a',
+            projectNumber: 1,
+            anchors: [{ anchorPath: 'b.ts', anchorType: 'file' }],
+        })
+        const nativeDb = db.getNativeDb()
+        // Make validHigh older than corruptText so ordering depends solely on the high-signal tier guard.
+        nativeDb
+            .prepare(`UPDATE memory_journal SET timestamp = ? WHERE id = ?`)
+            .run('2026-01-01T00:00:00.000Z', validHigh.id)
+        nativeDb
+            .prepare(`UPDATE memory_journal SET timestamp = ?, impact_score = ? WHERE id = ?`)
+            .run('2026-01-02T00:00:00.000Z', 'corrupt', corruptText.id)
+
+        const pendingIds = db
+            .getRecentAnchoredEntries(10, 'ws-a', 1, undefined, 'pending')
+            .map((row) => row.id)
+        const allIds = db
+            .getRecentAnchoredEntries(10, 'ws-a', 1, undefined, undefined)
+            .map((row) => row.id)
+
+        expect(pendingIds).toEqual([validHigh.id, corruptText.id])
+        expect(allIds).toEqual([validHigh.id, corruptText.id])
+    })
 })

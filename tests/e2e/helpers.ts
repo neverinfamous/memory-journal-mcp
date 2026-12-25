@@ -31,11 +31,9 @@ export function parseTestParallelIndex(): number {
     return Number.isSafeInteger(parsed) ? parsed : 0
 }
 
-// ─── Base URL resolution ────────────────────────────────────────────────────
-
 /**
  * Resolve the base URL from Playwright test info.
- * Falls back to http://localhost:3105 if not set in project config.
+ * Falls back to http://localhost:${DEFAULT_PORT + workerIndex} when baseURL is unset or equals the default http://localhost:3105.
  */
 export function getBaseURL(testInfo: TestInfo): string {
     const workerIndex = testInfo.parallelIndex ?? parseTestParallelIndex()
@@ -93,10 +91,6 @@ export async function createClient(port?: number, authToken?: string): Promise<C
     return client
 }
 
-/**
- * Call a tool and parse the JSON text response into a typed object.
- * Asserts the response has text content and returns the parsed payload.
- */
 const E2E_ENTRY_TOOLS = new Set([
     'create_entry',
     'update_entry',
@@ -129,6 +123,10 @@ function withDefaultE2EWorkspace(
 
 const DEFAULT_E2E_TOOL_TIMEOUT_MS = 110_000
 
+/**
+ * Call a tool and parse the JSON text response into a typed object.
+ * Asserts the response has text content and returns the parsed payload.
+ */
 export async function callToolAndParse(
     client: Client,
     toolName: string,
@@ -189,8 +187,6 @@ export function expectSuccess(payload: Record<string, unknown>): void {
     }
 }
 
-// ─── Raw tool call ──────────────────────────────────────────────────────────
-
 /**
  * Call a tool and return the raw MCP response (without JSON parsing).
  * Useful for inspecting isError, checking raw text, or handling non-JSON.
@@ -216,8 +212,6 @@ export async function callToolRaw(
         isError?: boolean
     }
 }
-
-// ─── Error assertion ────────────────────────────────────────────────────────
 
 /**
  * Assert that a payload IS a structured handler error.

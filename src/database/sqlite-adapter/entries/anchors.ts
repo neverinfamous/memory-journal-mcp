@@ -102,7 +102,7 @@ function buildRecentAnchoredEntriesSql(
                  WHERE ${joinedClauses.join(' AND ')}
                  ORDER BY
                      CASE
-                         WHEN m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7 THEN 0
+                         WHEN m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR (typeof(m.impact_score) IN ('integer', 'real') AND m.impact_score >= 0.7) THEN 0
                          ELSE 1
                      END ASC,
                      m.timestamp DESC,
@@ -121,7 +121,7 @@ function buildRecentAnchoredEntriesSql(
              ORDER BY
                  CASE
                      WHEN a.has_stale = 1 THEN 0
-                     WHEN m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7 THEN 1
+                     WHEN m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR (typeof(m.impact_score) IN ('integer', 'real') AND m.impact_score >= 0.7) THEN 1
                      ELSE 2
                  END ASC,
                  m.timestamp DESC,

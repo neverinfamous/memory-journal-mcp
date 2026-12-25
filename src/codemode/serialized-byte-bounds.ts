@@ -32,6 +32,7 @@ const sharedArrayBufferByteLengthDesc =
 const CANONICAL_INDEX_RE = /^(?:0|[1-9]\d*)$/
 const ERROR_HANDLED_KEYS = new Set(['message', 'stack', 'cause', 'errors'])
 
+// [BOUNDARY] Cached intrinsic prototype getters block spoofed .byteLength/.buffer properties on untrusted payloads, and Math.max(viewLen, backingLen) stops small views over large backing buffers from bypassing limitBytes.
 function readIntrinsicBufferBytes(val: object): number | null {
     const readBufSize = (buf: unknown): number | null => {
         if (buf === null || typeof buf !== 'object') return null

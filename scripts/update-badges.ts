@@ -260,6 +260,7 @@ export function updateBadges(options: UpdateBadgesOptions = {}): number {
         return 1
     }
 
+    // [SIDE-EFFECT] updateBadgeTargetFile signals hard failures (symlink/strict-anchor/I/O errors) via process.exitCode = 1 rather than its boolean return value (which only reports whether the file changed).
     const prevExitCode = process.exitCode
     process.exitCode = 0
     const updatedFiles = TARGET_DOC_FILES.filter((file) =>

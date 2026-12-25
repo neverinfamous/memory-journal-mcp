@@ -292,6 +292,7 @@ export async function handleViewFile(
     context?: ToolContext
 ): Promise<unknown> {
     const rawArgs = normalizeStrippedArgs(params)
+    // [BOUNDARY] Keep normalizeStrippedArgs (!== undefined precedence) and this key order synchronized with FILE_VIEW_URI_KEYS in src/audit/audit-filter-helpers.ts so decoy lower-precedence memory:// keys cannot desync pre-audit OAuth/scope checks.
     const targetPath = pickFirstString(rawArgs, [
         'path', 'Path', 'target_file', 'targetFile', 'target', 'Target',
         'absolute_path', 'AbsolutePath', 'file', 'File', 'filename', 'file_name', 'fileName',

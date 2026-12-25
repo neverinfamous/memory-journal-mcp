@@ -75,9 +75,6 @@ export interface IDatabaseConnection {
      */
     run(sql: string, params?: unknown[]): void
 
-    /**
-     * Prepares and executes startup operations
-     */
     initialize(): Promise<void>
 
     /**
@@ -86,19 +83,10 @@ export interface IDatabaseConnection {
     scheduleSave(): void
     flushSave(): void
 
-    /**
-     * Closes the database connection safely
-     */
     close(): void
 
-    /**
-     * Team schema initialization hook
-     */
     applyTeamSchema(): void
 
-    /**
-     * Directory path access for backups
-     */
     getBackupsDir(): string
     getDbPath(): string
 
@@ -108,9 +96,6 @@ export interface IDatabaseConnection {
      */
     pragma(command: string): void
 
-    /**
-     * Internal mechanisms for backup/restore
-     */
     closeDbBeforeRestore(): void
     setDbAndInitialized(db: unknown): void
     getNativeDb?(): Database

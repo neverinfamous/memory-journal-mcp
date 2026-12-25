@@ -54,7 +54,6 @@ const TEAM_RELATION_TYPES = [
     'duplicates', 'depends_on', 'builds_on', 'continues', 'evolves', 'supersedes',
 ] as const
 
-/** team_create_entry — strict */
 export const TeamCreateEntrySchema = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z
@@ -174,7 +173,6 @@ export const TeamCreateEntrySchema = z.preprocess(
         })
 )
 
-/** team_create_entry — relaxed for MCP SDK */
 export const TeamCreateEntrySchemaMcp = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z
@@ -290,7 +288,6 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
         .strict()
 )
 
-/** team_get_recent — strict */
 export const TeamGetRecentSchema = z.preprocess(
     preprocessTeamSortByOnly,
     z
@@ -308,7 +305,6 @@ export const TeamGetRecentSchema = z.preprocess(
         .superRefine(rejectConflictingCursorOffset)
 )
 
-/** team_get_recent — relaxed */
 export const TeamGetRecentSchemaMcp = z.preprocess(
     preprocessTeamSortByOnly,
     z
@@ -325,7 +321,6 @@ export const TeamGetRecentSchemaMcp = z.preprocess(
         .strict()
 )
 
-/** team_list_deleted_entries — strict */
 export const TeamListDeletedEntriesSchema = z
     .object({
         limit: z.preprocess(coerceIntString, z.number().int().min(1).max(MAX_QUERY_LIMIT)).optional().default(50),
@@ -335,7 +330,6 @@ export const TeamListDeletedEntriesSchema = z
     })
     .strict()
 
-/** team_list_deleted_entries — relaxed */
 export const TeamListDeletedEntriesSchemaMcp = z
     .object({
         limit: relaxedNumber()
@@ -363,7 +357,6 @@ function preprocessTeamGetEntryById(val: unknown): unknown {
     return healIncludeRelationshipsField(obj) ? obj : val
 }
 
-/** team_get_entry_by_id — strict */
 export const TeamGetEntryByIdSchema = z.preprocess(
     preprocessTeamGetEntryById,
     z
@@ -377,7 +370,6 @@ export const TeamGetEntryByIdSchema = z.preprocess(
         .strict()
 )
 
-/** team_get_entry_by_id — relaxed */
 export const TeamGetEntryByIdSchemaMcp = z.preprocess(
     preprocessTeamGetEntryById,
     z

@@ -112,7 +112,6 @@ export function getResources(): object[] {
     return cachedPublicResources
 }
 
-/** Check if a result is a ResourceResult wrapper object (`data !== undefined`). */
 function isResourceResult(result: unknown): result is ResourceResult {
     return isRecord(result) && result['data'] !== undefined
 }
@@ -142,6 +141,7 @@ export async function readResource(
         )
     }
     if (hasRawUriTraversalSegments(uri)) {
+        // [BOUNDARY] Enforce access boundary before throwing InvalidParams/ResourceNotFoundError so unauthenticated callers cannot probe URI existence or traversal errors.
         enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
@@ -239,9 +239,6 @@ function generateResourceAliases(resources: InternalResourceDef[]): InternalReso
     return aliases
 }
 
-/**
- * Get all resource definitions by composing sub-module definitions
- */
 function getAllResourceDefinitions(runtime?: ServerRuntime): IndexedResourceSet {
     if (runtime !== undefined) {
         const cached = runtimeResourcesCache.get(runtime)
@@ -313,6 +310,7 @@ function validateSubscriptionTemplateMatch(uriTemplate: string, match: RegExpExe
     }
 }
 
+// [INVARIANT] resources/subscribe does not invoke resource handlers, so any resource accepting query parameters must be mirrored here or subscriptions fail closed via EMPTY_SUB_QUERY_KEYS.
 function validateSubscriptionQueryParams(uri: string, baseUri: string): void {
     if (
         (baseUri === 'memory://help' || baseUri.startsWith('memory://help/') || baseUri === 'memory://tools') &&
@@ -388,6 +386,7 @@ export function validateResourceSubscription(
         )
     }
     if (hasRawUriTraversalSegments(uri)) {
+        // [BOUNDARY] Enforce access boundary before throwing InvalidParams/ResourceNotFoundError so unauthenticated callers cannot probe URI existence or traversal errors.
         enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
