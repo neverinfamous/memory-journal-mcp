@@ -30,6 +30,7 @@ const WIN_CURL = process.env.WIN_CURL_BIN || '/mnt/c/Windows/System32/curl.exe';
 
 const inFlightFetches = new Map();
 
+// [INVARIANT] Coalesce concurrent scrapes per path to avoid curl.exe spawn storms and pin Host to 127.0.0.1.
 function fetchFromWindowsLoopback(pathname) {
     const existing = inFlightFetches.get(pathname);
     if (existing) return existing;

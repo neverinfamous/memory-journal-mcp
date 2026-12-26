@@ -152,7 +152,8 @@ function isRestrictedIpv6(groups: readonly number[]): boolean {
  * unspecified, private (RFC 1918), CGNAT, link-local, unique-local, multicast, or
  * embedded IPv4 translation address (mapped/compatible/SIIT/NAT64/6to4/Teredo).
  * [BOUNDARY] Fails closed on IPv6 normalization: strips zone IDs and trailing dots, rejects
- * octal leading-zero octets, and returns `true` when `parseIpv6Groups` returns `null`.
+ * octal leading-zero octets, and returns `true` when `parseIpv6Groups` returns `null` and
+ * the normalized literal matches `/^[0-9a-f:.]+$/` (malformed IPv6-like literals).
  */
 export function isPrivateOrLoopbackAddress(address: string): boolean {
     let normalized = address.trim().toLowerCase()

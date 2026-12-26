@@ -81,8 +81,8 @@ export function runOptimizeAfterMigrations(db: Database): void {
 }
 
 /**
- * Installs a bounded LRU prepared-statement cache on `db.prepare()` so all
- * callers benefit from statement reuse without schema-invalidation leaks.
+ * [SIDE-EFFECT] Wraps `db.prepare` and `db.exec` in place with a 256-entry LRU statement cache.
+ * [INVARIANT] Any `DROP|ALTER|CREATE` statement clears the cache and bypasses insertion.
  */
 export function installStatementCache(db: Database): void {
     if (typeof db.prepare !== 'function') return

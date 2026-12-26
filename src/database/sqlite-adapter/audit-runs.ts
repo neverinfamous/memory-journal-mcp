@@ -33,6 +33,7 @@ const AUDIT_RUN_COLUMNS =
     'id, workspace_id, project_number, audit_kind, tier, scope_paths_json, head_sha, pass_count, outcome, open_critical, open_high, open_moderate, open_low, fixed_counts_json, entry_id, model, audited_at'
 
 const AUDIT_RUN_COLUMNS_A = AUDIT_RUN_COLUMNS.split(', ').map((c) => `a.${c}`).join(', ')
+// [INVARIANT] Guard json_each against malformed scope_paths_json rows that would otherwise throw SQLITE_ERROR in BATCH_FULL_SCOPE_SQL.
 const SAFE_SCOPE_ARRAY_SQL = (alias: string): string =>
     `CASE WHEN json_valid(${alias}.scope_paths_json) AND json_type(${alias}.scope_paths_json) = 'array' THEN ${alias}.scope_paths_json ELSE '[]' END`
 const BATCH_LATEST_RUNS_SQL = `WITH top_ids AS MATERIALIZED (SELECT (SELECT r.id FROM audit_runs r WHERE r.workspace_id = w.value AND r.audit_kind = ? ORDER BY r.audited_at DESC, r.id DESC LIMIT 1) AS id FROM json_each(?) w) SELECT ${AUDIT_RUN_COLUMNS_A} FROM top_ids t CROSS JOIN audit_runs a ON a.id = t.id WHERE t.id IS NOT NULL ORDER BY a.workspace_id ASC`

@@ -357,6 +357,7 @@ export function filterRegistryForNetworkTransport(
     }
     const rootsKey = allowedIoRoots.join('\0')
     const now = Date.now()
+    // [INVARIANT] Only frozen registries are cached so mutable registry edits cannot bypass allowedIoRoots filtering.
     const isFrozenInput = Object.isFrozen(registry)
     if (isFrozenInput) {
         const cached = networkRegistryFilterCache.get(registry)

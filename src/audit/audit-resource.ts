@@ -377,6 +377,7 @@ function formatAuditEntryYaml(e: AuditEntry, preSanitized = false): string {
     return parts.join('\n')
 }
 
+// [BOUNDARY] Network non-admin callers receive basename-only log paths to prevent host filesystem path disclosure.
 function sanitizeAuditLogPath(rawPath: string, runtime?: object | null): string {
     if (rawPath === '' || rawPath === 'stderr') return rawPath
     const isNetwork = isEffectiveNetworkTransport(runtime)

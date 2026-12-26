@@ -261,6 +261,7 @@ export function resolveStartupProjectRegistry(
     const projectRegistry = filterHttp(rawProjectRegistry)
     if (projectRegistry !== undefined) {
         envUpdates['PROJECT_REGISTRY'] = JSON.stringify(projectRegistry)
+    // [INVARIANT] Persist '{}' when HTTP filtering drops every entry so ambient env/config fallback cannot re-expose projects.
     } else if (isHttp && rawProjectRegistry !== undefined) {
         envUpdates['PROJECT_REGISTRY'] = '{}'
     }

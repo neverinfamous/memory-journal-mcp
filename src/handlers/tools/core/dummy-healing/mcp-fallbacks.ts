@@ -58,6 +58,7 @@ function getMemoryRootPrefixes(): ReadonlySet<string> {
     return prefixes
 }
 
+// [SIDE-EFFECT] Registers dynamic memory:// root prefixes and dummy resource tool names with audit-file-helpers.ts at load time.
 registerDynamicMemoryUriRoots(getMemoryRootPrefixes, DUMMY_RESOURCE_TOOL_NAMES)
 
 export function extractUriFromArgs(args: Record<string, unknown>): string | undefined {

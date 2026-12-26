@@ -214,6 +214,7 @@ export function matchesExactName(name: string, list: readonly string[]): boolean
 
 let argumentSensitiveBlockedToolSet: ReadonlySet<string> | undefined
 
+// [BOUNDARY] These tools can resolve to different access targets post-heal, requiring call-interceptor.ts to re-run enforceBlockedRegisteredTool.
 export function isArgumentSensitiveBlockedTool(name: string): boolean {
     argumentSensitiveBlockedToolSet ??= new Set<string>([
         'get_entry_by_id',

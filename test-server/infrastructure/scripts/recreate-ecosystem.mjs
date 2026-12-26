@@ -136,7 +136,7 @@ try {
 
     // [INVARIANT] Only target explicit `mj-*` containerName values (and `*_mj-*` rename-prefix orphans).
     // NEVER remove bare Compose service keys (`dozzle`, `prometheus`, `grafana`, `loki`, `alloy`,
-    // `datadog-unified`), which belong to the sibling `unified-database-ecosystem` stack!
+    // `datadog-unified`), which belong to sibling monitoring stacks!
     const expectedContainerSet = new Set(targets.map((t) => t.containerName));
     const toRemove = new Set();
     for (const { containerName } of targets) {

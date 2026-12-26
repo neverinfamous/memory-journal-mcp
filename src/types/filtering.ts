@@ -6,14 +6,14 @@
  * Tool group identifiers for Memory Journal
  */
 export type ToolGroup =
-    | 'core' // Entry CRUD & session lifecycle: create_entry, get_entry_by_id, get_recent_entries, get_entry_history, list_tags, mark_anchors_stale
+    | 'core' // Entry CRUD, session lifecycle & diagnostics: create_entry, get_entry_by_id, get_recent_entries, get_entry_history, list_tags, mark_anchors_stale, test_simple, test_error_handling, trigger_progress
     | 'search' // Search: search_entries, search_by_date_range, semantic_search, get_vector_index_stats, list_deleted_entries, cross_team_search, record_search_feedback
     | 'analytics' // Analytics: get_statistics, get_cross_project_insights
     | 'relationships' // Relationships: link_entries, unlink_entries, visualize_relationships
     | 'io' // IO: export_entries, export_markdown, import_markdown, import_external
     | 'admin' // Admin: update_entry, delete_entry, restore_entry, batch ops, project registry, vector index, audit, auto-prune
     | 'github' // GitHub: issues, PRs, context, Kanban board, milestones, repo insights, Copilot reviews
-    | 'git' // Git History operations: commits, releases, patterns, staleness
+    | 'git' // Git History & audit-trust: commits, releases, patterns, staleness, record_audit_run, get_audit_trust, list_audit_runs
     | 'backup' // Backup: backup_journal, list_backups, restore_backup, cleanup_backups
     | 'team' // Team: shared team database CRUD, search, analytics, IO, backup, vector, RBAC members, author aliases
     | 'codemode' // Code Mode: mj_execute_code (sandboxed JS execution)

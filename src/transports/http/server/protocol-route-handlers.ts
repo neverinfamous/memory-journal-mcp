@@ -56,6 +56,7 @@ function normalizeRoutePath(req: Request): string {
     return ''
 }
 
+// [BOUNDARY] /mcp enforces header-only mcp-session-id (ignoring ?sessionId); legacy /sse and /messages accept ?sessionId first.
 export function extractSessionId(req: Request): string | undefined {
     const p = normalizeRoutePath(req)
     if (p === '/mcp' || p === '/mcp/') {
@@ -144,6 +145,7 @@ export function createStatelessHandlerWithLifecycle(state: McpRouteState): {
             return server
         },
         {
+            // [INVARIANT] Stateful mode uses legacy: 'reject' so only 2026-07-28 requests (or --stateless) use statelessMcpHandler.
             legacy: state.config.stateless ? 'stateless' : 'reject',
             logger: createMcpSdkLogger('McpHttpHandler'),
         }

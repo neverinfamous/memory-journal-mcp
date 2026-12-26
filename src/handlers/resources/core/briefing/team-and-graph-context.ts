@@ -17,7 +17,6 @@ import { cleanPreview, extractEntries } from './context-section.js'
 import { previewLabel } from './graph-pivots-section.js'
 import { hasCodemodeFullAccess } from '../instructions.js'
 
-/** Team DB preview length */
 const TEAM_PREVIEW_LENGTH = 60
 
 export interface TeamContext {

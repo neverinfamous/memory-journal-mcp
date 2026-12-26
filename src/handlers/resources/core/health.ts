@@ -116,6 +116,7 @@ function collectMetricsSummary(runtime: ResourceContext['runtime']): {
     }
 }
 
+// [BOUNDARY] Non-admin callers on authenticated/network transports must satisfy SCOPES.TEAM, tool-filter visibility, and team RBAC.
 function canExposeTeamHealthDetails(context: ResourceContext, isAdmin: boolean): boolean {
     if (isAdmin) return true
     const auth = getAuthContext()

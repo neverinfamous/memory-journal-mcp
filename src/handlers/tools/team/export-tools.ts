@@ -161,7 +161,6 @@ async function executeTeamExportEntries(
     await sendProgress(progress, 0, 2, 'Fetching team entries...')
 
     const rawEntries = fetchTeamExportEntries(teamDb, input, wsId, alignedProject)
-    // Enforce < 5MB payload ceiling (approximate based on content + overhead)
     const { boundedEntries, truncated } = capTeamExportEntries(rawEntries)
 
     await sendProgress(progress, 1, 2, 'Formatting export data...')

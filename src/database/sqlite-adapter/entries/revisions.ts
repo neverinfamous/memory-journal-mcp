@@ -16,7 +16,7 @@ export interface VersionDiff {
 }
 
 /**
- * List revisions for an entry. Scoped to `workspaceId` when provided (unless `'*'` is passed).
+ * List revisions for an entry. Omitted or blank `workspaceId` defaults to `'default'` via `effectiveWorkspace`; only explicit `'*'` skips workspace scoping.
  */
 export function getEntryRevisions(
     context: EntriesSharedContext,

@@ -370,9 +370,6 @@ async function handleCommitsByPrResource(
     return withTokenMeta({ projectNumber, pullRequests })
 }
 
-/**
- * Get template resource definitions
- */
 export function getTemplateResourceDefinitions(): InternalResourceDef[] {
     return [
         {

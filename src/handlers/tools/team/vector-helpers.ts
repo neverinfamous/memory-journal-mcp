@@ -1,5 +1,5 @@
 /**
- * Team Vector Tool Helpers — decomposed execution helpers.
+ * Team Vector Tool Helpers — `team_semantic_search` query execution and candidate hydration.
  */
 
 import type { z } from 'zod'

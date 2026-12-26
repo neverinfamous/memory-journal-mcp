@@ -14,7 +14,7 @@
  *   - stderr mode: `--audit-log stderr` routes to process.stderr
  *
  * Non-throwing on `log()`/`flush()`: telemetry failures log to stderr and never
- * propagate to tool callers (`close()` and `recent()` propagate I/O errors).
+ * propagate to tool callers (`close()`, `recent()`, and `search()` propagate I/O errors).
  */
 
 import { mkdir } from 'node:fs/promises'
@@ -29,19 +29,10 @@ import { serializeBoundedAuditEntry } from './audit-entry-serializer.js'
 import { appendRegularFileNoFollow, rotateAuditLogFiles, searchAuditFileBackward } from './audit-file-helpers.js'
 import { compileAuditSearchFilters } from './audit-filter-helpers.js'
 
-/** Maximum entries to buffer before forcing a flush */
 const BUFFER_HIGH_WATER = 50
-
-/** Auto-flush interval in milliseconds */
 const FLUSH_INTERVAL_MS = 100
-
-/** Default number of recent entries returned by `recent()` */
 const DEFAULT_RECENT_COUNT = 50
-
-/** Special logPath value that routes audit output to stderr */
 const STDERR_SENTINEL = 'stderr'
-
-/** Default number of archives to keep */
 const MAX_ARCHIVES = 5
 
 export class AuditLogger {
@@ -163,7 +154,6 @@ export class AuditLogger {
             .then(async () => {
                 if (this.buffer.length - this.bufferHead === 0) return
 
-                // Rotate before writing if the log exceeds the configured size
                 await this.rotateIfNeeded()
 
                 // Swap the buffer so new entries can accumulate while we write
@@ -174,7 +164,6 @@ export class AuditLogger {
                 try {
                     const payload = lines.join('\n') + '\n'
                     if (this.stderrMode) {
-                        // Stderr mode: write directly, no buffering to disk
                         process.stderr.write(payload)
                     } else {
                         await this.ensureDirectory()

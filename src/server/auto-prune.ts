@@ -50,8 +50,6 @@ async function rotatePrePruneBackups(db: IDatabaseAdapter): Promise<void> {
     )
 }
 
-// Types
-
 export interface AutoPruneOptions {
     /** Archive active entries older than this many days */
     archiveOlderThanDays: number
@@ -85,8 +83,6 @@ export interface AutoPruneResult {
     /** True when skipped fail-fast because another live auto-prune is already running on this adapter. */
     alreadyInProgress?: boolean
 }
-
-// Core
 
 async function createPrePruneSafetyBackup(db: IDatabaseAdapter): Promise<{ backupFile: string | null; aborted: boolean }> {
     try {

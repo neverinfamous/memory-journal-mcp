@@ -182,6 +182,7 @@ export class ConfigManager extends EventEmitter {
         persist = false,
         options?: UpdateConfigOptions
     ): string | undefined {
+        // [INVARIANT] Run pre-mutation pairStoredScope validation before planRuntimeUpdate/persistToFile so conflicts fail closed.
         if ('briefingConfig' in newConfig && newConfig.briefingConfig !== undefined) {
             const roots = this.state.cliEnv.registryAllowedRoots
             const isNetwork = roots !== undefined

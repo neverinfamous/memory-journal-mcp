@@ -400,6 +400,7 @@ export async function initializeDependencies(options: ServerOptions): Promise<Se
             allowedIoRoots,
         })
         configManager = configAndJobs.configManager
+        // [INVARIANT] Mutate dbScopeConfig in place (never reassign) because primaryDb/teamDb adapters hold a direct reference to it.
         dbScopeConfig.projectRegistry = configAndJobs.effectiveOptions.projectRegistry
         dbScopeConfig.defaultWorkspaceId = configAndJobs.effectiveOptions.defaultWorkspaceId
         dbScopeConfig.defaultProjectNumber = configAndJobs.effectiveOptions.defaultProjectNumber

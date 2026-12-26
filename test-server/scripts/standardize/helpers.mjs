@@ -16,6 +16,7 @@ export function buildReverseMap() {
   const toolMapData = JSON.parse(fs.readFileSync(toolMapPath, 'utf8'));
   const reverseMap = Object.create(null);
   for (const [tool, files] of Object.entries(toolMapData.toolMap)) {
+    // [INTENT] Restrict mj_execute_code to test-usability-codemode.md so it is not injected into direct-tool usability lists.
     if (tool === 'mj_execute_code') {
       if (!reverseMap['test-usability-codemode.md']) {
         reverseMap['test-usability-codemode.md'] = [];

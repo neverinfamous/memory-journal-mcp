@@ -64,7 +64,7 @@ function resolvePrimaryDatabasePath(
         return resolveValidatedDatabaseKey(resolver, catchConfig, aliasKey, undefined, defaultPath)
     }
     const rawEnv = (resolver.env ?? process.env)[envKey]
-    // [INVARIANT] Whitespace-only DB path env vars intentionally fall through to config/default (tested by audit-pass83-codemode-and-cli.test.ts).
+    // [INVARIANT] Whitespace-only DB path env vars intentionally fall through to config/default.
     if (rawEnv !== undefined && rawEnv.trim() !== '') {
         return resolveValidatedDatabaseKey(resolver, catchConfig, primaryKey, envKey, defaultPath)
     }
@@ -91,7 +91,7 @@ function resolveOptionalDatabasePath(
         return resolveValidatedDatabaseKey(resolver, catchConfig, cliKey)
     }
     const rawEnv = (resolver.env ?? process.env)[envKey]
-    // [INVARIANT] Whitespace-only DB path env vars intentionally fall through to config/default (tested by audit-pass83-codemode-and-cli.test.ts).
+    // [INVARIANT] Whitespace-only DB path env vars intentionally fall through to config/default.
     if (rawEnv !== undefined && rawEnv.trim() !== '') {
         return resolveValidatedDatabaseKey(resolver, catchConfig, cliKey, envKey)
     }

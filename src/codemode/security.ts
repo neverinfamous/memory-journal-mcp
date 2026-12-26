@@ -31,8 +31,6 @@ const DEFAULT_MAX_CODE_LENGTH = CACHED_DEFAULT_SECURITY_CONFIG.maxCodeLength
 const DEFAULT_BLOCKED_PATTERNS = CACHED_DEFAULT_SECURITY_CONFIG.blockedPatterns
 const VALIDATE_CODE_CACHE = new Map<string, ValidationResult>()
 
-// Security Manager
-
 /**
  * Stateless code validation against Code Mode security policies (allocates no rate-limit timers).
  */

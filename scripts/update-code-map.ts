@@ -116,6 +116,7 @@ function isPromptSummary(val: unknown): val is PromptSummary {
     )
 }
 
+// [INVARIANT] Returning undefined for 'then' prevents thenable assimilation; other calls throw to keep catalog generation DB-free.
 function toolCatalogAdapter(): IDatabaseAdapter {
     const target: object = Object.create(null)
     const proxy: unknown = new Proxy(target, {

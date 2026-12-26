@@ -37,35 +37,28 @@ function detectAppliedVersions(
     db: Database,
     columns: Set<string>
 ): { version: number; name: string }[] {
-    // Version 1 is applied if memory_journal exists
     const versions: { version: number; name: string }[] = [{ version: 1, name: '001-init' }]
 
-    // Version 2: significance_type and auto_context
     if (columns.has('significance_type') && columns.has('auto_context')) {
         versions.push({ version: 2, name: '002-add-significance-and-context' })
     }
 
-    // Version 3: deleted_at and is_archived
     if (columns.has('deleted_at') && columns.has('is_archived')) {
         versions.push({ version: 3, name: '003-add-deleted-and-archived' })
     }
 
-    // Version 4: github fields
     if (columns.has('project_number') && columns.has('project_owner')) {
         versions.push({ version: 4, name: '004-add-github-and-workflow-integration' })
     }
 
-    // Version 5: entry_revisions table
     if (tableExists(db, 'entry_revisions')) {
         versions.push({ version: 5, name: '005-add-entry-revisions' })
     }
 
-    // Version 6: analytics_snapshots table
     if (tableExists(db, 'analytics_snapshots')) {
         versions.push({ version: 6, name: '006-add-analytics-snapshots' })
     }
 
-    // Version 7: author (for team columns)
     if (columns.has('author')) {
         versions.push({ version: 7, name: '007-add-team-author' })
     }

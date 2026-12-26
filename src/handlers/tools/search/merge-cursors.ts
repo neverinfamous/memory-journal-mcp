@@ -83,6 +83,7 @@ export function computeMergedCompoundCursor(opts: MergedCompoundCursorOptions): 
         const entryId = entry['id']
         if (entry.source === 'team' && entry.team_db === undefined && typeof entryId === 'number') {
             teamInPageIds.add(entryId)
+        // [INVARIANT] Count personal entries collapsing duplicate team rows (alsoInTeam) as consumed so nextTeamCursor advances past duplicates.
         } else if (entry.source === 'personal' && typeof entry['alsoInTeam'] === 'number') {
             collapsedTeamIds.add(entry['alsoInTeam'])
         }

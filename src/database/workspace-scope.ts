@@ -1,6 +1,7 @@
 /**
  * Omitted workspace means the `default` workspace.
- * `*` is the only scope that reads or writes every workspace.
+ * `*` is the cross-workspace wildcard selector: unscoped reads and authorized cross-workspace
+ * updates/deletes, while entry creation, feedback recording, and unlink mutations reject `*`.
  */
 export function effectiveWorkspace(workspaceId: string | undefined): string {
     const trimmed = workspaceId?.trim()

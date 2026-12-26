@@ -307,6 +307,7 @@ export function assertNoHiddenScopeCollision(
     }
 }
 
+// [BOUNDARY] Direct collisions with restricted host projects throw ValidationError; returning false keeps the override in memory without disk writes.
 export function validateNetworkDiskScopePersistence(
     configManager: unknown,
     config: ToolHandlerConfig,

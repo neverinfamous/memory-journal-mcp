@@ -27,6 +27,7 @@ export interface LinkImportedOptions {
     prefetchedExisting?: readonly Relationship[]
 }
 
+// [INVARIANT] idRemap resolves in-batch mj_id targets; self-loops are skipped silently; cross-project/workspace targets are rejected as missing.
 export function linkImportedRelationships(
     db: IDatabaseAdapter,
     entryId: number,

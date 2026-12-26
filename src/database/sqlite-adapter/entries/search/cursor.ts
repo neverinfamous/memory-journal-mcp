@@ -22,8 +22,6 @@ export type DecodedCursor =
     | { t: string; id: number }
     | { offset: number; degraded?: true; strategy?: MatchStrategy }
 
-// Cursor Pagination Helpers
-
 export function encodeCursor(payload: DecodedCursor): string {
     return Buffer.from(JSON.stringify(payload)).toString('base64')
 }

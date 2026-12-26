@@ -197,6 +197,7 @@ export function enforceAccessBoundary(
     auditLogger?: AuditLogger | null
 ): void {
     const auth = getAuthContext()
+    // [BOUNDARY] Stdio/no-OAuth requests bypass scope checks except team targets, which fail closed without TEAM_AUTHOR.
     if (!auth) {
         if (isTeamAccessTarget(targetName, targetType, capabilities)) {
             assertTeamAccessBoundary(targetName, targetType, auth, auditLogger)

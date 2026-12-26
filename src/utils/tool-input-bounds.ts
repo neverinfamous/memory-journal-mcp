@@ -27,6 +27,8 @@ export function resolveEffectiveMaxToolInputElements(configured: number | undefi
 const POP_ANCESTOR = Symbol('popAncestor')
 const CANONICAL_INDEX_RE = /^(?:0|[1-9]\d{0,9})$/
 
+// [BOUNDARY] Cache intrinsic prototype descriptors at module load and pair with node:util/types brand checks to defeat spoofed getters.
+// [INVARIANT] MAX_TOOL_INPUT_DEPTH = 64 fails closed on deeply nested inputs.
 const mapSizeDesc = Object.getOwnPropertyDescriptor(Map.prototype, 'size')
 const setSizeDesc = Object.getOwnPropertyDescriptor(Set.prototype, 'size')
 const typedArrayProto: unknown = Object.getPrototypeOf(Uint8Array.prototype)

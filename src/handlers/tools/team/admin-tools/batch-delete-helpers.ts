@@ -224,6 +224,7 @@ function authorizeTeamBatchDelete(
     const defaultRole = context.config?.teamDefaultRole ?? 'denied'
     const callerRole = rbacActive ? resolveScopedTeamRole(teamDb, currentUser, defaultRole, wsId, true) : null
 
+    // [BOUNDARY] Tool omits requiresAdminScope so members can soft-delete; permanent deletes require Team RBAC 'admin' plus OAuth admin scope.
     if (input.permanent && rbacActive && callerRole !== 'admin') {
         return { errorResponse: permanentDeleteDeniedResponse(currentUser, callerRole) }
     }

@@ -22,6 +22,7 @@ import {
 } from '../../../codemode/normalizers/project-alias-helpers.js'
 import type { SandboxResult } from '../../../codemode/types.js'
 
+// [SIDE-EFFECT] Wires the config-backed fallback registry loader into project-alias-helpers.ts at load time to break circular imports.
 setFallbackProjectRegistryLoader(loadProjectRegistryFromConfig)
 
 import { ExecuteCodeSchema, ExecuteCodeSchemaMcp } from './schemas.js'

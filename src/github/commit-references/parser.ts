@@ -102,6 +102,7 @@ function isUrlFragmentPrefix(message: string, markerStart: number): boolean {
     return token.includes('://')
 }
 
+// [INVARIANT] Bounded single-pass char-code scan (MAX_OWNER_LEN/MAX_REPO_LEN) and URL-fragment skip prevent ReDoS and false matches.
 export function parseCommitReferences(message: string): CommitReference[] {
     if (!message.includes('#') && !/gh-/i.test(message)) return []
     const refs: CommitReference[] = []

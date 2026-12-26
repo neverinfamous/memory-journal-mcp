@@ -50,7 +50,7 @@ export interface AuditEntry {
     /** Error message when success is false */
     error?: string | undefined
 
-    /** Tool input arguments (omitted in redact mode) */
+    /** Tool input arguments (omitted in redact mode and for read-scoped operations) */
     args?: Record<string, unknown> | undefined
 
     /** Estimated token count of the tool response (~2.8 bytes per token via estimatePayloadTokens) */

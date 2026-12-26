@@ -136,6 +136,7 @@ function isAuditedFile(name: string, includeMarkdown: boolean): boolean {
     return !EXCLUDED_TEST_RE.test(name) && !DTS_EXT_RE.test(name)
 }
 
+// [INTENT] Enforce the 500-line source limit on non-test code/skill Markdown and emit a src/-only .startsWith() path-boundary advisory.
 export function checkFileLengths(rootDir = process.cwd()): FileLengthResult {
     const warnings: { path: string; lines: number }[] = []
     const violations: { path: string; lines: number }[] = []

@@ -245,6 +245,7 @@ function resolveUnregisteredExplicitTarget(
     }
 }
 
+// [SIDE-EFFECT] Explicit memory://briefing/{+repo} mutates active session scope via setActiveSessionProject unless options.pinSession === false.
 function resolveExplicitBriefingTarget(
     context: ResourceContext,
     config: typeof DEFAULT_BRIEFING_CONFIG,

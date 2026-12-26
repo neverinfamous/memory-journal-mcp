@@ -374,9 +374,6 @@ async function handleGitHubStatusResource(
     }
 }
 
-/**
- * Get GitHub resource definitions
- */
 export function getGitHubResourceDefinitions(): InternalResourceDef[] {
     const definitions: InternalResourceDef[] = [
         {

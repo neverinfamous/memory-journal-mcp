@@ -11,9 +11,6 @@ import {
 } from './utilities.js'
 import { getMetricsResourceDefinitions } from './metrics-resource.js'
 
-/**
- * Get core resource definitions
- */
 export function getCoreResourceDefinitions(): InternalResourceDef[] {
     return [
         briefingResource,

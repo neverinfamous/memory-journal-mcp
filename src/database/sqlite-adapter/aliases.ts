@@ -97,6 +97,7 @@ export class AliasManager {
         }
         try {
             const scopeId = effectiveWorkspace(workspaceId)
+            // [BOUNDARY] Only 'default' scope may delete legacy workspace_id IS NULL shared aliases (prefer concrete 'default').
             const isDefaultScope = scopeId === 'default'
             const deleteSql = isDefaultScope
                 ? `DELETE FROM author_aliases WHERE id = (SELECT id FROM author_aliases WHERE alias = ? COLLATE NOCASE AND (workspace_id = ? OR workspace_id IS NULL) ORDER BY workspace_id DESC LIMIT 1)`
@@ -215,7 +216,6 @@ export class AliasManager {
         const resultMap = new Map<string, string>()
         if (rawAuthors.length === 0) return resultMap
 
-        // Pre-fill with original authors as fallback
         for (const author of rawAuthors) {
             resultMap.set(author, author)
         }

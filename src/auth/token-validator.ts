@@ -2,7 +2,7 @@
  * memory-journal-mcp — Token Validator
  *
  * JWT access token validation using JWKS for signature verification.
- * Supports RSA and EC algorithms commonly used with OAuth 2.0.
+ * Supports RSA, EC, and EdDSA asymmetric algorithms commonly used with OAuth 2.0.
  */
 
 import type * as JoseModule from 'jose'

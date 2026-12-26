@@ -153,6 +153,7 @@ function hasActivePlaywrightFilter(
     )
 }
 
+// [INVARIANT] Block sharded, filtered, or incomplete Playwright runs from overwriting E2E badges unless --allow-partial is passed.
 export function isPartialPlaywrightRun(
     pw: {
         suites?: readonly unknown[] | undefined

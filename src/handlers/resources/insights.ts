@@ -193,9 +193,6 @@ export const teamCollaborationResource: InternalResourceDef = {
     },
 }
 
-/**
- * Get all insight resource definitions
- */
 export function getInsightResourceDefinitions(): InternalResourceDef[] {
     return [digestInsightsResource, teamCollaborationResource]
 }

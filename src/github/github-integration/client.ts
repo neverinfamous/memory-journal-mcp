@@ -251,6 +251,7 @@ export class GitHubClient {
         }
     }
 
+    // [INVARIANT] Colon-delimited boundaryPrefix prevents sibling prefix collisions (e.g., milestone: vs milestones:).
     invalidateCache(prefix: string): void {
         const normalizedPrefix = this.normalizeCacheKey(prefix)
         const boundaryPrefix = normalizedPrefix.endsWith(':')

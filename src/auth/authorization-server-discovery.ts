@@ -68,7 +68,7 @@ export class AuthorizationServerDiscovery {
      * Results are cached for cacheTtl seconds.
      *
      * @returns Authorization server metadata
-     * @throws AuthServerDiscoveryError if discovery fails
+     * @throws ConfigurationError | AuthServerDiscoveryError if URL/DNS validation or metadata discovery fails
      */
     async discover(): Promise<AuthorizationServerMetadata> {
         if (this.cachedMetadata && Date.now() < this.cacheExpiry) {

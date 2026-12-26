@@ -365,6 +365,7 @@ export function wrapToolHandlerWithInterceptors(
 const USE_TEST_DB_EXTEND_SHAPE = { use_test_db: z.boolean().optional() }
 const EXTENDED_TEST_DB_SCHEMA_CACHE = new WeakMap<object, z.ZodType>()
 
+// [INVARIANT] ZodPipe schemas with a ZodObject input wrap origOut in preserveTestDbOut so use_test_db survives transforms.
 function extendSchemaWithUseTestDb(rawSchema: z.ZodType): z.ZodType
 function extendSchemaWithUseTestDb(rawSchema: unknown): unknown
 function extendSchemaWithUseTestDb(rawSchema: unknown): unknown {

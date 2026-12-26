@@ -220,7 +220,8 @@ function formatMcpErrorResponse(err: MemoryJournalMcpError): ErrorResponse {
  *
  * Returns structured error information including code, category,
  * suggestion, and recoverable flag. Handles MemoryJournalMcpError
- * (full context), ZodError (validation), and raw errors (internal
+ * (full context), AggregateError, ZodError (validation), and raw errors
+ * (validation for Error/message objects, internal for opaque thrown values,
  * with pattern-matched suggestions from ERROR_SUGGESTIONS).
  *
  * Use as the single catch block for all tool handlers:

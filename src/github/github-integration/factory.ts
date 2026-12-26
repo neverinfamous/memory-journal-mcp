@@ -16,7 +16,7 @@ const NETWORK_NO_CWD_KEY = '<network-no-cwd>'
 /**
  * Factory method for creating a GitHubIntegration instance.
  * Pools instances by normalized working directory (or `<network-no-cwd>` sentinel on
- * network transport without an absolute path) and a 12-char SHA-256 prefix of
+ * network transport without an absolute path) and a SHA-256 hex digest of
  * `effectiveToken` on ServerRuntime to prevent state bleed and cross-project coupling.
  */
 export function getGitHubIntegration(

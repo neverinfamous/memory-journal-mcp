@@ -32,8 +32,6 @@ const TOKEN_SENTINEL_META_SUFFIX = `,"_meta":{"tokenEstimate":"${TOKEN_ESTIMATE_
 const TOKEN_SENTINEL_OVERHEAD_BYTES = Buffer.byteLength(TOKEN_SENTINEL_META_SUFFIX, 'utf8') - 1
 const TOKEN_SENTINEL_TAIL = `"${TOKEN_ESTIMATE_SENTINEL}"}}`
 
-// Core Estimator
-
 const CODE_INDICATORS = ['function', 'const', 'let', 'class', 'import', 'export', '=>', ';'] as const
 
 function isAsciiWhitespaceCode(code: number): boolean {
@@ -219,8 +217,6 @@ export function getSerializedPayloadJson(payload: unknown, fallbackOnError = tru
     }
     return fastJsonStringify(payload, fallbackOnError)
 }
-
-// Injection Helper
 
 const TOKEN_EMPTY_META_ESTIMATE = Math.ceil(
     Buffer.byteLength('{}', 'utf8') / BYTES_PER_TOKEN_JSON

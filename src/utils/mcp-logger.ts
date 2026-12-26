@@ -110,16 +110,10 @@ export class McpLogger {
         }
     }
 
-    /**
-     * Get current minimum log level
-     */
     getLevel(): McpLogLevel {
         return this.minLevel
     }
 
-    /**
-     * Check if a level should be logged
-     */
     private shouldLog(level: McpLogLevel): boolean {
         return LOG_LEVEL_PRIORITY[level] <= LOG_LEVEL_PRIORITY[this.minLevel]
     }

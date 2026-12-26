@@ -360,7 +360,7 @@ function assertSafeIndexDdl(name: string, cleanSql: string): void {
     }
 }
 
-/** Reject subqueries, generated columns, expression indexes, and function calls in backup tables/indexes. */
+/** Reject subqueries, generated columns, non-allowlisted expression indexes (allowing LOWER(col)), and unsafe function calls (allowing DEFAULT (datetime('now'))) in backup tables/indexes. */
 export function assertSafeTableAndIndexDdl(type: string, name: string, cleanSql: string): void {
     const unquoted = maskQuotedTokens(cleanSql)
     if (/\bSELECT\b/i.test(unquoted)) {
