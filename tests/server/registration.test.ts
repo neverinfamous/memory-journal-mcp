@@ -140,8 +140,14 @@ describe('Registration Helpers', () => {
                 server,
                 [
                     { name: 'nonexistent-prompt' },
-                    { name: 'prepare-standup' },
-                    { name: 'adversarial-plan-review' },
+                    {
+                        name: 'prepare-standup',
+                        arguments: [{ name: 'topic', description: 'Topic', required: false }],
+                    },
+                    {
+                        name: 'adversarial-plan-review',
+                        arguments: [{ name: 'depth', description: 'Depth', required: false }],
+                    },
                 ],
                 mockDb,
                 undefined,
@@ -311,6 +317,43 @@ describe('Registration Helpers', () => {
             ) => Promise<unknown>
             const poisoned = JSON.parse('{"__proto__":"x","constructor":"y","prototype":"z"}') as unknown
             await expect(zeroArgHandler(poisoned)).resolves.toBeDefined()
+        })
+
+        it('ignores SDK v2 RequestHandlerExtra passed positionally to zero-arg prompt callbacks', async () => {
+            const mockDb = {
+                getRecentEntries: vi.fn().mockReturnValue([]),
+                getStatistics: vi.fn().mockReturnValue({ totalEntries: 0 }),
+            } as unknown as IDatabaseAdapter
+            const logSpy = vi.fn()
+            const mockRuntime = {
+                auditLogger: {
+                    config: { enabled: true, auditReads: true, redact: true },
+                    log: logSpy,
+                },
+                maintenanceManager: {
+                    withActiveJob: vi.fn().mockImplementation(async (fn: () => Promise<unknown>) => fn()),
+                },
+            } as unknown as ServerRuntime
+
+            const server = new McpServer({ name: 'test', version: '1.0' })
+            server.registerPrompt = vi.fn()
+            registerPrompts(server, [{ name: 'prepare-standup' }], mockDb, undefined, mockRuntime)
+
+            const zeroArgHandler = vi.mocked(server.registerPrompt).mock.calls[0]?.[2] as (
+                args: unknown
+            ) => Promise<unknown>
+            const fakeExtra = {
+                sessionId: 'leaked-session-id',
+                requestId: 'leaked-request-id',
+                workspace_id: 'leaked-workspace',
+                project_number: '999',
+            }
+            const res = await zeroArgHandler(fakeExtra)
+            expect(res).toBeDefined()
+            expect(logSpy).toHaveBeenCalledTimes(1)
+            const entry = vi.mocked(logSpy).mock.calls[0]?.[0] as Record<string, unknown>
+            expect(entry['workspaceId']).not.toBe('leaked-workspace')
+            expect(entry['projectNumber']).not.toBe(999)
         })
 
         it('rejects unknown prompt argument keys with -32602 through McpServer prompts/get', async () => {

@@ -325,4 +325,50 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
         }
         expect(longBullets).toEqual([])
     })
+
+    it('preserves pass 211 prompt parity: HITL ordering, *_gen.go exclusion, language-neutral gates, go.work, and # ty: ignore', async () => {
+        const mockDb = {
+            searchEntries: vi.fn().mockReturnValue({ entries: [], total: 0 }),
+            searchByDateRange: vi.fn().mockReturnValue({ entries: [], total: 0 }),
+        } as never
+
+        const buildSkillRes = await getPrompt(
+            'adversarial-build-skill',
+            { target: 'example-skill' },
+            mockDb
+        )
+        const buildSkillText = buildSkillRes.messages[0]?.content.text ?? ''
+        expect(buildSkillText).toContain('execute in Step 10 after Step 9 HITL approval')
+        expect(buildSkillText).toContain('planned validation steps')
+        expect(buildSkillText).toContain('register and run the Step 5 skill validator/linter')
+
+        const cqRes = await getPrompt(
+            'adversarial-audit-code-quality',
+            { target: 'example-repo', language: 'auto' },
+            mockDb
+        )
+        const cqText = cqRes.messages[0]?.content.text ?? ''
+        expect(cqText).toContain('`*_gen.go`')
+        expect(cqText).toContain('`go.mod`/`go.work` -> `go`')
+        expect(cqText).toContain('unguarded HTTP response construction inside async event/callback handlers')
+        expect(cqText).not.toContain('EventEmitter')
+
+        const planRes = await getPrompt(
+            'adversarial-plan-review',
+            { topic: 'example-topic', depth: 'deep', language: 'auto' },
+            mockDb
+        )
+        const planText = planRes.messages[0]?.content.text ?? ''
+        expect(planText).toContain('immediate write transactions')
+        expect(planText).toContain('settle-all parallel subprocess teardown')
+        expect(planText).not.toContain('`.immediate()`')
+
+        const pyCommentsRes = await getPrompt(
+            'adversarial-audit-comments',
+            { target: 'example-repo', language: 'python' },
+            mockDb
+        )
+        const pyCommentsText = pyCommentsRes.messages[0]?.content.text ?? ''
+        expect(pyCommentsText).toContain('`# ty: ignore`')
+    })
 })

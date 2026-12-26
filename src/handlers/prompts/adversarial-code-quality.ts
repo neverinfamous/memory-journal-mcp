@@ -50,7 +50,7 @@ const DETECTORS = `     1. **Silent Error / Catch Block Detector**: Inspect erro
         - *Dropped side effects*: Flag \`success: true\` (or exit \`0\` / \`[]\` fallback) after skipped ops or dropped side effects (pre-authz reads, blank paths opening temp files, catches returning success, ignored writable close errors, hard exits bypassing teardown).
         - *Integrity & truncation*:
           - Flag unfrozen read-only shims, prototype-unsafe dynamic maps, uncapped serializer cycles/depth, and truncate-before-redact ordering (always redact secrets/SQL literals before slicing).
-          - Flag null-body HTTP statuses (\`204\`/\`205\`/\`304\`) passed with non-null bodies, unguarded \`new Response(...)\` in async EventEmitter callbacks, or post-fetch filtering over a capped query deciding counts/status without continuing or failing closed.
+          - Flag null-body HTTP statuses (\`204\`/\`205\`/\`304\`) passed with non-null bodies, unguarded HTTP response construction inside async event/callback handlers, or post-fetch filtering over a capped query deciding counts/status without continuing or failing closed.
     10. **Sentinel Scope & Project/Workspace Isolation**:
         - *Explicit sentinels*: Phrase findings in the target's terms. Distinguish explicit sentinels (\`'default'\`, \`'*'\`) from omitted scope: never rewrite an explicit sentinel via CWD, env, or prose heuristics on writes.
         - *Fail-closed parity*: Reject mismatched \`(workspace_id, project_number)\` fail-closed across ingress, dispatch, batch/move, nested executors, CLI, and storage; isolate per-request async state; iterate batch arrays in authz; enforce scope/RBAC parity on secondary paths.
@@ -82,7 +82,7 @@ ${languageSection}
 ${DETECTORS}
 2. **Scan for files exceeding 500 lines**:
    - *Canonical roots*: Scan \`src\`, \`cmd\`, \`internal\`, \`pkg\`, \`crates\`, \`app\`, \`apps\`, \`packages\`, \`components\`, \`lib\`, \`workers\`, \`scripts\`, \`skills\`, and non-test helpers in \`tests\` (or top-level non-hidden/non-skipped dirs when absent; scope to \`target\` when it names a specific dir).
-   - *Exclusions*: Skip test files (\`*.test.*\`, \`*.spec.*\`, \`*.bench.*\`, \`*.d.ts\`, \`*_test.go\`, \`*.pb.go\`, \`test_*.py\`, \`*_test.py\`, \`conftest.py\`, \`*.Tests.ps1\`, \`*.Specs.ps1\`, \`tests/**/*.rs\`) and vendored/cache/build trees before descending.
+   - *Exclusions*: Skip test files (\`*.test.*\`, \`*.spec.*\`, \`*.bench.*\`, \`*.d.ts\`, \`*_test.go\`, \`*.pb.go\`, \`*_gen.go\`, \`test_*.py\`, \`*_test.py\`, \`conftest.py\`, \`*.Tests.ps1\`, \`*.Specs.ps1\`, \`tests/**/*.rs\`) and vendored/cache/build trees before descending.
    - *Output*: Print \`SCAN_OK scanned=<n> over500=<n>\` plus \`WATCH <lines> <path>\` for 451–500 line files (\`scanned=0\` is a failure).
    - **Canonical Scan (Native PowerShell)**:
 ${POLYGLOT_SCAN_METHOD_1}

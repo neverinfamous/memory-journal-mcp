@@ -68,7 +68,7 @@ export function buildAuditLanguageSection(
                 ? 'and apply applicable gates in the plan.'
                 : 'and pass applicable gates to spawned subagents.'
         return `${indent}- **Language & Stack Profile (\`auto\` Discovery)**: Detect the target's active language(s) from root manifests/extensions, read \`memory://help/audit/{lang}\` for each detected language (and load matching host \`<lang>\` skills when available), ${subagentNote}
-${indent}  - *Manifest map*: \`tsconfig.json\`/\`package.json\` -> \`typescript\`; \`pyproject.toml\`/\`uv.lock\`/\`requirements.txt\` -> \`python\`; \`*.ps1\`/\`*.psm1\`/\`*.psd1\` -> \`powershell\`; \`go.mod\` -> \`go\`; \`Cargo.toml\` -> \`rust\`.`
+${indent}  - *Manifest map*: \`tsconfig.json\`/\`package.json\` -> \`typescript\`; \`pyproject.toml\`/\`uv.lock\`/\`requirements.txt\` -> \`python\`; \`*.ps1\`/\`*.psm1\`/\`*.psd1\` -> \`powershell\`; \`go.mod\`/\`go.work\` -> \`go\`; \`Cargo.toml\` -> \`rust\`.`
     }
 
     if (effective === 'polyglot') {

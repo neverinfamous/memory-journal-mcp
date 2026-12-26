@@ -20,7 +20,7 @@ const FULL_MARKDOWN = `# Python Adversarial Audit Gates (\`code-quality\`, \`com
    - Loop variables captured by late-binding lambdas/closures inside comprehensions or \`asyncio\` callbacks without default-arg binding.
    - Pydantic v2 / CLI (\`argparse\`, \`typer\`, \`click\`) / FastAPI parameters accepted in schemas (\`extra="ignore"\` instead of \`ConfigDict(extra="forbid")\` on strict inputs) but dropped or coerced loosely (\`bool("false") == True\`, loose \`int()\` without positive bounds, blank \`Path("")\` resolving to \`Path(".")\` / CWD!).
 3. **Type-Safety Escape Hatches & Suppressions**:
-   - Unjustified \`Any\`, \`typing.cast(...)\` without runtime validation, bare \`# type: ignore\` / \`# ty: ignore\` / \`# noqa\` / \`# ruff: noqa\` lacking rule codes and rationale, or \`== None\` / \`== True\` instead of \`is None\` / \`is True\`.
+   - Unjustified \`Any\`, \`typing.cast(...)\` without runtime validation, bare \`# type: ignore\` / \`# ty: ignore\` / \`# noqa\` / \`# ruff: noqa\` lacking explicit rule codes, or \`== None\` / \`== True\` instead of \`is None\` / \`is True\`.
 4. **Resource, File-Handle & Subprocess Teardown**:
    - \`open(...)\`, \`tempfile.NamedTemporaryFile\`, \`httpx.Client\`/\`AsyncClient\`, \`aiohttp.ClientSession\`, DB cursors/connections, or \`subprocess.Popen\` opened outside \`with\` / \`async with\` context managers.
    - \`asyncio.create_task(...)\` fire-and-forget tasks whose reference is not retained in a set (risking mid-flight garbage collection!) or \`asyncio.gather(..., return_exceptions=False)\` leaking sibling background tasks instead of \`asyncio.TaskGroup\` (\`Python 3.11+\`).
@@ -56,7 +56,7 @@ const FULL_MARKDOWN = `# Python Adversarial Audit Gates (\`code-quality\`, \`com
 
 - **Scanner (\`COMMENT_SCAN_OK\`)**: Use Python's built-in \`tokenize\` module (plus \`ast.get_docstring\`) in a temporary scratch script outside the repo to separate \`COMMENT\` tokens and module/class/function docstrings from string literals.
 - **High-Signal Checks**:
-  - Flag docstrings (\`Args:\`/\`Returns:\`/\`Raises:\` or Sphinx/NumPy sections) contradicting signatures or runtime behavior, dead commented-out code, AST-restating narration, bare \`# type: ignore\`/\`# noqa\`/\`# ruff: noqa\` lacking rationale wording (presence stays owned by \`code-quality\`), and path leaks.
+  - Flag docstrings (\`Args:\`/\`Returns:\`/\`Raises:\` or Sphinx/NumPy sections) contradicting signatures or runtime behavior, dead commented-out code, AST-restating narration, bare \`# type: ignore\`/\`# ty: ignore\`/\`# noqa\`/\`# ruff: noqa\` lacking rationale wording (presence stays owned by \`code-quality\`), and path leaks.
   - Preserve \`# coding:\`, SPDX headers, and public docstrings; add concise AOC anchors only for non-obvious invariants/boundaries.`
 
 export const PYTHON_AUDIT_PROFILE: LanguageAuditProfile = {
@@ -74,7 +74,7 @@ export const PYTHON_AUDIT_PROFILE: LanguageAuditProfile = {
      - *Validation, Types & Resource Traps*: Flag \`bool("false")\` or \`Path("") -> "."\` CLI/Pydantic coercions, \`ConfigDict(extra="forbid")\` omissions, bare \`Any\` / \`# type: ignore\` / \`# noqa\` / \`# ruff: noqa\`, unclosed \`open()\`/\`httpx\`/\`Popen\` outside \`with\`/\`async with\`, and unretained \`asyncio.create_task()\` references (prefer \`asyncio.TaskGroup\`).`,
         comments: `- **Active Language Overlay — Python** (full checklist: \`memory://help/audit/python\`; load host \`python\` skill if installed):
      - *Comment Probe*: Use Python \`tokenize\` + \`ast.get_docstring\` in a parent scratch script (or portable $O(N)$ triple-quote-aware lexer).
-     - *Python Comment Traps*: Flag docstring \`Args:\`/\`Returns:\`/\`Raises:\` signature drift, stale comments contradicting code, dead commented-out blocks, bare \`# type: ignore\`/\`# noqa\` rationale omissions (presence stays owned by \`code-quality\`), and path leaks. Preserve encoding cookies, SPDX headers, and public docstrings.`,
+     - *Python Comment Traps*: Flag docstring \`Args:\`/\`Returns:\`/\`Raises:\` signature drift, stale comments contradicting code, dead commented-out blocks, bare \`# type: ignore\`/\`# ty: ignore\`/\`# noqa\` rationale omissions (presence stays owned by \`code-quality\`), and path leaks. Preserve encoding cookies, SPDX headers, and public docstrings.`,
         performance: `- **Active Language Overlay — Python** (full checklist: \`memory://help/audit/python\`; load host \`python\` skill if installed):
      - *Async Event-Loop & ORM Hot Paths*: Flag blocking \`requests.*\`, \`time.sleep\`, sync \`open()\`/\`Path.read_text()\`, sync DB drivers, or \`subprocess.run\` inside \`async def\`, and ORM lazy-load N+1 loops (\`selectinload\`/\`select_related\`).
      - *Serialization, Caches & Imports*: Flag \`model_dump()\` + \`json.dumps()\` double-walks (prefer \`model_validate_json\`/\`model_dump_json\`), loop string \`+=\`, unhoisted \`re.compile\`/Pydantic models, unbounded \`@lru_cache(maxsize=None)\` on user keys, and eager heavy CLI imports (use \`lazy import\`). Verify via \`pytest-benchmark\` / \`timeit\` / Tachyon.`,

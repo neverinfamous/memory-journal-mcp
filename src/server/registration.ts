@@ -329,7 +329,8 @@ function createPromptCallback(
     teamDb?: IDatabaseAdapter,
     runtime?: ServerRuntime,
     github?: GitHubIntegration,
-    briefingConfig?: BriefingConfig | (() => BriefingConfig)
+    briefingConfig?: BriefingConfig | (() => BriefingConfig),
+    hasArgsSchema = true
 ): (providedArgs: unknown) => Promise<GetPromptResult> {
     return (providedArgs: unknown): Promise<GetPromptResult> => {
         if (!runtime) {
@@ -337,6 +338,9 @@ function createPromptCallback(
                 'ServerRuntime is logically required for secure prompt execution.'
             )
         }
+        // [INVARIANT] When argsSchema is omitted for zero-arg prompts, MCP SDK v2
+        // invokes the callback as cb(extra) rather than cb(args, extra).
+        const effectiveArgs = hasArgsSchema ? providedArgs : undefined
         const auditLog = runtime.auditLogger
         enforceAccessBoundary(promptDef.name, 'prompt', promptDef.capabilities, auditLog)
         const forceAudit =
@@ -353,7 +357,7 @@ function createPromptCallback(
                         () =>
                             executePromptDefinition(
                                 promptDef,
-                                providedArgs,
+                                effectiveArgs,
                                 db,
                                 teamDb,
                                 github,
@@ -370,7 +374,7 @@ function createPromptCallback(
                 ...(auditLog?.config.enabled === true
                     ? extractAuditScopeFromPromptArgs(
                           promptDef.name,
-                          providedArgs,
+                          effectiveArgs,
                           getRequestContext(),
                           runtime
                       )
@@ -408,7 +412,15 @@ export function registerPrompts(
                 ...(argsZodSchema !== undefined ? { argsSchema: argsZodSchema } : {}),
                 ...(promptDef.icons ? { icons: promptDef.icons } : {}),
             },
-            createPromptCallback(promptDef, db, teamDb, runtime, github, briefingConfig)
+            createPromptCallback(
+                promptDef,
+                db,
+                teamDb,
+                runtime,
+                github,
+                briefingConfig,
+                argsZodSchema !== undefined
+            )
         )
     }
 }

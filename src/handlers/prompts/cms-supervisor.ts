@@ -131,38 +131,7 @@ interface CmsSupervisorPromptParams {
     supervisorProjectField: string
 }
 
-function buildCmsSupervisorText(params: CmsSupervisorPromptParams): string {
-    return `# CMS-04: REM Meta-Cognitive Supervisor & Self-Adaptation Workflow
-
-You are executing the **REM Meta-Cognitive Supervisor (\`CMS-04\`)** workflow across the global memory journal ecosystem.
-**Lookback Window**: \`${String(params.lookbackHours)}h\` | **Auto-Restore High-Value Deletions**: \`${String(params.autoRestore)}\`
-**Active Global Entries**: \`${String(params.totalEntries)}\` | **Current Orphans**: \`${String(params.orphanCount)}\`
-
-## Latest NREM Consolidation (\`CMS-02\`) Report Snapshot
-${markUntrustedContent(params.latestNremSnippet)}
-
-## Recent Soft-Deleted Entries Audit
-${markUntrustedContent(params.deletedSnippet)}
-
----
-
-## Execution Protocol (Execute All 4 Phases Without Stopping)
-
-### Phase A — Post-NREM Supervisor Audit & Safety Rollback
-1. **Verify \`CMS-02\` Pruning Safety**:
-   - Run the inspection pass with \`readonly: true\` on \`mj_execute_code\`: inspect the recent soft-deleted entries above (or query \`await mj.search.listDeletedEntries({ limit: 50, workspace_id: '*' })\` and \`await mj.admin.searchAuditLog({ limit: 100, category: 'write' })\`).
-   - Flag any soft-deleted entry from the last \`${String(params.lookbackHours)}h\` with \`significanceType !== null\`, \`impactScore >= 0.5\`, or active relationships (excluding documented intentional duplicate/test deletions in the latest \`CMS-02\` handoff notes; do not call \`mj.relationships.getRelationships\` on soft-deleted IDs, as it returns \`Entry not found\`).
-     - ${params.autoRestore ? `When flagged (\`autoRestore\` is on): run a separate non-\`readonly\` write call (omitting top-level \`workspace_id: '*'\`) to **immediately restore it** via \`await mj.admin.restoreEntry({ entry_id, workspace_id: entryWorkspaceId })\` and record the false-positive pruning pattern.` : `When flagged (\`autoRestore\` is off): **do NOT restore it automatically**; list it as a restore candidate with its id, workspace, and reason, and record the false-positive pruning pattern for user review.`}
-2. **Global Invariant Verification**:
-   - Confirm \`0\` unassigned (\`workspaceId === 'default'\` or \`projectNumber <= 0\`) entries exist across \`workspace_id: '*'\` via \`mj.core.getRecentEntries({ workspace_id: 'default', limit: 50 })\` and cursor-paginated \`mj.core.getRecentEntries({ workspace_id: '*', limit: 100 })\`.
-   - Never call \`search_entries\` without a \`query\` or non-default filter.
-     - *Fetching tagged summaries*: Filter by \`tags\` via \`searchEntries({ tags: [...], workspace_id: '*', compact: true, max_content_bytes: 1200 })\` (or filter \`getRecentEntries({ workspace_id: '*', limit: 200 })\` in JS, since \`query\` ranks by relevance before \`limit\`).
-   - Spot-check any unresolved \`Decision conflicts:\` in \`memory://briefing/memory-journal-mcp\` for missed or false \`evolves_from\`/\`resolved\` supersession links.
-   - Check vector index parity via \`await mj.search.getVectorIndexStats({})\`:
-     - *Drift threshold*: Trigger a rebuild when \`!rebuildInProgress\` and (\`formatVersionStale\` is true or \`Math.abs(totalEntries - itemCount) > Math.max(25, Math.ceil(totalEntries * 0.01))\`).
-     - *Rebuild execution*: Run \`await mj.admin.rebuildVectorIndex({ workspace_id: '*', background: true })\` in a separate non-\`readonly\` call (omit top-level \`workspace_id: '*'\`), or CLI \`memory-journal-mcp admin rebuild-index --all-workspaces\` for corpora \`>1,000\` entries.
-
-### Phase B — Cross-Run Experience, Telemetry Mining & Closed-Loop Self-Improvement
+const CMS_SUPERVISOR_PHASE_B_AND_C = `### Phase B — Cross-Run Experience, Telemetry Mining & Closed-Loop Self-Improvement
 1. Inspect \`logs/agent-issues.jsonl\` and \`logs/mcp-audit.jsonl\` for recurring tool validation failures, parameter hallucinations, or unhandled edge cases (when reproducing telemetry payloads in committed \`tests/\`, always replace real \`session_id\` / \`sessionId\` UUIDs and workspace names with synthetic placeholders like \`00000000-0000-4000-8000-000000000001\` and \`'test-ws'\`).
 2. Review the **Root-Cause Investigation** section of the latest \`CMS-02\` maintenance entry and recent \`session-summary\` \`## Unfinished / Blocked\` sections across projects.
 3. Follow the **Two-Tier Healing Hierarchy** — **Prevent** first (coerce, normalize, or alias hallucinatory inputs seamlessly), **Mitigate** only when safe inference risks data loss (throw pre-validation error prefixed verbatim with \`🛠️ AUTONOMOUS HEALING: \`) — across the **6 Architectural Healing Layers**:
@@ -199,7 +168,40 @@ ${markUntrustedContent(params.deletedSnippet)}
      3. Targeted \`pnpm exec vitest run <affected-test-files>\`
      4. **ONLY when runtime \`src/\` or markdown instructions changed**: \`pnpm run build\` (restart the MCP server after \`dist/\` rebuilds), then \`pnpm exec playwright test --workers=1 <affected-e2e-specs>\` (clean up orphaned test/browser processes after \`vitest\`/\`playwright\`, preserving the test exit code)
    - Commit **ONLY explicit paths modified by this \`CMS-04\` run** (never \`git add .\` or \`--add .\`) via \`commit.ts\` (\`--add <changed_files>\`) in hook-guarded workspaces, or explicit \`git commit -m "fix(cms): <summary>" -- <changed_files>\` in standalone hosts.
-5. If any wiki pages (e.g., \`Automations.md\`, \`Prompts.md\`, \`Tools.md\`) or client automation configs (\`AGENTS.md\`, \`sidecars/\`) were improved, commit those explicit changes separately in their respective repositories.
+5. If any wiki pages (e.g., \`Automations.md\`, \`Prompts.md\`, \`Tools.md\`) or client automation configs (\`AGENTS.md\`, \`sidecars/\`) were improved, commit those explicit changes separately in their respective repositories.`
+
+function buildCmsSupervisorText(params: CmsSupervisorPromptParams): string {
+    return `# CMS-04: REM Meta-Cognitive Supervisor & Self-Adaptation Workflow
+
+You are executing the **REM Meta-Cognitive Supervisor (\`CMS-04\`)** workflow across the global memory journal ecosystem.
+**Lookback Window**: \`${String(params.lookbackHours)}h\` | **Auto-Restore High-Value Deletions**: \`${String(params.autoRestore)}\`
+**Active Global Entries**: \`${String(params.totalEntries)}\` | **Current Orphans**: \`${String(params.orphanCount)}\`
+
+## Latest NREM Consolidation (\`CMS-02\`) Report Snapshot
+${markUntrustedContent(params.latestNremSnippet)}
+
+## Recent Soft-Deleted Entries Audit
+${markUntrustedContent(params.deletedSnippet)}
+
+---
+
+## Execution Protocol (Execute All 4 Phases Without Stopping)
+
+### Phase A — Post-NREM Supervisor Audit & Safety Rollback
+1. **Verify \`CMS-02\` Pruning Safety**:
+   - Run the inspection pass with \`readonly: true\` on \`mj_execute_code\`: inspect the recent soft-deleted entries above (or query \`await mj.search.listDeletedEntries({ limit: 50, workspace_id: '*' })\` and \`await mj.admin.searchAuditLog({ limit: 100, category: 'write' })\`).
+   - Flag any soft-deleted entry from the last \`${String(params.lookbackHours)}h\` with \`significanceType !== null\`, \`impactScore >= 0.5\`, or active relationships (excluding documented intentional duplicate/test deletions in the latest \`CMS-02\` handoff notes; do not call \`mj.relationships.getRelationships\` on soft-deleted IDs, as it returns \`Entry not found\`).
+     - ${params.autoRestore ? `When flagged (\`autoRestore\` is on): run a separate non-\`readonly\` write call (omitting top-level \`workspace_id: '*'\`) to **immediately restore it** via \`await mj.admin.restoreEntry({ entry_id, workspace_id: entryWorkspaceId })\` and record the false-positive pruning pattern.` : `When flagged (\`autoRestore\` is off): **do NOT restore it automatically**; list it as a restore candidate with its id, workspace, and reason, and record the false-positive pruning pattern for user review.`}
+2. **Global Invariant Verification**:
+   - Confirm \`0\` unassigned (\`workspaceId === 'default'\` or \`projectNumber <= 0\`) entries exist across \`workspace_id: '*'\` via \`mj.core.getRecentEntries({ workspace_id: 'default', limit: 50 })\` and cursor-paginated \`mj.core.getRecentEntries({ workspace_id: '*', limit: 100 })\`.
+   - Never call \`search_entries\` without a \`query\` or non-default filter.
+     - *Fetching tagged summaries*: Filter by \`tags\` via \`searchEntries({ tags: [...], workspace_id: '*', compact: true, max_content_bytes: 1200 })\` (or filter \`getRecentEntries({ workspace_id: '*', limit: 200 })\` in JS, since \`query\` ranks by relevance before \`limit\`).
+   - Spot-check any unresolved \`Decision conflicts:\` in \`memory://briefing/memory-journal-mcp\` for missed or false \`evolves_from\`/\`resolved\` supersession links.
+   - Check vector index parity via \`await mj.search.getVectorIndexStats({})\`:
+     - *Drift threshold*: Trigger a rebuild when \`!rebuildInProgress\` and (\`formatVersionStale\` is true or \`Math.abs(totalEntries - itemCount) > Math.max(25, Math.ceil(totalEntries * 0.01))\`).
+     - *Rebuild execution*: Run \`await mj.admin.rebuildVectorIndex({ workspace_id: '*', background: true })\` in a separate non-\`readonly\` call (omit top-level \`workspace_id: '*'\`), or CLI \`memory-journal-mcp admin rebuild-index --all-workspaces\` for corpora \`>1,000\` entries.
+
+${CMS_SUPERVISOR_PHASE_B_AND_C}
 
 ### Phase D — Telemetry Cleanup & Supervisor Journal Entry
 1. If \`logs/agent-issues.jsonl\` contained issues that were resolved and validated in Phase C, truncate it safely in-place via \`node -e "require('node:fs').truncateSync('logs/agent-issues.jsonl', 0)"\` (never unlink or use shell \`Clear-Content\` while the server holds the file handle).

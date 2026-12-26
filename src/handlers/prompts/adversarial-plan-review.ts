@@ -105,7 +105,7 @@ function buildShiftLeftDesignGates(depth: ReviewDepth): string {
   - *Schema-to-handler & multi-surface parity*: Trace every schema field, alias, CLI flag, and URI query param across sibling surfaces (single/batch, personal/team, direct/sandbox/CLI/resources/importers); prevent silent drops, \`.default()\` masking aliases, loose numeric/boolean parsing, and blank-path fallbacks.
   - *Fail-closed contracts & dispatch*: Ban silent \`catch\` blocks and false \`success: true\` (pre-authz or dropped side effects), and prefer exact \`Map\`/\`switch\` dispatch over fuzzy \`startsWith\`/\`includes\`.
   - *Atomicity, migrations & teardown*:
-    - Specify transaction/lock boundaries (\`.immediate()\`, backup-before-destructive-ops, rollback on partial failure) and teardown owners (\`try/finally\`, \`unref()\`, \`Promise.allSettled\` for parallel subprocesses).
+    - Specify transaction/lock boundaries (immediate write transactions, backup-before-destructive-ops, rollback on partial failure) and teardown owners (scoped cleanup/finally, timer/handle unref or cancel, settle-all parallel subprocess teardown).
     - When migrations add \`UNIQUE\` indexes or canonicalize values, specify pre-index collision deduplication + self-constraint cleanup tested on seeded duplicate fixtures.
 - **Security**:
   - *Ingress defense ordering*: Enforce *rate limit -> byte/element/depth caps -> authN/authZ/filter/readonly -> strict validation -> normalization/healing -> execution* (never run healers/splitters before caps/authz).
