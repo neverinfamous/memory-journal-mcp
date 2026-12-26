@@ -10,13 +10,13 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import {
   resolveInProcessCommitRemapModule,
   resolveMemoryJournalCli,
 } from './commit-journal-bridge.js';
+import { resolveSafeConfigPath } from './commit-journal-config.js';
 import {
   resolveJournalTarget,
   type ResolvedJournalTarget,
@@ -101,7 +101,11 @@ async function runCommitRemapInProcess(
   try {
     const raw = await fn(request);
     const parsed = commitRemapResultSchema.safeParse(raw);
-    return { attempted: true, result: parsed.success ? parsed.data : null };
+    if (!parsed.success) {
+      console.warn('⚠️ In-process journal SHA remap returned invalid payload; skipping remap.');
+      return { attempted: true, result: null };
+    }
+    return { attempted: true, result: parsed.data };
   } catch (err: unknown) {
     console.warn(
       `⚠️ In-process journal SHA remap failed: ${redactSensitiveText(err instanceof Error ? err.message : String(err))}`
@@ -135,10 +139,17 @@ function runCommitRemapSubprocess(
       return null;
     }
     const trimmed = res.stdout.trim();
-    if (trimmed.length === 0) return null;
+    if (trimmed.length === 0) {
+      console.warn('⚠️ Journal SHA remap subprocess returned empty output; skipping remap.');
+      return null;
+    }
     const lastLine = trimmed.split('\n').pop() ?? trimmed;
     const parsed = commitRemapResultSchema.safeParse(JSON.parse(lastLine));
-    return parsed.success ? parsed.data : null;
+    if (!parsed.success) {
+      console.warn('⚠️ Journal SHA remap subprocess returned invalid payload; skipping remap.');
+      return null;
+    }
+    return parsed.data;
   } catch (err: unknown) {
     console.warn(
       `⚠️ Journal SHA remap warning: ${redactSensitiveText(err instanceof Error ? err.message : String(err))}`
@@ -156,9 +167,7 @@ export async function remapJournalAndAuditShas(options: {
   readonly updatedTarget?: CommitRemapTargetUpdate | undefined;
 }): Promise<CommitRemapBridgeResult | null> {
   if (options.mappings.length === 0) return null;
-  const trimmedConfig = options.configPath?.trim();
-  const effectiveConfig =
-    trimmedConfig !== undefined && trimmedConfig.length > 0 ? path.resolve(trimmedConfig) : undefined;
+  const effectiveConfig = resolveSafeConfigPath(options.configPath);
   const target =
     options.resolvedTarget ??
     resolveJournalTarget(options.cwd, options.explicitProjectNumber, effectiveConfig);

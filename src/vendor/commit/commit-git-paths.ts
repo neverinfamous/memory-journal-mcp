@@ -25,6 +25,7 @@ export function normalizeRelGitPath(relPath: string): string {
 }
 
 const MAX_CANON_CACHE = 128;
+// [INVARIANT]: Process-lifetime 128-entry FIFO cache assuming static symlinks (no invalidation hook); resolveCanonicalPath walks ancestors for non-existent leaf paths.
 const canonPathCache = new Map<string, string | null>();
 
 function cacheCanonPath(key: string, real: string): void {
@@ -285,7 +286,7 @@ export function resolveRepoRootForGuard(cwd: string, resolvedGitDir: string | nu
   return cwd;
 }
 
-// [INVARIANT][AGENT-HINT]: SCRATCH_FAST_RE must remain a superset of all scratch rules, and stripWin32TrailingDotsAndSpaces prevents Win32 trailing-dot/space evasion.
+// [INVARIANT]: SCRATCH_FAST_RE must remain a superset of all scratch rules, and stripWin32TrailingDotsAndSpaces prevents Win32 trailing-dot/space evasion.
 export function isScratchRepoPath(filepath: string): boolean {
   if (!SCRATCH_FAST_RE.test(filepath)) return false;
   const normalized = normalizeRelGitPath(filepath)

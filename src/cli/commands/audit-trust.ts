@@ -276,7 +276,7 @@ async function runStdinJsonCli(): Promise<void> {
 }
 
 function writeDirectCliValidationError(error: string): null {
-    process.stderr.write(
+    process.stdout.write(
         `${JSON.stringify({
             success: false,
             error,

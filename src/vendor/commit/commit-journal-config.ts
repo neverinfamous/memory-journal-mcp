@@ -219,12 +219,27 @@ function readEnvProjectRegistryEntry(cwd?: string): CachedConfigEntry | undefine
   }
 }
 
-// [BOUNDARY][INVARIANT]: Static yaml parser enforces maxAliasCount: 25 to block YAML alias-expansion (billion-laughs) DoS in untrusted config files.
+// [BOUNDARY]: Static yaml parser enforces maxAliasCount: 25 to block YAML alias-expansion (billion-laughs) DoS in untrusted config files.
 function parseConfigText(cleanContent: string, effectiveConfigPath: string): unknown {
   if (YAML_CONFIG_EXT_RE.test(effectiveConfigPath)) {
     return parseYaml(cleanContent, { maxAliasCount: 25 });
   }
   return JSON.parse(cleanContent);
+}
+
+export function resolveSafeConfigPath(configPath?: string): string | undefined {
+  const trimmed = configPath?.trim();
+  if (trimmed === undefined || trimmed.length === 0) return undefined;
+  const resolved = path.resolve(trimmed);
+  try {
+    assertSafeCliPath(trimmed, 'config');
+    assertSafeCliPath(resolved, 'config');
+    return resolved;
+  } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    console.warn(`⚠️ Ignoring unsafe memory-journal config path: ${redactSensitiveText(rawMsg)}`);
+    return undefined;
+  }
 }
 
 // [INVARIANT]: 5-tier config precedence across readCachedConfigEntry/getDefaultConfigPath: configPath > PROJECT_REGISTRY > MEMORY_JOURNAL_CONFIG > repo-local cwd > global defaults.

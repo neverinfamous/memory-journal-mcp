@@ -3,7 +3,7 @@
  * [INTENT]: Deterministic O(N) Git raw-commit-object and folded `History-*` trailer parser
  * and surgical trailer replacer for `--amend` and `--rescore`.
  *
- * [BOUNDARY][INVARIANT]: Zero I/O and zero multi-token regexes. Preserves 2-space continuation
+ * [BOUNDARY]: Zero I/O and zero multi-token regexes. Preserves 2-space continuation
  * folding and `\u200B` blank-paragraph markers inside multi-line `History-Entry` trailers.
  */
 
@@ -79,6 +79,7 @@ function parseActorHeader(rawRest: string, label: string): GitActorIdentity {
   return { name, email, date };
 }
 
+// [INVARIANT]: Leading-space lines are folded Git header continuations (gpgsig/mergetag) and must be skipped so continuation payloads cannot spoof tree, parent, author, or committer headers.
 function parseCommitHeaderLine(
   line: string,
   parents: string[],
@@ -244,6 +245,7 @@ function applyParsedHistoryKey(state: MutableParsedTrailers, key: string, value:
   }
 }
 
+// [INVARIANT]: Non-History-* lines in the trailing trailer paragraph (e.g., Co-authored-by:, Signed-off-by:) are preserved in cleanMsg so --amend retains standard Git trailers while regenerating only History-* trailers.
 export function parseExistingCommitPayload(rawMessage: string): ParsedExistingCommitPayload {
   const clean = normalizeLineEndings(rawMessage).replace(/\n+$/, '');
   const lines = clean.split('\n');

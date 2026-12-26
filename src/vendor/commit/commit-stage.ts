@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fatalError, getErrorMessage } from './commit-cli-schema.js';
@@ -33,12 +33,62 @@ import {
 /** [INVARIANT]: 5-minute stale-lock threshold; keep aligned with external git-hook stale-lock cleaners. */
 const STALE_LOCK_MS = 5 * 60 * 1000;
 const GIT_STATUS_TIMEOUT_MS = 15_000;
+/** [INVARIANT]: Bounded wait for a concurrent agent's live index.lock; never deletes a fresh lock. */
+const INDEX_LOCK_RETRY_BUDGET_MS = 5_000;
+const INDEX_LOCK_CONTENTION_RE = /index\.lock'?:?\s*File exists|Unable to create '[^']*index\.lock'/i;
+const INDEX_LOCK_SLEEP_VIEW = new Int32Array(new SharedArrayBuffer(4));
+const INDEX_LOCK_STDERR_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
+
+/**
+ * [INTENT]: Run a mutating git command (`add` / `commit` / `commit --amend`), retrying with 150-300 ms jitter for up to 5 s
+ * when another process holds `.git/index.lock`, so parallel agents committing in one repo do not fail on transient contention.
+ * [SIDE-EFFECT]: Inherits stdout, captures stderr up to 64 MiB (replayed on success; attached to the thrown error when non-empty).
+ */
+export function execGitWithIndexLockRetry(
+  gitArgs: readonly string[],
+  opts: { cwd?: string | undefined; input?: string | undefined; env?: NodeJS.ProcessEnv | undefined; retryBudgetMs?: number | undefined; onRetryWait?: ((ms: number) => void) | undefined }
+): void {
+  const deadline = Date.now() + (opts.retryBudgetMs ?? INDEX_LOCK_RETRY_BUDGET_MS);
+  const wait = opts.onRetryWait ?? ((ms: number) => { Atomics.wait(INDEX_LOCK_SLEEP_VIEW, 0, 0, ms); });
+  let warned = false;
+  for (;;) {
+    const res = spawnSync('git', [...gitArgs], {
+      ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+      ...(opts.input !== undefined ? { input: opts.input } : {}),
+      ...(opts.env !== undefined ? { env: opts.env } : {}),
+      stdio: [opts.input !== undefined ? 'pipe' : 'ignore', 'inherit', 'pipe'],
+      encoding: 'utf-8',
+      maxBuffer: INDEX_LOCK_STDERR_MAX_BUFFER_BYTES,
+      shell: false,
+      windowsHide: true,
+    });
+    const stderr = typeof res.stderr === 'string' ? res.stderr : '';
+    if (res.error === undefined && res.status === 0) {
+      if (stderr.length > 0) process.stderr.write(stderr);
+      return;
+    }
+    if (res.error === undefined && INDEX_LOCK_CONTENTION_RE.test(stderr) && Date.now() < deadline) {
+      if (!warned) {
+        console.warn('⏳ git index.lock is held by another process; retrying for up to 5s...');
+        warned = true;
+      }
+      wait(150 + Math.floor(Math.random() * 150));
+      continue;
+    }
+    const detail = res.error !== undefined ? res.error.message : `git ${gitArgs[0] ?? ''} exited with code ${String(res.status)}`;
+    throw Object.assign(
+      new Error(detail, res.error !== undefined ? { cause: res.error } : undefined),
+      ...(stderr.length > 0 ? [{ stderr }] : [])
+    );
+  }
+}
 
 export interface KnownAddPathInfo {
   lstats: ReadonlyMap<string, fs.Stats | undefined>;
   realpaths: ReadonlyMap<string, string | null>;
 }
 
+// [BOUNDARY]: Uses lstatSync (skipping symlinks/non-regular files) and only unlinks index.lock older than STALE_LOCK_MS (5m), complementing execGitWithIndexLockRetry's bounded wait on live locks.
 function healStaleIndexLock(resolvedGitDir: string): void {
   const lockFile = path.join(resolvedGitDir, 'index.lock');
   const lockStats = fs.lstatSync(lockFile, { throwIfNoEntry: false });
@@ -48,9 +98,7 @@ function healStaleIndexLock(resolvedGitDir: string): void {
     try {
       fs.unlinkSync(lockFile);
       console.warn(`⚠️ AUTONOMOUS HEALING: Removed stale git index.lock (${Math.round(ageMs / 60000)}m old) in ${resolvedGitDir}`);
-    } catch {
-      // Ignore and let git surface the error if locked by an active process
-    }
+    } catch { /* Let git surface the error if locked by an active process. */ }
   }
 }
 
@@ -70,10 +118,10 @@ export function assertNoMergeRebaseConflict(resolvedGitDir: string): void {
   }
 }
 
-function resolveScratchCandidateRelPath(cwd: string, guardRoot: string, targetPath: string): string | null {
-  const fromGuardRoot = getValidatedRepoRelPath(guardRoot, targetPath);
+function resolveScratchCandidateRelPath(cwd: string, guardRoot: string, absTarget: string): string | null {
+  const fromGuardRoot = getValidatedRepoRelPath(guardRoot, absTarget);
   if (fromGuardRoot !== null) return fromGuardRoot;
-  const relFromCwd = path.relative(cwd, path.resolve(cwd, targetPath));
+  const relFromCwd = path.relative(cwd, absTarget);
   if (relFromCwd.length > 0 && !path.isAbsolute(relFromCwd)) {
     return normalizeRelGitPath(relFromCwd);
   }
@@ -90,6 +138,7 @@ function resolveSymlinkRealRelPath(
   return getValidatedRepoRelPath(repoRoot, realTarget) ?? normalizeRelGitPath(realTarget);
 }
 
+// [INVARIANT]: Resolve symlink realpaths before git add to block sensitive/scratch indirection while exempting missing-on-disk tracked scratch files so cleanup deletion commits remain allowed.
 function assertPreStageTargetsSafe(
   cwd: string,
   repoRoot: string,
@@ -100,8 +149,8 @@ function assertPreStageTargetsSafe(
   const candidateScratch: Array<{ raw: string; rel: string; missingOnDisk: boolean }> = [];
   for (const p of pathsToStage) {
     assertSafeCliPath(p, '--add');
-    const rel = resolveScratchCandidateRelPath(cwd, repoRoot, p);
     const absTarget = path.resolve(cwd, p);
+    const rel = resolveScratchCandidateRelPath(cwd, repoRoot, absTarget);
     const lstat = knownPathInfo?.lstats.has(absTarget) === true
       ? knownPathInfo.lstats.get(absTarget)
       : fs.lstatSync(absTarget, { throwIfNoEntry: false });
@@ -173,20 +222,9 @@ function stageExplicitFiles(
     }
     try {
       if (exceedsCliPathspecBudget(pathsToStage)) {
-        execFileSync('git', ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
-          input: pathsToStage.join('\0'),
-          stdio: ['pipe', 'inherit', 'inherit'],
-          cwd,
-          shell: false,
-          windowsHide: true,
-        });
+        execGitWithIndexLockRetry(['add', '--pathspec-from-file=-', '--pathspec-file-nul'], { cwd, input: pathsToStage.join('\0') });
       } else {
-        execFileSync('git', ['add', '--', ...pathsToStage], {
-          stdio: 'inherit',
-          cwd,
-          shell: false,
-          windowsHide: true,
-        });
+        execGitWithIndexLockRetry(['add', '--', ...pathsToStage], { cwd });
       }
     } catch (e) {
       fatalError(`Error adding files: ${getErrorMessage(e)}`);
@@ -250,7 +288,7 @@ function buildStatusArgsAndFilter(
   return { statusArgs, allowedRepoRelPaths };
 }
 
-// [INVARIANT][SIDE-EFFECT]: Fail-closed staging sequence — heal stale index.lock and reject merge/rebase conflicts -> run pre-stage sensitive/scratch/symlink/unmerged guards before git add -> verify final staged state via git status -z (unmerged -> hasStagedFiles -> sensitive -> scratch).
+// [INVARIANT]: Fail-closed staging sequence — heal stale index.lock and reject merge/rebase conflicts -> run pre-stage sensitive/scratch/symlink/unmerged guards before git add -> verify final staged state via git status -z (unmerged -> hasStagedFiles -> sensitive -> scratch).
 export function ensureStagedFilesWithModified(
   cwd: string,
   filesToAdd?: string[],

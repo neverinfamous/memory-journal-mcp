@@ -6,7 +6,7 @@ Path-neutral Conventional Commit CLI, pre-stage safety guards, dynamic audit-tru
 
 ```bash
 # Live bundled CLI (standalone repo)
-bun ./dist/commit.js --msg "feat(scope): summary" --impact 0.5 --history "Why this change was made" --journal --session-id <id> --add src/file.ts
+node ./dist/commit.js --msg "feat(scope): summary" --impact 0.5 --history "Why this change was made" --journal --session-id <id> --add src/file.ts
 
 # Unbuilt source CLI (local development)
 bun ./bin/commit.ts --help
@@ -24,9 +24,9 @@ bun ./bin/commit.ts --help
 - `commit-stage.ts` — Explicit `--add` validation, conflict scanning, and `ensureStagedFilesWithModified()`.
 - `commit-audit-trust.ts` — Queries `memory-journal-mcp` `audit-trust --stdin-json` to compute staged SHA-ancestry `--confidence`.
 - `commit-changelog-advisory.ts` — Emits `CHANGELOG ADVISORY` (or fails pre-stage under `--strict-impact` / `COMMIT_STRICT_IMPACT=1`) when non-breaking `feat`/`perf` commits have `--impact < 0.4`.
-- `commit-rewrite-flows.ts` — Cohesive `--amend` and `--rescore` orchestration flows extracted from `commit.ts`.
+- `commit-rewrite-flows.ts` — Cohesive `--amend` and `--rescore` orchestration flows.
 - `commit-rewrite.ts` — Safe local-only `--amend` (tip commit) and zero-shell `git commit-tree` + atomic CAS `git update-ref` `--rescore <sha>` engine.
-- `commit-trailers.ts` — Deterministic $O(N)$ raw commit object and folded `History-*` trailer (`\u200B` continuation) parser and surgical trailer replacer.
+- `commit-trailers.ts` — Deterministic O(N) raw commit object and folded `History-*` trailer (`\u200B` continuation) parser and surgical trailer replacer.
 - `commit-test-receipts.ts` — Promotes validated `<gitCommonDir>/info/test-receipts.jsonl` entries to the new `HEAD` SHA.
 - `commit-journal.ts` — Generates structured commit history trailers and dispatches journal creation.
 - `commit-journal-remap.ts` — Synchronizes rewritten commit SHAs across `memory_journal` and `audit_runs` via `commit-remap.js --stdin-json`.

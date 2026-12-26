@@ -51,6 +51,7 @@ function stripAnsiAndControlChars(raw: string, maxLen?: number): string {
       continue;
     }
     out += raw[i] ?? '';
+    // [INVARIANT]: Stop at maxLen + 1 ('>', not '>=') so sanitizeEchoedCliValue and sanitizeCliDiagnosticLine detect truncation via stripped.length > maxLen and append '...'.
     if (maxLen !== undefined && out.length > maxLen) break;
   }
   return out;
@@ -111,7 +112,7 @@ export function resolveCommitInvocationLabel(argv1: string | undefined = process
     return 'pnpm exec tsx scripts/commit.ts';
   }
   if (normalized.endsWith('/dist/commit.js')) {
-    return 'bun dist/commit.js';
+    return 'node dist/commit.js';
   }
   if (normalized.endsWith('/bin/commit.ts')) {
     return 'bun bin/commit.ts';
@@ -203,12 +204,12 @@ Options:
   --journal              Automatically create a memory journal entry for this commit (auto-populates file anchors).
   --journal-project <id> Specify the project ID for the journal entry (auto-resolved from projectRegistry if omitted).
   --session-id <id>      Conversation/session ID to attach to the automated journal entry.
-  --tags <tag>           Add tag(s) to the automated journal entry (alias: --tag; repeatable or comma-separated; max 100 chars/tag).
+  --tags <tag>           Add tag(s) to the automated journal entry (alias: --tag; repeatable, comma-, or whitespace-separated; strips outer brackets/quotes; max 100 chars/tag).
   --relate <id[:type]>   Link commit journal entry to an existing entry (e.g. '14653:evolves_from'; repeatable/comma-separated; aliases resolves/depends_on/relates_to/related_to/builds_on supported).
   --no-auto-link         Disable frontmatter auto_link: true heuristic linking in the automated journal entry.
   --dry-run-links        Forward --dry-run-links to memory-journal-mcp entry create (preview suggested_links without persisting).
   --amend                Amend the local unpushed tip commit (reuses HEAD message/history when omitted; updates journal/audit SHAs).
-  --rescore <sha>        Rewrite History-Impact (and optional --category) on a local unpushed commit via zero-shell Git plumbing.
+  --rescore <sha>        Rewrite History-Impact (and optional --category) on a local unpushed commit via zero-shell Git plumbing (7-40 hex SHA; allows only --cwd/--strict-impact/--category/--impact/--journal-project).
   --strict-impact        Fail pre-commit when a non-breaking feat/perf commit is scored below 0.4 (env: COMMIT_STRICT_IMPACT=1).
   --help                 Show this help message.
   

@@ -214,6 +214,7 @@ export function hasExplicitValidationArg(args: CliArgs): boolean {
 
 interface RescoreExclusivityCandidate {
   readonly amend: boolean;
+  readonly journal: boolean;
   readonly msg?: string | undefined;
   readonly add?: readonly string[] | undefined;
   readonly 'add-file'?: string | undefined;
@@ -233,6 +234,7 @@ interface RescoreExclusivityCandidate {
 function validateRescoreExclusivity(data: RescoreExclusivityCandidate, ctx: z.RefinementCtx): void {
   const checks: ReadonlyArray<readonly [string, boolean]> = [
     ['amend', data.amend],
+    ['journal', data.journal],
     ['msg', data.msg !== undefined],
     ['add', data.add !== undefined && data.add.length > 0],
     ['add-file', data['add-file'] !== undefined],

@@ -1,4 +1,6 @@
 // @ts-nocheck
+// [INTENT]: Windows executable/shim discovery helper preferring native .exe before .cmd/.bat batch shims that require cmd.exe escaping.
+// [BOUNDARY]: Rejects relative PATH/env directories via path.isAbsolute to prevent repo-local binary hijacking.
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 

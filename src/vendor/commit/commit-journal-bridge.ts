@@ -9,6 +9,7 @@ import {
   readMemoryJournalRegistry,
   readMemoryJournalRegistryWithDir,
   readNormalizedMemoryJournalRegistry,
+  resolveSafeConfigPath,
   type NormalizedRegistryEntry,
   type ProjectRegistry,
   type ProjectRegistryEntry,
@@ -59,6 +60,7 @@ function resolveRegistryMemoryJournalCli(configPath?: string): string | null {
   return isTrustedPackageCli(cliPath, mjDir) ? cliPath : null;
 }
 
+// [BOUNDARY]: Vendored layout depth contract — <pkgDir>/{dist,src}/vendor/commit/ resolves ../../cli.js for built vendoring or <pkgDir>/dist/cli.js for source vendoring.
 function resolveSelfPackagedCli(): string | null {
   const selfDir = path.dirname(fileURLToPath(import.meta.url));
   const selfBase = path.basename(selfDir).toLowerCase();
@@ -159,7 +161,7 @@ export function resolveMemoryJournalCli(
   return { command: 'memory-journal-mcp', prefixArgs: [] };
 }
 
-// [BOUNDARY][INVARIANT]: Dynamic import() requires non-symlink intermediate dirs (dist/cli/commands), verified memory-journal package ownership, and triple realpath containment.
+// [BOUNDARY]: Dynamic import() requires non-symlink intermediate dirs (dist/cli/commands), verified memory-journal package ownership, and triple realpath containment.
 function resolveInProcessCommandModule(
   resolvedCli: { command: string; prefixArgs: string[] },
   scriptFilename: string
@@ -264,9 +266,7 @@ export async function tryCreateJournalEntryInProcess(
   // [SIDE-EFFECT]: Non-reentrant process-global chdir/env/exitCode mutation held across await createInProcess; delete PROJECT_REGISTRY so explicit configPath wins.
   const prevCwd = process.cwd();
   const prevExitCode = process.exitCode;
-  const trimmedConfig = configPath?.trim();
-  const hasExplicitConfig = trimmedConfig !== undefined && trimmedConfig.length > 0;
-  const resolvedConfigPath = hasExplicitConfig ? path.resolve(trimmedConfig) : undefined;
+  const resolvedConfigPath = resolveSafeConfigPath(configPath);
   const prevConfigEnv = process.env['MEMORY_JOURNAL_CONFIG'];
   const prevRegistryEnv = process.env['PROJECT_REGISTRY'];
   const targetCwd = path.resolve(cwd);
@@ -295,7 +295,7 @@ export async function tryCreateJournalEntryInProcess(
     return true;
   } finally {
     process.exitCode = prevExitCode;
-    if (hasExplicitConfig) {
+    if (resolvedConfigPath !== undefined) {
       if (prevConfigEnv !== undefined) process.env['MEMORY_JOURNAL_CONFIG'] = prevConfigEnv;
       else delete process.env['MEMORY_JOURNAL_CONFIG'];
       if (prevRegistryEnv !== undefined) process.env['PROJECT_REGISTRY'] = prevRegistryEnv;
@@ -317,8 +317,7 @@ export async function persistJournalEntryFile(
   dryRunLinks?: boolean,
   configPath?: string
 ): Promise<void> {
-  const trimmedConfig = configPath?.trim();
-  const effectiveConfig = trimmedConfig !== undefined && trimmedConfig.length > 0 ? path.resolve(trimmedConfig) : undefined;
+  const effectiveConfig = resolveSafeConfigPath(configPath);
   const resolvedCli = resolveMemoryJournalCli(cwd, effectiveConfig);
   const inProcessModule = typeof process.versions['bun'] === 'undefined' ? resolveInProcessEntryModule(resolvedCli) : null;
   const ranInProcess =

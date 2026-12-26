@@ -1,9 +1,9 @@
 // @ts-nocheck
 import { CONVENTIONAL_COMMIT_REGEX } from './commit-cli-normalize.js';
 
-// [INTENT] Pure advisory & opt-in strict check: warn (or fail under --strict-impact / COMMIT_STRICT_IMPACT=1) when a user-visible feat/perf commit is scored below the CHANGELOG impact cutoff.
-// [INVARIANT] CHANGELOG_MIN_IMPACT (0.4) mirrors the downstream release-notes omission cutoff and is locked by tests/commit-changelog-advisory.test.ts.
-// [BOUNDARY] Zero filesystem/subprocess I/O and zero free-text or env-value echo: messages contain only the type, numeric impact, and fixed guidance.
+// [INTENT]: Pure advisory & opt-in strict check: warn (or fail under --strict-impact / COMMIT_STRICT_IMPACT=1) when a user-visible feat/perf commit is scored below the CHANGELOG impact cutoff.
+// [INVARIANT]: CHANGELOG_MIN_IMPACT (0.4) mirrors the downstream release-notes omission cutoff and is locked by tests/commit-changelog-advisory.test.ts.
+// [BOUNDARY]: Zero filesystem/subprocess I/O and zero free-text or env-value echo: messages contain only the type, numeric impact, and fixed guidance.
 
 export const CHANGELOG_MIN_IMPACT = 0.4;
 
@@ -61,7 +61,7 @@ export function parseStrictImpactEnv(raw: string | undefined = process.env['COMM
 }
 
 /**
- * [AGENT-HINT] Returns an advisory string, or null when no warning applies.
+ * [AGENT-HINT]: Returns an advisory string, or null when no warning applies.
  * fix/security are never filtered, refactor/revert are internal by design, and breaking commits bypass the filter.
  */
 export function getChangelogImpactAdvisory(input: ChangelogAdvisoryInput): string | null {

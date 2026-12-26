@@ -3,7 +3,7 @@
  * [INTENT]: Safe local-only Git history rewrite helpers for `--amend` (tip commit) and
  * `--rescore <sha>` (zero-shell `git commit-tree` + atomic CAS `git update-ref` trailer edit).
  *
- * [BOUNDARY][INVARIANT]: 100% zero-shell (`shell: false`, `windowsHide: true`). Never invokes
+ * [BOUNDARY]: 100% zero-shell (`shell: false`, `windowsHide: true`). Never invokes
  * `git filter-branch`. Batches commit-object reads and tree-hash checks via `git cat-file --batch`
  * (`O(1)` probe spawns). Fails closed on pushed (`refs/remotes/*`), tagged (`refs/tags/*`),
  * sibling-branch-shared (`refs/heads/*`), merge (`> 1` parent), or GPG-signed (`gpgsig`/`mergetag`)
@@ -17,8 +17,8 @@ import { anyPathTargetsDir, exceedsCliPathspecBudget } from './commit-git-paths.
 import { findUnmergedPaths } from './commit-git-queries.js';
 import type { CommitCategory } from './commit-journal.js';
 import type { CommitShaMapping } from './commit-journal-remap.js';
-import { cleanupPrivateTempDir, createPrivateTempFile } from './commit-security.js';
-import { hasMergeRebaseConflictState } from './commit-stage.js';
+import { cleanupPrivateTempDir, createPrivateTempFile, readBoundedFdUtf8 } from './commit-security.js';
+import { execGitWithIndexLockRetry, hasMergeRebaseConflictState } from './commit-stage.js';
 import { getSanitizedGitEnv } from './commit-test-receipts.js';
 import {
   parseExistingCommitPayload,
@@ -42,6 +42,7 @@ const REWRITE_GIT_ENV_OVERRIDE_RE =
   /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/i;
 const AMEND_MSG_PREFIX = 'commit-amend-';
 
+// [BOUNDARY]: Fail closed before getSanitizedGitEnv() strips GIT_* overrides so --amend/--rescore cannot silently rewrite cwd instead of the caller's intended repo.
 function assertNoRewriteGitEnvOverrides(): void {
   for (const [key, val] of Object.entries(process.env)) {
     if (REWRITE_GIT_ENV_OVERRIDE_RE.test(key) && val !== undefined && val.trim().length > 0) {
@@ -128,7 +129,7 @@ function resolveSymbolicBranchRef(cwd: string, resolvedGitDir: string | null): s
       const headFile = path.join(resolvedGitDir, 'HEAD');
       const st = fs.lstatSync(headFile, { throwIfNoEntry: false });
       if (st !== undefined && !st.isSymbolicLink() && st.isFile() && st.size <= 4096) {
-        const raw = fs.readFileSync(headFile, 'utf8').trim();
+        const raw = readBoundedFdUtf8(headFile, st, 4096).trim();
         if (raw.startsWith('ref: refs/heads/')) {
           return raw.slice('ref: '.length).trim();
         }
@@ -200,24 +201,18 @@ export function executeAmendCommit(options: {
       (onlyFiles !== undefined && onlyFiles.length > 0 && anyPathTargetsDir(options.cwd, onlyFiles, options.repoRoot));
     if (onlyFiles !== undefined && onlyFiles.length > 0 && !targetsRoot && exceedsCliPathspecBudget(onlyFiles)) {
       commitArgs.push('--only', '--pathspec-from-file=-', '--pathspec-file-nul');
-      execFileSync('git', commitArgs, {
-        input: onlyFiles.join('\0'),
-        stdio: ['pipe', 'inherit', 'inherit'],
+      execGitWithIndexLockRetry(commitArgs, {
         cwd: options.cwd,
         env: sanitizedEnv,
-        shell: false,
-        windowsHide: true,
+        input: onlyFiles.join('\0'),
       });
     } else {
       if (onlyFiles !== undefined && onlyFiles.length > 0 && !targetsRoot) {
         commitArgs.push('--only', '--', ...onlyFiles);
       }
-      execFileSync('git', commitArgs, {
-        stdio: 'inherit',
+      execGitWithIndexLockRetry(commitArgs, {
         cwd: options.cwd,
         env: sanitizedEnv,
-        shell: false,
-        windowsHide: true,
       });
     }
   } finally {
@@ -379,6 +374,7 @@ function verifyRewrittenTreesBatch(
   }
 }
 
+// [INVARIANT]: All rewritten commit objects are created via git commit-tree (bounded by MAX_RESCORE_COMMITS = 50; intentionally chosen over git fast-import to reuse orig.treeSha verbatim with zero ref mutation prior to verification) and verified for tree-hash invariance (verifyRewrittenTreesBatch) before the atomic CAS git update-ref, so mid-range failures leave HEAD and the working tree untouched.
 export function executeRescorePlan(cwd: string, plan: PreparedRescorePlan): {
   readonly newHeadSha: string;
   readonly mappings: readonly CommitShaMapping[];

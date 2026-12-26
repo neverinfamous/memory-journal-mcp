@@ -84,7 +84,7 @@ export function assertSafeCliPath(rawPath: string, flagName: string): void {
   }
 }
 
-// [INVARIANT][AGENT-HINT]: SENSITIVE_PATH_FAST_RE must remain a superset of every downstream rule, and path segments strip Win32 trailing dots/spaces so new secret patterns cannot be silently bypassed.
+// [INVARIANT]: SENSITIVE_PATH_FAST_RE must remain a superset of every downstream rule, and path segments strip Win32 trailing dots/spaces so new secret patterns cannot be silently bypassed.
 export function isSensitiveRepoPath(filepath: string): boolean {
   if (!SENSITIVE_PATH_FAST_RE.test(filepath)) return false;
   const normalizedSegments = filepath
@@ -228,7 +228,7 @@ export function readBoundedFdUtf8(filePath: string, knownLstat: fs.Stats, maxByt
   }
 }
 
-// [BOUNDARY][INVARIANT]: Validates isSensitiveRepoPath across resolvedPath, canonicalTarget (symlinked parent + original basename), and realTarget before O_NOFOLLOW + (dev, ino) TOCTOU verification in readBoundedFdUtf8.
+// [BOUNDARY]: Validates isSensitiveRepoPath across resolvedPath, canonicalTarget (symlinked parent + original basename), and realTarget before O_NOFOLLOW + (dev, ino) TOCTOU verification in readBoundedFdUtf8.
 function readBoundedRegularFile(
   resolvedPath: string,
   flagName: string,
@@ -297,6 +297,7 @@ function recordStagedEntry(
   else if (indexStatus !== 'D' && isSensitiveRepoPath(filepath)) stagedSensitiveFiles.push(filepath);
 }
 
+// [INVARIANT]: allowedRepoRelPaths keys must be pre-normalized POSIX repo-relative paths (lowercased on win32) so staged entries are not silently excluded from stagedFiles or scratch/sensitive guards.
 export function parseStagedStatus(
   status: string,
   isScratchPath: (filepath: string) => boolean,

@@ -1,7 +1,6 @@
 // @ts-nocheck
 /**
- * [INTENT]: Cohesive `--amend` and `--rescore` orchestration flows extracted from `src/commit.ts`
- * to keep both modules well below the 450-line repository budget.
+ * [INTENT]: Local unpushed `--amend` and `--rescore` orchestration flows with receipt promotion and journal/audit SHA remapping.
  * [BOUNDARY]: Acyclic dependency — receives `resolveHistoryContent` from `commit.ts` via parameter.
  */
 import { resolveDynamicCommitConfidence } from './commit-audit-trust.js';
@@ -120,6 +119,7 @@ export async function runRescoreFlow(
   if (advisory !== null) console.warn(advisory);
 }
 
+// [INVARIANT]: Preserve existing confidence on metadata-only amends unless recovering from existingValidation === 'failed' (which forced confidence to 0 and must recompute across HEAD union staged files).
 async function resolveAmendConfidence(options: {
   readonly args: CliArgs;
   readonly cwd: string;
@@ -189,6 +189,7 @@ export async function runAmendFlow(
   const effectiveJournal = args.journal || headInfo.payload.journal;
   const effectiveSignificance = normalizeAmendSignificance(effectiveJournal, args.significance ?? headInfo.payload.significance);
   const addTargetsRepoRoot = args.add !== undefined && args.add.length > 0 ? anyPathTargetsDir(cwd, args.add, repoRoot) : false;
+  // [INVARIANT]: enforceImpactPolicy runs above so rejected amends never mutate .git/index; allowEmptyIndex=true permits metadata-only amends without newly staged files.
   const { stagedFiles, stagedModifiedFiles } = ensureStagedFilesWithModified(
     cwd, args.add, staging.knownStagedDeletions, staging.checkedNotStagedDeletions, resolvedGitDir, repoRoot, staging.knownPathInfo, addTargetsRepoRoot, true
   );
@@ -211,6 +212,7 @@ export async function runAmendFlow(
   const newSha = executeAmendCommit({
     headerAndMsg: effectiveMsg, historyTrailers: body, cwd, repoRoot, onlyFiles: args.add, addTargetsRepoRoot,
   });
+  // [SIDE-EFFECT]: Always remap existing journal/audit SHAs when HEAD changes; create a new journal entry only if --journal is active and no target entry was remapped (prevents duplicates).
   if (newSha !== headInfo.headSha) {
     promoteTestReceiptsAfterCommit({ cwd, repoRoot, parentSha: headInfo.headSha, newHeadSha: newSha, resolvedGitDir });
     const finalFiles = extractCommittedFiles(newSha, cwd, 25);

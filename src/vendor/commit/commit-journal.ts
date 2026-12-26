@@ -437,7 +437,7 @@ export async function createJournalEntry(
       cleanupPrivateTempDir(journalDir);
     }
   } catch (e: unknown) {
-    // [INVARIANT][SIDE-EFFECT]: Intentionally soft-fail after the git commit has already succeeded — log the error and return void instead of rejecting.
+    // [INVARIANT]: Intentionally soft-fail after the git commit has already succeeded — log the error and return void instead of rejecting.
     console.error(`\n⚠️ Failed to create journal entry: ${formatError(e)}`);
   }
 }

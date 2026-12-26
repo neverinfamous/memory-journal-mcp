@@ -14,6 +14,7 @@ import {
   isGlobTarget,
   readBoundedAddFile,
   redactSensitiveText,
+  tryRealpath,
 } from './commit-security.js';
 
 export const CANONICAL_RELATION_TYPES = [
@@ -143,14 +144,33 @@ export function resolveAddFilePaths(addFile: string, cwd: string, repoRoot?: str
   }
   const paths = parseAddFilePaths(raw);
   const fold = (s: string): string => (process.platform === 'win32' ? s.toLowerCase() : s);
-  const foldedCwd = fold(path.resolve(cwd));
-  const foldedRoot = repoRoot !== undefined ? fold(path.resolve(repoRoot)) : null;
+  const resolvedCwd = path.resolve(cwd);
+  const foldedCwd = fold(resolvedCwd);
+  const realCwd = tryRealpath(resolvedCwd);
+  const foldedRealCwd = realCwd !== null ? fold(realCwd) : null;
+  const resolvedRoot = repoRoot !== undefined ? path.resolve(repoRoot) : null;
+  const foldedRoot = resolvedRoot !== null ? fold(resolvedRoot) : null;
+  const realRoot = resolvedRoot !== null ? tryRealpath(resolvedRoot) : null;
+  const foldedRealRoot = realRoot !== null ? fold(realRoot) : null;
   for (const p of paths) {
-    const absTarget = fold(path.resolve(cwd, p));
+    const resolvedTarget = path.resolve(cwd, p);
+    const absTarget = fold(resolvedTarget);
     const relCwd = path.relative(foldedCwd, absTarget);
     const relRoot = foldedRoot !== null ? path.relative(foldedRoot, absTarget) : null;
     if (relCwd === '' || relCwd === '.' || relRoot === '' || relRoot === '.' || isGlobTarget(p)) {
       fatalError(`Refusing wildcard or root target '${p}' in --add-file. List explicit file paths only.`);
+    }
+    const targetStat = fs.lstatSync(resolvedTarget, { throwIfNoEntry: false });
+    if (targetStat !== undefined && (targetStat.isSymbolicLink() || targetStat.isDirectory())) {
+      const realTarget = tryRealpath(resolvedTarget);
+      const foldedRealTarget = realTarget !== null ? fold(realTarget) : null;
+      if (
+        foldedRealTarget !== null &&
+        ((foldedRealCwd !== null && foldedRealTarget === foldedRealCwd) ||
+          (foldedRealRoot !== null && foldedRealTarget === foldedRealRoot))
+      ) {
+        fatalError(`Refusing wildcard or root target '${p}' in --add-file. List explicit file paths only.`);
+      }
     }
   }
   return paths;
@@ -167,6 +187,7 @@ function matchKeywordPrefix(firstLine: string): string {
   return `chore: ${firstLine}`;
 }
 
+// [INVARIANT]: Return oversized, control-char, >512-char subject, or empty-subject messages unhealed so downstream Zod refinements emit exact validation errors instead of masking them with 'chore:'.
 export function normalizeCommitMsg(val: unknown): unknown {
   if (typeof val !== 'string') return val;
   if (val.length > MAX_MSG_BYTES || hasDisallowedControlChars(val)) return val;
@@ -208,10 +229,15 @@ export function normalizeCommitMsg(val: unknown): unknown {
   return trimmed;
 }
 
+function buildRelateOverflowSentinel(): Array<{ targetId: number; relationType: 'references' }> {
+  // [INVARIANT]: Return a synthetic MAX_ARRAY_ITEMS + 1 sentinel array so downstream Zod .max(MAX_ARRAY_ITEMS) emits a single overflow error instead of per-item type errors or silent truncation.
+  return Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => ({ targetId: 1, relationType: 'references' }));
+}
+
 export function normalizeRelateSpecs(val: unknown): unknown {
   if (val === undefined) return undefined;
   const rawItems = Array.isArray(val) ? val : [val];
-  if (rawItems.length > MAX_ARRAY_ITEMS) return rawItems;
+  if (rawItems.length > MAX_ARRAY_ITEMS) return buildRelateOverflowSentinel();
   const specs: unknown[] = [];
   let totalChars = 0;
   for (const item of rawItems) {
@@ -222,8 +248,7 @@ export function normalizeRelateSpecs(val: unknown): unknown {
     }
     totalChars += item.length;
     if (totalChars > MAX_HISTORY_BYTES) {
-      // [INVARIANT]: Return a synthetic MAX_ARRAY_ITEMS + 1 sentinel array on byte-budget overflow so downstream Zod .max(MAX_ARRAY_ITEMS) rejects instead of silently truncating.
-      return Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => ({ targetId: 1, relationType: 'references' }));
+      return buildRelateOverflowSentinel();
     }
     for (const token of item.split(',')) {
       const clean = token.trim();

@@ -38,7 +38,7 @@ const ReceiptSchema = z
   })
   .strict();
 
-// [BOUNDARY][INVARIANT]: Sanitizes Git subprocesses (receipt probes and --amend/--rescore commands) by stripping GIT_* repo/config overrides and forcing GIT_OPTIONAL_LOCKS=0, GIT_TERMINAL_PROMPT=0, GIT_CONFIG_NOSYSTEM=1, and GIT_NO_REPLACE_OBJECTS=1 to prevent repo redirection, config injection, replace-object spoofing, prompts, and index.lock contention.
+// [BOUNDARY]: Sanitizes Git subprocesses (receipt probes and --amend/--rescore commands) by stripping GIT_* repo/config overrides and forcing GIT_OPTIONAL_LOCKS=0, GIT_TERMINAL_PROMPT=0, GIT_CONFIG_NOSYSTEM=1, and GIT_NO_REPLACE_OBJECTS=1 to prevent repo redirection, config injection, replace-object spoofing, prompts, and index.lock contention.
 export function getSanitizedGitEnv(): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(process.env)) {
@@ -233,6 +233,14 @@ function hasForbiddenDirtyKey(rawObj: unknown): boolean {
   return false;
 }
 
+function tryUnlinkBestEffort(filePath: string): void {
+  try {
+    fs.unlinkSync(filePath);
+  } catch {
+    /* best-effort temp cleanup */
+  }
+}
+
 function tryCompactLedgerAtomically(
   ledgerPath: string,
   expectedStat: { dev: number; ino: number; size: number },
@@ -257,14 +265,14 @@ function tryCompactLedgerAtomically(
       currentStat.size === expectedStat.size;
     if (!snapshotStillCurrent) {
       // Concurrent writer changed the ledger since snapshot; discard compaction temp and fall back to O_APPEND.
-      try { fs.unlinkSync(tmpPath); } catch { /* best-effort temp cleanup */ }
+      tryUnlinkBestEffort(tmpPath);
       return 'fallback';
     }
     fs.renameSync(tmpPath, ledgerPath);
     return 'compacted';
   } catch (err: unknown) {
     if (!isNodeErrorCode(err, 'EEXIST')) {
-      try { fs.unlinkSync(tmpPath); } catch { /* best-effort temp cleanup */ }
+      tryUnlinkBestEffort(tmpPath);
     }
     return 'failed';
   }

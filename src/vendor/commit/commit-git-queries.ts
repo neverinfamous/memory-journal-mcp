@@ -157,7 +157,7 @@ function collectScratchHitsFromStatus(stdout: string, seen: Set<string>, scratch
   }
 }
 
-// [INTENT][INVARIANT]: Despite its name, guards both scratch and sensitive paths in directory/glob targets while skipping 'D' deletions so tracked secrets/scratch files can still be deleted.
+// [INVARIANT]: Despite its name, guards both scratch and sensitive paths in directory/glob targets while skipping 'D' deletions so tracked secrets/scratch files can still be deleted.
 export function findScratchInDirOrGlobTargets(cwd: string, targetPaths: readonly string[]): string[] {
   const targets: string[] = [];
   for (const p of targetPaths) {
@@ -180,7 +180,7 @@ export function findScratchInDirOrGlobTargets(cwd: string, targetPaths: readonly
     });
     if (res.error !== undefined || res.status !== 0 || typeof res.stdout !== 'string') {
       const detail = res.error?.message || (typeof res.stderr === 'string' ? res.stderr.trim() : '') || `exit ${String(res.status)}`;
-      throw new Error(`Failed pre-stage status check in '${cwd}': ${detail}`);
+      throw new Error(`Failed pre-stage status check in '${cwd}': ${redactSensitiveText(detail)}`);
     }
     collectScratchHitsFromStatus(res.stdout, seen, scratchHits);
   }
@@ -202,7 +202,7 @@ export function findUnmergedPaths(cwd: string): string[] {
   });
   if (res.error !== undefined || res.status !== 0 || typeof res.stdout !== 'string') {
     const detail = res.error?.message || (typeof res.stderr === 'string' ? res.stderr.trim() : '') || `exit ${String(res.status)}`;
-    throw new Error(`Failed unmerged index check in '${cwd}': ${detail}`);
+    throw new Error(`Failed unmerged index check in '${cwd}': ${redactSensitiveText(detail)}`);
   }
   if (res.stdout.length === 0) return [];
   const unmerged = new Set<string>();

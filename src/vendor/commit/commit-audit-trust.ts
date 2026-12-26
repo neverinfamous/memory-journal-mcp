@@ -1,12 +1,12 @@
 // @ts-nocheck
 import { spawnSync } from 'node:child_process';
-import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import {
   resolveInProcessAuditTrustModule,
   resolveMemoryJournalCli,
 } from './commit-journal-bridge.js';
+import { resolveSafeConfigPath } from './commit-journal-config.js';
 import {
   resolveJournalTarget,
   type ResolvedJournalTarget,
@@ -70,7 +70,11 @@ export async function runAuditTrustInProcessProbe(
     }
     const rawResult = await resolver(request);
     const parsed = stagedAuditTrustResultSchema.safeParse(rawResult);
-    return parsed.success ? parsed.data.trustScore : null;
+    if (!parsed.success) {
+      console.warn('⚠️ Dynamic audit-trust in-process probe returned invalid payload; falling back to default confidence.');
+      return null;
+    }
+    return parsed.data.trustScore;
   } catch (err: unknown) {
     const rawMsg = err instanceof Error ? err.message : String(err);
     console.warn(`⚠️ Dynamic audit-trust in-process probe failed; falling back to default confidence: ${redactSensitiveText(rawMsg)}`);
@@ -111,12 +115,17 @@ export function runAuditTrustSubprocessProbe(
     }
     const trimmed = res.stdout.trim();
     if (trimmed.length === 0) {
+      console.warn('⚠️ Dynamic audit-trust subprocess probe returned empty output; falling back to default confidence.');
       return null;
     }
     const lastLine = trimmed.split('\n').pop() ?? trimmed;
     const rawJson: unknown = JSON.parse(lastLine);
     const parsed = stagedAuditTrustResultSchema.safeParse(rawJson);
-    return parsed.success ? parsed.data.trustScore : null;
+    if (!parsed.success) {
+      console.warn('⚠️ Dynamic audit-trust subprocess probe returned invalid payload; falling back to default confidence.');
+      return null;
+    }
+    return parsed.data.trustScore;
   } catch (err: unknown) {
     const rawMsg = err instanceof Error ? err.message : String(err);
     console.warn(`⚠️ Dynamic audit-trust subprocess probe failed; falling back to default confidence: ${redactSensitiveText(rawMsg)}`);
@@ -147,9 +156,7 @@ export async function resolveDynamicCommitConfidence(
   if (options.validation === 'failed') {
     return 0;
   }
-  const trimmedConfig = options.configPath?.trim();
-  const effectiveConfig =
-    trimmedConfig !== undefined && trimmedConfig.length > 0 ? path.resolve(trimmedConfig) : undefined;
+  const effectiveConfig = resolveSafeConfigPath(options.configPath);
   const target = options.resolvedTarget ?? resolveJournalTarget(options.cwd, undefined, effectiveConfig);
   if (
     target.conflictReason !== undefined ||

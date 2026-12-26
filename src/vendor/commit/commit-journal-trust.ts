@@ -159,6 +159,7 @@ export function resolveCachedDirRealpath(dirPath: string): string | null {
     dirRealpathCache.delete(abs);
     return null;
   }
+  // [INVARIANT]: Bypass dirRealpathCache for symlinks (retargetable without stat change) and ino <= 0 (virtual/network filesystems where (mtimeMs, ino) cannot reliably detect directory replacement).
   if (st.isSymbolicLink() || !st.isDirectory() || st.ino <= 0) {
     dirRealpathCache.delete(abs);
     return tryRealpath(abs);

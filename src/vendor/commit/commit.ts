@@ -48,6 +48,7 @@ import {
 import {
   ensureStagedFiles,
   ensureStagedFilesWithModified,
+  execGitWithIndexLockRetry,
   resolveExplicitAddPaths,
 } from './commit-stage.js';
 import {
@@ -83,12 +84,12 @@ function executeCommit(
     const targetsRoot = addTargetsRepoRootArg ?? (onlyFiles !== undefined && onlyFiles.length > 0 && anyPathTargetsDir(absCwd, onlyFiles, isolationRoot));
     if (onlyFiles && !targetsRoot && exceedsCliPathspecBudget(onlyFiles)) {
       commitArgs.push('--only', '--pathspec-from-file=-', '--pathspec-file-nul');
-      execFileSync('git', commitArgs, { input: onlyFiles.join('\0'), stdio: ['pipe', 'inherit', 'inherit'], cwd, shell: false, windowsHide: true });
+      execGitWithIndexLockRetry(commitArgs, { cwd, input: onlyFiles.join('\0') });
     } else {
       if (onlyFiles && onlyFiles.length > 0 && !targetsRoot) {
         commitArgs.push('--only', '--', ...onlyFiles);
       }
-      execFileSync('git', commitArgs, { stdio: 'inherit', cwd, shell: false, windowsHide: true });
+      execGitWithIndexLockRetry(commitArgs, { cwd });
     }
   } finally {
     cleanupPrivateTempDir(msgDir);
@@ -110,6 +111,7 @@ function executeCommit(
 let didRunCliMain = false;
 let didAutoRunCli = false;
 
+// [SIDE-EFFECT]: Mutates args['no-history'] = true when --history-file is missing or resolves to empty content; callers (including runAmendFlow) rely on this in-place flag update.
 function resolveHistoryContent(args: CliArgs, cwd: string): string {
   let historyContent = args.history ? args.history.replace(/^\uFEFF/, '') : '';
   const historyFile = args['history-file'];
@@ -169,6 +171,7 @@ function resolveWorkingContext(args: CliArgs): {
   if (hasGitEnvOverride) cwd = normalizeAddPathForGit(cwd, repoRoot, '.');
 
   const staging: StagedAddContext = {};
+  // [SIDE-EFFECT]: Mutates args.add in-place with resolved --add and --add-file paths; noSpaceSplitPaths exempts --add-file lines from space-split recovery.
   const addFilePaths = args['add-file'] !== undefined ? resolveAddFilePaths(args['add-file'], cwd, repoRoot) : [];
   const noSpaceSplitPaths = addFilePaths.length > 0 ? new Set(addFilePaths) : undefined;
   const rawAdd = [...(args.add ?? []), ...addFilePaths];
@@ -221,13 +224,14 @@ export async function main(rawArgv?: readonly string[]): Promise<void> {
     const resolvedArgs = { ...args, confidence: resolvedConfidence };
     const body = generateHistoryEntry(resolvedArgs, type, historyContent, cwd, resolvedJournalTarget);
     if (advisory !== null) console.warn(advisory);
+    // [INVARIANT]: Capture pre-commit HEAD before executeCommit advances it so promoteTestReceiptsAfterCommit matches receipts recorded against the parent SHA.
     const parentSha = hasTestReceiptsLedger(cwd, resolvedGitDir) ? resolveCurrentHeadSha(cwd) : null;
     const sha = executeCommit(commitMsg, body, cwd, args.add, repoRoot, addTargetsRepoRoot);
     if (parentSha !== null) {
       promoteTestReceiptsAfterCommit({ cwd, repoRoot, parentSha, newHeadSha: sha, resolvedGitDir });
     }
     await createJournalEntry(sha, commitMsg, resolvedArgs, historyContent, cwd, getErrorMessage, stagedFiles.length > 0 ? stagedFiles : undefined, resolvedJournalTarget);
-    // [AGENT-HINT] Re-emit last so tailed output (e.g. Select -Last 1) still surfaces the advisory.
+    // [AGENT-HINT]: Re-emit last so tailed output (e.g. Select -Last 1) still surfaces the advisory.
     if (advisory !== null) console.warn(advisory);
   } catch (error) {
     if (error instanceof Error && error.stack) console.error(redactSensitiveText(error.stack));
@@ -235,11 +239,27 @@ export async function main(rawArgv?: readonly string[]): Promise<void> {
   }
 }
 
-// [INVARIANT] Single-entry bundle latch: didAutoRunCli prevents dist/commit.js from running main() twice across bin/commit.ts and shouldAutoRunMain(), while direct main(rawArgv) calls remain repeatable in tests and set didRunCliMain to block later auto-run.
+// [INVARIANT]: Single-entry bundle latch: didAutoRunCli prevents dist/commit.js from running main() twice across bin/commit.ts and shouldAutoRunMain(), while direct main(rawArgv) calls remain repeatable in tests and set didRunCliMain to block later auto-run.
 export function runCliEntry(rawArgv?: readonly string[]): void {
   if (didAutoRunCli) return;
   didAutoRunCli = true;
+  warnIfSourceModeIgnored();
   void main(rawArgv);
+}
+
+// [AGENT-HINT]: The built bundle cannot honor COMMIT_USE_SOURCE (only an external COMMIT_USE_SOURCE-aware runner wrapper can), so warn instead of silently running stale dist code.
+export function warnIfSourceModeIgnored(
+  argv1: string | undefined = process.argv[1],
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  const raw = env['COMMIT_USE_SOURCE']?.trim().toLowerCase();
+  if (raw === undefined || raw.length === 0 || raw === '0' || raw === 'false') return false;
+  const entry = argv1 !== undefined && argv1.length > 0 ? path.resolve(argv1).replace(/\\/g, '/').toLowerCase() : '';
+  if (entry.endsWith('/dist/commit.js')) {
+    console.warn('⚠️ COMMIT_USE_SOURCE is ignored by dist/commit.js; run bun ./bin/commit.ts for source mode.');
+    return true;
+  }
+  return false;
 }
 
 function shouldAutoRunMain(): boolean {
