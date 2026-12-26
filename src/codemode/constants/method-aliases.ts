@@ -245,6 +245,10 @@ Object.assign(METHOD_ALIASES, {
             optimize: 'optimizeDatabase',
             vacuum: 'optimizeDatabase',
             optimize_database: 'optimizeDatabase',
+            consolidation: 'getConsolidationPlan',
+            consolidationPlan: 'getConsolidationPlan',
+            consolidation_plan: 'getConsolidationPlan',
+            get_consolidation_plan: 'getConsolidationPlan',
         }
     ),
     github: nullProtoRecord({

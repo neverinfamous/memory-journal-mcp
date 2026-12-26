@@ -27,6 +27,12 @@ import { getResources, readResource } from '../../src/handlers/resources/index.j
 import { toResourceDefinitions } from '../../src/server/definition-parsers.js'
 import { registerResources } from '../../src/server/registration.js'
 import { METHOD_ALIASES } from '../../src/codemode/constants/method-aliases.js'
+import { GROUP_EXAMPLES } from '../../src/codemode/constants/examples-and-params.js'
+import { verifyGitCommitShaAsync } from '../../src/handlers/tools/audit-trust-git.js'
+import {
+    RecordAuditRunSchemaMcp,
+    parseRecordAuditRunInput,
+} from '../../src/handlers/tools/audit-trust-schemas.js'
 import { applyGitInterceptions } from '../../src/codemode/api/git-api.js'
 import { optimizeJournalArgsSchema } from '../../src/handlers/prompts/optimizer.js'
 import { handleGetPrompt } from '../../src/handlers/tools/core/dummy-healing/mcp-prompt-fallbacks.js'
@@ -751,6 +757,79 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
         it('rejects unknown keys on standalone optimizeJournalArgsSchema', () => {
             const res = optimizeJournalArgsSchema.safeParse({ unknownKey: 'x' })
             expect(res.success).toBe(false)
+        })
+    })
+
+    describe('Dynamic Audit 2026-12-26 (B-M1, B-L1, B-L2)', () => {
+        it('B-M1: verifyGitCommitShaAsync returns explicit git/getAuditTrust suggestion instead of generic not-found fallback', async () => {
+            let caught: unknown
+            try {
+                await verifyGitCommitShaAsync(process.cwd(), '000000000000000000000000000000000000dead')
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(Error)
+            const errObj = caught as { code?: string; suggestion?: string }
+            expect(errObj.code).toBe('VALIDATION_ERROR')
+            expect(errObj.suggestion).toContain('git rev-parse HEAD')
+            expect(errObj.suggestion).toContain('getAuditTrust')
+            expect(errObj.suggestion).not.toContain('Verify the resource identifier')
+        })
+
+        it('B-L1: RecordAuditRunSchemaMcp and strict parser emit directory-scope guidance for > 200 scope_paths', () => {
+            const tooMany = Array.from({ length: 201 }, (_, i) => `src/file-${String(i)}.ts`)
+            const mcpRes = RecordAuditRunSchemaMcp.safeParse({
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                audit_kind: 'code-quality',
+                scope_paths: tooMany,
+                head_sha: 'abcdef1',
+                pass_count: 1,
+                outcome: 'passed',
+            })
+            expect(mcpRes.success).toBe(false)
+            if (!mcpRes.success) {
+                expect(mcpRes.error.issues.map((i) => i.message).join(' ')).toContain(
+                    'compact directory scopes'
+                )
+            }
+
+            const aliasRes = RecordAuditRunSchemaMcp.safeParse({
+                scopePaths: tooMany,
+                outcome: 'passed',
+            })
+            expect(aliasRes.success).toBe(false)
+            if (!aliasRes.success) {
+                expect(aliasRes.error.issues.map((i) => i.message).join(' ')).toContain(
+                    'compact directory scopes'
+                )
+            }
+
+            expect(() =>
+                parseRecordAuditRunInput({
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    audit_kind: 'code-quality',
+                    scope_paths: tooMany,
+                    head_sha: 'abcdef1',
+                    pass_count: 1,
+                    outcome: 'passed',
+                })
+            ).toThrow('compact directory scopes')
+        })
+
+        it('B-L2: METHOD_ALIASES.admin and GROUP_EXAMPLES.admin include getConsolidationPlan', () => {
+            for (const key of [
+                'consolidation',
+                'consolidationPlan',
+                'consolidation_plan',
+                'get_consolidation_plan',
+            ]) {
+                expect(METHOD_ALIASES['admin']?.[key]).toBe('getConsolidationPlan')
+            }
+            expect(
+                GROUP_EXAMPLES['admin']?.some((ex) => ex.includes('mj.admin.getConsolidationPlan('))
+            ).toBe(true)
         })
     })
 })

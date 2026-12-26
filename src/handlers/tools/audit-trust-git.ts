@@ -117,7 +117,11 @@ export async function verifyGitCommitShaAsync(
     } catch (err) {
         if (err instanceof ValidationError) throw err
         throw new ValidationError(
-            `Commit head_sha '${trimmed}' was not found in the registered git repository. Run 'git rev-parse HEAD' or check mj.git.getAuditTrust({ workspace_id }).head_sha for the current commit SHA.`
+            `Commit head_sha '${trimmed}' was not found in the registered git repository. Run 'git rev-parse HEAD' or check mj.git.getAuditTrust({ workspace_id }).head_sha for the current commit SHA.`,
+            {
+                suggestion:
+                    "Run 'git rev-parse HEAD' or call mj.git.getAuditTrust({ workspace_id }) to get the current head_sha.",
+            }
         )
     }
 }
@@ -174,7 +178,7 @@ async function readGitTreeFilesAtShaAsync(
             setBoundedLru(IMMUTABLE_TREE_CACHE, MAX_TREE_CACHE_ENTRIES, cacheKey, files)
             return files
         } catch (err) {
-            throw new Error(`Failed to read Git tree at commit ${sha}: ${toError(err).message}`, {
+            throw new Error(`Failed to read Git tree at commit ${sha}.`, {
                 cause: err,
             })
         } finally {

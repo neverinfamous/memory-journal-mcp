@@ -1,6 +1,7 @@
 /**
  * Codemode standardization fixes (part 3):
  * - test-git.md, test-cm-api-discovery.md, test-cm-team-vector-errors-part-2.md
+ * - test-cm-crud-part-1a.md (`auto_index`), test-cm-crud-part-1b.md (`auto_index`), test-cm-payload-optimization-part-2.md (`max_content_bytes`)
  * - check_entry_staleness: transitions_only, summary, alias-conflict check
  * - get_consolidation_plan: anchorBacklog assertions
  * - update_project: empty audit_matchers: {} VALIDATION_ERROR check
@@ -106,6 +107,46 @@ export function applyCodemodeFixes3(file, fixedContent) {
       fixedContent = fixedContent.replace(
         '| `invalidMatcherRejected` | `true`   |',
         '| `invalidMatcherRejected` | `true`   |\n| `emptyMatcherRejected`   | `true`   |'
+      );
+    }
+  }
+  if (file === 'test-cm-crud-part-1a.md') {
+    if (!fixedContent.includes('auto_index: false')) {
+      fixedContent = fixedContent.replace(
+        "  is_personal: false,\n})\nreturn {",
+        "  is_personal: false,\n  auto_index: false,\n})\nconst badAutoIndex = await mj.core.createEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  content: 'CM3 bad auto_index test',\n  auto_index: 'yes',\n})\nreturn {"
+      );
+      fixedContent = fixedContent.replace(
+        '  isPersonal: entry.entry?.isPersonal,\n}',
+        "  isPersonal: entry.entry?.isPersonal,\n  badAutoIndexRejected: badAutoIndex?.success === false && badAutoIndex?.code === 'VALIDATION_ERROR',\n}"
+      );
+      fixedContent = fixedContent.replace(
+        '| `isPersonal`     | `false`            |',
+        '| `isPersonal`           | `false`            |\n| `badAutoIndexRejected` | `true`             |'
+      );
+    }
+  }
+  if (file === 'test-cm-crud-part-1b.md') {
+    if (!fixedContent.includes('auto_index: false')) {
+      fixedContent = fixedContent.replace(
+        "  entry_type: 'bug_fix',\n})\nconst verify =",
+        "  entry_type: 'bug_fix',\n  auto_index: false,\n})\nconst badAutoIndex = await mj.admin.updateEntry({\n  entry_id: id,\n  auto_index: 'yes',\n})\nconst verify ="
+      );
+      fixedContent = fixedContent.replace(
+        '  newTags: verify.entry?.tags,\n}',
+        "  newTags: verify.entry?.tags,\n  badAutoIndexRejected: badAutoIndex?.success === false && badAutoIndex?.code === 'VALIDATION_ERROR',\n}"
+      );
+      fixedContent = fixedContent.replace(
+        '| `newTags`       | `["codemode3-updated"]` |',
+        '| `newTags`              | `["codemode3-updated"]` |\n| `badAutoIndexRejected` | `true`                  |'
+      );
+    }
+  }
+  if (file === 'test-cm-payload-optimization-part-2.md') {
+    if (!fixedContent.includes('max_content_bytes')) {
+      fixedContent = fixedContent.replace(
+        "if (searchOver.success !== false) failures.push('search limit 501 should be rejected')",
+        "if (searchOver.success !== false) failures.push('search limit 501 should be rejected')\n\n// max_content_bytes valid & boundary checks\nconst bytesValid = await mj.core.getRecentEntries({ workspace_id: \"test-ws\", limit: 1, max_content_bytes: 120 })\nif (bytesValid.success === false) failures.push('max_content_bytes 120 rejected: ' + bytesValid.error)\nconst bytesLow = await mj.core.getRecentEntries({ workspace_id: \"test-ws\", limit: 1, max_content_bytes: 10 })\nif (bytesLow.success !== false || bytesLow.code !== 'VALIDATION_ERROR') failures.push('max_content_bytes 10 should fail VALIDATION_ERROR')\nconst bytesHigh = await mj.core.getRecentEntries({ workspace_id: \"test-ws\", limit: 1, max_content_bytes: 150001 })\nif (bytesHigh.success !== false || bytesHigh.code !== 'VALIDATION_ERROR') failures.push('max_content_bytes 150001 should fail VALIDATION_ERROR')"
       );
     }
   }

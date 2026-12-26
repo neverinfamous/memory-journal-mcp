@@ -65,6 +65,11 @@ const updated = await mj.admin.updateEntry({
   content: 'CM3 updated content',
   tags: ['codemode3-updated'],
   entry_type: 'bug_fix',
+  auto_index: false,
+})
+const badAutoIndex = await mj.admin.updateEntry({
+  entry_id: id,
+  auto_index: 'yes',
 })
 const verify = await mj.core.getEntryById({ entry_id: id })
 return {
@@ -72,6 +77,7 @@ return {
   newContent: verify.entry?.content,
   newType: verify.entry?.entryType,
   newTags: verify.entry?.tags,
+  badAutoIndexRejected: badAutoIndex?.success === false && badAutoIndex?.code === 'VALIDATION_ERROR',
 }
 ```
 
@@ -80,7 +86,8 @@ return {
 | `updateSuccess` | `true`                  |
 | `newContent`    | `"CM3 updated content"` |
 | `newType`       | `"bug_fix"`             |
-| `newTags`       | `["codemode3-updated"]` |
+| `newTags`              | `["codemode3-updated"]` |
+| `badAutoIndexRejected` | `true`                  |
 
 ## Success Criteria
 

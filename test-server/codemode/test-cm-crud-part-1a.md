@@ -42,6 +42,13 @@ const entry = await mj.core.createEntry({
   workflow_name: 'test-ci',
   workflow_status: 'completed',
   is_personal: false,
+  auto_index: false,
+})
+const badAutoIndex = await mj.core.createEntry({
+  workspace_id: "test-ws",
+  project_number: 999,
+  content: 'CM3 bad auto_index test',
+  auto_index: 'yes',
 })
 return {
   success: entry.success,
@@ -54,6 +61,7 @@ return {
   workflowStatus: entry.entry?.workflowStatus,
   projectNumber: entry.entry?.projectNumber,
   isPersonal: entry.entry?.isPersonal,
+  badAutoIndexRejected: badAutoIndex?.success === false && badAutoIndex?.code === 'VALIDATION_ERROR',
 }
 ```
 
@@ -67,7 +75,8 @@ return {
 | `workflowName`   | `"test-ci"`        |
 | `workflowStatus` | `"completed"`      |
 | `projectNumber`  | `999`              |
-| `isPersonal`     | `false`            |
+| `isPersonal`           | `false`            |
+| `badAutoIndexRejected` | `true`             |
 
 ### 20.2 Create with share_with_team
 

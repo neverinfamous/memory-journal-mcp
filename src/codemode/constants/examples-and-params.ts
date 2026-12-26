@@ -52,6 +52,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
         'mj.admin.batchCreateEntries({ entries: [{ content: "First" }, { content: "Second" }] })',
         'mj.admin.rebuildVectorIndex()',
         'mj.admin.addToVectorIndex({ entry_id: 1 })',
+        'mj.admin.getConsolidationPlan({ workspace_id: "my-repo" })',
     ],
     github: [
         'mj.github.getGithubIssues({ state: "open" })',

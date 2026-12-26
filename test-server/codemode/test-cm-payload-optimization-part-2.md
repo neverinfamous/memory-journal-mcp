@@ -52,6 +52,14 @@ if (prsOver.success !== false) failures.push('github PRs limit 501 should be rej
 const searchOver = await mj.search.searchEntries({ workspace_id: "test-ws", query: 'test', limit: 501 })
 if (searchOver.success !== false) failures.push('search limit 501 should be rejected')
 
+// max_content_bytes valid & boundary checks
+const bytesValid = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1, max_content_bytes: 120 })
+if (bytesValid.success === false) failures.push('max_content_bytes 120 rejected: ' + bytesValid.error)
+const bytesLow = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1, max_content_bytes: 10 })
+if (bytesLow.success !== false || bytesLow.code !== 'VALIDATION_ERROR') failures.push('max_content_bytes 10 should fail VALIDATION_ERROR')
+const bytesHigh = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1, max_content_bytes: 150001 })
+if (bytesHigh.success !== false || bytesHigh.code !== 'VALIDATION_ERROR') failures.push('max_content_bytes 150001 should fail VALIDATION_ERROR')
+
 // Test cursor pagination
 const cursorPage1 = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 })
 if (!cursorPage1.next_cursor) failures.push('cursorPage1 missing next_cursor')

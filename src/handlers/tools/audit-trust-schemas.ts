@@ -108,6 +108,8 @@ const FindingCountsStrictSchema = z
     })
     .strict()
 
+const MAX_SCOPE_PATHS_ERROR = `scope_paths exceeds maximum of ${String(MAX_SCOPE_PATHS)} items; use compact directory scopes (e.g. ['src', 'scripts']) or ['*'] for full-repo audits.`
+
 export const RecordAuditRunSchemaMcp = z
     .object({
         workspace_id: z
@@ -134,12 +136,12 @@ export const RecordAuditRunSchemaMcp = z
             .describe("Audit tier ('core' for Big Four; 'supplementary' or 'domain' otherwise; auto-inferred when omitted)."),
         scope_paths: z
             .array(z.string().max(512))
-            .max(MAX_SCOPE_PATHS)
+            .max(MAX_SCOPE_PATHS, { error: MAX_SCOPE_PATHS_ERROR })
             .optional()
             .describe('Repo-relative POSIX paths covered by the run, or ["*"] for full-repo audits (default: ["*"]).'),
         scopePaths: z
             .array(z.string().max(512))
-            .max(MAX_SCOPE_PATHS)
+            .max(MAX_SCOPE_PATHS, { error: MAX_SCOPE_PATHS_ERROR })
             .optional()
             .describe('Alias for scope_paths.'),
         head_sha: z
@@ -193,7 +195,7 @@ const RecordAuditRunStrictObjectSchema = z
             error: 'audit_kind must match /^[a-z][a-z0-9-]{1,63}$/.',
         }),
         tier: z.enum(['core', 'supplementary', 'domain']).optional(),
-        scope_paths: z.array(z.string().max(512)).min(1).max(MAX_SCOPE_PATHS).optional(),
+        scope_paths: z.array(z.string().max(512)).min(1).max(MAX_SCOPE_PATHS, { error: MAX_SCOPE_PATHS_ERROR }).optional(),
         head_sha: z.string().regex(GIT_SHA_HEX_RE, {
             error: 'head_sha must be a 7..40 character hexadecimal Git commit SHA.',
         }),
