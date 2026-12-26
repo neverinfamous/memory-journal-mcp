@@ -59,6 +59,21 @@ async function resolveRealTargetPathAsync(targetInput: string): Promise<string> 
     return remainder ? pathMod.join(existingRealPath, remainder) : existingRealPath
 }
 
+export async function readAllBytesBounded(
+    handle: Pick<fsPromises.FileHandle, 'read'>,
+    maxBytes: number
+): Promise<Buffer> {
+    if (maxBytes <= 0) return Buffer.alloc(0)
+    const buf = Buffer.allocUnsafe(maxBytes)
+    const readNext = async (offset: number): Promise<number> => {
+        if (offset >= maxBytes) return offset
+        const { bytesRead } = await handle.read(buf, offset, maxBytes - offset, offset)
+        return bytesRead === 0 ? offset : readNext(offset + bytesRead)
+    }
+    const totalRead = await readNext(0)
+    return buf.subarray(0, totalRead)
+}
+
 async function resolveAllowedRootsAsync(rawRoots: string[]): Promise<readonly string[]> {
     if (rawRoots.length === 0) {
         throw new PathTraversalError(

@@ -17,6 +17,8 @@ import { resolveMcpCreateWorkspaceScope } from '../../src/server/mcp-server/tool
 import { syncLiveHandlerConfig } from '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
 import { registerConfigChangeListener } from '../../src/server/mcp-server/server-lifecycle-helpers.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
+import { sanitizeErrorMessageForResponse } from '../../src/utils/error-helpers.js'
+import { readAllBytesBounded } from '../../src/utils/path-safety-async.js'
 import { resolveReloadedCodemode } from '../../src/utils/config-manager-helpers.js'
 import { WorkerSandboxPool } from '../../src/codemode/worker-sandbox-pool.js'
 import { normalizeGenericFieldAliases } from '../../src/codemode/normalizers/generic-field-aliases.js'
@@ -225,5 +227,48 @@ describe('Pass 158 Code-Quality Audit Regressions', () => {
         expect(() => optimizeJournalArgsSchema.parse({ autoRun: 'tru' })).toThrow()
         expect(optimizeJournalArgsSchema.parse({ autoRun: 'true' }).autoRun).toBe(true)
         expect(optimizeJournalArgsSchema.parse({ autoRun: 'false' }).autoRun).toBe(false)
+    })
+
+    it('sanitizeErrorMessageForResponse preserves web/MCP URIs while scrubbing host paths', () => {
+        const uriMsg =
+            'See https://github.com/owner/repo/issues/1, http://localhost:3000/mcp, and memory://briefing/my-repo'
+        expect(sanitizeErrorMessageForResponse(uriMsg)).toBe(uriMsg)
+
+        const winScrubbed = sanitizeErrorMessageForResponse('Missing C:\\Users\\alice\\secret.db')
+        expect(winScrubbed).not.toContain('alice')
+        expect(winScrubbed).toContain('<sanitized_path>')
+
+        const uncScrubbed = sanitizeErrorMessageForResponse('Denied \\\\server\\share\\db.sqlite')
+        expect(uncScrubbed).not.toContain('server')
+        expect(uncScrubbed).toContain('<sanitized_path>')
+
+        const posixScrubbed = sanitizeErrorMessageForResponse(
+            'Failed reading /run/secrets/db.key and /workspace/app/file.ts'
+        )
+        expect(posixScrubbed).not.toContain('/run/secrets')
+        expect(posixScrubbed).not.toContain('/workspace/app')
+        expect(posixScrubbed).toContain('<sanitized_path>')
+    })
+
+    it('readAllBytesBounded reassembles multi-chunk short reads and stops cleanly at EOF', async () => {
+        const chunks = [Buffer.from('abc'), Buffer.from('def'), Buffer.from('gh')]
+        let idx = 0
+        const fakeHandle = {
+            read: async (buf: Buffer, offset: number, length: number, _pos: number | null) => {
+                if (idx >= chunks.length) return { bytesRead: 0, buffer: buf }
+                const next = chunks[idx++]!
+                const copied = next.copy(buf, offset, 0, Math.min(length, next.length))
+                return { bytesRead: copied, buffer: buf }
+            },
+        }
+        const full = await readAllBytesBounded(fakeHandle, 16)
+        expect(full.toString('utf8')).toBe('abcdefgh')
+
+        idx = 0
+        const capped = await readAllBytesBounded(fakeHandle, 5)
+        expect(capped.toString('utf8')).toBe('abcde')
+
+        const empty = await readAllBytesBounded(fakeHandle, 0)
+        expect(empty.length).toBe(0)
     })
 })

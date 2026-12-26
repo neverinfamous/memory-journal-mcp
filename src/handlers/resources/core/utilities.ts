@@ -27,6 +27,7 @@ import * as path from 'node:path'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
 import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
+import { readAllBytesBounded } from '../../../utils/path-safety-async.js'
 import { assertSafeFilePathAsync } from '../../../utils/security-utils.js'
 import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 import { logger } from '../../../utils/logger.js'
@@ -245,23 +246,11 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
         if (stat.size > maxBytes) {
             throw new Error('Rules file exceeds 1MB limit')
         }
-        const initialAlloc = Math.min(maxBytes + 1, Math.max(stat.size + 1, 1))
-        const buf = Buffer.allocUnsafe(initialAlloc)
-        const { bytesRead } = await file.read(buf, 0, initialAlloc, 0)
-        if (bytesRead > maxBytes) {
+        const buf = await readAllBytesBounded(file, maxBytes + 1)
+        if (buf.length > maxBytes) {
             throw new Error('Rules file exceeds 1MB limit')
         }
-        let content: string
-        if (bytesRead === initialAlloc && initialAlloc < maxBytes + 1) {
-            const extraBuf = Buffer.allocUnsafe(maxBytes + 1 - bytesRead)
-            const { bytesRead: extraRead } = await file.read(extraBuf, 0, extraBuf.length, bytesRead)
-            if (bytesRead + extraRead > maxBytes) {
-                throw new Error('Rules file exceeds 1MB limit')
-            }
-            content = Buffer.concat([buf.subarray(0, bytesRead), extraBuf.subarray(0, extraRead)]).toString('utf8')
-        } else {
-            content = buf.subarray(0, bytesRead).toString('utf8')
-        }
+        const content = buf.toString('utf8')
         const mtimeMs = typeof stat.mtimeMs === 'number' ? stat.mtimeMs : Date.now()
         entry = {
             content,

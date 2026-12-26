@@ -13,6 +13,7 @@ import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import {
     assertSafeDirectoryPathAsync,
     assertSafeFilePathAsync,
+    readAllBytesBounded,
 } from '../../../utils/path-safety-async.js'
 import { fenceNonCanonicalRefOrKey } from '../../../utils/security-utils.js'
 import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
@@ -107,9 +108,8 @@ async function readSingleSkillEntry(
             if (bytesToRead === 0) {
                 content = ''
             } else {
-                const buf = Buffer.allocUnsafe(bytesToRead)
-                const { bytesRead } = await handle.read(buf, 0, bytesToRead, 0)
-                content = buf.toString('utf8', 0, bytesRead)
+                const buf = await readAllBytesBounded(handle, bytesToRead)
+                content = buf.toString('utf8')
             }
         } finally {
             await Promise.resolve(handle.close()).catch(() => undefined)

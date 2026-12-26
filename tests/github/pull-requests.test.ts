@@ -392,6 +392,45 @@ describe('PullRequestsManager', () => {
 
             expect(result.state).toBe('commented')
             expect(result.commentCount).toBe(1)
+            expect(result.truncated).toBeUndefined()
+        })
+
+        it('should set truncated=true when reviews reach the single-page cap (100)', async () => {
+            const client = createMockClient()
+            const reviews = Array.from({ length: 100 }, (_, i) => ({
+                id: i + 1,
+                user: { login: 'human' },
+                state: 'COMMENTED',
+                body: '',
+                submitted_at: '2025-01-01',
+            }))
+            client.octokit!.rest.pulls.listReviews.mockResolvedValue({ data: reviews })
+            client.octokit!.rest.pulls.listReviewComments.mockResolvedValue({ data: [] })
+
+            const mgr = new PullRequestsManager(client as never)
+            const result = await mgr.getCopilotReviewSummary('owner', 'repo', 1)
+
+            expect(result.truncated).toBe(true)
+        })
+
+        it('should set truncated=true when review comments reach the single-page cap (100)', async () => {
+            const client = createMockClient()
+            const comments = Array.from({ length: 100 }, (_, i) => ({
+                id: i + 1,
+                user: { login: 'human' },
+                body: 'Comment',
+                path: 'src/index.ts',
+                line: 1,
+                side: 'RIGHT',
+                created_at: '2025-01-01',
+            }))
+            client.octokit!.rest.pulls.listReviews.mockResolvedValue({ data: [] })
+            client.octokit!.rest.pulls.listReviewComments.mockResolvedValue({ data: comments })
+
+            const mgr = new PullRequestsManager(client as never)
+            const result = await mgr.getCopilotReviewSummary('owner', 'repo', 1)
+
+            expect(result.truncated).toBe(true)
         })
     })
 })

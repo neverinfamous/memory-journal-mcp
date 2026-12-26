@@ -70,11 +70,30 @@ function scrubAndTruncateAuditString(raw: string, maxChars: number): string {
         : clean
 }
 
+export interface AuditNodeScrubOptions {
+    formatString: (raw: string) => string
+    formatKey: (raw: string) => string
+    maxArrayItems: number
+    maxObjectKeys: number
+    maxTotalNodes: number
+    maxDepth: number
+}
+
+const DEFAULT_ARG_SCRUB_OPTIONS: AuditNodeScrubOptions = {
+    formatString: (raw) => scrubAndTruncateAuditString(raw, 2048),
+    formatKey: (raw) => scrubAndTruncateAuditString(raw, 256),
+    maxArrayItems: MAX_AUDIT_ARRAY_ITEMS,
+    maxObjectKeys: MAX_AUDIT_OBJECT_KEYS,
+    maxTotalNodes: MAX_AUDIT_TOTAL_NODES,
+    maxDepth: MAX_SCRUB_DEPTH,
+}
+
 function scrubAuditObject(
     val: object,
     depth: number,
     seen: WeakSet<object>,
-    budget: { count: number }
+    budget: { count: number },
+    options: AuditNodeScrubOptions = DEFAULT_ARG_SCRUB_OPTIONS
 ): Record<string, unknown> {
     const out = createNullProtoRecord()
     if (!isRecord(val)) return out
@@ -83,20 +102,20 @@ function scrubAuditObject(
     for (const k in val) {
         if (!Object.hasOwn(val, k)) continue
         totalOwnKeys++
-        if (processed >= MAX_AUDIT_OBJECT_KEYS) continue
+        if (processed >= options.maxObjectKeys) continue
         processed++
         const v = val[k]
         if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') {
             continue
         }
-        const safeKey = scrubAndTruncateAuditString(k, 256)
+        const safeKey = options.formatKey(k)
         out[safeKey] =
             SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
                 ? '[REDACTED]'
-                : scrubAuditArgValue(v, depth + 1, seen, budget)
+                : scrubAuditNode(v, depth + 1, seen, budget, options)
     }
-    if (totalOwnKeys > MAX_AUDIT_OBJECT_KEYS) {
-        out['_truncatedKeys'] = totalOwnKeys - MAX_AUDIT_OBJECT_KEYS
+    if (totalOwnKeys > options.maxObjectKeys) {
+        out['_truncatedKeys'] = totalOwnKeys - options.maxObjectKeys
     }
     return out
 }
@@ -105,12 +124,13 @@ function scrubAuditMap(
     val: ReadonlyMap<unknown, unknown>,
     depth: number,
     seen: WeakSet<object>,
-    budget: { count: number }
+    budget: { count: number },
+    options: AuditNodeScrubOptions
 ): Record<string, unknown> {
     const entries = createNullProtoRecord()
     let count = 0
     for (const [mk, mv] of val.entries()) {
-        if (count++ >= MAX_AUDIT_OBJECT_KEYS || budget.count >= MAX_AUDIT_TOTAL_NODES) {
+        if (count++ >= options.maxObjectKeys || budget.count >= options.maxTotalNodes) {
             entries['_truncatedKeys'] = Math.max(0, val.size - (count - 1))
             break
         }
@@ -133,36 +153,37 @@ function scrubAuditMap(
         ) {
             continue
         }
-        const keyStr = scrubAndTruncateAuditString(rawKey, 256)
+        const keyStr = options.formatKey(rawKey)
         entries[keyStr] =
             SENSITIVE_KEY_RE.test(rawKey) || (keyStr !== rawKey && SENSITIVE_KEY_RE.test(keyStr))
                 ? '[REDACTED]'
-                : scrubAuditArgValue(mv, depth + 1, seen, budget)
+                : scrubAuditNode(mv, depth + 1, seen, budget, options)
     }
     return entries
 }
 
-export function scrubAuditArgValue(
+export function scrubAuditNode(
     val: unknown,
     depth: number,
     seen: WeakSet<object>,
-    budget: { count: number }
+    budget: { count: number },
+    options: AuditNodeScrubOptions
 ): unknown {
     if (typeof val === 'string') {
-        return scrubAndTruncateAuditString(val, 2048)
+        return options.formatString(val)
     }
     if (typeof val === 'function') return '[Function]'
     if (typeof val === 'bigint') return val.toString()
     if (val === null || typeof val !== 'object') return val
     if (seen.has(val)) return '[Circular]'
-    if (depth >= MAX_SCRUB_DEPTH || budget.count >= MAX_AUDIT_TOTAL_NODES) return '[Truncated]'
+    if (depth >= options.maxDepth || budget.count >= options.maxTotalNodes) return '[Truncated]'
     budget.count++
 
     if (ArrayBuffer.isView(val)) return `[Binary: ${String(val.byteLength)} bytes]`
     if (isCrossRealmDate(val)) return Number.isNaN(val.getTime()) ? 'Invalid Date' : val.toISOString()
-    if (val instanceof URL) return scrubAndTruncateAuditString(redactUrlPassword(val), 2048)
+    if (val instanceof URL) return options.formatString(redactUrlPassword(val))
     if (isCrossRealmError(val)) {
-        return scrubAndTruncateAuditString(`${val.name}: ${val.message}`, 2048)
+        return options.formatString(`${val.name}: ${val.message}`)
     }
 
     seen.add(val)
@@ -171,31 +192,40 @@ export function scrubAuditArgValue(
             const out: unknown[] = []
             let count = 0
             for (const item of val.values()) {
-                if (count >= MAX_AUDIT_ARRAY_ITEMS) break
-                out.push(scrubAuditArgValue(item, depth + 1, seen, budget))
+                if (count >= options.maxArrayItems) break
+                out.push(scrubAuditNode(item, depth + 1, seen, budget, options))
                 count++
             }
-            if (val.size > MAX_AUDIT_ARRAY_ITEMS) {
-                out.push(`...[+${String(val.size - MAX_AUDIT_ARRAY_ITEMS)} more]`)
+            if (val.size > options.maxArrayItems) {
+                out.push(`...[+${String(val.size - options.maxArrayItems)} more]`)
             }
             return out
         }
         if (val instanceof Map) {
-            return scrubAuditMap(val, depth, seen, budget)
+            return scrubAuditMap(val, depth, seen, budget, options)
         }
         if (Array.isArray(val)) {
-            return scrubCliArgArray(val, MAX_AUDIT_ARRAY_ITEMS, (el) =>
-                scrubAuditArgValue(el, depth + 1, seen, budget)
+            return scrubCliArgArray(val, options.maxArrayItems, (el) =>
+                scrubAuditNode(el, depth + 1, seen, budget, options)
             )
         }
         const jsonRes = tryResolveToJson(val)
         if (jsonRes.resolved) {
-            return scrubAuditArgValue(jsonRes.value, depth + 1, seen, budget)
+            return scrubAuditNode(jsonRes.value, depth + 1, seen, budget, options)
         }
-        return scrubAuditObject(val, depth, seen, budget)
+        return scrubAuditObject(val, depth, seen, budget, options)
     } finally {
         seen.delete(val)
     }
+}
+
+export function scrubAuditArgValue(
+    val: unknown,
+    depth: number,
+    seen: WeakSet<object>,
+    budget: { count: number }
+): unknown {
+    return scrubAuditNode(val, depth, seen, budget, DEFAULT_ARG_SCRUB_OPTIONS)
 }
 
 export function scrubAuditArgs(args: unknown): Record<string, unknown> | undefined {

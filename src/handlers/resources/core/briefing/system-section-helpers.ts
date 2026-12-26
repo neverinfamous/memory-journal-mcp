@@ -11,6 +11,7 @@ import { promisify } from 'node:util'
 const execFileAsync = promisify(execFile)
 
 import { logger } from '../../../../utils/logger.js'
+import { readAllBytesBounded } from '../../../../utils/path-safety-async.js'
 import { fenceNonCanonicalRefOrKey } from '../../../../utils/security-utils.js'
 import { getErrnoCode, isRecord } from '../../../../utils/type-guards.js'
 import { sliceUntrustedInline } from '../../fencing-helpers.js'
@@ -304,14 +305,8 @@ async function readOpenedBoundedFileAsync(
         if (mode === 'exact' && openedStat.size > maxBytes) return null
         const readLen = Math.min(maxBytes, Math.max(0, openedStat.size))
         if (readLen === 0) return ''
-        const buf = Buffer.allocUnsafe(readLen)
-        const readAll = async (offset: number): Promise<number> => {
-            if (offset >= readLen) return offset
-            const { bytesRead } = await handle.read(buf, offset, readLen - offset, offset)
-            return bytesRead === 0 ? offset : readAll(offset + bytesRead)
-        }
-        const totalRead = await readAll(0)
-        return buf.toString('utf-8', 0, totalRead)
+        const buf = await readAllBytesBounded(handle, readLen)
+        return buf.toString('utf-8')
     } finally {
         await Promise.resolve(handle.close()).catch(() => undefined)
     }

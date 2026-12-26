@@ -162,7 +162,8 @@ src/
 │   ├── config-manager-persist.ts         # Atomic config.json persistence & protected host scope inspection
 │   ├── config-manager-reducer.ts         # Pure file hot-reload state-transition reducer
 │   ├── config-manager-types.ts           # Shared 3-layer types, BRIEFING_CONFIG_KEY_MAP, and primitive parsers
-│   ├── config-manager-update-reducer.ts  # Pure runtime update, external disk-write, and startup seeding reducers
+│   ├── config-manager-external-reducer.ts # Pure external disk-write and startup scope-seeding reducers
+│   ├── config-manager-update-reducer.ts  # Pure runtime update planner (re-exports external/seeding reducers)
 │   ├── config-file-safety.ts             # O_NOFOLLOW 5 MB regular-file config reader
 │   ├── config-resolver.ts                # CLI/env/config-file resolution with type coercion
 │   ├── dotenv-allowlist.ts               # Fail-closed allowlist for .env / secrets.env keys

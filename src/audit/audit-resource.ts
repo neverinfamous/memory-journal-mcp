@@ -31,15 +31,14 @@ import {
 } from '../handlers/resources/shared.js'
 import { ICON_ADMIN } from '../constants/icons.js'
 import { ASSISTANT_FOCUSED, withCacheHints } from '../utils/resource-annotations.js'
-import { SENSITIVE_KEY_RE, sanitizeErrorForLogging } from '../utils/security-utils.js'
+import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
 import { isEffectiveNetworkTransport } from '../utils/workspace-resolver.js'
-import { isCrossRealmDate, isCrossRealmError, tryResolveToJson } from '../utils/sanitize-value-helpers.js'
 import { sliceUntrustedInline } from '../handlers/resources/uri-and-fencing.js'
 import { ValidationError } from '../types/errors.js'
 import type { AuditLogger } from './audit-logger.js'
 import type { AuditEntry } from './types.js'
-import { redactUrlPassword, scrubCliArgArray } from './audit-arg-scrubber.js'
+import { scrubAuditNode, type AuditNodeScrubOptions } from './audit-arg-scrubber.js'
 import { sanitizeSandboxAuditMetrics } from '../observability/sandbox-metrics.js'
 import {
     applyActiveSessionScopeFallback,
@@ -144,146 +143,20 @@ const MAX_AUDIT_EGRESS_ARRAY_ITEMS = 50
 const MAX_AUDIT_EGRESS_OBJECT_KEYS = 50
 const MAX_AUDIT_EGRESS_TOTAL_NODES = 250
 
-function sanitizeAuditMapNode(
-    value: Map<unknown, unknown>,
-    depth: number,
-    seen: WeakSet<object>,
-    budget: { count: number }
-): Record<string, unknown> {
-    const out = createNullProtoRecord()
-    let count = 0
-    for (const [mk, mv] of value.entries()) {
-        if (count++ >= MAX_AUDIT_EGRESS_OBJECT_KEYS || budget.count >= MAX_AUDIT_EGRESS_TOTAL_NODES) {
-            out['_truncatedKeys'] = Math.max(0, value.size - (count - 1))
-            break
-        }
-        let rawKey: string
-        if (typeof mk === 'string') {
-            rawKey = mk
-        } else if (typeof mk === 'symbol') {
-            rawKey = mk.toString()
-        } else {
-            try {
-                rawKey = String(mk)
-            } catch {
-                rawKey = '[UnserializableKey]'
-            }
-        }
-        if (
-            rawKey === 'toJSON' ||
-            rawKey === '__proto__' ||
-            rawKey === 'constructor' ||
-            rawKey === 'prototype' ||
-            typeof mv === 'function'
-        ) {
-            continue
-        }
-        const safeKey = fenceNonCanonicalAuditId(rawKey)
-        out[safeKey] =
-            SENSITIVE_KEY_RE.test(rawKey) || (safeKey !== rawKey && SENSITIVE_KEY_RE.test(safeKey))
-                ? '[REDACTED]'
-                : sanitizeAuditArgNode(mv, depth + 1, seen, budget)
-    }
-    return out
-}
-
-function sanitizeAuditSetNode(
-    value: Set<unknown>,
-    depth: number,
-    seen: WeakSet<object>,
-    budget: { count: number }
-): unknown[] {
-    const out: unknown[] = []
-    let count = 0
-    for (const item of value.values()) {
-        if (count >= MAX_AUDIT_EGRESS_ARRAY_ITEMS) break
-        out.push(sanitizeAuditArgNode(item, depth + 1, seen, budget))
-        count++
-    }
-    if (value.size > MAX_AUDIT_EGRESS_ARRAY_ITEMS) {
-        out.push(`...[+${String(value.size - MAX_AUDIT_EGRESS_ARRAY_ITEMS)} more]`)
-    }
-    return out
-}
-
-function sanitizeAuditArgNode(
-    value: unknown,
-    depth: number,
-    seen: WeakSet<object>,
-    budget: { count: number }
-): unknown {
-    if (typeof value === 'string') {
-        return sliceUntrustedInline(scrubAuditText(value), 2048, '...')
-    }
-    if (typeof value === 'function') return '[Function]'
-    if (typeof value === 'bigint') return value.toString()
-    if (value === null || typeof value !== 'object') return value
-    if (seen.has(value)) return '[Circular]'
-    if (depth >= 6 || budget.count >= MAX_AUDIT_EGRESS_TOTAL_NODES) return '[Truncated]'
-    budget.count++
-
-    if (ArrayBuffer.isView(value)) return `[Binary: ${String(value.byteLength)} bytes]`
-    if (isCrossRealmDate(value)) {
-        return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
-    }
-    if (value instanceof URL) {
-        return sliceUntrustedInline(scrubAuditText(redactUrlPassword(value)), 2048, '...')
-    }
-    if (isCrossRealmError(value)) {
-        return sliceUntrustedInline(scrubAuditText(`${value.name}: ${value.message}`), 2048, '...')
-    }
-
-    seen.add(value)
-    try {
-        if (value instanceof Set) {
-            return sanitizeAuditSetNode(value, depth, seen, budget)
-        }
-        if (value instanceof Map) {
-            return sanitizeAuditMapNode(value, depth, seen, budget)
-        }
-        if (Array.isArray(value)) {
-            return scrubCliArgArray(value, MAX_AUDIT_EGRESS_ARRAY_ITEMS, (el) =>
-                sanitizeAuditArgNode(el, depth + 1, seen, budget)
-            )
-        }
-        const jsonRes = tryResolveToJson(value)
-        if (jsonRes.resolved) {
-            return sanitizeAuditArgNode(jsonRes.value, depth + 1, seen, budget)
-        }
-        const out = createNullProtoRecord()
-        if (isRecord(value)) {
-            let processed = 0
-            let totalOwnKeys = 0
-            for (const k in value) {
-                if (!Object.hasOwn(value, k)) continue
-                totalOwnKeys++
-                if (processed >= MAX_AUDIT_EGRESS_OBJECT_KEYS) continue
-                processed++
-                const v = value[k]
-                if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') {
-                    continue
-                }
-                const safeKey = fenceNonCanonicalAuditId(k)
-                out[safeKey] =
-                    SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
-                        ? '[REDACTED]'
-                        : sanitizeAuditArgNode(v, depth + 1, seen, budget)
-            }
-            if (totalOwnKeys > MAX_AUDIT_EGRESS_OBJECT_KEYS) {
-                out['_truncatedKeys'] = totalOwnKeys - MAX_AUDIT_EGRESS_OBJECT_KEYS
-            }
-        }
-        return out
-    } finally {
-        seen.delete(value)
-    }
+const EGRESS_SCRUB_OPTIONS: AuditNodeScrubOptions = {
+    formatString: (value) => sliceUntrustedInline(scrubAuditText(value), 2048, '...'),
+    formatKey: fenceNonCanonicalAuditId,
+    maxArrayItems: MAX_AUDIT_EGRESS_ARRAY_ITEMS,
+    maxObjectKeys: MAX_AUDIT_EGRESS_OBJECT_KEYS,
+    maxTotalNodes: MAX_AUDIT_EGRESS_TOTAL_NODES,
+    maxDepth: 6,
 }
 
 /** Fence untrusted non-canonical audit fields and scrub secret tokens before MCP egress. */
 export function sanitizeAuditEntryForEgress(e: AuditEntry): AuditEntry {
     let cleanArgs: Record<string, unknown> | undefined
     if (isRecord(e.args)) {
-        const sanitized = sanitizeAuditArgNode(e.args, 0, new WeakSet(), { count: 0 })
+        const sanitized = scrubAuditNode(e.args, 0, new WeakSet(), { count: 0 }, EGRESS_SCRUB_OPTIONS)
         if (isRecord(sanitized)) {
             cleanArgs = sanitized
         } else {

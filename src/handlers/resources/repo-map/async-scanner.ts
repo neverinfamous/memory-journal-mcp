@@ -10,6 +10,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
+import { readAllBytesBounded } from '../../../utils/path-safety-async.js'
 import { loadGitAllowedPathsAsync, type GitAllowedPathSet } from './git-files.js'
 import {
     hasRestrictedSegments,
@@ -150,9 +151,8 @@ export async function readSmallRegularFileAsync(
             if (!stat.isFile()) return null
             const readLen = Math.min(stat.size, maxBytes)
             if (readLen <= 0) return ''
-            const buf = Buffer.allocUnsafe(readLen)
-            const { bytesRead } = await handle.read(buf, 0, readLen, 0)
-            return buf.toString('utf8', 0, bytesRead)
+            const buf = await readAllBytesBounded(handle, readLen)
+            return buf.toString('utf8')
         } finally {
             await handle.close()
         }
