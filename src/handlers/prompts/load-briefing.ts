@@ -74,7 +74,7 @@ function buildInteractiveProjectListResponse(
         .join('\n')
 
     const activeString = activeWorkspace
-        ? `\n**Active**: ${sanitizePromptTarget(activeWorkspace)}\n`
+        ? `\n**Active**: ${fenceNonCanonicalRefOrKey(sanitizePromptTarget(activeWorkspace), true)}\n`
         : ''
 
     return {

@@ -39,9 +39,10 @@ export function scrubBoundedLogString(
 // eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
 const ANSI_CSI_RE = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g
 // eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
-const ANSI_OSC_RE = /(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g
-// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
-const ANSI_STRING_SEQ_RE = /(?:\x1b[PX^_]|\x90|\x98|\x9e|\x9f)[^\x1b\x9c]*(?:\x1b\\|\x9c)/g
+const ANSI_OSC_RE = /(?:\x1b\]|\x9d)[^\x07\x1b\x9c\x9d]*(?:\x07|\x1b\\|\x9c)/g
+const ANSI_STRING_SEQ_RE =
+    // eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
+    /(?:\x1b[PX^_]|\x90|\x98|\x9e|\x9f)[^\x1b\x90\x98\x9c\x9e\x9f]*(?:\x1b\\|\x9c)/g
 // eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety
 const ANSI_ESC_RE = /\x1b[@-Z\\-_]/g
 // eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal/log safety

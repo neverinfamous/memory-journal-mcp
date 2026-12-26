@@ -27,6 +27,13 @@ export function logNormalizerDebug(message: string, context?: Record<string, unk
     normalizerDebugLogger?.(message, context)
 }
 
+// eslint-disable-next-line no-control-regex -- strip C0/C1/line-separator control chars from echoed validation tokens
+const VALIDATION_TOKEN_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g
+
+export function sanitizeValidationToken(raw: string, maxLen = 64): string {
+    return raw.replace(VALIDATION_TOKEN_CONTROL_RE, '').slice(0, maxLen)
+}
+
 export function safeString(val: unknown): string {
     if (typeof val === 'string') return val
     if (typeof val === 'number' || typeof val === 'boolean') return String(val)

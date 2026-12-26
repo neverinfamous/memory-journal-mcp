@@ -310,6 +310,7 @@ export class TokenValidator {
         }
 
         const { client_id: rawClientId, ...restPayload } = payload
+        const clientId = typeof rawClientId === 'string' ? rawClientId.trim() : ''
         return {
             ...restPayload,
             sub,
@@ -320,7 +321,7 @@ export class TokenValidator {
             aud: payload.aud,
             nbf: payload.nbf ?? undefined,
             jti: payload.jti,
-            ...(typeof rawClientId === 'string' ? { client_id: rawClientId } : {}),
+            ...(clientId.length > 0 ? { client_id: clientId } : {}),
         }
     }
 

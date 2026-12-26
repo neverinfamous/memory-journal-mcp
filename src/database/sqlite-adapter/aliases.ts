@@ -269,6 +269,9 @@ export class AliasManager {
     }
 
     consolidateAuthors(canonicalAuthor: string, workspaceId?: string, projectNumber?: number | null): number {
+        if (workspaceId?.trim() === '*' || (workspaceId !== undefined && isForbiddenProjectKey(workspaceId))) {
+            throw new ValidationError("consolidateAuthors requires a concrete workspaceId; '*' or reserved keys are not allowed.")
+        }
         if (projectNumber !== undefined && projectNumber !== null && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
             return 0
         }

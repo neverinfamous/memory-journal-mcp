@@ -20,6 +20,7 @@ import {
     resourceProjectNumber,
     type BriefingConfig,
 } from '../resources/shared.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
 import { sanitizeUntrustedInlineInner } from '../../utils/security-utils.js'
 import { extractPreview } from '../resources/core/briefing/preview-helpers.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
@@ -208,7 +209,7 @@ export function buildExplicitAttributionArgs(
     )
     const parts: string[] = []
     if (pair.workspaceId !== undefined) {
-        parts.push(`workspace_id: ${JSON.stringify(pair.workspaceId)}`)
+        parts.push(`workspace_id: ${JSON.stringify(fenceNonCanonicalRefOrKey(pair.workspaceId))}`)
     }
     if (pair.projectNumber !== undefined) {
         parts.push(`project_number: ${String(pair.projectNumber)}`)

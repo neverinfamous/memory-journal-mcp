@@ -89,12 +89,17 @@ export function parseCliArgs(argv: readonly string[]): ParsedBadgeArgs {
         else {
             return {
                 ok: false,
-                error: `Unknown argument "${arg}". Supported flags: "--strict", "--no-commit", "--coverage-only", "--e2e-only", "--allow-partial".`,
+                error: `Unknown argument "${sanitizeCliToken(arg)}". Supported flags: "--strict", "--no-commit", "--coverage-only", "--e2e-only", "--allow-partial".`,
             }
         }
     }
 
     return { ok: true, strict, noCommit, coverageOnly, e2eOnly, allowPartial }
+}
+
+function sanitizeCliToken(raw: string): string {
+    // eslint-disable-next-line no-control-regex -- strip ANSI/C0/C1/line-separator control chars from CLI diagnostics
+    return raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '').slice(0, 128)
 }
 
 function replaceAllRegexSinglePass(

@@ -90,7 +90,8 @@ export class OAuthResourceServer {
             str
                 .replace(/\\/g, '\\\\')
                 .replace(/"/g, '\\"')
-                .replace(/[\r\n]/g, ' ')
+                // eslint-disable-next-line no-control-regex -- strip C0/C1 control characters from WWW-Authenticate header values
+                .replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
         const parts = [`Bearer realm="${escapeHeaderValue(this.config.resource)}"`]
 
         if (error) {

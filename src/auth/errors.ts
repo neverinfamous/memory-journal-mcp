@@ -57,7 +57,8 @@ export class OAuthError extends MemoryJournalMcpError {
 }
 
 function sanitizeHeaderParam(value: string): string {
-    return value.replace(/[\r\n"\\]/g, '')
+    // eslint-disable-next-line no-control-regex -- strip C0/C1 control characters from WWW-Authenticate header params
+    return value.replace(/[\x00-\x1f\x7f-\x9f"\\]/g, '')
 }
 
 /**

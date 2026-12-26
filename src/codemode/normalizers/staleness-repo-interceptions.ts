@@ -9,7 +9,7 @@ import {
     hasActiveProjectRegistry,
 } from '../worker/registry-state.js'
 import { MAX_SCOPE_PATHS } from '../../handlers/tools/audit-trust-paths.js'
-import { isRecord } from './shared-utils.js'
+import { isRecord, sanitizeValidationToken } from './shared-utils.js'
 
 const STALENESS_REPO_KEYS = [
     'repo',
@@ -91,7 +91,7 @@ function normalizeStalenessRepoKey(
                   : undefined)
         if (pathOrSlugMatch === undefined && (isPath || slugLeaf !== undefined)) {
             return stalenessRepoErr(
-                `Repository '${trimmed}' did not match a registered workspace in projectRegistry.`,
+                `Repository '${sanitizeValidationToken(trimmed)}' did not match a registered workspace in projectRegistry.`,
                 "Pass a registered 'workspace_id' rather than an unregistered path or owner/repo slug."
             )
         }

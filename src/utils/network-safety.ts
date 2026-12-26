@@ -131,6 +131,7 @@ function isRestrictedIpv6(groups: readonly number[]): boolean {
     if (g0 === 0x2001 && g1 === 0x0000) return true
     if (g0 === 0x2001 && g1 === 0x0002 && g2 === 0) return true
     if (g0 === 0x2001 && ((g1 & 0xfff0) === 0x0010 || (g1 & 0xfff0) === 0x0020)) return true
+    if ((g0 === 0x2001 && g1 === 0x0db8) || (g0 === 0x3fff && (g1 & 0xf000) === 0x0000)) return true
     if ((g4 === 0 || g4 === 0x0200) && g5 === 0x5efe) {
         return isRestrictedIpv4(wordsToIpv4(g6, g7))
     }

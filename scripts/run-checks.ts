@@ -63,6 +63,11 @@ const BUF_STARTS_WITH = Buffer.from('.startsWith(')
 const BUF_REALPATH = Buffer.from('realpathSync')
 const BUF_PATH_RESOLVE = Buffer.from('path.resolve')
 
+function sanitizeCliToken(raw: string): string {
+    // eslint-disable-next-line no-control-regex -- strip ANSI/C0/C1/line-separator control chars from CLI diagnostics
+    return raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '').slice(0, 128)
+}
+
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     let target: CheckTarget
     let noCache = false
@@ -79,16 +84,16 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
             continue
         }
         if (arg.startsWith('-')) {
-            return { ok: false, error: `Unknown flag: ${arg}` }
+            return { ok: false, error: `Unknown flag: ${sanitizeCliToken(arg)}` }
         }
         if (arg !== 'lint' && arg !== 'typecheck') {
             return {
                 ok: false,
-                error: `Unknown check target "${arg}". Expected "lint" or "typecheck".`,
+                error: `Unknown check target "${sanitizeCliToken(arg)}". Expected "lint" or "typecheck".`,
             }
         }
         if (target !== undefined) {
-            return { ok: false, error: `Duplicate check target "${arg}".` }
+            return { ok: false, error: `Duplicate check target "${sanitizeCliToken(arg)}".` }
         }
         target = arg
     }

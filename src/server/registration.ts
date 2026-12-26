@@ -36,8 +36,11 @@ import type { GitHubIntegration } from '../github/github-integration/index.js'
 import {
     attachResourceQueryHandler,
     createAuditedResourceCallback,
+    getServerRequestHandlers,
     runWithFenceNonce,
 } from './resource-query-registration.js'
+
+const wrappedPromptServers = new WeakSet()
 
 /** Raw resource definition from getResources() */
 export interface ResourceDefinition {
@@ -423,4 +426,36 @@ export function registerPrompts(
             )
         )
     }
+
+    const requestHandlers = getServerRequestHandlers(server)
+    if (requestHandlers === undefined) return
+    const rawServer = server.server
+    if (wrappedPromptServers.has(rawServer)) return
+    const originalHandler = requestHandlers.get('prompts/get')
+    if (originalHandler === undefined) return
+
+    const promptCapabilities = new Map<string, PromptDefinition['capabilities']>()
+    for (const promptDef of prompts) {
+        promptCapabilities.set(promptDef.name, promptDef.capabilities)
+    }
+
+    wrappedPromptServers.add(rawServer)
+    requestHandlers.set('prompts/get', async (request: unknown, extra: unknown) => {
+        if (
+            isRecord(request) &&
+            isRecord(request['params']) &&
+            typeof request['params']['name'] === 'string'
+        ) {
+            const promptName = request['params']['name']
+            enforceAccessBoundary(
+                promptName,
+                'prompt',
+                promptCapabilities.get(promptName),
+                runtime?.auditLogger
+            )
+        } else {
+            enforceAccessBoundary('prompts/get', 'protocol', undefined, runtime?.auditLogger)
+        }
+        return await originalHandler(request, extra)
+    })
 }

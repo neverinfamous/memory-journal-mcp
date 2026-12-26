@@ -5,7 +5,7 @@
  */
 
 import { healIncludeArchivedField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
-import { isRecord } from './shared-utils.js'
+import { isRecord, sanitizeValidationToken } from './shared-utils.js'
 import {
     applyBatchAndMutationInterceptions,
     batchValidationError as validationError,
@@ -385,7 +385,7 @@ function interceptRecordSingleId(
         const parsedId = /^[1-9]\d*$/.test(trimmedId) ? Number(trimmedId) : Number.NaN
         if (!Number.isSafeInteger(parsedId) || String(parsedId) !== trimmedId) {
             return validationError(
-                `${methodName} requires a numeric entry_id, but received a non-numeric or unsafe ID ('${idVal}'). Journal entries use auto-incrementing integer IDs.`,
+                `${methodName} requires a numeric entry_id, but received a non-numeric or unsafe ID ('${sanitizeValidationToken(idVal)}'). Journal entries use auto-incrementing integer IDs.`,
                 'Provide a canonical positive integer ID.'
             )
         }
@@ -412,7 +412,7 @@ function interceptPrimitiveSingleId(
         return { entry_id: parsedArg }
     }
     return validationError(
-        `${methodName} requires a numeric entry_id, but received an invalid ID ('${String(raw)}'). Journal entries use auto-incrementing integer IDs.`,
+        `${methodName} requires a numeric entry_id, but received an invalid ID ('${sanitizeValidationToken(String(raw))}'). Journal entries use auto-incrementing integer IDs.`,
         'Provide a canonical positive integer ID.'
     )
 }

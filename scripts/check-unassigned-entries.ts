@@ -8,6 +8,22 @@ function isRecordObj(val: unknown): val is Record<string, unknown> {
     return typeof val === 'object' && val !== null && !Array.isArray(val)
 }
 
+function readBoundedRegularConfigFile(filePath: string, maxBytes = 5 * 1024 * 1024): string | null {
+    let st: fs.Stats
+    try {
+        st = fs.lstatSync(filePath)
+    } catch (err: unknown) {
+        if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT') {
+            return null
+        }
+        throw err
+    }
+    if (st.isSymbolicLink() || !st.isFile() || st.size > maxBytes) {
+        return null
+    }
+    return fs.readFileSync(filePath, 'utf-8')
+}
+
 function getDatabasePath(): string {
     const rawPrimary = process.env['MEMORY_JOURNAL_DB_PATH']?.trim()
     const rawLegacy = process.env['DB_PATH']?.trim()
@@ -21,8 +37,9 @@ function getDatabasePath(): string {
             cfgOverride && cfgOverride !== ''
                 ? path.resolve(cfgOverride)
                 : path.resolve(os.homedir(), '.gemini', 'config', 'memory-journal.config.json')
-        if (fs.existsSync(cfgPath)) {
-            const parsed: unknown = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'))
+        const rawCfg = readBoundedRegularConfigFile(cfgPath)
+        if (rawCfg !== null) {
+            const parsed: unknown = JSON.parse(rawCfg)
             if (isRecordObj(parsed) && typeof parsed['dbPath'] === 'string' && parsed['dbPath'].trim() !== '') {
                 const resolvedCfgDb = path.resolve(path.dirname(cfgPath), parsed['dbPath'].trim())
                 if (fs.existsSync(resolvedCfgDb)) return resolvedCfgDb
@@ -31,7 +48,7 @@ function getDatabasePath(): string {
     } catch (err) {
         console.warn(
             'Warning: Failed to read server config for database path:',
-            err instanceof Error ? err.message : String(err)
+            stripScriptControlChars(err instanceof Error ? err.message : String(err))
         )
     }
     const defaultProdPath = path.resolve(process.cwd(), 'data', 'mj-production.db')
@@ -50,8 +67,9 @@ function resolveEncryptionKey(): string | undefined {
     if (envKey) return envKey
     try {
         const configPath = path.resolve(os.homedir(), '.gemini', 'config', 'mcp_config.json')
-        if (fs.existsSync(configPath)) {
-            const mcpConfig: unknown = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+        const rawMcpCfg = readBoundedRegularConfigFile(configPath)
+        if (rawMcpCfg !== null) {
+            const mcpConfig: unknown = JSON.parse(rawMcpCfg)
             const servers = isRecordObj(mcpConfig) ? mcpConfig['mcpServers'] : undefined
             const mj = isRecordObj(servers) ? servers['memory-journal-mcp'] : undefined
             const env = isRecordObj(mj) ? mj['env'] : undefined
@@ -127,7 +145,7 @@ function parseCliStrictFlag(argv: string[]): boolean {
         return parsed.values.strict === true
     } catch (err: unknown) {
         console.error(
-            `❌ Invalid arguments: ${err instanceof Error ? err.message : String(err)}. Usage: check-unassigned-entries [--strict]`
+            `❌ Invalid arguments: ${stripScriptControlChars(err instanceof Error ? err.message : String(err))}. Usage: check-unassigned-entries [--strict]`
         )
         process.exit(1)
     }
@@ -137,7 +155,7 @@ function checkUnassignedEntries(): void {
     const isStrict = parseCliStrictFlag(process.argv.slice(2)) || process.env['CI'] === 'true'
     const dbPath = getDatabasePath()
     if (!fs.existsSync(dbPath)) {
-        const message = `Database file not found at '${dbPath}', skipping workspace isolation check.`
+        const message = `Database file not found at '${stripScriptControlChars(dbPath)}', skipping workspace isolation check.`
         if (isStrict || Boolean(process.env['MJ_DB_ENCRYPTION_KEY']) || Boolean(process.env['DB_ENCRYPTION_KEY'])) {
             console.error(message)
             process.exit(1)
@@ -178,7 +196,9 @@ function checkUnassignedEntries(): void {
                 const rowWs = typeof row['workspace_id'] === 'string' ? row['workspace_id'] : ''
                 const rowProj = typeof row['project_number'] === 'number' ? String(row['project_number']) : 'null'
                 const rowTs = typeof row['timestamp'] === 'string' ? row['timestamp'] : '?'
-                console.error(`- Entry #${rowId}: [Type: ${rowType}, Workspace: '${rowWs}', Project: #${rowProj}] (${rowTs})`)
+                console.error(
+                    `- Entry #${rowId}: [Type: ${stripScriptControlChars(rowType)}, Workspace: '${stripScriptControlChars(rowWs)}', Project: #${rowProj}] (${stripScriptControlChars(rowTs)})`
+                )
             }
             console.error(`\n💡 All journal entries must be explicitly bound to a valid workspace and project number. Read resource memory://agent-context/{repo} to retrieve your project number.`)
             process.exitCode = 1

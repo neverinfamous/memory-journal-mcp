@@ -19,13 +19,18 @@ function isEnoent(err: unknown): boolean {
     return typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT'
 }
 
+function sanitizeCliToken(raw: string): string {
+    // eslint-disable-next-line no-control-regex -- strip ANSI/C0/C1/line-separator control chars from CLI diagnostics
+    return raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '').slice(0, 128)
+}
+
 const rawArgs = process.argv.slice(2)
 let isCheckMode = false
 for (const arg of rawArgs) {
     if (arg === '--check') {
         isCheckMode = true
     } else {
-        console.error(`Unknown argument: '${arg}'. Usage: generate-instructions.ts [--check]`)
+        console.error(`Unknown argument: '${sanitizeCliToken(arg)}'. Usage: generate-instructions.ts [--check]`)
         process.exit(1)
     }
 }

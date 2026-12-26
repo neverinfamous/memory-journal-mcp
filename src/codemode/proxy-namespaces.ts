@@ -7,6 +7,7 @@ import { wrapResult } from './worker-result-proxy.js'
 import { wrapPromise, LAZY_GROUP_METHOD_NAMES } from './proxy-helpers.js'
 import { deepFreezeContextClone, IMMUTABLE_PROXY_TRAPS } from './worker/result-proxy-aliases.js'
 import { createNullProtoRecord } from '../utils/type-guards.js'
+import { sanitizeValidationToken } from './normalizers/shared-utils.js'
 import { PACKAGE_VERSION } from './package-version.js'
 import { JOURNAL_TABLES, getSchemaHelp, listJournalTables } from './api/schema-help.js'
 
@@ -418,7 +419,7 @@ export function createContextNamespaceProxy(
                 Promise.resolve(
                     wrapResult({
                         success: false,
-                        error: `Context key '${keyOrObj}' was not found`,
+                        error: `Context key '${sanitizeValidationToken(keyOrObj)}' was not found`,
                         code: 'RESOURCE_NOT_FOUND',
                         category: 'resource',
                         recoverable: true,

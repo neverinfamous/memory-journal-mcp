@@ -1,7 +1,7 @@
 import { hasMethodToken } from '../method-tokens.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
-import { isRecord } from './shared-utils.js'
+import { isRecord, sanitizeValidationToken } from './shared-utils.js'
 import {
     isProjectRegistryMethodName,
     aliasValidationError,
@@ -374,14 +374,14 @@ export function coerceNumericStringIds(
             const parsed = parseCanonicalPositiveInt(strVal.replace(/^(?:#|p-?)/i, ''))
             if (parsed === undefined) {
                 return aliasValidationError(
-                    `${isTargetProjKey ? 'target_project_number' : 'project_number'} '${strVal}' is not a canonical positive integer`,
+                    `${isTargetProjKey ? 'target_project_number' : 'project_number'} '${sanitizeValidationToken(strVal)}' is not a canonical positive integer`,
                 )
             }
             obj[key] = parsed
         } else if (key === 'project_number' || key === 'projectNumber') {
             if (methodName !== undefined && isProjectRegistryMethodName(methodName)) {
                 return aliasValidationError(
-                    `project_number '${strVal}' is not a canonical positive integer`,
+                    `project_number '${sanitizeValidationToken(strVal)}' is not a canonical positive integer`,
                 )
             }
             const preserved = obj[key]
@@ -396,7 +396,7 @@ export function coerceNumericStringIds(
                 return aliasValidationError(
                     typeof aliasRes === 'object'
                         ? aliasRes.conflict
-                        : `project_number '${strVal}' is not a number and does not match a registered project`,
+                        : `project_number '${sanitizeValidationToken(strVal)}' is not a number and does not match a registered project`,
                 )
             }
         }

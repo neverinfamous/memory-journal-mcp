@@ -2,7 +2,12 @@ import {
     classifyControlFlagAlias,
     classifyUseTestDbKey,
 } from '../../utils/use-test-db-key.js'
-import { isRecord, healSessionSummaryContent, hasAccomplishedLikeHeader } from './shared-utils.js'
+import {
+    isRecord,
+    healSessionSummaryContent,
+    hasAccomplishedLikeHeader,
+    sanitizeValidationToken,
+} from './shared-utils.js'
 
 const CREATE_METHODS = new Set([
     'create_entry', 'createEntry', 'team_create_entry', 'teamCreateEntry',
@@ -110,12 +115,6 @@ function normalizeBatchCreateAndUpdateArgs(
 }
 
 const MAX_BATCH_DELETE_STRING_TOKENS = 1000
-// eslint-disable-next-line no-control-regex -- strip C0/C1 control chars from echoed validation tokens
-const VALIDATION_TOKEN_CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/g
-
-function sanitizeValidationToken(raw: string, maxLen = 64): string {
-    return raw.replace(VALIDATION_TOKEN_CONTROL_RE, '').slice(0, maxLen)
-}
 
 function normalizeBatchDeleteArgs(
     methodName: string,

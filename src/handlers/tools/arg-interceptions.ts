@@ -24,7 +24,7 @@ import {
     loadProjectRegistryFromConfig,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
-import { isRecord, isUnknownArray } from '../../utils/type-guards.js'
+import { createNullProtoRecord, isRecord, isUnknownArray } from '../../utils/type-guards.js'
 import { SDK_PREPROCESSED_ARGS } from '../../server/mcp-server/tool-registration/healed-args-marker.js'
 
 // [SIDE-EFFECT] Module-init registration wires fallback config loader and ALS reader into generic-field-aliases to break circular imports.
@@ -67,7 +67,7 @@ function stripInternalNormalizerMarkers(val: unknown): unknown {
     ) {
         return val
     }
-    const obj: Record<string, unknown> = {}
+    const obj: Record<string, unknown> = createNullProtoRecord()
     for (const k of Object.keys(record)) {
         if (k !== '_alias_derived_workspace') obj[k] = record[k]
     }
@@ -260,7 +260,7 @@ function extractSafeUseTestDb(
     if (!hasMatchedKey) {
         return { cleanArgs: params, useTest: false }
     }
-    const rest: Record<string, unknown> = {}
+    const rest: Record<string, unknown> = createNullProtoRecord()
     for (const key in params) {
         if (Object.hasOwn(params, key) && !isUseTestDbKey(key)) rest[key] = params[key]
     }

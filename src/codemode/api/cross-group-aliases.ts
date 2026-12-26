@@ -12,7 +12,7 @@ import {
     activeProjectRegistry,
     pairStoredScope,
 } from '../../utils/write-scope.js'
-import { isRecord } from '../normalizers/shared-utils.js'
+import { isRecord, sanitizeValidationToken } from '../normalizers/shared-utils.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
 import { readProjectRegistryPayload } from '../normalizers/generic-field-aliases.js'
 import type { GroupApiRecord, ProjectRegistryProvider } from './types.js'
@@ -50,7 +50,7 @@ function parseEntryProjectNumber(
             const regProj = regKey !== undefined ? registry?.[regKey]?.project_number : undefined
             if (typeof regProj !== 'number' || !Number.isSafeInteger(regProj) || regProj <= 0) {
                 throw new ValidationError(
-                    `Invalid project_number '${rec['project_number']}'. Expected a positive integer.`
+                    `Invalid project_number '${sanitizeValidationToken(rec['project_number'])}'. Expected a positive integer.`
                 )
             }
             rec['project_number'] = regProj

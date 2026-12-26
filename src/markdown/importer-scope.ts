@@ -66,6 +66,14 @@ function getRegistryProjectOwner(
     registry: NonNullable<ReturnType<typeof activeProjectRegistry>>,
     projectNumber: number
 ): string | undefined {
+    if (!Object.isFrozen(registry)) {
+        for (const key in registry) {
+            if (Object.hasOwn(registry, key) && registry[key]?.project_number === projectNumber) {
+                return key
+            }
+        }
+        return undefined
+    }
     let byProject = REGISTRY_PROJECT_OWNER_CACHE.get(registry)
     if (byProject === undefined) {
         byProject = new Map<number, string>()

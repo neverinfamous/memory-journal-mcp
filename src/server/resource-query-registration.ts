@@ -118,7 +118,7 @@ function isRequestHandlerMap(value: unknown): value is RequestHandlerMap {
     return true
 }
 
-function getServerRequestHandlers(server: McpServer): RequestHandlerMap | undefined {
+export function getServerRequestHandlers(server: McpServer): RequestHandlerMap | undefined {
     if (!('server' in server) || !isPlainRecord(server.server)) {
         return undefined
     }
@@ -225,6 +225,7 @@ async function executeResourceReadWithTelemetry(
     return runWithFenceNonce(() =>
         pendingResourceReadStorage.run(requestState, async () => {
             try {
+                enforceAccessBoundary(rawUri, 'resource', undefined, runtime?.auditLogger)
                 return await originalHandler(request, extra)
             } catch (error) {
                 recordUnrecordedResourceError(runtime, rawUri, requestState)
@@ -250,10 +251,12 @@ export function attachResourceQueryHandler(server: McpServer, runtime?: ServerRu
     wrappedResourceServers.add(rawServer)
     requestHandlers.set('resources/read', (request: unknown, extra: unknown) => {
         if (!isPlainRecord(request) || !isPlainRecord(request['params'])) {
+            enforceAccessBoundary('resources/read', 'protocol', undefined, runtime?.auditLogger)
             return originalHandler(request, extra)
         }
         const rawUri = request['params']['uri']
         if (typeof rawUri !== 'string') {
+            enforceAccessBoundary('resources/read', 'protocol', undefined, runtime?.auditLogger)
             return originalHandler(request, extra)
         }
         if (rawUri.length * 3 > 8_192 && Buffer.byteLength(rawUri, 'utf8') > 8_192) {
@@ -265,7 +268,6 @@ export function attachResourceQueryHandler(server: McpServer, runtime?: ServerRu
         if (hasRawUriTraversalSegments(rawUri)) {
             return executeResourceReadWithTelemetry(
                 async () => {
-                    enforceAccessBoundary(rawUri, 'resource', undefined, runtime?.auditLogger)
                     return auditOperation(
                         runtime?.auditLogger ?? null,
                         'resource',

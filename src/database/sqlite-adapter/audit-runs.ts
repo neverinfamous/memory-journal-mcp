@@ -7,9 +7,8 @@ import {
 } from '../../types/errors.js'
 import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import {
-    MAX_AUDIT_PATH_BYTES,
-    MAX_SCOPE_PATHS,
     assertMonotonicOutcomeCounts,
+    normalizeScopePathsList,
 } from '../../handlers/tools/audit-trust-paths.js'
 import {
     mapRowToAuditRun,
@@ -28,6 +27,13 @@ import type {
 import type { IDatabaseConnection } from '../core/interfaces.js'
 import { runImmediateWriteTx } from './row-helpers.js'
 import { isMissingTableError } from './schema-errors.js'
+
+const VALID_AUDIT_TIERS: ReadonlySet<string> = new Set(['core', 'supplementary', 'domain'])
+const VALID_AUDIT_OUTCOMES: ReadonlySet<string> = new Set([
+    'converged',
+    'passed',
+    'findings_open',
+])
 
 const AUDIT_RUN_COLUMNS =
     'id, workspace_id, project_number, audit_kind, tier, scope_paths_json, head_sha, pass_count, outcome, open_critical, open_high, open_moderate, open_low, fixed_counts_json, entry_id, model, audited_at'
@@ -131,14 +137,15 @@ export class AuditRunsManager {
         if (input.auditKind.trim() === '') {
             throw new ValidationError('audit_kind must be a non-empty string')
         }
-        if (
-            input.scopePaths.length > MAX_SCOPE_PATHS ||
-            input.scopePaths.some((p) => Buffer.byteLength(p, 'utf-8') > MAX_AUDIT_PATH_BYTES)
-        ) {
+        if (!VALID_AUDIT_TIERS.has(input.tier)) {
+            throw new ValidationError('tier must be one of core, supplementary, or domain.')
+        }
+        if (!VALID_AUDIT_OUTCOMES.has(input.outcome)) {
             throw new ValidationError(
-                `scope_paths exceeds maximum count (${String(MAX_SCOPE_PATHS)}) or element byte length (${String(MAX_AUDIT_PATH_BYTES)}).`
+                'outcome must be one of converged, passed, or findings_open.'
             )
         }
+        const normalizedScopePaths = normalizeScopePathsList(input.scopePaths)
         let normalizedAuditedAt: string | null
         if (input.auditedAt === undefined) {
             normalizedAuditedAt = new Date().toISOString()
@@ -152,7 +159,7 @@ export class AuditRunsManager {
         return {
             workspaceId: input.workspaceId.trim(),
             trimmedHeadSha,
-            scopePathsJson: JSON.stringify([...input.scopePaths]),
+            scopePathsJson: JSON.stringify(normalizedScopePaths),
             auditedAt: normalizedAuditedAt,
         }
     }
