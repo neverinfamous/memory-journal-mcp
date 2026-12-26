@@ -25,6 +25,19 @@ function collectNonVendorSrcFiles(dir: string, out: string[] = []): string[] {
     return out
 }
 
+function countFilesRecursive(dir: string): number {
+    let total = 0
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) {
+            total += countFilesRecursive(full)
+        } else {
+            total += 1
+        }
+    }
+    return total
+}
+
 describe('Session Briefing Audit Round 9 — Doc & Code-Map Parity', () => {
     it('P2-3: test-server/code-map.md Directory Tree covers every non-vendor/non-migration src/ file', () => {
         const codeMap = fs.readFileSync(path.join(REPO_ROOT, 'test-server/code-map.md'), 'utf8')
@@ -67,18 +80,6 @@ describe('Session Briefing Audit Round 9 — Doc & Code-Map Parity', () => {
         expect(srcBlockMatch).not.toBeNull()
         const lines = (srcBlockMatch?.[1] ?? '').trim().split('\n')
         expect(lines.length).toBeGreaterThan(0)
-        const countFilesRecursive = (dir: string): number => {
-            let total = 0
-            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-                const full = path.join(dir, entry.name)
-                if (entry.isDirectory()) {
-                    total += countFilesRecursive(full)
-                } else {
-                    total += 1
-                }
-            }
-            return total
-        }
         const mismatches: string[] = []
         for (const line of lines) {
             const m = line.match(/([a-z0-9_-]+)\/ \((\d+) files\)/)
@@ -100,18 +101,6 @@ describe('Session Briefing Audit Round 9 — Doc & Code-Map Parity', () => {
         expect(testsBlockMatch).not.toBeNull()
         const lines = (testsBlockMatch?.[1] ?? '').trim().split('\n')
         expect(lines.length).toBeGreaterThan(0)
-        const countFilesRecursive = (dir: string): number => {
-            let total = 0
-            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-                const full = path.join(dir, entry.name)
-                if (entry.isDirectory()) {
-                    total += countFilesRecursive(full)
-                } else {
-                    total += 1
-                }
-            }
-            return total
-        }
         const mismatches: string[] = []
         for (const line of lines) {
             const m = line.match(/([a-z0-9_-]+)\/ \((\d+) files?\)/)
@@ -122,6 +111,27 @@ describe('Session Briefing Audit Round 9 — Doc & Code-Map Parity', () => {
             const actual = countFilesRecursive(path.join(REPO_ROOT, 'tests', dirName))
             if (actual !== expected) {
                 mismatches.push(`tests/${dirName}: AGENT_README=${expected}, actual=${actual}`)
+            }
+        }
+        expect(mismatches).toEqual([])
+    })
+
+    it('AG1 (examples): AGENT_README.md examples/<dir>/ file counts match actual filesystem counts', () => {
+        const agentReadme = fs.readFileSync(path.join(REPO_ROOT, 'AGENT_README.md'), 'utf8')
+        const examplesBlockMatch = agentReadme.match(/├── examples\/[^\n]*\n((?:│ {3}[├└]── [a-z0-9_-]+\/ \(\d+ files?\)[^\n]*\n)+)/)
+        expect(examplesBlockMatch).not.toBeNull()
+        const lines = (examplesBlockMatch?.[1] ?? '').trim().split('\n')
+        expect(lines.length).toBeGreaterThan(0)
+        const mismatches: string[] = []
+        for (const line of lines) {
+            const m = line.match(/([a-z0-9_-]+)\/ \((\d+) files?\)/)
+            if (!m) continue
+            const [, dirName, expectedStr] = m
+            if (!dirName || !expectedStr) continue
+            const expected = Number(expectedStr)
+            const actual = countFilesRecursive(path.join(REPO_ROOT, 'examples', dirName))
+            if (actual !== expected) {
+                mismatches.push(`examples/${dirName}: AGENT_README=${expected}, actual=${actual}`)
             }
         }
         expect(mismatches).toEqual([])
