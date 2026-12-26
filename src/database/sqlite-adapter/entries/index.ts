@@ -357,7 +357,7 @@ export class EntriesManager {
     }
 
     getStatistics(
-        timeframe: 'day' | 'week' | 'month' | 'year' = 'month',
+        groupBy: 'day' | 'week' | 'month' | 'year' = 'week',
         startDate?: string,
         endDate?: string,
         projectBreakdown?: boolean,
@@ -366,7 +366,7 @@ export class EntriesManager {
     ): Record<string, unknown> {
         return getStatistics(
             this.sharedContext,
-            timeframe,
+            groupBy,
             startDate,
             endDate,
             projectBreakdown,

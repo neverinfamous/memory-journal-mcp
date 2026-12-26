@@ -419,7 +419,7 @@ async function handleAuditResourceRead(
         const note =
             typeof auditLogger.isStderrOnly === 'function' && auditLogger.isStderrOnly()
                 ? 'note: AUDIT_LOG_PATH=stderr is write-only; historical telemetry events are emitted to stderr rather than buffered on disk.'
-                : 'note: No write/admin operations have been audited yet.'
+                : 'note: No audited operations have been recorded yet.'
         return {
             data: `audit_log: ${displayLogPath}\nentries: 0\n${note}`,
             annotations: { lastModified },
@@ -468,7 +468,7 @@ export function getAuditResourceDef(getLogger: () => AuditLogger | null): Intern
         name: 'Audit Log',
         title: 'Operational Telemetry Log (last 50 entries)',
         description:
-            'Last 50 write/admin tool call telemetry entries from the JSONL log. ' +
+            'Last 50 audited tool call telemetry entries from the JSONL log. ' +
             'Each entry includes tool name, scope, duration, token estimates, and error status. ' +
             'Includes a session summary with total token consumption and error count.',
         mimeType: 'text/plain',

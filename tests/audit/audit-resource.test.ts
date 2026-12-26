@@ -25,7 +25,7 @@ describe('Audit Resource', () => {
 
         expect(result.data).toContain('audit_log: /tmp/audit.jsonl')
         expect(result.data).toContain('entries: 0')
-        expect(result.data).toContain('No write/admin operations have been audited yet')
+        expect(result.data).toContain('No audited operations have been recorded yet')
     })
 
     it('returns formatted entries with session summary', async () => {

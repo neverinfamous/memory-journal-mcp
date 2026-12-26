@@ -161,7 +161,7 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
             } catch (err) {
                 const message = err instanceof Error ? err.message : String(err)
                 logger.warning('Failed to delete vector for deleted entry', {
-                    module: 'SqliteAdapter',
+                    module: 'DatabaseAdapter',
                     entryId: id,
                     error: message,
                 })
