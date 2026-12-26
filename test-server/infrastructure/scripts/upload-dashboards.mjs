@@ -37,16 +37,17 @@ for (const dashboard of DASHBOARDS) {
         process.exit(1);
     }
 
-    console.log(`Uploading dashboard ${dashboard.file} (${dashboard.id})...`);
+    console.log(`Uploading dashboard ${dashboard.file} (${dashboard.envVar})...`);
     try {
         execFileSync(
             'pup',
             ['dashboards', 'update', dashboard.id, '--file', sourceFile, '-y'],
-            { stdio: 'inherit' }
+            { stdio: 'inherit', timeout: 30_000 }
         );
         console.log('  -> Successfully uploaded.');
     } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
+        const rawMsg = error instanceof Error ? error.message : String(error);
+        const msg = rawMsg.replaceAll(dashboard.id, '[REDACTED_DASHBOARD_ID]');
         console.error(`  -> Failed to upload ${dashboard.file}: ${msg}`);
         process.exit(1);
     }

@@ -93,12 +93,15 @@ const server = http.createServer(async (req, res) => {
         });
         res.end(method === 'HEAD' ? undefined : body);
     } catch (err) {
+        console.error(
+            `[mj-metrics-relay] Upstream ${pathname} error: ${err instanceof Error ? err.message : String(err)}`
+        );
         if (res.writableEnded || res.destroyed) return;
         res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end(
             method === 'HEAD'
                 ? undefined
-                : `Upstream Windows loopback 127.0.0.1:${UPSTREAM_PORT}${pathname} unreachable: ${err instanceof Error ? err.message : String(err)}`
+                : `Upstream Windows loopback 127.0.0.1:${UPSTREAM_PORT}${pathname} unreachable`
         );
     }
 });

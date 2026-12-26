@@ -11,6 +11,7 @@ import {
     extractSandboxMetricsFromResult,
     type SandboxAuditMetrics,
 } from '../observability/sandbox-metrics.js'
+import { isExecuteCodeAuditToolName } from './audit-codemode-scope.js'
 
 /** Inspect a tool result for audit success, sanitized error, token estimate, and sandbox metrics. */
 export function inspectToolResult(
@@ -27,11 +28,17 @@ export function inspectToolResult(
     let error: string | undefined
     let tokenEstimate: number | undefined
 
-    if (isRecord(result) && result['success'] === false) {
-        success = false
-        const errField = result['error']
-        if (typeof errField === 'string') {
-            error = sanitizeErrorForLogging(sliceForLogScrub(errField))
+    if (isRecord(result)) {
+        try {
+            if (result['success'] === false) {
+                success = false
+                const errField = result['error']
+                if (typeof errField === 'string') {
+                    error = sanitizeErrorForLogging(sliceForLogScrub(errField))
+                }
+            }
+        } catch {
+            // Leave default success=true/error=undefined if a getter throws on result inspection
         }
     }
 
@@ -45,7 +52,9 @@ export function inspectToolResult(
     }
 
     const sandboxMetrics =
-        toolName === 'mj_execute_code' ? extractSandboxMetricsFromResult(result) : undefined
+        toolName !== undefined && isExecuteCodeAuditToolName(toolName)
+            ? extractSandboxMetricsFromResult(result)
+            : undefined
 
     return {
         success,

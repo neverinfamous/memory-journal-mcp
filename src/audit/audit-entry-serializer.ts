@@ -22,7 +22,7 @@ function capBoundedAuditEntry(entry: AuditEntry, lineBytes: number): AuditEntry 
         ...(entry.sessionId !== undefined ? { sessionId: capAuditString(entry.sessionId, 256) } : {}),
         tool: entry.tool.slice(0, 256),
         category: entry.category,
-        scope: entry.scope,
+        scope: entry.scope.slice(0, 128),
         user: entry.user !== null ? entry.user.slice(0, 256) : null,
         scopes: boundedScopes,
         durationMs: entry.durationMs,

@@ -76,12 +76,12 @@ function stripMetadata(rawJson) {
 let updatedCount = 0;
 
 for (const dashboard of DASHBOARDS) {
-    console.log(`Downloading dashboard ${dashboard.file} (${dashboard.id})...`);
+    console.log(`Downloading dashboard ${dashboard.file} (${dashboard.envVar})...`);
     try {
         const raw = execFileSync(
             'pup',
             ['dashboards', 'get', dashboard.id, '--read-only', '-o', 'json'],
-            { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'inherit'] }
+            { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 30_000 }
         );
         const formatted = stripMetadata(raw);
         const dest = join(configDir, dashboard.file);
@@ -94,7 +94,8 @@ for (const dashboard of DASHBOARDS) {
             console.log(`  -> Saved portable definition to ${dest}`);
         }
     } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
+        const rawMsg = error instanceof Error ? error.message : String(error);
+        const msg = rawMsg.replaceAll(dashboard.id, '[REDACTED_DASHBOARD_ID]');
         console.error(`  -> Failed to download ${dashboard.file}: ${msg}`);
         process.exit(1);
     }

@@ -304,8 +304,11 @@ if (promStatus.ok) {
                 allUp = false;
             }
         }
-    } catch {
-        // Non-fatal if targets endpoint unreachable
+    } catch (err) {
+        console.log(
+            `⚠️ ${'Prometheus Targets'.padEnd(24)} : Failed to query targets (${err instanceof Error ? err.message : String(err)})`
+        );
+        allUp = false;
     }
 }
 

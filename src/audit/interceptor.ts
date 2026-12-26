@@ -413,6 +413,7 @@ export async function auditOperation<T>(
         return result
     } catch (err) {
         error = sanitizeErrorForLogging(sliceForLogScrub(err instanceof Error ? err.message : String(err)))
+        tokenEstimate = estimateErrorTokens(error)
         throw err
     } finally {
         const durationMs = Math.round(performance.now() - start)

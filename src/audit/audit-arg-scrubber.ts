@@ -40,7 +40,14 @@ export function scrubCliArgArray(
     const out: unknown[] = []
     let redactNext = false
     for (let i = 0; i < limit; i++) {
-        const el: unknown = items[i]
+        let el: unknown
+        try {
+            el = items[i]
+        } catch {
+            out.push(redactNext ? '[REDACTED]' : '[Unserializable]')
+            redactNext = false
+            continue
+        }
         if (redactNext) {
             out.push('[REDACTED]')
             redactNext = false
@@ -104,15 +111,27 @@ function scrubAuditObject(
         totalOwnKeys++
         if (processed >= options.maxObjectKeys) continue
         processed++
-        const v = val[k]
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') {
+            continue
+        }
+        let v: unknown
+        let threw = false
+        try {
+            v = val[k]
+        } catch {
+            v = '[Unserializable]'
+            threw = true
+        }
+        if (!threw && typeof v === 'function') {
             continue
         }
         const safeKey = options.formatKey(k)
         out[safeKey] =
             SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
                 ? '[REDACTED]'
-                : scrubAuditNode(v, depth + 1, seen, budget, options)
+                : threw
+                  ? '[Unserializable]'
+                  : scrubAuditNode(v, depth + 1, seen, budget, options)
     }
     if (totalOwnKeys > options.maxObjectKeys) {
         out['_truncatedKeys'] = totalOwnKeys - options.maxObjectKeys
@@ -173,7 +192,7 @@ export function scrubAuditNode(
         return options.formatString(val)
     }
     if (typeof val === 'function') return '[Function]'
-    if (typeof val === 'bigint') return val.toString()
+    if (typeof val === 'bigint') return options.formatString(val.toString())
     if (val === null || typeof val !== 'object') return val
     if (seen.has(val)) return '[Circular]'
     if (depth >= options.maxDepth || budget.count >= options.maxTotalNodes) return '[Truncated]'
@@ -183,7 +202,11 @@ export function scrubAuditNode(
     if (isCrossRealmDate(val)) return Number.isNaN(val.getTime()) ? 'Invalid Date' : val.toISOString()
     if (val instanceof URL) return options.formatString(redactUrlPassword(val))
     if (isCrossRealmError(val)) {
-        return options.formatString(`${val.name}: ${val.message}`)
+        try {
+            return options.formatString(`${val.name}: ${val.message}`)
+        } catch {
+            return '[Unserializable]'
+        }
     }
 
     seen.add(val)

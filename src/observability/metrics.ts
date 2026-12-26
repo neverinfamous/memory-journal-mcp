@@ -307,10 +307,14 @@ export class MetricsAccumulator {
      * When no user tracking is configured this returns an empty breakdown.
      */
     getUserBreakdown(): Record<string, number> {
-        return Object.fromEntries(this.userCounts)
+        const out = createNullProtoRecord<number>()
+        for (const [user, count] of this.userCounts) out[user] = count
+        return out
     }
 
     private readonly userCounts = new Map<string, number>()
+    private inFlightSave: Promise<void> | null = null
+    private readonly pendingSavePaths = new Set<string>()
 
     /** Record host-sanitized Code Mode sandbox execution telemetry. */
     recordSandboxExecution(metrics: SandboxAuditMetrics): void {
@@ -427,7 +431,7 @@ export class MetricsAccumulator {
 
     /**
      * Import metrics state from a JSON string, merging with current state.
-     * [INVARIANT] Best-effort non-throwing persistence: drops `FORBIDDEN_KEYS`, buckets overflow/overlong keys (`> 256` chars, `MAX_METRIC_KEYS` tools/resources, `10000` users) into `'other'`, and logs/swallows parse errors.
+     * [INVARIANT] Best-effort non-throwing persistence: drops `FORBIDDEN_KEYS`, rejects keys `> 256` chars/oversized arrays via Zod returning `false`, buckets key-count overflow (`MAX_METRIC_KEYS` tools/resources, `10000` users) into `'other'`, and logs/swallows parse errors.
      */
     importState(jsonState: string): boolean {
         try {
@@ -455,37 +459,37 @@ export class MetricsAccumulator {
         }
     }
 
-    /**
-     * Save metrics to a file atomically via temp file + rename.
-     * [INVARIANT] Best-effort non-throwing telemetry persistence: errors are logged and swallowed.
-     */
-    async saveToFile(path: string): Promise<void> {
-        try {
-            const state = this.exportState()
-            await writeMetricsSnapshotFile(path, state)
-            logger.debug('Metrics saved to disk', { module: 'Metrics', path })
-        } catch (error) {
-            logger.error('Failed to save metrics to disk', { module: 'Metrics', error: String(error), path })
-        }
+    private async saveSnapshotSafe(path: string): Promise<void> {
+        try { await writeMetricsSnapshotFile(path, this.exportState()); logger.debug('Metrics saved to disk', { module: 'Metrics', path }) }
+        catch (error) { logger.error('Failed to save metrics to disk', { module: 'Metrics', error: String(error), path }) }
+    }
+
+    private async drainPendingSaves(): Promise<void> {
+        const batch = [...this.pendingSavePaths]
+        this.pendingSavePaths.clear()
+        if (batch.length === 0) return
+        await Promise.all(batch.map((p) => this.saveSnapshotSafe(p)))
+        if (this.pendingSavePaths.size > 0) await this.drainPendingSaves()
     }
 
     /**
-     * Load metrics from a file asynchronously.
+     * Save metrics atomically via temp file + rename (coalesced per path while in flight).
      * [INVARIANT] Best-effort non-throwing telemetry persistence: errors are logged and swallowed.
      */
+    async saveToFile(path: string): Promise<void> {
+        this.pendingSavePaths.add(path)
+        if (this.inFlightSave !== null) return this.inFlightSave
+        const loop = this.drainPendingSaves().finally(() => { this.inFlightSave = null })
+        return (this.inFlightSave = loop)
+    }
+
+    /** Load metrics from disk asynchronously (best-effort, non-throwing). */
     async loadFromFile(path: string): Promise<void> {
         try {
             const data = await readMetricsSnapshotFile(path)
-            if (data === undefined) return
-            if (this.importState(data)) {
-                logger.info('Metrics loaded from disk', { module: 'Metrics', path })
-            }
+            if (data !== undefined && this.importState(data)) logger.info('Metrics loaded from disk', { module: 'Metrics', path })
         } catch (error: unknown) {
-            logger.error('Failed to load metrics from disk', {
-                module: 'Metrics',
-                error: error instanceof Error ? error.message : String(error),
-                path,
-            })
+            logger.error('Failed to load metrics from disk', { module: 'Metrics', error: error instanceof Error ? error.message : String(error), path })
         }
     }
 }
