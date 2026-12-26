@@ -170,4 +170,39 @@ describe('CLI Audit Fresh Sweep 2 Regressions', () => {
             stderrSpy.mockRestore()
         }
     })
+
+    it('ensures every execAction unit test call isolates config or auditLog from production logs', () => {
+        const unitDir = path.resolve(process.cwd(), 'tests', 'unit')
+        const files = fs.readdirSync(unitDir).filter((f) => f.endsWith('.test.ts'))
+        const unisolated: string[] = []
+
+        const callPrefix = 'exec' + 'Action('
+        for (const file of files) {
+            const src = fs.readFileSync(path.join(unitDir, file), 'utf8')
+            let idx = 0
+            while ((idx = src.indexOf(callPrefix, idx)) !== -1) {
+                const prev = idx > 0 ? src[idx - 1] : ''
+                const start = idx + callPrefix.length
+                if (prev === "'" || prev === '"' || prev === '`') {
+                    idx = start
+                    continue
+                }
+                let depth = 1
+                let pos = start
+                while (pos < src.length && depth > 0) {
+                    const ch = src[pos]
+                    if (ch === '(') depth += 1
+                    else if (ch === ')') depth -= 1
+                    pos += 1
+                }
+                const callArgs = src.slice(start, pos - 1)
+                if (!/\b(?:config|auditLog)\s*:/.test(callArgs)) {
+                    unisolated.push(`${file}@offset:${String(idx)}`)
+                }
+                idx = pos
+            }
+        }
+
+        expect(unisolated).toEqual([])
+    })
 })

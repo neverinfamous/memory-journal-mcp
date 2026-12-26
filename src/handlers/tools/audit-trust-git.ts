@@ -117,7 +117,7 @@ export async function verifyGitCommitShaAsync(
     } catch (err) {
         if (err instanceof ValidationError) throw err
         throw new ValidationError(
-            `Commit head_sha '${trimmed}' was not found in the registered git repository.`
+            `Commit head_sha '${trimmed}' was not found in the registered git repository. Run 'git rev-parse HEAD' or check mj.git.getAuditTrust({ workspace_id }).head_sha for the current commit SHA.`
         )
     }
 }

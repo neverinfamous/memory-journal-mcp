@@ -605,6 +605,9 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(subdirSnap.headTreeFiles.has('README.md')).toBe(true)
 
         await expect(verifyGitCommitShaAsync('   ', sha)).rejects.toThrow('cwd must not be empty')
+        await expect(verifyGitCommitShaAsync(repoDir, '0'.repeat(40))).rejects.toThrow(
+            "Run 'git rev-parse HEAD' or check mj.git.getAuditTrust({ workspace_id }).head_sha"
+        )
         await expect(buildGitAncestrySnapshotAsync('', [])).rejects.toThrow('cwd must not be empty')
         await expect(buildGitAncestrySnapshotAsync(repoDir, [], 0)).rejects.toThrow(
             'maxCommits must be a positive safe integer'
