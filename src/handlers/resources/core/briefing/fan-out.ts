@@ -232,7 +232,7 @@ export async function runBriefingFanOutAsync<TSync extends { resolvedWorkspaceId
         systemRepoPath,
         context.resourceCount,
         journalWorkspaceId,
-        { lite: true, onFanOutStarted: gate.systemStarted }
+        { lite: true, onFanOutStarted: gate.systemStarted, runtime: context.runtime }
     )
     const auditPromise = loadBriefingAuditAssuranceAsync({
         db: context.db,

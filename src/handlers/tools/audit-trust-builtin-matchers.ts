@@ -66,7 +66,7 @@ export const DOMAIN_PATH_MATCHERS: Readonly<Record<string, (p: string) => boolea
         p === 'src/handlers/tools/admin/update-configuration-preprocess.ts',
     'audit-trust-audit': (p) =>
         p.startsWith('src/handlers/tools/audit-trust') ||
-        p === 'src/database/sqlite-adapter/audit-runs.ts' ||
+        p.startsWith('src/database/sqlite-adapter/audit-runs') ||
         p === 'src/database/core/audit-runs-interfaces.ts' ||
         (p.startsWith('src/database/migrations/') && p.includes('audit-runs')) ||
         p === 'src/handlers/resources/core/briefing/audit-section.ts' ||

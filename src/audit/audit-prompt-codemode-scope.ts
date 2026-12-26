@@ -325,7 +325,7 @@ function extractOptimizeJournalAuditScope(
     const cls = classifyAuditWorkspaceString(trimmed)
     if (cls === 'invalid' || cls === 'blank') return CONFLICT_SCOPE
     if (cls === 'wildcard') {
-        if (decoyWs.kind !== 'wildcard' || decoyProj.kind !== 'absent') {
+        if ((decoyWs.kind !== 'absent' && decoyWs.kind !== 'wildcard') || decoyProj.kind !== 'absent') {
             return CONFLICT_SCOPE
         }
         return { explicitWildcardWorkspace: true, suppressSessionFallback: true }

@@ -273,9 +273,9 @@ export class ConfigManager extends EventEmitter {
 
     private rewatchAfterRename(): void {
         this.pendingRename = false
-        if (!this.closed && this.watcher !== undefined && this.configFilePath !== undefined) {
+        if (!this.closed && this.configFilePath !== undefined) {
             if (fs.lstatSync(this.configFilePath, { throwIfNoEntry: false }) !== undefined) {
-                this.watcher.close()
+                this.watcher?.close()
                 this.watcher = undefined
                 this.watchFile()
             }

@@ -188,8 +188,10 @@ export async function readLooseGitHeadOidAsync(cwd: string): Promise<string> {
     const refSegs = parseSafeBranchRefSegments(refRel)
     if (refSegs === null) return ''
     const refContent = await readContainedBoundedFileAsync(cwd, ['.git', ...refSegs], 128, 'exact')
-    const refOid = (refContent ?? '').trim().toLowerCase()
-    if (HEX_SHA_40_RE.test(refOid)) return refOid
+    if (refContent !== null) {
+        const refOid = refContent.trim().toLowerCase()
+        return HEX_SHA_40_RE.test(refOid) ? refOid : ''
+    }
     const packed = await readContainedBoundedFileAsync(
         cwd,
         ['.git', 'packed-refs'],

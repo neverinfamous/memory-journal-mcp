@@ -22,7 +22,7 @@ import { getPrompts } from '../../../prompts/index.js'
 import { logger } from '../../../../utils/logger.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 import { isEffectiveNetworkTransport } from '../../../../utils/workspace-resolver.js'
-import type { BriefingConfig } from '../../shared.js'
+import type { BriefingConfig, ResourceContext } from '../../shared.js'
 import {
     fenceGitHistorySummary,
     fetchGitHistoryFromRepoAsync,
@@ -344,11 +344,12 @@ async function loadCachedLocalCheckAsync(targetPath?: string | null): Promise<bo
 
 async function resolveTargetRootForSummary(
     targetRepoPath: string | null | undefined,
-    onFanOutStarted?: () => void
+    onFanOutStarted?: () => void,
+    runtime?: ResourceContext['runtime']
 ): Promise<string | null> {
     if (targetRepoPath === null) return null
     if (targetRepoPath !== undefined && targetRepoPath !== '') return targetRepoPath
-    if (isEffectiveNetworkTransport()) return null
+    if (isEffectiveNetworkTransport(runtime)) return null
     try {
         return await resolveProjectRootAsync()
     } catch (error: unknown) {
@@ -397,11 +398,19 @@ export async function buildBriefingSystemSummary(
     targetRepoPath?: string | null,
     resourceCount?: number,
     activeWorkspaceId?: string,
-    options?: { lite?: boolean; onFanOutStarted?: () => void }
+    options?: {
+        lite?: boolean
+        onFanOutStarted?: () => void
+        runtime?: ResourceContext['runtime']
+    }
 ): Promise<SystemContext> {
     const isReadonly = filterConfig ? isFilterEffectivelyReadOnly(filterConfig) : false
     const ioRootCount = config?.allowedIoRoots?.length ?? 0
-    const root = await resolveTargetRootForSummary(targetRepoPath, options?.onFanOutStarted)
+    const root = await resolveTargetRootForSummary(
+        targetRepoPath,
+        options?.onFanOutStarted,
+        options?.runtime
+    )
     const workspaceId = activeWorkspaceId ?? config?.defaultWorkspaceId
     if (options?.lite === true) {
         return buildLiteBriefingSystemSummary(root, config, {

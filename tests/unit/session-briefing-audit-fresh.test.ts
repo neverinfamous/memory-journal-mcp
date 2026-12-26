@@ -4,13 +4,18 @@ import * as path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { sanitizeAuditEntryForEgress } from '../../src/audit/audit-resource.js'
 import { extractAuditScopeFromPromptArgs } from '../../src/audit/audit-query-helpers.js'
+import { extractRawPromptAuditScope } from '../../src/audit/audit-prompt-codemode-scope.js'
 import { notInTagCteSql } from '../../src/database/sqlite-adapter/graph-pivots-signals.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/briefing-config.js'
 import { loadActivePr } from '../../src/handlers/resources/core/briefing/github-section-settle.js'
 import { stripMarkdownLinksOutsideBackticks } from '../../src/handlers/resources/core/briefing/preview-markdown-helpers.js'
 import { resolveBriefingScope } from '../../src/handlers/resources/core/briefing/scope-resolver.js'
+import { buildBriefingSystemSummary } from '../../src/handlers/resources/core/briefing/system-section.js'
 import { rulesResource } from '../../src/handlers/resources/core/utilities.js'
 import { peelZodType } from '../../src/handlers/resources/help-schema-params.js'
+import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
+import { DOMAIN_PATH_MATCHERS } from '../../src/handlers/tools/audit-trust-builtin-matchers.js'
+import { readLooseGitHeadOidAsync } from '../../src/handlers/tools/audit-trust-git-helpers.js'
 import { inspectProtectedNetworkDiskScope } from '../../src/utils/config-manager-persist.js'
 import { logger } from '../../src/utils/logger.js'
 import { resolveEffectiveProjectRegistry } from '../../src/utils/workspace-resolver.js'
@@ -21,7 +26,10 @@ import { ValidationError } from '../../src/types/errors.js'
 import { deriveEffectiveConfig } from '../../src/utils/config-manager-deriver.js'
 import { createInitialConfigState } from '../../src/utils/config-manager-layers.js'
 import { reduceFileReload } from '../../src/utils/config-manager-reducer.js'
-import { planRuntimeUpdate } from '../../src/utils/config-manager-update-reducer.js'
+import {
+    planRuntimeUpdate,
+    reduceExternalDiskWrite,
+} from '../../src/utils/config-manager-update-reducer.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import { requestContextStorage } from '../../src/utils/request-context.js'
@@ -330,5 +338,120 @@ describe('Session briefing fresh audit regressions', () => {
             if (prevEnv === undefined) delete process.env['RULES_FILE_PATH']
             else process.env['RULES_FILE_PATH'] = prevEnv
         }
+    })
+
+    it('keeps CLI/env registry entries tombstoned across reloadFromFile after external update (A2a-M)', () => {
+        const cliReg = { 'proj-a': { path: 'C:\\old-cli-path', project_number: 5 } }
+        const updatedReg = { 'proj-a': { path: 'C:\\new-disk-path', project_number: 5 } }
+        const state = createInitialConfigState(
+            { briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: cliReg } },
+            { projectRegistry: cliReg },
+            { projectRegistry: cliReg }
+        )
+        const afterExternal = reduceExternalDiskWrite(state, {
+            diskConfig: { projectRegistry: updatedReg },
+            visibleRegistry: updatedReg,
+            change: { from: 'proj-a', to: 'proj-a', previousProjectNumber: 5, projectNumber: 5 },
+        })
+        expect(afterExternal.runtime.omittedVisibleCliKeys.has('proj-a')).toBe(true)
+        const reloaded = reduceFileReload(afterExternal, { projectRegistry: updatedReg })
+        expect(deriveEffectiveConfig(reloaded.nextState).visibleProjectRegistry?.['proj-a']?.path).toBe(
+            'C:\\new-disk-path'
+        )
+    })
+
+    it('re-arms fs.watch in rewatchAfterRename even when watcher was undefined (A2a-L)', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-rewatch-'))
+        const cfgPath = path.join(tmpDir, 'config.json')
+        try {
+            const cm = new ConfigManager(
+                { briefingConfig: { ...DEFAULT_BRIEFING_CONFIG } },
+                cfgPath
+            )
+            fs.writeFileSync(cfgPath, JSON.stringify({ briefingCommits: 5 }), 'utf8')
+            const internal = cm as unknown as {
+                watcher: fs.FSWatcher | undefined
+                rewatchAfterRename: () => void
+            }
+            expect(internal.watcher).toBeUndefined()
+            internal.rewatchAfterRename()
+            expect(internal.watcher).toBeDefined()
+            cm.close()
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('resolves allowedIoRoots dynamically in getProjectTools instead of capturing ALS state (A2b-L)', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-proj-tools-'))
+        const repoDir = path.join(tmpDir, 'repo')
+        fs.mkdirSync(repoDir, { recursive: true })
+        const cfgPath = path.join(tmpDir, 'config.json')
+        try {
+            const ctx = {
+                config: {
+                    runtime: { networkTransport: false },
+                    configFilePath: cfgPath,
+                    allowedIoRoots: [tmpDir],
+                },
+                db: {},
+            } as never
+            const tools = requestContextStorage.run({ networkTransport: true }, () => getProjectTools(ctx))
+            const registerTool = tools.find((t) => t.name === 'register_project')
+            if (registerTool === undefined) throw new Error('register_project missing')
+            const res = (await registerTool.handler({
+                name: 'dyn-proj',
+                absolute_path: repoDir,
+                project_number: 42,
+            })) as { success: boolean }
+            expect(res.success).toBe(true)
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('forwards runtime to buildBriefingSystemSummary network CWD suppression outside ALS (A3b-L)', async () => {
+        const summary = await buildBriefingSystemSummary(
+            { ...DEFAULT_BRIEFING_CONFIG, commitCount: 0 },
+            null,
+            undefined,
+            0,
+            'test-ws',
+            { lite: true, runtime: { networkTransport: true } as never }
+        )
+        expect(summary.hasLocalRepo).toBe(false)
+        expect(summary.codeMapPath).toBeNull()
+    })
+
+    it('matches audit-runs-helpers.ts in audit-trust-audit builtin matcher (B1a-M)', () => {
+        const matcher = DOMAIN_PATH_MATCHERS['audit-trust-audit']
+        if (matcher === undefined) throw new Error('audit-trust-audit matcher missing')
+        expect(matcher('src/database/sqlite-adapter/audit-runs-helpers.ts')).toBe(true)
+        expect(matcher('src/database/sqlite-adapter/audit-runs.ts')).toBe(true)
+    })
+
+    it('shadows packed-refs when a loose symbolic branch ref exists (B1a-L)', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-loose-ref-'))
+        const gitDir = path.join(tmpDir, '.git')
+        const headsDir = path.join(gitDir, 'refs', 'heads')
+        try {
+            fs.mkdirSync(headsDir, { recursive: true })
+            fs.writeFileSync(path.join(gitDir, 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
+            fs.writeFileSync(path.join(headsDir, 'main'), 'ref: refs/heads/other\n', 'utf8')
+            fs.writeFileSync(
+                path.join(gitDir, 'packed-refs'),
+                `${'a'.repeat(40)} refs/heads/main\n`,
+                'utf8'
+            )
+            const oid = await readLooseGitHeadOidAsync(tmpDir)
+            expect(oid).toBe('')
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('accepts wildcard optimize-journal project without workspace_id (D2a-L)', () => {
+        const raw = extractRawPromptAuditScope('optimize-journal', { project: '*' })
+        expect(raw).toEqual({ explicitWildcardWorkspace: true, suppressSessionFallback: true })
     })
 })

@@ -369,7 +369,6 @@ function handleDeleteProject(params: unknown, context: ToolContext): Record<stri
 }
 
 export function getProjectTools(context: ToolContext): ToolDefinition[] {
-    const allowedRoots = resolveEffectiveProjectToolRoots(context)
     return [
         {
             name: 'register_project',
@@ -381,7 +380,7 @@ export function getProjectTools(context: ToolContext): ToolDefinition[] {
             annotations: ADMIN_IDEMPOTENT,
             handler: (params: unknown) => {
                 try {
-                    return Promise.resolve(handleRegisterProject(params, context, allowedRoots))
+                    return Promise.resolve(handleRegisterProject(params, context))
                 } catch (err) {
                     return Promise.resolve(formatHandlerError(err))
                 }
@@ -397,7 +396,7 @@ export function getProjectTools(context: ToolContext): ToolDefinition[] {
             annotations: ADMIN_WRITE,
             handler: (params: unknown) => {
                 try {
-                    return Promise.resolve(handleUpdateProject(params, context, allowedRoots))
+                    return Promise.resolve(handleUpdateProject(params, context))
                 } catch (err) {
                     return Promise.resolve(formatHandlerError(err))
                 }

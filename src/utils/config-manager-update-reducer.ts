@@ -355,10 +355,6 @@ function updateCliTombstones(
             }
         }
     }
-    for (const [k, entry] of Object.entries(params.visibleRegistry)) {
-        omittedKeys.delete(k.trim().toLowerCase())
-        if (typeof entry.project_number === 'number') omittedNums.delete(entry.project_number)
-    }
     return { omittedKeys, omittedNums }
 }
 
@@ -421,7 +417,13 @@ export function reduceExternalDiskWrite(state: ConfigState, params: ExternalDisk
         const diskProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(params.diskConfig).value)
         const afterBc = deriveEffectiveConfig({
             ...state,
-            runtime: { ...state.runtime, runtimeVisibleRegistry: params.visibleRegistry },
+            disk: { ...state.disk, unfilteredProjectRegistry: nextDiskReg },
+            runtime: {
+                ...state.runtime,
+                runtimeVisibleRegistry: params.visibleRegistry,
+                omittedVisibleCliKeys: omittedKeys,
+                omittedVisibleCliNumbers: omittedNums,
+            },
             active: { ...state.active, scope: nextActiveScope },
         }).dynamicConfig.briefingConfig
         // [INVARIANT] Advance diskLayer.rawScope only on self-caused defaults change or exact match with

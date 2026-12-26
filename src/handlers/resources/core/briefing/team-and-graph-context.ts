@@ -260,7 +260,7 @@ export function buildTeamContext(
         }
 
         const teamLatestEntries = config.includeTeam
-            ? distinctTeam.slice(0, config.entryCount).map((e) => ({
+            ? distinctTeam.slice(0, config.entryCount ?? 3).map((e) => ({
                   id: e.id,
                   timestamp: e.timestamp,
                   type: e.entryType,
