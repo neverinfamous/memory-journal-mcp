@@ -227,10 +227,14 @@ const TOKEN_EMPTY_META_ESTIMATE = Math.ceil(
 )
 const TOKEN_EMPTY_META_JSON = `{"_meta":{"tokenEstimate":${String(TOKEN_EMPTY_META_ESTIMATE)}}}`
 const TOKEN_EXISTING_META_NEEDLE = `"tokenEstimate":"${TOKEN_ESTIMATE_SENTINEL}"`
-const TOKEN_EXISTING_META_PREFIX_OVERHEAD_BYTES =
-    Buffer.byteLength(`,"tokenEstimate":"${TOKEN_ESTIMATE_SENTINEL}"`, 'utf8') - 1
-const TOKEN_EXISTING_META_BARE_OVERHEAD_BYTES =
-    Buffer.byteLength(TOKEN_EXISTING_META_NEEDLE, 'utf8') - 1
+const TOKEN_EXISTING_META_PREFIX_OVERHEAD_BYTES = Buffer.byteLength(
+    `,"tokenEstimate":"${TOKEN_ESTIMATE_SENTINEL}"`,
+    'utf8'
+)
+const TOKEN_EXISTING_META_BARE_OVERHEAD_BYTES = Buffer.byteLength(
+    TOKEN_EXISTING_META_NEEDLE,
+    'utf8'
+)
 
 function injectIntoExistingMeta(
     payload: unknown,
@@ -246,19 +250,19 @@ function injectIntoExistingMeta(
         typeof payload === 'object' && payload !== null
             ? serializedPayloadCache.get(payload)
             : undefined
-    if (cachedRawJson !== undefined && !cachedRawJson.includes('"tokenEstimate":')) {
+    if (cachedRawJson?.endsWith('}}')) {
         const keys = Object.keys(obj)
         const metaNeedle = '"_meta":{'
-        const metaIdx = cachedRawJson.lastIndexOf(metaNeedle)
+        const metaIdx =
+            keys[keys.length - 1] === '_meta' ? cachedRawJson.lastIndexOf(metaNeedle) : -1
         if (
-            keys[keys.length - 1] === '_meta' &&
             metaIdx !== -1 &&
-            cachedRawJson.indexOf(metaNeedle) === metaIdx &&
-            cachedRawJson.endsWith('}}') &&
+            (metaIdx === 0 || cachedRawJson.lastIndexOf(metaNeedle, metaIdx - 1) === -1) &&
+            !cachedRawJson.includes('"tokenEstimate":') &&
             !cachedRawJson.includes('{', metaIdx + metaNeedle.length) &&
             cachedRawJson.indexOf('}', metaIdx + metaNeedle.length) === cachedRawJson.length - 2
         ) {
-            const rawBytes = Buffer.byteLength(cachedRawJson, 'utf8') + 1
+            const rawBytes = Buffer.byteLength(cachedRawJson, 'utf8')
             const tokenEstimate =
                 rawBytes <= 0 ? 0 : Math.ceil(rawBytes / BYTES_PER_TOKEN_JSON)
             const finalJson =

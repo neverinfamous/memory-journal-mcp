@@ -17,7 +17,13 @@ if (fs.existsSync(secretsEnvPath)) {
             process.env[match[1]] = (match[2] || '').trim().replace(/^['"](.*)['"]$/, '$1');
         }
     });
-    process.env.WSLENV = process.env.WSLENV ? `${process.env.WSLENV}:DD_API_KEY/u` : 'DD_API_KEY/u';
+}
+if (process.env.DD_API_KEY?.trim()) {
+    const wslenvParts = (process.env.WSLENV || '').split(':').filter(Boolean);
+    if (!wslenvParts.some((part) => part.split('/')[0] === 'DD_API_KEY')) {
+        wslenvParts.push('DD_API_KEY/u');
+        process.env.WSLENV = wslenvParts.join(':');
+    }
 }
 
 function resolveDockerCommand() {

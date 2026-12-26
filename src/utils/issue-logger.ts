@@ -201,6 +201,46 @@ async function rotateIssueLogIfNeeded(logFile: string): Promise<boolean> {
     }
 }
 
+async function openIssueLogForAppend(
+    logFile: string
+): Promise<{ fh: fsPromises.FileHandle; preStat: fs.BigIntStats | undefined } | undefined> {
+    const useWin32StatPair = (fs.constants.O_NOFOLLOW ?? 0) === 0
+    let preStat: fs.BigIntStats | undefined
+    if (useWin32StatPair) {
+        const st = await fsPromises.lstat(logFile, { bigint: true }).catch((err: unknown) => {
+            if (getErrnoCode(err) === 'ENOENT') return undefined
+            throw err
+        })
+        if (st !== undefined && (st.isSymbolicLink() || !st.isFile())) return undefined
+        preStat = st
+    }
+    const noFollowNonBlock = (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
+    const openFlags =
+        useWin32StatPair && preStat === undefined
+            ? fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL
+            : useWin32StatPair && preStat !== undefined
+              ? fs.constants.O_WRONLY | fs.constants.O_APPEND
+              : fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | noFollowNonBlock
+    try {
+        return { fh: await fsPromises.open(logFile, openFlags, 0o600), preStat }
+    } catch (err: unknown) {
+        const errCode = getErrnoCode(err)
+        if (errCode === 'ELOOP' || errCode === 'ENXIO') return undefined
+        if (useWin32StatPair && preStat === undefined && errCode === 'EEXIST') {
+            // Retry once via the existing-file stat-pair path if created between lstat and open.
+            const retryStat = await fsPromises.lstat(logFile, { bigint: true })
+            if (retryStat.isSymbolicLink() || !retryStat.isFile()) return undefined
+            const fh = await fsPromises.open(
+                logFile,
+                fs.constants.O_WRONLY | fs.constants.O_APPEND,
+                0o600
+            )
+            return { fh, preStat: retryStat }
+        }
+        throw err
+    }
+}
+
 async function drainIssueQueue(): Promise<void> {
     if (pendingLines.length - pendingLinesHead === 0) return
     const batch =
@@ -217,24 +257,9 @@ async function drainIssueQueue(): Promise<void> {
         }
         const logFile = path.join(logsDir, 'agent-issues.jsonl')
         if (!(await rotateIssueLogIfNeeded(logFile))) return
-        const useWin32StatPair = (fs.constants.O_NOFOLLOW ?? 0) === 0
-        let preStat: fs.BigIntStats | undefined
-        if (useWin32StatPair) {
-            const st = await fsPromises.lstat(logFile, { bigint: true }).catch((err: unknown) => {
-                if (getErrnoCode(err) === 'ENOENT') return undefined
-                throw err
-            })
-            if (st !== undefined && (st.isSymbolicLink() || !st.isFile())) return
-            preStat = st
-        }
-        const fh = await fsPromises.open(
-            logFile,
-            fs.constants.O_WRONLY |
-                fs.constants.O_CREAT |
-                fs.constants.O_APPEND |
-                (fs.constants.O_NOFOLLOW ?? 0),
-            0o600
-        )
+        const opened = await openIssueLogForAppend(logFile)
+        if (opened === undefined) return
+        const { fh, preStat } = opened
         try {
             const fhStat = await fh.stat({ bigint: true })
             if (!fhStat.isFile()) return
@@ -249,6 +274,9 @@ async function drainIssueQueue(): Promise<void> {
             await fh.close().catch(() => undefined)
         }
     } catch (e) {
+        if (getErrnoCode(e) === 'ENOENT') {
+            logsDirEnsured = false
+        }
         // Log sanitized error to stderr rather than rethrowing so logging failures do not crash the process.
         const safeErr = stripAnsiAndControlChars(
             sanitizeErrorForLogging(e instanceof Error ? e.message : String(e)),
