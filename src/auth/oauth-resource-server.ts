@@ -13,6 +13,14 @@ import { isValidScope, SUPPORTED_SCOPES } from './scopes.js'
 import { logger } from '../utils/logger.js'
 import { DEFAULT_SUPPORTED_ALGORITHMS } from './token-validator.js'
 
+// Printable US-ASCII minus quotes/backslashes per RFC 6750 §3 (prevents CWE-113 & Node ERR_INVALID_CHAR)
+const STRIP_HEADER_VALUE_RE = /[^\x20-\x7e]+|["\\]+/g
+
+function sanitizeDescMatch(match: string): string {
+    const first = match.charCodeAt(0)
+    return first === 34 || first === 92 ? '' : ' '
+}
+
 /**
  * OAuth 2.0 Protected Resource Server
  *
@@ -20,6 +28,7 @@ import { DEFAULT_SUPPORTED_ALGORITHMS } from './token-validator.js'
  */
 export class OAuthResourceServer {
     private readonly config: Required<ResourceServerConfig>
+    private readonly bearerRealmPart: string
     private metadata: ProtectedResourceMetadata | null = null
 
     constructor(config: ResourceServerConfig) {
@@ -30,6 +39,8 @@ export class OAuthResourceServer {
                 config.scopesSupported.length > 0 ? config.scopesSupported : [...SUPPORTED_SCOPES],
             bearerMethodsSupported: config.bearerMethodsSupported ?? ['header'],
         }
+        const safeResource = this.config.resource.replace(STRIP_HEADER_VALUE_RE, '')
+        this.bearerRealmPart = `Bearer realm="${safeResource}"`
 
         logger.info(`OAuth Resource Server initialized for: ${this.config.resource}`, {
             module: 'AUTH',
@@ -86,20 +97,25 @@ export class OAuthResourceServer {
      * @returns WWW-Authenticate header value
      */
     getWWWAuthenticateHeader(error?: string, errorDescription?: string): string {
-        const escapeHeaderValue = (str: string): string =>
-            str
-                .replace(/\\/g, '\\\\')
-                .replace(/"/g, '\\"')
-                // eslint-disable-next-line no-control-regex -- strip C0/C1 control characters from WWW-Authenticate header values
-                .replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
-        const parts = [`Bearer realm="${escapeHeaderValue(this.config.resource)}"`]
+        const parts = [this.bearerRealmPart]
 
         if (error) {
-            parts.push(`error="${escapeHeaderValue(error)}"`)
+            const safeError = error.replace(STRIP_HEADER_VALUE_RE, '').trim()
+            if (safeError.length > 0) {
+                parts.push(`error="${safeError}"`)
+            }
         }
 
         if (errorDescription) {
-            parts.push(`error_description="${escapeHeaderValue(errorDescription)}"`)
+            const safeDescription = errorDescription
+                .slice(0, 1024)
+                .replace(STRIP_HEADER_VALUE_RE, sanitizeDescMatch)
+                .trim()
+                .substring(0, 200)
+                .trimEnd()
+            if (safeDescription.length > 0) {
+                parts.push(`error_description="${safeDescription}"`)
+            }
         }
 
         return parts.join(', ')

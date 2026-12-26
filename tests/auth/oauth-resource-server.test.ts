@@ -97,6 +97,28 @@ describe('OAuthResourceServer', () => {
             const header = server.getWWWAuthenticateHeader('invalid_token', 'Token has expired')
             expect(header).toContain('error_description="Token has expired"')
         })
+
+        it('should strip C0/C1/non-ASCII chars, quotes, and backslashes and omit empty fields', () => {
+            const dirtyServer = new OAuthResourceServer({
+                ...config,
+                resource: 'http://localhost:3000\x00\x85\u2028"\\realm',
+            })
+            const header = dirtyServer.getWWWAuthenticateHeader(
+                'invalid_\x1f\x9f"token\\',
+                'Bad\x00\x7f\x80\x9f\u2028"\\token'
+            )
+            expect(header).toBe(
+                'Bearer realm="http://localhost:3000realm", error="invalid_token", error_description="Bad token"'
+            )
+
+            const emptyHeader = dirtyServer.getWWWAuthenticateHeader('\x00\u2028"\\', '\r\n\u2029')
+            expect(emptyHeader).toBe('Bearer realm="http://localhost:3000realm"')
+
+            const longHeader = dirtyServer.getWWWAuthenticateHeader('invalid_token', 'a'.repeat(250))
+            expect(longHeader).toBe(
+                `Bearer realm="http://localhost:3000realm", error="invalid_token", error_description="${'a'.repeat(200)}"`
+            )
+        })
     })
 
     describe('accessor methods', () => {
