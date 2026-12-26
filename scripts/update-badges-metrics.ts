@@ -181,21 +181,37 @@ export function isPartialPlaywrightRun(
 }
 
 function readOptionalJsonFile(filePath: string): string | null {
-    const st = fs.lstatSync(filePath, { throwIfNoEntry: false })
-    if (st === undefined) return null
-    if (st.isSymbolicLink() || !st.isFile()) {
-        throw new Error(`Refusing to read symlink or non-regular JSON file: ${filePath}`)
-    }
-    if (st.size > MAX_BADGE_JSON_BYTES) {
-        throw new Error(`Refusing to read oversized JSON file (${String(st.size)} bytes): ${filePath}`)
-    }
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
+    let fd: number
     try {
-        const raw = fs.readFileSync(filePath, 'utf-8')
-        return raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw
+        fd = fs.openSync(filePath, flags)
     } catch (err: unknown) {
         const code = typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined
         if (code === 'ENOENT') return null
         throw err
+    }
+    try {
+        const st = fs.fstatSync(fd)
+        if (!st.isFile()) {
+            throw new Error(`Refusing to read symlink or non-regular JSON file: ${filePath}`)
+        }
+        if (st.size > MAX_BADGE_JSON_BYTES) {
+            throw new Error(`Refusing to read oversized JSON file (${String(st.size)} bytes): ${filePath}`)
+        }
+        const buf = Buffer.alloc(st.size + 1)
+        let offset = 0
+        while (offset < buf.length) {
+            const bytesRead = fs.readSync(fd, buf, offset, buf.length - offset, null)
+            if (bytesRead === 0) break
+            offset += bytesRead
+        }
+        if (offset > MAX_BADGE_JSON_BYTES) {
+            throw new Error(`Refusing to read oversized JSON file (>${String(MAX_BADGE_JSON_BYTES)} bytes): ${filePath}`)
+        }
+        const raw = buf.subarray(0, offset).toString('utf-8')
+        return raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw
+    } finally {
+        fs.closeSync(fd)
     }
 }
 

@@ -4,7 +4,10 @@ import type { OptimizeDatabaseOptions, OptimizeDatabaseResult } from '../../../d
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
-import { resolveAutoPruneScope } from '../../../utils/workspace-resolver.js'
+import {
+    resolveAutoPruneScope,
+    resolveEffectiveProjectRegistry,
+} from '../../../utils/workspace-resolver.js'
 import { enforceTeamRbac, getCallerIdentity } from '../team/rbac.js'
 import {
     RunAutoPruneSchema,
@@ -266,9 +269,16 @@ function executeOptimizeDatabase(
         if (typeof targetDb.optimizeDatabase !== 'function') {
             throw new Error('optimizeDatabase is not supported by this database adapter.')
         }
+        const effectiveRegistry = includeRegistry
+            ? resolveEffectiveProjectRegistry(
+                  context.config?.projectRegistry,
+                  context.config?.runtime,
+                  context.config?.allowedIoRoots
+              )
+            : undefined
         return targetDb.optimizeDatabase(
-            includeRegistry && context.config?.projectRegistry !== undefined
-                ? { ...opts, projectRegistry: context.config.projectRegistry }
+            effectiveRegistry !== undefined
+                ? { ...opts, projectRegistry: effectiveRegistry }
                 : opts
         )
     }

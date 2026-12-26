@@ -184,17 +184,43 @@ try {
     if (fs.lstatSync(outPath, { throwIfNoEntry: false }) !== undefined) {
         throw new Error(`Output file already exists at '${outPath}'. Refusing to overwrite.`)
     }
+    let linked = false
     try {
         fs.linkSync(tmpPath, outPath)
-        fs.unlinkSync(tmpPath)
-    } catch {
-        // Fallback when hard-links are unsupported across devices/filesystems.
+        linked = true
+        renamedToOut = true
+    } catch (linkErr: unknown) {
+        const code =
+            typeof linkErr === 'object' && linkErr !== null && 'code' in linkErr && typeof linkErr.code === 'string'
+                ? linkErr.code
+                : undefined
+        if (code === 'EEXIST') {
+            throw new Error(`Output file already exists at '${outPath}'. Refusing to overwrite.`, {
+                cause: linkErr,
+            })
+        }
+        if (code !== 'EXDEV' && code !== 'EPERM' && code !== 'ENOTSUP') {
+            throw linkErr
+        }
+        // Fallback only when hard-links are unsupported across devices/filesystems.
         if (fs.lstatSync(outPath, { throwIfNoEntry: false }) !== undefined) {
-            throw new Error(`Output file already exists at '${outPath}'. Refusing to overwrite.`)
+            throw new Error(`Output file already exists at '${outPath}'. Refusing to overwrite.`, {
+                cause: linkErr,
+            })
         }
         fs.renameSync(tmpPath, outPath)
+        renamedToOut = true
     }
-    renamedToOut = true
+    if (linked) {
+        try {
+            fs.unlinkSync(tmpPath)
+        } catch (unlinkErr) {
+            console.warn(
+                `⚠️ Warning: failed to remove temporary file '${stripScriptControlChars(tmpPath)}':`,
+                sanitizeScriptError(unlinkErr, key)
+            )
+        }
+    }
     try {
         fs.chmodSync(outPath, 0o600)
     } catch {

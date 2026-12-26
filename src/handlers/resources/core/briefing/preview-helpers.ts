@@ -91,12 +91,7 @@ function unwrapFence(content: string): string {
     for (let pass = 0; pass < 8; pass++) {
         const trimmed = current.trim()
         const unwrapped = unwrapSinglePreviewFence(trimmed)
-        const next =
-            unwrapped ??
-            (INLINE_FENCE_TAG_RE.test(trimmed)
-                ? trimmed.replace(INLINE_FENCE_TAG_RE, '')
-                : current)
-        INLINE_FENCE_TAG_RE.lastIndex = 0
+        const next = unwrapped ?? trimmed.replace(INLINE_FENCE_TAG_RE, '')
         if (next === current) break
         current = next
     }

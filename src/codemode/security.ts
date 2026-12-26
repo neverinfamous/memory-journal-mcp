@@ -285,12 +285,12 @@ export class CodeModeSecurityManager {
                             if (holderIdx !== -1) ancestors.length = holderIdx + 1
                             else if (ancestors.length > 0) ancestors.length = 0
                             if (ancestors.includes(value)) return '[Circular]'
-                                ancestors.push(value)
-                            }
-                            return value
-                        }) || '',
-                        'utf-8'
-                    )
+                            ancestors.push(value)
+                        }
+                        return value
+                    }) || '',
+                    'utf-8'
+                )
             }
 
             if (actualBytes > this.config.maxResultSize) {

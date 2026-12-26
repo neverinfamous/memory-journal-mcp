@@ -206,8 +206,8 @@ function normalizeUpdateAndDeleteEntryArgs(
             obj['expected_version'] = obj['version']
             delete obj['version']
         }
-        if (obj['keep'] !== undefined && obj['is_archived'] === undefined) {
-            obj['is_archived'] = obj['keep'] === false || obj['keep'] === 0 || obj['keep'] === ''
+        if (typeof obj['keep'] === 'boolean' && obj['is_archived'] === undefined) {
+            obj['is_archived'] = !obj['keep']
             delete obj['keep']
         }
         for (const alias of UPDATE_CONTENT_ALIASES) {

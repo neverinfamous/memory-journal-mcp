@@ -136,10 +136,18 @@ export function formatZodError(error: ZodError): string {
         .join('; ')
 }
 
+// [INVARIANT] Single-pass matcher preserves `https?://` and `memory://` URIs verbatim while scrubbing
+// Windows drive, UNC, and generic absolute POSIX paths (including roots outside HOST_FILESYSTEM_PATH_RE).
+const RESPONSE_PATH_OR_URI_RE =
+    /(?:https?|memory):\/\/[^\s'"<>]+|(?<![\w])(?:[A-Za-z]:(?:\\|\/(?!\/))[\w.-]*(?:[\\/][\w.-]+)*[\\/]?|\\\\[\w.-]+\\[\w./\\-]+|(?<![:\w])\/(?:[\w.-]+\/)+[\w.-]*)/g
+
 export function sanitizeErrorMessageForResponse(message: string): string {
     return scrubBoundedLogString(message, sanitizeErrorForLogging).replace(
-        /(?<![\w])(?:[A-Za-z]:(?:\\|\/(?!\/))[\w.-]*(?:[\\/][\w.-]+)*[\\/]?|(?<![:/])(?:[\\/][\w.-]+)+[\\/]?)/g,
-        '<sanitized_path>'
+        RESPONSE_PATH_OR_URI_RE,
+        (match) =>
+            match.startsWith('http://') || match.startsWith('https://') || match.startsWith('memory://')
+                ? match
+                : '<sanitized_path>'
     )
 }
 

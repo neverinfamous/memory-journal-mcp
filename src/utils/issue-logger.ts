@@ -40,6 +40,17 @@ function sanitizeCliArgList(
     for (let i = 0; i < limit; i++) {
         const item = args[i]
         if (redactNext) {
+            if (typeof item === 'string' && SENSITIVE_CLI_FLAG_RE.exec(item) !== null) {
+                const eqIdx = item.indexOf('=')
+                if (eqIdx !== -1) {
+                    out.push(`${item.slice(0, eqIdx + 1)}[REDACTED]`)
+                    redactNext = false
+                } else {
+                    out.push(item)
+                    redactNext = true
+                }
+                continue
+            }
             out.push('[REDACTED]')
             redactNext = false
             continue

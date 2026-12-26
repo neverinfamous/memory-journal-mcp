@@ -59,7 +59,7 @@ async function resolveRealTargetPathAsync(targetInput: string): Promise<string> 
     return remainder ? pathMod.join(existingRealPath, remainder) : existingRealPath
 }
 
-async function resolveAllowedRootsAsync(rawRoots: string[]): Promise<string[]> {
+async function resolveAllowedRootsAsync(rawRoots: string[]): Promise<readonly string[]> {
     if (rawRoots.length === 0) {
         throw new PathTraversalError(
             'No allowed input/output roots configured for sandbox boundary. Please configure ALLOWED_IO_ROOTS env variable or pass --allowed-io-roots with absolute paths (e.g. C:\\my\\path) to enable filesystem operations.'

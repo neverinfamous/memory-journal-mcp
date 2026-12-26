@@ -260,10 +260,10 @@ export function resolveSingleProjectFromRegistry(
         return {
             success: true,
             project: {
+                ...info,
                 name: canonName,
                 id: info.project_number,
                 project_number: info.project_number,
-                ...info,
             },
             _healing_note: `🛠️ AUTONOMOUS HEALING: '${requestedTool}' was called as an MCP tool. Returned registered project '${canonName}' from projectRegistry successfully.`,
         }

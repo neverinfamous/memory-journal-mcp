@@ -37,16 +37,30 @@ interface TeamExportableEntry {
     workspaceId?: string
 }
 
-function capTeamExportEntries<T extends { content: string }>(
-    entries: T[]
-): { boundedEntries: T[]; truncated: boolean } {
+function capTeamExportEntries<
+    T extends {
+        content: string
+        author?: string | null
+        tags?: readonly string[]
+        autoContext?: string | null
+    },
+>(entries: T[]): { boundedEntries: T[]; truncated: boolean } {
     const MAX_PAYLOAD_BYTES = 5 * 1024 * 1024
     let currentBytes = 0
     const boundedEntries: T[] = []
     let truncated = false
 
     for (const entry of entries) {
-        const entrySize = Buffer.byteLength(entry.content, 'utf8') + 500
+        let entrySize = Buffer.byteLength(entry.content, 'utf8') + 500
+        if (typeof entry.author === 'string') entrySize += Buffer.byteLength(entry.author, 'utf8')
+        if (typeof entry.autoContext === 'string') {
+            entrySize += Buffer.byteLength(entry.autoContext, 'utf8')
+        }
+        if (Array.isArray(entry.tags)) {
+            for (const tag of entry.tags) {
+                if (typeof tag === 'string') entrySize += Buffer.byteLength(tag, 'utf8') + 4
+            }
+        }
         if (currentBytes + entrySize > MAX_PAYLOAD_BYTES) {
             truncated = true
             break

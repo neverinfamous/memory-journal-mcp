@@ -186,10 +186,10 @@ export function normalizeAuditReadAliases(
         promoteAliasField(raw, out, 'model', 'model_id', eqModel, omitted)
         promoteAliasField(raw, out, 'model', 'modelId', eqModel, omitted)
     }
-    if (typeof out['audit_kind'] === 'string' && out['audit_kind'].trim() !== '') {
+    if (typeof out['audit_kind'] === 'string' && !AUDIT_MODEL_CONTROL_RE.test(out['audit_kind']) && out['audit_kind'].trim() !== '') {
         out['audit_kind'] = out['audit_kind'].trim()
     }
-    if (typeof out['head_sha'] === 'string' && out['head_sha'].trim() !== '') {
+    if (typeof out['head_sha'] === 'string' && !AUDIT_MODEL_CONTROL_RE.test(out['head_sha']) && out['head_sha'].trim() !== '') {
         out['head_sha'] = out['head_sha'].trim()
     }
     if (typeof out['model'] === 'string' && !AUDIT_MODEL_CONTROL_RE.test(out['model']) && out['model'].trim() !== '') {

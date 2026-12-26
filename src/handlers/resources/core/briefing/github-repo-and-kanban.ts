@@ -219,7 +219,7 @@ export async function fetchIssuesAndPrs(
         const prs = prsSettled.status === 'fulfilled' ? prsSettled.value : []
         const partialFailure = issuesSettled.status === 'rejected' || prsSettled.status === 'rejected'
 
-        const openIssues = issues.length > 0 ? issues.length : 0
+        const openIssues = issues.length
         const openIssueList =
             config.issueCount > 0 && issues.length > 0
                 ? issues.slice(0, config.issueCount).map((i) => ({

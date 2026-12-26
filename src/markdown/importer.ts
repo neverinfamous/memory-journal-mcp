@@ -134,7 +134,7 @@ export async function importMarkdownEntries(
     const safeLimit =
         Number.isSafeInteger(limit) && limit >= 0
             ? Math.min(limit, MAX_IMPORT_DIR_ENTRIES)
-            : MAX_IMPORT_DIR_ENTRIES
+            : 100
     allMdFiles.sort((a, b) => NUMERIC_FILENAME_COLLATOR.compare(a, b))
     const mdFiles = allMdFiles.slice(0, safeLimit)
 
@@ -379,9 +379,11 @@ export async function processImportBatch(
 ): Promise<ImportResult> {
     const { dry_run = false, limit } = options
     const effectiveLimit =
-        limit !== undefined && Number.isSafeInteger(limit) && limit >= 0
-            ? Math.min(limit, MAX_IMPORT_DIR_ENTRIES)
-            : MAX_IMPORT_DIR_ENTRIES
+        limit === undefined
+            ? MAX_IMPORT_DIR_ENTRIES
+            : Number.isSafeInteger(limit) && limit >= 0
+              ? Math.min(limit, MAX_IMPORT_DIR_ENTRIES)
+              : 100
     // [BOUNDARY] Direct callers (e.g. team import) bypass the directory scan, so enforce limit here too.
     const files = parsedFiles.slice(0, effectiveLimit)
 

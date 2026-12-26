@@ -461,6 +461,8 @@ export class TokenValidator {
                 redirect: 'error',
             })
             this.preloadedJwksExpiry = Date.now() + this.jwksCacheTtl * 1000
+            this.jwks = null
+            this.jwksExpiry = 0
             const jose = await loadJose()
             this.joseModule = jose
             this.getJwks(jose)

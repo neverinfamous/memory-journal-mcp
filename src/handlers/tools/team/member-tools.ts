@@ -118,7 +118,7 @@ function executeTeamRemoveMember(
     if (!success) {
         return {
             success: false,
-            error: `Member ${author} not found`,
+            error: `Member ${sanitizeAuthor(author)} not found`,
             code: 'RESOURCE_NOT_FOUND',
             category: 'resource',
             suggestion: 'Verify the member author ID via team_list_members and try again.',
@@ -157,7 +157,7 @@ function executeTeamUpdateMemberRole(
     if (!updated) {
         return {
             success: false,
-            error: `Member ${author} not found`,
+            error: `Member ${sanitizeAuthor(author)} not found`,
             code: 'RESOURCE_NOT_FOUND',
             category: 'resource',
             suggestion: 'Verify the member author ID via team_list_members and try again.',
@@ -184,7 +184,7 @@ function executeTeamGetMember(teamDb: NonNullable<ToolContext['teamDb']>, params
     if (!member) {
         return {
             success: false,
-            error: `Member ${author} not found`,
+            error: `Member ${sanitizeAuthor(author)} not found`,
             code: 'RESOURCE_NOT_FOUND',
             category: 'resource',
             suggestion: 'Verify the member author ID via team_list_members and try again.',

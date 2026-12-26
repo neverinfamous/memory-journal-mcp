@@ -132,6 +132,7 @@ function getEntriesByCompositeEntityColumn(
 ): JournalEntry[] {
     const { db, tagsMgr } = context
     if (!Number.isSafeInteger(limit) || limit <= 0) return []
+    if (column === 'session_id' && (typeof value !== 'string' || value.trim() === '')) return []
     if (
         column !== 'session_id' &&
         (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)

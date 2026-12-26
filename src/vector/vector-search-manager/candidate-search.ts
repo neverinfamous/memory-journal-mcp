@@ -265,7 +265,7 @@ export async function searchSimilarEntriesById(
 ): Promise<SemanticSearchResult[]> {
     if (!Number.isSafeInteger(entryId) || entryId <= 0) throw new Error(`Entry ${String(entryId)} not found`)
     if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isFinite(threshold)) return []
-    const safeLimit = Math.min(limit, 10_000)
+    const safeLimit = Math.min(limit, MAX_VECTOR_SEARCH_LIMIT)
     const sourceEntry =
         prefetchedEntry?.id === entryId ? prefetchedEntry : dbAdapter.getEntryById(entryId, targetWs)
     if (!sourceEntry) throw new Error(`Entry ${String(entryId)} not found`)

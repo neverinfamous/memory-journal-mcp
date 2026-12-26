@@ -109,7 +109,11 @@ function sanitizeScriptError(err: unknown, secret?: string): string {
 function openReadonlyDatabase(dbPath: string, rawKey: string | undefined): Database.Database {
     let db: Database.Database | undefined
     try {
-        db = new Database(dbPath, { readonly: true })
+        const st = fs.lstatSync(dbPath, { throwIfNoEntry: false })
+        if (st === undefined || st.isSymbolicLink() || !st.isFile()) {
+            throw new Error(`Refusing to open missing, symlink, or non-regular database: ${dbPath}`)
+        }
+        db = new Database(dbPath, { readonly: true, fileMustExist: true })
         if (rawKey) {
             if (rawKey.includes('\0')) {
                 throw new Error('Invalid encryption key: NUL bytes are not allowed')

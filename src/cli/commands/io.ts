@@ -98,6 +98,9 @@ export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>
 
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
         const defaultName = `journal_export_${timestamp}.json`
+        if (options.dest === undefined && serverOptions.dbPath === ':memory:') {
+            throw new Error("Explicit --dest is required when exporting from ':memory:'.")
+        }
         const rawDest =
             options.dest ?? path.resolve(path.dirname(serverOptions.dbPath), 'backups', defaultName)
         const jsonPayload = JSON.stringify({ exportedAt: new Date().toISOString(), count: entries.length, entries }, null, 2)

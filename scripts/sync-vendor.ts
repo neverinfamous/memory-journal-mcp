@@ -377,7 +377,9 @@ export function runSyncVendor(rawArgv?: readonly string[], cwdOverride?: string)
   if (v.verify) runVendorVerifyGates(cwd);
 }
 
-const isMain = process.argv[1] !== undefined && resolve(process.argv[1]).toLowerCase() === resolve(fileURLToPath(import.meta.url)).toLowerCase();
+const normalizeEntryPath = (p: string): string =>
+  process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p);
+const isMain = process.argv[1] !== undefined && normalizeEntryPath(process.argv[1]) === normalizeEntryPath(fileURLToPath(import.meta.url));
 if (isMain) {
   try { runSyncVendor(); } catch (err: unknown) {
     console.error('\nSync failed:', err instanceof Error ? err.message : String(err));

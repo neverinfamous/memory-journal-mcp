@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { LatencyTracker } from './latency-tracker.js'
 import type { LatencyPercentiles } from './latency-tracker.js'
 import { logger } from '../utils/logger.js'
+import { createNullProtoRecord } from '../utils/type-guards.js'
 import { readMetricsSnapshotFile, writeMetricsSnapshotFile } from './metrics-persistence.js'
 import {
     SandboxMetricsSnapshotSchema,
@@ -242,11 +243,11 @@ export class MetricsAccumulator {
             totalResourceReads += m.readCount
         }
 
-        const toolBreakdown: Record<string, ToolMetrics> = {}
+        const toolBreakdown = createNullProtoRecord<ToolMetrics>()
         this.toolData.forEach((m, k) => {
             toolBreakdown[k] = toToolMetrics(m)
         })
-        const resourceBreakdown: Record<string, ResourceMetrics> = {}
+        const resourceBreakdown = createNullProtoRecord<ResourceMetrics>()
         this.resourceData.forEach((m, k) => {
             resourceBreakdown[k] = toResourceMetrics(m)
         })

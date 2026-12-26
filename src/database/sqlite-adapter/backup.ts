@@ -205,7 +205,17 @@ export class BackupManager {
         let dirents: fs.Dirent[]
         try {
             dirents = fs.readdirSync(backupsDir, { withFileTypes: true })
-        } catch {
+        } catch (err) {
+            const errno =
+                typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
+                    ? err.code
+                    : undefined
+            if (errno !== 'ENOENT') {
+                logger.debug('Skipping stale temp sweep: failed to read backups directory', {
+                    module: 'Backup',
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            }
             return
         }
         const cutoffMs = Date.now() - maxAgeMs

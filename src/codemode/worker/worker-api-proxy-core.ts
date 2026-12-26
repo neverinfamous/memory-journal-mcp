@@ -376,6 +376,7 @@ function createVirtualPropResolver(
         }
         if (prop === 'context' || prop === 'getContext' || prop === 'get_context') {
             if (!healingEnabled) {
+                if (prop !== 'context') return undefined
                 const c = createContextProxy(contextObj, isAlreadyDeepFrozen, false)
                 cache.set('context', c)
                 return c

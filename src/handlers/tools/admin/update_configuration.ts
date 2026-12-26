@@ -328,7 +328,7 @@ function syncRuntimeScopeAfterUpdate(
 export function handleUpdateConfiguration(
     args: UpdateConfigurationArgs,
     config: ToolHandlerConfig
-): Promise<{ success: boolean; updated: string[] }> {
+): Promise<{ success: boolean; updated: string[]; warning?: string; persisted?: boolean }> {
     if (!config.runtime) throw new Error('Runtime is not available')
     const rawMgr = config.runtime.configManager
     if (!isConfigManager(rawMgr)) throw new Error('ConfigManager is not initialized in this runtime')

@@ -258,7 +258,7 @@ function normalizePostGenericFields(methodName: string, obj: Record<string, unkn
     } else if (UPDATE_ENTRY_METHODS.has(methodName)) {
         synthesizeEntryMutationFields(obj, true)
     }
-    if (obj['search'] !== undefined && obj['query'] === undefined) {
+    if (!EXECUTE_METHODS.has(methodName) && obj['search'] !== undefined && obj['query'] === undefined) {
         obj['query'] = obj['search']
         delete obj['search']
     }

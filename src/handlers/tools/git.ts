@@ -367,10 +367,13 @@ async function executeAnalyzeCommitPatterns(
             analysis.totalDeletions += c.totalDeletions ?? 0
 
             if (c.metadata?.impact !== undefined) {
+                const rawImp = c.metadata.impact
                 const imp =
-                    typeof c.metadata.impact === 'number'
-                        ? c.metadata.impact
-                        : parseFloat(c.metadata.impact ?? '0')
+                    typeof rawImp === 'number'
+                        ? rawImp
+                        : typeof rawImp === 'string' && /^-?\d+(?:\.\d+)?$/.test(rawImp.trim())
+                          ? Number(rawImp.trim())
+                          : Number.NaN
                 if (Number.isFinite(imp)) analysis.totalImpact += imp
             }
 

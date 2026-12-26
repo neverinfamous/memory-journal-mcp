@@ -291,7 +291,7 @@ export class TagsManager {
             ) {
                 throw new ResourceNotFoundError('Tag', trimmedSource)
             }
-            const targetTagId = this.ensureTargetTagId(sourceTagId, trimmedTarget)
+            const targetTagId = this.ensureTargetTagId(trimmedTarget)
             const entriesUpdated = this.linkTargetTagToEntries(targetTagId, entryIds)
             const sourceDeleted = this.detachSourceTag(sourceTagId, entryIds)
             return { entriesUpdated, sourceDeleted }
@@ -371,7 +371,7 @@ export class TagsManager {
     }
 
     /** Ensure target tag exists after scope checks succeed and purge orphaned `entry_tags` links. */
-    private ensureTargetTagId(_sourceTagId: number, targetTag: string): number {
+    private ensureTargetTagId(targetTag: string): number {
         const db = this.db
         db.prepare('INSERT OR IGNORE INTO tags (name, usage_count) VALUES (?, 0)').run(targetTag)
         const targetRow = db

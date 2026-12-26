@@ -110,14 +110,14 @@ function resolveRealTargetPath(targetInput: string): string {
 
 const ALLOWED_ROOTS_CACHE_TTL_MS = 2_000
 const ALLOWED_ROOTS_CACHE_MAX = 128
-const allowedRootsCache = new Map<string, { expiresAt: number; roots: string[] }>()
+const allowedRootsCache = new Map<string, { expiresAt: number; roots: readonly string[] }>()
 
 export function buildAllowedRootsCacheKey(rawRoots: readonly string[]): string {
     const hasRelative = rawRoots.some((r) => !selectPathModule(r).isAbsolute(r))
     return hasRelative ? `${process.cwd()}\0${rawRoots.join('\0')}` : rawRoots.join('\0')
 }
 
-export function getCachedAllowedRoots(cacheKey: string, now = Date.now()): string[] | undefined {
+export function getCachedAllowedRoots(cacheKey: string, now = Date.now()): readonly string[] | undefined {
     const cached = allowedRootsCache.get(cacheKey)
     if (cached === undefined) return undefined
     if (cached.expiresAt > now) {
@@ -141,11 +141,14 @@ export function setCachedAllowedRoots(cacheKey: string, roots: string[], now = D
             allowedRootsCache.delete(oldestKey)
         }
     }
-    allowedRootsCache.set(cacheKey, { expiresAt: now + ALLOWED_ROOTS_CACHE_TTL_MS, roots })
+    allowedRootsCache.set(cacheKey, {
+        expiresAt: now + ALLOWED_ROOTS_CACHE_TTL_MS,
+        roots: Object.freeze([...roots]),
+    })
 }
 
 /** Resolve configured IO roots to real paths (cached 2s per rawRoots tuple; fails closed if empty or unresolvable). */
-function resolveAllowedRoots(rawRoots: string[]): string[] {
+function resolveAllowedRoots(rawRoots: string[]): readonly string[] {
     if (rawRoots.length === 0) {
         throw new PathTraversalError(
             'No allowed input/output roots configured for sandbox boundary. Please configure ALLOWED_IO_ROOTS env variable or pass --allowed-io-roots with absolute paths (e.g. C:\\my\\path) to enable filesystem operations.'
@@ -190,7 +193,7 @@ function isNormalizedPathInsideRoot(normalizedRoot: string, normalizedTarget: st
 }
 
 /** Returns true when `targetPath` resolves structurally inside at least one root in `allowedRoots`. */
-export function isWithinAllowedRoots(targetPath: string, allowedRoots: string[]): boolean {
+export function isWithinAllowedRoots(targetPath: string, allowedRoots: readonly string[]): boolean {
     const targetIsWin = WIN_DRIVE_PATH_RE.test(targetPath)
     let winTarget: string | undefined
     let posixTarget: string | undefined

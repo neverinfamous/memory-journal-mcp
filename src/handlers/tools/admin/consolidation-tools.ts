@@ -11,6 +11,7 @@ import { READ_ONLY_SENSITIVE } from '../../../utils/annotations.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { fenceNonCanonicalRefOrKey } from '../../../utils/security-utils.js'
 import { createNullProtoRecord } from '../../../utils/type-guards.js'
+import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
 import { relaxedNumber } from '../schemas/constants-and-primitives.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { AuditLedgerHealthSchema } from './schemas/project-and-ops-schemas.js'
@@ -226,14 +227,17 @@ function executeGetConsolidationPlan(
     if (typeof context.db.getConsolidationPlan !== 'function') {
         throw new QueryError('getConsolidationPlan is not supported by this database adapter.')
     }
+    const effectiveRegistry = resolveEffectiveProjectRegistry(
+        context.config?.projectRegistry,
+        context.config?.runtime,
+        context.config?.allowedIoRoots
+    )
     const plan = context.db.getConsolidationPlan({
         workspaceId: rawWs ?? '*',
         ...(parsed.older_than_days !== undefined ? { olderThanDays: parsed.older_than_days } : {}),
         ...(parsed.orphan_window_days !== undefined ? { orphanWindowDays: parsed.orphan_window_days } : {}),
         ...(parsed.sample_limit !== undefined ? { sampleLimit: parsed.sample_limit } : {}),
-        ...(context.config?.projectRegistry !== undefined
-            ? { projectRegistry: context.config.projectRegistry }
-            : {}),
+        ...(effectiveRegistry !== undefined ? { projectRegistry: effectiveRegistry } : {}),
     })
     return {
         success: true,

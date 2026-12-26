@@ -288,11 +288,13 @@ export class PullRequestsManager {
             state = 'commented'
         }
 
+        const truncated = reviews.length >= 100 || comments.length >= 100
         return {
             prNumber,
             state,
             commentCount: copilotComments.length,
             comments: copilotComments,
+            ...(truncated ? { truncated: true } : {}),
         }
     }
 }

@@ -10,15 +10,6 @@ import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, alignedProjectFilter } from '../../../utils/write-scope.js'
 import type { SemanticSearchResult } from '../../../vector/vector-search-manager/index.js'
-
-const VECTOR_UNAVAILABLE_ERROR = {
-    success: false,
-    error: 'Vector manager unavailable',
-    code: 'CONFIGURATION_ERROR',
-    category: 'configuration',
-    suggestion: 'Ensure vector search is enabled and initialized before calling semantic_search.',
-    recoverable: true,
-} as const
 import { progressiveSearchVectorResults } from './semantic-candidate-hydration.js'
 import {
     passMetadataFilters,
@@ -32,6 +23,15 @@ import {
 import { prefetchAnchorsForChunk } from './team-search-helpers.js'
 import { computeStatelessQueryId } from './feedback.js'
 import { SemanticSearchSchema } from './schemas.js'
+
+const VECTOR_UNAVAILABLE_ERROR = {
+    success: false,
+    error: 'Vector manager unavailable',
+    code: 'CONFIGURATION_ERROR',
+    category: 'configuration',
+    suggestion: 'Ensure vector search is enabled and initialized before calling semantic_search.',
+    recoverable: true,
+} as const
 
 type SemanticSearchInput = z.infer<typeof SemanticSearchSchema>
 type VectorManager = NonNullable<ToolContext['vectorManager']>

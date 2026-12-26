@@ -17,7 +17,7 @@
  */
 
 import { logger } from '../utils/logger.js'
-import { isRecord } from '../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
 
 export type ContentType = 'prose' | 'json' | 'code'
 
@@ -237,7 +237,7 @@ function injectIntoExistingMeta(
     obj: Record<string, unknown>,
     existingMeta: Record<string, unknown>
 ): unknown {
-    const cleanMeta: Record<string, unknown> = {}
+    const cleanMeta = createNullProtoRecord()
     for (const k of Object.keys(existingMeta)) {
         if (k !== 'tokenEstimate') cleanMeta[k] = existingMeta[k]
     }
