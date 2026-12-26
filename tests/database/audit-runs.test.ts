@@ -498,4 +498,42 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
             })
         ).toThrow(ValidationError)
     })
+
+    it('filters listAuditRuns by exact 40-char, prefix 7-char, and uppercase headSha, failing soft on invalid values', () => {
+        const shaA = 'a1b2c3d4' + '0'.repeat(32)
+        const shaB = 'f9e8d7c6' + '1'.repeat(32)
+        db.recordAuditRun({
+            workspaceId: 'memory-journal-mcp',
+            projectNumber: 5,
+            auditKind: 'code-quality',
+            tier: 'core',
+            scopePaths: ['src/a.ts'],
+            headSha: shaA,
+            passCount: 1,
+            outcome: 'passed',
+        })
+        db.recordAuditRun({
+            workspaceId: 'memory-journal-mcp',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['src/b.ts'],
+            headSha: shaB,
+            passCount: 1,
+            outcome: 'passed',
+        })
+
+        expect(
+            db.listAuditRuns({ workspaceId: 'memory-journal-mcp', headSha: shaA }).runs.map((r) => r.headSha)
+        ).toEqual([shaA])
+        expect(
+            db.listAuditRuns({ workspaceId: 'memory-journal-mcp', headSha: 'A1B2C3D' }).runs.map((r) => r.headSha)
+        ).toEqual([shaA])
+        expect(
+            db.listAuditRuns({ workspaceId: 'memory-journal-mcp', headSha: 'not-a-sha' })
+        ).toEqual({ runs: [], total: 0 })
+        expect(
+            db.listAuditRuns({ workspaceId: 'memory-journal-mcp', headSha: 'abc' })
+        ).toEqual({ runs: [], total: 0 })
+    })
 })

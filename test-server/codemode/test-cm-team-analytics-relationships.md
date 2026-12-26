@@ -53,7 +53,7 @@ return {
 
 ```javascript
 // Test code:
-const r = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 2 })
+const r = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 2 })
 if (!r.success) return { success: false, error: r.error }
 const [a, b] = r.entries.map((e) => e.id)
 

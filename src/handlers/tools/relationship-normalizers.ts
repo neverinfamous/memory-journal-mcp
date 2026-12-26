@@ -1,10 +1,13 @@
 /**
- * Single-pass pure alias/conflict normalizers for `link_entries`, `unlink_entries`,
+ * Single-pass alias/conflict normalizers for `link_entries`, `unlink_entries`,
  * and `visualize_relationships`, eliminating double Zod `.parse()` overhead while
  * preserving strict `*Schema` validation.
+ * [BOUNDARY] Returns `raw` untouched (bypassing alias promotion and conflict checks)
+ * when `getRequestContext()?.agentHealing === false` so strict schemas fail closed.
  */
 
 import { ValidationError } from '../../types/errors.js'
+import { getRequestContext } from '../../utils/request-context.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 
@@ -73,6 +76,7 @@ const LINK_ALIASES = [
 
 const LINK_ALIAS_SET = new Set<string>(LINK_ALIASES)
 export function normalizeLinkEntriesInput(raw: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return raw
     if (!isRecord(raw)) return raw
     const needsNorm =
         hasAnyKey(raw, LINK_ALIASES) ||
@@ -152,6 +156,7 @@ const UNLINK_ALIASES = [
 const UNLINK_ALIAS_SET = new Set<string>(UNLINK_ALIASES)
 
 export function normalizeUnlinkEntriesInput(raw: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return raw
     if (!isRecord(raw)) return raw
     const needsNorm =
         hasAnyKey(raw, UNLINK_ALIASES) ||
@@ -253,9 +258,11 @@ function resolveVisualTagAlias(raw: Record<string, unknown>): unknown {
 }
 
 /**
- * Pure single-pass normalizer for `visualize_relationships`, returning `raw` untouched when already canonical.
+ * Single-pass normalizer for `visualize_relationships`, returning `raw` untouched
+ * when `getRequestContext()?.agentHealing === false` or when already canonical.
  */
 export function normalizeVisualizeRelationshipsInput(raw: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return raw
     if (!isRecord(raw) || !needsVisualizeNorm(raw)) return raw
     if (raw['id'] !== undefined) {
         assertNoDefinedConflict(

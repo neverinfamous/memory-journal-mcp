@@ -17,6 +17,7 @@ import { attachCallToolInterceptor } from '../../src/server/mcp-server/tool-regi
 import { QueryError, ValidationError } from '../../src/types/errors.js'
 import * as issueLogger from '../../src/utils/issue-logger.js'
 import { logger } from '../../src/utils/logger.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
 
 describe('Pass 152 Code-Quality Remediation', () => {
     afterEach(() => {
@@ -226,5 +227,18 @@ describe('Pass 152 Code-Quality Remediation', () => {
     it('L8: calculateTokenSavings guards division when totalTools <= 0', () => {
         expect(calculateTokenSavings(0, 0)).toEqual({ reduction: 0, savedTokens: 0 })
         expect(calculateTokenSavings(-5, 0)).toEqual({ reduction: 0, savedTokens: -750 })
+    })
+
+    it('gates personal relationship normalizers on requestContext.agentHealing === false', () => {
+        requestContextStorage.run({ agentHealing: false }, () => {
+            const linkRaw = { from: 1, to: 2, type: 'depends_on' }
+            expect(normalizeLinkEntriesInput(linkRaw)).toBe(linkRaw)
+
+            const unlinkRaw = { from: 1, to: 2, rel: 'depends_on' }
+            expect(normalizeUnlinkEntriesInput(unlinkRaw)).toBe(unlinkRaw)
+
+            const vizRaw = { id: 1, q: 'arch', path: 2, keep: 10, type: 'depends_on' }
+            expect(normalizeVisualizeRelationshipsInput(vizRaw)).toBe(vizRaw)
+        })
     })
 })

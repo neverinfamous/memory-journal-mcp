@@ -99,6 +99,7 @@ const deleted = await mj.team.teamDeleteEntry({
 })
 const deletedList = await mj.team.teamListDeletedEntries({
   workspace_id: "test-ws",
+  project_number: 999,
 })
 if (!deletedList.success) return { success: false, error: deletedList.error }
 const isDeleted = deletedList.entries?.some((e) => e.id === toDelete.entry.id)
@@ -108,6 +109,7 @@ const restored = await mj.team.teamRestoreEntry({
 })
 const verifyDeleted = await mj.team.teamListDeletedEntries({
   workspace_id: "test-ws",
+  project_number: 999,
 })
 const isNoLongerDeleted = !verifyDeleted.entries?.some((e) => e.id === toDelete.entry.id)
 
@@ -140,7 +142,7 @@ await mj.team.teamDeleteEntry({
   entry_id: toDelete.entry.id,
 })
 
-const pag1 = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 2 })
+const pag1 = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 2 })
 const hasCursor = typeof pag1.next_cursor === 'string'
 
 return {

@@ -1751,4 +1751,117 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             assertMonotonicOutcomeCounts('passed', 1, { critical: 1, high: -1, moderate: 0, low: 0 })
         ).toThrow(/non-negative safe integer/i)
     })
+
+    it('supports head_sha exact/prefix filter and agentHealing-gated headSha alias on list_audit_runs', async () => {
+        const shaA = 'a1b2c3d4' + '0'.repeat(32)
+        const shaB = 'f9e8d7c6' + '1'.repeat(32)
+        const captured: Array<Record<string, unknown>> = []
+        const mockDb = {
+            listAuditRuns: (opts: Record<string, unknown>) => {
+                captured.push(opts)
+                const all = [
+                    {
+                        id: 1,
+                        workspaceId: 'test-ws',
+                        projectNumber: 999,
+                        auditKind: 'code-quality',
+                        tier: 'core' as const,
+                        scopePaths: ['src/a.ts'],
+                        headSha: shaA,
+                        passCount: 1,
+                        outcome: 'passed' as const,
+                        openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                        fixedCounts: null,
+                        entryId: null,
+                        model: null,
+                        auditedAt: '2026-12-25T00:00:00.000Z',
+                    },
+                    {
+                        id: 2,
+                        workspaceId: 'test-ws',
+                        projectNumber: 999,
+                        auditKind: 'security',
+                        tier: 'core' as const,
+                        scopePaths: ['src/b.ts'],
+                        headSha: shaB,
+                        passCount: 1,
+                        outcome: 'passed' as const,
+                        openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                        fixedCounts: null,
+                        entryId: null,
+                        model: null,
+                        auditedAt: '2026-12-25T00:00:00.000Z',
+                    },
+                ]
+                const sha = typeof opts['headSha'] === 'string' ? opts['headSha'] : undefined
+                const runs = sha ? all.filter((r) => r.headSha.startsWith(sha)) : all
+                return { runs, total: runs.length }
+            },
+        }
+        const tools = getGitTools({
+            db: mockDb as unknown as Parameters<typeof getGitTools>[0]['db'],
+            config: { projectRegistry: { 'test-ws': { project_number: 999 } } },
+        })
+        const listTool = tools.find((t) => t.name === 'list_audit_runs')!
+
+        const exactRes = (await listTool.handler({
+            workspace_id: 'test-ws',
+            project_number: 999,
+            head_sha: shaA.toUpperCase(),
+        })) as { success: boolean; total: number }
+        expect(exactRes.success).toBe(true)
+        expect(exactRes.total).toBe(1)
+        expect(captured.at(-1)?.['headSha']).toBe(shaA)
+
+        const prefixRes = (await listTool.handler({
+            workspace_id: 'test-ws',
+            project_number: 999,
+            head_sha: 'a1b2c3d',
+        })) as { success: boolean; total: number }
+        expect(prefixRes.success).toBe(true)
+        expect(prefixRes.total).toBe(1)
+
+        const aliasRes = (await listTool.handler({
+            workspace_id: 'test-ws',
+            project_number: 999,
+            headSha: 'f9e8d7c',
+        })) as { success: boolean; total: number }
+        expect(aliasRes.success).toBe(true)
+        expect(aliasRes.total).toBe(1)
+
+        const conflictRes = (await listTool.handler({
+            workspace_id: 'test-ws',
+            project_number: 999,
+            head_sha: shaA,
+            headSha: shaB,
+        })) as { success: boolean; code?: string }
+        expect(conflictRes.success).toBe(false)
+        expect(conflictRes.code).toBe('VALIDATION_ERROR')
+
+        const badShaRes = (await listTool.handler({
+            workspace_id: 'test-ws',
+            project_number: 999,
+            head_sha: 'not-a-sha',
+        })) as { success: boolean; code?: string }
+        expect(badShaRes.success).toBe(false)
+        expect(badShaRes.code).toBe('VALIDATION_ERROR')
+
+        const shortShaRes = (await listTool.handler({
+            workspace_id: 'test-ws',
+            project_number: 999,
+            head_sha: 'abc',
+        })) as { success: boolean; code?: string }
+        expect(shortShaRes.success).toBe(false)
+        expect(shortShaRes.code).toBe('VALIDATION_ERROR')
+
+        await requestContextStorage.run({ agentHealing: false }, async () => {
+            const unhealed = (await listTool.handler({
+                workspace_id: 'test-ws',
+                project_number: 999,
+                headSha: 'a1b2c3d',
+            })) as { success: boolean; code?: string }
+            expect(unhealed.success).toBe(false)
+            expect(unhealed.code).toBe('VALIDATION_ERROR')
+        })
+    })
 })

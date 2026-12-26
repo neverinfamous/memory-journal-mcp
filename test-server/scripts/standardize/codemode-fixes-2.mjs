@@ -188,6 +188,18 @@ export function applyCodemodeFixes2(file, fixedContent) {
       /const toDelete = await mj\.team\.teamCreateEntry\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
       'const toDelete = await mj.team.teamCreateEntry({\n  workspace_id: "test-ws",\n  project_number: 999,'
     );
+    fixedContent = fixedContent.replace(
+      'const pag1 = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 2 })',
+      'const pag1 = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 2 })'
+    );
+    fixedContent = fixedContent.replaceAll(
+      'mj.team.teamListDeletedEntries({\n  workspace_id: "test-ws",\n})',
+      'mj.team.teamListDeletedEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n})'
+    );
+    fixedContent = fixedContent.replaceAll(
+      'mj.team.teamListDeletedEntries({\r\n  workspace_id: "test-ws",\r\n})',
+      'mj.team.teamListDeletedEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n})'
+    );
   }
   if (file === 'test-cm-team-admin-part-2.md') {
     fixedContent = fixedContent.replace(
@@ -270,7 +282,30 @@ export function applyCodemodeFixes2(file, fixedContent) {
       .replace(
         /await mj\.team\.teamSearch\(\{ workspace_id: "test-ws" \}\)/,
         'await mj.team.teamSearch({ workspace_id: "test-ws", project_number: 999 })'
+      )
+      .replace(
+        'const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 5 })',
+        'const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 5 })'
+      )
+      .replace(
+        'const tags = await mj.team.teamListTags({ workspace_id: "test-ws" })',
+        'const tags = await mj.team.teamListTags({ workspace_id: "test-ws", project_number: 999 })'
+      )
+      .replace(
+        "const crossTeam = await mj.search.crossTeamSearch({ query: 'CM4 team' })",
+        "const crossTeam = await mj.search.crossTeamSearch({ query: 'CM4 team', max_content_bytes: 200 })\nconst crossTeamLow = await mj.search.crossTeamSearch({ query: 'CM4 team', max_content_bytes: 10 })\nconst crossTeamHigh = await mj.search.crossTeamSearch({ query: 'CM4 team', max_content_bytes: 150001 })"
       );
+    if (!fixedContent.includes('crossTeamLowRejected')) {
+      fixedContent = fixedContent
+        .replace(
+          '  crossTeamCount: crossTeam.entries?.length ?? 0,',
+          "  crossTeamCount: crossTeam.entries?.length ?? 0,\n  crossTeamLowRejected: crossTeamLow.code === 'VALIDATION_ERROR',\n  crossTeamHighRejected: crossTeamHigh.code === 'VALIDATION_ERROR',"
+        )
+        .replace(
+          '| `crossTeamCount`         | ≥ 1                               |',
+          '| `crossTeamCount`         | ≥ 1                               |\n| `crossTeamLowRejected`   | `true`                            |\n| `crossTeamHighRejected`  | `true`                            |'
+        );
+    }
   }
   if (file === 'test-cm-team-batch.md') {
     fixedContent = fixedContent
@@ -442,6 +477,18 @@ export function applyCodemodeFixes2(file, fixedContent) {
     fixedContent = fixedContent.replace(
       /> await mj\.core\.createEntry\(\{\r?\n> {3}workspace_id: "test-ws",(?!\r?\n> {3}project_number:)/,
       '> await mj.core.createEntry({\n>   workspace_id: "test-ws",\n>   project_number: 999,'
+    );
+  }
+  if (file === 'test-cm-team-analytics-relationships.md') {
+    fixedContent = fixedContent.replace(
+      'const r = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 2 })',
+      'const r = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 2 })'
+    );
+  }
+  if (file === 'test-cm-team-vector-errors-part-1.md') {
+    fixedContent = fixedContent.replace(
+      'const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 1 })',
+      'const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 1 })'
     );
   }
   return fixedContent;

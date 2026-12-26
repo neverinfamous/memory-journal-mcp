@@ -400,6 +400,8 @@ export const ListAuditRunsSchemaMcp = z
             .enum(['converged', 'passed', 'findings_open'])
             .optional()
             .describe("Optional outcome filter ('converged' | 'passed' | 'findings_open')."),
+        head_sha: z.string().max(64).optional().describe('Optional Git commit SHA filter (7-40 hex chars; exact or prefix match).'),
+        headSha: z.string().max(64).optional().describe('Alias for head_sha.'),
         model: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Optional exact model provenance filter.'),
         model_id: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Alias for model.'),
         modelId: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Alias for model.'),
@@ -424,6 +426,7 @@ export const ListAuditRunsStrictSchema = z
         }).optional(),
         tier: z.enum(['core', 'supplementary', 'domain']).optional(),
         outcome: z.enum(['converged', 'passed', 'findings_open']).optional(),
+        head_sha: z.string().regex(GIT_SHA_HEX_RE, { error: 'head_sha must be a 7..40 character hexadecimal Git commit SHA.' }).transform((v) => v.toLowerCase()).optional(),
         model: StrictAuditModelSchema.optional(),
         since: z
             .string()
@@ -456,16 +459,24 @@ export function normalizeAuditReadAliases(
                 : a === b
         const eqTrim = (a: unknown, b: unknown): boolean =>
             typeof a === 'string' && typeof b === 'string' ? a.trim() === b.trim() : a === b
+        const eqSha = (a: unknown, b: unknown): boolean =>
+            typeof a === 'string' && typeof b === 'string'
+                ? a.trim().toLowerCase() === b.trim().toLowerCase()
+                : a === b
         promoteAliasField(raw, out, 'workspace_id', 'workspaceId', sameWs, omitted)
         promoteAliasField(raw, out, 'workspace_id', 'repo', sameWs, omitted)
         promoteAliasField(raw, out, 'workspace_id', 'repo_name', sameWs, omitted)
         promoteAliasField(raw, out, 'project_number', 'projectNumber', eqScalar, omitted)
         promoteAliasField(raw, out, 'audit_kind', 'auditKind', eqTrim, omitted)
+        promoteAliasField(raw, out, 'head_sha', 'headSha', eqSha, omitted)
         promoteAliasField(raw, out, 'model', 'model_id', eqModel, omitted)
         promoteAliasField(raw, out, 'model', 'modelId', eqModel, omitted)
     }
     if (typeof out['audit_kind'] === 'string' && out['audit_kind'].trim() !== '') {
         out['audit_kind'] = out['audit_kind'].trim()
+    }
+    if (typeof out['head_sha'] === 'string' && out['head_sha'].trim() !== '') {
+        out['head_sha'] = out['head_sha'].trim()
     }
     if (typeof out['model'] === 'string' && !AUDIT_MODEL_CONTROL_RE.test(out['model']) && out['model'].trim() !== '') {
         out['model'] = out['model'].trim()

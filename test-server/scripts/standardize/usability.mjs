@@ -133,7 +133,10 @@ export function standardizeUsabilityPrompts(ctx) {
     if (
       (file === 'test-usability-team-mutations-part1.md' ||
         file === 'test-usability-admin-batch-part1.md' ||
-        file === 'test-usability-team-batch-part1.md') &&
+        file === 'test-usability-team-batch-part1.md' ||
+        file === 'test-usability-github-issue-cycle.md' ||
+        file === 'test-usability-io-part2.md' ||
+        file === 'test-usability-team-io-part2.md') &&
       !updatedContent.includes('**Workspace & Project Binding**')
     ) {
       updatedContent = updatedContent.replace(

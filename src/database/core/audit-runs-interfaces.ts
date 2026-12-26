@@ -48,6 +48,7 @@ export interface ListAuditRunsOptions {
     auditKind?: string | undefined
     tier?: AuditRunTier | undefined
     outcome?: AuditRunOutcome | undefined
+    headSha?: string | undefined
     model?: string | undefined
     since?: string | undefined
     limit?: number | undefined

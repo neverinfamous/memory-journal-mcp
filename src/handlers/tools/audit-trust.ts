@@ -390,6 +390,7 @@ function executeListAuditRuns(
             ...(parsed.audit_kind !== undefined ? { auditKind: parsed.audit_kind } : {}),
             ...(parsed.tier !== undefined ? { tier: parsed.tier } : {}),
             ...(parsed.outcome !== undefined ? { outcome: parsed.outcome } : {}),
+            ...(parsed.head_sha !== undefined ? { headSha: parsed.head_sha } : {}),
             ...(parsed.model !== undefined ? { model: parsed.model } : {}),
             ...(parsed.since !== undefined ? { since: parsed.since } : {}),
             limit,

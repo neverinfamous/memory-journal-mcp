@@ -124,7 +124,7 @@ export class AuditRunsManager {
                         input.auditKind.trim(),
                         input.tier,
                         scopePathsJson,
-                        input.headSha.trim(),
+                        input.headSha.trim().toLowerCase(),
                         input.passCount,
                         input.outcome,
                         openCounts.critical,
@@ -212,7 +212,7 @@ export class AuditRunsManager {
         }
     }
 
-    // [BOUNDARY] Fails soft (returns null -> empty page) on invalid limit/offset/projectNumber; recordAuditRun throws ValidationError.
+    // [BOUNDARY] Fails soft (returns null -> empty page) on invalid limit/offset/projectNumber/headSha; recordAuditRun throws ValidationError.
     private buildListQuery(
         options?: ListAuditRunsOptions
     ): { limit: number; offset: number; whereSql: string; params: unknown[] } | null {
@@ -255,6 +255,19 @@ export class AuditRunsManager {
         if (options?.outcome !== undefined) {
             conds.push('outcome = ?')
             params.push(options.outcome)
+        }
+        if (options?.headSha !== undefined && options.headSha.trim() !== '') {
+            const sha = options.headSha.trim().toLowerCase()
+            if (!/^[0-9a-f]{7,40}$/.test(sha)) {
+                return null
+            }
+            if (sha.length === 40) {
+                conds.push('head_sha = ?')
+                params.push(sha)
+            } else {
+                conds.push('head_sha GLOB ?')
+                params.push(`${sha}*`)
+            }
         }
         if (options?.model !== undefined && options.model.trim() !== '') {
             conds.push('model = ?')

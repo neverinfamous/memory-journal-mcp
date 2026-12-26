@@ -33,7 +33,7 @@ Test team vector search and cross-project insights through Code Mode.
 const rebuild = await mj.team.teamRebuildVectorIndex({})
 const stats = await mj.team.teamGetVectorIndexStats({})
 
-const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 1 })
+const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 1 })
 let addResult = { success: false }
 if (recent.success && recent.entries && recent.entries.length > 0) {
   addResult = await mj.team.teamAddToVectorIndex({

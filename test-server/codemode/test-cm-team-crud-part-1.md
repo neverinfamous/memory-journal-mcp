@@ -52,7 +52,7 @@ const withAuthor = await mj.team.teamCreateEntry({
 })
 if (!withAuthor.success) return { explicitAuthorSuccess: false, error: withAuthor.error }
 
-const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 5 })
+const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 5 })
 const search = await mj.team.teamSearch({
   workspace_id: "test-ws",
   project_number: 999,
@@ -81,7 +81,9 @@ const forcedFts = await mj.team.teamSearch({
 })
 const noArgs = await mj.team.teamSearch({ workspace_id: "test-ws", project_number: 999 })
 
-const crossTeam = await mj.search.crossTeamSearch({ query: 'CM4 team' })
+const crossTeam = await mj.search.crossTeamSearch({ query: 'CM4 team', max_content_bytes: 200 })
+const crossTeamLow = await mj.search.crossTeamSearch({ query: 'CM4 team', max_content_bytes: 10 })
+const crossTeamHigh = await mj.search.crossTeamSearch({ query: 'CM4 team', max_content_bytes: 150001 })
 const crossTeamSpecific = await mj.search.crossTeamSearch({ query: 'CM4 team', team_dbs: ['primary'] })
 
 
@@ -100,7 +102,7 @@ const detailWithSession = await mj.team.teamGetEntryById({
   entry_id: created.entry.id,
   session_id: 'cm4-session-check',
 })
-const tags = await mj.team.teamListTags({ workspace_id: "test-ws" })
+const tags = await mj.team.teamListTags({ workspace_id: "test-ws", project_number: 999 })
 
 return {
   createSuccess: created.success,
@@ -115,6 +117,8 @@ return {
   forcedFtsCount: forcedFts.entries?.length ?? 0,
   noArgsCount: noArgs.entries?.length ?? 0,
   crossTeamCount: crossTeam.entries?.length ?? 0,
+  crossTeamLowRejected: crossTeamLow.code === 'VALIDATION_ERROR',
+  crossTeamHighRejected: crossTeamHigh.code === 'VALIDATION_ERROR',
   crossTeamSpecificCount: crossTeamSpecific.entries?.length ?? 0,
 
   detailHasEntry: !!detail.entry,
@@ -136,6 +140,8 @@ return {
 | `hybridAutoCount`        | ≥ 0                               |
 | `forcedFtsCount`         | ≥ 1                               |
 | `crossTeamCount`         | ≥ 1                               |
+| `crossTeamLowRejected`   | `true`                            |
+| `crossTeamHighRejected`  | `true`                            |
 | `crossTeamSpecificCount` | ≥ 1                               |
 | `detailHasEntry`         | `true`                            |
 | `detailWithSessionOk`    | `true`                            |
