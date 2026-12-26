@@ -5,7 +5,12 @@ import { type z } from 'zod'
 
 import type { adminRebuildIndexOptionsSchema } from '../schemas.js'
 import { resolveAutoPruneScope } from '../../utils/workspace-resolver.js'
-import { enforceCliTeamRbac, getCliCommandDb as getDb, resolveCliServerOptions } from './db-helper.js'
+import {
+    assertValidRawCliWorkspaceFlag,
+    enforceCliTeamRbac,
+    getCliCommandDb as getDb,
+    resolveCliServerOptions,
+} from './db-helper.js'
 import { formatCliError, writeCliResult } from './cli-output.js'
 
 type CliAdminServerOptions = Awaited<ReturnType<typeof getDb>>['serverOptions']
@@ -14,9 +19,7 @@ function resolveCliRebuildScope(
     options: z.infer<typeof adminRebuildIndexOptionsSchema>,
     serverOptions: CliAdminServerOptions
 ): { workspaceId: string; projectNumber?: number } {
-    if (options.workspace?.trim() === '') {
-        throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
-    }
+    assertValidRawCliWorkspaceFlag(options.workspace)
     const explicitWs = options.workspace?.trim()
     const requestedProj = options.defaultProject
     if (options.allWorkspaces === true) {
@@ -95,7 +98,12 @@ export async function rebuildIndexAction(
                 `Rebuild index failed: ${String(result.failed)} entries could not be indexed${firstErr}\n`
             )
             if (options.json !== false) {
-                process.stdout.write(JSON.stringify({ status: 'failed', ...result, stats }, null, 2) + '\n')
+                const sanitizedResult = {
+                    ...result,
+                    ...(result.firstError !== null ? { firstError: formatCliError(result.firstError) } : {}),
+                    ...(typeof result.warning === 'string' ? { warning: formatCliError(result.warning) } : {}),
+                }
+                process.stdout.write(JSON.stringify({ status: 'failed', ...sanitizedResult, stats }, null, 2) + '\n')
             }
             exitCode = 1
         } else {

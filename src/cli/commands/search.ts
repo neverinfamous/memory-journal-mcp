@@ -2,7 +2,12 @@ import type { Command } from 'commander'
 import { type z } from 'zod'
 import { searchOptionsSchema } from '../schemas.js'
 import { isRecord } from '../../utils/type-guards.js'
-import { getCliCommandDb as getDb, resolveCliReadScope, resolveCliServerOptions } from './db-helper.js'
+import {
+    assertValidRawCliWorkspaceFlag,
+    getCliCommandDb as getDb,
+    resolveCliReadScope,
+    resolveCliServerOptions,
+} from './db-helper.js'
 import { resolveCliQueryScope } from '../../utils/workspace-resolver.js'
 import { formatCliError, writeCliResult } from './cli-output.js'
 
@@ -12,6 +17,7 @@ function preValidateSearchScope(
     options: z.infer<typeof searchSchema>,
     command: Command
 ): ReturnType<typeof resolveCliServerOptions> {
+    assertValidRawCliWorkspaceFlag(options.workspace)
     const preResolved = resolveCliServerOptions(options, command)
     const trimmedWs = options.workspace?.trim()
     resolveCliQueryScope(
@@ -71,9 +77,12 @@ export async function searchAction(query: string | undefined, options: z.infer<t
         await getDb(options, command)
         return
     }
-    if (options.workspace?.trim() === '') {
-        process.stderr.write("Search failed: Invalid --workspace '': expected a non-empty workspace identifier.\n")
-        process.exit(1)
+    try {
+        assertValidRawCliWorkspaceFlag(options.workspace)
+    } catch (e) {
+        process.stderr.write(`Search failed: ${formatCliError(e)}\n`)
+        process.exitCode = 1
+        return
     }
     const finalQuery = firstNonBlankQuery(query, options.query, options.term, options.keyword)
     if (finalQuery === undefined) {

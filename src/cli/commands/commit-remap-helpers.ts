@@ -176,18 +176,22 @@ export function parseCommitRemapRequest(raw: unknown): CommitRemapRequest {
 }
 
 function readOptionalSafeDbPath(val: unknown): string | undefined {
-    if (typeof val !== 'string') return undefined
+    if (val === undefined || val === null) return undefined
+    if (typeof val !== 'string') {
+        throw new ValidationError('Invalid database path: expected a string.')
+    }
     if (val.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(val)) {
         throw new ValidationError('Unsafe database path rejected.')
     }
-    if (val.trim() === '') return undefined
-    if (val === ':memory:') {
+    const trimmed = val.trim()
+    if (trimmed === '') return undefined
+    if (trimmed === ':memory:') {
         throw new ValidationError("Database path requires an on-disk SQLite file (':memory:' is not supported).")
     }
     if (!isSafeCliPath(val)) {
         throw new ValidationError('Unsafe database path rejected.')
     }
-    return val.trim()
+    return trimmed
 }
 
 function assertCwdMatchesTargetWorkspace(

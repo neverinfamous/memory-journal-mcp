@@ -2,16 +2,25 @@ import type { Command } from 'commander'
 import { type z } from 'zod'
 import { analyticsOptionsSchema } from '../schemas.js'
 import { formatCliError, writeCliResult } from './cli-output.js'
-import { getCliCommandDb as getDb, resolveCliReadScope, resolveCliServerOptions } from './db-helper.js'
+import {
+    assertValidRawCliWorkspaceFlag,
+    getCliCommandDb as getDb,
+    resolveCliReadScope,
+    resolveCliServerOptions,
+} from './db-helper.js'
 import { resolveCliQueryScope } from '../../utils/workspace-resolver.js'
 
 export const analyticsSchema = analyticsOptionsSchema
 
 export async function analyticsStatsAction(options: z.infer<typeof analyticsSchema>, command: Command): Promise<void> {
-    if (options.dumpConfig !== true && options.workspace?.trim() === '') {
-        process.stderr.write("Analytics stats failed: Invalid --workspace '': expected a non-empty workspace identifier.\n")
-        process.exitCode = 1
-        return
+    if (options.dumpConfig !== true) {
+        try {
+            assertValidRawCliWorkspaceFlag(options.workspace)
+        } catch (e) {
+            process.stderr.write(`Analytics stats failed: ${formatCliError(e)}\n`)
+            process.exitCode = 1
+            return
+        }
     }
     let preResolved: ReturnType<typeof resolveCliServerOptions> | undefined
     if (options.dumpConfig !== true) {
@@ -56,10 +65,14 @@ export async function analyticsStatsAction(options: z.infer<typeof analyticsSche
 }
 
 export async function analyticsInsightsAction(options: z.infer<typeof analyticsSchema>, command: Command): Promise<void> {
-    if (options.dumpConfig !== true && options.workspace?.trim() === '') {
-        process.stderr.write("Analytics insights failed: Invalid --workspace '': expected a non-empty workspace identifier.\n")
-        process.exitCode = 1
-        return
+    if (options.dumpConfig !== true) {
+        try {
+            assertValidRawCliWorkspaceFlag(options.workspace)
+        } catch (e) {
+            process.stderr.write(`Analytics insights failed: ${formatCliError(e)}\n`)
+            process.exitCode = 1
+            return
+        }
     }
     let preResolved: ReturnType<typeof resolveCliServerOptions> | undefined
     if (options.dumpConfig !== true) {

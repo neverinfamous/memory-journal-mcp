@@ -11,6 +11,7 @@ import {
     workspacesForProject,
 } from '../../utils/write-scope.js'
 import { findCanonicalRegistryKey, resolveWorkspaceId } from '../../utils/workspace-resolver.js'
+import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import { updateEntryOptionsSchema } from '../schemas.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { CliExitError } from './db-core.js'
@@ -62,29 +63,40 @@ export function validateCliUpdateArgsAndTarget(
     }
 
     for (const wsCandidate of [options.workspaceId, options.workspace, options.workspace_id]) {
-        if (typeof wsCandidate === 'string' && wsCandidate.trim() === '') {
+        if (typeof wsCandidate !== 'string') continue
+        if (wsCandidate.trim() === '') {
             throw new ValidationError('Workspace cannot be blank.')
+        }
+        if (wsCandidate.trim() === '*') {
+            throw new ValidationError(
+                "workspace_id '*' cannot be used to update an entry. Pass a concrete workspace.",
+                { workspaceId: '*' }
+            )
+        }
+        if (isForbiddenProjectKey(wsCandidate)) {
+            throw new ValidationError('Invalid workspace identifier.')
         }
     }
     const rawWorkspaceOpt = options.workspaceId ?? options.workspace ?? options.workspace_id
-    if (rawWorkspaceOpt?.trim() === '*') {
-        throw new ValidationError(
-            "workspace_id '*' cannot be used to update an entry. Pass a concrete workspace.",
-            { workspaceId: '*' }
-        )
-    }
     const rawTargetWsOpt = options.targetWorkspace ?? options.target_workspace
     const trimmedTargetWs = rawTargetWsOpt?.trim()
-    if (trimmedTargetWs === '*') {
-        throw new ValidationError(
-            "target_workspace '*' cannot be used to update an entry. Pass a concrete workspace.",
-            { targetWorkspace: '*' }
-        )
-    }
-    if (rawTargetWsOpt !== undefined && (trimmedTargetWs === undefined || trimmedTargetWs === '')) {
-        throw new ValidationError('target_workspace cannot be blank.', {
-            targetWorkspace: rawTargetWsOpt,
-        })
+    if (rawTargetWsOpt !== undefined) {
+        if (trimmedTargetWs === undefined || trimmedTargetWs === '') {
+            throw new ValidationError('target_workspace cannot be blank.', {
+                targetWorkspace: rawTargetWsOpt,
+            })
+        }
+        if (trimmedTargetWs === '*') {
+            throw new ValidationError(
+                "target_workspace '*' cannot be used to update an entry. Pass a concrete workspace.",
+                { targetWorkspace: '*' }
+            )
+        }
+        if (isForbiddenProjectKey(rawTargetWsOpt)) {
+            throw new ValidationError('Invalid target_workspace identifier.', {
+                targetWorkspace: rawTargetWsOpt,
+            })
+        }
     }
 
     return { entryId, version, rawWorkspaceOpt, trimmedTargetWs }

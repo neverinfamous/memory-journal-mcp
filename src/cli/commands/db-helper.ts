@@ -11,8 +11,12 @@ import {
     getCallerIdentity,
 } from '../../handlers/tools/team/rbac.js'
 import { assertSafeDirectoryPath, assertSafeFilePath } from '../../utils/security-utils.js'
-import { getErrnoCode } from '../../utils/type-guards.js'
+import { getErrnoCode, PROTOTYPE_POLLUTION_KEYS } from '../../utils/type-guards.js'
 import { assertRawCliPathBounds, assertSyntacticallySafeCliPath } from './cli-input-reader.js'
+import {
+    MAX_WORKSPACE_ID_LENGTH,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from '../../utils/workspace-registry-match.js'
 import {
     findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
@@ -60,6 +64,31 @@ export function enforceCliTeamReadScope(
 }
 
 /**
+ * Validate a raw CLI workspace flag before `.trim()` so leading/trailing control chars,
+ * overlong identifiers, blank strings, and prototype-pollution keys fail closed.
+ */
+export function assertValidRawCliWorkspaceFlag(
+    raw: string | undefined,
+    flagName = '--workspace'
+): void {
+    if (raw === undefined) return
+    if (raw.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(raw)) {
+        throw new ValidationError(
+            `Invalid ${flagName}: exceeds maximum length or contains forbidden control characters.`
+        )
+    }
+    const trimmed = raw.trim()
+    if (trimmed === '') {
+        throw new ValidationError(
+            `Invalid ${flagName} '': expected a non-empty workspace identifier.`
+        )
+    }
+    if (PROTOTYPE_POLLUTION_KEYS.has(trimmed)) {
+        throw new ValidationError(`Invalid ${flagName}: forbidden workspace identifier.`)
+    }
+}
+
+/**
  * Resolve CLI read query scope and enforce Team RBAC + wildcard guards when `--team` is active.
  */
 export function resolveCliReadScope(
@@ -67,9 +96,7 @@ export function resolveCliReadScope(
     serverOptions: ServerOptions,
     options: { workspace?: string | undefined; defaultProject?: number | undefined; team?: boolean | undefined }
 ): { workspaceId: string; projectNumber?: number } {
-    if (options.workspace?.trim() === '') {
-        throw new ValidationError("Invalid --workspace '': expected a non-empty workspace identifier.")
-    }
+    assertValidRawCliWorkspaceFlag(options.workspace)
     const trimmedWs = options.workspace?.trim()
     const scope = resolveCliQueryScope(
         trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined,

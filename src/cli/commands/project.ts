@@ -72,8 +72,7 @@ export function projectListAction(options: Record<string, unknown>, command: Com
     runProjectSyncAction('Project list', () => {
         if (handleLightweightDumpConfig(options, command)) return
         const config = loadConfig(options)
-        const rawRegistry = config['projectRegistry']
-        const registry = isRecord(rawRegistry) ? rawRegistry : {}
+        const registry = loadAndValidateProjectRegistry(config)
 
         if (isJsonOutput(options, command)) {
             process.stdout.write(JSON.stringify(registry, null, 2) + '\n')
@@ -87,9 +86,9 @@ export function projectListAction(options: Record<string, unknown>, command: Com
 
         for (const [name, data] of Object.entries(registry)) {
             if (!isRecord(data)) continue
-            const projPath = typeof data['path'] === 'string' ? data['path'] : ''
+            const projPath = typeof data.path === 'string' ? data.path : ''
             const projNum =
-                typeof data['project_number'] === 'number' ? data['project_number'] : 'None'
+                typeof data.project_number === 'number' ? data.project_number : 'None'
             process.stdout.write(
                 `${stripAnsiAndControlChars(name, { preserveNewlines: false })}: ${stripAnsiAndControlChars(projPath, { preserveNewlines: false })} (Project Number: ${String(projNum)})\n`
             )

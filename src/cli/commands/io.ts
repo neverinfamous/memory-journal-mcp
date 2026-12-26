@@ -11,6 +11,7 @@ import {
 import {
     assertSafeCliDir,
     assertSafeCliOutputFile,
+    assertValidRawCliWorkspaceFlag,
     getCliCommandDb as getDb,
     resolveCliServerOptions,
     writeSafeCliOutputFile,
@@ -49,7 +50,7 @@ function resolvePreDbExportScope(
     command: Command,
     modeLabel: 'single-file' | 'single-directory'
 ): { preResolved: ReturnType<typeof resolveCliServerOptions>; workspaceId: string | undefined; projectNumber: number | undefined } {
-    if (options.workspace?.trim() === '') throw new Error('Workspace cannot be blank.')
+    assertValidRawCliWorkspaceFlag(options.workspace)
     if (
         options.workspace?.trim() === '*' ||
         (options.workspace === undefined && options.defaultWorkspaceId?.trim() === '*')
@@ -198,8 +199,10 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
     let preResolvedDir: string | undefined
     let preResolved: ReturnType<typeof resolveCliServerOptions> | undefined
     if (options.dumpConfig !== true) {
-        if (options.workspace?.trim() === '') {
-            process.stderr.write('Import markdown failed: Workspace cannot be blank.\n')
+        try {
+            assertValidRawCliWorkspaceFlag(options.workspace)
+        } catch (e) {
+            process.stderr.write(`Import markdown failed: ${formatCliError(e)}\n`)
             process.exit(1)
         }
         if (options.workspace?.trim() === '*') {
@@ -280,8 +283,10 @@ export async function importExternalAction(options: z.infer<typeof importExterna
             process.stderr.write('Import external failed: --format is required for external import\n')
             process.exit(1)
         }
-        if (options.workspace?.trim() === '') {
-            process.stderr.write('Import external failed: Workspace cannot be blank.\n')
+        try {
+            assertValidRawCliWorkspaceFlag(options.workspace)
+        } catch (e) {
+            process.stderr.write(`Import external failed: ${formatCliError(e)}\n`)
             process.exit(1)
         }
         if (options.workspace?.trim() === '*') {

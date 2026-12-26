@@ -5,6 +5,7 @@ import { buildRelationshipMermaid } from '../../handlers/tools/relationship-merm
 import { visualizeOptionsSchema } from '../schemas.js'
 import {
     assertSafeCliOutputFile,
+    assertValidRawCliWorkspaceFlag,
     getCliCommandDb as getDb,
     resolveCliReadScope,
     resolveCliServerOptions,
@@ -16,6 +17,8 @@ import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 export const visualizeSchema = visualizeOptionsSchema
 
 function assertCrossWorkspaceOnlyCliFlags(options: z.infer<typeof visualizeSchema>): void {
+    assertValidRawCliWorkspaceFlag(options.workspace)
+    assertValidRawCliWorkspaceFlag(options.defaultWorkspaceId, '--default-workspace-id')
     if (options.crossWorkspaceOnly !== true) return
     if (options.team === true) {
         throw new ValidationError(
@@ -116,9 +119,6 @@ export async function visualizeAction(
     if (options.dumpConfig !== true) {
         try {
             assertCrossWorkspaceOnlyCliFlags(options)
-            if (options.crossWorkspaceOnly !== true && options.workspace?.trim() === '') {
-                throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
-            }
             preResolved = resolveCliServerOptions(options, command)
             if (options.out !== undefined) {
                 await assertSafeCliOutputFile(options.out, '--out', preResolved.serverOptions.allowedIoRoots)

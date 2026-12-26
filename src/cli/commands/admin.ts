@@ -6,7 +6,12 @@ import { type z } from 'zod'
 import { ConfigResolver } from '../../utils/config-resolver.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { dumpConfigAndExit } from '../dump-config.js'
-import { assertNonSymlinkCliAncestors, getCliCommandDb as getDb, resolveCliServerOptions } from './db-helper.js'
+import {
+    assertNonSymlinkCliAncestors,
+    assertValidRawCliWorkspaceFlag,
+    getCliCommandDb as getDb,
+    resolveCliServerOptions,
+} from './db-helper.js'
 import { resolveAutoPruneScope } from '../../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
@@ -130,9 +135,7 @@ function resolveCliPruneScope(
     options: z.infer<typeof pruneSchema>,
     serverOptions: CliAdminServerOptions
 ): { workspaceId: string; projectNumber?: number } {
-    if (options.workspace?.trim() === '') {
-        throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
-    }
+    assertValidRawCliWorkspaceFlag(options.workspace)
     const requestedWs = options.workspace?.trim()
     const requestedProject = options.defaultProject
     if (options.allWorkspaces === true && requestedWs !== '*') {
