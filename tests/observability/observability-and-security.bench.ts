@@ -140,7 +140,7 @@ describe('Untrusted Fencing, Input Bounds & Safety', () => {
             const safeRoot = isWithinAllowedRoots(candidatePath, allowedRoots)
             const stripped = stripWinTrailingDotsAndSpaces(candidatePath)
             const priv = isPrivateOrLoopbackAddress('10.0.0.1')
-            const pub = isPrivateOrLoopbackAddress('203.0.113.10')
+            const pub = isPrivateOrLoopbackAddress('93.184.216.34')
             obsBenchSink ^= safeRoot && stripped.length > 0 && priv && !pub ? 1 : 0
         }).run({ iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 })
         if (obsBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')

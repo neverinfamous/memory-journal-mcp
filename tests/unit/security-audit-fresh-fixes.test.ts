@@ -1,3 +1,5 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { extractSafeHostHeader } from '../../src/utils/network-safety.js'
 import { isWinReservedDeviceName } from '../../src/utils/path-safety.js'
@@ -82,5 +84,29 @@ describe('Fresh security audit fixes', () => {
         const optimize = prompts.find((p) => p.name === 'optimize-journal')
         expect(optimize).toBeDefined()
         expect(() => optimize!.handler({ unexpected_key: '1' })).toThrow(/Unknown argument/)
+    })
+
+    it('no test or benchmark treats RFC 5737 documentation IPs as public in isPrivateOrLoopbackAddress', () => {
+        const testsRoot = path.resolve(import.meta.dirname, '..')
+        const rfc5737FalseRe =
+            /isPrivateOrLoopbackAddress\(['"`](?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d+['"`]\)\s*\)\.toBe\(false\)/
+        const rfc5737PubRe =
+            /const\s+pub\s*=\s*isPrivateOrLoopbackAddress\(['"`](?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d+['"`]\)/
+        const violations: string[] = []
+        const walk = (dir: string): void => {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name)
+                if (entry.isDirectory()) {
+                    walk(full)
+                } else if (entry.isFile() && /\.(?:test|spec|bench)\.ts$/.test(entry.name)) {
+                    const text = fs.readFileSync(full, 'utf8')
+                    if (rfc5737FalseRe.test(text) || rfc5737PubRe.test(text)) {
+                        violations.push(path.relative(testsRoot, full))
+                    }
+                }
+            }
+        }
+        walk(testsRoot)
+        expect(violations).toEqual([])
     })
 })
