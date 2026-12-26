@@ -133,6 +133,7 @@ describe('audit pass 193 performance regressions', () => {
             const members = new MembersManager(adapter.connection)
             expect(members.updateRole('nobody', 'admin')).toBeNull()
             members.addMember('alice', 'admin')
+            members.addMember('bob', 'admin')
             const updated = members.updateRole('alice', 'viewer')
             expect(updated?.role).toBe('viewer')
         } finally {
