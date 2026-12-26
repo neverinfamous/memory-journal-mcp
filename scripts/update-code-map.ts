@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -251,6 +252,62 @@ export function applyCodeMapSections(
     return { ok: true, content: updated, changed: updated !== originalNormalized }
 }
 
+function assertRegularDir(dirPath: string): void {
+    const dirStat = fs.lstatSync(dirPath, { throwIfNoEntry: false })
+    if (dirStat === undefined || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+        throw new Error(`Refusing to access symlink or non-directory parent: ${dirPath}`)
+    }
+}
+
+function readRegularFileNoFollow(filePath: string): string | null {
+    const preStat = fs.lstatSync(filePath, { throwIfNoEntry: false })
+    if (preStat === undefined) return null
+    if (preStat.isSymbolicLink() || !preStat.isFile()) {
+        throw new Error(`Refusing to update symlink or non-regular file: ${filePath}`)
+    }
+    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
+    const fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow)
+    try {
+        const openedStat = fs.fstatSync(fd)
+        if (!openedStat.isFile() || openedStat.dev !== preStat.dev || openedStat.ino !== preStat.ino) {
+            throw new Error(`File changed during open: ${filePath}`)
+        }
+        return fs.readFileSync(fd, 'utf-8')
+    } finally {
+        fs.closeSync(fd)
+    }
+}
+
+function writeFileAtomically(filePath: string, content: string): void {
+    assertRegularDir(path.dirname(filePath))
+    const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`
+    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
+    const fd = fs.openSync(
+        tmpPath,
+        fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow,
+        0o600
+    )
+    try {
+        try {
+            fs.writeFileSync(fd, content, 'utf-8')
+        } finally {
+            fs.closeSync(fd)
+        }
+        fs.renameSync(tmpPath, filePath)
+    } catch (writeOrRenameErr: unknown) {
+        try {
+            fs.unlinkSync(tmpPath)
+        } catch (unlinkErr: unknown) {
+            if (!isEnoentError(unlinkErr)) {
+                console.error(
+                    `Failed to remove temp file ${tmpPath}: ${unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr)}`
+                )
+            }
+        }
+        throw writeOrRenameErr
+    }
+}
+
 export function updateCodeMap(options: UpdateCodeMapOptions = {}): number {
     const rootDir = options.rootDir ?? DEFAULT_ROOT_DIR
     const parsed = parseCliArgs(options.argv ?? process.argv.slice(2))
@@ -260,19 +317,10 @@ export function updateCodeMap(options: UpdateCodeMapOptions = {}): number {
     }
 
     const codeMapPath = path.join(rootDir, 'test-server', 'code-map.md')
-    const stat = fs.lstatSync(codeMapPath, { throwIfNoEntry: false })
-    if (stat === undefined) {
-        console.error(`code-map.md not found at ${codeMapPath}`)
-        return 1
-    }
-    if (stat.isSymbolicLink() || !stat.isFile()) {
-        console.error(`Refusing to update symlink or non-regular file: ${codeMapPath}`)
-        return 1
-    }
-
-    let rawContent: string
+    let rawContent: string | null
     try {
-        rawContent = fs.readFileSync(codeMapPath, 'utf-8')
+        assertRegularDir(path.dirname(codeMapPath))
+        rawContent = readRegularFileNoFollow(codeMapPath)
     } catch (err: unknown) {
         if (isEnoentError(err)) {
             console.error(`code-map.md not found at ${codeMapPath}`)
@@ -281,6 +329,10 @@ export function updateCodeMap(options: UpdateCodeMapOptions = {}): number {
         console.error(
             `Failed to read ${codeMapPath}: ${err instanceof Error ? err.message : String(err)}`
         )
+        return 1
+    }
+    if (rawContent === null) {
+        console.error(`code-map.md not found at ${codeMapPath}`)
         return 1
     }
 
@@ -303,27 +355,7 @@ export function updateCodeMap(options: UpdateCodeMapOptions = {}): number {
     }
 
     try {
-        const tmpPath = `${codeMapPath}.tmp.${process.pid}.${Date.now()}`
-        const fd = fs.openSync(
-            tmpPath,
-            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0),
-            0o644
-        )
-        try {
-            fs.writeFileSync(fd, applied.content, 'utf-8')
-        } finally {
-            fs.closeSync(fd)
-        }
-        try {
-            fs.renameSync(tmpPath, codeMapPath)
-        } catch (renameErr: unknown) {
-            try {
-                fs.unlinkSync(tmpPath)
-            } catch {
-                // Best-effort cleanup of temp file after rename failure
-            }
-            throw renameErr
-        }
+        writeFileAtomically(codeMapPath, applied.content)
         console.log('code-map.md updated successfully.')
         return 0
     } catch (err: unknown) {

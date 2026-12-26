@@ -305,8 +305,13 @@ async function readOpenedBoundedFileAsync(
         const readLen = Math.min(maxBytes, Math.max(0, openedStat.size))
         if (readLen === 0) return ''
         const buf = Buffer.allocUnsafe(readLen)
-        const { bytesRead } = await handle.read(buf, 0, readLen, 0)
-        return buf.toString('utf-8', 0, bytesRead)
+        const readAll = async (offset: number): Promise<number> => {
+            if (offset >= readLen) return offset
+            const { bytesRead } = await handle.read(buf, offset, readLen - offset, offset)
+            return bytesRead === 0 ? offset : readAll(offset + bytesRead)
+        }
+        const totalRead = await readAll(0)
+        return buf.toString('utf-8', 0, totalRead)
     } finally {
         await Promise.resolve(handle.close()).catch(() => undefined)
     }

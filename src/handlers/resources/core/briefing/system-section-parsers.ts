@@ -1,6 +1,75 @@
+import * as path from 'node:path'
+
 /**
- * Briefing System Section — Types and Pure Markdown Parsers
+ * Briefing System Section — Types, Pure Markdown Parsers, and TTL/LRU Cache Helpers
  */
+
+export interface TtlCacheEntry<T> {
+    value: T
+    expiresAt: number
+}
+
+export const CACHE_TTL_MS = 60_000
+/** [INVARIANT] Bound per-repo TTL caches; least-recently-used entry is evicted first. */
+export const CACHE_MAX_ENTRIES = 32
+
+export function normalizeCacheRoot(root: string): string {
+    const resolved = path.resolve(root)
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+export function getCached<T>(
+    map: Map<string, TtlCacheEntry<T>>,
+    key: string
+): { hit: true; value: T } | { hit: false } {
+    const entry = map.get(key)
+    if (!entry) return { hit: false }
+    if (Date.now() > entry.expiresAt) {
+        map.delete(key)
+        return { hit: false }
+    }
+    // [INTENT] Refresh insertion order for true LRU eviction.
+    map.delete(key)
+    map.set(key, entry)
+    return { hit: true, value: entry.value }
+}
+
+export function setCached<T>(map: Map<string, TtlCacheEntry<T>>, key: string, value: T): T {
+    const now = Date.now()
+    map.delete(key)
+    if (map.size >= CACHE_MAX_ENTRIES) {
+        for (const [k, v] of map) {
+            if (now > v.expiresAt) map.delete(k)
+        }
+        while (map.size >= CACHE_MAX_ENTRIES) {
+            const oldest = map.keys().next()
+            if (oldest.done === true) break
+            map.delete(oldest.value)
+        }
+    }
+    map.set(key, { value, expiresAt: now + CACHE_TTL_MS })
+    return value
+}
+
+export function loadWithTtlAndInFlight<T>(
+    cache: Map<string, TtlCacheEntry<T>>,
+    inflight: Map<string, Promise<T>>,
+    key: string,
+    loader: () => Promise<T>,
+    shouldCache: (value: T) => boolean = () => true
+): Promise<T> {
+    const cached = getCached(cache, key)
+    if (cached.hit) return Promise.resolve(cached.value)
+    const pending = inflight.get(key)
+    if (pending !== undefined) return pending
+    const promise = loader()
+        .then((value) => (shouldCache(value) ? setCached(cache, key, value) : value))
+        .finally(() => {
+            inflight.delete(key)
+        })
+    inflight.set(key, promise)
+    return promise
+}
 
 export interface GitHistorySummary {
     stats?: {

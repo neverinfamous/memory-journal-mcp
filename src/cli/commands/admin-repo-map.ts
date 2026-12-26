@@ -230,29 +230,25 @@ function validateCliRepoMapBounds(options: RepoMapCliOptions): {
     let subpath: string | undefined
     if (options.path !== undefined) {
         if (options.path.trim() === '') {
-            process.stderr.write("Repo map failed: Invalid --path '': expected a non-empty relative subpath.\n")
-            process.exit(1)
+            throw new Error("Invalid --path '': expected a non-empty relative subpath.")
         }
         const pathCheck = validateRelativeSegments(options.path)
         if (pathCheck.kind === 'error') {
-            process.stderr.write(`Repo map failed: ${formatCliError(pathCheck.error)}\n`)
-            process.exit(1)
+            throw new Error(formatCliError(pathCheck.error))
         }
         subpath = pathCheck.kind === 'segments' ? pathCheck.normalized : undefined
     }
     const depth = options.depth ?? DEFAULT_REPO_MAP_DEPTH
     if (!Number.isSafeInteger(depth) || depth < MIN_REPO_MAP_DEPTH || depth > MAX_REPO_MAP_DEPTH) {
-        process.stderr.write(
-            `Repo map failed: Invalid --depth '${String(depth)}'. Expected integer between ${String(MIN_REPO_MAP_DEPTH)} and ${String(MAX_REPO_MAP_DEPTH)}.\n`
+        throw new Error(
+            `Invalid --depth '${String(depth)}'. Expected integer between ${String(MIN_REPO_MAP_DEPTH)} and ${String(MAX_REPO_MAP_DEPTH)}.`
         )
-        process.exit(1)
     }
     const maxEntries = options.maxEntries ?? DEFAULT_REPO_MAP_MAX_ENTRIES
     if (!Number.isSafeInteger(maxEntries) || maxEntries < MIN_REPO_MAP_MAX_ENTRIES || maxEntries > MAX_REPO_MAP_MAX_ENTRIES) {
-        process.stderr.write(
-            `Repo map failed: Invalid --max-entries '${String(maxEntries)}'. Expected integer between ${String(MIN_REPO_MAP_MAX_ENTRIES)} and ${String(MAX_REPO_MAP_MAX_ENTRIES)}.\n`
+        throw new Error(
+            `Invalid --max-entries '${String(maxEntries)}'. Expected integer between ${String(MIN_REPO_MAP_MAX_ENTRIES)} and ${String(MAX_REPO_MAP_MAX_ENTRIES)}.`
         )
-        process.exit(1)
     }
     return { depth, maxEntries, subpath }
 }
@@ -264,13 +260,13 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
         await dumpConfigAndExit(dumpConfigPayload ?? serverOptions)
         return
     }
-    const { depth, maxEntries, subpath } = validateCliRepoMapBounds(options)
 
     const includeGit = options.git !== false
     const includeAnchors = options.anchors !== false
     let db: Awaited<ReturnType<typeof getDb>>['db'] | undefined
     let exitCode = 0
     try {
+        const { depth, maxEntries, subpath } = validateCliRepoMapBounds(options)
         const target = resolveCliRepoTarget(options, serverOptions)
         if (includeAnchors) {
             const opened = await getDb(options, command, { preResolved: { serverOptions, teamDb } })

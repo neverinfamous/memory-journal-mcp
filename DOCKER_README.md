@@ -6,7 +6,7 @@
 
 **[GitHub](https://github.com/neverinfamous/memory-journal-mcp)** • **[Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki)** • **[Changelog](https://github.com/neverinfamous/memory-journal-mcp/blob/main/CHANGELOG.md)** • **[Release Article](https://adamic.tech/articles/memory-journal-mcp-server)**
 
-> **Value Proposition:** Your own private, encrypted SQLite project memory — portable across Claude, Cursor, Copilot, Antigravity, and any MCP client. Recall past decisions, load adaptive session briefings, and hand work off through GitHub without rebuilding history by hand.
+> Private, encrypted SQLite project memory — portable across Claude, Cursor, Copilot, Antigravity, and any MCP client. Recall decisions, load adaptive briefings, and coordinate GitHub work without rebuilding history.
 
 **Experience true context-aware development:**
 
@@ -40,11 +40,11 @@
 
 ### Isolate Environments with Multi-Tenancy
 
-Memory Journal supports multi-tenancy out of the box via the `workspace_id` construct, acting as a strict isolation barrier for multiple journals sharing the same SQLite database file.
+Memory Journal isolates project journals inside one SQLite database via `workspace_id`.
 
-- **Auto-Resolution:** When `workspace_id` is omitted, the server automatically resolves the target workspace by matching `project_number` against `PROJECT_REGISTRY` or inspecting `process.cwd()` (stdio only), before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
-- **Data Partitioning:** Core CRUD, soft-delete/restore, FTS5, semantic search, recall feedback, and analytics enforce `workspace_id` isolation. Read/search tools accept `workspace_id: "*"` across workspaces; `create_entry` and `record_search_feedback` reject `*`; `update_entry` (`*` + `target_workspace_id`) moves entries; `delete_entry`/`restore_entry`/batch deletes match by ID on `*`.
-- **Server Config:** Set `--default-workspace-id` (`DEFAULT_WORKSPACE_ID`) to override the default fallback (`default`).
+- **Auto-Resolution:** Matches `project_number` against `PROJECT_REGISTRY` or `process.cwd()` (stdio only), then `DEFAULT_WORKSPACE_ID` (`default`).
+- **Data Partitioning:** CRUD, soft-delete/restore, FTS5, semantic search, recall feedback, and analytics enforce `workspace_id`. Read/search accept `"*"`; `create_entry` and `record_search_feedback` reject `"*"`; `update_entry` (`"*"` + `target_workspace_id`) moves entries; delete/restore/batch-delete match by ID on `"*"`.
+- **Server Config:** `--default-workspace-id` (`DEFAULT_WORKSPACE_ID`) overrides `default`.
 
 ---
 
@@ -72,13 +72,9 @@ When the user initializes the session context by executing the `load-briefing` p
 
 ### 🎯 Control Access with Tool Filtering
 
-> **Important:** All shortcuts and tool groups always include **Code Mode** (`mj_execute_code`) and **Runtime Configuration** (`update_configuration`) as escape-hatch tools so agents can never lock themselves out of the configuration system or Code Mode.
+> **Important:** All presets always include `mj_execute_code` and `update_configuration` as escape hatches.
 
-Control which tools and tool groups are exposed using `MEMORY_JOURNAL_MCP_TOOL_FILTER` (or any of the 3 configuration sources; precedence: CLI flag > environment variable > config file):
-
-- **CLI flag**: `--tool-filter <filter>`
-- **Environment variable**: `MEMORY_JOURNAL_MCP_TOOL_FILTER` (`TOOL_FILTER` is not read)
-- **`memory-journal.config.{yaml,yml,json}` key**: `"toolFilter"`
+Set via CLI > env > config: `--tool-filter <filter>` · `MEMORY_JOURNAL_MCP_TOOL_FILTER` (`TOOL_FILTER` ignored) · `"toolFilter"` in `memory-journal.config.{yaml,yml,json}`.
 
 | Filter | Use Case |
 | --- | --- |

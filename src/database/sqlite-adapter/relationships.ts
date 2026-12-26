@@ -126,7 +126,8 @@ export class RelationshipsManager {
                  FROM relationships r
                  CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id
                  CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id
-                 WHERE r.to_entry_id = ? AND r.from_entry_id != ? AND ${peerFilter}`
+                 WHERE r.to_entry_id = ? AND r.from_entry_id != ? AND ${peerFilter}
+                 ORDER BY id ASC`
             )
             .all(...buildParams([entryId]), ...buildParams([entryId, entryId]))
 
@@ -195,6 +196,12 @@ export class RelationshipsManager {
                         toList.push(rel)
                     }
                 }
+            }
+        }
+
+        for (const list of result.values()) {
+            if (list.length > 1) {
+                list.sort((a, b) => a.id - b.id)
             }
         }
 

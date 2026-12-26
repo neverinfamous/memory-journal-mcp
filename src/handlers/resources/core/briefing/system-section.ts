@@ -10,8 +10,6 @@
  * (`CACHE_TTL_MS = 60_000`, `CACHE_MAX_ENTRIES = 32`) to bound repeated I/O.
  */
 
-import * as path from 'node:path'
-
 import { VERSION } from '../../../../version.js'
 import {
     getAllToolNames,
@@ -36,6 +34,8 @@ import {
 
 import {
     E2E_TESTS_BADGE_RE,
+    loadWithTtlAndInFlight,
+    normalizeCacheRoot,
     parseLastReleaseAge,
     parseSafeBadgeInt,
     parseTestHealth,
@@ -43,19 +43,12 @@ import {
     type GitHistorySummary,
     type SystemContext,
     type TestHealth,
+    type TtlCacheEntry,
 } from './system-section-parsers.js'
 
 export { parseGitCommitLines, parseLastReleaseAge, parseTestHealth }
 export type { GitHistorySummary, SystemContext, TestHealth }
 
-interface TtlCacheEntry<T> {
-    value: T
-    expiresAt: number
-}
-
-const CACHE_TTL_MS = 60_000
-/** [INVARIANT] Bound per-repo TTL caches; least-recently-used entry is evicted first. */
-const CACHE_MAX_ENTRIES = 32
 // [INVARIANT] Cached summaries stay unfenced so fenceGitHistorySummary() applies per-request 128-bit fence nonces after lookup.
 const cachedGitHistory = new Map<string, TtlCacheEntry<GitHistorySummary | null>>()
 const cachedTestHealth = new Map<string, TtlCacheEntry<TestHealth | null>>()
@@ -66,61 +59,6 @@ const inflightTestHealth = new Map<string, Promise<TestHealth | null>>()
 const inflightCodeMapPath = new Map<string, Promise<string | null>>()
 const inflightLocalCheck = new Map<string, Promise<boolean | null>>()
 const inflightLastReleaseDaysAgo = new Map<string, Promise<number | null>>()
-
-function normalizeCacheRoot(root: string): string {
-    const resolved = path.resolve(root)
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
-}
-
-function getCached<T>(map: Map<string, TtlCacheEntry<T>>, key: string): { hit: true; value: T } | { hit: false } {
-    const entry = map.get(key)
-    if (!entry) return { hit: false }
-    if (Date.now() > entry.expiresAt) {
-        map.delete(key)
-        return { hit: false }
-    }
-    // [INTENT] Refresh insertion order for true LRU eviction.
-    map.delete(key)
-    map.set(key, entry)
-    return { hit: true, value: entry.value }
-}
-
-function setCached<T>(map: Map<string, TtlCacheEntry<T>>, key: string, value: T): T {
-    const now = Date.now()
-    map.delete(key)
-    if (map.size >= CACHE_MAX_ENTRIES) {
-        for (const [k, v] of map) {
-            if (now > v.expiresAt) map.delete(k)
-        }
-        while (map.size >= CACHE_MAX_ENTRIES) {
-            const oldest = map.keys().next()
-            if (oldest.done === true) break
-            map.delete(oldest.value)
-        }
-    }
-    map.set(key, { value, expiresAt: now + CACHE_TTL_MS })
-    return value
-}
-
-function loadWithTtlAndInFlight<T>(
-    cache: Map<string, TtlCacheEntry<T>>,
-    inflight: Map<string, Promise<T>>,
-    key: string,
-    loader: () => Promise<T>,
-    shouldCache: (value: T) => boolean = () => true
-): Promise<T> {
-    const cached = getCached(cache, key)
-    if (cached.hit) return Promise.resolve(cached.value)
-    const pending = inflight.get(key)
-    if (pending !== undefined) return pending
-    const promise = loader()
-        .then((value) => (shouldCache(value) ? setCached(cache, key, value) : value))
-        .finally(() => {
-            inflight.delete(key)
-        })
-    inflight.set(key, promise)
-    return promise
-}
 
 const cachedLastReleaseDaysAgo = new Map<string, TtlCacheEntry<number | null>>()
 
