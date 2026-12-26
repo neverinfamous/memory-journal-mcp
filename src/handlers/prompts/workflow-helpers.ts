@@ -234,6 +234,7 @@ export function buildCliAttributionFlags(
     )
     const parts: string[] = []
     if (pair.workspaceId !== undefined) {
+        // [INVARIANT] Fail closed to empty attribution flags when workspaceId fails SAFE_CLI_WORKSPACE_RE (all-or-nothing; tested by briefing-audit-regressions.test.ts).
         if (!SAFE_CLI_WORKSPACE_RE.test(pair.workspaceId)) {
             return ''
         }
