@@ -3,6 +3,8 @@ import {
     generateStandardInstructions,
     generateCodeModeInstructions,
 } from '../../src/constants/server-instructions.js'
+import { GIT_HELP } from '../../src/constants/instructions/git.js'
+import { CODEMODE_HELP } from '../../src/constants/instructions/codemode.js'
 import type { ToolGroup } from '../../src/types/index.js'
 
 describe('server-instructions generation', () => {
@@ -154,5 +156,28 @@ describe('server-instructions generation', () => {
         expect(text).toContain('- `session-summary`\n')
         expect(text).not.toContain('- `session-summary` -')
         expect(text).toContain('- `code-audit` - Line one Line two\n')
+    })
+
+    it('keeps audit-trust tool parameter lists in parity between git.md and codemode.md', () => {
+        const extractParams = (source: string, fnName: string): string[] => {
+            const match = new RegExp(`${fnName}\\(\\{\\s*([^}]+?)\\s*\\}\\)`).exec(source)
+            expect(match, `Missing signature for ${fnName}`).not.toBeNull()
+            return (match?.[1] ?? '')
+                .split(',')
+                .map((token) => token.trim())
+                .filter((token) => token.length > 0)
+                .sort()
+        }
+
+        const pairs: ReadonlyArray<[string, string]> = [
+            ['record_audit_run', 'recordAuditRun'],
+            ['get_audit_trust', 'getAuditTrust'],
+            ['list_audit_runs', 'listAuditRuns'],
+        ]
+        for (const [mcpName, codeModeName] of pairs) {
+            expect(extractParams(CODEMODE_HELP, codeModeName)).toEqual(
+                extractParams(GIT_HELP, mcpName)
+            )
+        }
     })
 })
