@@ -28,6 +28,7 @@ import { toResourceDefinitions } from '../../src/server/definition-parsers.js'
 import { registerResources } from '../../src/server/registration.js'
 import { METHOD_ALIASES } from '../../src/codemode/constants/method-aliases.js'
 import { GROUP_EXAMPLES } from '../../src/codemode/constants/examples-and-params.js'
+import { TOOL_GROUPS } from '../../src/filtering/tool-constants.js'
 import { verifyGitCommitShaAsync } from '../../src/handlers/tools/audit-trust-git.js'
 import {
     RecordAuditRunSchemaMcp,
@@ -830,6 +831,55 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
             expect(
                 GROUP_EXAMPLES['admin']?.some((ex) => ex.includes('mj.admin.getConsolidationPlan('))
             ).toBe(true)
+        })
+
+        it('GROUP_EXAMPLES and METHOD_ALIASES maintain full callable parity across all non-codemode groups', async () => {
+            const testFixtures = new Set(['test_simple', 'test_error_handling', 'trigger_progress'])
+            const exampleCallRe = /^mj\.([a-z]+)\.([a-zA-Z0-9_]+)\(/
+            const snakeToCamel = (s: string): string =>
+                s.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
+            const db = new DatabaseAdapter(':memory:')
+            await db.initialize()
+            try {
+                const api = createJournalApi(getTools(db, null)) as unknown as Record<
+                    string,
+                    Record<string, unknown>
+                >
+                for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
+                    if (group === 'codemode') continue
+                    const examples = GROUP_EXAMPLES[group] ?? []
+                    expect(examples.length, `GROUP_EXAMPLES.${group} must be non-empty`).toBeGreaterThan(0)
+                    for (const ex of examples) {
+                        const match = exampleCallRe.exec(ex)
+                        expect(match, `Invalid example format: ${ex}`).not.toBeNull()
+                        if (!match) continue
+                        const [, exGroup, method] = match
+                        expect(exGroup, `Example group mismatch: ${ex}`).toBe(group)
+                        expect(
+                            typeof api[group]?.[method ?? ''],
+                            `Example target mj.${group}.${method} must be callable`
+                        ).toBe('function')
+                    }
+                    const aliases = METHOD_ALIASES[group] ?? {}
+                    const aliasTargets = new Set(Object.values(aliases))
+                    for (const target of aliasTargets) {
+                        expect(
+                            typeof api[group]?.[target],
+                            `METHOD_ALIASES.${group} target '${target}' must be callable`
+                        ).toBe('function')
+                    }
+                    for (const tool of tools) {
+                        if (testFixtures.has(tool)) continue
+                        const camel = snakeToCamel(tool)
+                        expect(
+                            aliasTargets.has(camel),
+                            `METHOD_ALIASES.${group} missing target '${camel}' for tool '${tool}'`
+                        ).toBe(true)
+                    }
+                }
+            } finally {
+                db.close()
+            }
         })
     })
 })
