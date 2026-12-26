@@ -7,7 +7,7 @@ import {
     hasWinReservedDeviceSegment,
 } from './path-safety.js'
 import { assertSafeDirectoryPath } from './security-utils.js'
-import { createNullProtoRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
+import { createNullProtoRecord, getErrnoCode, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import {
     PROJECT_KEY_CONTROL_CHAR_RE,
     isForbiddenProjectKey,
@@ -131,7 +131,7 @@ function hasUnsafeExistingAncestor(
                 if (!stat.isDirectory()) return true
             }
         } catch (err: unknown) {
-            if (err instanceof Error && 'code' in err && err.code !== 'ENOENT') {
+            if (getErrnoCode(err) !== 'ENOENT') {
                 return true
             }
         }

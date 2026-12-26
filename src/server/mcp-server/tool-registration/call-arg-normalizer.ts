@@ -90,12 +90,10 @@ const ALIASED_LIST_DIR_NAMES = new Set(
 )
 
 const EXECUTE_CODE_OPAQUE_KEYS = new Set(['context'])
-const GET_PROMPT_OPAQUE_KEYS = new Set(['arguments'])
 
 function resolveOpaqueTopLevelKeys(toolName: string | undefined): ReadonlySet<string> | undefined {
     if (toolName === undefined || toolName === '') return undefined
     if (EXECUTE_CODE_TOOL_NAMES.has(toolName)) return EXECUTE_CODE_OPAQUE_KEYS
-    if (GET_PROMPT_TOOL_NAMES.has(toolName)) return GET_PROMPT_OPAQUE_KEYS
     return undefined
 }
 

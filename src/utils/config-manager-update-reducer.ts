@@ -391,8 +391,10 @@ function applyExternalScopeChange(
 export function reduceExternalDiskWrite(state: ConfigState, params: ExternalDiskWriteParams): ConfigState {
     const prevBc = deriveEffectiveConfig(state).dynamicConfig.briefingConfig
     const nextDiskReg =
-        params.diskConfig !== undefined && Object.hasOwn(params.diskConfig, 'projectRegistry')
-            ? parseStructuralDiskRegistry(params.diskConfig['projectRegistry'])
+        params.diskConfig !== undefined
+            ? Object.hasOwn(params.diskConfig, 'projectRegistry')
+                ? parseStructuralDiskRegistry(params.diskConfig['projectRegistry'])
+                : undefined
             : state.disk.unfilteredProjectRegistry
     const { omittedKeys, omittedNums } = updateCliTombstones(state, params)
     let nextActiveScope = applyExternalScopeChange(

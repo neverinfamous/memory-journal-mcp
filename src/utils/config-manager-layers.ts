@@ -70,6 +70,7 @@ export function parseStructuralDiskRegistry(
         }
         const projNum = typeof rawProj === 'number' ? rawProj : typeof rawId === 'number' ? rawId : undefined
         if (projNum !== undefined && seenNums.has(projNum)) continue
+        if (val['path'] !== undefined && typeof val['path'] !== 'string') continue
         const auditProfile = parseAuditProfileArray(val['audit_profile'])
         const auditMatchers = parseAuditMatchersRecord(val['audit_matchers'])
         out[key] = {

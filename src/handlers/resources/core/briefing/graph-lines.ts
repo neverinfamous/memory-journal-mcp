@@ -18,6 +18,7 @@ import {
     sanitizeDisplayIdentifier,
     sliceUntrustedInline,
 } from '../../fencing-helpers.js'
+import { isForbiddenProjectKey } from '../../../../utils/write-scope.js'
 
 const CONFLICT_ANCHOR_MAX_CHARS = 80
 
@@ -143,9 +144,10 @@ export function buildGraphLines(
     }
 
     lines.push(buildCausalAndSignalLine(graphSummary, pivots))
+    const rawWs = opts.workspaceId?.trim()
     const neighborhoodUri =
-        opts.workspaceId !== undefined && opts.workspaceId !== '' && opts.workspaceId !== '*'
-            ? `\`memory://graph/${sanitizeDisplayIdentifier(opts.workspaceId)}\``
+        rawWs !== undefined && rawWs !== '' && rawWs !== '*' && !isForbiddenProjectKey(rawWs)
+            ? `\`memory://graph/${sanitizeDisplayIdentifier(rawWs)}\``
             : '`memory://graph`'
     lines.push(
         resolvedExpand !== ''

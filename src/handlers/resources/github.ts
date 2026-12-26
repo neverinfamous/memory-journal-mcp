@@ -9,6 +9,7 @@ import { ICON_GITHUB } from '../../constants/icons.js'
 import {
     findCanonicalRegistryKey,
     resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
     type loadProjectRegistryFromConfig,
 } from '../../utils/workspace-resolver.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
@@ -133,7 +134,11 @@ function resolveStatusKanbanProject(
             : undefined
     return (
         repoProject ??
-        resolveOwnedDefaultProjectNumber(context.briefingConfig, canonicalRepo, registry)
+        resolveOwnedDefaultProjectNumber(
+            sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime),
+            canonicalRepo,
+            registry
+        )
     )
 }
 
