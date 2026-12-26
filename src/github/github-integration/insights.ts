@@ -1,4 +1,5 @@
 import { logger } from '../../utils/logger.js'
+import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { TRAFFIC_CACHE_TTL_MS } from './client.js'
 import type { GitHubClient } from './client.js'
 import type { RepoStats, TrafficData, TrafficReferrer, PopularPath } from '../../types/index.js'
@@ -48,7 +49,7 @@ export class InsightsManager {
             }
             logger.error('Failed to get repo stats', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
                 context: { owner, repo },
             })
             return null
@@ -100,7 +101,7 @@ export class InsightsManager {
             }
             logger.error('Failed to get traffic data', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
                 context: { owner, repo },
             })
             return null
@@ -142,7 +143,7 @@ export class InsightsManager {
             }
             logger.error('Failed to get top referrers', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
                 context: { owner, repo },
             })
             return null
@@ -185,7 +186,7 @@ export class InsightsManager {
             }
             logger.error('Failed to get popular paths', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
                 context: { owner, repo },
             })
             return null

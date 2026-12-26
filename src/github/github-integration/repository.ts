@@ -59,7 +59,7 @@ export class RepositoryManager {
     async getRepoInfo(): Promise<RepoInfo> {
         const cached = this.getCachedRepoInfo()
         if (cached) return cached
-        if (this.client.localGitDisabled) {
+        if (this.client.localGitDisabled || this.client.git === null) {
             return { owner: null, repo: null, branch: null, remoteUrl: null }
         }
 
@@ -191,7 +191,7 @@ export class RepositoryManager {
     }
 
     async getLocalGitStatus(options?: { includeResolvedIssues?: boolean }): Promise<LocalGitStatus> {
-        if (this.client.localGitDisabled) {
+        if (this.client.localGitDisabled || this.client.git === null) {
             return {
                 modified: 0,
                 untracked: 0,

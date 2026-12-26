@@ -9,12 +9,13 @@ export function getAnchorsByEntryIds(
     workspaceId?: string
 ): Map<number, Anchor[]> {
     const result = new Map<number, Anchor[]>()
-    if (entryIds.length === 0) return result
+    const safeIds = [...new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0))]
+    if (safeIds.length === 0) return result
 
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
     const wsClause = scopeId === '*' ? '' : ' AND mj.workspace_id = ?'
-    for (const { placeholders, params } of bucketInParams(entryIds, SCOPED_IN_PARAM_BUCKETS)) {
+    for (const { placeholders, params } of bucketInParams(safeIds, SCOPED_IN_PARAM_BUCKETS)) {
         const stmt = db.prepare<unknown[], Anchor>(
             `SELECT ea.id, ea.entry_id as entryId, ea.anchor_path as anchorPath,
                     ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt,

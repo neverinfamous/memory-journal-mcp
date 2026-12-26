@@ -251,6 +251,30 @@ type ExternalReadOutcome =
     | { status: 'skipped' }
     | { status: 'error'; file: string; error: string }
 
+async function readBoundedHandleUtf8(
+    handle: Awaited<ReturnType<typeof fs.open>>,
+    maxBytes: number,
+    initialSize: number,
+    buf = Buffer.allocUnsafe(Math.min(Math.max(initialSize, 0) + 1, maxBytes + 1)),
+    totalRead = 0
+): Promise<string> {
+    const { bytesRead } = await handle.read(buf, totalRead, buf.length - totalRead, totalRead)
+    if (bytesRead === 0) return buf.subarray(0, totalRead).toString('utf-8')
+    const nextTotal = totalRead + bytesRead
+    if (nextTotal > maxBytes) {
+        throw new Error(
+            `File exceeds maximum size limit of ${String(maxBytes / (1024 * 1024))}MB (grew during read)`
+        )
+    }
+    let nextBuf = buf
+    if (nextTotal === buf.length) {
+        const grownLen = Math.min(buf.length * 2, maxBytes + 1)
+        nextBuf = Buffer.allocUnsafe(grownLen)
+        buf.copy(nextBuf, 0, 0, nextTotal)
+    }
+    return readBoundedHandleUtf8(handle, maxBytes, initialSize, nextBuf, nextTotal)
+}
+
 async function readAndConvertSingleExternalFile(
     sourceDir: string,
     filename: string,
@@ -271,7 +295,7 @@ async function readAndConvertSingleExternalFile(
                 `File exceeds maximum size limit of ${String(MAX_IMPORT_FILE_BYTES / (1024 * 1024))}MB (${String(stats.size)} bytes)`
             )
         }
-        const content = await handle.readFile('utf-8')
+        const content = await readBoundedHandleUtf8(handle, MAX_IMPORT_FILE_BYTES, stats.size)
         const converted = convertFile(content, filename, sourceFormat, defaultEntryType)
         if (converted.body.trim()) {
             return {

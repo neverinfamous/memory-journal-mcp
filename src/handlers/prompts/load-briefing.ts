@@ -220,8 +220,9 @@ function buildBriefingLoadErrorResponse(
     }
     const availableList = registryKeys
         .map((k) => {
+            const safeKey = fenceNonCanonicalRefOrKey(sanitizePromptTarget(k).slice(0, 120))
             const projectNumber = getProjectNumber(registry[k])
-            return projectNumber !== undefined ? `${k} (#${String(projectNumber)})` : k
+            return projectNumber !== undefined ? `${safeKey} (#${String(projectNumber)})` : safeKey
         })
         .join(', ')
     errorMsg += `\nAvailable projects: ${availableList}\nPlease try again with specific names or project numbers.`

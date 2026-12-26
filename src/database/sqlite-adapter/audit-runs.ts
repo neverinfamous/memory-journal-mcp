@@ -71,30 +71,51 @@ export class AuditRunsManager {
         }
     }
 
-    recordAuditRun(input: RecordAuditRunInput): AuditRunRecord {
+    private validateRecordAuditRunFields(input: RecordAuditRunInput): {
+        workspaceId: string
+        trimmedHeadSha: string
+        scopePathsJson: string
+        auditedAt: string
+    } {
         if (!Number.isSafeInteger(input.passCount) || input.passCount < 1) {
             throw new ValidationError('passCount must be a positive safe integer.')
         }
         if (isForbiddenProjectKey(input.workspaceId) || input.workspaceId.trim() === '' || input.workspaceId.trim() === '*') {
             throw new ValidationError('record_audit_run requires a concrete non-wildcard workspace_id.')
         }
-        const workspaceId = input.workspaceId.trim()
+        const trimmedHeadSha = input.headSha.trim()
+        if (!/^[0-9a-f]{7,40}$/i.test(trimmedHeadSha)) {
+            throw new ValidationError('head_sha must be a 7-40 character hexadecimal commit SHA.')
+        }
+        if (input.auditKind.trim() === '') {
+            throw new ValidationError('audit_kind must be a non-empty string')
+        }
+        if (input.scopePaths.length > 500 || input.scopePaths.some((p) => p.length > 1024)) {
+            throw new ValidationError('scope_paths exceeds maximum count (500) or element length (1024).')
+        }
+        const rawAuditedAt = typeof input.auditedAt === 'string' ? input.auditedAt.trim() : ''
+        if (rawAuditedAt !== '' && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(rawAuditedAt)) {
+            throw new ValidationError('audited_at must be a valid ISO-8601 timestamp.')
+        }
+        return {
+            workspaceId: input.workspaceId.trim(),
+            trimmedHeadSha,
+            scopePathsJson: JSON.stringify([...input.scopePaths]),
+            auditedAt: rawAuditedAt !== '' ? rawAuditedAt : new Date().toISOString(),
+        }
+    }
+
+    recordAuditRun(input: RecordAuditRunInput): AuditRunRecord {
+        const { workspaceId, trimmedHeadSha, scopePathsJson, auditedAt } =
+            this.validateRecordAuditRunFields(input)
         const nativeDb = this.requireNativeDb()
         const openCounts = normalizeCountsInput(input.openCounts, true, 'open_counts')
         const fixedJson =
             input.fixedCounts !== undefined && input.fixedCounts !== null
                 ? JSON.stringify(normalizeCountsInput(input.fixedCounts, true, 'fixed_counts'))
                 : null
-        const scopePathsJson = JSON.stringify([...input.scopePaths])
-        const auditedAt =
-            typeof input.auditedAt === 'string' && input.auditedAt.trim() !== ''
-                ? input.auditedAt.trim()
-                : new Date().toISOString()
         const hasOpenFindings =
             openCounts.critical > 0 || openCounts.high > 0 || openCounts.moderate > 0 || openCounts.low > 0
-        if (input.headSha.trim() === '' || input.auditKind.trim() === '') {
-            throw new ValidationError('head_sha and audit_kind must be non-empty strings')
-        }
         if (input.outcome !== 'findings_open' && hasOpenFindings) {
             throw new ValidationError(`outcome '${input.outcome}' cannot have open findings; use 'findings_open'`)
         }
@@ -124,7 +145,7 @@ export class AuditRunsManager {
                         input.auditKind.trim(),
                         input.tier,
                         scopePathsJson,
-                        input.headSha.trim().toLowerCase(),
+                        trimmedHeadSha.toLowerCase(),
                         input.passCount,
                         input.outcome,
                         openCounts.critical,

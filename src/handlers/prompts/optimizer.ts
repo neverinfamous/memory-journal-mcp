@@ -257,6 +257,8 @@ function buildOptimizeWorkflowOptionsSection(
     })
 }
 
+const ALLOWED_OPTIMIZE_PROMPT_KEYS = new Set(Object.keys(optimizeJournalArgsSchema.shape))
+
 function parseOptimizePromptArgs(rawArgs: Record<string, string>): {
     lookback: number
     targetProject: string | undefined
@@ -266,6 +268,13 @@ function parseOptimizePromptArgs(rawArgs: Record<string, string>): {
     isAutonomousFull: boolean
     entryLimit: number
 } {
+    for (const key of Object.keys(rawArgs)) {
+        if (!ALLOWED_OPTIMIZE_PROMPT_KEYS.has(key)) {
+            throw new ValidationError(
+                `Unknown argument '${fenceNonCanonicalRefOrKey(sanitizePromptTarget(key).slice(0, 64))}' for optimize-journal prompt.`
+            )
+        }
+    }
     const lookbackRes = optimizeJournalArgsSchema.shape.lookback.safeParse(rawArgs['lookback'])
     const lookback = lookbackRes.success ? lookbackRes.data : 10
     const projectRes = optimizeJournalArgsSchema.shape.project.safeParse(rawArgs['project'])

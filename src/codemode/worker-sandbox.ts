@@ -80,7 +80,13 @@ export class WorkerSandbox {
     }
 
     constructor(options?: SandboxOptions) {
-        this.options = { ...DEFAULT_SANDBOX_OPTIONS, ...options }
+        const merged = { ...DEFAULT_SANDBOX_OPTIONS, ...options }
+        const rawMem = merged.memoryLimitMb
+        merged.memoryLimitMb =
+            typeof rawMem === 'number' && Number.isSafeInteger(rawMem) && rawMem > 0
+                ? rawMem
+                : DEFAULT_SANDBOX_OPTIONS.memoryLimitMb
+        this.options = merged
         this.initWorker()
     }
 

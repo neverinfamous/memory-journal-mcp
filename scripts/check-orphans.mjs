@@ -21,6 +21,11 @@ const ORPHAN_ENTRIES_SQL = `
       )
 `
 
+function stripControlChars(raw) {
+    // eslint-disable-next-line no-control-regex -- strip ANSI/C0/C1 controls before console output
+    return raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '')
+}
+
 function checkOrphans() {
     const defaultDbPath = resolve(process.cwd(), 'data', 'memory_journal.db')
     const rawArgs = process.argv.slice(2)
@@ -30,7 +35,7 @@ function checkOrphans() {
     }
     const cliArg = rawArgs[0]
     if (cliArg !== undefined && cliArg.startsWith('-')) {
-        console.error(`Error: Unknown flag '${cliArg}'. Usage: node scripts/check-orphans.mjs [dbPath]`)
+        console.error(`Error: Unknown flag '${stripControlChars(cliArg)}'. Usage: node scripts/check-orphans.mjs [dbPath]`)
         process.exit(1)
     }
     if (cliArg !== undefined && cliArg.trim() === '') {
@@ -43,7 +48,7 @@ function checkOrphans() {
     let db
     let rawKey
     try {
-        console.log(`Checking for orphaned entries in: ${dbPath}`)
+        console.log(`Checking for orphaned entries in: ${stripControlChars(dbPath)}`)
         db = new Database(dbPath, { readonly: true, fileMustExist: true })
         rawKey = process.env['MJ_DB_ENCRYPTION_KEY'] ?? process.env['DB_ENCRYPTION_KEY']
         if (rawKey !== undefined && rawKey !== '') {
@@ -94,7 +99,7 @@ function checkOrphans() {
                 msg = msg.split(escaped).join('[REDACTED]')
             }
         }
-        console.error(`\n❌ Error accessing database: ${msg}`)
+        console.error(`\n❌ Error accessing database: ${stripControlChars(msg)}`)
         console.log('Usage: node scripts/check-orphans.mjs [path/to/database.db]')
         process.exitCode = 1
     } finally {

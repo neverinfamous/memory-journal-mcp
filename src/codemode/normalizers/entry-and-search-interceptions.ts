@@ -205,15 +205,19 @@ function normalizeTwoArgUpdateEntry(
             const trimmed = args[0].trim()
             const digits = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed
             if (!/^[1-9]\d*$/.test(digits)) {
+                // eslint-disable-next-line no-control-regex -- strip C0/C1 control chars from echoed validation token
+                const safeToken = args[0].replace(/[\x00-\x1f\x7f-\x9f]/g, '').slice(0, 64)
                 return validationError(
-                    `${methodName} requires a numeric entry_id, but received a non-numeric string ('${args[0]}'). Journal entries use auto-incrementing integer IDs.`,
+                    `${methodName} requires a numeric entry_id, but received a non-numeric string ('${safeToken}'). Journal entries use auto-incrementing integer IDs.`,
                     'Provide a positive integer ID.'
                 )
             }
             const parsed = Number(digits)
             if (!Number.isSafeInteger(parsed) || String(parsed) !== digits) {
+                // eslint-disable-next-line no-control-regex -- strip C0/C1 control chars from echoed validation token
+                const safeToken = args[0].replace(/[\x00-\x1f\x7f-\x9f]/g, '').slice(0, 64)
                 return validationError(
-                    `${methodName} received an out-of-range entry_id ('${args[0]}').`,
+                    `${methodName} received an out-of-range entry_id ('${safeToken}').`,
                     'Provide a safe positive integer ID.'
                 )
             }

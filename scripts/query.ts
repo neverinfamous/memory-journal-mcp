@@ -44,6 +44,8 @@ try {
             safeMsg = safeMsg.split(escaped).join('[REDACTED]')
         }
     }
+    // eslint-disable-next-line no-control-regex -- strip ANSI/C0/C1 controls before console output
+    safeMsg = safeMsg.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '')
     console.error(`Query script failed: ${safeMsg}`)
     process.exitCode = 1
 } finally {

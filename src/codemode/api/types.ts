@@ -78,7 +78,12 @@ export function partitionDiskRegistryForNetwork(
     hiddenRegistry: Record<string, unknown>
 } {
     if (networkTransport !== true) {
-        return { visibleRegistry: { ...rawRegistry }, hiddenRegistry: {} }
+        const cleanRegistry = createNullProtoRecord()
+        for (const [key, val] of Object.entries(rawRegistry)) {
+            if (PROTO_KEYS.has(key)) continue
+            cleanRegistry[key] = val
+        }
+        return { visibleRegistry: cleanRegistry, hiddenRegistry: {} }
     }
     const roots = allowedIoRoots !== undefined ? [...allowedIoRoots] : []
     const visibleRegistry: Record<string, unknown> = {}

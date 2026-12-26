@@ -123,6 +123,9 @@ export function getTeamBackupTools(context: ToolContext): ToolDefinition[] {
             inputSchema: TeamListBackupsSchemaMcp,
             outputSchema: TeamBackupsListOutputSchema,
             annotations: READ_ONLY_SENSITIVE,
+            capabilities: {
+                requiresAdminScope: true,
+            },
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

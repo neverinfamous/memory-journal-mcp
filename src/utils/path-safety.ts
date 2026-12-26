@@ -208,10 +208,10 @@ export function isWithinAllowedRoots(targetPath: string, allowedRoots: string[])
 }
 
 const WIN_RESERVED_DEVICE_BASE_RE =
-    /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])$/i
+    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])$/i
 
 export const WIN_RESERVED_DEVICE_RE =
-    /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])\s*(?:\..*)?$/i
+    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])\s*(?:\..*)?$/i
 
 export function isWinReservedDeviceName(segment: string): boolean {
     const dotIdx = segment.indexOf('.')

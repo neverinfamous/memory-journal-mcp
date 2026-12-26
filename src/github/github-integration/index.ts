@@ -283,9 +283,10 @@ export class GitHubIntegration {
         }
 
         const degraded: string[] = []
-        const commitPromise = isSameRepoTarget
-            ? this.client.git.log({ maxCount: 1 })
-            : Promise.resolve(null)
+        const commitPromise =
+            isSameRepoTarget && this.client.git !== null
+                ? this.client.git.log({ maxCount: 1 })
+                : Promise.resolve(null)
         const collectionsPromise =
             repoInfo.owner && repoInfo.repo
                 ? this.populateRepoContextCollections(

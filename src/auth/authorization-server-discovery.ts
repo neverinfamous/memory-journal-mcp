@@ -22,13 +22,13 @@ function parseDiscoveryUrl(metadataUrl: string): URL {
     } catch {
         throw new ConfigurationError(`Invalid authorization server URL: ${metadataUrl}`)
     }
-    if (parsedUrl.protocol !== 'https:') {
-        throw new ConfigurationError(`Authorization server URL must use HTTPS: ${metadataUrl}`)
-    }
     if (parsedUrl.username !== '' || parsedUrl.password !== '') {
         throw new ConfigurationError(
             `Authorization server URL must not contain credentials: ${parsedUrl.origin}`
         )
+    }
+    if (parsedUrl.protocol !== 'https:') {
+        throw new ConfigurationError(`Authorization server URL must use HTTPS: ${parsedUrl.origin}`)
     }
     return parsedUrl
 }

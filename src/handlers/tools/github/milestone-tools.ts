@@ -8,7 +8,7 @@
 import { z } from 'zod'
 import type { ErrorResponse } from '../../../types/error-types.js'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import {
     OPEN_WORLD_DESTRUCTIVE,
     OPEN_WORLD_IDEMPOTENT,
@@ -354,8 +354,9 @@ async function executeDeleteGitHubMilestone(
                 milestoneNumber: input.milestone_number,
                 message: `Failed to delete milestone #${String(input.milestone_number)}`,
                 error:
-                    result.error ??
-                    `Failed to delete milestone #${String(input.milestone_number)}`,
+                    result.error !== undefined && result.error !== ''
+                        ? sanitizeErrorMessageForResponse(result.error)
+                        : `Failed to delete milestone #${String(input.milestone_number)}`,
                 code: 'GITHUB_API_ERROR',
                 category: 'github',
                 suggestion: 'Verify the milestone exists and GITHUB_TOKEN has repo scope.',

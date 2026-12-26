@@ -44,7 +44,7 @@ export function getGitHubIntegration(
         runtime.githubClientPool ??= new Map<string, GitHubIntegration>()
         const cacheKey =
             effectiveToken !== undefined && effectiveToken !== ''
-                ? `${normalizedDir}:${createHash('sha256').update(effectiveToken).digest('hex').substring(0, 12)}`
+                ? `${normalizedDir}:${createHash('sha256').update(effectiveToken).digest('hex')}`
                 : normalizedDir
         let instance = runtime.githubClientPool.get(cacheKey)
         if (!instance) {

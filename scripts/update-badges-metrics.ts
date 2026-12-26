@@ -66,11 +66,17 @@ export function getBadgeColor(percentage: number): string {
     return 'red'
 }
 
+const MAX_TEST_IGNORE_REGEX_LEN = 256
+const NESTED_QUANTIFIER_RE = /\([^)]*[+*][^)]*\)[+*{]/
+
 function compileTestIgnoreMatcher(pattern: string): (relPosixPath: string) => boolean {
     const literalMatch = REGEX_LITERAL_RE.exec(pattern)
     if (literalMatch !== null) {
         const body = literalMatch[1] ?? ''
         const flags = (literalMatch[2] ?? '').replace(/[gy]/g, '')
+        if (body.length > MAX_TEST_IGNORE_REGEX_LEN || NESTED_QUANTIFIER_RE.test(body)) {
+            return () => false
+        }
         try {
             const re = new RegExp(body, flags)
             return (relPosixPath: string) => re.test(relPosixPath)

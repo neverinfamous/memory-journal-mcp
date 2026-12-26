@@ -79,6 +79,7 @@ export const updateConfigurationSchemaMcp = z.preprocess(
         .object({
             tool_filter: z
                 .string()
+                .max(2048)
                 .optional()
                 .describe(
                     'A comma-separated list of tool groups to enable, or a preset ("full", "starter", "essential", "readonly", "codemode")'

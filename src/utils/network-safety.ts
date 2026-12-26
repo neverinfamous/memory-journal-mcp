@@ -158,3 +158,30 @@ export function isPrivateOrLoopbackAddress(address: string): boolean {
     }
     return false
 }
+
+/**
+ * Parse and validate an HTTP `Host` header value, returning the normalized hostname
+ * (without brackets or port) or `null` when malformed or carrying URL delimiters/userinfo.
+ */
+export function extractSafeHostHeader(rawHost: string | string[] | undefined): string | null {
+    if (typeof rawHost !== 'string') return null
+    const trimmed = rawHost.trim().toLowerCase()
+    if (trimmed.length === 0 || /\s/.test(trimmed) || /[@/?#\\]/.test(trimmed)) return null
+    if (trimmed === '::1') return '::1'
+    try {
+        const parsed = new URL(`http://${trimmed}`)
+        if (
+            parsed.username !== '' ||
+            parsed.password !== '' ||
+            parsed.pathname !== '/' ||
+            parsed.search !== '' ||
+            parsed.hash !== ''
+        ) {
+            return null
+        }
+        const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+        return host.length > 0 ? host : null
+    } catch {
+        return null
+    }
+}

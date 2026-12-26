@@ -279,17 +279,32 @@ export function preprocessRelationshipItem(item: unknown): unknown {
                     (typeof v === 'string' && typeof targetId === 'string' && v.trim() === targetId.trim()) ||
                     (typeof v === 'number' && typeof targetId === 'number' && Object.is(v, targetId))
                 if (v !== undefined && !Object.is(v, rawTarget) && !sameTarget) {
-                    rebuilt[k] = v
+                    Object.defineProperty(rebuilt, k, {
+                        value: v,
+                        enumerable: true,
+                        writable: true,
+                        configurable: true,
+                    })
                 }
                 continue
             }
             if (RELATIONSHIP_TYPE_KEY_SET.has(k)) {
                 if (v !== undefined && !Object.is(v, rawType)) {
-                    rebuilt[k] = v
+                    Object.defineProperty(rebuilt, k, {
+                        value: v,
+                        enumerable: true,
+                        writable: true,
+                        configurable: true,
+                    })
                 }
                 continue
             }
-            rebuilt[k] = v
+            Object.defineProperty(rebuilt, k, {
+                value: v,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+            })
         }
         return rebuilt
     }

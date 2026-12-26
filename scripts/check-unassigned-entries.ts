@@ -68,6 +68,11 @@ function resolveEncryptionKey(): string | undefined {
     return undefined
 }
 
+function stripScriptControlChars(raw: string): string {
+    // eslint-disable-next-line no-control-regex -- strip ANSI/C0/C1 controls before console output
+    return raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '')
+}
+
 function sanitizeScriptError(err: unknown, secret?: string): string {
     const raw = err instanceof Error ? err.message : String(err)
     let safe = raw
@@ -80,7 +85,7 @@ function sanitizeScriptError(err: unknown, secret?: string): string {
             safe = safe.replaceAll(escaped, '[REDACTED]')
         }
     }
-    return safe
+    return stripScriptControlChars(safe)
 }
 
 function openReadonlyDatabase(dbPath: string, rawKey: string | undefined): Database.Database {
@@ -106,7 +111,7 @@ function openReadonlyDatabase(dbPath: string, rawKey: string | undefined): Datab
         if (db?.open) {
             db.close()
         }
-        console.error(`❌ Could not open database at '${dbPath}': ${sanitizeScriptError(err, rawKey)}`)
+        console.error(`❌ Could not open database at '${stripScriptControlChars(dbPath)}': ${sanitizeScriptError(err, rawKey)}`)
         process.exit(1)
     }
 }
@@ -166,7 +171,7 @@ function checkUnassignedEntries(): void {
 
         if (rows.length > 0) {
             console.error(`\n❌ Workspace Isolation Validation Failed!`)
-            console.error(`Found ${rows.length} unassigned or 'default' workspace entries in database '${dbPath}':\n`)
+            console.error(`Found ${rows.length} unassigned or 'default' workspace entries in database '${stripScriptControlChars(dbPath)}':\n`)
             for (const row of rows) {
                 const rowId = typeof row['id'] === 'number' || typeof row['id'] === 'string' ? String(row['id']) : '?'
                 const rowType = typeof row['entry_type'] === 'string' ? row['entry_type'] : '?'
@@ -185,7 +190,7 @@ function checkUnassignedEntries(): void {
         const msg = sanitizeScriptError(err, rawKey)
         const isLikelyEncrypted = /not a database|encrypted/i.test(msg)
         if (isStrict || Boolean(rawKey) || !isLikelyEncrypted) {
-            console.error(`❌ Unassigned entry check failed on '${dbPath}': ${msg}`)
+            console.error(`❌ Unassigned entry check failed on '${stripScriptControlChars(dbPath)}': ${msg}`)
             process.exitCode = 1
             return
         }

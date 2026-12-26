@@ -182,7 +182,16 @@ function collectUnmergedAliasWorkspaces(
         if (typeof destRaw === 'string' && destRaw.trim() !== '') {
             addCandidate(destRaw.trim())
         }
-        for (const aliasKey of ['project_name', 'projectName', 'project'] as const) {
+        for (const aliasKey of [
+            'project_name',
+            'projectName',
+            'project',
+            'workspace',
+            'repo',
+            'repo_name',
+            'repoName',
+            'repository',
+        ] as const) {
             const aliasVal = container[aliasKey]
             if (typeof aliasVal === 'string' && aliasVal.trim() !== '') {
                 const matched = findCanonicalRegistryKey(aliasVal.trim(), registry)

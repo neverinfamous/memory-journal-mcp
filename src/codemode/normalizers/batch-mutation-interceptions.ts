@@ -109,6 +109,14 @@ function normalizeBatchCreateAndUpdateArgs(
     return undefined
 }
 
+const MAX_BATCH_DELETE_STRING_TOKENS = 1000
+// eslint-disable-next-line no-control-regex -- strip C0/C1 control chars from echoed validation tokens
+const VALIDATION_TOKEN_CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/g
+
+function sanitizeValidationToken(raw: string, maxLen = 64): string {
+    return raw.replace(VALIDATION_TOKEN_CONTROL_RE, '').slice(0, maxLen)
+}
+
 function normalizeBatchDeleteArgs(
     methodName: string,
     args: unknown[],
@@ -119,8 +127,14 @@ function normalizeBatchDeleteArgs(
     }
     const multiCoerced = args.length > 1 ? args.map(parseNumericBatchId) : []
     if (args.length === 1 && typeof args[0] === 'string') {
-        const tokens = args[0]
-            .split(',')
+        const rawParts = args[0].split(',', MAX_BATCH_DELETE_STRING_TOKENS + 2)
+        if (rawParts.length > MAX_BATCH_DELETE_STRING_TOKENS) {
+            return batchValidationError(
+                `${methodName} exceeds maximum comma-separated ID count (${String(MAX_BATCH_DELETE_STRING_TOKENS)}).`,
+                'Provide an array of positive integer entry IDs within the batch limit.'
+            )
+        }
+        const tokens = rawParts
             .map((s) => s.trim())
             .filter((s) => s.length > 0)
         const validIds = tokens
@@ -128,7 +142,7 @@ function normalizeBatchDeleteArgs(
             .filter((n): n is number => n !== undefined)
         if (tokens.length === 0 || validIds.length !== tokens.length) {
             return batchValidationError(
-                `${methodName} expects positive integer entry IDs, but received invalid value ('${args[0]}').`,
+                `${methodName} expects positive integer entry IDs, but received invalid value ('${sanitizeValidationToken(args[0])}').`,
                 'Provide comma-separated positive integer IDs (e.g., "1, 2, 3") or { entry_ids: [1, 2, 3] }.'
             )
         }

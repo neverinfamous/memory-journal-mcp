@@ -4,6 +4,7 @@ import { hasScope, SCOPES } from '../auth/scopes.js';
 import { logger } from '../utils/logger.js';
 import { isPlaceholderAuthToken } from '../utils/security-utils.js';
 import { getErrnoCode } from '../utils/type-guards.js';
+import { extractSafeHostHeader } from '../utils/network-safety.js';
 import type { ServerRuntime } from '../utils/maintenance-lock.js';
 import { formatPrometheusMetrics } from './prometheus-formatter.js';
 
@@ -44,35 +45,13 @@ function isWildcardBindHost(host: string): boolean {
     return h === '0.0.0.0' || h === '::' || h === '[::]';
 }
 
-function extractHostWithoutPort(hostHeader: string): string | null {
-    const trimmed = hostHeader.trim().toLowerCase();
-    if (trimmed.length === 0 || /\s/.test(trimmed) || /[@/?#\\]/.test(trimmed)) return null;
-    if (trimmed === '::1') return '::1';
-    try {
-        const parsed = new URL(`http://${trimmed}`);
-        if (
-            parsed.username !== '' ||
-            parsed.password !== '' ||
-            parsed.pathname !== '/' ||
-            parsed.search !== '' ||
-            parsed.hash !== ''
-        ) {
-            return null;
-        }
-        const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-        return host.length > 0 ? host : null;
-    } catch {
-        return null;
-    }
-}
-
 function isLoopbackHostHeader(
     hostHeader: string | string[] | undefined,
     allowMissingHost = true
 ): boolean {
     if (hostHeader === undefined) return allowMissingHost;
     if (Array.isArray(hostHeader)) return false;
-    const hostPart = extractHostWithoutPort(hostHeader);
+    const hostPart = extractSafeHostHeader(hostHeader);
     if (hostPart === null) return false;
     return hostPart === 'localhost' || hostPart === '127.0.0.1' || hostPart === '::1';
 }
@@ -87,7 +66,7 @@ function isMetricsHostHeaderAllowed(
     if (isLoopbackHostHeader(hostHeader, allowMissingHost)) return true;
     if (isLoopbackBind || !hasAuthToken) return false;
     if (hostHeader === undefined || Array.isArray(hostHeader)) return false;
-    const parsed = extractHostWithoutPort(hostHeader);
+    const parsed = extractSafeHostHeader(hostHeader);
     if (parsed === null) return false;
     if (isWildcardBindHost(boundHost)) return true;
     const normalizedBound = boundHost.replace(/^\[|\]$/g, '').trim().toLowerCase();

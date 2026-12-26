@@ -76,7 +76,11 @@ function createSafeTimerHelpers(
                     executionLifecycle.postCloseActivity = true
                     return
                 }
-                cb(...cbArgs)
+                try {
+                    cb(...cbArgs)
+                } catch {
+                    // [BOUNDARY] Contain uncaught sandbox timer errors inside the callback so they do not crash the worker loop.
+                }
             },
             delay,
             ...args

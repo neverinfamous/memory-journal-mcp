@@ -283,15 +283,21 @@ function enrichCrossTeamMergedEntries(
     args: CrossTeamSearchArgs,
     context: ToolContext,
     wsId: string,
-    alignedProject: number | undefined
+    alignedProject: number | undefined,
+    targetLabels: readonly string[]
 ): EntryWithSource[] {
     let next = merged
     if (args.include_neighbors) {
+        const allowedLabels = new Set(targetLabels)
         const additionalAdapters = new Map<string, IDatabaseAdapter>()
         for (const [label, cached] of adapterCache.entries()) {
-            additionalAdapters.set(label, cached.adapter)
+            if (allowedLabels.has(label)) {
+                additionalAdapters.set(label, cached.adapter)
+            }
         }
-        if (context.teamDb !== undefined) additionalAdapters.set('primary', context.teamDb)
+        if (context.teamDb !== undefined && allowedLabels.has('primary')) {
+            additionalAdapters.set('primary', context.teamDb)
+        }
         next = attachOneHopNeighbors(
             next,
             { teamDb: context.teamDb, additionalTeamAdapters: additionalAdapters },
@@ -366,11 +372,7 @@ export async function handleCrossTeamSearch(
     const { sources, errors, searched_dbs, degraded, suggestions, matchStrategy } =
         collectSettledTeamResults(settled, targetLabels)
     const merged = enrichCrossTeamMergedEntries(
-        mergeMultipleSources(sources, args.limit, args.sort_by),
-        args,
-        context,
-        wsId,
-        alignedProject
+        mergeMultipleSources(sources, args.limit, args.sort_by), args, context, wsId, alignedProject, targetLabels
     )
     const finalEntries = formatCrossTeamEntries(merged)
 

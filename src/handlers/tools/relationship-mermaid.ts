@@ -36,6 +36,8 @@ const MERMAID_EDGE_CHAR_MAP: Readonly<Record<string, string>> = {
     '\n': '_',
     '`': '_',
     '|': '_',
+    '%': '_',
+    '\\': '_',
     '&': '&amp;',
     '<': '&lt;',
     '>': '&gt;',

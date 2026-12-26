@@ -108,7 +108,7 @@ function removeIfExists(filePath: string): void {
     try {
         fs.unlinkSync(filePath)
     } catch (e) {
-        console.warn(`Warning: Failed to clean up temporary file ${filePath}: ${sanitizeScriptError(e, key)}`)
+        console.warn(`Warning: Failed to clean up temporary file ${stripScriptControlChars(filePath)}: ${sanitizeScriptError(e, key)}`)
     }
 }
 

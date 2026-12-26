@@ -185,7 +185,7 @@ function resolveCreateIssueWarnings(
     const statusError =
         initialStatus !== undefined && projectResult?.initialStatus?.set !== true
             ? (projectResult?.initialStatus?.error ??
-              `Initial status "${initialStatus}" could not be applied.`)
+              `Initial status "${fenceUntrustedInline(initialStatus)}" could not be applied.`)
             : undefined
     const projectItemError = projectWarning ?? statusError
     const combinedWarning =

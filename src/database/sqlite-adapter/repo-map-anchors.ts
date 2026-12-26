@@ -7,6 +7,7 @@
 
 import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
+import { isWinReservedDeviceName } from '../../utils/path-safety.js'
 
 export interface RepoMapPathAnchorSummary {
     totalCount: number
@@ -45,8 +46,6 @@ const ANCHOR_DRIVE_PREFIX_RE = /^[A-Za-z]:/
 const ANCHOR_BACKSLASH_RE = /\\/g
 const ANCHOR_TRAILING_DOT_SPACE_RE = /[. ]$/
 const ANCHOR_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
-const WIN32_RESERVED_SEGMENT_RE =
-    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
 
 function trimPosixSlashes(value: string): string {
     const withoutDotSlash = value.startsWith('./') ? value.slice(2) : value
@@ -92,7 +91,7 @@ export function normalizeAnchorFilePath(raw: string): string | null {
             seg === '.' ||
             seg === '..' ||
             ANCHOR_TRAILING_DOT_SPACE_RE.test(seg) ||
-            WIN32_RESERVED_SEGMENT_RE.test(seg)
+            isWinReservedDeviceName(seg)
         ) {
             return null
         }

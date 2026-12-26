@@ -3,6 +3,7 @@ import type { GitHubIntegration } from '../github-integration/index.js'
 import { parseCommitReferences } from './parser.js'
 import { resolveReferences, type ResolvedReference } from './resolver.js'
 import { logger } from '../../utils/logger.js'
+import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 
 export interface EnrichedCommit {
     hash: string
@@ -96,7 +97,7 @@ async function fetchCommitsBatched(
                 module: 'CommitEnricher',
                 hash: validHashes[0],
                 count: validHashes.length,
-                error: String(err),
+                error: sanitizeErrorForLogging(err instanceof Error ? err.message : String(err)),
             })
             return []
         }
@@ -121,7 +122,11 @@ async function fetchCommitsBatched(
                         logger.warning('Skipping commit enrichment for a single commit', {
                             module: 'CommitEnricher',
                             hash: chunk[j],
-                            error: String(outcome.reason),
+                            error: sanitizeErrorForLogging(
+                                outcome.reason instanceof Error
+                                    ? outcome.reason.message
+                                    : String(outcome.reason)
+                            ),
                         })
                     }
                 }
@@ -175,7 +180,11 @@ export async function enrichCommits(
     } else if (repoOutcome.status === 'rejected') {
         logger.warning('GitHub repo info unavailable; commit references stay unresolved', {
             module: 'CommitEnricher',
-            error: String(repoOutcome.reason),
+            error: sanitizeErrorForLogging(
+                repoOutcome.reason instanceof Error
+                    ? repoOutcome.reason.message
+                    : String(repoOutcome.reason)
+            ),
         })
     }
 

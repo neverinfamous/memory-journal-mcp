@@ -380,6 +380,9 @@ export function getFeedbackSummary(
     endDate?: string,
     projectNumber?: number
 ): FeedbackSummary {
+    if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
+        return { ...EMPTY_FEEDBACK_SUMMARY }
+    }
     const conds: string[] = []
     const params: unknown[] = []
     if (scopeId !== '*') {

@@ -189,7 +189,7 @@ export function writeTempAndRenameConfig(
     const resolvedTarget = path.resolve(targetPath)
     assertSafeConfigAncestorDirsSync(resolvedTarget)
     assertSafeConfigWriteTargetSync(resolvedTarget)
-    const tmpPath = `${targetPath}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
+    const tmpPath = `${resolvedTarget}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
     let wroteTemp = false
     try {
         const fd = fs.openSync(
@@ -208,8 +208,8 @@ export function writeTempAndRenameConfig(
         }
         assertSafeConfigAncestorDirsSync(resolvedTarget)
         assertSafeConfigWriteTargetSync(resolvedTarget)
-        invalidateRegistryFileCache(targetPath)
-        fs.renameSync(tmpPath, targetPath)
+        invalidateRegistryFileCache(resolvedTarget)
+        fs.renameSync(tmpPath, resolvedTarget)
     } catch (writeErr: unknown) {
         if (wroteTemp) {
             try {

@@ -1,5 +1,6 @@
 import { QueryError, ValidationError } from '../../types/errors.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
+import { isForbiddenProjectKey } from '../../utils/write-scope.js'
 import { isMissingTableError } from './schema-errors.js'
 import { bucketInParams, getSingleRow, runImmediateWriteTx, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
 import type { IDatabaseConnection, AuthorAlias } from '../core/interfaces.js'
@@ -24,7 +25,10 @@ export class AliasManager {
     }
 
     addAlias(alias: string, canonicalAuthor: string, createdBy?: string, workspaceId?: string): AuthorAlias {
-        if (workspaceId?.trim() === '*') {
+        if (
+            workspaceId?.trim() === '*' ||
+            (workspaceId !== undefined && isForbiddenProjectKey(workspaceId))
+        ) {
             throw new ValidationError(
                 "Aliases are stored per workspace; workspaceId '*' is not a valid destination. Provide a concrete workspace."
             )
@@ -83,7 +87,10 @@ export class AliasManager {
     }
 
     removeAlias(alias: string, workspaceId?: string): boolean {
-        if (workspaceId?.trim() === '*') {
+        if (
+            workspaceId?.trim() === '*' ||
+            (workspaceId !== undefined && isForbiddenProjectKey(workspaceId))
+        ) {
             throw new ValidationError(
                 "Wildcard workspace_id '*' is not allowed when removing an author alias."
             )

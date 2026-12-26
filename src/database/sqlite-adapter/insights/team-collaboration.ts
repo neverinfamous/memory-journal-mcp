@@ -68,17 +68,18 @@ export function getAuthorsForEntries(
     entryIds: number[]
 ): Map<number, string | null> {
     const authorMap = new Map<number, string | null>()
-    if (entryIds.length === 0) return authorMap
+    const safeIds = [...new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0))]
+    if (safeIds.length === 0) return authorMap
 
     const db = connection.getNativeDb()
     const authorExpr = canonicalAuthorExpr('mj.author', 'mj.workspace_id', '')
     try {
-        for (const { placeholders, params } of bucketInParams(entryIds)) {
+        for (const { placeholders, params } of bucketInParams(safeIds)) {
             const rows = db
                 .prepare<unknown[], { id: number; author: string | null }>(
                     `SELECT mj.id as id, ${authorExpr} as author
                      FROM memory_journal mj
-                     WHERE mj.id IN (${placeholders})`
+                     WHERE mj.id IN (${placeholders}) AND mj.deleted_at IS NULL`
                 )
                 .all(...params)
             for (const row of rows) {

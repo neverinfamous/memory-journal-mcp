@@ -138,6 +138,8 @@ export function createReadResourceInterceptor(): (uri?: string) => Promise<unkno
     }
 }
 
+const FORBIDDEN_FACTORY_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 /**
  * Creates a factory function proxy (e.g. `mj.getInstance()`, `new mj.getClient()`) that returns `api`.
  */
@@ -156,7 +158,8 @@ export function createFactoryFnProxy(api: Record<string, unknown>): object {
             if (p === 'bind' || p === 'call' || p === 'apply' || p === 'toString') {
                 return Function.prototype[p].bind(factoryFn)
             }
-            return typeof p === 'string' ? api[p] : undefined
+            if (typeof p !== 'string' || FORBIDDEN_FACTORY_KEYS.has(p)) return undefined
+            return api[p]
         },
     })
 }

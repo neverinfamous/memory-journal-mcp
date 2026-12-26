@@ -373,12 +373,20 @@ export function resolveOAuthJwksUriOption(resolver: ConfigResolver): string | un
     return fallbackVal !== undefined && fallbackVal.trim() !== '' ? fallbackVal.trim() : undefined
 }
 
+const MAX_CORS_ORIGINS_RAW_LENGTH = 4096
+const MAX_CORS_ORIGINS_COUNT = 64
+
 function parseCorsOriginsValue(
     raw: unknown,
     label: string,
     allowEmptyAsEmptyArray: boolean
 ): string[] {
     if (typeof raw === 'string') {
+        if (raw.length > MAX_CORS_ORIGINS_RAW_LENGTH) {
+            throw new Error(
+                `Invalid ${label}: value exceeds maximum length of ${String(MAX_CORS_ORIGINS_RAW_LENGTH)} characters.`
+            )
+        }
         if (raw === '' && allowEmptyAsEmptyArray) return []
         if (raw.trim() === '') {
             throw new Error(`Invalid ${label}: value cannot be empty or whitespace.`)
@@ -390,10 +398,20 @@ function parseCorsOriginsValue(
         if (list.length === 0) {
             throw new Error(`Invalid ${label}: value cannot be empty or whitespace.`)
         }
+        if (list.length > MAX_CORS_ORIGINS_COUNT) {
+            throw new Error(
+                `Invalid ${label}: exceeds maximum of ${String(MAX_CORS_ORIGINS_COUNT)} origins.`
+            )
+        }
         return list
     }
     if (Array.isArray(raw)) {
         if (raw.length === 0 && allowEmptyAsEmptyArray) return []
+        if (raw.length > MAX_CORS_ORIGINS_COUNT) {
+            throw new Error(
+                `Invalid ${label}: exceeds maximum of ${String(MAX_CORS_ORIGINS_COUNT)} origins.`
+            )
+        }
         const list = raw
             .map((item) => {
                 if (typeof item !== 'string') {

@@ -5,6 +5,7 @@ import express from 'express'
 import type { Express, Request, Response, RequestHandler, NextFunction } from 'express'
 import { logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { extractSafeHostHeader } from '../../../utils/network-safety.js'
 import type { HttpTransportConfig, RateLimitEntry } from '../types.js'
 import {
     DEFAULT_MAX_BODY_BYTES,
@@ -43,22 +44,7 @@ function isWildcardBindHost(host: string): boolean {
 }
 
 function isValidWildcardHostHeader(rawHost: string | string[] | undefined): boolean {
-    if (typeof rawHost !== 'string') return false
-    const trimmed = rawHost.trim()
-    if (trimmed.length === 0 || /\s/.test(trimmed) || /[@/?#\\]/.test(trimmed)) return false
-    try {
-        const parsed = new URL(`http://${trimmed}`)
-        return (
-            parsed.username === '' &&
-            parsed.password === '' &&
-            parsed.pathname === '/' &&
-            parsed.search === '' &&
-            parsed.hash === '' &&
-            parsed.hostname.length > 0
-        )
-    } catch {
-        return false
-    }
+    return extractSafeHostHeader(rawHost) !== null
 }
 
 const WILDCARD_HOST_CACHE_MAX = 128

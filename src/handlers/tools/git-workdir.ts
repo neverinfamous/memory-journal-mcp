@@ -393,9 +393,13 @@ function validateExplicitGitCwd(
         throw new Error(`Git working directory does not exist: ${cwdPath}`)
     }
     if (registry && (pNum !== undefined || target !== undefined)) {
-        const cwdMatch = findMatchedRegistryKey(registry, cwdPath, true)
+        const netTransport = isEffectiveNetworkTransport(config?.runtime)
+        const cwdMatch = findMatchedRegistryKey(registry, cwdPath, true, netTransport)
         if (cwdMatch === undefined) {
-            const targetReg = target !== undefined ? findMatchedRegistryKey(registry, target) : undefined
+            const targetReg =
+                target !== undefined
+                    ? findMatchedRegistryKey(registry, target, false, netTransport)
+                    : undefined
             if (targetReg !== undefined) {
                 throw new ValidationError(
                     `cwd '${cwdPath}' is not registered for workspace '${targetReg}'.`

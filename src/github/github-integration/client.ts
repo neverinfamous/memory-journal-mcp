@@ -87,7 +87,7 @@ function estimateSerializedBytes(value: unknown, budget: number): number {
 export class GitHubClient {
     public octokit: OctokitClient | null = null
     public graphqlWithAuth: OctokitGraphqlFn | null = null
-    public git: simpleGitImport.SimpleGit
+    public git: simpleGitImport.SimpleGit | null
     public readonly localGitDisabled: boolean
     public latestRateLimit: RateLimitSnapshot | null = null
 
@@ -125,7 +125,7 @@ export class GitHubClient {
             allowConfig: ['core.fsmonitor'],
             timeout: { block: 15_000 },
         }
-        this.git = simpleGit(gitOptions)
+        this.git = disableLocalGit ? null : simpleGit(gitOptions)
 
         if (resolvedToken) {
             this.octokit = new Octokit({

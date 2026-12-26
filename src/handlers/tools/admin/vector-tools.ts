@@ -48,6 +48,7 @@ export const AddToVectorIndexSchemaMcp = z.preprocess(
                 .describe('Optional numeric project ID to scope the entry lookup'),
             workspace_id: z
                 .string()
+                .max(255)
                 .optional()
                 .describe(
                     'Optional workspace isolation identifier (e.g. "alpha", or "*" for any workspace). Do not use numeric project IDs or "workspace" as the key.'
@@ -74,6 +75,7 @@ export const RebuildVectorIndexSchemaMcp = z
             .describe('Optional numeric project ID to scope the vector index rebuild'),
         workspace_id: z
             .string()
+            .max(255)
             .optional()
             .describe(
                 'Optional workspace isolation identifier (e.g. "alpha", or "*" for all workspaces). Do not use numeric project IDs or "workspace" as the key.'

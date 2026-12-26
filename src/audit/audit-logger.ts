@@ -287,8 +287,9 @@ export class AuditLogger {
         const results: AuditEntry[] = []
         const limit = filters.limit ?? 100
         if (!Number.isFinite(limit) || limit <= 0) return []
-        const safeLimit = Math.floor(limit)
-        if (!Number.isSafeInteger(safeLimit) || safeLimit <= 0) return []
+        const rawSafeLimit = Math.floor(limit)
+        if (!Number.isSafeInteger(rawSafeLimit) || rawSafeLimit <= 0) return []
+        const safeLimit = Math.min(rawSafeLimit, 10_000)
 
         const compiledFilters = compileAuditSearchFilters(filters)
         const files = [this.config.logPath]

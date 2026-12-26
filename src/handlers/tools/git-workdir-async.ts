@@ -159,11 +159,12 @@ async function validateExplicitGitCwdAsync(
         throw new Error(`Git working directory does not exist: ${cwdPath}`)
     }
     if (registry && (pNum !== undefined || target !== undefined)) {
-        const cwdMatch = await findMatchedRegistryKeyAsync(registry, cwdPath, true)
+        const netTransport = isEffectiveNetworkTransport(config?.runtime)
+        const cwdMatch = await findMatchedRegistryKeyAsync(registry, cwdPath, true, netTransport)
         if (cwdMatch === undefined) {
             const targetReg =
                 target !== undefined
-                    ? await findMatchedRegistryKeyAsync(registry, target)
+                    ? await findMatchedRegistryKeyAsync(registry, target, false, netTransport)
                     : undefined
             if (targetReg !== undefined) {
                 throw new ValidationError(
@@ -197,7 +198,8 @@ async function validateExplicitGitCwdAsync(
             }
         }
         if (target !== undefined && cwdMatch !== undefined) {
-            const targetMatch = (await findMatchedRegistryKeyAsync(registry, target)) ?? target
+            const targetMatch =
+                (await findMatchedRegistryKeyAsync(registry, target, false, netTransport)) ?? target
             if (targetMatch.toLowerCase() !== cwdMatch.toLowerCase()) {
                 throw new ValidationError(
                     `cwd '${cwdPath}' (workspace '${cwdMatch}') does not match target workspace '${target}'.`

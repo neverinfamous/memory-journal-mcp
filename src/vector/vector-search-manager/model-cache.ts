@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { logger } from '../../utils/logger.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { isWinReservedDeviceName } from '../../utils/path-safety.js'
 
 /** Base backoff (ms) between embedding-model load retries; multiplied by the attempt number. */
 export const MODEL_LOAD_RETRY_DELAY_MS = 250
@@ -122,7 +123,6 @@ export function resolveEmbeddingCacheDir(dbPath: string | undefined): string {
 // eslint-disable-next-line no-control-regex -- reject C0/C1 control characters in model identifiers
 const MODEL_CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f]/
 const ENCODED_TRAVERSAL_RE = /%(?:2e|2f|5c|00)/i
-const WIN_RESERVED_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
 
 function resolveSafeModelPaths(
     cacheDir: string,
@@ -145,7 +145,7 @@ function resolveSafeModelPaths(
             part === '..' ||
             part.endsWith('.') ||
             part.endsWith(' ') ||
-            WIN_RESERVED_DEVICE_RE.test(part)
+            isWinReservedDeviceName(part)
         ) {
             return null
         }
