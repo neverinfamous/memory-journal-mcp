@@ -387,11 +387,14 @@ describe('Session briefing fresh audit regressions', () => {
         const repoDir = path.join(tmpDir, 'repo')
         fs.mkdirSync(repoDir, { recursive: true })
         const cfgPath = path.join(tmpDir, 'config.json')
+        const cm = new ConfigManager(
+            { briefingConfig: { ...DEFAULT_BRIEFING_CONFIG } },
+            cfgPath
+        )
         try {
             const ctx = {
                 config: {
-                    runtime: { networkTransport: false },
-                    configFilePath: cfgPath,
+                    runtime: { networkTransport: false, configManager: cm },
                     allowedIoRoots: [tmpDir],
                 },
                 db: {},
@@ -405,7 +408,12 @@ describe('Session briefing fresh audit regressions', () => {
                 project_number: 42,
             })) as { success: boolean }
             expect(res.success).toBe(true)
+            const persisted = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+                projectRegistry?: Record<string, { project_number?: number }>
+            }
+            expect(persisted.projectRegistry?.['dyn-proj']?.project_number).toBe(42)
         } finally {
+            cm.close()
             fs.rmSync(tmpDir, { recursive: true, force: true })
         }
     })
