@@ -259,6 +259,34 @@ function accumulateFallbackCoreStats(params: {
     return acc
 }
 
+function formatCoreKindStatsRow(
+    kind: string,
+    acc: CoreKindStatsAccumulator,
+    denom: number,
+    coreEachWeight: number,
+    computeOutcomeWeightFn: OutcomeWeightFn
+): AuditKindEvaluation {
+    const chosen = (acc.crit ? acc.primaryCritRun : undefined) ?? acc.primaryRun
+    if (acc.matchedFiles === 0 || chosen === undefined) {
+        return buildUnmatchedKindSummary(kind, 'core', coreEachWeight)
+    }
+    return {
+        audit_kind: kind,
+        tier: 'core',
+        weight: round4(coreEachWeight),
+        matched_run_id: chosen.id,
+        head_sha: chosen.headSha,
+        latest_model: chosen.model,
+        outcome: chosen.outcome,
+        pass_count: chosen.passCount,
+        outcome_weight: acc.crit ? 0 : round4(computeOutcomeWeightFn(chosen).outcomeWeight),
+        commits_since: acc.maxCommits,
+        freshness: round4(acc.sumFreshness / denom),
+        earned_score: round4(acc.crit ? 0 : acc.sumEarned / denom),
+        critical_blocker: acc.crit,
+    }
+}
+
 function summarizeCoreAuditKind(params: {
     kind: string
     candidates: readonly AuditRunRecord[]
@@ -281,26 +309,13 @@ function summarizeCoreAuditKind(params: {
         )
     }
     const acc = accumulateFallbackCoreStats(params)
-    const chosen = (acc.crit ? acc.primaryCritRun : undefined) ?? acc.primaryRun
-    if (acc.matchedFiles === 0 || chosen === undefined) {
-        return buildUnmatchedKindSummary(params.kind, 'core', params.coreEachWeight)
-    }
-    const denom = params.targetFiles.length
-    return {
-        audit_kind: params.kind,
-        tier: 'core',
-        weight: round4(params.coreEachWeight),
-        matched_run_id: chosen.id,
-        head_sha: chosen.headSha,
-        latest_model: chosen.model,
-        outcome: chosen.outcome,
-        pass_count: chosen.passCount,
-        outcome_weight: acc.crit ? 0 : round4(params.computeOutcomeWeightFn(chosen).outcomeWeight),
-        commits_since: acc.maxCommits,
-        freshness: round4(acc.sumFreshness / denom),
-        earned_score: round4(acc.crit ? 0 : acc.sumEarned / denom),
-        critical_blocker: acc.crit,
-    }
+    return formatCoreKindStatsRow(
+        params.kind,
+        acc,
+        params.targetFiles.length,
+        params.coreEachWeight,
+        params.computeOutcomeWeightFn
+    )
 }
 
 function summarizeSupplementarySlot(
@@ -390,25 +405,14 @@ export function buildByAuditKindSummary(params: {
                     computeOutcomeWeightFn: params.computeOutcomeWeightFn,
                     ...(params.index !== undefined ? { index: params.index } : {}),
                 })
-            } else if (pre.matchedFiles === 0 || pre.primaryRun === undefined) {
-                out[kind] = buildUnmatchedKindSummary(kind, 'core', params.coreEachWeight)
             } else {
-                const chosen = (pre.crit ? pre.primaryCritRun : undefined) ?? pre.primaryRun
-                out[kind] = {
-                    audit_kind: kind,
-                    tier: 'core',
-                    weight: round4(params.coreEachWeight),
-                    matched_run_id: chosen.id,
-                    head_sha: chosen.headSha,
-                    latest_model: chosen.model,
-                    outcome: chosen.outcome,
-                    pass_count: chosen.passCount,
-                    outcome_weight: pre.crit ? 0 : round4(params.computeOutcomeWeightFn(chosen).outcomeWeight),
-                    commits_since: pre.maxCommits,
-                    freshness: round4(pre.sumFreshness / denom),
-                    earned_score: round4(pre.crit ? 0 : pre.sumEarned / denom),
-                    critical_blocker: pre.crit,
-                }
+                out[kind] = formatCoreKindStatsRow(
+                    kind,
+                    pre,
+                    denom,
+                    params.coreEachWeight,
+                    params.computeOutcomeWeightFn
+                )
             }
         } else {
             out[kind] = summarizeCoreAuditKind({

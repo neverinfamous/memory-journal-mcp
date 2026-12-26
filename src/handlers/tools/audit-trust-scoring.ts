@@ -44,6 +44,11 @@ import {
     resolveAuditWeightAllocation,
 } from './audit-trust-paths.js'
 import {
+    precomputeCoreAndExistenceRuns,
+    type PrecomputedCoreCandidate,
+    type ValidExistenceRun,
+} from './audit-trust-precompute.js'
+import {
     buildAncestryIndex,
     buildByAuditKindSummary,
     buildDbOnlyAuditTrustSummary,
@@ -85,22 +90,6 @@ function round2(val: number): number {
 
 function round4(val: number): number {
     return Math.round(val * 10_000) / 10_000
-}
-
-interface PrecomputedCoreCandidate {
-    ci: number
-    run: AuditRunRecord
-    runIdx: number
-    runTree: ReadonlySet<string> | undefined
-    preTruncated: boolean
-    outcomeWeight: number
-    criticalBlocker: boolean
-}
-
-interface ValidExistenceRun {
-    run: AuditRunRecord
-    runIdx: number
-    runTree: ReadonlySet<string>
 }
 
 function evaluateCoreRunForFile(
@@ -265,56 +254,6 @@ function hasEmptyTreeActiveCritical(
         ) ||
         suppScores.some((s) => hasActiveCriticalInCandidates(s.runs, snapshot, index))
     )
-}
-
-function precomputeCoreAndExistenceRuns(
-    runs: readonly AuditRunRecord[],
-    byKind: ReadonlyMap<string, AuditRunRecord[]>,
-    snapshot: GitAncestrySnapshot,
-    index: AncestryIndex
-): {
-    precomputedCoreByKind: Map<string, PrecomputedCoreCandidate[]>
-    validExistenceRuns: ValidExistenceRun[]
-} {
-    const runMetaByRun = new Map<
-        AuditRunRecord,
-        { runIdx: number; runTree: ReadonlySet<string> | undefined; preTruncated: boolean }
-    >()
-    const validExistenceRuns: ValidExistenceRun[] = []
-    for (const r of runs) {
-        const runIdx = lookupRunIdx(snapshot, r.headSha, index)
-        const preTruncated = runIdx >= 0 && index.earliestTruncatedIdx < runIdx
-        const runTree = runIdx >= 0 && !preTruncated ? getRunTree(snapshot, r, runIdx) : undefined
-        runMetaByRun.set(r, { runIdx, runTree, preTruncated })
-        if (runIdx >= 0 && !preTruncated && runTree !== undefined) {
-            validExistenceRuns.push({ run: r, runIdx, runTree })
-        }
-    }
-    const precomputedCoreByKind = new Map<string, PrecomputedCoreCandidate[]>()
-    for (const kind of BIG_FOUR_CORE_AUDITS) {
-        const candidates = byKind.get(kind)
-        if (candidates === undefined || candidates.length === 0) continue
-        const list: PrecomputedCoreCandidate[] = []
-        for (let ci = 0; ci < candidates.length; ci++) {
-            const run = candidates[ci]
-            if (run === undefined || run.openCounts.critical > 0) continue
-            const meta = runMetaByRun.get(run)
-            const runIdx = meta?.runIdx ?? lookupRunIdx(snapshot, run.headSha, index)
-            if (runIdx < 0) continue
-            const { outcomeWeight, criticalBlocker } = computeOutcomeWeight(run)
-            list.push({
-                ci,
-                run,
-                runIdx,
-                runTree: meta?.runTree,
-                preTruncated: meta?.preTruncated ?? index.earliestTruncatedIdx < runIdx,
-                outcomeWeight,
-                criticalBlocker,
-            })
-        }
-        precomputedCoreByKind.set(kind, list)
-    }
-    return { precomputedCoreByKind, validExistenceRuns }
 }
 
 function accumulateFileAuditScores(params: {

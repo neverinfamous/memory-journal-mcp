@@ -7,6 +7,11 @@ import {
 } from '../../types/errors.js'
 import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import {
+    MAX_AUDIT_PATH_BYTES,
+    MAX_SCOPE_PATHS,
+    assertMonotonicOutcomeCounts,
+} from '../../handlers/tools/audit-trust-paths.js'
+import {
     mapRowToAuditRun,
     normalizeCountsInput,
     normalizeOptionalAuditModel,
@@ -33,6 +38,41 @@ const SAFE_SCOPE_ARRAY_SQL = (alias: string): string =>
 const BATCH_LATEST_RUNS_SQL = `WITH top_ids AS MATERIALIZED (SELECT (SELECT r.id FROM audit_runs r WHERE r.workspace_id = w.value AND r.audit_kind = ? ORDER BY r.audited_at DESC, r.id DESC LIMIT 1) AS id FROM json_each(?) w) SELECT ${AUDIT_RUN_COLUMNS_A} FROM top_ids t CROSS JOIN audit_runs a ON a.id = t.id WHERE t.id IS NOT NULL ORDER BY a.workspace_id ASC`
 const BATCH_FULL_SCOPE_SQL = `WITH top_ids AS MATERIALIZED (SELECT (SELECT r.id FROM audit_runs r WHERE r.workspace_id = w.value AND r.audit_kind = ? AND (r.scope_paths_json = '["*"]' OR EXISTS (SELECT 1 FROM json_each(${SAFE_SCOPE_ARRAY_SQL('r')}) je WHERE je.type = 'text' AND je.value = '*')) ORDER BY r.audited_at DESC, r.id DESC LIMIT 1) AS id FROM json_each(?) w) SELECT ${AUDIT_RUN_COLUMNS_A} FROM top_ids t CROSS JOIN audit_runs a ON a.id = t.id WHERE t.id IS NOT NULL ORDER BY a.workspace_id ASC`
 const CUSTOM_FULL_SCOPE_CANDIDATES_SQL = `SELECT ${AUDIT_RUN_COLUMNS} FROM audit_runs WHERE audit_kind = ? AND workspace_id = ? ORDER BY audited_at DESC, id DESC LIMIT 200`
+
+const ISO_UTC_OR_OFFSET_RE =
+    /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2}))?$/
+
+function parseCanonicalUtcIso(raw: string): string | null {
+    const match = ISO_UTC_OR_OFFSET_RE.exec(raw)
+    if (match === null) return null
+    const y = Number(match[1])
+    const m = Number(match[2])
+    const d = Number(match[3])
+    const cal = new Date(Date.UTC(y, m - 1, d))
+    if (cal.getUTCFullYear() !== y || cal.getUTCMonth() + 1 !== m || cal.getUTCDate() !== d) {
+        return null
+    }
+    if (match[4] !== undefined && match[5] !== undefined) {
+        const hh = Number(match[4])
+        const mm = Number(match[5])
+        const ss = match[6] !== undefined ? Number(match[6]) : 0
+        if (hh > 23 || mm > 59 || ss > 59) return null
+    }
+    const parsedMs = Date.parse(raw)
+    if (!Number.isFinite(parsedMs)) return null
+    return new Date(parsedMs).toISOString()
+}
+
+function findFirstCoveringRun(
+    rows: IterableIterator<Record<string, unknown>>,
+    prefixes: readonly string[]
+): AuditRunRecord | undefined {
+    for (const row of rows) {
+        const mapped = mapRowToAuditRun(row)
+        if (rowCoversAllPrefixes(mapped.scopePaths, prefixes)) return mapped
+    }
+    return undefined
+}
 
 export class AuditRunsManager {
     private readonly db: IDatabaseConnection
@@ -90,18 +130,24 @@ export class AuditRunsManager {
         if (input.auditKind.trim() === '') {
             throw new ValidationError('audit_kind must be a non-empty string')
         }
-        if (input.scopePaths.length > 500 || input.scopePaths.some((p) => p.length > 1024)) {
-            throw new ValidationError('scope_paths exceeds maximum count (500) or element length (1024).')
+        if (
+            input.scopePaths.length > MAX_SCOPE_PATHS ||
+            input.scopePaths.some((p) => Buffer.byteLength(p, 'utf-8') > MAX_AUDIT_PATH_BYTES)
+        ) {
+            throw new ValidationError(
+                `scope_paths exceeds maximum count (${String(MAX_SCOPE_PATHS)}) or element byte length (${String(MAX_AUDIT_PATH_BYTES)}).`
+            )
         }
         const rawAuditedAt = typeof input.auditedAt === 'string' ? input.auditedAt.trim() : ''
-        if (rawAuditedAt !== '' && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(rawAuditedAt)) {
+        const normalizedAuditedAt = rawAuditedAt !== '' ? parseCanonicalUtcIso(rawAuditedAt) : new Date().toISOString()
+        if (normalizedAuditedAt === null) {
             throw new ValidationError('audited_at must be a valid ISO-8601 timestamp.')
         }
         return {
             workspaceId: input.workspaceId.trim(),
             trimmedHeadSha,
             scopePathsJson: JSON.stringify([...input.scopePaths]),
-            auditedAt: rawAuditedAt !== '' ? rawAuditedAt : new Date().toISOString(),
+            auditedAt: normalizedAuditedAt,
         }
     }
 
@@ -114,11 +160,7 @@ export class AuditRunsManager {
             input.fixedCounts !== undefined && input.fixedCounts !== null
                 ? JSON.stringify(normalizeCountsInput(input.fixedCounts, true, 'fixed_counts'))
                 : null
-        const hasOpenFindings =
-            openCounts.critical > 0 || openCounts.high > 0 || openCounts.moderate > 0 || openCounts.low > 0
-        if (input.outcome !== 'findings_open' && hasOpenFindings) {
-            throw new ValidationError(`outcome '${input.outcome}' cannot have open findings; use 'findings_open'`)
-        }
+        assertMonotonicOutcomeCounts(input.outcome, input.passCount, openCounts)
         const projectNumber = parseOptionalPositiveInt(input.projectNumber, 'project_number')
         const entryId = parseOptionalPositiveInt(input.entryId, 'entry_id')
         const model = normalizeOptionalAuditModel(input.model)
@@ -295,8 +337,10 @@ export class AuditRunsManager {
             params.push(options.model.trim())
         }
         if (options?.since !== undefined && options.since.trim() !== '') {
+            const sinceIso = parseCanonicalUtcIso(options.since.trim())
+            if (sinceIso === null) return null
             conds.push('audited_at >= ?')
-            params.push(options.since.trim())
+            params.push(sinceIso)
         }
         const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : ''
         return { limit, offset, whereSql, params }
@@ -376,10 +420,7 @@ export class AuditRunsManager {
             if (customWorkspaces.length > 0) {
                 const customStmt = nativeDb.prepare<[string, string], Record<string, unknown>>(CUSTOM_FULL_SCOPE_CANDIDATES_SQL)
                 for (const { ws, prefixes } of customWorkspaces) {
-                    const matched = customStmt
-                        .all(auditKind, ws)
-                        .map(mapRowToAuditRun)
-                        .find((mapped) => rowCoversAllPrefixes(mapped.scopePaths, prefixes))
+                    const matched = findFirstCoveringRun(customStmt.iterate(auditKind, ws), prefixes)
                     if (matched !== undefined) out.set(matched.workspaceId, matched)
                 }
             }

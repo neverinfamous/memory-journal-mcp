@@ -315,6 +315,10 @@ export function checkGitTreeEntriesBatchAsync(
             }
             chunks.push(chunk)
         })
+        child.stdout.on('error', () => {
+            child.kill()
+            finish(null)
+        })
         child.on('error', () => {
             finish(null)
         })

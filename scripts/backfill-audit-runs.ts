@@ -364,7 +364,34 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
         const insertedIds: number[] = []
         if (options.apply) {
             adapter.executeInTransaction(() => {
+                const seenKeysByWs = new Map<string, { keys: Set<string>; entryIds: Set<number> }>()
+                const getTxExisting = (ws: string): { keys: Set<string>; entryIds: Set<number> } => {
+                    let existing = seenKeysByWs.get(ws)
+                    if (existing !== undefined) return existing
+                    const keys = new Set<string>()
+                    const entryIds = new Set<number>()
+                    let offset = 0
+                    while (true) {
+                        const res = adapter.listAuditRuns({ workspaceId: ws, limit: 500, offset })
+                        if (res.runs.length === 0) break
+                        for (const r of res.runs) {
+                            keys.add(`${r.auditKind}:${r.headSha.toLowerCase()}`)
+                            if (r.entryId !== null) entryIds.add(r.entryId)
+                        }
+                        offset += res.runs.length
+                        if (offset >= res.total) break
+                    }
+                    existing = { keys, entryIds }
+                    seenKeysByWs.set(ws, existing)
+                    return existing
+                }
                 for (const c of candidates) {
+                    const existing = getTxExisting(c.workspaceId)
+                    const dedupeKey = `${c.auditKind}:${c.headSha.toLowerCase()}`
+                    if (existing.entryIds.has(c.entryId) || existing.keys.has(dedupeKey)) {
+                        skipped.push({ entryId: c.entryId, reason: 'Already recorded (concurrent write)' })
+                        continue
+                    }
                     const rec = adapter.recordAuditRun({
                         workspaceId: c.workspaceId,
                         ...(c.projectNumber !== undefined ? { projectNumber: c.projectNumber } : {}),
@@ -377,6 +404,8 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
                         entryId: c.entryId,
                         auditedAt: c.auditedAt,
                     })
+                    existing.entryIds.add(c.entryId)
+                    existing.keys.add(dedupeKey)
                     insertedIds.push(rec.id)
                 }
             })

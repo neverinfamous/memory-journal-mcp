@@ -39,7 +39,8 @@ export function resolveCommitIndex(
     commits: readonly AncestryCommitRecord[],
     runSha: string
 ): number {
-    const lower = runSha.toLowerCase()
+    const lower = runSha.trim().toLowerCase()
+    if (lower.length === 0) return -1
     if (lower.length === 40) {
         return commitIdxBySha.get(lower) ?? -1
     }

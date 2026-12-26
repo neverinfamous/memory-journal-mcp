@@ -195,6 +195,7 @@ src/
 │   ├── use-test-db-key.ts                # Underscore-padded use_test_db control-flag normalizer
 │   ├── utf8-budget.ts                    # Zero-allocation UTF-8 byte counting & code-point-safe byte truncation
 │   ├── vector-index-helpers.ts           # Vector index utility helpers
+│   ├── workspace-registry-aliases.ts     # Pure keyword-alias & bounded-regex helpers for registry matching
 │   ├── workspace-registry-match.ts       # PROJECT_REGISTRY matching & public keyword aliases
 │   ├── workspace-registry-paths.ts       # Cross-platform registry path containment & normalization
 │   ├── workspace-resolver.ts             # Canonical workspace/project resolution entry point
@@ -268,7 +269,7 @@ src/
 │   │   └── method-aliases.ts             # Legacy/hallucinated method alias maps
 │   ├── normalizers/                      # Domain & generic tool argument normalizers (analytics-interceptions.ts, backup-interceptions.ts, batch-mutation-interceptions.ts, domain-tool-interceptions.ts, domain-tool-method-sets.ts, entry-and-search-interceptions.ts, entry-mutation-synthesis.ts, execute-code-aliases.ts, generic-field-alias-tables.ts, generic-field-aliases.ts, generic-interceptions.ts, generic-interceptions-fastpath.ts, github-and-backup-interceptions.ts, project-alias-helpers.ts, relaxed-json.ts, shared-utils.ts, staleness-repo-interceptions.ts)
 │   ├── worker/                           # Worker isolate internals (api-proxy-trap.ts, execution-rpc-bridge.ts, mj-shim-db-domains.ts, mj-shim-domains.ts, mj-shim-proxy.ts, namespace-shims.ts, nested-exec-payload.ts, nested-exec-flags.ts, nested-exec-runner.ts, nested-exec-scope.ts, nested-exec-snapshot-helpers.ts, nested-exec-validation.ts, node-shims.ts, prewarmed-context.ts, prototype-hardening.ts, registry-state.ts, result-compactor.ts, result-proxy-aliases.ts, rpc-bridge-intrinsics.ts, sandbox-globals.ts, sandbox-process-shims.ts, script-and-metadata-cache.ts, sql-statement-shim.ts, worker-api-proxy-core.ts)
-│   ├── api/                              # Unified mj.* API bridge factory (index.ts, cross-group-aliases.ts, git-api.ts, group-factory.ts, journal-api.ts, journal-api-aliases.ts, journal-auto-route-helpers.ts, key-normalizer.ts, key-normalizer-link-keys.ts, key-normalizer-postprocess.ts, param-normalizer.ts, project-registry-ops.ts, sandbox-bindings.ts, schema-help.ts, types.ts)
+│   ├── api/                              # Unified mj.* API bridge factory (index.ts, cross-group-aliases.ts, git-api.ts, group-factory.ts, journal-api.ts, journal-api-aliases.ts, journal-auto-route-helpers.ts, key-normalizer.ts, key-normalizer-link-keys.ts, key-normalizer-postprocess.ts, param-normalizer.ts, project-registry-ops.ts, project-registry-read-ops.ts, sandbox-bindings.ts, schema-help.ts, types.ts)
 │   ├── api-constants.ts                  # API bridge constants, method→group map, JSON-RPC codes
 │   ├── security.ts                       # Code validation (blocked patterns, 50KB code size limit, injection prevention)
 │   ├── security-stripper.ts              # Lexical comment/regex/string stripper (+ security-stripper-async.ts, security-stripper-continuation.ts, security-stripper-delimiters.ts, security-stripper-escapes.ts, security-stripper-forof.ts, security-stripper-state.ts, security-stripper-ternary.ts, security-stripper-types.ts)
@@ -475,9 +476,12 @@ src/
     │   ├── audit-trust-git-trees.ts      # Narrow cat-file --batch-check & full-tree snapshot population helpers
     │   ├── audit-trust-git-helpers.ts    # Pure LRU, ref-segment validation, loose/packed HEAD probe & sanitized spawn helpers
     │   ├── audit-trust-paths.ts          # Big Four / domain audit constants, monotonic outcome guards & POSIX path validators
+    │   ├── audit-trust-precompute.ts     # Core audit candidate & valid existence run precomputation
+    │   ├── audit-trust-read-schemas.ts   # Read-side (get_audit_trust/list_audit_runs) dual Zod schemas & alias helpers
     │   ├── audit-trust-schemas.ts        # Audit-trust dual Zod input schemas & alias normalizers
     │   ├── audit-trust-output-schemas.ts # Audit-trust Zod output schemas (record/get/list)
     │   ├── audit-trust-scoring.ts        # Git-anchored & DB-only audit trust scoring engine (4-mode resolveAuditWeightAllocation incl. dynamic-test & test-audit)
+    │   ├── audit-trust-weights.ts        # Zero-import audit-kind constants & 4-mode weight allocation leaf
     │   ├── audit-trust-ancestry-index.ts # Commit-history ancestry index & path-touch cache helpers for audit summaries
     │   ├── audit-trust-summary.ts        # Per-kind audit freshness & coverage summary builders
     │   ├── git-commit-helpers.ts         # Commit history formatting, trailer & range helpers

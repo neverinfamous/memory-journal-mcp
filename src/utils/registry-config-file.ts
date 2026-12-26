@@ -11,6 +11,7 @@ import {
     type ConfigFileStatSummary,
 } from './config-file-safety.js'
 import { isRecord } from './type-guards.js'
+import { logger } from './logger.js'
 import { ValidationError } from '../types/errors.js'
 
 interface YamlModule {
@@ -309,6 +310,7 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
             if (process.platform !== 'win32') {
                 fs.fchmodSync(fd, 0o600)
             }
+            fs.fsyncSync(fd)
         } finally {
             fs.closeSync(fd)
         }
@@ -329,8 +331,10 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
                     parsed: deepFreezeRecord(structuredClone(config)),
                 })
             }
-        } catch {
-            // Cache remains cleared if post-rename stat fails.
+        } catch (refreshErr) {
+            logger.debug('Post-rename registry cache refresh skipped; cache remains invalidated', {
+                error: refreshErr instanceof Error ? refreshErr.message : String(refreshErr),
+            })
         }
     } catch (writeErr) {
         if (wroteTemp) {
