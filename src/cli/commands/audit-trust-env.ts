@@ -78,7 +78,11 @@ function isEncryptedSqliteFile(dbPath: string): boolean {
 }
 
 function readCipherKeyFromEnvFiles(candidates: readonly string[]): string | undefined {
+    const ancestorCache = new Map<string, boolean>()
     for (const filePath of candidates) {
+        if (hasSymlinkAncestorSync(filePath, ancestorCache)) {
+            continue
+        }
         let loaded: ReturnType<typeof readSafeRegularConfigTextSync>
         try {
             loaded = readSafeRegularConfigTextSync(filePath)
@@ -109,7 +113,7 @@ function readCipherKeyFromEnvFiles(candidates: readonly string[]): string | unde
  * `env !== process.env` is temporarily bridged into `process.env['MJ_DB_ENCRYPTION_KEY']`;
  * otherwise loads the cipher key from `dirname(dbPath)`, `dirname(dbPath)/..`, the user config
  * directory, or `cwd` `.env`/`secrets.env` (checking DB/user locations before `cwd` and skipping
- * `cwd` when `hasSymlinkAncestorSync(path.resolve(cwd, '.env'))` is `true`). Returns an idempotent
+ * any candidate whose ancestor directory is a symlink or non-directory). Returns an idempotent
  * restore callback; plaintext SQLite files (`"SQLite format 3\0"`) are never touched.
  */
 export function withScopedSqlCipherEnv(
@@ -233,7 +237,7 @@ export function hasSymlinkAncestorSync(targetPath: string, cache?: Map<string, b
 }
 
 function sanitizeEnvWarning(value: string): string {
-    return stripAnsiAndControlChars(value, { preserveNewlines: false }).slice(0, 200)
+    return stripAnsiAndControlChars(formatCliError(value), { preserveNewlines: false }).slice(0, 200)
 }
 
 /**

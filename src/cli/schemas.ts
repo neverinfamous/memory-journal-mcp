@@ -92,6 +92,11 @@ const strictInstructionLevelSchema = z.preprocess((val) => {
     return val
 }, z.enum(['essential', 'detailed', 'full']).optional())
 
+const strictTeamDefaultRoleSchema = z.preprocess((val) => {
+    if (typeof val === 'string') return val.trim()
+    return val
+}, z.enum(['admin', 'member', 'viewer', 'denied']).optional())
+
 const strictMaxToolInputElementsSchema = z.string().refine((val) => {
     const trimmed = val.trim()
     if (trimmed.toLowerCase() === 'infinity') return true
@@ -117,7 +122,7 @@ export const databaseOptionsSchema = z.object({
     teamDatabase: z.string().optional(),
     testTeamDb: z.string().optional(),
     additionalTeamDbs: z.string().optional(),
-    teamDefaultRole: z.string().optional(),
+    teamDefaultRole: strictTeamDefaultRoleSchema,
     teamAdmin: z.string().optional()
 })
 

@@ -263,7 +263,19 @@ export async function execAction(scriptPath: string, options: ExecOptions, comma
             exitCode === 0
                 ? 'Execution completed (status: success).'
                 : 'Execution failed (status: error).'
-        writeCliResult(result, options.json, execSummary)
+        if (exitCode !== 0 && options.json === false) {
+            const errDetail =
+                typeof result === 'object' &&
+                result !== null &&
+                'error' in result &&
+                typeof result.error === 'string' &&
+                result.error.trim() !== ''
+                    ? ` (${formatCliError(result.error)})`
+                    : ''
+            process.stderr.write(`Execution failed (status: error)${errDetail}.\n`)
+        } else {
+            writeCliResult(result, options.json, execSummary)
+        }
     } catch (error) {
         process.stderr.write(`Execution failed: ${formatCliError(error)}\n`)
         exitCode = 1

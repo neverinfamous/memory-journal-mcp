@@ -13,6 +13,7 @@ const SENSITIVE_KEY_FRAGMENTS = [
     'issuer',
     'uri',
     'password',
+    'passwd',
     'passphrase',
     'key',
     'auth',
@@ -29,7 +30,7 @@ const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const MAX_CONFIG_CLONE_DEPTH = 32
 
 const REDACTED_FLAG_VALUE_RE =
-    /(?<![A-Za-z0-9_-])(--?(?:[a-z0-9]{1,32}[-_]){0,4}(?:token|secret|password|passphrase|key|auth|webhook|issuer|credential|private|cookie|bearer|dsn|connectionstring)(?:[-_][a-z0-9]{1,32}){0,4}(?:=|\s+))("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']+)/gi
+    /(?<![A-Za-z0-9_-])(--?(?:[a-z0-9]{1,32}[-_]){0,4}(?:token|secret|password|passwd|passphrase|key|auth|webhook|issuer|credential|private|cookie|bearer|dsn|connectionstring)(?:[-_][a-z0-9]{1,32}){0,4}(?:=|\s+))("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']+)/gi
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     // [INVARIANT] Truthiness (not `!== null`) excludes `typeof null === 'object'`; CodeQL
