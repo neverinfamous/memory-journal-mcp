@@ -93,22 +93,28 @@ describe('scripts/run-checks.ts', () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
         try {
             fs.mkdirSync(tmpDir, { recursive: true })
-            expect(loadHealthStatus(path.join(tmpDir, 'missing.json'))).toEqual({
+            const defaultStatus = {
                 lintOk: true,
                 typecheckOk: true,
-            })
+                codeMapOk: true,
+                unassignedOk: true,
+            }
+            expect(loadHealthStatus(path.join(tmpDir, 'missing.json'))).toEqual(defaultStatus)
 
             const validFile = path.join(tmpDir, 'valid.json')
             fs.writeFileSync(validFile, JSON.stringify({ lintOk: false, typecheckOk: true }))
-            expect(loadHealthStatus(validFile)).toEqual({ lintOk: false, typecheckOk: true })
+            expect(loadHealthStatus(validFile)).toEqual({
+                ...defaultStatus,
+                lintOk: false,
+            })
 
             const badFile = path.join(tmpDir, 'bad.json')
             fs.writeFileSync(badFile, '{not-json')
-            expect(loadHealthStatus(badFile)).toEqual({ lintOk: true, typecheckOk: true })
+            expect(loadHealthStatus(badFile)).toEqual(defaultStatus)
 
             const arrayFile = path.join(tmpDir, 'arr.json')
             fs.writeFileSync(arrayFile, '[1, 2, 3]')
-            expect(loadHealthStatus(arrayFile)).toEqual({ lintOk: true, typecheckOk: true })
+            expect(loadHealthStatus(arrayFile)).toEqual(defaultStatus)
         } finally {
             warnSpy.mockRestore()
             fs.rmSync(tmpDir, { recursive: true, force: true })
