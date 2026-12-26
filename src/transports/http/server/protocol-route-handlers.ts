@@ -51,7 +51,9 @@ function firstNonBlankToken(raw: unknown): string | undefined {
 }
 
 function normalizeRoutePath(req: Request): string {
-    return req.path.toLowerCase()
+    if (typeof req.path === 'string') return req.path.toLowerCase()
+    if (typeof req.url === 'string') return (req.url.split('?')[0] ?? '').toLowerCase()
+    return ''
 }
 
 export function extractSessionId(req: Request): string | undefined {

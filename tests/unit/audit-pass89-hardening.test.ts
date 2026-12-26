@@ -549,29 +549,39 @@ describe('Pass 89 Audit — Pass 10 Remediations', () => {
         expect(disposeSpy).toHaveBeenCalledTimes(1)
         expect(dbCloseSpy).toHaveBeenCalledTimes(1)
 
-        disposeSpy.mockClear()
-        dbCloseSpy.mockClear()
-        await importMarkdownAction(
-            { dir: importDir, db: path.join(tmpDir, 'md.db'), config: cfgFile, json: true },
-            makeCliCommand('import-markdown', ['dir', 'db', 'config', 'json'])
-        )
-        expect(disposeSpy).toHaveBeenCalledTimes(1)
-        expect(dbCloseSpy).toHaveBeenCalledTimes(1)
+        const prevAllowedIoRoots = process.env['ALLOWED_IO_ROOTS']
+        process.env['ALLOWED_IO_ROOTS'] = tmpDir
+        try {
+            disposeSpy.mockClear()
+            dbCloseSpy.mockClear()
+            await importMarkdownAction(
+                { dir: importDir, db: path.join(tmpDir, 'md.db'), config: cfgFile, json: true },
+                makeCliCommand('import-markdown', ['dir', 'db', 'config', 'json'])
+            )
+            expect(disposeSpy).toHaveBeenCalledTimes(1)
+            expect(dbCloseSpy).toHaveBeenCalledTimes(1)
 
-        disposeSpy.mockClear()
-        dbCloseSpy.mockClear()
-        await importExternalAction(
-            {
-                dir: importDir,
-                format: 'notion',
-                db: path.join(tmpDir, 'ext.db'),
-                config: cfgFile,
-                json: true,
-            },
-            makeCliCommand('import-external', ['dir', 'format', 'db', 'config', 'json'])
-        )
-        expect(disposeSpy).toHaveBeenCalledTimes(1)
-        expect(dbCloseSpy).toHaveBeenCalledTimes(1)
+            disposeSpy.mockClear()
+            dbCloseSpy.mockClear()
+            await importExternalAction(
+                {
+                    dir: importDir,
+                    format: 'notion',
+                    db: path.join(tmpDir, 'ext.db'),
+                    config: cfgFile,
+                    json: true,
+                },
+                makeCliCommand('import-external', ['dir', 'format', 'db', 'config', 'json'])
+            )
+            expect(disposeSpy).toHaveBeenCalledTimes(1)
+            expect(dbCloseSpy).toHaveBeenCalledTimes(1)
+        } finally {
+            if (prevAllowedIoRoots === undefined) {
+                delete process.env['ALLOWED_IO_ROOTS']
+            } else {
+                process.env['ALLOWED_IO_ROOTS'] = prevAllowedIoRoots
+            }
+        }
 
         // P10-D-M1: execAction closes BOTH db & testDb and disposes vector managers before setting exitCode
         disposeSpy.mockClear()

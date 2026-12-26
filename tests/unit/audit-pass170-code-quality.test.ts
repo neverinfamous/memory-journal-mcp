@@ -239,7 +239,7 @@ describe('Pass 170 Code-Quality Audit Regressions', () => {
 
     it('L4: isModelCachedOnDiskAsync logs non-ENOENT errors via logger.debug', async () => {
         const debugSpy = vi.spyOn(logger, 'debug').mockImplementation(() => undefined)
-        vi.spyOn(fs.promises, 'access').mockRejectedValueOnce(
+        vi.spyOn(fs.promises, 'realpath').mockRejectedValueOnce(
             Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
         )
         const ok = await isModelCachedOnDiskAsync('/nonexistent', 'Xenova/test-model')

@@ -272,10 +272,10 @@ describe('Pass 43 Audit — Transport, Scope Parity, Secrets, Egress, Storage & 
             fs.rmSync(tmpDir, { recursive: true, force: true })
         }
 
-        for (const ip of ['fec0::1', '2001:2::1', '100::1', '2001:10::1']) {
+        for (const ip of ['fec0::1', '2001:2::1', '100::1', '2001:10::1', '203.0.113.1']) {
             expect(isPrivateOrLoopbackAddress(ip)).toBe(true)
         }
-        expect(isPrivateOrLoopbackAddress('203.0.113.1')).toBe(false)
+        expect(isPrivateOrLoopbackAddress('93.184.216.34')).toBe(false)
 
         const bucket240 = chunkedInPredicate(
             Array.from({ length: 240 }, (_, i) => `t${String(i)}`),

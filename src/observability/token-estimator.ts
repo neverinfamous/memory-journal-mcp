@@ -199,16 +199,25 @@ export function invalidateSerializedPayload(payload: unknown): void {
 }
 
 /** Return the JSON string for `payload`, reusing cached serialization from token estimation/injection. */
-export function getSerializedPayloadJson(payload: unknown): string {
+export function getSerializedPayloadJson(payload: unknown, fallbackOnError = true): string {
     if (typeof payload === 'string') return payload
     if (typeof payload === 'object' && payload !== null) {
         const cached = serializedPayloadCache.get(payload)
         if (cached !== undefined) return cached
-        const json = fastJsonStringify(payload, true)
-        serializedPayloadCache.set(payload, json)
-        return json
+        try {
+            const json = fastJsonStringify(payload, false)
+            serializedPayloadCache.set(payload, json)
+            return json
+        } catch (err) {
+            if (!fallbackOnError) throw err
+            logger.debug('Payload JSON serialization fell back after error', {
+                module: 'token-estimator',
+                error: err instanceof Error ? err.message : String(err),
+            })
+            return JSON.stringify({ _serializationError: 'unserializable payload' })
+        }
     }
-    return fastJsonStringify(payload, true)
+    return fastJsonStringify(payload, fallbackOnError)
 }
 
 // Injection Helper

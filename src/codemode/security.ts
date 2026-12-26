@@ -204,6 +204,17 @@ export class CodeModeSecurityManager {
         }
     }
 
+    private formatResultSizeError(actualBytes: number): string {
+        const actualKb = Math.ceil(actualBytes / 1024)
+        const limitKb = Math.ceil(this.config.maxResultSize / 1024)
+        return (
+            `🛠️ AUTONOMOUS HEALING: Result exceeds maximum size of ${String(limitKb)} KB (${String(actualKb)} KB returned). ` +
+            `Extract specific fields or aggregate data before returning, or pass max_result_size in mj_execute_code parameters. ` +
+            `Example: instead of \`return await mj.github.getKanbanBoard(5)\`, use ` +
+            `\`const b = await mj.github.getKanbanBoard(5); return { columns: b.columns?.length ?? 0, totalItems: b.totalItems }\``
+        )
+    }
+
     private checkPreSerializedBounds(result: unknown): {
         error?: string
         bounds?: ReturnType<typeof estimateSerializedByteBounds>
@@ -221,10 +232,9 @@ export class CodeModeSecurityManager {
             }
         }
         if (preBounds.lowerBytes > this.config.maxResultSize || preBounds.overElements === true) {
-            const limitKb = Math.ceil(this.config.maxResultSize / 1024)
-            const approxKb = Math.ceil(Math.max(preBounds.lowerBytes, this.config.maxResultSize + 1) / 1024)
+            const approxBytes = Math.max(preBounds.lowerBytes, this.config.maxResultSize + 1)
             return {
-                error: `Result size (${String(approxKb)} KB) exceeds maximum limit of ${String(limitKb)} KB. Extract specific fields or aggregate data.`,
+                error: this.formatResultSizeError(approxBytes),
             }
         }
         return { bounds: preBounds }
@@ -286,14 +296,7 @@ export class CodeModeSecurityManager {
             }
 
             if (actualBytes > this.config.maxResultSize) {
-                const actualKb = Math.ceil(actualBytes / 1024)
-                const limitKb = Math.ceil(this.config.maxResultSize / 1024)
-                errors.push(
-                    `🛠️ AUTONOMOUS HEALING: Result exceeds maximum size of ${String(limitKb)} KB (${String(actualKb)} KB returned). ` +
-                        `Extract specific fields or aggregate data before returning, or pass max_result_size in mj_execute_code parameters. ` +
-                        `Example: instead of \`return await mj.github.getKanbanBoard(5)\`, use ` +
-                        `\`const b = await mj.github.getKanbanBoard(5); return { columns: b.columns?.length ?? 0, totalItems: b.totalItems }\``
-                )
+                errors.push(this.formatResultSizeError(actualBytes))
             }
         } catch (error) {
             if (error instanceof RangeError || String(error).includes('Invalid string length')) {

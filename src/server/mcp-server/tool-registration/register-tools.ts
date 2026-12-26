@@ -188,7 +188,7 @@ function formatRegisteredToolResponse(
         }
     }
 
-    const textContent = typeof result === 'string' ? result : getSerializedPayloadJson(result)
+    const textContent = typeof result === 'string' ? result : getSerializedPayloadJson(result, false)
     const failed = isRecord(result) && result['success'] === false
 
     if (hasOutputSchema) {

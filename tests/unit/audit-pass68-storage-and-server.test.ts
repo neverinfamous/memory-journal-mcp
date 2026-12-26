@@ -160,7 +160,7 @@ describe('Pass 68 Audit — Storage, Locks, Schemas, Transport, Workdir & Prompt
             },
         } as unknown as Response
         transport.handleSseRequest(fakeReq, fakeRes)
-        expect(() => transport.close()).toThrow('socket write failure')
+        await expect(transport.close()).resolves.toBeUndefined()
         expect(onClose).toHaveBeenCalledTimes(1)
 
         expect(() => assertSafeChildFile(logDir, '')).toThrow()

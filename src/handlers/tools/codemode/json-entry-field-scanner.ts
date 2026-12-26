@@ -211,21 +211,24 @@ export function findBalancedDelimitedBlockEnd(
 
 const NESTED_PROP_BLOCK_RE =
     /\b(?:auto_context|autoContext|relationships|anchors|tags)\s*:\s*(?:JSON\.stringify\s*(\()|([{[]))/gi
+const NESTED_NON_TAG_PROP_BLOCK_RE =
+    /\b(?:auto_context|autoContext|relationships|anchors)\s*:\s*(?:JSON\.stringify\s*(\()|([{[]))/gi
 
-export function stripNestedPropBlocks(code: string): string {
+export function stripNestedPropBlocks(code: string, includeTags = true): string {
     if (!code.includes(':')) return code
+    const pattern = includeTags ? NESTED_PROP_BLOCK_RE : NESTED_NON_TAG_PROP_BLOCK_RE
     const out: string[] = []
     let plainStart = 0
-    NESTED_PROP_BLOCK_RE.lastIndex = 0
+    pattern.lastIndex = 0
     let m: RegExpExecArray | null
-    while ((m = NESTED_PROP_BLOCK_RE.exec(code)) !== null) {
+    while ((m = pattern.exec(code)) !== null) {
         const matchStart = m.index
         if (m[1] !== undefined) {
             if (matchStart > plainStart) out.push(code.slice(plainStart, matchStart))
             const endIdx = findBalancedDelimitedBlockEnd(code, matchStart + m[0].length - 1, '(', ')')
             out.push('""')
             plainStart = endIdx
-            NESTED_PROP_BLOCK_RE.lastIndex = endIdx
+            pattern.lastIndex = endIdx
             continue
         }
         if (m[2] !== undefined) {
@@ -235,7 +238,7 @@ export function stripNestedPropBlocks(code: string): string {
             const endIdx = findBalancedDelimitedBlockEnd(code, matchStart + m[0].length - 1, openChar, closeChar)
             out.push(`${openChar}${closeChar}`)
             plainStart = endIdx
-            NESTED_PROP_BLOCK_RE.lastIndex = endIdx
+            pattern.lastIndex = endIdx
         }
     }
     if (plainStart === 0) return code

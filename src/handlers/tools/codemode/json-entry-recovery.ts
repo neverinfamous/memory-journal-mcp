@@ -183,8 +183,7 @@ function populateRecoveredAutoContext(payload: Record<string, unknown>, scanCode
 
 function populateRecoveredArrayAndContextFields(
     payload: Record<string, unknown>,
-    scanCode: string,
-    _topLevelScanCode: string
+    scanCode: string
 ): void {
     const arraySpecs = [
         ['relationships', /\brelationships\s*:/gi, /\brelationships\s*:\s*\[/i],
@@ -196,7 +195,7 @@ function populateRecoveredArrayAndContextFields(
         const parsed = parseRelaxedJsonArray(rawArr)
         if (parsed !== undefined) payload[key] = parsed
     }
-    populateRecoveredTags(payload, scanCode)
+    populateRecoveredTags(payload, stripNestedPropBlocks(scanCode, false))
     populateRecoveredAutoContext(payload, scanCode)
 }
 
@@ -394,7 +393,7 @@ function populateRecoveredEntryMetadata(
     populateRecoveredIdsAndScope(payload, topLevelScanCode)
     populateRecoveredScoresAndStatuses(payload, topLevelScanCode)
     populateRecoveredEntryFlags(payload, topLevelScanCode)
-    populateRecoveredArrayAndContextFields(payload, scanCode, topLevelScanCode)
+    populateRecoveredArrayAndContextFields(payload, scanCode)
 }
 
 /**

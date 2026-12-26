@@ -198,7 +198,7 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
             const promptArgs =
                 name === 'adversarial-plan-review'
                     ? { topic: 'example' }
-                    : name === 'cms-rem-supervisor'
+                    : name === 'cms-rem-supervisor' || name === 'optimize-journal'
                       ? {}
                       : name.startsWith('adversarial-')
                         ? { target: 'example-repo' }
