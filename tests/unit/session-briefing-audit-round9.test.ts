@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { isSecretFileName } from '../../src/handlers/resources/repo-map/scanner.js'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..')
 
@@ -31,7 +32,7 @@ function countFilesRecursive(dir: string): number {
         const full = path.join(dir, entry.name)
         if (entry.isDirectory()) {
             total += countFilesRecursive(full)
-        } else {
+        } else if (!isSecretFileName(entry.name)) {
             total += 1
         }
     }

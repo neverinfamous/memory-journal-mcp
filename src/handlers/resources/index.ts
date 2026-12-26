@@ -166,8 +166,9 @@ export async function readResource(
     // Strip query parameters for matching, but pass full URI to handler
     const baseUri = getBaseUri(uri)
 
+    const exactMatch = exactMap.get(baseUri)
     const matched =
-        exactMap.get(baseUri) ??
+        (exactMatch !== undefined && !exactMatch.uri.includes('{') ? exactMatch : undefined) ??
         templates.find((resource) => getTemplateRegex(resource.uri).test(baseUri))
     if (matched !== undefined) {
         enforceAccessBoundary(baseUri, 'resource', matched.capabilities, runtime?.auditLogger)

@@ -181,6 +181,7 @@ export function queryRepoMapAnchors(
 
     // [INVARIANT] Drive from memory_journal so scoped/unscoped recency indexes satisfy ORDER BY without TEMP B-TREE,
     // and exclude invalidated/unresolvable anchors via covering index idx_entry_anchors_entry_status_path.
+    // Joined ea.* tie-breakers are intentionally omitted to avoid forcing USE TEMP B-TREE FOR ORDER BY.
     const rows = db
         .prepare<unknown[], AnchorRow>(
             `SELECT ea.anchor_path AS anchor_path,

@@ -1,7 +1,7 @@
 /**
  * Repo Map — Compact Markdown Tree Renderer
  *
- * [INTENT] Renders bounded repo trees with single-block `<untrusted_remote_content>`
+ * [INTENT] Renders bounded repo trees with single-block `<untrusted_remote_content_<32-hex>>`
  * fencing, directory counts, single-pass git recency, live SQLite `entry_anchors`,
  * curated/header labels, and `code-map.md` section discovery (~400-900 tokens default).
  */

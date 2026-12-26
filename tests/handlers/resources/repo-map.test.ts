@@ -1975,4 +1975,34 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             fs.rmSync(bracketRepo, { recursive: true, force: true })
         }
     })
+
+    it('rejects numeric project lookups on network transports when the registry path fails validation', async () => {
+        const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-outside-${crypto.randomUUID()}-`))
+        try {
+            const httpRuntime = new ServerRuntime()
+            httpRuntime.networkTransport = true
+            await expect(
+                readResource(
+                    'memory://repo-map/5',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    {
+                        allowedIoRoots: [repoDir],
+                        projectRegistry: {
+                            'memory-journal-mcp': {
+                                path: outsideDir,
+                                project_number: 5,
+                            },
+                        },
+                    },
+                    httpRuntime
+                )
+            ).rejects.toThrow(/path safety validation/i)
+        } finally {
+            fs.rmSync(outsideDir, { recursive: true, force: true })
+        }
+    })
 })

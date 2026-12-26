@@ -20,6 +20,7 @@ import type { GitHubIntegration } from '../../github/github-integration/index.js
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { ConfigManager } from '../../utils/config-manager.js'
 import { isValidProjectPath } from '../../utils/project-registry-guards.js'
+import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { exactRegistryKey } from '../../utils/write-scope.js'
 import type { BriefingConfig } from './briefing-config.js'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
@@ -293,7 +294,19 @@ export function buildRestrictedProjectSlugChecker(
     if (rawReg === undefined) return undefined
     const roots = briefingConfig?.allowedIoRoots ?? []
     return (slug: string): boolean => {
-        const key = exactRegistryKey(slug, rawReg)
+        const trimmed = slug.trim()
+        const numericTarget = /^#?(\d+)$/.exec(trimmed)
+        const parsedNum =
+            numericTarget?.[1] !== undefined
+                ? parseCanonicalPositiveInt(numericTarget[1])
+                : undefined
+        let key = exactRegistryKey(trimmed, rawReg)
+        if (key === undefined && parsedNum !== undefined) {
+            const matches = Object.keys(rawReg).filter(
+                (k) => rawReg[k]?.project_number === parsedNum
+            )
+            if (matches.length === 1) key = matches[0]
+        }
         const rawPath = key !== undefined ? rawReg[key]?.path : undefined
         return typeof rawPath === 'string' && rawPath !== '' && !isValidProjectPath(rawPath, roots)
     }

@@ -302,7 +302,27 @@ export function updateCodeMap(options: UpdateCodeMapOptions = {}): number {
     }
 
     try {
-        fs.writeFileSync(codeMapPath, applied.content, 'utf-8')
+        const tmpPath = `${codeMapPath}.tmp.${process.pid}.${Date.now()}`
+        const fd = fs.openSync(
+            tmpPath,
+            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0),
+            0o644
+        )
+        try {
+            fs.writeFileSync(fd, applied.content, 'utf-8')
+        } finally {
+            fs.closeSync(fd)
+        }
+        try {
+            fs.renameSync(tmpPath, codeMapPath)
+        } catch (renameErr: unknown) {
+            try {
+                fs.unlinkSync(tmpPath)
+            } catch {
+                // Best-effort cleanup of temp file after rename failure
+            }
+            throw renameErr
+        }
         console.log('code-map.md updated successfully.')
         return 0
     } catch (err: unknown) {

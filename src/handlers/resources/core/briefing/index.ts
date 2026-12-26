@@ -313,7 +313,7 @@ function buildBriefingSyncSections(
         : undefined
     const insights =
         config.insights !== false && hasBriefingJournalData(journal)
-            ? buildInsightsSection(context, activeWorkspaceId, { includeTopImportance: false })
+            ? buildInsightsSection(context, journal.workspaceId, { includeTopImportance: false })
             : null
     return { journal, team, insights }
 }

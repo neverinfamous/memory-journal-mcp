@@ -342,13 +342,20 @@ async function loadCachedLocalCheckAsync(targetPath?: string | null): Promise<bo
     )
 }
 
+const NATIVE_ABS_PATH_RE = process.platform === 'win32' ? /^[A-Za-z]:[\\/]/ : /^\//
+
 async function resolveTargetRootForSummary(
     targetRepoPath: string | null | undefined,
     onFanOutStarted?: () => void,
     runtime?: ResourceContext['runtime']
 ): Promise<string | null> {
     if (targetRepoPath === null) return null
-    if (targetRepoPath !== undefined && targetRepoPath !== '') return targetRepoPath
+    if (targetRepoPath !== undefined && targetRepoPath !== '') {
+        if (isEffectiveNetworkTransport(runtime) && !NATIVE_ABS_PATH_RE.test(targetRepoPath)) {
+            return null
+        }
+        return targetRepoPath
+    }
     if (isEffectiveNetworkTransport(runtime)) return null
     try {
         return await resolveProjectRootAsync()

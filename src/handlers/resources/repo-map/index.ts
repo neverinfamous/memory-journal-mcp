@@ -276,14 +276,18 @@ function resolveExplicitRepoMapTarget(
             ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
         }
     }
-    if (isEffectiveNetworkTransport(context.runtime) && parsedNum === undefined) {
+    if (isEffectiveNetworkTransport(context.runtime)) {
         const mgr = context.runtime?.configManager
         const isRestricted =
             context.isRestrictedNetworkProjectSlug?.(trimmed) === true ||
             (mgr instanceof ConfigManager && mgr.hasRestrictedNetworkProjectKey(trimmed)) ||
             (() => {
                 if (unfilteredRegistry === undefined) return false
-                const unfilteredKey = exactRegistryKey(trimmed, unfilteredRegistry)
+                const unfilteredKey =
+                    exactRegistryKey(trimmed, unfilteredRegistry) ??
+                    (parsedNum !== undefined
+                        ? uniqueWorkspaceForProject(parsedNum, unfilteredRegistry)
+                        : undefined)
                 const unfilteredPath =
                     unfilteredKey !== undefined ? unfilteredRegistry[unfilteredKey]?.path : undefined
                 return (

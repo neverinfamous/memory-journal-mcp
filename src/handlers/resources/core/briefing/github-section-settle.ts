@@ -391,7 +391,14 @@ export async function fetchCopilotReviews(
     try {
         const prefetchedPrs =
             prefetchedPrsPromise !== undefined
-                ? await prefetchedPrsPromise.catch(() => undefined)
+                ? await prefetchedPrsPromise.catch((error: unknown) => {
+                      logger.debug('Prefetched PRs failed; falling back to direct fetch', {
+                          module: 'BRIEFING',
+                          operation: 'copilot-reviews',
+                          error: error instanceof Error ? error.message : String(error),
+                      })
+                      return undefined
+                  })
                 : undefined
         const recentPrs = prefetchedPrs ?? (await github.getPullRequests(owner, repo, 'all', 10))
         const loader = loadCopilotSummary ?? createCopilotSummaryLoader(github, owner, repo)
