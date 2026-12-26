@@ -211,7 +211,6 @@ function hasAggregateSelectHead(cleanSql: string): boolean {
 }
 
 function recoverEntrySelect(
-    cleanSql: string,
     tableName: string | undefined,
     whereClause: string,
     idVal: number | undefined,
@@ -228,7 +227,6 @@ function recoverEntrySelect(
     ) {
         return null
     }
-    if (hasAggregateSelectHead(cleanSql)) return null
     if (idVal !== undefined) {
         if (extractTopLevelWhereLikeQuery(whereClause) !== undefined) return null
         if (Object.keys(scopeFields).length === 0) {
@@ -353,7 +351,7 @@ export function extractAndRecoverSqlCode(code: string): string | null {
         if (tableName !== undefined && SPECIAL_TABLES.has(tableName)) {
             return recoverSpecialTableSelect(cleanSql, tableName, whereClause, idVal, limitVal, scopeFields)
         }
-        return recoverEntrySelect(cleanSql, tableName, whereClause, idVal, limitVal, scopeFields)
+        return recoverEntrySelect(tableName, whereClause, idVal, limitVal, scopeFields)
     }
     if (/^INSERT\s+INTO\b/i.test(cleanSql)) {
         const parsedInsert = parseSqlStatement(cleanSql, [])

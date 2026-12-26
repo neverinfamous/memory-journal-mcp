@@ -247,6 +247,38 @@ export function stripNestedPropBlocks(code: string, includeTags = true): string 
 }
 
 /**
+ * Replaces nested `auto_context`/`relationships`/`anchors`/`tags` blocks with equal-length spaces
+ * so character-offset spans extracted from the masked view slice accurately out of the original string.
+ */
+export function maskNestedPropBlocks(code: string): string {
+    if (!code.includes(':')) return code
+    const out: string[] = []
+    let plainStart = 0
+    NESTED_PROP_BLOCK_RE.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = NESTED_PROP_BLOCK_RE.exec(code)) !== null) {
+        const matchStart = m.index
+        let endIdx = -1
+        if (m[1] !== undefined) {
+            endIdx = findBalancedDelimitedBlockEnd(code, matchStart + m[0].length - 1, '(', ')')
+        } else if (m[2] !== undefined) {
+            const openChar = m[2]
+            const closeChar = openChar === '{' ? '}' : ']'
+            endIdx = findBalancedDelimitedBlockEnd(code, matchStart + m[0].length - 1, openChar, closeChar)
+        }
+        if (endIdx > matchStart) {
+            if (matchStart > plainStart) out.push(code.slice(plainStart, matchStart))
+            out.push(' '.repeat(endIdx - matchStart))
+            plainStart = endIdx
+            NESTED_PROP_BLOCK_RE.lastIndex = endIdx
+        }
+    }
+    if (plainStart === 0) return code
+    if (plainStart < code.length) out.push(code.slice(plainStart))
+    return out.join('')
+}
+
+/**
  * Replaces quoted string values with `""` while preserving quoted property keys (those immediately
  * followed by `:`) so control-flag scanners never match tokens embedded inside tag/string values.
  */

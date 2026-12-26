@@ -81,6 +81,7 @@ function unwrapPayloadTarget(parsed: Record<string, unknown>): Record<string, un
 
 /** [BOUNDARY] Only plain `[mj.]group.method` identifiers may be spliced into recovered code. */
 const SAFE_TOOL_IDENTIFIER = /^(?:mj[._])?[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)?$/
+const FORBIDDEN_TOOL_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype'])
 
 function resolveNamedToolIdentifier(
     target: Record<string, unknown>,
@@ -91,8 +92,12 @@ function resolveNamedToolIdentifier(
         for (const key of ['tool', 'method', 'function'] as const) {
             const val = rec[key]
             if (typeof val === 'string') {
-                if (val.trim() !== '') return val.trim()
-                continue
+                const trimmed = val.trim()
+                if (trimmed === '') continue
+                const stripped = trimmed.replace(/^mj[._]/, '')
+                const segs = stripped.split('.')
+                if (segs.some((seg) => FORBIDDEN_TOOL_SEGMENTS.has(seg))) return undefined
+                return trimmed
             }
             if (val !== undefined) return undefined
         }

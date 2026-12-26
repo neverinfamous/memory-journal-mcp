@@ -175,12 +175,10 @@ const SANITIZED_SCOPE_CACHE = new WeakMap<
         reg: unknown
         ws: string | undefined
         proj: number | undefined
-        filterConfig: unknown
-        briefingConfig: unknown
-        codemodeFullAccess: unknown
-        agentHealing: unknown
-        maxElements: unknown
-        out: NetworkSanitizableScope
+        unchanged: boolean
+        projectRegistry: NetworkSanitizableScope['projectRegistry']
+        defaultWorkspaceId: string | undefined
+        defaultProjectNumber: number | undefined
     }
 >()
 const SANITIZED_SCOPE_TTL_MS = 1000
@@ -215,14 +213,16 @@ export function sanitizeScopeConfigForNetwork(
             cached.rootsKey === rootsKey &&
             cached.reg === config.projectRegistry &&
             cached.ws === config.defaultWorkspaceId &&
-            cached.proj === config.defaultProjectNumber &&
-            cached.filterConfig === config.filterConfig &&
-            cached.briefingConfig === config.briefingConfig &&
-            cached.codemodeFullAccess === config.codemodeInternalFullAccess &&
-            cached.agentHealing === config.agentHealing &&
-            cached.maxElements === config.maxToolInputElements
+            cached.proj === config.defaultProjectNumber
         ) {
-            return cached.out
+            return cached.unchanged
+                ? config
+                : {
+                      ...config,
+                      projectRegistry: cached.projectRegistry,
+                      defaultWorkspaceId: cached.defaultWorkspaceId,
+                      defaultProjectNumber: cached.defaultProjectNumber,
+                  }
         }
     }
     const effectiveRegistry = filterRegistryForNetworkTransport(
@@ -255,12 +255,10 @@ export function sanitizeScopeConfigForNetwork(
             reg: config.projectRegistry,
             ws: config.defaultWorkspaceId,
             proj: config.defaultProjectNumber,
-            filterConfig: config.filterConfig,
-            briefingConfig: config.briefingConfig,
-            codemodeFullAccess: config.codemodeInternalFullAccess,
-            agentHealing: config.agentHealing,
-            maxElements: config.maxToolInputElements,
-            out,
+            unchanged,
+            projectRegistry: effectiveRegistry,
+            defaultWorkspaceId: stripped.defaultWorkspaceId,
+            defaultProjectNumber: stripped.defaultProjectNumber,
         })
     }
     return out

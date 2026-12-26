@@ -97,7 +97,7 @@ function retrofitPreMigrationDb(db: Database): void {
         ensureMigrationsTable(db)
 
         const tableInfo = db.prepare<unknown[], { name: string }>('PRAGMA table_info(memory_journal)').all()
-        const columns = new Set(tableInfo.map((row) => row.name))
+        const columns = new Set(tableInfo.map((row) => row.name.toLowerCase()))
         const retrofittedVersions = detectAppliedVersions(db, columns)
 
         const insertStmt = db.prepare(

@@ -136,7 +136,7 @@ export class GitHubIntegration {
         labels?: string[],
         assignees?: string[],
         milestone?: number
-    ): Promise<{ number: number; url: string; title: string; nodeId: string } | null> {
+    ): Promise<{ number: number; url: string; title: string; nodeId: string }> {
         return this.issuesManager.createIssue(
             owner,
             repo,
@@ -153,7 +153,7 @@ export class GitHubIntegration {
         repo: string,
         issueNumber: number,
         comment?: string
-    ): Promise<{ success: boolean; url: string } | null> {
+    ): Promise<{ success: boolean; url: string }> {
         return this.issuesManager.closeIssue(owner, repo, issueNumber, comment)
     }
 
@@ -394,7 +394,7 @@ export class GitHubIntegration {
         title: string,
         description?: string,
         dueOn?: string
-    ): Promise<GitHubMilestone | null> {
+    ): Promise<GitHubMilestone> {
         return this.milestonesManager.createMilestone(owner, repo, title, description, dueOn)
     }
 

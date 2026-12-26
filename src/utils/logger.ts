@@ -14,6 +14,7 @@ import {
     MAX_LOG_SCRUB_ARRAY_ITEMS,
     MAX_LOG_SCRUB_OBJECT_KEYS,
     MAX_LOG_SCRUB_TOTAL_NODES,
+    redactUrlPassword,
     type ScrubBudget,
     scrubBoundedLogString,
     stripAnsiAndControlChars,
@@ -58,7 +59,7 @@ function sanitizeLogValue(
     if (isCrossRealmDate(value)) return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
     if (value instanceof URL) {
         return stripAnsiAndControlChars(
-            scrubBoundedLogString(value.toString(), sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
+            scrubBoundedLogString(redactUrlPassword(value), sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
             { preserveNewlines: false }
         )
     }
@@ -271,9 +272,13 @@ class Logger {
 type LogLevelListener = (level: LogLevel) => void
 const logLevelListeners: LogLevelListener[] = []
 
-/** Register a listener notified whenever `logger.setLevel` changes the active level. */
-export function onLogLevelChange(listener: LogLevelListener): void {
+/** Register a listener notified whenever `logger.setLevel` changes the active level. Returns an unsubscribe callback. */
+export function onLogLevelChange(listener: LogLevelListener): () => void {
     logLevelListeners.push(listener)
+    return () => {
+        const idx = logLevelListeners.indexOf(listener)
+        if (idx !== -1) logLevelListeners.splice(idx, 1)
+    }
 }
 
 // Get log level from environment (validated against known levels; map 'warn' -> 'warning' for mcp-logger parity)

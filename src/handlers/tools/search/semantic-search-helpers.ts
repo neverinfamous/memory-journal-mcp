@@ -83,7 +83,9 @@ function computeSemanticInternalLimit(input: SemanticSearchInput): number {
         input.issue_number !== undefined ||
         input.pr_number !== undefined ||
         input.workflow_run_id !== undefined
-    return hasFilters ? Math.min(Math.max(input.limit * 10, 100), 1000) : input.limit * 2
+    if (hasFilters) return Math.min(Math.max(input.limit * 10, 100), 1000)
+    // Use a modest oversample when only default non-archived exclusion is active.
+    return !input.include_archived ? Math.min(Math.max(input.limit * 3, 30), 300) : input.limit * 2
 }
 
 function buildPersonalSemanticSearch(

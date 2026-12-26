@@ -136,16 +136,28 @@ export class GitHubClient {
             // Passively capture rate limit state from all REST API responses
             this.octokit.hook.after('request', (response) => {
                 const headers = response.headers
-                const limitNum = Number(headers['x-ratelimit-limit'])
-                const remainingNum = Number(headers['x-ratelimit-remaining'])
-                const usedNum = Number(headers['x-ratelimit-used'])
-                const resetNum = Number(headers['x-ratelimit-reset'])
+                const parseRateHeader = (val: unknown): number | undefined => {
+                    if (typeof val === 'number') {
+                        return Number.isSafeInteger(val) && val >= 0 ? val : undefined
+                    }
+                    if (typeof val === 'string') {
+                        const trimmed = val.trim()
+                        if (/^\d+$/.test(trimmed)) {
+                            const n = Number(trimmed)
+                            return Number.isSafeInteger(n) ? n : undefined
+                        }
+                    }
+                    return undefined
+                }
+                const limitNum = parseRateHeader(headers['x-ratelimit-limit'])
+                const remainingNum = parseRateHeader(headers['x-ratelimit-remaining'])
+                const usedNum = parseRateHeader(headers['x-ratelimit-used'])
+                const resetNum = parseRateHeader(headers['x-ratelimit-reset'])
                 if (
-                    headers['x-ratelimit-remaining'] !== undefined &&
-                    Number.isFinite(limitNum) &&
-                    Number.isFinite(remainingNum) &&
-                    Number.isFinite(usedNum) &&
-                    Number.isFinite(resetNum)
+                    limitNum !== undefined &&
+                    remainingNum !== undefined &&
+                    usedNum !== undefined &&
+                    resetNum !== undefined
                 ) {
                     this.latestRateLimit = {
                         limit: limitNum,

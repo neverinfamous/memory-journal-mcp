@@ -316,7 +316,7 @@ export function sameScopeFieldValue(
         const rightNum = parseComparableProjectNumber(aliasVal)
         return leftNum !== undefined && leftNum === rightNum
     }
-    return true
+    return Object.is(canonicalVal, aliasVal)
 }
 
 function reconcileProjectNumberAliases(

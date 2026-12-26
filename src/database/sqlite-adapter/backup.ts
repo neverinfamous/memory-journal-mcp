@@ -185,7 +185,9 @@ export class BackupManager {
             this.cachedBackups !== null &&
             this.cachedBackupsDir === backupsDir &&
             this.cachedBackupsDirMtimeNs === dirStats.mtimeNs &&
-            this.cachedBackupsEntryNamesKey === entryNamesKey
+            this.cachedBackupsDirCtimeNs === dirStats.ctimeNs &&
+            this.cachedBackupsEntryNamesKey === entryNamesKey &&
+            Date.now() - dirMtimeMs >= 50
         ) {
             return this.cachedBackups.slice()
         }

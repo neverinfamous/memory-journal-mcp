@@ -247,7 +247,7 @@ export function scopeFromInsertLiterals(cleanSql: string): Record<string, unknow
 
     const columns = colGroup.inner
         .split(',')
-        .map((column) => column.trim().replace(/[`"']/g, '').toLowerCase())
+        .map((column) => column.trim().replace(/[`"'[\]]/g, '').toLowerCase())
     const values = splitSqlValueList(valGroup.inner)
     const scope: Record<string, unknown> = {}
     for (let i = 0; i < columns.length; i++) {

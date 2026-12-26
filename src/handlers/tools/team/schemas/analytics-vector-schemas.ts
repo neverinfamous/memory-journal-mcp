@@ -50,7 +50,10 @@ export const TeamGetStatisticsSchemaMcp = z
             .describe(
                 'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
             ),
-        session_id: z.string().optional().describe('Agent session ID for thread isolation'),
+        session_id: z
+        .string()
+        .optional()
+        .describe('Optional agent session ID accepted for schema/interceptor parity (does not filter results)'),
     })
     .loose()
 
@@ -184,7 +187,10 @@ export const TeamSemanticSearchSchemaMcp = z.preprocess(
             .optional()
             .describe('Filter results by GitHub Actions workflow run ID'),
         include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
-        session_id: z.string().optional().describe('Optional agent session ID for thread isolation'),
+        session_id: z
+            .string()
+            .optional()
+            .describe('Filter results by originating agent session_id'),
     })
 )
 
@@ -212,7 +218,10 @@ export const TeamAddToVectorIndexSchemaMcp = z.object({
         .describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
-    session_id: z.string().optional().describe('Optional agent session ID for thread isolation'),
+    session_id: z
+        .string()
+        .optional()
+        .describe('Optional agent session ID accepted for schema/interceptor parity (does not filter results)'),
 })
 
 const TeamSemanticEntryOutputSchema = TeamEntryOutputSchema.extend({
@@ -324,7 +333,10 @@ export const TeamCrossProjectInsightsSchemaMcp = z.object({
         .describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
-    session_id: z.string().optional().describe('Agent session ID for thread isolation'),
+    session_id: z
+        .string()
+        .optional()
+        .describe('Optional agent session ID accepted for schema/interceptor parity (does not filter results)'),
 })
 
 export {

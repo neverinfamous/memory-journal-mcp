@@ -432,7 +432,7 @@ function validateExplicitGitCwd(
             }
         }
         if (target !== undefined && cwdMatch !== undefined) {
-            const targetMatch = findMatchedRegistryKey(registry, target) ?? target
+            const targetMatch = findMatchedRegistryKey(registry, target, false, netTransport) ?? target
             if (targetMatch.toLowerCase() !== cwdMatch.toLowerCase()) {
                 throw new ValidationError(
                     `cwd '${cwdPath}' (workspace '${cwdMatch}') does not match target workspace '${target}'.`

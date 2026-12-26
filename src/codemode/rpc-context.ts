@@ -57,9 +57,18 @@ export function runWithRpcExecutionOverrides<T>(
     } else if (parentWs === '*') {
         merged.workspaceId = '*'
     }
+    const hasConflictingNextWs =
+        parentWs !== undefined &&
+        parentWs !== '' &&
+        parentWs !== '*' &&
+        nextWs !== undefined &&
+        nextWs !== '' &&
+        nextWs !== '*' &&
+        nextWs.toLowerCase() !== parentWs.toLowerCase()
     if (parent?.projectNumber !== undefined) {
         merged.projectNumber = parent.projectNumber
     } else if (
+        !hasConflictingNextWs &&
         typeof overrides.projectNumber === 'number' &&
         Number.isSafeInteger(overrides.projectNumber) &&
         overrides.projectNumber > 0

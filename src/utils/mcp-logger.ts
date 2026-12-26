@@ -14,6 +14,7 @@ import {
     MAX_LOG_SCRUB_ARRAY_ITEMS,
     MAX_LOG_SCRUB_OBJECT_KEYS,
     MAX_LOG_SCRUB_TOTAL_NODES,
+    redactUrlPassword,
     type ScrubBudget,
     scrubBoundedLogString,
     stripAnsiAndControlChars,
@@ -152,7 +153,7 @@ export class McpLogger {
         }
         if (value instanceof URL) {
             return stripAnsiAndControlChars(
-                scrubBoundedLogString(value.toString(), sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
+                scrubBoundedLogString(redactUrlPassword(value), sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
                 { preserveNewlines: false }
             )
         }

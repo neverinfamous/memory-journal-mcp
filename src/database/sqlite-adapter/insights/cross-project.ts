@@ -65,9 +65,13 @@ export function getCrossProjectInsights(
     connection: NativeConnectionManager,
     options: CrossProjectInsightsOptions
 ): CrossProjectInsightsResult {
-    if (!Number.isFinite(options.inactiveThresholdDays) || options.inactiveThresholdDays < 0) {
+    if (
+        !Number.isFinite(options.inactiveThresholdDays) ||
+        options.inactiveThresholdDays < 0 ||
+        options.inactiveThresholdDays > 36_500
+    ) {
         throw new RangeError(
-            `inactiveThresholdDays must be a non-negative finite number (received ${String(options.inactiveThresholdDays)})`
+            `inactiveThresholdDays must be a finite number between 0 and 36500 (received ${String(options.inactiveThresholdDays)})`
         )
     }
     if (!Number.isSafeInteger(options.minEntries) || options.minEntries < 0) {

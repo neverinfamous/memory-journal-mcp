@@ -138,8 +138,13 @@ export class AuditRunsManager {
                 `scope_paths exceeds maximum count (${String(MAX_SCOPE_PATHS)}) or element byte length (${String(MAX_AUDIT_PATH_BYTES)}).`
             )
         }
-        const rawAuditedAt = typeof input.auditedAt === 'string' ? input.auditedAt.trim() : ''
-        const normalizedAuditedAt = rawAuditedAt !== '' ? parseCanonicalUtcIso(rawAuditedAt) : new Date().toISOString()
+        let normalizedAuditedAt: string | null
+        if (input.auditedAt === undefined) {
+            normalizedAuditedAt = new Date().toISOString()
+        } else {
+            const rawAuditedAt = typeof input.auditedAt === 'string' ? input.auditedAt.trim() : ''
+            normalizedAuditedAt = rawAuditedAt !== '' ? parseCanonicalUtcIso(rawAuditedAt) : null
+        }
         if (normalizedAuditedAt === null) {
             throw new ValidationError('audited_at must be a valid ISO-8601 timestamp.')
         }

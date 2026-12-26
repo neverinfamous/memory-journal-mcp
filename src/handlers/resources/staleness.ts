@@ -18,6 +18,7 @@ import { extractPreview } from './core/briefing/preview-helpers.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
+import { logger } from '../../utils/logger.js'
 import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import { workspacesForProject } from '../../utils/write-scope.js'
 
@@ -224,7 +225,7 @@ function countRecentWeekEntries(
     db: ResourceContext['db'],
     projectNumber: number,
     workspaceId: string
-): number {
+): { count: number; truncated: boolean } {
     const now = new Date()
     const oneWeekAgoFloor = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
         .toISOString()
@@ -240,10 +241,11 @@ function countRecentWeekEntries(
             projectNumber
         )
         if (typeof stats['totalEntries'] === 'number') {
-            return stats['totalEntries']
+            return { count: stats['totalEntries'], truncated: false }
         }
     }
     let total = 0
+    let truncated = false
     let cursor: string | undefined
     for (let pageIndex = 0; pageIndex < 200; pageIndex++) {
         const page = db.searchByDateRange(oneWeekAgoFloor, nowIso, {
@@ -256,9 +258,18 @@ function countRecentWeekEntries(
         if (page.nextCursor === undefined || page.nextCursor === '' || page.nextCursor === cursor) {
             break
         }
+        if (pageIndex === 199) {
+            truncated = true
+            logger.warning('countRecentWeekEntries hit 200-page cap; weekly_trend count may be truncated', {
+                module: 'StalenessResource',
+                workspaceId,
+                projectNumber,
+                total,
+            })
+        }
         cursor = page.nextCursor
     }
-    return total
+    return { count: total, truncated }
 }
 
 function buildProjectStalenessPayload(
@@ -284,7 +295,7 @@ function buildProjectStalenessPayload(
         typeBreakdown[fenceNonCanonicalRefOrKey(type.name)] = type.count
     }
 
-    const newEntriesLast7Days = countRecentWeekEntries(db, projectNumber, resolvedWorkspace)
+    const recentWeek = countRecentWeekEntries(db, projectNumber, resolvedWorkspace)
     const status = calculateStaleness(searchResult.entries[0]?.timestamp, getEnvConfig())
     return {
         data: withResourceTokenMeta({
@@ -298,7 +309,10 @@ function buildProjectStalenessPayload(
             })),
             tag_breakdown: tagsBreakdown,
             type_breakdown: typeBreakdown,
-            weekly_trend: { new_entries_last_7_days: newEntriesLast7Days },
+            weekly_trend: {
+                new_entries_last_7_days: recentWeek.count,
+                ...(recentWeek.truncated ? { truncated: true } : {}),
+            },
         }),
     }
 }

@@ -96,7 +96,7 @@ function parseSingleArgToken(rawToken: string): unknown {
         try {
             const inner = trimmed.slice(15, -1).trim()
             const parsed: unknown = JSON.parse(inner)
-            return parsed
+            return JSON.stringify(parsed)
         } catch {
             return UNPARSEABLE_ARG
         }

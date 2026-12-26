@@ -259,6 +259,18 @@ export class PullRequestsManager {
             this.getReviews(owner, repo, prNumber),
             this.getReviewComments(owner, repo, prNumber),
         ])
+        if (reviews.length >= 100) {
+            logger.warning('PR reviews reached single-page cap (100); Copilot review summary may be truncated', {
+                module: 'GitHub',
+                entityId: prNumber,
+            })
+        }
+        if (comments.length >= 100) {
+            logger.warning('PR review comments reached single-page cap (100); Copilot review summary may be truncated', {
+                module: 'GitHub',
+                entityId: prNumber,
+            })
+        }
 
         const copilotReviews = reviews.filter((r) => r.isCopilot)
         const copilotComments = comments.filter((c) => c.isCopilot)

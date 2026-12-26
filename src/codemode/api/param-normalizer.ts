@@ -169,9 +169,13 @@ export function normalizeParams(methodName: string, args: unknown[]): unknown {
     }
 
     if (typeof paramMapping === 'string') {
-        const result: Record<string, unknown> = isRecord(args[0])
-            ? convertKeysToSnakeCase(args[0], methodName)
-            : { [paramMapping]: args[0] }
+        const rawFirst = isRecord(args[0]) ? args[0] : undefined
+        const converted =
+            rawFirst !== undefined
+                ? convertKeysToSnakeCase(rawFirst, methodName)
+                : { [paramMapping]: args[0] }
+        const result: Record<string, unknown> =
+            rawFirst !== undefined && converted === rawFirst ? { ...converted } : converted
         if (args.length > 1) {
             const lastArg = args[args.length - 1]
             if (isRecord(lastArg)) {

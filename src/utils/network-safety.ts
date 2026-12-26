@@ -14,7 +14,23 @@ export function isLoopbackHost(host: string): boolean {
 }
 
 const IPV4_DOTTED_RE = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/
-const NON_CANONICAL_IPV4_RE = /^(?:\d+(?:\.\d+){0,2}|0x[0-9a-f]+)$/i
+const DECIMAL_SEGMENT_RE = /^\d+$/
+const HEX_SEGMENT_RE = /^0x[0-9a-f]+$/i
+
+function isNonCanonicalIpv4(address: string): boolean {
+    if (address.length === 0) return false
+    const parts = address.split('.')
+    if (parts.length > 4) return false
+    let hasHex = false
+    for (const part of parts) {
+        if (HEX_SEGMENT_RE.test(part)) {
+            hasHex = true
+        } else if (!DECIMAL_SEGMENT_RE.test(part)) {
+            return false
+        }
+    }
+    return hasHex || parts.length < 4
+}
 
 function hasLeadingZeroOctet(parts: readonly string[]): boolean {
     return parts.some((p) => p.length > 1 && p.startsWith('0'))
@@ -25,7 +41,7 @@ function wordsToIpv4(hi: number, lo: number): string {
 }
 
 function isRestrictedIpv4(address: string): boolean {
-    if (NON_CANONICAL_IPV4_RE.test(address)) return true
+    if (isNonCanonicalIpv4(address)) return true
     const m = IPV4_DOTTED_RE.exec(address)
     if (!m) return false
     const p1 = m[1] ?? ''

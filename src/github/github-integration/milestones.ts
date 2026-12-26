@@ -138,7 +138,7 @@ export class MilestonesManager {
         title: string,
         description?: string,
         dueOn?: string
-    ): Promise<GitHubMilestone | null> {
+    ): Promise<GitHubMilestone> {
         if (!this.client.octokit) {
             logger.error('Cannot create milestone: GitHub API not available', {
                 module: 'GitHub',

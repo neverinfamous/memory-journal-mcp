@@ -6,6 +6,7 @@ import type { z } from 'zod'
 import { isDbSourceSelector, isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { hasStructuredDiscriminator, resolveRepoWorkspace } from './json-entry-structured.js'
+import { resolveCompatibleInheritedScope as resolveInheritedScope } from './json-entry-scope.js'
 import {
     appendSharedEntryFlags,
     getNonEmptyString,
@@ -110,24 +111,11 @@ export function resolveCompatibleInheritedScope(
     secondary: Record<string, unknown>,
     allowDefaultProjForward = true
 ): { projVal: number | string | undefined; wsVal: string | undefined } {
-    const entryWs = readWorkspaceField(primary, {})
-    const outerWs = readWorkspaceField(secondary, {})
-    const entryProj = parseProjectNumberField(primary, {})
-    const outerProj = parseProjectNumberField(secondary, {})
-    const compatibleWs =
-        entryWs === undefined || entryWs.trim().toLowerCase() === outerWs?.trim().toLowerCase()
-    const outerIsDefault = outerWs?.trim().toLowerCase() === 'default'
-    const entryIsDefault = entryWs?.trim().toLowerCase() === 'default'
-    const outerIsDefaultWithoutEntryWs = entryWs === undefined && outerIsDefault
-    const allowOuterProj =
-        entryProj === undefined &&
-        outerProj !== undefined &&
-        compatibleWs &&
-        (!entryIsDefault || outerIsDefault) &&
-        (!outerIsDefaultWithoutEntryWs || allowDefaultProjForward)
-    const projVal = entryProj ?? (allowOuterProj ? outerProj : undefined)
-    const wsVal = entryWs ?? (entryProj === undefined ? outerWs : undefined)
-    return { projVal, wsVal }
+    const resolved = resolveInheritedScope(primary, secondary, allowDefaultProjForward)
+    return {
+        projVal: resolved.projectNumber,
+        wsVal: resolved.workspaceId,
+    }
 }
 
 function normalizeUnitScore(raw: unknown): number | undefined {

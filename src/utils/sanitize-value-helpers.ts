@@ -97,3 +97,20 @@ export function tryResolveToJson(
         return { resolved: true, value: '[Unserializable]' }
     }
 }
+
+/** Redacts embedded password and non-allowlisted username userinfo on any URL scheme without mutating caller URLs. */
+export function redactUrlPassword(url: URL): string {
+    const needsPass = url.password !== '' && url.password !== 'REDACTED'
+    const isAllowedGitUser =
+        url.username === 'git' && (url.protocol === 'ssh:' || url.protocol === 'sftp:') && url.password === ''
+    const needsUser = url.username !== '' && url.username !== 'REDACTED' && !isAllowedGitUser
+    if (!needsPass && !needsUser) return url.href
+    try {
+        const clone = new URL(url.href)
+        if (needsPass) clone.password = 'REDACTED'
+        if (needsUser) clone.username = 'REDACTED'
+        return clone.href
+    } catch {
+        return '[REDACTED_URL]'
+    }
+}

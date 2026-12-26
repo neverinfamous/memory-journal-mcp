@@ -79,7 +79,10 @@ export const TeamLinkEntriesSchemaMcp = z.preprocess(
             .describe(
                 'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
             ),
-        session_id: z.string().optional().describe('Agent session ID for thread isolation'),
+        session_id: z
+            .string()
+            .optional()
+            .describe('Optional agent session ID accepted for schema/interceptor parity (does not isolate operations)'),
     })
 )
 
@@ -128,7 +131,10 @@ export const TeamUnlinkEntriesSchemaMcp = z.preprocess(
             .describe(
                 'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
             ),
-        session_id: z.string().optional().describe('Agent session ID for thread isolation'),
+        session_id: z
+            .string()
+            .optional()
+            .describe('Optional agent session ID accepted for schema/interceptor parity (does not isolate operations)'),
     })
 )
 
@@ -187,7 +193,10 @@ export const TeamVisualizeRelationshipsSchemaMcp = z.object({
         .describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
-    session_id: z.string().optional().describe('Optional agent session ID for thread isolation'),
+    session_id: z
+        .string()
+        .optional()
+        .describe('Optional agent session ID accepted for schema/interceptor parity (does not isolate operations)'),
 })
 
 export const TeamLinkEntriesOutputSchema = z

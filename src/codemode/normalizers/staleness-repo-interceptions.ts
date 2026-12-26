@@ -50,9 +50,10 @@ function isPathOrSlugCandidate(val: string): { isPath: boolean; slugLeaf: string
         val.startsWith('/') ||
         val.startsWith('./') ||
         val.startsWith('../') ||
-        /^[A-Za-z]:[\\/]/.test(val)
+        /^[A-Za-z]:/.test(val)
     if (isPath) return { isPath: true, slugLeaf: undefined }
     const parts = val.split('/')
+    if (parts.length > 2) return { isPath: true, slugLeaf: undefined }
     if (parts.length === 2 && parts[0] !== '' && parts[1] !== '') {
         return { isPath: false, slugLeaf: parts[1] }
     }

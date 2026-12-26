@@ -153,7 +153,10 @@ try {
     const header = Buffer.alloc(16)
     const fd = fs.openSync(tmpPath, 'r')
     try {
-        fs.readSync(fd, header, 0, 16, 0)
+        const bytesRead = fs.readSync(fd, header, 0, 16, 0)
+        if (bytesRead !== 16) {
+            throw new Error(`Encrypted output truncated: expected 16-byte header, read ${String(bytesRead)} bytes.`)
+        }
     } finally {
         fs.closeSync(fd)
     }
@@ -178,7 +181,19 @@ try {
         verify.close()
     }
 
-    fs.renameSync(tmpPath, outPath)
+    if (fs.lstatSync(outPath, { throwIfNoEntry: false }) !== undefined) {
+        throw new Error(`Output file already exists at '${outPath}'. Refusing to overwrite.`)
+    }
+    try {
+        fs.linkSync(tmpPath, outPath)
+        fs.unlinkSync(tmpPath)
+    } catch {
+        // Fallback when hard-links are unsupported across devices/filesystems.
+        if (fs.lstatSync(outPath, { throwIfNoEntry: false }) !== undefined) {
+            throw new Error(`Output file already exists at '${outPath}'. Refusing to overwrite.`)
+        }
+        fs.renameSync(tmpPath, outPath)
+    }
     renamedToOut = true
     try {
         fs.chmodSync(outPath, 0o600)

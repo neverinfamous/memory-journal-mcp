@@ -291,6 +291,10 @@ function compareHybridCandidates(
     const tsA = a.timestamp ?? ''
     const tsB = b.timestamp ?? ''
     if (tsB !== tsA) return tsB > tsA ? 1 : -1
+    const aNum = typeof rawA === 'number' ? rawA : Number(aIdStr)
+    const bNum = typeof rawB === 'number' ? rawB : Number(bIdStr)
+    if (Number.isFinite(aNum) && Number.isFinite(bNum) && bNum !== aNum) return bNum - aNum
+    if (a.source !== b.source) return a.source === 'personal' ? -1 : 1
     return 0
 }
 

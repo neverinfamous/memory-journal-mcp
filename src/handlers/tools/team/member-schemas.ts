@@ -23,7 +23,7 @@ function preprocessMember(val: unknown): unknown {
             obj['author'] = obj[key]
             Reflect.deleteProperty(obj, key)
             modified = true
-            break
+            continue
         }
         if (obj[key] !== undefined && obj['author'] === obj[key]) {
             Reflect.deleteProperty(obj, key)
@@ -35,7 +35,7 @@ function preprocessMember(val: unknown): unknown {
             obj['role'] = obj[key]
             Reflect.deleteProperty(obj, key)
             modified = true
-            break
+            continue
         }
         if (obj[key] !== undefined && obj['role'] === obj[key]) {
             Reflect.deleteProperty(obj, key)

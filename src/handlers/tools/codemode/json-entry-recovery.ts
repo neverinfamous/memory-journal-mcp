@@ -10,6 +10,7 @@ import {
 import {
     extractBalancedArrayBlock,
     findBalancedDelimitedBlockEnd,
+    maskNestedPropBlocks,
     parseRelaxedAutoContext,
     parseRelaxedJsonArray,
     scanFallbackContentField,
@@ -112,22 +113,25 @@ function extractRecoveredEntryContentAndTitle(
     if (fieldCandidates !== null && fieldCandidates.length > MAX_ENTRY_FIELD_CANDIDATES) {
         return null
     }
-    const extractedContent = extractContentField(code)
+    const maskedCode = maskNestedPropBlocks(code)
+    const extractedContent = extractContentField(maskedCode)
     if (extractedContent === null || extractedContent.content === '') return null
 
     // [INVARIANT] Field regexes scan the code with content and title match spans removed by exact index,
-    // so `content: 'default', workspace_id: 'default'` never erases `workspace_id`.
+    // so `content: 'default', workspace_id: 'default'` never erases `workspace_id`, and masking nested
+    // blocks first prevents capturing nested `auto_context`/`relationships` fields while preserving indices.
     const scanWithTitle = removeSpan(code, extractedContent.span)
-    const titleCandidates = scanWithTitle.match(/\btitle\s*:/gi)
+    const maskedWithTitle = removeSpan(maskedCode, extractedContent.span)
+    const titleCandidates = maskedWithTitle.match(/\btitle\s*:/gi)
     let titleSpan: { content: string; start: number; end: number } | null = null
     if (titleCandidates === null || titleCandidates.length <= MAX_ENTRY_FIELD_CANDIDATES) {
         titleSpan = scanQuotedFieldLinear(
-            scanWithTitle,
+            maskedWithTitle,
             /\btitle\s*:\s*(['"`])/i,
             'prop-brace-or-paren'
         )
         if (titleSpan === null) {
-            const shortTitleMatch = /\btitle\s*:\s*(['"])([^'"]+)\1/i.exec(scanWithTitle)
+            const shortTitleMatch = /\btitle\s*:\s*(['"])([^'"]+)\1/i.exec(maskedWithTitle)
             if (shortTitleMatch?.[2] !== undefined) {
                 titleSpan = {
                     content: shortTitleMatch[2],
@@ -346,8 +350,8 @@ function populateRecoveredScoresAndStatuses(
     payload: Record<string, unknown>,
     topLevelScanCode: string
 ): void {
-    const impactMatch = /\b(?:impact_score|impactScore|impact)\s*:\s*([0-9.]+)/i.exec(topLevelScanCode)
-    const trustMatch = /\b(?:trust_score|trustScore|trust)\s*:\s*([0-9.]+)/i.exec(topLevelScanCode)
+    const impactMatch = /\b(?:impact_score|impactScore|impact)\s*:\s*(-?\d+(?:\.\d+)?)(?![.\d])/i.exec(topLevelScanCode)
+    const trustMatch = /\b(?:trust_score|trustScore|trust)\s*:\s*(-?\d+(?:\.\d+)?)(?![.\d])/i.exec(topLevelScanCode)
     const validationMatch =
         /\b(?:validation_status|validationStatus)\s*:\s*(['"`])([^'"`]+)\1/i.exec(topLevelScanCode)
     const sigMatch =

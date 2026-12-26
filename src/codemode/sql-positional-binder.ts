@@ -180,7 +180,7 @@ function parseUpdate(cleanSql: string, args: unknown[]): ParsedSql {
               ? whereLiteralScope['project_number']
               : undefined
     const setProj = readAssignedProjectNumber(setFields['project_number'])
-    if (setProj !== undefined && whereProj !== undefined && Number(setProj) !== whereProj) {
+    if (setProj !== undefined && whereProj !== undefined && setProj !== whereProj) {
         return UNMAPPED
     }
     const lockedScope: SqlLockedScope = {

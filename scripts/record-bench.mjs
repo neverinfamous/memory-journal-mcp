@@ -57,6 +57,30 @@ function hasControlChars(value, includeC1) {
   return false;
 }
 
+function skipAnsiSequence(s, start) {
+  const next = s.charCodeAt(start + 1);
+  if (next === 0x5b) {
+    let i = start + 2;
+    while (i < s.length) {
+      const c = s.charCodeAt(i);
+      if (c >= 0x40 && c <= 0x7e) return i;
+      i++;
+    }
+    return i;
+  }
+  if (next === 0x5d) {
+    let i = start + 2;
+    while (i < s.length) {
+      const c = s.charCodeAt(i);
+      if (c === 0x07) return i;
+      if (c === 0x1b && i + 1 < s.length && s.charCodeAt(i + 1) === 0x5c) return i + 1;
+      i++;
+    }
+    return i;
+  }
+  return -1;
+}
+
 function sanitizeForTerminal(value) {
   const s = String(value);
   let out = '';
@@ -64,27 +88,9 @@ function sanitizeForTerminal(value) {
     const code = s.charCodeAt(i);
     // Strip ANSI CSI (ESC [ ...) and OSC (ESC ] ... BEL/ST) escape sequences.
     if (code === 0x1b && i + 1 < s.length) {
-      const next = s.charCodeAt(i + 1);
-      if (next === 0x5b) {
-        i += 2;
-        while (i < s.length) {
-          const c = s.charCodeAt(i);
-          if (c >= 0x40 && c <= 0x7e) break;
-          i++;
-        }
-        continue;
-      }
-      if (next === 0x5d) {
-        i += 2;
-        while (i < s.length) {
-          const c = s.charCodeAt(i);
-          if (c === 0x07) break;
-          if (c === 0x1b && i + 1 < s.length && s.charCodeAt(i + 1) === 0x5c) {
-            i++;
-            break;
-          }
-          i++;
-        }
+      const end = skipAnsiSequence(s, i);
+      if (end !== -1) {
+        i = end;
         continue;
       }
     }
@@ -163,6 +169,29 @@ function roundNum(val, decimals) {
   return Math.round(val * factor) / factor;
 }
 
+function collectBenchmarkTasks(out, filepath, groupName, benchmarks, state) {
+  for (const bm of benchmarks) {
+    if (bm === null || typeof bm !== 'object' || !Array.isArray(bm.tasks)) continue;
+    for (const task of bm.tasks) {
+      if (task === null || typeof task !== 'object' || typeof task.name !== 'string') continue;
+      const hz = roundNum(task.throughput?.mean, 2);
+      const meanMs = roundNum(task.latency?.mean, 4);
+      const rme = roundNum(task.latency?.rme, 2);
+      if (hz === null || meanMs === null) {
+        state.skippedTasks++;
+        continue;
+      }
+      const key = `${filepath} :: ${groupName} :: ${task.name}`;
+      if (Object.hasOwn(out, key)) {
+        console.warn(`Warning: duplicate benchmark key '${sanitizeForTerminal(key)}' overwritten.`);
+      } else {
+        state.count++;
+      }
+      out[key] = { hz, meanMs, rme: rme ?? 0 };
+    }
+  }
+}
+
 // [BOUNDARY] Reads and parses bounded Vitest JSON reporter output from tmpJsonPath.
 // [INVARIANT] Uses a null-prototype map, preserves basename keys for docs/benchmarks.jsonl delta compatibility,
 // coerces missing latency.rme to 0, and warns when tasks are skipped or keys collide.
@@ -199,8 +228,7 @@ function extractBenchmarksFromFile(tmpJsonPath) {
     throw new Error('Unexpected Vitest JSON structure (missing testResults array).');
   }
   const out = Object.create(null);
-  let count = 0;
-  let skippedTasks = 0;
+  const state = { count: 0, skippedTasks: 0 };
   for (const file of parsed.testResults) {
     if (file === null || typeof file !== 'object') continue;
     // [INVARIANT] Basename keys assume unique *.bench.* basenames and preserve continuity with prior JSONL entries.
@@ -212,32 +240,13 @@ function extractBenchmarksFromFile(tmpJsonPath) {
       const title = typeof ar.title === 'string' ? ar.title.trim() : '';
       const groupName = fullName.length > 0 ? fullName : (title.length > 0 ? title : 'default');
       const benchmarks = Array.isArray(ar.benchmarks) ? ar.benchmarks : [];
-      for (const bm of benchmarks) {
-        if (bm === null || typeof bm !== 'object' || !Array.isArray(bm.tasks)) continue;
-        for (const task of bm.tasks) {
-          if (task === null || typeof task !== 'object' || typeof task.name !== 'string') continue;
-          const hz = roundNum(task.throughput?.mean, 2);
-          const meanMs = roundNum(task.latency?.mean, 4);
-          const rme = roundNum(task.latency?.rme, 2);
-          if (hz === null || meanMs === null) {
-            skippedTasks++;
-            continue;
-          }
-          const key = `${filepath} :: ${groupName} :: ${task.name}`;
-          if (Object.hasOwn(out, key)) {
-            console.warn(`Warning: duplicate benchmark key '${sanitizeForTerminal(key)}' overwritten.`);
-          } else {
-            count++;
-          }
-          out[key] = { hz, meanMs, rme: rme ?? 0 };
-        }
-      }
+      collectBenchmarkTasks(out, filepath, groupName, benchmarks, state);
     }
   }
-  if (skippedTasks > 0) {
-    console.warn(`Warning: skipped ${String(skippedTasks)} benchmark task(s) with non-finite throughput/latency.`);
+  if (state.skippedTasks > 0) {
+    console.warn(`Warning: skipped ${String(state.skippedTasks)} benchmark task(s) with non-finite throughput/latency.`);
   }
-  return { benchmarks: out, count };
+  return { benchmarks: out, count: state.count };
 }
 
 // [INTENT] Reads only the bounded tail window of docs/benchmarks.jsonl to extract the last non-empty JSONL line in O(1) memory.

@@ -239,7 +239,7 @@ interface TeamAutoRouteOptions {
     teamFn: GroupApiRecord[string] | undefined
     suggestionHint: string
     allowPositionalEntryId?: boolean
-    buildTeamArgs: (args: Record<string, unknown>) => Record<string, unknown>
+    buildTeamArgs: (args: Record<string, unknown>) => Record<string, unknown> | null
     copyFnSchema: (source: unknown, wrapper: (...args: unknown[]) => unknown) => void
 }
 
@@ -265,12 +265,15 @@ function wrapTeamAutoRoute(opts: TeamAutoRouteOptions): void {
             const normalized = normalizeAutoRouteArg(args, opts.allowPositionalEntryId === true)
             if (normalized !== null && normalized['source'] === undefined) {
                 const rawUseTestDb = extractAutoRouteUseTestDb(normalized)
-                const teamRes = await teamFn({
-                    ...opts.buildTeamArgs(normalized),
-                    ...(rawUseTestDb !== undefined ? { use_test_db: rawUseTestDb } : {}),
-                })
-                if (isRecord(teamRes) && teamRes['success'] !== false) {
-                    return { ...teamRes, _healed: { routedTo: 'team' } }
+                const teamArgs = opts.buildTeamArgs(normalized)
+                if (teamArgs !== null) {
+                    const teamRes = await teamFn({
+                        ...teamArgs,
+                        ...(rawUseTestDb !== undefined ? { use_test_db: rawUseTestDb } : {}),
+                    })
+                    if (isRecord(teamRes) && teamRes['success'] !== false) {
+                        return { ...teamRes, _healed: { routedTo: 'team' } }
+                    }
                 }
             }
         }
@@ -316,6 +319,7 @@ function wireSilentTeamFallbackRouting(deps: ProjectAndTeamAliasDeps): void {
         copyFnSchema,
         buildTeamArgs: (p) => {
             const tagsVal = p['tags']
+            if (Array.isArray(tagsVal) && tagsVal.length > 1) return null
             const firstTag =
                 Array.isArray(tagsVal) && typeof tagsVal[0] === 'string'
                     ? tagsVal[0]

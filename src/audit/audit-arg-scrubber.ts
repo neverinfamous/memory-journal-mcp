@@ -5,8 +5,11 @@ import { estimatePayloadTokens, estimateTokens } from '../observability/token-es
 import {
     isCrossRealmDate,
     isCrossRealmError,
+    redactUrlPassword,
     tryResolveToJson,
 } from '../utils/sanitize-value-helpers.js'
+
+export { redactUrlPassword }
 
 const MAX_SCRUB_DEPTH = 6
 const MAX_AUDIT_ARRAY_ITEMS = 50
@@ -25,23 +28,6 @@ function matchesSensitiveFlagName(flagName: string): boolean {
 /** Returns true when `token` is a standalone sensitive CLI flag whose next element is a secret value. */
 export function isSensitiveCliFlagToken(token: unknown): boolean {
     return typeof token === 'string' && !token.includes('=') && matchesSensitiveFlagName(token)
-}
-
-/** Redacts embedded password and non-allowlisted username userinfo on any URL scheme without mutating caller URLs. */
-export function redactUrlPassword(url: URL): string {
-    const needsPass = url.password !== '' && url.password !== 'REDACTED'
-    const isAllowedGitUser =
-        url.username === 'git' && (url.protocol === 'ssh:' || url.protocol === 'sftp:') && url.password === ''
-    const needsUser = url.username !== '' && url.username !== 'REDACTED' && !isAllowedGitUser
-    if (!needsPass && !needsUser) return url.href
-    try {
-        const clone = new URL(url.href)
-        if (needsPass) clone.password = 'REDACTED'
-        if (needsUser) clone.username = 'REDACTED'
-        return clone.href
-    } catch {
-        return '[REDACTED_URL]'
-    }
 }
 
 /** Scrubs an array of audit args, redacting adjacent values after sensitive CLI flags and multiline `=` values. */

@@ -284,7 +284,7 @@ export class IssuesManager {
         labels?: string[],
         assignees?: string[],
         milestone?: number
-    ): Promise<{ number: number; url: string; title: string; nodeId: string } | null> {
+    ): Promise<{ number: number; url: string; title: string; nodeId: string }> {
         if (!this.client.octokit) {
             logger.error('Cannot create issue: GitHub API not available', { module: 'GitHub' })
             throw new Error('GitHub API not available')
@@ -335,7 +335,7 @@ export class IssuesManager {
         repo: string,
         issueNumber: number,
         comment?: string
-    ): Promise<{ success: boolean; url: string } | null> {
+    ): Promise<{ success: boolean; url: string }> {
         if (!this.client.octokit) {
             logger.error('Cannot close issue: GitHub API not available', { module: 'GitHub' })
             throw new Error('GitHub API not available')

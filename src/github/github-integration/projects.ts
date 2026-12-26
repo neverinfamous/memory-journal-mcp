@@ -10,23 +10,19 @@ import { isCachedKanbanBoardOrNull } from './cache-helpers.js'
 import {
     createGitHubProjectV2,
     type CreateProjectResult,
-    isGitHubNotFoundError,
     toSafeGitHubError,
 } from './project-create.js'
 import {
     fetchProjectIdFromSources,
     ORG_PROJECT_QUERY,
     type OrgProjectResponse,
+    probeProjectSources,
     type ProjectSourceKind,
     REPO_PROJECT_QUERY,
     type RepoProjectResponse,
     USER_PROJECT_QUERY,
     type UserProjectResponse,
 } from './project-id-lookup.js'
-
-function projectLookupMiss(error: unknown): boolean {
-    return isGitHubNotFoundError(error)
-}
 
 const MAX_PROJECT_SOURCE_CACHE = 128
 
@@ -91,43 +87,18 @@ export class ProjectsManager {
     ): Promise<{ project: ProjectV2Data | null; source: string }> {
         if (!this.client.graphqlWithAuth) return { project: null, source: '' }
 
-        const cacheKey = `${owner}:${String(projectNumber)}:${repo ?? ''}`
-        const defaultOrder: ProjectSourceKind[] = repo
-            ? ['user', 'repository', 'organization']
-            : ['user', 'organization']
-        const cachedSource = this.projectSourceCache.get(cacheKey)
-        const probeOrder: ProjectSourceKind[] =
-            cachedSource !== undefined && defaultOrder.includes(cachedSource)
-                ? [cachedSource, ...defaultOrder.filter((s) => s !== cachedSource)]
-                : defaultOrder
-
-        const probeAt = async (
-            index: number
-        ): Promise<{ project: ProjectV2Data | null; source: string }> => {
-            const source = probeOrder[index]
-            if (source === undefined) return { project: null, source: '' }
-            try {
-                const project = await this.probeProjectSource(
-                    source,
-                    owner,
-                    projectNumber,
-                    repo,
-                    abortSignal
-                )
-                if (project) {
-                    this.rememberProjectSource(cacheKey, source)
-                    return { project, source }
-                }
-            } catch (error) {
-                if (!projectLookupMiss(error)) throw error
-                logger.debug(`${source} project not found, trying next source...`, {
-                    module: 'GitHub',
-                })
-            }
-            return probeAt(index + 1)
-        }
-
-        return probeAt(0)
+        const { value: project, source } = await probeProjectSources(
+            owner,
+            projectNumber,
+            repo,
+            this.projectSourceCache,
+            (key, src) => {
+                this.rememberProjectSource(key, src)
+            },
+            (src) => this.probeProjectSource(src, owner, projectNumber, repo, abortSignal),
+            'project'
+        )
+        return { project, source }
     }
 
     async getProjectKanban(

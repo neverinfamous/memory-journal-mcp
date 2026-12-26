@@ -102,8 +102,6 @@ export function buildCommitInvocation(
             'chore(docs): update test badges',
             '--impact',
             '0.1',
-            '--confidence',
-            '1.0',
             '--validation',
             'none',
             '--no-history',
