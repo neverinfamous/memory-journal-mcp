@@ -34,9 +34,11 @@ import {
     assertAllowedAuditKind,
     assertMonotonicOutcomeCounts,
     KNOWN_DOMAIN_AUDIT_SET,
+    normalizeAuditRepoPath,
     normalizeScopePathsList,
     resolveEffectiveAuditProfile,
 } from '../../src/handlers/tools/audit-trust-paths.js'
+import { readLooseGitHeadOidAsync } from '../../src/handlers/tools/audit-trust-git-helpers.js'
 import { parseAuditProfileArray } from '../../src/utils/audit-profile-guards.js'
 import { applyStalenessRepoInterception } from '../../src/codemode/normalizers/staleness-repo-interceptions.js'
 import { readFastGitHeadTokenAsync } from '../../src/handlers/tools/audit-trust-git.js'
@@ -1866,5 +1868,19 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             expect(unhealed.success).toBe(false)
             expect(unhealed.code).toBe('VALIDATION_ERROR')
         })
+    })
+
+    it('rejects trailing-slash wildcard */ in normalizeAuditRepoPath and falls back on non-ENOENT HEAD probe errors', async () => {
+        expect(() => normalizeAuditRepoPath('*/', false)).toThrow(/Invalid audit path/)
+        expect(() => normalizeAuditRepoPath('*/', true)).toThrow(/Invalid audit path/)
+        expect(normalizeAuditRepoPath('*', true)).toBe('*')
+
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-head-err-'))
+        try {
+            fs.mkdirSync(path.join(dir, '.git', 'HEAD'), { recursive: true })
+            expect(await readLooseGitHeadOidAsync(dir)).toBe('')
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
     })
 })

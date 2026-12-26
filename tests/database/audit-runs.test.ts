@@ -536,4 +536,21 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
             db.listAuditRuns({ workspaceId: 'memory-journal-mcp', headSha: 'abc' })
         ).toEqual({ runs: [], total: 0 })
     })
+
+    it('rejects non-canonical or prototype-key auditKind at the adapter write boundary', () => {
+        for (const badKind of ['__proto__', 'constructor', 'foo\nbar', 'BAD_KIND', '   ']) {
+            expect(() =>
+                db.recordAuditRun({
+                    workspaceId: 'memory-journal-mcp',
+                    projectNumber: 5,
+                    auditKind: badKind,
+                    tier: 'core',
+                    scopePaths: ['src/a.ts'],
+                    headSha: 'd'.repeat(40),
+                    passCount: 1,
+                    outcome: 'passed',
+                })
+            ).toThrow(ValidationError)
+        }
+    })
 })

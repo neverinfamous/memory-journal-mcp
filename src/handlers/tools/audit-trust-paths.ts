@@ -95,6 +95,11 @@ export function normalizeAuditRepoPath(raw: string, allowWildcard = false): stri
         )
     }
     const stripped = trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed
+    if (stripped === '*') {
+        throw new ValidationError(
+            "Invalid audit path '*/': pass '*' alone for repository-wide scope or omit 'paths'."
+        )
+    }
     if (stripped === '' || stripped.includes('//')) {
         throw new ValidationError(`Invalid audit path '${trimmed}': empty path segments are not allowed.`)
     }

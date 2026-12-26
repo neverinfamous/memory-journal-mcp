@@ -178,28 +178,34 @@ function lookupPackedRefOid(packedContent: string, refRel: string, mayBeTruncate
 // returns `''` on non-branch symrefs or `.git` pointer files so callers fall back cleanly to `git`.
 export async function readLooseGitHeadOidAsync(cwd: string): Promise<string> {
     if (cwd.trim() === '') return ''
-    const headContent = await readContainedBoundedFileAsync(cwd, ['.git', 'HEAD'], 256, 'exact')
-    if (headContent === null) return ''
-    const headRaw = headContent.trim()
-    const lowerHead = headRaw.toLowerCase()
-    if (HEX_SHA_40_RE.test(lowerHead)) return lowerHead
-    if (!headRaw.startsWith('ref:')) return ''
-    const refRel = headRaw.slice('ref:'.length).trim()
-    const refSegs = parseSafeBranchRefSegments(refRel)
-    if (refSegs === null) return ''
-    const refContent = await readContainedBoundedFileAsync(cwd, ['.git', ...refSegs], 128, 'exact')
-    if (refContent !== null) {
-        const refOid = refContent.trim().toLowerCase()
-        return HEX_SHA_40_RE.test(refOid) ? refOid : ''
+    // [BOUNDARY] Catch non-ENOENT fs probe errors (ELOOP/EBUSY/EPERM/EACCES during concurrent git writes)
+    // so all callers fall back cleanly to `git` instead of throwing raw filesystem errors.
+    try {
+        const headContent = await readContainedBoundedFileAsync(cwd, ['.git', 'HEAD'], 256, 'exact')
+        if (headContent === null) return ''
+        const headRaw = headContent.trim()
+        const lowerHead = headRaw.toLowerCase()
+        if (HEX_SHA_40_RE.test(lowerHead)) return lowerHead
+        if (!headRaw.startsWith('ref:')) return ''
+        const refRel = headRaw.slice('ref:'.length).trim()
+        const refSegs = parseSafeBranchRefSegments(refRel)
+        if (refSegs === null) return ''
+        const refContent = await readContainedBoundedFileAsync(cwd, ['.git', ...refSegs], 128, 'exact')
+        if (refContent !== null) {
+            const refOid = refContent.trim().toLowerCase()
+            return HEX_SHA_40_RE.test(refOid) ? refOid : ''
+        }
+        const packed = await readContainedBoundedFileAsync(
+            cwd,
+            ['.git', 'packed-refs'],
+            PACKED_REFS_MAX_BYTES,
+            'prefix'
+        )
+        const mayBeTruncated = packed !== null && Buffer.byteLength(packed, 'utf8') >= PACKED_REFS_MAX_BYTES
+        return packed !== null ? lookupPackedRefOid(packed, refRel, mayBeTruncated) : ''
+    } catch {
+        return ''
     }
-    const packed = await readContainedBoundedFileAsync(
-        cwd,
-        ['.git', 'packed-refs'],
-        PACKED_REFS_MAX_BYTES,
-        'prefix'
-    )
-    const mayBeTruncated = packed !== null && Buffer.byteLength(packed, 'utf8') >= PACKED_REFS_MAX_BYTES
-    return packed !== null ? lookupPackedRefOid(packed, refRel, mayBeTruncated) : ''
 }
 
 // [BOUNDARY] Proxy wrapper injecting `getSanitizedGitEnv()` (plus optional `GIT_CEILING_DIRECTORIES` and

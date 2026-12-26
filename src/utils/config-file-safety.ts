@@ -34,6 +34,8 @@ export interface ConfigFileStatSummary {
     size: number
     mtimeMs: number
     mode: number
+    ino: bigint
+    dev: bigint
 }
 
 function statOpenConfigFd(
@@ -41,29 +43,27 @@ function statOpenConfigFd(
     filePath: string,
     preBigStat: fs.BigIntStats | undefined
 ): ConfigFileStatSummary {
-    if (preBigStat !== undefined) {
-        // [INVARIANT] On platforms where O_NOFOLLOW is a no-op (win32), pair pre-open lstat
-        // dev/ino with a single 64-bit bigint fstat to reject symlink/file swaps during open.
-        const fdBigStat = fs.fstatSync(fd, { bigint: true })
-        if (!fdBigStat.isFile()) {
-            throw new Error(`Refusing to read non-regular config file: ${filePath}`)
-        }
-        if (fdBigStat.dev !== preBigStat.dev || fdBigStat.ino !== preBigStat.ino) {
-            throw new Error(
-                `Refusing to read config file changed during open (TOCTOU symlink/file swap): ${filePath}`
-            )
-        }
-        return {
-            size: Number(fdBigStat.size),
-            mtimeMs: Number(fdBigStat.mtimeMs),
-            mode: Number(fdBigStat.mode),
-        }
-    }
-    const stat = fs.fstatSync(fd)
-    if (!stat.isFile()) {
+    // [INVARIANT] Always read 64-bit bigint fstat so callers record (ino, dev) on cold POSIX reads too,
+    // and pair pre-open lstat dev/ino on platforms where O_NOFOLLOW is a no-op (win32).
+    const fdBigStat = fs.fstatSync(fd, { bigint: true })
+    if (!fdBigStat.isFile()) {
         throw new Error(`Refusing to read non-regular config file: ${filePath}`)
     }
-    return { size: stat.size, mtimeMs: stat.mtimeMs, mode: stat.mode }
+    if (
+        preBigStat !== undefined &&
+        (fdBigStat.dev !== preBigStat.dev || fdBigStat.ino !== preBigStat.ino)
+    ) {
+        throw new Error(
+            `Refusing to read config file changed during open (TOCTOU symlink/file swap): ${filePath}`
+        )
+    }
+    return {
+        size: Number(fdBigStat.size),
+        mtimeMs: Number(fdBigStat.mtimeMs),
+        mode: Number(fdBigStat.mode),
+        ino: fdBigStat.ino,
+        dev: fdBigStat.dev,
+    }
 }
 
 /**

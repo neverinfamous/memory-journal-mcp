@@ -47,6 +47,9 @@ function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoP
             throw new Error(`Unsafe ${label} rejected.`)
         }
         const trimmed = val.trim()
+        if (trimmed !== '' && !isSafeCliPath(val)) {
+            throw new Error(`Unsafe ${label} rejected.`)
+        }
         return trimmed !== '' ? trimmed : undefined
     }
     const rawCfgDb =
@@ -69,7 +72,7 @@ function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoP
             const rawPath = val['path']
             if (rawPath.length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(rawPath)) continue
             const p = rawPath.trim()
-            if (p === '' || !isSafeCliPath(p)) continue
+            if (p === '' || !isSafeCliPath(rawPath)) continue
             const resolved = path.resolve(path.dirname(cfgFile), p)
             if (!isValidProjectPath(resolved) || hasSymlinkAncestorSync(resolved, ancestorCache)) continue
             let repoStat: fs.Stats | undefined
@@ -102,7 +105,7 @@ function createExistingWorkspaceLookup(
         for (;;) {
             const { runs, total } = adapter.listAuditRuns({ workspaceId: ws, limit: 500, offset })
             for (const r of runs) {
-                keys.add(`${r.auditKind}\0${r.headSha}`)
+                keys.add(`${r.auditKind}\0${r.headSha.toLowerCase()}`)
                 if (r.entryId !== null) entryIds.add(r.entryId)
             }
             offset += runs.length
@@ -301,14 +304,15 @@ async function collectCandidates(
         }
         const existing = getExisting(item.ws)
         for (const auditKind of item.mappedKinds) {
-            if (existing.entryIds.has(item.entry.id) || existing.keys.has(`${auditKind}\0${verifiedSha}`)) {
+            const lowerSha = verifiedSha.toLowerCase()
+            if (existing.entryIds.has(item.entry.id) || existing.keys.has(`${auditKind}\0${lowerSha}`)) {
                 skipped.push({
                     entryId: item.entry.id,
                     reason: `Already recorded (${auditKind} @ ${verifiedSha.slice(0, 8)})`,
                 })
                 continue
             }
-            existing.keys.add(`${auditKind}\0${verifiedSha}`)
+            existing.keys.add(`${auditKind}\0${lowerSha}`)
             candidates.push({
                 entryId: item.entry.id,
                 workspaceId: item.ws,
@@ -328,6 +332,71 @@ async function collectCandidates(
         }
     }
     return { candidates, skipped }
+}
+
+function applyBackfillCandidates(
+    adapter: DatabaseAdapter,
+    candidates: CandidateBackfillRun[],
+    skipped: Array<{ entryId: number; reason: string }>
+): number[] {
+    const insertedIds: number[] = []
+    adapter.executeInTransaction(() => {
+        const getTxExisting = createExistingWorkspaceLookup(adapter)
+        for (const c of candidates) {
+            const existing = getTxExisting(c.workspaceId)
+            const dedupeKey = `${c.auditKind}\0${c.headSha.toLowerCase()}`
+            if (existing.entryIds.has(c.entryId) || existing.keys.has(dedupeKey)) {
+                skipped.push({ entryId: c.entryId, reason: 'Already recorded (concurrent write)' })
+                continue
+            }
+            const rec = adapter.recordAuditRun({
+                workspaceId: c.workspaceId,
+                ...(c.projectNumber !== undefined ? { projectNumber: c.projectNumber } : {}),
+                auditKind: c.auditKind,
+                tier: c.tier,
+                scopePaths: c.scopePaths,
+                headSha: c.headSha,
+                passCount: c.passCount,
+                outcome: c.outcome,
+                entryId: c.entryId,
+                auditedAt: c.auditedAt,
+            })
+            // [INVARIANT] Deduplicate newly inserted candidates by (auditKind, headSha) only so
+            // multi-audit convergence entries record every mapped auditKind while existing.entryIds
+            // continues guarding against pre-existing DB rows.
+            existing.keys.add(dedupeKey)
+            insertedIds.push(rec.id)
+        }
+    })
+    return insertedIds
+}
+
+function writeBackfillSummary(
+    options: CliOptions,
+    candidates: CandidateBackfillRun[],
+    insertedIds: number[],
+    skipped: Array<{ entryId: number; reason: string }>
+): void {
+    const summary = {
+        mode: options.apply ? 'applied' : 'dry-run',
+        candidateCount: candidates.length,
+        insertedCount: insertedIds.length,
+        skippedCount: skipped.length,
+        candidates,
+        skipped,
+    }
+    if (options.json) {
+        process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
+        return
+    }
+    process.stdout.write(
+        `[${summary.mode}] candidates=${String(candidates.length)} inserted=${String(insertedIds.length)} skipped=${String(skipped.length)}\n`
+    )
+    for (const c of candidates) {
+        process.stdout.write(
+            `  - entry=#${String(c.entryId)} ws=${stripAnsiAndControlChars(c.workspaceId, { preserveNewlines: false })} kind=${c.auditKind} (${c.tier}) sha=${c.headSha.slice(0, 8)} at=${stripAnsiAndControlChars(c.auditedAt, { preserveNewlines: false })}\n`
+        )
+    }
 }
 
 export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<void> {
@@ -361,75 +430,8 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
     }
     try {
         const { candidates, skipped } = await collectCandidates(adapter, repoPaths, options)
-        const insertedIds: number[] = []
-        if (options.apply) {
-            adapter.executeInTransaction(() => {
-                const seenKeysByWs = new Map<string, { keys: Set<string>; entryIds: Set<number> }>()
-                const getTxExisting = (ws: string): { keys: Set<string>; entryIds: Set<number> } => {
-                    let existing = seenKeysByWs.get(ws)
-                    if (existing !== undefined) return existing
-                    const keys = new Set<string>()
-                    const entryIds = new Set<number>()
-                    let offset = 0
-                    while (true) {
-                        const res = adapter.listAuditRuns({ workspaceId: ws, limit: 500, offset })
-                        if (res.runs.length === 0) break
-                        for (const r of res.runs) {
-                            keys.add(`${r.auditKind}:${r.headSha.toLowerCase()}`)
-                            if (r.entryId !== null) entryIds.add(r.entryId)
-                        }
-                        offset += res.runs.length
-                        if (offset >= res.total) break
-                    }
-                    existing = { keys, entryIds }
-                    seenKeysByWs.set(ws, existing)
-                    return existing
-                }
-                for (const c of candidates) {
-                    const existing = getTxExisting(c.workspaceId)
-                    const dedupeKey = `${c.auditKind}:${c.headSha.toLowerCase()}`
-                    if (existing.entryIds.has(c.entryId) || existing.keys.has(dedupeKey)) {
-                        skipped.push({ entryId: c.entryId, reason: 'Already recorded (concurrent write)' })
-                        continue
-                    }
-                    const rec = adapter.recordAuditRun({
-                        workspaceId: c.workspaceId,
-                        ...(c.projectNumber !== undefined ? { projectNumber: c.projectNumber } : {}),
-                        auditKind: c.auditKind,
-                        tier: c.tier,
-                        scopePaths: c.scopePaths,
-                        headSha: c.headSha,
-                        passCount: c.passCount,
-                        outcome: c.outcome,
-                        entryId: c.entryId,
-                        auditedAt: c.auditedAt,
-                    })
-                    existing.entryIds.add(c.entryId)
-                    existing.keys.add(dedupeKey)
-                    insertedIds.push(rec.id)
-                }
-            })
-        }
-        const summary = {
-            mode: options.apply ? 'applied' : 'dry-run',
-            candidateCount: candidates.length,
-            insertedCount: insertedIds.length,
-            skippedCount: skipped.length,
-            candidates,
-            skipped,
-        }
-        if (options.json) {
-            process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
-        } else {
-            process.stdout.write(
-                `[${summary.mode}] candidates=${String(candidates.length)} inserted=${String(insertedIds.length)} skipped=${String(skipped.length)}\n`
-            )
-            for (const c of candidates) {
-                process.stdout.write(
-                    `  - entry=#${String(c.entryId)} ws=${stripAnsiAndControlChars(c.workspaceId, { preserveNewlines: false })} kind=${c.auditKind} (${c.tier}) sha=${c.headSha.slice(0, 8)} at=${stripAnsiAndControlChars(c.auditedAt, { preserveNewlines: false })}\n`
-                )
-            }
-        }
+        const insertedIds = options.apply ? applyBackfillCandidates(adapter, candidates, skipped) : []
+        writeBackfillSummary(options, candidates, insertedIds, skipped)
     } finally {
         adapter.close()
     }

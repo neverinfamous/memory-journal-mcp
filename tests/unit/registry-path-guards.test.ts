@@ -5,7 +5,8 @@ import * as path from 'node:path'
 import { Command } from 'commander'
 import { assertAdditionalTeamDbIsNotSymlink, buildServerOptions } from '../../src/cli/server-options-builder.js'
 import { projectCreateAction } from '../../src/cli/commands/project.js'
-import { createRegisterProjectFn } from '../../src/codemode/api/project-registry-ops.js'
+import { createRegisterProjectFn, createUpdateProjectFn } from '../../src/codemode/api/project-registry-ops.js'
+import { resolveRegistryConfigPath } from '../../src/utils/registry-config-file.js'
 import { serializeAuditMatchersCacheKey } from '../../src/utils/audit-profile-guards.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
 
@@ -163,6 +164,30 @@ describe('registry and additional team db guards', () => {
             const ctrlRes = await registerCtrl('demo', localTmpDir)
             expect(ctrlRes.success).toBe(false)
             expect(ctrlRes.error ?? '').toMatch(/config|control/i)
+        } finally {
+            fs.rmSync(localTmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('fails closed on control-char or overlong MEMORY_JOURNAL_CONFIG and positional registry paths', async () => {
+        expect(() => resolveRegistryConfigPath(undefined, { MEMORY_JOURNAL_CONFIG: '\r\n' })).toThrow(/control|unsafe|invalid/i)
+        expect(() => resolveRegistryConfigPath(undefined, { MEMORY_JOURNAL_CONFIG: ' '.repeat(4097) })).toThrow(/length|unsafe|invalid/i)
+
+        const localTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-reg-ctrl-'))
+        try {
+            const register = createRegisterProjectFn({ createEntry: async () => ({ success: true }) })
+            const regRes = await register('demo', `\r\n${localTmpDir}`)
+            expect(regRes.success).toBe(false)
+            expect(regRes.code).toBe('VALIDATION_ERROR')
+
+            const update = createUpdateProjectFn()
+            const updPadded = await update('demo', undefined, `\r\n${localTmpDir}`)
+            expect(updPadded.success).toBe(false)
+            expect(updPadded.code).toBe('VALIDATION_ERROR')
+
+            const updCtrlOnly = await update('demo', undefined, '\r\n')
+            expect(updCtrlOnly.success).toBe(false)
+            expect(updCtrlOnly.code).toBe('VALIDATION_ERROR')
         } finally {
             fs.rmSync(localTmpDir, { recursive: true, force: true })
         }

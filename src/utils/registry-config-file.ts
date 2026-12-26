@@ -4,12 +4,14 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { createRequire } from 'node:module'
 import {
+    MAX_CLI_PATH_LENGTH,
     assertSafeConfigAncestorDirsSync,
     assertSafeConfigWriteTargetSync,
     isSafeCliPath,
     readSafeRegularConfigTextSync,
     type ConfigFileStatSummary,
 } from './config-file-safety.js'
+import { PROJECT_KEY_CONTROL_CHAR_RE } from './project-registry-guards.js'
 import { isRecord } from './type-guards.js'
 import { logger } from './logger.js'
 import { ValidationError } from '../types/errors.js'
@@ -206,14 +208,14 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     }
     if (isMissingRegistryFileCached(resolved, now)) return undefined
     const hasNoFollow = (fs.constants.O_NOFOLLOW ?? 0) !== 0
-    const preStat =
-        hasNoFollow && preCached === undefined ? undefined : statSafeRegistryFile(resolved, now)
+    const didPreStat = !hasNoFollow || preCached !== undefined
+    const preStat = didPreStat ? statSafeRegistryFile(resolved, now) : undefined
     if (preStat !== undefined) {
         if (preCached?.parsed !== undefined && isSameCachedStat(preCached, preStat)) {
             preCached.checkedAtMs = now
             return preCached.parsed
         }
-    } else if (!hasNoFollow) {
+    } else if (didPreStat) {
         return undefined
     }
 
@@ -264,7 +266,8 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     setRegistryFileCacheEntry(resolved, {
         mtimeMs: statMtimeMs,
         size: stat.size,
-        ...(preStat !== undefined ? { ino: preStat.ino, dev: preStat.dev } : {}),
+        ino: preStat?.ino ?? stat.ino,
+        dev: preStat?.dev ?? stat.dev,
         checkedAtMs: now,
         parsed,
     })
@@ -417,9 +420,14 @@ export function resolveRegistryConfigPath(
         return path.resolve(configuredPath.trim())
     }
     const rawEnvPath = env['MEMORY_JOURNAL_CONFIG']
-    if (rawEnvPath !== undefined && rawEnvPath.trim() !== '') {
-        assertSafeRegistryConfigPath(rawEnvPath, 'MEMORY_JOURNAL_CONFIG')
-        return path.resolve(rawEnvPath.trim())
+    if (rawEnvPath !== undefined && rawEnvPath !== '') {
+        if (rawEnvPath.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(rawEnvPath)) {
+            assertSafeRegistryConfigPath(rawEnvPath, 'MEMORY_JOURNAL_CONFIG')
+        }
+        if (rawEnvPath.trim() !== '') {
+            assertSafeRegistryConfigPath(rawEnvPath, 'MEMORY_JOURNAL_CONFIG')
+            return path.resolve(rawEnvPath.trim())
+        }
     }
     return path.resolve(homeDir, '.gemini', 'config', 'memory-journal.config.json')
 }

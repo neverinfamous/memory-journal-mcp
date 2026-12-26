@@ -5,6 +5,7 @@ import {
     ResourceNotFoundError,
     ValidationError,
 } from '../../types/errors.js'
+import { AUDIT_PROFILE_SLUG_RE } from '../../utils/audit-profile-guards.js'
 import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import {
     assertMonotonicOutcomeCounts,
@@ -120,6 +121,7 @@ export class AuditRunsManager {
 
     private validateRecordAuditRunFields(input: RecordAuditRunInput): {
         workspaceId: string
+        auditKind: string
         trimmedHeadSha: string
         scopePathsJson: string
         auditedAt: string
@@ -134,8 +136,15 @@ export class AuditRunsManager {
         if (!/^[0-9a-f]{7,40}$/i.test(trimmedHeadSha)) {
             throw new ValidationError('head_sha must be a 7-40 character hexadecimal commit SHA.')
         }
-        if (input.auditKind.trim() === '') {
-            throw new ValidationError('audit_kind must be a non-empty string')
+        const trimmedAuditKind = input.auditKind.trim()
+        if (
+            trimmedAuditKind === '' ||
+            isForbiddenProjectKey(trimmedAuditKind) ||
+            !AUDIT_PROFILE_SLUG_RE.test(trimmedAuditKind)
+        ) {
+            throw new ValidationError(
+                'audit_kind must be a valid canonical slug (lowercase alphanumeric/hyphens).'
+            )
         }
         if (!VALID_AUDIT_TIERS.has(input.tier)) {
             throw new ValidationError('tier must be one of core, supplementary, or domain.')
@@ -158,6 +167,7 @@ export class AuditRunsManager {
         }
         return {
             workspaceId: input.workspaceId.trim(),
+            auditKind: trimmedAuditKind,
             trimmedHeadSha,
             scopePathsJson: JSON.stringify(normalizedScopePaths),
             auditedAt: normalizedAuditedAt,
@@ -165,7 +175,7 @@ export class AuditRunsManager {
     }
 
     recordAuditRun(input: RecordAuditRunInput): AuditRunRecord {
-        const { workspaceId, trimmedHeadSha, scopePathsJson, auditedAt } =
+        const { workspaceId, auditKind, trimmedHeadSha, scopePathsJson, auditedAt } =
             this.validateRecordAuditRunFields(input)
         const nativeDb = this.requireNativeDb()
         const openCounts = normalizeCountsInput(input.openCounts, true, 'open_counts')
@@ -197,7 +207,7 @@ export class AuditRunsManager {
                     .get(
                         workspaceId,
                         projectNumber,
-                        input.auditKind.trim(),
+                        auditKind,
                         input.tier,
                         scopePathsJson,
                         trimmedHeadSha.toLowerCase(),

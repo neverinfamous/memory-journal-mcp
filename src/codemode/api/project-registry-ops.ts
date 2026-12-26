@@ -4,7 +4,9 @@
 
 import { isRecord, safeString } from '../normalizers/shared-utils.js'
 import { writeProjectRegistryFile } from '../../utils/registry-config-file.js'
+import { MAX_CLI_PATH_LENGTH } from '../../utils/config-file-safety.js'
 import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
     isForbiddenProjectKey,
     isValidProjectPath,
 } from '../../utils/project-registry-guards.js'
@@ -121,7 +123,8 @@ export function createRegisterProjectFn(
     return async (...args: unknown[]): Promise<RegistryOpResult> => {
         const rawName = safeString(args[0] ?? '')
         const name = rawName.trim()
-        const absolutePath = safeString(args[1] ?? '').trim()
+        const rawPath = safeString(args[1] ?? '')
+        const absolutePath = rawPath.trim()
         const rawProjectNumber = args[2]
         const projectNumber =
             rawProjectNumber !== undefined && rawProjectNumber !== null
@@ -135,8 +138,8 @@ export function createRegisterProjectFn(
             return invalidRegistryNameError(rawName)
         }
         const effectiveRoots = resolveEffectiveAllowedRoots(allowedIoRoots, configOpts)
-        if (!isValidProjectPath(absolutePath, effectiveRoots)) {
-            return invalidRegistryPathError(absolutePath, ' Must be a local absolute path.')
+        if (!isValidProjectPath(rawPath, effectiveRoots)) {
+            return invalidRegistryPathError(rawPath, ' Must be a local absolute path.')
         }
 
         let configPath: string | undefined
@@ -187,6 +190,14 @@ export function createRegisterProjectFn(
     }
 }
 
+function isInvalidOptionalUpdatePath(rawPath: string | undefined, effectiveRoots: string[] | undefined): boolean {
+    if (rawPath === undefined || rawPath === '') return false
+    if (rawPath.trim() === '') {
+        return rawPath.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(rawPath)
+    }
+    return !isValidProjectPath(rawPath, effectiveRoots)
+}
+
 export function createUpdateProjectFn(
     allowedIoRoots?: string[],
     configOpts?: RegistryOpsConfig
@@ -196,7 +207,8 @@ export function createUpdateProjectFn(
         const name = rawName.trim()
         const rawNewName = typeof args[1] === 'string' ? args[1] : undefined
         const newName = rawNewName !== undefined && rawNewName.trim() !== '' ? rawNewName.trim() : undefined
-        const absolutePath = typeof args[2] === 'string' && args[2].trim() !== '' ? args[2].trim() : undefined
+        const rawPath = typeof args[2] === 'string' ? args[2] : undefined
+        const absolutePath = rawPath !== undefined && rawPath.trim() !== '' ? rawPath.trim() : undefined
         const rawProjectNumber = args[3]
         const projectNumber =
             rawProjectNumber !== undefined && rawProjectNumber !== null ? parsePositiveProjectNumber(rawProjectNumber) : undefined
@@ -211,8 +223,8 @@ export function createUpdateProjectFn(
             return Promise.resolve(registryFail('Invalid project name.', 'VALIDATION_ERROR', 'validation', true))
         }
         const effectiveRoots = resolveEffectiveAllowedRoots(allowedIoRoots, configOpts)
-        if (absolutePath !== undefined && !isValidProjectPath(absolutePath, effectiveRoots)) {
-            return Promise.resolve(invalidRegistryPathError(absolutePath))
+        if (isInvalidOptionalUpdatePath(rawPath, effectiveRoots)) {
+            return Promise.resolve(invalidRegistryPathError(rawPath ?? ''))
         }
 
         let loaded: ReturnType<typeof readRegistryConfig>
