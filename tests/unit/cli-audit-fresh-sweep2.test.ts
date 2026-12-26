@@ -59,6 +59,8 @@ describe('CLI Audit Fresh Sweep 2 Regressions', () => {
         const tmpDir = path.join(os.tmpdir(), `mj-cli-sweep2-${crypto.randomUUID()}`)
         fs.mkdirSync(tmpDir, { recursive: true })
         const dbPath = path.join(tmpDir, 'test.db')
+        const cfgPath = path.join(tmpDir, 'empty-config.json')
+        fs.writeFileSync(cfgPath, '{}', 'utf8')
         const scriptPath = path.join(tmpDir, 'fail.js')
         fs.writeFileSync(
             scriptPath,
@@ -88,6 +90,7 @@ describe('CLI Audit Fresh Sweep 2 Regressions', () => {
                 scriptPath,
                 {
                     db: dbPath,
+                    config: cfgPath,
                     json: false,
                     workspace: 'memory-journal-mcp',
                 },
