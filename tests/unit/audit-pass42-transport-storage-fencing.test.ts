@@ -22,7 +22,7 @@ vi.mock('node:dns', async (importOriginal) => {
         ...orig,
         promises: {
             ...orig.promises,
-            lookup: vi.fn().mockResolvedValue([{ address: '203.0.113.1', family: 4 }]),
+            lookup: vi.fn().mockResolvedValue([{ address: '93.184.216.34', family: 4 }]),
         },
     }
 })
@@ -228,7 +228,8 @@ describe('Pass 42 Security Audit — Transport, SSRF, Storage, Audit & Fencing',
         expect(isPrivateOrLoopbackAddress('2001:0000::1')).toBe(true)
         expect(isPrivateOrLoopbackAddress('224.0.0.1')).toBe(true)
         expect(isPrivateOrLoopbackAddress('240.0.0.1')).toBe(true)
-        expect(isPrivateOrLoopbackAddress('203.0.113.1')).toBe(false)
+        expect(isPrivateOrLoopbackAddress('203.0.113.1')).toBe(true)
+        expect(isPrivateOrLoopbackAddress('93.184.216.34')).toBe(false)
 
         mockJsonDiscovery({ issuer: 'https://auth.example.com', token_endpoint: 'http://127.0.0.1/token' })
         const discovery = new AuthorizationServerDiscovery({ authServerUrl: 'https://auth.example.com' })
