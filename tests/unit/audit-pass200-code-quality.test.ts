@@ -183,4 +183,26 @@ describe('Pass 200 code-quality audit regressions (M1-M6)', () => {
             )
         ).toThrow(ValidationError)
     })
+
+    it('recordAuditRun Code Mode guard rejects scope_paths exceeding MAX_SCOPE_PATHS (200)', () => {
+        const tooMany = Array.from({ length: 201 }, (_, i) => `src/f${String(i)}.ts`)
+        const blocked = applyStalenessRepoInterception(
+            'recordAuditRun',
+            [{ workspace_id: 'sample-repo', scope_paths: tooMany }],
+            false
+        )
+        expect(blocked).toBeDefined()
+        const msg = JSON.stringify(blocked)
+        expect(msg).toContain('AUTONOMOUS HEALING')
+        expect(msg).toContain('200')
+
+        const exactLimit = Array.from({ length: 200 }, (_, i) => `src/f${String(i)}.ts`)
+        expect(
+            applyStalenessRepoInterception(
+                'recordAuditRun',
+                [{ workspace_id: 'sample-repo', scope_paths: exactLimit }],
+                false
+            )
+        ).toBeUndefined()
+    })
 })

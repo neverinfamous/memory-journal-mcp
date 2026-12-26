@@ -8,6 +8,7 @@ import {
     getActiveProjectRegistry,
     hasActiveProjectRegistry,
 } from '../worker/registry-state.js'
+import { MAX_SCOPE_PATHS } from '../../handlers/tools/audit-trust-paths.js'
 import { isRecord } from './shared-utils.js'
 
 const STALENESS_REPO_KEYS = [
@@ -215,6 +216,13 @@ function normalizeAuditTrustArgs(
         normalizeAuditKindSlug(obj)
     }
     if (RECORD_AUDIT_RUN_METHODS.has(methodName)) {
+        const rawScopePaths = obj['scope_paths'] ?? obj['scopePaths']
+        if (Array.isArray(rawScopePaths) && rawScopePaths.length > MAX_SCOPE_PATHS) {
+            return stalenessRepoErr(
+                `🛠️ AUTONOMOUS HEALING: record_audit_run scope_paths has ${String(rawScopePaths.length)} entries, exceeding the maximum of ${String(MAX_SCOPE_PATHS)}.`,
+                `Use compact directory scopes (e.g. ['bin', 'proxy', 'scripts', 'src']) for full-repo audits exceeding ${String(MAX_SCOPE_PATHS)} files.`
+            )
+        }
         if (typeof obj['outcome'] === 'string') {
             const normalizedOutcome = obj['outcome'].trim().toLowerCase()
             if (INVALID_AUDIT_OUTCOME_ALIASES.has(normalizedOutcome)) {
@@ -268,7 +276,19 @@ export function applyStalenessRepoInterception(
         AUDIT_KIND_METHODS.has(methodName) && hasOwnDefinedKey(rawTarget, AUDIT_KIND_SLUG_KEYS)
     const needsOutcomeCheck =
         RECORD_AUDIT_RUN_METHODS.has(methodName) && typeof rawTarget['outcome'] === 'string'
-    if (!needsRepoCheck && !needsAuditTrustMutate && !needsAuditKindCheck && !needsOutcomeCheck) {
+    const needsScopePathsCheck =
+        RECORD_AUDIT_RUN_METHODS.has(methodName) &&
+        ((Array.isArray(rawTarget['scope_paths']) &&
+            rawTarget['scope_paths'].length > MAX_SCOPE_PATHS) ||
+            (Array.isArray(rawTarget['scopePaths']) &&
+                rawTarget['scopePaths'].length > MAX_SCOPE_PATHS))
+    if (
+        !needsRepoCheck &&
+        !needsAuditTrustMutate &&
+        !needsAuditKindCheck &&
+        !needsOutcomeCheck &&
+        !needsScopePathsCheck
+    ) {
         return undefined
     }
     const obj = targetIdx === 0 && alreadyCloned ? rawTarget : { ...rawTarget }
