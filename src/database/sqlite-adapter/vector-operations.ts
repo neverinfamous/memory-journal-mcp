@@ -218,6 +218,7 @@ export class VectorOperations {
                 .get(BigInt(entryId))
             if (!row) return null
             const count = Math.floor(row.embedding.byteLength / Float32Array.BYTES_PER_ELEMENT)
+            // [INVARIANT] Unaligned SQLite BLOB `Buffer` views throw `RangeError` in `new Float32Array(...)`, requiring the aligned slice copy fallback.
             if (row.embedding.byteOffset % Float32Array.BYTES_PER_ELEMENT === 0) {
                 return new Float32Array(row.embedding.buffer, row.embedding.byteOffset, count)
             }

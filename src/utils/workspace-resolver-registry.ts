@@ -148,7 +148,7 @@ export function loadProjectRegistryFromConfig(): Record<string, ProjectRegistryE
 /**
  * Resolve a project number from the registry entry whose path contains `cwd`.
  * Pass `registryOverride` to resolve against an explicit registry; without it the global
- * config file is read, and that read is skipped under test runners so unit tests stay hermetic.
+ * config file is read, and that read is skipped under test runners and when `networkTransport` is active.
  */
 export function resolveProjectNumberFromPath(
     cwd: string,

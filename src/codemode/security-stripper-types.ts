@@ -1,3 +1,8 @@
+/**
+ * Shared delimiter/ASI state frames and depth-tuple matching helpers for `security-stripper`.
+ * [BOUNDARY] Worker-thread safe: zero host or npm imports.
+ */
+
 import { type AsyncBodyTracker, createAsyncBodyTracker } from './security-stripper-async.js'
 
 export interface BraceFrame {

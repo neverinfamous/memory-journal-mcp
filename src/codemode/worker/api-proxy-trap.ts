@@ -263,6 +263,7 @@ function buildRootProxyHandler(
             return [...rootOwnKeys]
         },
         preventExtensions(target): boolean {
+            // [INVARIANT] Materialize missing `rootOwnKeys` before `Object.freeze(target)` to satisfy ES Proxy `preventExtensions`/`ownKeys` invariants.
             for (const key of rootOwnKeys) {
                 if (!Object.hasOwn(target, key)) {
                     Object.defineProperty(target, key, {

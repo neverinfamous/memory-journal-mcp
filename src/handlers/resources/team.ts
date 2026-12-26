@@ -78,6 +78,7 @@ export function enforceTeamResourceRbac(context: ResourceContext, wsId: string):
     )
 }
 
+// [INVARIANT] `teamDb === undefined` skips RBAC (caller opted out of team checks); `teamDb === null` fails closed with ResourceNotFound (unconfigured team DB).
 export function enforceTeamSubscriptionRbacOrThrow(
     capabilities: InternalResourceDef['capabilities'],
     teamDb: IDatabaseAdapter | null | undefined,

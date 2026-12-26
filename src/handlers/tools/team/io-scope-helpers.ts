@@ -1,5 +1,5 @@
 /**
- * Scope and external-file helpers for Team IO Tools (`team_import_markdown`, `team_import_external`).
+ * Scope and external-file helpers for Team IO Tools (`team_import_markdown`, `team_import_external`, `team_export_markdown`).
  */
 
 import * as fs from 'node:fs/promises'

@@ -159,6 +159,7 @@ export class PullRequestsManager {
     }
 
     private static isCopilotAuthor(login: string, userType?: string | null): boolean {
+        // [BOUNDARY] Reject non-'bot' `userType` values so human logins matching `COPILOT_BOT_PATTERNS` are not misclassified.
         if (userType !== undefined && userType !== null && userType.toLowerCase() !== 'bot') {
             return false
         }

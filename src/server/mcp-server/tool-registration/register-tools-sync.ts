@@ -1,6 +1,5 @@
 /**
  * Briefing & live handler config sync cache for registered MCP tool execution.
- * Extracted from `register-tools.ts` to keep both modules below the 470-line watch threshold.
  */
 
 import type { ToolHandlerConfig } from '../../../types/index.js'

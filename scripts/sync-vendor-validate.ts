@@ -1,6 +1,5 @@
 /**
  * Specifier classification and library validation helpers for `sync-vendor.ts`.
- * Extracted to keep `sync-vendor.ts` well below the 470-line watch threshold.
  */
 
 import { lstatSync, readFileSync } from 'node:fs';

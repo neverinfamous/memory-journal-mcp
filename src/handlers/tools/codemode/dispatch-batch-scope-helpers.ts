@@ -1,6 +1,5 @@
 /**
  * Per-item scope normalization helpers for Code Mode batch dispatch.
- * Extracted from `dispatch-batch-scope.ts` to keep both modules well below the 500-line ceiling.
  */
 
 import type { ToolContext } from '../../../types/index.js'

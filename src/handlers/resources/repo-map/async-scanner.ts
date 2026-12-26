@@ -108,6 +108,8 @@ export async function resolveSafeSubpathAsync(
 
 /**
  * Safely read at most `maxBytes` asynchronously from a non-symlink regular file within `canonicalRoot`.
+ * [BOUNDARY] Re-checks `isSecretFileName` and `hasRestrictedSegments` after `realpath` before `O_NOFOLLOW` open
+ * to block symlink-to-secret/ignored-dir escapes (`lstat` complements `O_NOFOLLOW`, which is a no-op on `win32`).
  */
 export async function readSmallRegularFileAsync(
     canonicalRoot: string,

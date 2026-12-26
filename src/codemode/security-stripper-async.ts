@@ -2,7 +2,8 @@
  * Async-body lexical tracking for `security-stripper-state.ts`.
  * Distinguishes async functions/arrows (where `await` is an operator) from
  * non-async functions/arrows/methods/static-blocks (where `await` is a strict-mode identifier).
- * Worker-thread safe (zero npm imports).
+ * [BOUNDARY] Worker-thread safe (zero npm imports).
+ * [INVARIANT] `pendingAsyncMode` transitions `none` -> `arrow_or_fn` -> `fn_only`; `pushesNonAsyncParam` pushes a temporary non-async scope for parameter defaults.
  */
 
 import { ASYNC_LINE_CONTINUATION_TOKENS } from './security-stripper-continuation.js'

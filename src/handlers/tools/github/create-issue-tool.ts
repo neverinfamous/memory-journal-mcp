@@ -67,6 +67,7 @@ type CreatedGitHubIssue = NonNullable<
     Awaited<ReturnType<NonNullable<ToolContext['github']>['createIssue']>>
 >
 
+// [SIDE-EFFECT] Asymmetric two-phase outbox compensation: deletes the entry on thrown error, or retains it stamped `[FAILED]` on falsy return.
 async function dispatchCreateIssueOnGitHub(
     db: ToolContext['db'],
     input: CreateIssueInput,

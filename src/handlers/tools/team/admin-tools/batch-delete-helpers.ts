@@ -1,8 +1,8 @@
 /**
  * Team Admin Batch Helpers
  *
- * Validation, ownership filtering, and vector cleanup used by team_batch_update_entries
- * and team_batch_delete_entries.
+ * Validation, ownership filtering, vector cleanup, and `executeTeamBatchDelete` execution flow used by
+ * `team_batch_update_entries` and `team_batch_delete_entries`.
  */
 
 import type { z } from 'zod'

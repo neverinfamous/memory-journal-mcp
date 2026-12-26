@@ -173,7 +173,6 @@ export function formatOAuthError(error: unknown): {
         }
     }
 
-    // Generic error
     return {
         status: 500,
         body: {

@@ -148,7 +148,7 @@ function normalizeSingleFtsToken(
 }
 
 /**
- * Rigorous FTS5 Query Sanitization
+ * FTS5 query sanitizer preserving quoted phrases, splitting compound delimiters, and stripping dangling operators/`NEAR`.
  */
 export function sanitizeFtsQuery(query: string): string {
     if (!query) return ''

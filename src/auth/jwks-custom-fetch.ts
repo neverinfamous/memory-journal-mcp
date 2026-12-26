@@ -222,7 +222,7 @@ export function createPinnedJwksFetch(options?: PinnedJwksFetchOptions): typeof 
                   : input.url
         const preResolved = await assertSafeJwksUri(urlStr)
 
-        // Preserve mocked `globalThis.fetch` in unit tests without bypassing assertSafeJwksUri.
+        // [BOUNDARY] Preserve mocked `globalThis.fetch` in unit tests after assertSafeJwksUri; skips DNS pinning and loopback plaintext checks.
         if (
             (process.env['NODE_ENV'] === 'test' || Boolean(process.env['VITEST'])) &&
             globalThis.fetch !== NATIVE_FETCH

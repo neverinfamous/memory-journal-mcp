@@ -1,6 +1,5 @@
 /**
  * Pure validation, normalization, and row-mapping helpers for `audit_runs`.
- * Extracted from `audit-runs.ts` to keep both modules well below the 500-line ceiling.
  */
 
 import { ValidationError } from '../../types/errors.js'

@@ -118,7 +118,6 @@ export function createBatchProgressReporter(
 
     return async (current: number, message?: string) => {
         if (!Number.isFinite(current) || current <= lastReported) return
-        // Report progress at throttle intervals or at completion
         if (current - lastReported >= safeThrottle || current >= total) {
             const isComplete = current >= total
             if (scale !== undefined) {

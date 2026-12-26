@@ -52,7 +52,7 @@ export function fenceGitHubPullRequestSummary<
     }
 }
 
-/** Fence remote fields on full pull request detail payloads (body is truncated before call). */
+/** Fence header/metadata fields on full pull request detail payloads (caller truncates and fences `body` separately afterward). */
 export function fenceGitHubPullRequestDetails<
     T extends {
         title: string

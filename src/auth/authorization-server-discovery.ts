@@ -46,11 +46,11 @@ export class AuthorizationServerDiscovery {
 
     private cachedMetadata: AuthorizationServerMetadata | null = null
     private cacheExpiry = 0
+    // [INVARIANT] `clearCache()` bumps `cacheEpoch` so an in-flight `discover()` cannot write stale metadata back.
     private cacheEpoch = 0
     private inFlightDiscover: Promise<AuthorizationServerMetadata> | null = null
 
     constructor(config: AuthServerDiscoveryConfig) {
-        // Normalize URL (remove trailing slash)
         this.authServerUrl = config.authServerUrl.replace(/\/+$/, '')
         this.cacheTtl = config.cacheTtl ?? 3600
         this.timeout = config.timeout ?? 5000

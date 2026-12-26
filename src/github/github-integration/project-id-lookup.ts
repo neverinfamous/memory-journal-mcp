@@ -146,7 +146,7 @@ async function probeProjectIdSource(
 
 /**
  * Lightweight `{ id }`-only project lookup across user/repository/organization sources,
- * checking `kanban:` cache first to avoid fetching full Kanban board payloads when only `id` is needed.
+ * checking `project-id:` cache first and then `kanban:` cache before issuing GraphQL queries.
  */
 export async function fetchProjectIdFromSources(
     client: GitHubClient,

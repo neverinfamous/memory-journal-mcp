@@ -173,6 +173,7 @@ export async function fetchCommits(
         input.techDebtAudit === true ||
         input.scope !== undefined
     const maxCount = input.maxCount ?? 50
+    // [INVARIANT] Semantic post-filters (`sortBy: 'impact'`, `techDebtAudit`, `scope`) scan only the newest `Math.max(500, maxCount)` commits.
     const fetchLimit = needsPostProcessing ? Math.max(500, maxCount) : maxCount
     const useInlineNumstat = input.summary !== true
     const cliArgs: CliArgs = {

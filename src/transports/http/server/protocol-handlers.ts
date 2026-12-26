@@ -46,8 +46,8 @@ export function registerMcpProtocolRoutes(
 
     // checkRateLimit is app middleware in http-transport.ts, installed before these routes.
     // Calling it again here would consume two tokens for every request.
-    /* codeql[js/missing-rate-limiting] */ app.get('/mcp', handleStatefulGet)
-    /* codeql[js/missing-rate-limiting] */ app.get('/sse', handleStatefulGet)
+    /* codeql[js/missing-rate-limiting] -- checkRateLimit app middleware in http-transport.ts runs before GET /mcp */ app.get('/mcp', handleStatefulGet)
+    /* codeql[js/missing-rate-limiting] -- checkRateLimit app middleware in http-transport.ts runs before GET /sse */ app.get('/sse', handleStatefulGet)
 
     const handlePost = createPostHandler(
         state,
@@ -56,9 +56,9 @@ export function registerMcpProtocolRoutes(
         statelessMcpHandler
     )
 
-    /* codeql[js/missing-rate-limiting] */ app.post('/mcp', handlePost)
-    /* codeql[js/missing-rate-limiting] */ app.post('/sse', handlePost)
-    /* codeql[js/missing-rate-limiting] */ app.post('/messages', handlePost)
+    /* codeql[js/missing-rate-limiting] -- checkRateLimit app middleware in http-transport.ts runs before POST /mcp */ app.post('/mcp', handlePost)
+    /* codeql[js/missing-rate-limiting] -- checkRateLimit app middleware in http-transport.ts runs before POST /sse */ app.post('/sse', handlePost)
+    /* codeql[js/missing-rate-limiting] -- checkRateLimit app middleware in http-transport.ts runs before POST /messages */ app.post('/messages', handlePost)
 
     const handleDelete = createDeleteHandler(state, verifySessionOwner)
     // codeql[js/missing-rate-limiting] -- per-IP checkRateLimit app middleware (http-transport.ts) covers DELETE /mcp unless enableRateLimit is false.

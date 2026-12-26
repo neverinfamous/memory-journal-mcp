@@ -279,7 +279,7 @@ export function computeDigest(db: Database, workspaceId = 'default'): DigestSnap
     }
 }
 
-// Snapshot Persistence (operates directly on Database for SqliteAdapter wiring)
+// Snapshot Persistence (operates directly on Database for DatabaseAdapter wiring)
 
 /**
  * Encode the workspace into the snapshot_type key so one workspace's snapshots are never

@@ -1,3 +1,8 @@
+/**
+ * Ternary scope tracking and concise-arrow pruning for `security-stripper-async.ts`.
+ * [BOUNDARY] Worker-thread safe: zero host or npm imports.
+ */
+
 import type { AsyncBodyTracker } from './security-stripper-async.js'
 
 export interface TernaryScopeFrame {

@@ -236,6 +236,7 @@ function tryFastItemCanonicalWorkspace(
     return true
 }
 
+// [BOUNDARY] `tryFastItemCanonicalWorkspace` bails out on aliases, repo keys, nested containers, or IO path keys so mixed-workspace batches fail closed into full scanning.
 function appendArrayItemWorkspaces(
     items: readonly unknown[],
     config: ToolContext['config'],

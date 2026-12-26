@@ -36,7 +36,6 @@ export type ProjectArrayItem = ProjectInfo & { name: string; projectNumber?: num
  */
 export type ToolDispatcher = (name: string, args: unknown) => Promise<unknown>
 
-/** Type alias for group API record */
 export type GroupApiRecord = Record<string, (...args: unknown[]) => Promise<unknown>>
 
 /** Supplies the live project registry from server config (ToolContext / ConfigManager). */

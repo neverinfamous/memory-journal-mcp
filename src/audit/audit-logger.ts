@@ -245,7 +245,6 @@ export class AuditLogger {
      * @param count Maximum number of entries to return (default 50)
      */
     async recent(count: number = DEFAULT_RECENT_COUNT): Promise<AuditEntry[]> {
-        // Stderr mode has no file to read from
         if (this.stderrMode || !Number.isFinite(count) || count <= 0) return []
         const safeCount = Math.floor(count)
         if (!Number.isSafeInteger(safeCount) || safeCount <= 0) return []

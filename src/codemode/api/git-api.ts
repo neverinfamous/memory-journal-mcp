@@ -94,7 +94,6 @@ export function applyGitInterceptions(
             }
         }
 
-        // Q/Query error interception for non-search tools
         if (
             methodName !== 'search_commits' &&
             methodName !== 'searchCommits' &&

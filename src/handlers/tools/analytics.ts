@@ -326,7 +326,7 @@ export function getAnalyticsTools(context: ToolContext): ToolDefinition[] {
             name: 'get_statistics',
             title: 'Get Statistics',
             description:
-                'Get journal statistics and analytics (Phase 2: includes project breakdown)',
+                'Get journal statistics and analytics, including optional project breakdown',
             group: 'analytics',
             inputSchema: GetStatisticsSchemaMcp,
             outputSchema: StatisticsOutputSchema,

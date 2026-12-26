@@ -255,6 +255,7 @@ if (alloyInfo && alloyInfo.state === 'running') {
         const loopedPaths = [];
         for (const [filePath, readBytes] of readBytesByPath) {
             const fileBytes = fileBytesByPath.get(filePath);
+            // [INVARIANT] On WSL2 9p mounts, read_bytes_total exceeding file_bytes_total indicates Alloy is looping on a rotated inode.
             if (fileBytes !== undefined && readBytes > fileBytes) {
                 loopedPaths.push(`${filePath}: read ${readBytes} > size ${fileBytes}`);
             }

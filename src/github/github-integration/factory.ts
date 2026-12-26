@@ -54,6 +54,5 @@ export function getGitHubIntegration(
         return instance
     }
 
-    // Fallback to non-pooled transient instances if no runtime is provided
     return new GitHubIntegration(resolvedDir, effectiveToken, disableLocalGit)
 }

@@ -138,6 +138,7 @@ export function standardizeStandardPrompts(ctx) {
       '**Use direct MCP tools exclusively.** Do NOT use Code Mode (`mj_execute_code`) for these tests. Code Mode tests are handled separately in the `codemode` track. If you must use a script to supplement a test, use a standard Node/shell script.'
     );
 
+    // [INVARIANT] Must run after applyStandardFixes* and injectPromptBoilerplate so matrix rows reflect final headings and are not overwritten.
     if (assignedTools.length > 0 && file.startsWith('test-tool-group-')) {
       fixedContent = syncToolGroupMatrix(fixedContent, assignedTools, eol);
     }

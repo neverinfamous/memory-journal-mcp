@@ -275,6 +275,7 @@ export class AliasManager {
             const aliasScopeClause = scoped
                 ? ' AND (aa.workspace_id IS NULL OR aa.workspace_id = ?)'
                 : ''
+            // [INVARIANT] `ORDER BY aa.workspace_id DESC LIMIT 1` relies on SQLite sorting non-NULL workspace IDs ahead of NULL so concrete workspace aliases override global ones.
             const updateSql = `UPDATE memory_journal
                  SET author = ?
                  WHERE deleted_at IS NULL${journalFilter}

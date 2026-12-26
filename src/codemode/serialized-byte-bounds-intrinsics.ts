@@ -1,6 +1,5 @@
 /**
  * Intrinsic prototype descriptor readers and primitive helpers for Code Mode serialized byte bounds.
- * Extracted from `serialized-byte-bounds.ts` to keep both modules well below the 500-line ceiling.
  */
 
 import * as utilTypes from 'node:util/types'

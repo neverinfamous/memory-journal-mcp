@@ -84,6 +84,7 @@ interface ResolvedCloseIssueRepo {
     github: NonNullable<ToolContext['github']>
 }
 
+// [SIDE-EFFECT] Asymmetric two-phase outbox compensation: deletes the entry on thrown error, or retains it stamped `[FAILED]` on falsy return.
 async function dispatchCloseIssueOnGitHub(
     db: ToolContext['db'],
     resolved: ResolvedCloseIssueRepo,

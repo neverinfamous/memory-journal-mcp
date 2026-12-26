@@ -1,5 +1,7 @@
 /**
  * Strict SQLite DDL allowlist validators for incoming backup verification.
+ * [BOUNDARY] Callers must pass comment-stripped SQL (`stripSqlComments`) into `isAllowedBackupVirtualTable`
+ * and `assertSafeTableAndIndexDdl`; `maskQuotedTokens` and the paren/keyword scanners do not strip SQL comments.
  */
 
 export function scanSqlQuotedSpan(sql: string, start: number, open: string): number {

@@ -53,6 +53,7 @@ const CODEMODE_HALLUCINATION_RULES = Object.entries(codemodeHallucinationFixes).
   good,
 ]);
 
+// [INTENT] Suites that intentionally retain invalid method names to test hallucination smoothing/discovery.
 const HALLUCINATION_TEST_ALLOWLIST = new Set([
   'test-cm-admin-batch.md',
   'test-cm-api-discovery.md',
@@ -105,6 +106,7 @@ export function standardizeCodemodePrompts(ctx) {
       fixedContent = fixedContent.replace(/project_number: pNum/g, 'name: pNum');
     }
 
+    // [INVARIANT] Normalize CRLF to LF strictly around applyCodemodeFixes1..3 so LF regexes match, then restore original EOL.
     const hadCrlf = content.includes('\r\n');
     if (hadCrlf) {
       fixedContent = fixedContent.replace(/\r\n/g, '\n');

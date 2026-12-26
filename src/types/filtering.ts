@@ -7,7 +7,7 @@
  */
 export type ToolGroup =
     | 'core' // Entry CRUD & session lifecycle: create_entry, get_entry_by_id, get_recent_entries, get_entry_history, list_tags, mark_anchors_stale
-    | 'search' // Search: search_entries, search_by_date_range, semantic_search, get_vector_index_stats, list_deleted_entries, cross_team_search
+    | 'search' // Search: search_entries, search_by_date_range, semantic_search, get_vector_index_stats, list_deleted_entries, cross_team_search, record_search_feedback
     | 'analytics' // Analytics: get_statistics, get_cross_project_insights
     | 'relationships' // Relationships: link_entries, unlink_entries, visualize_relationships
     | 'io' // IO: export_entries, export_markdown, import_markdown, import_external

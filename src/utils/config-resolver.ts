@@ -87,7 +87,6 @@ export class ConfigResolver {
                 }
                 // Highest-priority source wins (OS env > repo .env > repo secrets.env > global user config dir).
                 if (!Object.hasOwn(this.env, key)) {
-                    // Strip surrounding quotes
                     this.env[key] = val.replace(/^(["'])(.*)\1$/, '$2')
                 }
             }

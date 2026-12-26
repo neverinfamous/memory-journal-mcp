@@ -17,6 +17,7 @@ import { applyArgInterceptions } from './param-normalizer.js'
 import { markFreshNormalizedRecord } from './api/key-normalizer.js'
 import { checkSerializedByteLimit } from './serialized-byte-bounds.js'
 
+// [INVARIANT] Must stay in sync with worker `src/codemode/worker/execution-rpc-bridge.ts` (`MAX_CONCURRENT_RPC_CALLS`).
 export const MAX_CONCURRENT_RPC_CALLS = 32
 export const MAX_RPC_ARGS_BYTES = 5 * 1024 * 1024
 

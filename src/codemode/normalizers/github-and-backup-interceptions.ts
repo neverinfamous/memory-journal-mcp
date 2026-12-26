@@ -1,3 +1,9 @@
+/**
+ * GitHub and backup argument interceptions for Code Mode normalization.
+ * [INVARIANT] `conflictAwareAliases` deletes only `Object.is`-matching aliases so mismatched keys fail strict Zod checks;
+ * `splitOwnerRepoSlug` rejects Windows drive prefixes and backslashes.
+ */
+
 import { isRecord } from './shared-utils.js'
 import { applyBackupInterceptions } from './backup-interceptions.js'
 

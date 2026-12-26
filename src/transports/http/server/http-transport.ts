@@ -304,7 +304,6 @@ export class HttpTransport {
     /** Install per-IP rate limiting and its periodic cleanup timer. */
     private installRateLimiting(): void {
         if (this.config.enableRateLimit !== false) {
-            // [INVARIANT] Handle OPTIONS after CORS/rate-limiting and before auth so preflights succeed unauthenticated.
             this.app.use((req: Request, res: Response, next: () => void) => {
                 const result = checkRateLimit(req, this.config, this.rateLimitMap)
                 if (!result.allowed) {

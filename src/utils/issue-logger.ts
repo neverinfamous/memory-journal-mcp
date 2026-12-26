@@ -249,7 +249,7 @@ async function drainIssueQueue(): Promise<void> {
             await fh.close().catch(() => undefined)
         }
     } catch (e) {
-        // Fail silently so we don't crash the main process if logging fails
+        // Log sanitized error to stderr rather than rethrowing so logging failures do not crash the process.
         const safeErr = stripAnsiAndControlChars(
             sanitizeErrorForLogging(e instanceof Error ? e.message : String(e)),
             { preserveNewlines: false }

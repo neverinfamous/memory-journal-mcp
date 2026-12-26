@@ -373,6 +373,7 @@ function fuseHybridStoreResults(
 } {
     const ftsWeight = options.ftsWeight ?? 1.0
     const semanticWeight = options.semanticWeight ?? 1.0
+    // [INTENT] Halve FTS RRF weight on degraded OR-fallback (`fts_relaxed`) relative to exact FTS/semantic matches.
     const personalFtsWeight =
         personalStoreRes.ftsResults.matchStrategy === 'fts_relaxed' ? ftsWeight * 0.5 : ftsWeight
     const teamFtsWeight =

@@ -1,3 +1,9 @@
+/**
+ * Entry and search argument interceptions for Code Mode normalization.
+ * [INVARIANT] Preserves `deferTeamProjectCheck` ordering, enforces cross-project team flag-search restrictions,
+ * and copies on write before delegating to `applyBatchAndMutationInterceptions`.
+ */
+
 import { healIncludeArchivedField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
 import { isRecord } from './shared-utils.js'
 import {

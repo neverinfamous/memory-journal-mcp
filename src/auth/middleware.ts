@@ -186,7 +186,7 @@ async function handleAuthRequest(
  * 1. Skips authentication for GET/HEAD requests to exact OAuth/JWKS discovery endpoints and configured publicPaths
  * 2. Extracts Bearer token from Authorization header
  * 3. Validates the token using the TokenValidator
- * 4. Attaches validated claims to req.auth
+ * 4. Attaches `AuthInfo` to `req.auth` (raw claims and token go to `req.tokenClaims` and `req.accessToken`)
  * 5. Returns 401 with WWW-Authenticate header on failure
  */
 export function createAuthMiddleware(config: AuthMiddlewareConfig): RequestHandler {

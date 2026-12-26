@@ -39,8 +39,6 @@ import { getGitTools } from '../git.js'
 import { getBackupTools } from '../backup.js'
 import { getTeamTools } from '../team/index.js'
 
-// Singleton State & Caching
-
 let globalSandboxPool: ISandboxPool | null = null
 
 export function getSandboxPool(): ISandboxPool {

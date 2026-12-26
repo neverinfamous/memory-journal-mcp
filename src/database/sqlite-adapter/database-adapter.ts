@@ -150,6 +150,7 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
         return this.entriesMgr.updateEntry(id, updates)
     }
 
+    // [SIDE-EFFECT] Vector-delete failures do not roll back entry deletion; orphan vectors are reported via `warning`.
     deleteEntry(id: number, permanent = false, workspaceId?: string): { success: boolean; warning?: string } {
         return this.executeInTransaction(() => {
             const success = this.entriesMgr.deleteEntry(id, permanent, workspaceId)

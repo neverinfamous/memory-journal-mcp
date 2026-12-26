@@ -105,6 +105,7 @@ export async function resolveSafePublicDnsAddresses(
 /**
  * Validate a JWKS URI against protocol allowlist, explicit loopback exceptions,
  * private IP literals, and DNS-rebinding private/loopback answers.
+ * [BOUNDARY] Explicit loopback hosts return `undefined` without DNS resolution; callers must enforce HTTPS vs `allowPlaintextLoopback` separately.
  */
 export async function assertSafeJwksUri(
     jwksUri: string

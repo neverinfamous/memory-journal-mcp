@@ -135,7 +135,11 @@ export async function writeMetricsSnapshotFile(filePath: string, state: string):
     }
 }
 
-/** Reads a metrics snapshot without following symlinks, sweeping stale temp files and enforcing a 10 MB cap. */
+/**
+ * Reads a metrics snapshot without following symlinks and enforces a 10 MB cap.
+ * [SIDE-EFFECT] Sweeps stale `.tmp` files on read.
+ * [INVARIANT] On Win32 (`O_NOFOLLOW === 0`), compares `lstat` pre-stat `dev`/`ino` against `fstat` post-open to guard against TOCTOU swaps.
+ */
 export async function readMetricsSnapshotFile(filePath: string): Promise<string | undefined> {
     await cleanupStaleMetricsTempFiles(filePath)
     let preStat: { dev: bigint; ino: bigint } | undefined

@@ -291,6 +291,7 @@ export function trackVectorRead<T>(
         return Promise.reject(new Error(DISPOSED_MANAGER_ERROR))
     }
     const run = async (): Promise<T> => {
+        // [INVARIANT] Microtask yield ensures the returned promise binding is registered before `finally` runs (prevents TDZ on sync throw).
         await Promise.resolve()
         try {
             if (isDisposed()) {

@@ -265,6 +265,7 @@ async function provisionProjectNode(
             includeDraftIssues: false,
         })
         created = copyRes.copyProjectV2?.projectV2 ?? null
+        // [INVARIANT] `copyProjectV2` does not accept `repositoryId`, requiring a follow-up `LINK_PROJECT_TO_REPO_MUTATION` call.
         needsCopyRepoLink = created !== null && ids.repositoryId !== undefined
     } else {
         const createRes = await graphql<CreateProjectV2Response>(CREATE_PROJECT_V2_MUTATION, {

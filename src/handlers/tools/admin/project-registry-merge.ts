@@ -45,7 +45,7 @@ import {
 } from './project-read-tools.js'
 import type { UpdateProjectSchemaMcp } from './schemas.js'
 
-/** Rewrites/clears session defaults (including `workspace` / `defaultProject` aliases) that pointed at a renamed/deleted project. */
+/** Rewrites/clears config/briefing defaults (including `workspace` / `defaultProject` aliases) that pointed at a renamed/deleted project. */
 export function applyDefaultsChange(
     target: { defaultWorkspaceId?: string | undefined; defaultProjectNumber?: number | undefined },
     change: RegistryKeyChange | undefined

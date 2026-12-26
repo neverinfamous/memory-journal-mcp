@@ -43,6 +43,7 @@ export class InsightsManager {
                 'status' in error &&
                 (error.status === 403 || error.status === 404)
             ) {
+                // [SIDE-EFFECT] Negative-caches 403/404 responses (e.g., missing push/admin traffic permissions) as null for TRAFFIC_CACHE_TTL_MS.
                 this.client.setCache(cacheKey, null)
             }
             logger.error('Failed to get repo stats', {
@@ -94,6 +95,7 @@ export class InsightsManager {
                 'status' in error &&
                 (error.status === 403 || error.status === 404)
             ) {
+                // [SIDE-EFFECT] Negative-caches 403/404 responses (e.g., missing push/admin traffic permissions) as null for TRAFFIC_CACHE_TTL_MS.
                 this.client.setCache(cacheKey, null)
             }
             logger.error('Failed to get traffic data', {
@@ -135,6 +137,7 @@ export class InsightsManager {
                 'status' in error &&
                 (error.status === 403 || error.status === 404)
             ) {
+                // [SIDE-EFFECT] Negative-caches 403/404 responses (e.g., missing push/admin traffic permissions) as null for TRAFFIC_CACHE_TTL_MS.
                 this.client.setCache(cacheKey, null)
             }
             logger.error('Failed to get top referrers', {
@@ -177,6 +180,7 @@ export class InsightsManager {
                 'status' in error &&
                 (error.status === 403 || error.status === 404)
             ) {
+                // [SIDE-EFFECT] Negative-caches 403/404 responses (e.g., missing push/admin traffic permissions) as null for TRAFFIC_CACHE_TTL_MS.
                 this.client.setCache(cacheKey, null)
             }
             logger.error('Failed to get popular paths', {

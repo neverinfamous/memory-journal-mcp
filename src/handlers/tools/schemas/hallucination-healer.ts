@@ -125,8 +125,8 @@ function healTagsAndEntryType(obj: Record<string, unknown>): boolean {
 function healWorkspaceAndProjectContext(obj: Record<string, unknown>): boolean {
     const normalized = normalizeProjectFields(obj)
 
-    // Only infer workspace/project from environment/cwd for entry creation payloads;
-    // exclude ID-based mutations/reads and search queries from automatic CWD/keyword injection.
+    // Only infer workspace/project from MCP_WORKSPACE_ID and registered lookups (no CWD or keyword injection)
+    // for entry creation payloads; exclude ID-based mutations/reads and search queries.
     const isSearchOrIdTarget =
         'entry_id' in obj ||
         'entryId' in obj ||

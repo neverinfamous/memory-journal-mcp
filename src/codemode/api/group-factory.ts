@@ -48,7 +48,6 @@ export function toolNameToMethodName(toolName: string, groupName: string): strin
         }
     }
 
-    // Convert snake_case to camelCase
     return name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())
 }
 
@@ -160,7 +159,6 @@ export function createGroupApi(
         }
     }
 
-    // Add method aliases when agent healing is enabled
     const aliases = healingEnabled ? METHOD_ALIASES[groupName] : undefined
     if (aliases) {
         for (const [aliasName, canonicalName] of Object.entries(aliases)) {
@@ -170,7 +168,6 @@ export function createGroupApi(
         }
     }
 
-    // Add help() for discoverability
     api['help'] = (): Promise<{
         group: string
         methods: string[]

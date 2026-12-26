@@ -1,3 +1,9 @@
+/**
+ * Control-flag and scope alias conflict checks for Code Mode session execution.
+ * [INVARIANT] `CANONICAL_MUTATING_METHODS` must stay synchronized with every `readOnlyHint: false` MCP tool;
+ * conflicting control-flag or scope aliases fail closed.
+ */
+
 import { ValidationError } from '../../../types/errors.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'

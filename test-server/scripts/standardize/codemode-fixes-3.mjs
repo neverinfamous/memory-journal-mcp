@@ -1,5 +1,6 @@
 /**
- * Codemode standardization fixes (part 3) — dynamic-audit parity additions:
+ * Codemode standardization fixes (part 3):
+ * - test-git.md, test-cm-api-discovery.md, test-cm-team-vector-errors-part-2.md
  * - check_entry_staleness: transitions_only, summary, alias-conflict check
  * - get_consolidation_plan: anchorBacklog assertions
  * - update_project: empty audit_matchers: {} VALIDATION_ERROR check

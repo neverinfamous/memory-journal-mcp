@@ -233,6 +233,7 @@ export class ProjectsManager {
                 }
             `
 
+            // [INVARIANT] Invalidate `kanban:` both pre-mutation and in `finally` so stale boards are not served during or after failures.
             if (typeof this.client.invalidateCache === 'function') {
                 this.client.invalidateCache('kanban:')
             }
@@ -260,6 +261,7 @@ export class ProjectsManager {
             })
             return { success: false, error: errorMessage }
         } finally {
+            // [INVARIANT] Invalidate `kanban:` both pre-mutation and in `finally` so stale boards are not served during or after failures.
             if (typeof this.client.invalidateCache === 'function') {
                 this.client.invalidateCache('kanban:')
             }
@@ -285,6 +287,7 @@ export class ProjectsManager {
                 }
             `
 
+            // [INVARIANT] Invalidate `kanban:` both pre-mutation and in `finally` so stale boards are not served during or after failures.
             if (typeof this.client.invalidateCache === 'function') {
                 this.client.invalidateCache('kanban:')
             }
@@ -312,6 +315,7 @@ export class ProjectsManager {
             logger.error('Failed to add item to project', { module: 'GitHub', context: { projectId, contentId }, error: errorMessage })
             return { success: false, error: errorMessage }
         } finally {
+            // [INVARIANT] Invalidate `kanban:` both pre-mutation and in `finally` so stale boards are not served during or after failures.
             if (typeof this.client.invalidateCache === 'function') {
                 this.client.invalidateCache('kanban:')
             }
@@ -329,6 +333,7 @@ export class ProjectsManager {
         try {
             const mutation =
                 'mutation($projectId: ID!, $itemId: ID!) { deleteProjectV2Item(input: { projectId: $projectId, itemId: $itemId }) { deletedItemId } }'
+            // [INVARIANT] Invalidate `kanban:` both pre-mutation and in `finally` so stale boards are not served during or after failures.
             if (typeof this.client.invalidateCache === 'function') {
                 this.client.invalidateCache('kanban:')
             }

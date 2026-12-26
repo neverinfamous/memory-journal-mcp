@@ -1,3 +1,8 @@
+/**
+ * SQL literal masking and entry-table scope helpers for Code Mode validation.
+ * [BOUNDARY] Worker-thread safe: zero host or npm imports.
+ */
+
 export const ENTRY_TABLE_NAMES = new Set([
     'memory_journal',
     'entries',

@@ -21,7 +21,6 @@ import { computeMergedCompoundCursor } from './merge-cursors.js'
 import { sanitizeHighlightSnippet, type SearchHighlight } from './result-enrichment.js'
 import { Buffer } from 'node:buffer'
 
-// Helper for compound cursor encoding/decoding
 export function encodeCompoundCursor(personalCursor?: string, teamCursor?: string): string {
     return Buffer.from(JSON.stringify({ p: personalCursor, t: teamCursor })).toString('base64')
 }

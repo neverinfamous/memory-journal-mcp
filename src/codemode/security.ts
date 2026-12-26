@@ -143,8 +143,6 @@ export class CodeModeSecurityManager {
         clearInterval(this.cleanupInterval)
     }
 
-    // Code Validation
-
     /**
      * Validate code against all security policies.
      * Returns a ValidationResult with any violations found.
@@ -152,8 +150,6 @@ export class CodeModeSecurityManager {
     validateCode(code: string): ValidationResult {
         return validateSandboxCode(code, this.config)
     }
-
-    // Rate Limiting
 
     /**
      * Check if a client has exceeded the rate limit.
@@ -207,8 +203,6 @@ export class CodeModeSecurityManager {
             }
         }
     }
-
-    // Result Validation
 
     private checkPreSerializedBounds(result: unknown): {
         error?: string
@@ -315,8 +309,6 @@ export class CodeModeSecurityManager {
             errors,
         }
     }
-
-    // Accessors
 
     /** Get the current security configuration */
     getConfig(): Readonly<SecurityConfig> {

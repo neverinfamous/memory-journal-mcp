@@ -243,7 +243,7 @@ async function executeGetGitHubPr(context: ToolContext, params: unknown): Promis
             }
         }
 
-        // Clone PR and truncate BEFORE fencing to avoid slicing inside wrapper tags
+        // Clone PR header fields first; truncate body BEFORE fencing it to avoid slicing inside wrapper tags
         const safePr = fenceGitHubPullRequestDetails(pullRequest)
         const { body, bodyTruncated, bodyFullLength } = truncateItemBody(
             safePr.body,

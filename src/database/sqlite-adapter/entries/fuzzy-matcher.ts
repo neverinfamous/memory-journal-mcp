@@ -162,7 +162,7 @@ function rethrowUnlessMissingTable(error: unknown): void {
 export function findFuzzyMatches(token: string, vocabulary: string[], maxDistance = 2): { match: string; distance: number }[] {
     const t = token.toLowerCase()
     
-    // Don't try to fuzzy match very short tokens
+    // Tokens <= 3 chars produce excessive false positives at edit distance 2.
     if (t.length <= 3) return []
 
     const matches: { match: string; distance: number }[] = []

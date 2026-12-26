@@ -1,3 +1,9 @@
+/**
+ * Domain tool argument interceptions for Code Mode normalization.
+ * [INTENT] Chains staleness/repo, GitHub/backup, analytics, config, and entry-lookup normalizers in order.
+ * [INVARIANT] Propagates the shared `alreadyCloned` copy-on-write flag so callers never mutate input records in place.
+ */
+
 import { healIncludeArchivedField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
 import { unwrapAndNormalizeConfigLayers } from '../../handlers/tools/admin/update-configuration-preprocess.js'
 import { normalizeProjectAliases } from './project-alias-helpers.js'

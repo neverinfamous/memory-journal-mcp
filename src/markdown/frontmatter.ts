@@ -109,7 +109,7 @@ const FrontmatterSchema = z.object({
 export function serializeFrontmatter(data: FrontmatterData | null | undefined): string {
     if (!data || Object.keys(data).length === 0) return ''
 
-    // Create a plain object without circular reference risks
+    // Allowlist schema-defined frontmatter keys so unknown fields are omitted from JSON.stringify (shallow arrays are not cycle-checked).
     const cleanData: Partial<FrontmatterData> = {}
     if (data.mj_id !== undefined) cleanData.mj_id = data.mj_id
     if (data.entry_type !== undefined) cleanData.entry_type = data.entry_type
