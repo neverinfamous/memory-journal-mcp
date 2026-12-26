@@ -52,6 +52,7 @@ export const MergeTagsSchemaMcp = z.preprocess(
             project_number: relaxedNumber().optional(),
             workspace_id: z
                 .string()
+                .max(255)
                 .optional()
                 .describe('Workspace whose entries are retagged'),
         })

@@ -59,7 +59,7 @@ const RestoreEntryInputSchemaMcp = z.preprocess(
         .object({
             entry_id: relaxedNumber().optional(),
             project_number: relaxedNumber().optional(),
-            workspace_id: z.string().optional(),
+            workspace_id: z.string().max(255).optional(),
         })
         .loose()
 )
