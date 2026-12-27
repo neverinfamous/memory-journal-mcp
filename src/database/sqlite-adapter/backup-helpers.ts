@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { logger } from '../../utils/logger.js'
 import { assertNoPathTraversal } from '../../utils/security-utils.js'
+import { isWinReservedDeviceName } from '../../utils/path-safety.js'
 import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
 import type { IDatabaseConnection } from '../core/interfaces.js'
 import { hasSqlCipherKey } from './sqlcipher-key.js'
@@ -150,16 +151,13 @@ export async function writeVerifiedBackupFile(
 /** Control characters and Unicode line/paragraph separators disallowed in backup filenames */
 export const BACKUP_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
 
-const WIN_RESERVED_RESTORE_RE =
-    /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
-
 function hasUnsafeRestoreSegment(name: string): boolean {
     return (
         BACKUP_CONTROL_CHAR_RE.test(name) ||
         name.includes(':') ||
         /[. ]$/.test(name) ||
         /%(?:2f|5c|2e|00)/i.test(name) ||
-        WIN_RESERVED_RESTORE_RE.test(path.win32.basename(name))
+        isWinReservedDeviceName(path.win32.basename(name).trim())
     )
 }
 

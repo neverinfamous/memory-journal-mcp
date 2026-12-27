@@ -1,8 +1,8 @@
 import { ValidationError } from '../../../../types/errors.js'
+import { isWinReservedDeviceName } from '../../../../utils/path-safety.js'
 
 const CONTROL_CHARS_RE = /[\p{Cc}\u2028\u2029]/u
 const ENCODED_TRAVERSAL_RE = /%(?:2f|5c|2e|00)/i
-const WIN32_RESERVED_SEGMENT_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
 const ANCHOR_LINE_SUFFIX_RE = /(:L?\d+(?:[-:]L?\d+)?)$/i
 const MAX_ANCHOR_PATH_LEN = 500
 
@@ -53,7 +53,7 @@ export function normalizeSearchAnchorPath(raw: string): string {
 
     const segments = filePart.split('/')
     for (const seg of segments) {
-        if (seg === '' || seg === '.' || seg === '..' || /[. ]$/.test(seg) || WIN32_RESERVED_SEGMENT_RE.test(seg)) {
+        if (seg === '' || seg === '.' || seg === '..' || /[. ]$/.test(seg) || isWinReservedDeviceName(seg.trim())) {
             throw new ValidationError(`Invalid anchor_path segment: '${seg}'.`)
         }
     }

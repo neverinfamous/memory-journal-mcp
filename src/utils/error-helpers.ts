@@ -17,6 +17,7 @@ import {
     MAX_LOG_SCRUB_ARRAY_ITEMS,
     MAX_LOG_SCRUB_OBJECT_KEYS,
     MAX_LOG_SCRUB_TOTAL_NODES,
+    redactUrlPassword,
     type ScrubBudget,
     scrubBoundedLogString,
     tryResolveToJson,
@@ -86,7 +87,7 @@ function scrubDetailsValue(
     budget: ScrubBudget
 ): unknown {
     if (typeof value === 'string') {
-        return scrubBoundedLogString(value, sanitizeErrorForLogging).replace(HOST_FILESYSTEM_PATH_RE, '<sanitized_path>')
+        return sanitizeErrorMessageForResponse(value)
     }
     if (typeof value === 'function') return '[Function]'
     if (typeof value === 'bigint') return value.toString()
@@ -95,7 +96,10 @@ function scrubDetailsValue(
         return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
     }
     if (value instanceof URL) {
-        return scrubBoundedLogString(value.href, sanitizeErrorForLogging)
+        if (value.protocol === 'file:') {
+            return 'file://<sanitized_path>'
+        }
+        return sanitizeErrorMessageForResponse(redactUrlPassword(value))
     }
     if (seen.has(value)) return '[Circular]'
     if (depth >= MAX_ERROR_DETAILS_SCRUB_DEPTH || budget.count >= MAX_LOG_SCRUB_TOTAL_NODES) {
@@ -190,10 +194,7 @@ function formatUnknownHandlerError(err: unknown): ErrorResponse {
 
 function formatMcpErrorResponse(err: MemoryJournalMcpError): ErrorResponse {
     const response = err.toResponse()
-    response.error = scrubBoundedLogString(response.error, sanitizeErrorForLogging).replace(
-        HOST_FILESYSTEM_PATH_RE,
-        '<sanitized_path>'
-    )
+    response.error = sanitizeErrorMessageForResponse(response.error)
     const budget: ScrubBudget = { count: 0 }
     if (Array.isArray(response.aggregated_errors)) {
         response.aggregated_errors = response.aggregated_errors
@@ -280,10 +281,7 @@ export function formatHandlerError(err: unknown): ErrorResponse {
     }
 
     if (err instanceof ZodError) {
-        const formatted = scrubBoundedLogString(formatZodError(err), sanitizeErrorForLogging).replace(
-            HOST_FILESYSTEM_PATH_RE,
-            '<sanitized_path>'
-        )
+        const formatted = sanitizeErrorMessageForResponse(formatZodError(err))
         const matched = matchSuggestion(formatted)
         return {
             success: false,

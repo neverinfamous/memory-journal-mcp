@@ -284,11 +284,12 @@ function enrichCrossTeamMergedEntries(
     context: ToolContext,
     wsId: string,
     alignedProject: number | undefined,
-    targetLabels: readonly string[]
+    searchedDbs: readonly string[]
 ): EntryWithSource[] {
     let next = merged
     if (args.include_neighbors) {
-        const allowedLabels = new Set(targetLabels)
+        // [INVARIANT] Gate neighbor lookups to searchedDbs (succeeded and RBAC-authorized), never raw targetLabels or unconditional context.teamDb.
+        const allowedLabels = new Set(searchedDbs)
         const additionalAdapters = new Map<string, IDatabaseAdapter>()
         for (const [label, cached] of adapterCache.entries()) {
             if (allowedLabels.has(label)) {
@@ -300,7 +301,10 @@ function enrichCrossTeamMergedEntries(
         }
         next = attachOneHopNeighbors(
             next,
-            { teamDb: context.teamDb, additionalTeamAdapters: additionalAdapters },
+            {
+                teamDb: allowedLabels.has('primary') ? context.teamDb : undefined,
+                additionalTeamAdapters: additionalAdapters,
+            },
             { workspaceId: wsId, projectNumber: alignedProject, includeArchived: args.include_archived }
         )
     }
@@ -372,7 +376,7 @@ export async function handleCrossTeamSearch(
     const { sources, errors, searched_dbs, degraded, suggestions, matchStrategy } =
         collectSettledTeamResults(settled, targetLabels)
     const merged = enrichCrossTeamMergedEntries(
-        mergeMultipleSources(sources, args.limit, args.sort_by), args, context, wsId, alignedProject, targetLabels
+        mergeMultipleSources(sources, args.limit, args.sort_by), args, context, wsId, alignedProject, searched_dbs
     )
     const finalEntries = formatCrossTeamEntries(merged)
 

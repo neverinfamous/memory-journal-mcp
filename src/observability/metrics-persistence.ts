@@ -117,10 +117,23 @@ export async function writeMetricsSnapshotFile(filePath: string, state: string):
     try {
         await fs.mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
         attemptedTempWrite = true
-        await fs.writeFile(tmpPath, state, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-        if (process.platform !== 'win32') {
-            await fs.chmod(tmpPath, 0o600)
+        const fh = await fs.open(
+            tmpPath,
+            fsConstants.O_WRONLY |
+                fsConstants.O_CREAT |
+                fsConstants.O_EXCL |
+                (fsConstants.O_NOFOLLOW ?? 0),
+            0o600
+        )
+        try {
+            await fh.writeFile(state, 'utf8')
+            if (process.platform !== 'win32') {
+                await fh.chmod(0o600)
+            }
+        } finally {
+            await fh.close()
         }
+        await assertSafeMetricsTarget(filePath, true)
         await renameMetricsTempFile(tmpPath, filePath)
     } catch (error) {
         if (attemptedTempWrite) {

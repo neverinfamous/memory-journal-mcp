@@ -41,7 +41,7 @@ function getSanitizedGitEnv(readOnly) {
 }
 
 function runGit(args, readOnly) {
-  return spawnSync('git', args, {
+  return spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], {
     cwd: REPO_ROOT,
     env: getSanitizedGitEnv(readOnly),
     encoding: 'utf8',
