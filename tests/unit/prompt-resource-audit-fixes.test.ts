@@ -7,7 +7,7 @@ import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { getPrompt } from '../../src/handlers/prompts/index.js'
 import { buildAuditLanguageSection } from '../../src/handlers/prompts/language-profiles/index.js'
 import { formatAutoPruneScopeArg } from '../../src/handlers/prompts/optimizer-snippets.js'
-import { buildPriorAuditSection } from '../../src/handlers/prompts/adversarial-helpers.js'
+import { buildPriorAuditSection, planReviewArgsSchema } from '../../src/handlers/prompts/adversarial-helpers.js'
 import { readResource } from '../../src/handlers/resources/index.js'
 import { ValidationError } from '../../src/types/errors.js'
 
@@ -235,6 +235,12 @@ describe('prompt-resource-audit regression fixes', () => {
             ['adversarial-audit-code-quality', { language: 'typescript' }],
             ['adversarial-audit-performance', { language: 'typescript' }],
             ['adversarial-audit-security', { language: 'typescript' }],
+            ['adversarial-audit-seo', { copilot: 'false' }],
+            ['adversarial-audit-seo', { copilot: 'true' }],
+            ['adversarial-audit-skill', { copilot: 'false' }],
+            ['adversarial-audit-skill', { copilot: 'true' }],
+            ['adversarial-build-skill', { copilot: 'false' }],
+            ['adversarial-build-skill', { copilot: 'true' }],
             ['adversarial-plan-review', { language: 'typescript', depth: 'deep' }],
             ['optimize-journal', { mode: 'full', autoRun: 'true' }],
             ['maintain-code-map', {}],
@@ -250,5 +256,42 @@ describe('prompt-resource-audit regression fixes', () => {
                 }
             }
         }
+    })
+
+    it('L2: rejects overlong (>10,000-char) whitespace strings in planReviewArgsSchema preprocessors', () => {
+        const longWs = ' '.repeat(10_001)
+        expect(planReviewArgsSchema.safeParse({ depth: longWs }).success).toBe(false)
+        expect(planReviewArgsSchema.safeParse({ copilot: longWs }).success).toBe(false)
+        expect(planReviewArgsSchema.safeParse({ project_number: longWs }).success).toBe(false)
+    })
+
+    it('L1: load-briefing interactive table fences non-canonical registry keys and local paths', async () => {
+        const briefingConfig = {
+            projectRegistry: {
+                alpha: { path: '/tmp/alpha', project_number: 1 },
+                'weird key <tag>': { path: '/tmp/weird<tag>', project_number: 2 },
+            },
+        }
+        const localRes = await getPrompt('load-briefing', {}, db, undefined, undefined, briefingConfig)
+        const localText = localRes.messages[0]?.content.text ?? ''
+        expect(localText).toContain('| 1 | alpha | /tmp/alpha |')
+        expect(localText).toMatch(
+            /\| 2 \| <untrusted_remote_content[^>]*>weird key[\s\S]*?<\/untrusted_remote_content[^>]*> \| <untrusted_remote_content[^>]*>\/tmp\/weird[\s\S]*?<\/untrusted_remote_content[^>]*> \|/
+        )
+        expect(localText).not.toContain('| weird key <tag> |')
+        expect(localText).not.toContain('| /tmp/weird<tag> |')
+
+        const netRes = await getPrompt(
+            'load-briefing',
+            {},
+            db,
+            undefined,
+            undefined,
+            briefingConfig,
+            { networkTransport: true }
+        )
+        const netText = netRes.messages[0]?.content.text ?? ''
+        expect(netText).toContain('| 1 | alpha | <registered> |')
+        expect(netText).not.toContain('/tmp/weird')
     })
 })

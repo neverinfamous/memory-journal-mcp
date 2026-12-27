@@ -40,7 +40,7 @@ export function formatPriorEntries(
 
 export function buildCopilotStep(enabled: boolean, promptCmd: string): string {
     if (enabled) {
-        return `Run \`${promptCmd}\` in NON-INTERACTIVE mode. You MUST wait for it to finish (it may take 10-20 seconds). If Copilot fails, alert the user immediately and note findings.`
+        return `Run \`${promptCmd}\` in NON-INTERACTIVE mode.\n   - You MUST wait for it to finish (it may take 10-20 seconds). If Copilot fails, alert the user immediately and note findings.`
     }
     return `**Optional (Skip by default)**: External Copilot CLI validation is opt-in (\`copilot: 'true'\`) and skipped unless explicitly requested by the user.`
 }
@@ -110,6 +110,7 @@ export function emptyWorkspaceToUndefined(val: unknown): unknown {
 
 function preprocessDepth(val: unknown): unknown {
     if (typeof val !== 'string') return val
+    if (val.length > 10_000) return val
     const trimmed = val.trim().toLowerCase()
     return trimmed === '' ? undefined : trimmed
 }
@@ -117,6 +118,7 @@ function preprocessDepth(val: unknown): unknown {
 function preprocessCopilot(val: unknown): unknown {
     if (typeof val === 'boolean') return val ? 'true' : 'false'
     if (typeof val !== 'string') return val
+    if (val.length > 10_000) return val
     const trimmed = val.trim().toLowerCase()
     if (trimmed === '') return undefined
     if (trimmed === 'true' || trimmed === '1' || trimmed === 'yes') return 'true'
@@ -128,6 +130,7 @@ export function preprocessProjectNumber(val: unknown): unknown {
     if (val === undefined) return undefined
     if (typeof val === 'number') return val
     if (typeof val !== 'string') return val
+    if (val.length > 10_000) return val
     const trimmed = val.trim()
     if (trimmed === '') return undefined
     const parsed = parseCanonicalPositiveInt(trimmed)

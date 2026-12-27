@@ -4,7 +4,7 @@ This document provides a comprehensive reference for all native MCP prompts expo
 
 ## Overview
 
-Prompts are predefined templates that the agent can use to inject formatted messages into the context window. They act as "guided workflow kickoffs," ensuring the agent has the exact instructions, context, or constraints needed for specific tasks.
+Prompts are predefined templates that the agent can use to inject formatted messages into the context window. They act as "guided workflow kickoffs," ensuring the agent has the exact instructions, context, or constraints needed for specific tasks. Parameterized prompts enforce `.strict()` `argsSchema` validation (unknown arguments such as `language` on `adversarial-audit-seo`, `adversarial-audit-skill`, and `adversarial-build-skill` fail with `-32602`), whereas zero-argument prompts omit `argsSchema` and ignore supplied arguments.
 
 ---
 

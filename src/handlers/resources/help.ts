@@ -221,9 +221,13 @@ function throwUnknownHelpGroupError(
     } else {
         availableGroupsHint = ` Available groups: ${Object.keys(GROUP_DESCRIPTIONS).sort().join(', ')}.`
     }
+    const prefix =
+        groupName === '*'
+            ? 'Wildcard "*" is not supported for memory://help/{group}.'
+            : `Group "${sanitizeDisplayIdentifier(groupName, 64)}" not found.`
     throw new ProtocolError(
         ProtocolErrorCode.InvalidParams,
-        `Group "${sanitizeDisplayIdentifier(groupName, 64)}" not found.${availableGroupsHint} Static help: ${staticKeys.join(', ')}.`
+        `${prefix}${availableGroupsHint} Static help: ${staticKeys.join(', ')}.`
     )
 }
 

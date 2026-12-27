@@ -66,10 +66,10 @@ function buildInteractiveProjectListResponse(
                     ? '-'
                     : isNetwork
                       ? '<registered>'
-                      : redactHomePaths(rawPath)
+                      : fenceNonCanonicalRefOrKey(redactHomePaths(rawPath), true)
             const projectNumber = getProjectNumber(entry)
             const idCell = projectNumber !== undefined ? String(projectNumber) : '-'
-            return `| ${idCell} | ${escapeCell(key)} | ${escapeCell(projectPath)} |`
+            return `| ${idCell} | ${escapeCell(fenceNonCanonicalRefOrKey(key, true))} | ${escapeCell(projectPath)} |`
         })
         .join('\n')
 

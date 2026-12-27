@@ -52,7 +52,9 @@ const skillAudit = buildAuditPromptDefinition({
     body: ({ target, copilotInstruction, priorAuditSection }) => `# Adversarial Skill Audit
 ${buildSharedAuditPreamble(target, 'skill')}
 
-1. **Subagent Research Phase**: Use the host's web search tool for official docs, release notes, and credible write-ups of the latest practices and version changes for external-technology skills (for repo-local workflow skills, audit the live backing scripts, schemas, and automation configs directly instead of requiring web search). When the skill tree is large, use the host's read-only subagent tool. Wait for those findings.
+1. **Subagent Research Phase**: Use the host's web search tool for official docs, release notes, and credible write-ups of the latest practices and version changes for external-technology skills.
+   - *Repo-local workflow skills*: Audit the live backing scripts, schemas, and automation configs directly instead of requiring web search.
+   - *Large skill trees*: Use the host's read-only subagent tool and wait for those findings.
    ${buildSubagentProtocolGuidance('general', '   ')}
 2. **Gap Analysis**: Compare the subagent research findings against the current skill's contents to identify missing context, outdated information, or new version features.
 3. **Structural Evaluation**:
@@ -102,13 +104,19 @@ This prompt supplements \`adversarial-audit-skill\`: that prompt researches and 
    - *Style*: Write imperative instructions with rationale instead of walls of all-caps \`MUST\`/\`NEVER\`, and use XML tags only to fence untrusted data.
    - *Closed-loop self-improvement*: For workflow skills, scheduled automations, and wrapped starter prompts, include a post-run closed-loop self-improvement step instructing agents to refine the executing automation/sidecar prompt, canonical prompt, companion skill, and backing scripts whenever friction or edge cases surface.
 4. **Trigger Evals**: Draft both Should-Trigger and adversarial Should-Not-Trigger prompts (borderline cases included), split them into train and validation sets so the description is not overfit, and re-run every scenario after each description or body edit.
-5. **Validation & Lifecycle Plan** (execute in Step 10 after Step 9 HITL approval — do not mutate files pre-approval): Plan registering the skill in the target's skill manifest when one exists, running the target's own skill validator or linter (line limit, YAML frontmatter, negative triggers, link resolution) sequentially, and running an independent read-only subagent review with \`adversarial-audit-skill\` using the host's read-only subagent tool. Discover the validator and manifest in the repository; do not invent paths.
+5. **Validation & Lifecycle Plan** (execute in Step 10 after Step 9 HITL approval — do not mutate files pre-approval):
+   - Plan registering the skill in the target's skill manifest when one exists (discover manifest and validator paths in the repo; do not invent paths).
+   - Run the target's own skill validator or linter (line limit, YAML frontmatter, negative triggers, link resolution) sequentially.
+   - Run an independent read-only subagent review with \`adversarial-audit-skill\` using the host's read-only subagent tool.
    ${buildSubagentProtocolGuidance('general', '   ')}
 6. **External Validation (Copilot — Opt-In)**: ${copilotInstruction}
 7. **Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SK1\`–\`SKn\`)**: Include a brief **Self-Improvement Proposals** table (or \`None needed\`) capturing any portable refinements to \`adversarial-build-skill\` / \`adversarial-audit-skill\` or the target's skill validator surfaced during authoring (bump \`AUDIT_PROMPT_REVISION\` and prompt-coverage tests when applied).
 8. **Presentation**: Present the proposed skill (or the findings table for a refined skill) with the frontmatter, trigger-eval set, planned validation steps (or existing validator results for refined skills), and \`AP*\`/\`SK*\` notes in the chat.
 9. **HITL Approval**: Await approval before creating or editing skill files or applying approved \`AP*\`/\`SK*\` self-improvements. Do not add an audit plan file to the repository.
-10. **Post-Approval Verification & Commit**: Apply approved skill changes, register and run the Step 5 skill validator/linter sequentially, and complete the independent read-only \`adversarial-audit-skill\` review. ${buildClosedLoopApplySentence({ proposalTags: '`AP*`/`SK*`' })} Then commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path.
+10. **Post-Approval Verification & Commit**:
+    - Apply approved skill changes, register and run the Step 5 skill validator/linter sequentially, and complete the independent read-only \`adversarial-audit-skill\` review.
+    - ${buildClosedLoopApplySentence({ proposalTags: '`AP*`/`SK*`' })}
+    - Commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path.
 **Rule**: If you don't make changes, do not commit.
 
 ${priorAuditSection}`,

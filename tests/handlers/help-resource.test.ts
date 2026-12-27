@@ -101,7 +101,7 @@ describe('Help Resource Handlers', () => {
         const groupHelp = defs.find((d) => d.uri === 'memory://help/{group}')
 
         await expect(groupHelp!.handler('memory://help/*', getContext())).rejects.toThrow(
-            /Group "_" not found\./
+            /Wildcard "\*" is not supported for memory:\/\/help\/\{group\}\./
         )
     })
 

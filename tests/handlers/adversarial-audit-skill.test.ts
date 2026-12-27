@@ -42,7 +42,7 @@ describe('adversarial-audit-skill prompt', () => {
 
         expect(text).toContain('executing automation/sidecar prompt')
         expect(text).toContain('interactive HITL')
-        expect(text).toContain('repo-local workflow skills')
+        expect(text).toContain('Repo-local workflow skills')
         expect(text).toContain('Subagent Lifecycle Safety')
         expect(text).toContain('detached-child cleanup')
         expect(text).toContain('Upstream / Third-Party Skill Scope (Tiered)')
