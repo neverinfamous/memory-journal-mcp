@@ -180,7 +180,6 @@ export class AuditLogger {
                     const message = err instanceof Error ? err.message : String(err)
                     logger.error(`Write failed: ${message}`, { module: 'Audit' })
                     this.flushError = err instanceof Error ? err : new Error(String(err))
-                    // Re-queue the failed lines so they aren't lost
                     const pending =
                         this.bufferHead > 0 ? this.buffer.slice(this.bufferHead) : this.buffer
                     const combined = [...lines, ...pending]
@@ -238,7 +237,6 @@ export class AuditLogger {
         const safeCount = Math.floor(count)
         if (!Number.isSafeInteger(safeCount) || safeCount <= 0) return []
 
-        // Force flush buffered entries to ensure the read includes up-to-the-millisecond events
         await this.flush()
 
         try {

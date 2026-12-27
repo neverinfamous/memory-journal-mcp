@@ -1,5 +1,6 @@
 /**
  * Briefing — Graph Pivots Section
+ * [BOUNDARY] Degrades core-vs-optional pivot subqueries independently and gates tool hints on active filter visibility.
  *
  * Token-cheap cross-source pivots between journal entries, git commits and the
  * relationship graph (~50-80 tokens total):

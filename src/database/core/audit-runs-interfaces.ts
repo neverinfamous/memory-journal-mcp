@@ -57,7 +57,7 @@ export interface ListAuditRunsOptions {
 
 export interface GetLatestAuditRunsOptions {
     fullScopeOnly?: boolean | undefined
-    /** [BOUNDARY] [INVARIANT] Applied only when `fullScopeOnly === true`; prefixes are normalized to POSIX form without trailing slashes before matching stored `scope_paths_json`. */
+    /** [INVARIANT] Applied only when `fullScopeOnly === true`; prefixes are normalized to POSIX form without trailing slashes before matching stored `scope_paths_json`. */
     workspaceFullScopes?: ReadonlyMap<string, readonly string[]> | undefined
 }
 

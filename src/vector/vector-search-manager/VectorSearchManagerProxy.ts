@@ -69,7 +69,7 @@ export const VectorSearchManagerProxy = {
         return new Proxy(primary, {
             get(target, prop, _receiver) {
                 const context = requestContextStorage.getStore()
-                // [BOUNDARY] [INVARIANT] Unconfigured useTestDb fails closed except isInitialized() => false and PASSTHROUGH_META_PROPS/symbols.
+                // [BOUNDARY] Unconfigured useTestDb fails closed except isInitialized() => false and PASSTHROUGH_META_PROPS/symbols.
                 if (context?.useTestDb === true && testManager === undefined) {
                     if (prop === 'isInitialized') {
                         return (): boolean => false

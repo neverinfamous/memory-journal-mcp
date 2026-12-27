@@ -26,7 +26,7 @@ import {
     type WorkspaceResolverPureConfig,
 } from './workspace-resolver-pure.js'
 
-// [SIDE-EFFECT] [BOUNDARY] Wires host session state into workspace-resolver-pure so the pure module stays worker-safe.
+// [SIDE-EFFECT] Wires host session state into workspace-resolver-pure so the pure module stays worker-safe.
 registerActiveSessionReader(getActiveSessionProject)
 
 export { setActiveSessionProject, getActiveSessionProject, clearActiveSessionProject }

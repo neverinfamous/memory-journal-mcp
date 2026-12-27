@@ -189,7 +189,6 @@ async function executeAuditedTool<T>(
         reqCtx
     )
 
-    // Read-scoped tools are only audited when --audit-reads is enabled or targeting a sensitive URI/prompt
     if (!shouldAudit) {
         return fn()
     }

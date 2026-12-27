@@ -1,5 +1,6 @@
 /**
  * Memory Journal MCP Server - GitHub Resource Definitions
+ * [BOUNDARY] Fails closed on invalid query/repo segments and sanitizes scope under network transport.
  *
  * Resources: github/status, github/milestones, milestones/{number}
  */

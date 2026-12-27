@@ -406,8 +406,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
         this.initialized = true
     }
 
-    // Vector Metadata and Tables
-
     getVectorMetadata(key: string): string | undefined {
         const db = this.ensureDb()
         const row = db

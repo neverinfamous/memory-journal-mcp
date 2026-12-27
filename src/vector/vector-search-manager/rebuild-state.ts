@@ -1,3 +1,7 @@
+/**
+ * [INTENT] Single-flight vector rebuild state, cancellation, and lazy initialization helpers.
+ */
+
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { effectiveWorkspace } from '../../database/workspace-scope.js'
 import { logger } from '../../utils/logger.js'

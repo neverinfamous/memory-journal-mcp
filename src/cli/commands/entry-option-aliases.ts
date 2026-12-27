@@ -1,8 +1,5 @@
 /**
- * CLI entry option extraction, validation-flag checks, and alias normalization.
- *
- * [INTENT] Extracted from `entry-payload-helpers.ts` to keep both modules well below the
- * 470-line proactive split threshold while preserving all existing exports via re-export.
+ * [INTENT] CLI entry option extraction, validation-flag checks, and alias normalization.
  */
 
 import type { z } from 'zod'

@@ -141,7 +141,7 @@ export const SUP_NOISE_TAGS_CTE_SQL = `sup_noise_tags AS MATERIALIZED (SELECT id
  * [INVARIANT] Placed last inside the inbound supersession `CASE` arm so SQLite short-circuits on all
  * non-superseding edges (`0` executions) and short-circuits `IS NULL` on `auto_context` without `LIKE`.
  * When `useMaterializedNoiseCte` is true, probes `sup_noise_tags`; when false (single-entry `calculateImportance`
- * and tiny `1..4`-ID buckets), probes covering `idx_tags_lower_name` -> `entry_tags` inline without CTE setup.
+ * and tiny `1..7`-ID buckets), probes covering `idx_tags_lower_name` -> `entry_tags` inline without CTE setup.
  * Emits 0 positional `?` bind placeholders.
  */
 export function buildSupersedingNoiseExclusionSql(

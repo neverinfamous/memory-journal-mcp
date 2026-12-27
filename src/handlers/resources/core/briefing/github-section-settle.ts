@@ -1,5 +1,6 @@
 /**
  * Settled-result unpacking for the briefing GitHub section.
+ * [INVARIANT] Deduplicates per-run Copilot summary loads, clamps resolved-issue counts against fetched slices, and preserves degradation flags.
  */
 
 import type { GitHubIntegration } from '../../../../github/github-integration/index.js'

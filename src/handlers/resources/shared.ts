@@ -334,7 +334,7 @@ export interface InternalResourceDef {
     title: string
     description: string
     mimeType: string
-    icons?: McpIcon[] // MCP icons
+    icons?: McpIcon[]
     annotations?: {
         audience?: readonly ('user' | 'assistant')[]
         priority?: number

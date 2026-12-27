@@ -358,7 +358,10 @@ function applyTeamBatchLinksInTx(
     return relationshipWarnings
 }
 
-/** [INVARIANT]/[SIDE-EFFECT] Gate links pre-write (`assertTeamBatchCreateLinksAllowed`), align `createdSourceIndices` across partial failures, and notify before throwing `AggregateError`. */
+/**
+ * [INVARIANT] Gate links pre-write (`assertTeamBatchCreateLinksAllowed`) and align `createdSourceIndices` across partial failures.
+ * [SIDE-EFFECT] Notify subscribers before throwing `AggregateError`.
+ */
 export async function executeTeamBatchCreate(
     context: ToolContext,
     teamDb: TeamDbInstance,

@@ -1,6 +1,6 @@
 import { sanitizeSearchQuery } from '../../../../utils/security-utils.js'
 
-// FTS5 Helpers
+// [INVARIANT] Single-pass FTS5 query sanitizers preserving quoted phrases and wildcard tokens with LIKE fallback classification.
 
 const FTS_OPERATORS: ReadonlySet<string> = new Set(['AND', 'OR', 'NOT'])
 const FTS_LEADING_OPERATORS: ReadonlySet<string> = new Set(['AND', 'OR'])

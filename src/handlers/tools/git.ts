@@ -427,7 +427,7 @@ function createAnalyzeCommitPatternsTool(context: ToolContext): ToolDefinition {
     return {
         name: 'analyze_commit_patterns',
         title: 'Analyze Commit Patterns',
-        description: 'Analyze patterns in a list of commits or recent history',
+        description: 'Analyze commit patterns across recent repository history',
         group: 'git',
         inputSchema: GitAnalyzePatternsOptionsSchema,
         outputSchema: AnalyzeCommitPatternsOutputSchema,

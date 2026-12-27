@@ -93,7 +93,7 @@ export function preprocessSemanticSearchQuery(val: unknown): unknown {
     return foldFirstQueryAlias(healSearchPayload(val), TEAM_SEMANTIC_QUERY_ALIASES)
 }
 
-/** Map legacy relationship aliases used in team_link_entries / team_unlink_entries to canonical relationship types. */
+/** Map legacy relationship aliases used in team_link_entries, team_unlink_entries, and team_visualize_relationships to canonical relationship types. */
 export function normalizeTeamLinkRelationshipType(val: unknown): unknown {
     if (val === 'resolves') return 'resolved'
     if (val === 'relates_to' || val === 'related_to' || val === 'duplicates') return 'references'

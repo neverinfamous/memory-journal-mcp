@@ -96,8 +96,7 @@ export function checkRateLimit(
         return { allowed: true }
     }
 
-    // Key on client IP only: this runs before authentication, so keying on the raw
-    // bearer token would let rotating fake tokens mint unlimited buckets.
+    // [BOUNDARY] Key pre-auth rate limiting on client IP only so rotating fake bearer tokens cannot mint unlimited buckets.
     const clientIdentity = rateLimitIdentity(undefined, getClientIp(req))
     const now = Date.now()
     const windowMs = config.rateLimitWindowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS
@@ -150,10 +149,7 @@ export function checkRateLimit(
 // Security Headers
 
 /**
- * Set security headers for all responses.
- *
- * Headers: X-Content-Type-Options, X-Frame-Options, Cache-Control,
- * Content-Security-Policy, Permissions-Policy, Referrer-Policy, HSTS (opt-in).
+ * Set security headers for all responses (HSTS opt-in).
  */
 export function setSecurityHeaders(res: Response, config: HttpTransportConfig): void {
     res.setHeader('X-Content-Type-Options', 'nosniff')

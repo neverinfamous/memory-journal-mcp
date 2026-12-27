@@ -1,5 +1,6 @@
 /**
  * Briefing Resource — Barrel
+ * [INVARIANT] Resolves scope pre-fan-out, suppresses link hints when read-only, and passes dirty paths only when git status is healthy.
  *
  * Composes the sub-modules (GitHub, context, user message) into
  * `briefingResource` and `dynamicBriefingResource` exported for MCP registration.

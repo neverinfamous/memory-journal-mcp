@@ -254,7 +254,7 @@ export class McpLogger {
     }
 
     /**
-     * Format message for stderr fallback
+     * Format message for unconditional stderr output.
      */
     private formatSanitizedForStderr(
         level: McpLogLevel,

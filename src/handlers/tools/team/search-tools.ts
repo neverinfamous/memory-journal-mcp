@@ -134,7 +134,7 @@ function executeTeamSearchByDateRange(
     )
     if (projectNumber == null) return missingSearchProjectError()
 
-    // Validate date range order (YYYY-MM-DD sorts lexicographically)
+    // [INVARIANT] ISO UTC YYYY-MM-DD strings compare lexicographically.
     if (input.start_date > input.end_date) {
         return {
             success: false,
