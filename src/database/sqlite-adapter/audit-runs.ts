@@ -1,3 +1,4 @@
+/** [INTENT] SQLite persistence and indexed query adapter for the `audit_runs` ledger (Migrations 036–038, 040). */
 import type { Database } from 'better-sqlite3'
 import {
     MemoryJournalMcpError,
@@ -40,11 +41,12 @@ const AUDIT_RUN_COLUMNS =
     'id, workspace_id, project_number, audit_kind, tier, scope_paths_json, head_sha, pass_count, outcome, open_critical, open_high, open_moderate, open_low, fixed_counts_json, entry_id, model, audited_at'
 
 const AUDIT_RUN_COLUMNS_A = AUDIT_RUN_COLUMNS.split(', ').map((c) => `a.${c}`).join(', ')
-// [INVARIANT] Guard json_each against malformed scope_paths_json rows that would otherwise throw SQLITE_ERROR in BATCH_FULL_SCOPE_SQL.
+// [INVARIANT] Guard json_each against malformed scope_paths_json rows via nested CASE so json_type never evaluates invalid JSON across planner versions.
 const SAFE_SCOPE_ARRAY_SQL = (alias: string): string =>
-    `CASE WHEN json_valid(${alias}.scope_paths_json) AND json_type(${alias}.scope_paths_json) = 'array' THEN ${alias}.scope_paths_json ELSE '[]' END`
+    `CASE WHEN json_valid(${alias}.scope_paths_json) THEN CASE WHEN json_type(${alias}.scope_paths_json) = 'array' THEN ${alias}.scope_paths_json ELSE '[]' END ELSE '[]' END`
 const BATCH_LATEST_RUNS_SQL = `WITH top_ids AS MATERIALIZED (SELECT (SELECT r.id FROM audit_runs r WHERE r.workspace_id = w.value AND r.audit_kind = ? ORDER BY r.audited_at DESC, r.id DESC LIMIT 1) AS id FROM json_each(?) w) SELECT ${AUDIT_RUN_COLUMNS_A} FROM top_ids t CROSS JOIN audit_runs a ON a.id = t.id WHERE t.id IS NOT NULL ORDER BY a.workspace_id ASC`
 const BATCH_FULL_SCOPE_SQL = `WITH top_ids AS MATERIALIZED (SELECT (SELECT r.id FROM audit_runs r WHERE r.workspace_id = w.value AND r.audit_kind = ? AND (r.scope_paths_json = '["*"]' OR EXISTS (SELECT 1 FROM json_each(${SAFE_SCOPE_ARRAY_SQL('r')}) je WHERE je.type = 'text' AND je.value = '*')) ORDER BY r.audited_at DESC, r.id DESC LIMIT 1) AS id FROM json_each(?) w) SELECT ${AUDIT_RUN_COLUMNS_A} FROM top_ids t CROSS JOIN audit_runs a ON a.id = t.id WHERE t.id IS NOT NULL ORDER BY a.workspace_id ASC`
+// [BOUNDARY] Scans the 200 most recent runs per (audit_kind, workspace_id) for custom prefix-covering matches.
 const CUSTOM_FULL_SCOPE_CANDIDATES_SQL = `SELECT ${AUDIT_RUN_COLUMNS} FROM audit_runs WHERE audit_kind = ? AND workspace_id = ? ORDER BY audited_at DESC, id DESC LIMIT 200`
 
 const ISO_UTC_OR_OFFSET_RE =

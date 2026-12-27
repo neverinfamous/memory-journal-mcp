@@ -18,6 +18,7 @@ import { isForbiddenProjectKey, PROJECT_KEY_CONTROL_CHAR_RE } from '../../utils/
 import { findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
 import {
     MAX_CLI_PATH_LENGTH,
+    assertJsonMaxDepth,
     isSafeCliPath,
     readBoundedStdin,
     resolveAuditCliDbAndRegistry,
@@ -311,6 +312,7 @@ export async function queryAuditRunsFromPayload(
 export async function runQueryRunsStdinJsonCli(): Promise<void> {
     try {
         const raw = await readBoundedStdin()
+        assertJsonMaxDepth(raw)
         const parsedJson: unknown = JSON.parse(raw)
         const res = await queryAuditRunsFromPayload(parsedJson)
         process.stdout.write(`${JSON.stringify(res)}\n`)

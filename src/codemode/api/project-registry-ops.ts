@@ -84,8 +84,8 @@ function validateAndPersistRegistryMutation(params: {
         if (configPath !== undefined) {
             saveRegistryConfig(configPath, config)
         }
-        configOpts?.onRegistryUpdate?.({ ...nextVisibleRegistry }, config, change, diskDefaultsChanged)
         clearBriefingAssuranceCache()
+        configOpts?.onRegistryUpdate?.({ ...nextVisibleRegistry }, config, change, diskDefaultsChanged)
     } catch (err) {
         return registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false)
     }

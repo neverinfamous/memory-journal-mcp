@@ -316,7 +316,9 @@ const networkRegistryFilterCache = new WeakMap<
 function freezeMatchersRecord(val: Record<string, unknown>): Record<string, unknown> {
     const mClone = createNullProtoRecord()
     for (const mk in val) {
-        if (Object.hasOwn(val, mk)) mClone[mk] = Array.isArray(val[mk]) ? Object.freeze(val[mk].slice()) : val[mk]
+        if (Object.hasOwn(val, mk) && !REGISTRY_PROTO_KEYS.has(mk)) {
+            mClone[mk] = Array.isArray(val[mk]) ? Object.freeze(val[mk].slice()) : val[mk]
+        }
     }
     return Object.freeze(mClone)
 }

@@ -88,8 +88,8 @@ export function groupRunsByKind(runs: readonly AuditRunRecord[]): Map<string, Au
     return byKind
 }
 
-// [INVARIANT] Unmatched `queryPaths` entries are retained literally so queried paths absent from `HEAD`
-// (e.g., pending/deleted files) evaluate against ancestry runs rather than collapsing to `BASELINE_TRUST_SCORE`.
+// [INVARIANT] Matches exact `headTreeFiles` entries and directory prefixes against `snapshot.headTreeFiles`;
+// unmatched `queryPaths` absent from `HEAD` are dropped so callers score only tracked repository files.
 export function resolveTargetFiles(
     snapshot: GitAncestrySnapshot,
     queryPaths?: readonly string[]

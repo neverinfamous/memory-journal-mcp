@@ -29,6 +29,7 @@ import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
 import {
     MAX_CLI_PATH_LENGTH,
+    assertJsonMaxDepth,
     isSafeCliPath,
     readBoundedStdin,
     resolveAuditCliDbAndRegistry,
@@ -233,6 +234,7 @@ export async function recordAuditRunFromPayload(
 export async function runRecordStdinJsonCli(): Promise<void> {
     try {
         const raw = await readBoundedStdin()
+        assertJsonMaxDepth(raw)
         const parsedJson: unknown = JSON.parse(raw)
         const result = await recordAuditRunFromPayload(parsedJson)
         process.stdout.write(`${JSON.stringify(result)}\n`)

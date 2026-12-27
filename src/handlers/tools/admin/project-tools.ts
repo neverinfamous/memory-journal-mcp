@@ -209,10 +209,14 @@ function handleRegisterProject(
         mergeLiveAndDiskRegistry(nextVisibleLive, nextVisibleDisk)
     )
 
+    const responseProject =
+        shouldRedactNetworkProjectPaths(context.config?.runtime) && projectRef.path !== ''
+            ? { ...projectRef, path: '<registered>' }
+            : projectRef
     return {
         success: true,
         message: `Project '${cleanName}' registered successfully.`,
-        project: { name: cleanName, ...projectRef },
+        project: { name: cleanName, ...responseProject },
     }
 }
 

@@ -1,9 +1,9 @@
 /**
  * Lightweight standalone Audit Trust Probe (`dist/cli/commands/audit-trust.js`).
  *
- * [BOUNDARY] Loaded in-process via `import()` on Node.js (`commit.ts`) and via a bounded `15s`
- * `node .../dist/cli/commands/audit-trust.js --stdin-json` subprocess under Bun (since Bun cannot
- * load Node's native SQLCipher addon in-process). Zero ONNX, Commander, or MCP SDK imports.
+ * [BOUNDARY] Loaded in-process via `import()` on Node.js (`commit.ts`) and via a bounded `25s`
+ * `node .../dist/cli/commands/audit-trust.js --stdin-json` subprocess under Bun (or when Node's
+ * in-process import/export is unavailable). Zero ONNX, Commander, or MCP SDK imports.
  */
 
 import * as path from 'node:path'
@@ -27,6 +27,7 @@ import {
 import { findBestMatchingPathEntry, findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
 import {
     MAX_CLI_PATH_LENGTH,
+    assertJsonMaxDepth,
     isSafeCliPath,
     readBoundedStdin,
     resolveAuditCliDbAndRegistry,
@@ -249,6 +250,7 @@ export async function resolveStagedAuditTrustInProcess(
             restoreCipherEnv()
         }
     } catch (err: unknown) {
+        // [INVARIANT] `--stdin-json` fails soft (exit 0 + mode:'fallback' + stderr) so commit hooks degrade cleanly while callers detect degradation via mode/stderr.
         logger.error(
             `[audit-trust] Probe failed; falling back to baseline trust: ${formatCliError(err)}`
         )
@@ -261,6 +263,7 @@ export async function resolveStagedAuditTrustInProcess(
 async function runStdinJsonCli(): Promise<void> {
     try {
         const raw = await readBoundedStdin()
+        assertJsonMaxDepth(raw)
         const parsedJson: unknown = JSON.parse(raw)
         const validated = parseStdinAuditTrustRequest(parsedJson)
         if (validated === null) {

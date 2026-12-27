@@ -2,6 +2,7 @@
 
 import * as path from 'node:path'
 import { parseArgs } from 'node:util'
+import { AUDIT_PROFILE_SLUG_RE } from '../src/utils/audit-profile-guards.js'
 import { isSafeCliPath } from '../src/cli/commands/audit-trust-env.js'
 import {
     PROJECT_KEY_CONTROL_CHAR_RE,
@@ -38,7 +39,6 @@ export interface CandidateBackfillRun {
 }
 
 const COMMIT_SHA_TOKEN_RE = /\b([0-9a-f]{7,40})\b/i
-const AUDIT_KIND_SLUG_RE = /^[a-z][a-z0-9-]{1,63}$/
 const HEX_SHA_7_40_RE = /^[0-9a-f]{7,40}$/i
 const COMMIT_PREFIX_SHA_RE = /(?:commit|head|sha)[:\s]+`?([0-9a-f]{7,40})`?/i
 export const HEX_SHA_40_RE = /^[0-9a-f]{40}$/
@@ -108,7 +108,7 @@ export function mapTagToAuditKind(tag: string): string | null {
     if (KNOWN_DOMAIN_AUDIT_SET.has(lower) || lower === 'doc-audit') {
         return lower
     }
-    return AUDIT_KIND_SLUG_RE.test(lower) ? lower : null
+    return AUDIT_PROFILE_SLUG_RE.test(lower) ? lower : null
 }
 
 export function extractCandidateSha(autoContextRaw: unknown, content: string): string | null {

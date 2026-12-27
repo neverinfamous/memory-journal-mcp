@@ -34,6 +34,43 @@ export {
     type ReadBoundedStdinOptions,
 } from './audit-trust-stdin.js'
 
+export const MAX_STDIN_JSON_DEPTH = 64
+
+/**
+ * [INVARIANT] O(N) string-aware nesting-depth pre-check so deeply nested payloads within
+ * the 256 KB cap fail deterministically with a validation error before `JSON.parse`.
+ */
+export function assertJsonMaxDepth(raw: string, maxDepth: number = MAX_STDIN_JSON_DEPTH): void {
+    let depth = 0
+    let inString = false
+    let escaped = false
+    for (let i = 0; i < raw.length; i++) {
+        const ch = raw.charCodeAt(i)
+        if (inString) {
+            if (escaped) {
+                escaped = false
+            } else if (ch === 0x5c /* \\ */) {
+                escaped = true
+            } else if (ch === 0x22 /* " */) {
+                inString = false
+            }
+            continue
+        }
+        if (ch === 0x22 /* " */) {
+            inString = true
+        } else if (ch === 0x7b /* { */ || ch === 0x5b /* [ */) {
+            depth += 1
+            if (depth > maxDepth) {
+                throw new ValidationError(
+                    `stdin JSON payload exceeds maximum nesting depth of ${String(maxDepth)}`
+                )
+            }
+        } else if (ch === 0x7d /* } */ || ch === 0x5d /* ] */) {
+            if (depth > 0) depth -= 1
+        }
+    }
+}
+
 const SQLITE_PLAIN_HEADER = Buffer.from('SQLite format 3\0', 'utf-8')
 
 function isEncryptedSqliteFile(dbPath: string): boolean {
