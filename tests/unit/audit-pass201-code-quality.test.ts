@@ -4,6 +4,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createCleanSubprocessEnv } from '../helpers/subprocess-env.js'
 import { NUMERIC_ID_KEY_SET } from '../../src/codemode/normalizers/generic-field-alias-tables.js'
 import { isCleanCanonicalGenericRecord } from '../../src/codemode/normalizers/generic-interceptions-fastpath.js'
 import { applyGenericInterceptions } from '../../src/codemode/normalizers/generic-interceptions.js'
@@ -82,11 +83,7 @@ describe('Pass 201 code-quality audit regressions (H1, M1, M2)', () => {
             db.close()
         }
 
-        const childEnv: NodeJS.ProcessEnv = { ...process.env }
-        childEnv['DB_ENCRYPTION_KEY'] = ''
-        childEnv['MJ_DB_ENCRYPTION_KEY'] = ''
-        childEnv['PROJECT_REGISTRY'] = '{}'
-        delete childEnv['DB_PATH']
+        const childEnv = createCleanSubprocessEnv({ PROJECT_REGISTRY: '{}' })
 
         const tsxBin = path.resolve(
             process.cwd(),

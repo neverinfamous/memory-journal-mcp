@@ -4,6 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { createCleanSubprocessEnv } from '../helpers/subprocess-env.js'
 import { redactConfig, dumpConfigAndExit } from '../../src/cli/dump-config.js'
 import { createProgram } from '../../src/cli/program.js'
 import { addPlainTextOutputOptions } from '../../src/cli/option-groups.js'
@@ -184,7 +185,7 @@ describe('CLI Audit Hardening Regressions', () => {
                 execFileSync(process.execPath, [cliPath, ...args], {
                     encoding: 'utf-8',
                     stdio: ['pipe', 'pipe', 'pipe'],
-                    env: { ...process.env, DB_ENCRYPTION_KEY: '', MJ_DB_ENCRYPTION_KEY: '' },
+                    env: createCleanSubprocessEnv(),
                 })
             } catch (err: unknown) {
                 const e = err as { status?: number; stdout?: string }

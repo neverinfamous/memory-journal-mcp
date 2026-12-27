@@ -212,7 +212,7 @@ memory-journal-mcp/
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests
 │   ├── github/ (10 files)                   # GitHub API integration and mocking tests
 │   ├── handlers/ (98 files)                 # Tool, resource, prompt, and schema handler tests
-│   ├── helpers/ (1 file)                    # Shared fast Git repository test fixture helpers
+│   ├── helpers/ (2 files)                   # Shared fast Git repo and clean subprocess env test helpers
 │   ├── integration/ (5 files)               # End-to-end database/server integration specs
 │   ├── markdown/ (6 files)                  # Markdown export/import round-trip tests
 │   ├── observability/ (7 files)             # Metrics and telemetry endpoint tests

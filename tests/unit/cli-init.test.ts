@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
+import { createCleanSubprocessEnv } from '../helpers/subprocess-env.js'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
@@ -459,7 +460,7 @@ describe('CLI Onboarding (`memory-journal-mcp init`) & Structural TOML Merger', 
 
     it('routes bare --json to help stdout and rejects --json with explicit serve flags', () => {
         const cliEntry = path.resolve(process.cwd(), 'dist', 'cli.js')
-        const env: NodeJS.ProcessEnv = { ...process.env, DB_ENCRYPTION_KEY: '', MJ_DB_ENCRYPTION_KEY: '', PROJECT_REGISTRY: '{}' }
+        const env = createCleanSubprocessEnv({ PROJECT_REGISTRY: '{}' })
         const helpOut = execFileSync(process.execPath, [cliEntry, '--json'], { encoding: 'utf-8', env })
         const parsed = JSON.parse(helpOut) as { status?: string; data?: { name?: string } }
         expect(parsed.status).toBe('success')
