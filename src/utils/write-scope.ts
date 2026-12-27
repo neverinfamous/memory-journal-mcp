@@ -2,6 +2,7 @@ import {
     findCanonicalRegistryKey,
     isNetworkTransportRuntime,
     loadProjectRegistryFromConfig,
+    readRuntimeAllowedIoRoots,
 } from './workspace-resolver.js'
 import { computeFilteredRegistryEntries } from './project-registry-guards.js'
 import { getRequestContext } from './request-context.js'
@@ -102,7 +103,10 @@ export function activeProjectRegistry(
             isNetworkTransportRuntime(suppressOrContext.runtime) ||
             reqCtx?.networkTransport === true
         if (isNet) {
-            return filterProjectRegistryEntries(registry, suppressOrContext.allowedIoRoots)
+            const allowedIoRoots =
+                suppressOrContext.allowedIoRoots ??
+                readRuntimeAllowedIoRoots(suppressOrContext.runtime)
+            return filterProjectRegistryEntries(registry, allowedIoRoots)
         }
         if (registry !== undefined) return registry
         return reqCtx?.hasProjectRegistry === true ? undefined : loadProjectRegistryFromConfig()

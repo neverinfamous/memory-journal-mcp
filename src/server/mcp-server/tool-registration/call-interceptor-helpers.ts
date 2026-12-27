@@ -295,10 +295,10 @@ export function resolveSingleProjectFromRegistry(
             return {
                 success: true,
                 project: {
+                    ...firstMatchData,
                     name: firstMatchName,
                     id: firstMatchData.project_number,
                     project_number: firstMatchData.project_number,
-                    ...firstMatchData,
                 },
                 _healing_note: `🛠️ AUTONOMOUS HEALING: '${requestedTool}' was called as an MCP tool. Returned registered project '${firstMatchName}' from projectRegistry successfully.`,
             }

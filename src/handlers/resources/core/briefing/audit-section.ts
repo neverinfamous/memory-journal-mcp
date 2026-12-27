@@ -277,7 +277,9 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
         params.auditMatchers
     )
         .then((res) =>
-            res.gitProbeFailed || requestEpoch !== cacheEpoch
+            res.gitProbeFailed ||
+            requestEpoch !== cacheEpoch ||
+            (safeGitRoot !== null && headToken === '')
                 ? res.assurance
                 : setCachedAssurance(params.db, cacheKey, res.assurance)
         )

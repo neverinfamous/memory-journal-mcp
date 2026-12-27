@@ -218,7 +218,7 @@ export class ConfigResolver {
         }
         
         if (isCliSource) {
-            value = this.cliOptions[cliKey]
+            value = Object.hasOwn(this.cliOptions, cliKey) ? this.cliOptions[cliKey] : undefined
             source = 'cli'
         } else {
             const rawEnvVal = envKey !== undefined && envKey !== '' ? this.env[envKey] : undefined
@@ -238,7 +238,7 @@ export class ConfigResolver {
             }
             // 4. Default from Commander
             else {
-                value = this.cliOptions[cliKey]
+                value = Object.hasOwn(this.cliOptions, cliKey) ? this.cliOptions[cliKey] : undefined
             }
         }
 
@@ -279,7 +279,17 @@ export class ConfigResolver {
 
     private _parseNumeric(val: unknown, cliKey: string, min?: number, max?: number, isFloat = false): number {
         if (typeof val !== 'number' && typeof val !== 'string') {
-            throw new ConfigurationError(`Invalid numeric configuration for ${cliKey}: ${JSON.stringify(val)}`)
+            let rendered: string
+            if (typeof val === 'bigint' || typeof val === 'symbol') {
+                rendered = String(val)
+            } else {
+                try {
+                    rendered = JSON.stringify(val) ?? typeof val
+                } catch {
+                    rendered = typeof val
+                }
+            }
+            throw new ConfigurationError(`Invalid numeric configuration for ${cliKey}: ${rendered}`)
         }
         const rawStr = typeof val === 'number' ? String(val) : val.trim()
         const numericPattern = isFloat

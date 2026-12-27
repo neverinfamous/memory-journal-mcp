@@ -185,6 +185,7 @@ export const teamCollaborationResource: InternalResourceDef = {
                 annotations: { lastModified },
             }
         } catch (error) {
+            if (error instanceof ProtocolError) throw error
             throw new ProtocolError(
                 ProtocolErrorCode.InternalError,
                 sanitizeErrorMessageForResponse(error instanceof Error ? error.message : String(error))

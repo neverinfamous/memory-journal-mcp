@@ -18,6 +18,7 @@ import { normalizeSqliteUtcTimestamp } from '../../../tools/git-staleness-noise.
 import {
     escapeCell,
     escapeLinkLabel,
+    fenceUntrustedInline,
     fenceUntrustedList,
     sanitizeDisplayIdentifier,
 } from '../../fencing-helpers.js'
@@ -84,6 +85,7 @@ export const relativeAge = (isoTimestamp: string): string | null => {
         const days = Math.floor(hours / 24)
         return `${String(days)}d ago`
     } catch {
+        // Non-string or unexpected runtime timestamp value; treat as unavailable.
         return null
     }
 }
@@ -114,9 +116,9 @@ export function formatCiDisplay(opts: BriefingUserMessageOptions): string {
             ciDisplay = formatWorkflowCounts(ws, opts.ciStatus)
         }
     } else if (opts.ciStatus === 'failing' && github?.ciName) {
-        ciDisplay = `❌ ${github.ciName} (build failed)`
+        ciDisplay = `❌ ${fenceUntrustedInline(github.ciName)} (build failed)`
     } else if (opts.ciStatus === 'passing' && github?.ciName) {
-        ciDisplay = `✅ ${github.ciName} (passing)`
+        ciDisplay = `✅ ${fenceUntrustedInline(github.ciName)} (passing)`
     }
 
     const ciAge = github?.ciUpdatedAt ? relativeAge(github.ciUpdatedAt) : null
@@ -229,7 +231,7 @@ function formatActivePrLine(apr: NonNullable<BriefingGitHub['activePr']>): strin
             : 'CI: Unknown'
         details.push(escapeCell(ciStr))
     }
-    const suffix = details.length > 0 ? details.join(' · ') : escapeCell(apr.title)
+    const suffix = details.length > 0 ? details.join(' · ') : escapeCell(fenceUntrustedInline(apr.title))
     return `Current PR (#${String(apr.number)}): ${suffix}`
 }
 

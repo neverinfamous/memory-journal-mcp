@@ -263,43 +263,51 @@ function applyAdversarialTargetOrTopicScope(
     return undefined
 }
 
+function pairOptimizeJournalByRegistryKey(
+    matchedKey: string,
+    reg: Record<string, ProjectRegistryEntry> | undefined,
+    decoyWs: ReturnType<typeof extractRawWorkspaceArgClass>,
+    decoyProj: ReturnType<typeof extractRawProjectArgClass>
+): RawExtractedAuditScope {
+    const regNum = reg?.[matchedKey]?.project_number
+    if (
+        (decoyWs.kind !== 'absent' &&
+            (decoyWs.kind !== 'valid' ||
+                (exactRegistryKey(decoyWs.workspaceId, reg) ?? decoyWs.workspaceId).toLowerCase() !==
+                    matchedKey.toLowerCase())) ||
+        (decoyProj.kind !== 'absent' &&
+            (decoyProj.kind !== 'valid' || (regNum !== undefined && decoyProj.projectNumber !== regNum)))
+    ) {
+        return CONFLICT_SCOPE
+    }
+    return {
+        workspaceId: matchedKey,
+        ...(regNum !== undefined ? { projectNumber: regNum } : {}),
+        explicitWildcardWorkspace: false,
+        suppressSessionFallback: true,
+    }
+}
+
 function extractOptimizeJournalAuditScope(
     merged: Record<string, unknown>,
     reg: Record<string, ProjectRegistryEntry> | undefined
 ): RawExtractedAuditScope {
     const rawProject = merged['project']
+    const decoyWs = extractRawWorkspaceArgClass(merged, true)
+    const decoyProj = extractRawProjectArgClass(merged, true)
     if (
         rawProject === undefined ||
         rawProject === null ||
         (typeof rawProject === 'string' && rawProject.trim() === '')
     ) {
+        if (decoyWs.kind !== 'absent' || decoyProj.kind !== 'absent') return CONFLICT_SCOPE
         return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
     }
-    if (typeof rawProject !== 'string' && typeof rawProject !== 'number') {
-        return CONFLICT_SCOPE
-    }
+    if (typeof rawProject !== 'string' && typeof rawProject !== 'number') return CONFLICT_SCOPE
     const trimmed = String(rawProject).trim()
-    const decoyWs = extractRawWorkspaceArgClass(merged, true)
-    const decoyProj = extractRawProjectArgClass(merged, true)
     const matchedKey = exactRegistryKey(trimmed, reg)
     if (matchedKey !== undefined) {
-        const regNum = reg?.[matchedKey]?.project_number
-        if (
-            (decoyWs.kind !== 'absent' &&
-                (decoyWs.kind !== 'valid' ||
-                    (exactRegistryKey(decoyWs.workspaceId, reg) ?? decoyWs.workspaceId).toLowerCase() !==
-                        matchedKey.toLowerCase())) ||
-            (decoyProj.kind !== 'absent' &&
-                (decoyProj.kind !== 'valid' || (regNum !== undefined && decoyProj.projectNumber !== regNum)))
-        ) {
-            return CONFLICT_SCOPE
-        }
-        return {
-            workspaceId: matchedKey,
-            ...(regNum !== undefined ? { projectNumber: regNum } : {}),
-            explicitWildcardWorkspace: false,
-            suppressSessionFallback: true,
-        }
+        return pairOptimizeJournalByRegistryKey(matchedKey, reg, decoyWs, decoyProj)
     }
     if (/^#?[+-]?\d+$/.test(trimmed)) {
         const num = parsePositiveProjectNumber(trimmed)

@@ -189,8 +189,15 @@ export function resolveWorkspaceFromFilePath(
     const isNetwork =
         config?.runtime?.networkTransport === true ||
         getRequestContext()?.networkTransport === true
+    const rawScope = config?.runtime?.dbScopeConfig
+    const rawRoots = isRecord(rawScope) ? rawScope['allowedIoRoots'] : undefined
+    const allowedIoRoots =
+        config?.allowedIoRoots ??
+        (Array.isArray(rawRoots) && rawRoots.every((r): r is string => typeof r === 'string')
+            ? rawRoots
+            : undefined)
     const registry = isNetwork
-        ? filterRegistryForNetworkTransport(config?.projectRegistry, true, config?.allowedIoRoots)
+        ? filterRegistryForNetworkTransport(config?.projectRegistry, true, allowedIoRoots)
         : (config?.projectRegistry ?? loadProjectRegistryFromConfig())
     return registry !== undefined ? findBestMatchingPathEntry(targetPath, registry) : undefined
 }

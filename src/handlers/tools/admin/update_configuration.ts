@@ -288,6 +288,18 @@ function commitScopeConfigurationToRuntime(
     } else {
         delete config.defaultProjectNumber
     }
+    if (config.briefingConfig !== undefined) {
+        if (newBc.defaultWorkspaceId !== undefined) {
+            config.briefingConfig.defaultWorkspaceId = newBc.defaultWorkspaceId
+        } else {
+            delete config.briefingConfig.defaultWorkspaceId
+        }
+        if (typeof newBc.defaultProjectNumber === 'number') {
+            config.briefingConfig.defaultProjectNumber = newBc.defaultProjectNumber
+        } else {
+            delete config.briefingConfig.defaultProjectNumber
+        }
+    }
     setActiveSessionProject(newBc.defaultWorkspaceId, newBc.defaultProjectNumber ?? null, config.runtime)
 }
 

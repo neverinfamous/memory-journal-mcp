@@ -89,14 +89,15 @@ function scopeOf(workspaceId: string | undefined): ScopeInfo {
 }
 
 /** SQL predicate: entry alias `alias` has at least one live (in-scope) peer. */
-function linkedPredicate(alias: string, scoped: boolean): string {
+function linkedPredicate(alias: string, scoped: boolean, excludeArchived = false): string {
     const peerWs = scoped ? ' AND p.workspace_id = ?' : ` AND p.workspace_id = ${alias}.workspace_id`
+    const archived = excludeArchived ? ' AND p.is_archived = 0' : ''
     return `(EXISTS (SELECT 1 FROM relationships r CROSS JOIN memory_journal p ON p.id = r.to_entry_id
                      WHERE r.from_entry_id = ${alias}.id AND r.to_entry_id != r.from_entry_id
-                       AND p.deleted_at IS NULL${peerWs})
+                       AND p.deleted_at IS NULL${archived}${peerWs})
           OR EXISTS (SELECT 1 FROM relationships r CROSS JOIN memory_journal p ON p.id = r.from_entry_id
                      WHERE r.to_entry_id = ${alias}.id AND r.from_entry_id != r.to_entry_id
-                       AND p.deleted_at IS NULL${peerWs}))`
+                       AND p.deleted_at IS NULL${archived}${peerWs}))`
 }
 
 /**
@@ -428,7 +429,7 @@ export function queryRecentNeighborhood(
     const entryWs = scoped ? ' AND e.workspace_id = ?' : ''
     const windowRows = db
         .prepare<unknown[], { id: number; is_linked: number }>(
-            `SELECT e.id AS id, ${linkedPredicate('e', scoped)} AS is_linked
+            `SELECT e.id AS id, ${linkedPredicate('e', scoped, true)} AS is_linked
              FROM memory_journal e
              WHERE e.deleted_at IS NULL AND e.is_archived = 0${entryWs}
                AND e.timestamp >= ? AND julianday(e.timestamp) >= julianday(?)`

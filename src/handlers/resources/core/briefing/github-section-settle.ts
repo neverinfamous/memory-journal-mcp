@@ -167,6 +167,7 @@ export async function loadActivePr(
     options?: {
         includeCopilot?: boolean
         includeCi?: boolean
+        skipCiFetch?: boolean
         prefetchedRuns?: CiResult['runs']
         loadCopilotSummary?: CopilotSummaryLoader
     },
@@ -179,6 +180,7 @@ export async function loadActivePr(
 
     const includeCopilot = options?.includeCopilot ?? true
     const includeCi = options?.includeCi ?? true
+    const shouldFetchCi = includeCi && options?.skipCiFetch !== true
     const [review, ciStatus] = await Promise.all([
         includeCopilot
             ? readReviewSummary(
@@ -189,7 +191,7 @@ export async function loadActivePr(
                   options?.loadCopilotSummary,
               )
             : Promise.resolve({ reviewStatus: undefined, commentCount: 0 }),
-        includeCi
+        shouldFetchCi
             ? readPullRequestCi(
                   github,
                   owner,

@@ -169,7 +169,12 @@ export function formatBriefingLocalTime(now = new Date()): string {
         const parts = briefingTimeFormatter.formatToParts(now)
         const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? ''
         return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')} ${get('timeZoneName')}`
-    } catch {
+    } catch (error) {
+        logger.debug('Intl.DateTimeFormat failed for briefing local time; falling back to UTC', {
+            module: 'BRIEFING',
+            operation: 'format-local-time',
+            error: error instanceof Error ? error.message : String(error),
+        })
         return now.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
     }
 }

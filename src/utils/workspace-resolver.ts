@@ -87,7 +87,7 @@ function toProjectRegistryRecord(val: unknown): Record<string, ProjectRegistryEn
     return frozen
 }
 
-function readRuntimeAllowedIoRoots(runtime?: unknown): readonly string[] | undefined {
+export function readRuntimeAllowedIoRoots(runtime?: unknown): readonly string[] | undefined {
     if (!isRecord(runtime)) return undefined
     const rawDbScope = runtime['dbScopeConfig']
     const dbScope = isRecord(rawDbScope) ? rawDbScope : undefined
@@ -366,7 +366,7 @@ export function resolveAutoPruneScope(
     )
     const stripped = isNetwork
         ? stripRemovedNetworkDefaultScope(
-              projectRegistry,
+              projectRegistry ?? readFallbackLiveRegistry(options?.runtime).registry,
               effectiveRegistry,
               defaultWorkspaceId,
               defaultProjectNumber

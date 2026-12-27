@@ -302,7 +302,7 @@ function handleLoadBriefingPrompt(
                 index > 0 && uri.startsWith('memory://briefing/')
                     ? `${uri}?pin_session=false`
                     : uri
-            return `${String(index + 1)}. ${displayUri}`
+            return `${String(index + 1)}. ${fenceNonCanonicalRefOrKey(displayUri, true)}`
         })
         .join('\n')
 

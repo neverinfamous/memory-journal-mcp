@@ -6,6 +6,7 @@
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import { ValidationError } from '../../types/errors.js'
 import { isRecord } from '../../utils/type-guards.js'
 export {
     safeDecodeUriSegment,
@@ -252,8 +253,9 @@ export function resourceProjectNumber(
         try {
             const owner = workspaceForProject(projNum, registry)
             return owner === undefined || sameWorkspaceScope(owner, canonical, registry)
-        } catch {
-            return false
+        } catch (err: unknown) {
+            if (err instanceof ValidationError) return false
+            throw err
         }
     }
 

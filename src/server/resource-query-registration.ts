@@ -49,8 +49,8 @@ function scrubResourceErrorMessage(message: string): string {
 export function mapResourceReadError(error: unknown): never {
     if (error instanceof ProtocolError) {
         const scrubbed = scrubResourceErrorMessage(error.message)
-        if (scrubbed !== error.message) {
-            // [BOUNDARY] Drop error.data when error.message needed scrubbing so paths/secrets cannot leak via data.
+        // [BOUNDARY] Always drop error.data on rethrown ProtocolError so paths/secrets cannot leak via data.
+        if (scrubbed !== error.message || error.data !== undefined) {
             throw new ProtocolError(error.code, scrubbed)
         }
         throw error

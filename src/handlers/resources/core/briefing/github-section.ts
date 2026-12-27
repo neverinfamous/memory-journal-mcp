@@ -192,7 +192,8 @@ function buildActivePrPromise(params: {
                       : undefined
             return loadActivePr(repoGithub, owner, repo, allPrs, localBranch, {
                 includeCopilot: config.copilotReviews,
-                includeCi: includeCi && !ciFailed,
+                includeCi,
+                skipCiFetch: ciFailed,
                 loadCopilotSummary,
                 ...(prefetchedRuns !== undefined ? { prefetchedRuns } : {}),
             })
@@ -334,7 +335,7 @@ export async function buildGitHubSection(
             apiAvailable,
         })
     } catch (error) {
-        logger.debug('Failed to build GitHub briefing section', {
+        logger.warning('Failed to build GitHub briefing section', {
             module: 'BRIEFING',
             operation: 'github-section',
             error,

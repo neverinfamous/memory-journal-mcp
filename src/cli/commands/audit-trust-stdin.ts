@@ -70,6 +70,8 @@ export function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustReque
         if (
             typeof raw['workspaceId'] !== 'string' ||
             raw['workspaceId'].length > 255 ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(raw['workspaceId']) ||
+            raw['workspaceId'].trim() === '' ||
             isForbiddenProjectKey(raw['workspaceId']) ||
             raw['workspaceId'].trim() === '*'
         ) {

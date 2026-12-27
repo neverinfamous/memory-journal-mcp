@@ -119,7 +119,7 @@ export function queryOpenBlockers(
     const fromWs = scoped ? ' AND f.workspace_id = ?' : ''
     const toWs = scoped ? ' AND t.workspace_id = ?' : ' AND t.workspace_id = f.workspace_id'
     const resWs = scoped ? ' AND rm.workspace_id = ?' : ' AND rm.workspace_id = f.workspace_id'
-    const fetchCap = Math.min(limit * 4, 50)
+    const fetchCap = Math.min(limit * 4, 200)
     const params: unknown[] = [...(scoped ? [ws, ws, ws, ws] : []), fetchCap]
     const rows = db
         .prepare<unknown[], { blocked_id: number; blocker_id: number }>(

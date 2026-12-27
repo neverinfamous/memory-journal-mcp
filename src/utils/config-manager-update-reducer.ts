@@ -13,7 +13,12 @@ import {
     type ScopeActiveSource,
     type UpdateConfigOptions,
 } from './config-manager-layers.js'
-import { areProjectRegistriesEqual, deriveEffectiveConfig } from './config-manager-deriver.js'
+import {
+    areProjectRegistriesEqual,
+    deriveEffectiveConfig,
+} from './config-manager-deriver.js'
+import type { ProjectRegistryEntry } from '../types/index.js'
+import { createNullProtoRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 
 import type { ProtectedNetworkDiskScopeInfo } from './config-manager-external-reducer.js'
 export {
@@ -96,7 +101,7 @@ function planBriefingUpdates(
             const changed = mutatedSet.has(target) || nextVal !== prevCfg.briefingConfig[target]
             if (!changed || nextVal === undefined) continue
             fallbackActive[target] = { kind: 'runtime', value: nextVal }
-            if (persist && (mutatedSet.size === 0 || mutatedSet.has(target))) {
+            if (persist && (mutated.briefingKeys === undefined || mutatedSet.has(target))) {
                 optimisticDisk.set(target, nextVal)
                 optimisticActive[target] = { kind: 'disk' }
                 persistKeys.add(target)
@@ -241,6 +246,38 @@ function planToolFilterAndCodemode(
     }
 }
 
+function cloneAuditMatchers(
+    matchers: ProjectRegistryEntry['audit_matchers']
+): ProjectRegistryEntry['audit_matchers'] {
+    if (matchers === undefined) return undefined
+    const out = createNullProtoRecord<readonly string[]>()
+    for (const key in matchers) {
+        if (!Object.hasOwn(matchers, key) || PROTOTYPE_POLLUTION_KEYS.has(key)) continue
+        const prefixes = matchers[key]
+        if (prefixes !== undefined) out[key] = [...prefixes]
+    }
+    return out
+}
+
+function cloneProjectRegistry(
+    registry: Record<string, ProjectRegistryEntry> | undefined
+): Record<string, ProjectRegistryEntry> | undefined {
+    if (registry === undefined) return undefined
+    const copy = createNullProtoRecord<ProjectRegistryEntry>()
+    for (const key in registry) {
+        if (!Object.hasOwn(registry, key) || PROTOTYPE_POLLUTION_KEYS.has(key)) continue
+        const entry = registry[key]
+        if (entry === undefined) continue
+        const auditMatchers = cloneAuditMatchers(entry.audit_matchers)
+        copy[key] = {
+            ...entry,
+            ...(entry.audit_profile !== undefined ? { audit_profile: [...entry.audit_profile] } : {}),
+            ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
+        }
+    }
+    return copy
+}
+
 /** Pure transactional planner for `ConfigManager.updateConfig(...)`. */
 export function planRuntimeUpdate(
     state: ConfigState,
@@ -263,7 +300,7 @@ export function planRuntimeUpdate(
                 patch.briefingConfig.projectRegistry,
                 prevCfg.briefingConfig.projectRegistry
             )
-                ? patch.briefingConfig.projectRegistry
+                ? cloneProjectRegistry(patch.briefingConfig.projectRegistry)
                 : state.runtime.runtimeVisibleRegistry,
         toolFilterConfigOverride:
             'toolFilterConfig' in patch

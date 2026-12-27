@@ -198,6 +198,7 @@ interface CachedRuleEntry {
     content: string
     timestamp: number
     mtimeMs: number
+    size: number
     lastModified: string
 }
 const cachedRulesMap = new Map<string, CachedRuleEntry>()
@@ -225,7 +226,11 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
     const cached = cachedRulesMap.get(rulesPath)
     if (cached && Date.now() - cached.timestamp < RULES_CACHE_TTL_MS) {
         const stat = await fs.promises.lstat(rulesPath).catch(() => null)
-        if (stat?.isFile() === true && stat.mtimeMs === cached.mtimeMs) {
+        if (
+            stat?.isFile() === true &&
+            stat.mtimeMs === cached.mtimeMs &&
+            stat.size === cached.size
+        ) {
             cachedRulesMap.delete(rulesPath)
             cachedRulesMap.set(rulesPath, cached)
             return {
@@ -256,6 +261,7 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
             content,
             timestamp: Date.now(),
             mtimeMs,
+            size: stat.size,
             lastModified: new Date(mtimeMs).toISOString(),
         }
         setCachedRuleEntry(rulesPath, entry)

@@ -245,6 +245,21 @@ function lastIdentifierSeparator(text: string): number {
     return -1
 }
 
+function hasExactBacktickRun(text: string, runLen: number, fromIndex: number): boolean {
+    let i = Math.max(0, fromIndex)
+    while (i < text.length) {
+        if (text[i] !== '`') {
+            i++
+            continue
+        }
+        let end = i
+        while (end < text.length && text[end] === '`') end++
+        if (end - i === runLen) return true
+        i = end
+    }
+    return false
+}
+
 /** Clip to `length`, preferring a sentence boundary, then a word boundary. */
 export function clipPreview(text: string, length: number): string {
     if (Number.isNaN(length) || length <= 0) return ''
@@ -270,7 +285,7 @@ export function clipPreview(text: string, length: number): string {
         const droppedLen = open.index > 0 ? slice.slice(0, open.index).trimEnd().length : 0
         if (
             droppedLen < Math.floor(cap * 0.6) &&
-            text.includes(closingRun, slice.length)
+            hasExactBacktickRun(text, open.runLen, slice.length)
         ) {
             const maxContentLen = Math.max(open.index + open.runLen, cap - open.runLen)
             const capped =
