@@ -96,7 +96,7 @@ async function dispatchCreateIssueOnGitHub(
         throw err
     }
 
-    if (!issue) {
+    if (issue === null || issue === undefined) {
         db.updateEntry(entryId, {
             content:
                 entryContent +

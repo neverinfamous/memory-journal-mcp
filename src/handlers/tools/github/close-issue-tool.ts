@@ -106,7 +106,7 @@ async function dispatchCloseIssueOnGitHub(
         db.deleteEntry(entryId, false, workspaceId)
         throw err
     }
-    if (!result) {
+    if (result === null || result === undefined) {
         db.updateEntry(entryId, {
             content:
                 entryContent +

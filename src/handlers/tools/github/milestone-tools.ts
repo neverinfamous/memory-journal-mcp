@@ -189,7 +189,7 @@ async function executeGetGitHubMilestone(
             resolved.repo,
             input.milestone_number
         )
-        if (!milestone) {
+        if (milestone === null || milestone === undefined) {
             return {
                 success: false,
                 error: `Milestone #${String(input.milestone_number)} not found`,
@@ -247,7 +247,7 @@ async function executeCreateGitHubMilestone(
             input.description,
             dueOn
         )
-        if (!milestone) {
+        if (milestone === null || milestone === undefined) {
             return {
                 success: false,
                 error: 'Failed to create milestone. Check GITHUB_TOKEN permissions.',
@@ -300,7 +300,7 @@ async function executeUpdateGitHubMilestone(
                 state: input.state,
             }
         )
-        if (!milestone) {
+        if (milestone === null || milestone === undefined) {
             return {
                 success: false,
                 error: `Failed to update milestone #${String(input.milestone_number)}. Check that it exists and GITHUB_TOKEN has permissions.`,
