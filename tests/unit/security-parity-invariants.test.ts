@@ -1,3 +1,5 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { getTools } from '../../src/handlers/tools/index.js'
 import { getTeamTools } from '../../src/handlers/tools/team/index.js'
@@ -125,5 +127,33 @@ describe('Security parity invariants', () => {
             }
         }
         expect(unbounded).toEqual([])
+    })
+
+    it('non-vendor src/ modules reuse isWinReservedDeviceName instead of local regexes', () => {
+        const srcRoot = path.resolve(process.cwd(), 'src')
+        const canonicalPath = path.join(srcRoot, 'utils', 'path-safety.ts')
+        const vendorDir = path.join(srcRoot, 'vendor')
+        const duplicateRe = /CON\|PRN\|AUX\|NUL/i
+        const offenders: string[] = []
+
+        const walk = (dir: string): void => {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name)
+                if (entry.isDirectory()) {
+                    if (full === vendorDir) continue
+                    walk(full)
+                } else if (entry.isFile() && full.endsWith('.ts') && full !== canonicalPath) {
+                    if (duplicateRe.test(fs.readFileSync(full, 'utf8'))) {
+                        offenders.push(path.relative(process.cwd(), full).replaceAll('\\', '/'))
+                    }
+                }
+            }
+        }
+        walk(srcRoot)
+
+        expect(
+            offenders,
+            'Import isWinReservedDeviceName from src/utils/path-safety.ts instead of re-declaring local Win32 reserved-device regexes'
+        ).toEqual([])
     })
 })

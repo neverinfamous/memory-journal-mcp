@@ -8,12 +8,11 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
+import { isWinReservedDeviceName } from '../../../utils/path-safety.js'
 import type { CodeMapSummary } from './types.js'
 
 const DISALLOWED_SUBPATH_CHAR_RE = /\p{Cc}|[^\S ]/u
 const WIN_DRIVE_RE = /^[A-Za-z]:/
-const WIN_RESERVED_DEVICE_RE =
-    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
 
 export const NAME_COLLATOR = new Intl.Collator('en')
 
@@ -232,7 +231,7 @@ export function validateRelativeSegments(
                 error: 'Invalid path parameter: traversal or empty path segment rejected.',
             }
         }
-        if (/[. ]$/.test(seg) || WIN_RESERVED_DEVICE_RE.test(seg)) {
+        if (/[. ]$/.test(seg) || isWinReservedDeviceName(seg)) {
             return {
                 kind: 'error',
                 error: 'Invalid path parameter: reserved device name or trailing dot/space segment rejected.',

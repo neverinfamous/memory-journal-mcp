@@ -11,6 +11,7 @@ import { promisify } from 'node:util'
 const execFileAsync = promisify(execFile)
 
 import { logger } from '../../../../utils/logger.js'
+import { isWinReservedDeviceName } from '../../../../utils/path-safety.js'
 import { readAllBytesBounded } from '../../../../utils/path-safety-async.js'
 import { fenceNonCanonicalRefOrKey } from '../../../../utils/security-utils.js'
 import { getErrnoCode, isRecord } from '../../../../utils/type-guards.js'
@@ -231,8 +232,6 @@ function isMissingPathError(error: unknown): boolean {
 }
 
 const UNSAFE_REL_CONTROL_RE = /\p{Cc}/u
-const WIN32_RESERVED_SEGMENT_RE =
-    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
 
 function isUnsafeRelSegment(seg: string | undefined): boolean {
     return (
@@ -246,7 +245,7 @@ function isUnsafeRelSegment(seg: string | undefined): boolean {
         seg.includes('\0') ||
         UNSAFE_REL_CONTROL_RE.test(seg) ||
         /[. ]$/.test(seg) ||
-        WIN32_RESERVED_SEGMENT_RE.test(seg)
+        isWinReservedDeviceName(seg)
     )
 }
 

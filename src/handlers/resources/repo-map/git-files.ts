@@ -17,6 +17,7 @@ import * as path from 'node:path'
 import { promisify } from 'node:util'
 
 import { logger } from '../../../utils/logger.js'
+import { isWinReservedDeviceName } from '../../../utils/path-safety.js'
 import { getSanitizedGitEnv } from '../../tools/git-workdir.js'
 import { isPathContained } from './scanner.js'
 
@@ -30,8 +31,6 @@ const GIT_DIR_PREFIX_RE = /^gitdir:[ \t]*([^\r\n]+)$/
 const GIT_DIR_CONTROL_RE = /\p{Cc}/u
 const WIN_UNC_OR_DEVICE_PREFIX_RE = /^[\\/]{2}/
 const WIN_DRIVE_ABS_RE = /^[A-Za-z]:[\\/]/
-const WIN_RESERVED_GIT_SEG_RE =
-    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
 
 export interface GitAllowedPathSet {
     readonly files: ReadonlySet<string>
@@ -59,7 +58,7 @@ function parseSafeGitDirTarget(content: string): string | null {
     const afterDrive = WIN_DRIVE_ABS_RE.test(rawTarget) ? rawTarget.slice(2) : rawTarget
     if (afterDrive.includes(':')) return null
     for (const seg of afterDrive.split(/[\\/]+/)) {
-        if (seg.length > 0 && WIN_RESERVED_GIT_SEG_RE.test(seg)) return null
+        if (seg.length > 0 && isWinReservedDeviceName(seg)) return null
     }
     return rawTarget
 }

@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process'
 import * as path from 'node:path'
 import { readContainedBoundedFileAsync } from '../resources/core/briefing/system-section-helpers.js'
 import { ValidationError } from '../../types/errors.js'
+import { isWinReservedDeviceName } from '../../utils/path-safety.js'
 import { getSanitizedGitEnv } from './git-workdir.js'
 
 const MAX_FILES_PER_COMMIT = 500
@@ -16,8 +17,6 @@ const PACKED_REFS_MAX_BYTES = 65_536
 const RENAME_OR_COPY_STATUS_RE = /^[RC]\d*$/
 export const HEX_SHA_7_40_RE = /^[0-9a-f]{7,40}$/i
 export const HEX_SHA_40_RE = /^[0-9a-f]{40}$/
-const WIN32_RESERVED_DEVICE_RE =
-    /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])\s*(?:\..*)?$/i
 
 export interface AncestryCommitFileEntry {
     readonly file: string
@@ -148,7 +147,7 @@ function parseSafeBranchRefSegments(refRel: string): string[] | null {
             seg.endsWith('.') ||
             seg.endsWith(' ') ||
             hasUnsafeRefChar(seg) ||
-            WIN32_RESERVED_DEVICE_RE.test(seg)
+            isWinReservedDeviceName(seg)
         ) {
             return null
         }
