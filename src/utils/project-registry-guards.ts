@@ -7,7 +7,7 @@ import {
     hasWinReservedDeviceSegment,
 } from './path-safety.js'
 import { assertSafeDirectoryPath } from './security-utils.js'
-import { createNullProtoRecord, getErrnoCode, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
+import { createNullProtoRecord, getErrnoCode, isRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import {
     PROJECT_KEY_CONTROL_CHAR_RE,
     isForbiddenProjectKey,
@@ -311,6 +311,67 @@ const networkRegistryFilterCache = new WeakMap<
     }
 >()
 
+const deeplyFrozenRegistries = new WeakSet()
+
+function isEntryDeeplyFrozen(entry: unknown): boolean {
+    if (!isRecord(entry)) return true
+    if (!Object.isFrozen(entry)) return false
+    const profile = entry['audit_profile']
+    if (Array.isArray(profile) && !Object.isFrozen(profile)) return false
+    const matchers = entry['audit_matchers']
+    if (!isRecord(matchers)) return true
+    if (!Object.isFrozen(matchers)) return false
+    for (const mk in matchers) {
+        if (Object.hasOwn(matchers, mk) && Array.isArray(matchers[mk]) && !Object.isFrozen(matchers[mk])) return false
+    }
+    return true
+}
+
+function freezeMatchersRecord(val: Record<string, unknown>): Record<string, unknown> {
+    const mClone = createNullProtoRecord()
+    for (const mk in val) {
+        if (Object.hasOwn(val, mk)) mClone[mk] = Array.isArray(val[mk]) ? Object.freeze(val[mk].slice()) : val[mk]
+    }
+    return Object.freeze(mClone)
+}
+
+/** Deep-freeze a `ProjectRegistryEntry` (including `audit_profile` and `audit_matchers`) without mutating callers. */
+export function deepFreezeProjectRegistryEntry<T extends object>(entry: T): T {
+    if (isEntryDeeplyFrozen(entry)) return entry
+    const auditProfile: unknown = 'audit_profile' in entry ? entry.audit_profile : undefined
+    const auditMatchers: unknown = 'audit_matchers' in entry ? entry.audit_matchers : undefined
+    return Object.freeze({
+        ...entry,
+        ...(Array.isArray(auditProfile) ? { audit_profile: Object.freeze(auditProfile.slice()) } : {}),
+        ...(isRecord(auditMatchers) ? { audit_matchers: freezeMatchersRecord(auditMatchers) } : {}),
+    })
+}
+
+/** True only when `registry` and every own `ProjectRegistryEntry` (plus nested audit arrays/maps) are frozen. */
+export function isRegistryDeeplyFrozen(registry: Record<string, unknown>): boolean {
+    if (deeplyFrozenRegistries.has(registry)) return true
+    if (!Object.isFrozen(registry)) return false
+    for (const key in registry) {
+        if (Object.hasOwn(registry, key) && !isEntryDeeplyFrozen(registry[key])) return false
+    }
+    deeplyFrozenRegistries.add(registry)
+    return true
+}
+
+/** Deep-freeze a `projectRegistry` record and all nested entry objects into a frozen null-prototype copy if needed. */
+export function deepFreezeProjectRegistry<T extends object>(
+    registry: Record<string, T>
+): Record<string, T> {
+    if (isRegistryDeeplyFrozen(registry)) return registry
+    const out = createNullProtoRecord<T>()
+    for (const key in registry) {
+        if (!Object.hasOwn(registry, key)) continue
+        const val = registry[key]
+        if (val !== undefined) out[key] = deepFreezeProjectRegistryEntry(val)
+    }
+    return Object.freeze(out)
+}
+
 /** Compute a null-prototype frozen copy of `registry` excluding invalid keys/paths outside `allowedIoRoots`. */
 export function computeFilteredRegistryEntries<T extends object>(
     registry: Record<string, T>,
@@ -340,7 +401,7 @@ export function computeFilteredRegistryEntries<T extends object>(
             keptAll = false
             continue
         }
-        out[key] = val
+        out[key] = deepFreezeProjectRegistryEntry(val)
     }
     const frozenOut = keptAll ? undefined : Object.freeze(out)
     return frozenOut !== undefined ? { keptAll, frozenOut } : { keptAll }
@@ -357,8 +418,8 @@ export function filterRegistryForNetworkTransport(
     }
     const rootsKey = allowedIoRoots.join('\0')
     const now = Date.now()
-    // [INVARIANT] Only frozen registries are cached so mutable registry edits cannot bypass allowedIoRoots filtering.
-    const isFrozenInput = Object.isFrozen(registry)
+    // [INVARIANT] Only deeply frozen registries are cached so mutable entry edits cannot bypass allowedIoRoots filtering.
+    const isFrozenInput = isRegistryDeeplyFrozen(registry)
     if (isFrozenInput) {
         const cached = networkRegistryFilterCache.get(registry)
         if (cached?.rootsKey === rootsKey && now < cached.expiresAt) {
@@ -406,6 +467,7 @@ export function stripRemovedNetworkDefaultScope(
     const removedLowerKeys = new Set<string>()
     const removedProjectNumbers = new Set<number>()
     for (const [key, entry] of Object.entries(unfilteredRegistry)) {
+        if (REGISTRY_PROTO_KEYS.has(key)) continue
         const lower = key.trim().toLowerCase()
         if (survivingLowerKeys.has(lower)) continue
         removedLowerKeys.add(lower)

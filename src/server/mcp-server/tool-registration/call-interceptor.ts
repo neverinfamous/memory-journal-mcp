@@ -361,6 +361,31 @@ function dispatchUnknownToolWithNonce(
           )
 }
 
+function healAndRecheckRegisteredToolCall(
+    params: Parameters<typeof healIncomingToolCallParams>[0],
+    extra: unknown,
+    preHealName: string | undefined,
+    healingEnabled: boolean,
+    isNetwork: boolean,
+    options: ServerOptions,
+    liveBriefing: ReturnType<typeof resolveAndSyncLiveBriefing>,
+    prompts: PromptDefinition[],
+    allTools: ToolRegistration[],
+    allToolNames: Set<string>,
+    context: ServerContext,
+    customToolHandlerConfig: ToolHandlerConfig,
+    readOnlyHints?: ReadonlyMap<string, boolean | undefined>
+): unknown {
+    const healError = healIncomingToolCallParams(params, options, liveBriefing, isNetwork)
+    if (healError !== undefined) return healError
+    if (typeof extra === 'object' && extra !== null) ALREADY_HEALED_REQUESTS.add(extra)
+    if (params.name === preHealName && (preHealName === undefined || !isArgumentSensitiveBlockedTool(preHealName))) return undefined
+    return enforceBlockedRegisteredTool(
+        params.name, params.arguments, healingEnabled, prompts, allTools, allToolNames,
+        context, customToolHandlerConfig, readOnlyHints
+    )
+}
+
 async function executeInterceptedToolCall(
     request: unknown,
     extra: unknown,
@@ -403,16 +428,11 @@ async function executeInterceptedToolCall(
             (preHealName !== undefined && allToolNames.has(preHealName)) ||
             (preHealAlias !== undefined && allToolNames.has(preHealAlias))
         if (params !== undefined && healingEnabled && isRegisteredOrAliased) {
-            const healError = healIncomingToolCallParams(params, options, liveBriefing, isNetwork)
-            if (healError !== undefined) return healError
-            if (typeof extra === 'object' && extra !== null) ALREADY_HEALED_REQUESTS.add(extra)
-            if (params.name !== preHealName || (preHealName !== undefined && isArgumentSensitiveBlockedTool(preHealName))) {
-                const postBlocked = enforceBlockedRegisteredTool(
-                    params.name, params.arguments, healingEnabled, prompts, allTools, allToolNames,
-                    context, customToolHandlerConfig, readOnlyHints
-                )
-                if (postBlocked !== undefined) return postBlocked
-            }
+            const healOrBlock = healAndRecheckRegisteredToolCall(
+                params, extra, preHealName, healingEnabled, isNetwork, options, liveBriefing,
+                prompts, allTools, allToolNames, context, customToolHandlerConfig, readOnlyHints
+            )
+            if (healOrBlock !== undefined) return healOrBlock
         }
 
         applyCreateWorkspaceScope(params, customToolHandlerConfig, liveBriefing, context.runtime)
@@ -427,15 +447,8 @@ async function executeInterceptedToolCall(
         markPreCheckedToolRequest(extra, params?.name, context, customToolHandlerConfig, healingEnabled)
 
         const boundRegistry = liveBriefing?.projectRegistry ?? customToolHandlerConfig.projectRegistry
-        const forceBindRegistry = isNetwork
         const result = await runWithBoundToolContext(
-            getRequestContext(),
-            healingEnabled,
-            boundRegistry,
-            forceBindRegistry,
-            originalHandler,
-            request,
-            extra
+            getRequestContext(), healingEnabled, boundRegistry, isNetwork, originalHandler, request, extra
         )
         return toValidationFailureResponse(result, params) ?? result
     } catch (error: unknown) {
@@ -473,17 +486,8 @@ export function attachCallToolInterceptor(
 
     requestHandlers.set('tools/call', (request: unknown, extra: unknown) =>
         executeInterceptedToolCall(
-            request,
-            extra,
-            originalHandler,
-            context,
-            options,
-            prompts,
-            allTools,
-            allToolNames,
-            customToolHandlerConfig,
-            syncedState,
-            readOnlyHints
+            request, extra, originalHandler, context, options, prompts,
+            allTools, allToolNames, customToolHandlerConfig, syncedState, readOnlyHints
         )
     )
 }

@@ -269,10 +269,15 @@ function safeLoadActiveThreads(
         return { activeThreads: [], ok: false }
     }
     try {
-        const supersededIds =
-            entryIds.length > 0 && typeof db.getSupersededTargets === 'function'
-                ? db.getSupersededTargets(entryIds, ws)
-                : undefined
+        let supersededIds: Set<number> | undefined
+        if (entryIds.length > 0 && typeof db.getSupersededTargets === 'function') {
+            try {
+                supersededIds = db.getSupersededTargets(entryIds, ws)
+            } catch (supersededErr: unknown) {
+                logPivotSubqueryError('graph-pivots-superseded', supersededErr)
+                supersededIds = undefined
+            }
+        }
         const fetchLimit =
             ACTIVE_THREAD_LIMIT * 3 + shownIds.size + (supersededIds?.size ?? 0)
         const rawThreads =

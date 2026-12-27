@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import { getErrnoCode } from '../../../../utils/type-guards.js'
 import { sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
+import { readAllBytesBounded } from '../../../../utils/path-safety-async.js'
 
 /** Maximum directory entries inspected by the `list_dir` dummy-healing fallback. */
 export const MAX_LIST_DIR_ENTRIES = 10_000
@@ -53,6 +54,16 @@ export async function openSafeReadHandle(
     }
 }
 
+const FILE_TOO_LARGE_ERROR = {
+    success: false,
+    error: 'File exceeds maximum size limit of 2MB',
+    code: 'VALIDATION_ERROR',
+    category: 'validation',
+    recoverable: false,
+} as const
+
+const MAX_VIEW_FILE_BYTES = 2 * 1024 * 1024
+
 /**
  * Read a bounded regular file for dummy-healing `view_file` fallbacks.
  */
@@ -97,16 +108,10 @@ export async function readSafeViewFile(
                 recoverable: false,
             }
         }
-        if (stat.size > 2 * 1024 * 1024) {
-            return {
-                success: false,
-                error: 'File exceeds maximum size limit of 2MB',
-                code: 'VALIDATION_ERROR',
-                category: 'validation',
-                recoverable: false,
-            }
-        }
-        const content = await handle.readFile('utf-8')
+        if (stat.size > MAX_VIEW_FILE_BYTES) return FILE_TOO_LARGE_ERROR
+        const buf = await readAllBytesBounded(handle, MAX_VIEW_FILE_BYTES + 1)
+        if (buf.length > MAX_VIEW_FILE_BYTES) return FILE_TOO_LARGE_ERROR
+        const content = buf.toString('utf8')
         return {
             success: true,
             path: resolved,

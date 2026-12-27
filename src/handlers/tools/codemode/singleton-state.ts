@@ -163,11 +163,13 @@ function toProjectRegistryMap(
         if (!isRecord(val)) continue
         const auditProfile = parseAuditProfileArray(val['audit_profile'])
         const auditMatchers = parseAuditMatchersRecord(val['audit_matchers'])
+        const rawProjNum = val['project_number']
+        const rawId = val['id']
         const projNum =
-            typeof val['project_number'] === 'number'
-                ? val['project_number']
-                : typeof val['id'] === 'number'
-                  ? val['id']
+            typeof rawProjNum === 'number' && Number.isSafeInteger(rawProjNum) && rawProjNum > 0
+                ? rawProjNum
+                : typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId > 0
+                  ? rawId
                   : undefined
         const entry: ProjectRegistryEntry = {
             path: typeof val['path'] === 'string' ? val['path'] : '',
@@ -236,6 +238,54 @@ function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
     }
 }
 
+function createCodemodeBundle(
+    sessionContext: ToolContext,
+    context: ToolContext,
+    readonlyRequested: boolean | undefined,
+    fullAccess: boolean,
+    healingEnabled: boolean,
+    rawFilter: string | undefined
+): CachedCodemodeBundle {
+    const filterConfig = context.config?.filterConfig
+    const filtered = buildFilteredTools(sessionContext, context, readonlyRequested)
+    const contextualDispatcher = createContextualSecureDispatcher(filtered.tools)
+    const journalApi = createJournalApi(
+        filtered.tools,
+        contextualDispatcher,
+        () => {
+            const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
+            return resolveEffectiveProjectRegistry(
+                getCodemodeInvocationState()?.projectRegistry ?? context.config?.projectRegistry,
+                context.config?.runtime,
+                isNetwork ? (context.config?.allowedIoRoots ?? []) : context.config?.allowedIoRoots
+            )
+        },
+        buildRegistryOpsConfig(context),
+        healingEnabled
+    )
+    const apiBindings = journalApi.createSandboxBindings(
+        () => getCodemodeInvocationState()?.sessionContext.progress
+    )
+    const schemas = filtered.isSandboxReadonly
+        ? getCachedSandboxSchemas(filtered.allEnabledTools, healingEnabled)
+        : journalApi.createSandboxSchemas()
+
+    return {
+        tools: filtered.tools,
+        allEnabledTools: filtered.allEnabledTools,
+        isSandboxReadonly: filtered.isSandboxReadonly,
+        journalApi,
+        apiBindings,
+        schemas,
+        contextConfig: context.config,
+        filterConfig,
+        enabledTools: filterConfig?.enabledTools,
+        rawFilter,
+        fullAccess,
+        healingEnabled,
+    }
+}
+
 /**
  * Retrieve or build a memoized JournalApi, sandbox bindings, and schema map per
  * session context and active filter/readonly configuration so WorkerSandbox RPC
@@ -278,43 +328,14 @@ export function getOrCreateCodemodeBundle(
         }
     }
 
-    const filtered = buildFilteredTools(sessionContext, context, readonlyRequested)
-    const contextualDispatcher = createContextualSecureDispatcher(filtered.tools)
-    const journalApi = createJournalApi(
-        filtered.tools,
-        contextualDispatcher,
-        () => {
-            const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
-            return resolveEffectiveProjectRegistry(
-                getCodemodeInvocationState()?.projectRegistry ?? context.config?.projectRegistry,
-                context.config?.runtime,
-                isNetwork ? (context.config?.allowedIoRoots ?? []) : context.config?.allowedIoRoots
-            )
-        },
-        buildRegistryOpsConfig(context),
-        healingEnabled
-    )
-    const apiBindings = journalApi.createSandboxBindings(
-        () => getCodemodeInvocationState()?.sessionContext.progress
-    )
-    const schemas = filtered.isSandboxReadonly
-        ? getCachedSandboxSchemas(filtered.allEnabledTools, healingEnabled)
-        : journalApi.createSandboxSchemas()
-
-    const bundle: CachedCodemodeBundle = {
-        tools: filtered.tools,
-        allEnabledTools: filtered.allEnabledTools,
-        isSandboxReadonly: filtered.isSandboxReadonly,
-        journalApi,
-        apiBindings,
-        schemas,
-        contextConfig: context.config,
-        filterConfig,
-        enabledTools: filterConfig?.enabledTools,
-        rawFilter,
+    const bundle = createCodemodeBundle(
+        sessionContext,
+        context,
+        readonlyRequested,
         fullAccess,
         healingEnabled,
-    }
+        rawFilter
+    )
     byConfig.delete(key)
     if (byConfig.size >= MAX_CODEMODE_BUNDLE_ENTRIES) {
         const oldestKey = byConfig.keys().next().value

@@ -71,7 +71,7 @@ export interface BriefingUserMessageOptions {
 }
 
 /** [BOUNDARY] Only render workflow links that point at github.com without markdown/control chars. */
-const SAFE_GITHUB_URL_RE = /^https:\/\/github\.com\/[^\s()<>[\]|\\'"\p{Cc}\p{Zl}\p{Zp}]+$/u
+const SAFE_GITHUB_URL_RE = /^https:\/\/github\.com\/[^\s()<>[\]|\\'"`\p{Cc}\p{Zl}\p{Zp}]+$/u
 
 /** Compute a short relative-age string (e.g. '3d ago', '5h ago') from an ISO timestamp */
 export const relativeAge = (isoTimestamp: string): string | null => {

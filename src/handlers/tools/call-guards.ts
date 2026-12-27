@@ -23,7 +23,10 @@ import {
     ALREADY_HEALED_ARGS,
     PRE_CHECKED_TOOL_ARGS,
 } from '../../server/mcp-server/tool-registration/healed-args-marker.js'
-import { resolvePromptOrResourceAccessTargets } from '../../server/mcp-server/tool-registration/call-interceptor-helpers.js'
+import {
+    findMatchingPromptDefinition,
+    resolvePromptOrResourceAccessTargets,
+} from '../../server/mcp-server/tool-registration/call-interceptor-helpers.js'
 import {
     canReuseInputBoundsMark,
     exceedsMaxToolInputElements,
@@ -273,11 +276,15 @@ export function enforcePreHealingToolGuards(
             return { blocked: false }
         }
     }
+    const guardPrompts = getCachedGuardPromptDefs()
+    const matchingPrompt = isPromptDispatchToolName(name)
+        ? findMatchingPromptDefinition(name, guardPrompts)
+        : undefined
     const accessTargets = resolvePromptOrResourceAccessTargets(
         name,
         args ?? {},
-        undefined,
-        getCachedGuardPromptDefs(),
+        matchingPrompt,
+        guardPrompts,
         healingEnabled
     )
     if (config !== undefined) {

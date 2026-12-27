@@ -159,7 +159,7 @@ function resolveLoadBriefingProjectsCandidate(
     if (projectsStr !== undefined && projectsStr !== '') {
         return {
             candidate: projectsStr,
-            hadBlankExplicitProjects: projectsStr.trim() === '',
+            hadBlankExplicitProjects: projectsStr.split(',').every((t) => t.trim() === ''),
         }
     }
     if (mode !== 'direct_prompt_tool') {

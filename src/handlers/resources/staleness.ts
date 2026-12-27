@@ -289,10 +289,14 @@ function buildProjectStalenessPayload(
         workspaceId: resolvedWorkspace,
     })
     const tagsBreakdown = createNullProtoRecord<number>()
-    for (const tag of facets.tags) tagsBreakdown[fenceNonCanonicalRefOrKey(tag.name)] = tag.count
+    for (const tag of facets.tags) {
+        const safeKey = fenceNonCanonicalRefOrKey(tag.name)
+        tagsBreakdown[safeKey] = (tagsBreakdown[safeKey] ?? 0) + tag.count
+    }
     const typeBreakdown = createNullProtoRecord<number>()
     for (const type of facets.entryTypes) {
-        typeBreakdown[fenceNonCanonicalRefOrKey(type.name)] = type.count
+        const safeKey = fenceNonCanonicalRefOrKey(type.name)
+        typeBreakdown[safeKey] = (typeBreakdown[safeKey] ?? 0) + type.count
     }
 
     const recentWeek = countRecentWeekEntries(db, projectNumber, resolvedWorkspace)

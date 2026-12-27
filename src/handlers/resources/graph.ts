@@ -19,7 +19,11 @@ import {
     safeDecodeUriSegment,
     withResourceTokenMeta,
 } from './shared.js'
-import { markUntrustedContent, markUntrustedContentInline } from '../../utils/security-utils.js'
+import {
+    fenceNonCanonicalRefOrKey,
+    markUntrustedContent,
+    markUntrustedContentInline,
+} from '../../utils/security-utils.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { logger } from '../../utils/logger.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
@@ -29,9 +33,18 @@ import { hasInvalidRepoPathSegments, isForbiddenProjectKey } from '../../utils/w
 
 import type { JournalEntry } from '../../types/index.js'
 
-function fenceWorkflowActionEntry(e: JournalEntry): JournalEntry {
+function fenceWorkflowActionEntry(
+    e: JournalEntry
+): Omit<JournalEntry, 'entryType' | 'significanceType'> & {
+    entryType: string
+    significanceType: string | null
+} {
     return {
         ...e,
+        entryType: fenceNonCanonicalRefOrKey(e.entryType),
+        ...(e.significanceType !== null
+            ? { significanceType: fenceNonCanonicalRefOrKey(e.significanceType) }
+            : {}),
         content: markUntrustedContent(e.content),
         ...(Array.isArray(e.tags) ? { tags: e.tags.map((t) => markUntrustedContentInline(t)) } : {}),
         ...(e.autoContext !== undefined && e.autoContext !== null

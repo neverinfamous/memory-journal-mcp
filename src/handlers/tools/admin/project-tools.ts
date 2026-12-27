@@ -26,7 +26,7 @@ import {
     assertValidProjectedScope, checkHiddenNetworkConflict, checkManagerHiddenNetworkConflict,
     coerceRegistryProjectNumber, filterValidDiskRegistry,
     invalidProjectNumber, invalidProjectPathSuggestion, mergeLiveAndDiskRegistry,
-    omitRegistryEntries, syncActiveSessionAfterRegistryChange, syncContextScopeFromConfigManager,
+    omitRegistryEntries, shouldRedactNetworkProjectPaths, syncActiveSessionAfterRegistryChange, syncContextScopeFromConfigManager,
     validateUpdateProjectInputs,
 } from './project-registry-merge.js'
 import {
@@ -323,10 +323,14 @@ function handleUpdateProject(
         matchersCheck
     )
     persistUpdatedProject(regs, targetName, resolvedName, previousProjNum, coercedUpdateNum, project, context)
+    const responseProject =
+        shouldRedactNetworkProjectPaths(context.config?.runtime) && project.path !== ''
+            ? { ...project, path: '<registered>' }
+            : project
     return {
         success: true,
         message: `Project '${targetName}' updated.`,
-        project: { name: targetName, ...project },
+        project: { name: targetName, ...responseProject },
     }
 }
 

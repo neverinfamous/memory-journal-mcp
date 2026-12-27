@@ -159,9 +159,9 @@ function resolveAuditedToolTarget(
     const isPotentialSensitiveRead =
         DUMMY_FS_TOOL_SET.has(toolName) ||
         isEntryRewrite ||
+        /^memory:\/\//i.test(toolName) ||
         (isReadScope &&
-            (/^memory:\/\//i.test(toolName) ||
-                toolName === 'read_resource' ||
+            (toolName === 'read_resource' ||
                 toolName === 'get_prompt' ||
                 getToolGroup(toolName) === undefined))
     const isNamedProj = isPotentialSensitiveRead

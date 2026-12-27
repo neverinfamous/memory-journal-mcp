@@ -6,6 +6,12 @@
  * splitting UTF-16 surrogate pairs or allocating intermediate `Buffer` instances.
  */
 
+function isSurrogatePairAt(value: string, index: number, codeUnit: number, len: number): boolean {
+    if (codeUnit < 0xd800 || codeUnit > 0xdbff || index + 1 >= len) return false
+    const low = value.charCodeAt(index + 1)
+    return low >= 0xdc00 && low <= 0xdfff
+}
+
 /**
  * Compute exact UTF-8 byte length of `value` in a single pass with zero heap allocations.
  * Unpaired UTF-16 surrogates count as 3 bytes (matching UTF-8 `U+FFFD` replacement).
@@ -19,14 +25,9 @@ export function utf8ByteLength(value: string): number {
             bytes += 1
         } else if (c <= 0x7ff) {
             bytes += 2
-        } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
-            const low = value.charCodeAt(i + 1)
-            if (low >= 0xdc00 && low <= 0xdfff) {
-                bytes += 4
-                i += 1
-            } else {
-                bytes += 3
-            }
+        } else if (isSurrogatePairAt(value, i, c, len)) {
+            bytes += 4
+            i += 1
         } else {
             bytes += 3
         }
@@ -54,14 +55,9 @@ export function truncateUtf8BytesSafe(value: string, maxBytes: number): string {
             charBytes = 1
         } else if (c <= 0x7ff) {
             charBytes = 2
-        } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
-            const low = value.charCodeAt(i + 1)
-            if (low >= 0xdc00 && low <= 0xdfff) {
-                charBytes = 4
-                step = 2
-            } else {
-                charBytes = 3
-            }
+        } else if (isSurrogatePairAt(value, i, c, len)) {
+            charBytes = 4
+            step = 2
         } else {
             charBytes = 3
         }

@@ -181,7 +181,7 @@ When OAuth is **not enabled**, authentication falls back to:
 
 ### **Token Handling**
 
-- ✅ **Environment variables only** — tokens never stored in config files (`ConfigManager` tracks baseline provenance via `config-manager-baselines.ts` and `config-manager-persist.ts` so CLI/env secrets never persist to disk)
+- ✅ **Environment variables only** — tokens never stored in config files (`ConfigManager` tracks baseline provenance via `config-manager-layers.ts` and `config-manager-persist.ts` so CLI/env secrets never persist to disk)
 - ✅ **Recursive secret scrubbing** — Authorization headers, tokens, quoted/unquoted secret CLI flags (linear non-backtracking regexes for `--auth-token`, `auth[-_]?token`, and prefixed secret flags), SQLCipher passphrases (including escaped single/double quotes `''`/`""` and literal `rawKey` occurrences in maintenance scripts), dynamic object keys and `loggerName`, recursive `Error.details`/`aggregated_errors` (`formatHandlerError`), worker lifecycle/RPC errors, and sensitive keys via canonical `SENSITIVE_KEY_RE` are redacted across logger output (`src/utils/logger.ts`, `src/utils/mcp-logger.ts`), `--dump-config` (`src/cli/dump-config.ts`), bounded audit arg scrubbing (`4096`-char cap in `audit-arg-scrubber.ts`), finite pre-summary audit egress (`sanitizeAuditEntryForEgress`, `lstat`/`O_NOFOLLOW` rotation in `audit-file-helpers.ts`), and bounded/rotated `logs/agent-issues.jsonl` (`32 KB` line cap & `.1`–`.3` `10 MB` rotation + pre-append `lstat` checks in `src/utils/issue-logger.ts`)
 - ✅ **Optional integration & same-repo scoping** — server works fully offline without GitHub token, and commit-reference resolution (`src/github/commit-references/resolver.ts`) skips API requests for cross-repo references outside the configured repository so `GITHUB_TOKEN` is never spent on foreign `owner/repo` refs
 - ✅ **Minimal scopes** — only requires `repo`, `project`, `read:org`
@@ -402,7 +402,7 @@ chmod 700 /shared/team-data
 
 - No API keys, passwords, or tokens required for local journaling
 - Optional features use `GITHUB_TOKEN` (GitHub API integration), `MCP_AUTH_TOKEN` (HTTP Bearer auth), and `MJ_DB_ENCRYPTION_KEY` / `DB_ENCRYPTION_KEY` (SQLCipher at-rest encryption; read via env vars only, including in `scripts/encrypt-db.ts`)
-- CLI secret flags, auth headers, and sensitive keys are redacted across logger output (`src/utils/logger.ts`), audit egress (`scrubAuditArgs`, `sanitizeAuditEntryForEgress`), and batched `logs/agent-issues.jsonl` (`sanitizeIssueInput` in `src/utils/issue-logger.ts`), while `ConfigManager` baseline provenance (`config-manager-baselines.ts`, `config-manager-persist.ts`) prevents CLI/env secrets from persisting to config files
+- CLI secret flags, auth headers, and sensitive keys are redacted across logger output (`src/utils/logger.ts`), audit egress (`scrubAuditArgs`, `sanitizeAuditEntryForEgress`), and batched `logs/agent-issues.jsonl` (`sanitizeIssueInput` in `src/utils/issue-logger.ts`), while `ConfigManager` baseline provenance (`config-manager-layers.ts`, `config-manager-persist.ts`) prevents CLI/env secrets from persisting to config files
 
 ## 🔄 **CI/CD Security**
 

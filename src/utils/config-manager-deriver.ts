@@ -20,6 +20,7 @@ import {
 
 export { areProjectRegistriesEqual }
 import {
+    deepFreezeProjectRegistry,
     filterRegistryForNetworkTransport,
     findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,
@@ -236,8 +237,8 @@ export function deriveEffectiveConfig(
         ? filterRegistryForNetworkTransport(unfilteredMergedRegistry, true, roots)
         : unfilteredMergedRegistry
     const visibleProjectRegistry =
-        rawVisibleRegistry !== undefined && !Object.isFrozen(rawVisibleRegistry)
-            ? Object.freeze(rawVisibleRegistry)
+        rawVisibleRegistry !== undefined
+            ? deepFreezeProjectRegistry(rawVisibleRegistry)
             : rawVisibleRegistry
     const hiddenNetworkRegistry = buildHiddenRegistry(unfilteredMergedRegistry, visibleProjectRegistry, isNetwork)
 

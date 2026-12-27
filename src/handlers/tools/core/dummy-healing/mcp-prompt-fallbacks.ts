@@ -21,6 +21,7 @@ function buildFilterBlockedPromptResponse(toolName: string, promptName: string):
         error: `Tool '${toolName}' (prompt '${promptName}') is disabled by the active --tool-filter configuration.`,
         code: 'TOOL_DISABLED',
         category: 'authorization',
+        suggestion: 'Update the active tool filter or use an enabled tool.',
         recoverable: false,
     }
 }

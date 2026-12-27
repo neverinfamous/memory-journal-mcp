@@ -8,10 +8,10 @@ import {
     readSafeRegularConfigTextSync,
 } from './config-file-safety.js'
 import { invalidateRegistryFileCache, RegistryConfigError } from './registry-config-file.js'
-import { createNullProtoRecord, isRecord } from './type-guards.js'
+import { parseStructuralDiskRegistry } from './config-manager-layers.js'
+import { isRecord } from './type-guards.js'
 import {
     filterRegistryForNetworkTransport,
-    isForbiddenProjectKey,
     mergeLiveAndDiskRegistry,
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
@@ -31,23 +31,6 @@ import type {
 
 export type { PersistProvenanceFlags, ProtectedNetworkDiskScopeInfo }
 
-function extractRawDiskRegistryForGuard(
-    rawRegistry: unknown
-): Record<string, ProjectRegistryEntry> | undefined {
-    if (!isRecord(rawRegistry)) return undefined
-    const out = createNullProtoRecord<ProjectRegistryEntry>()
-    for (const [key, val] of Object.entries(rawRegistry)) {
-        if (isForbiddenProjectKey(key) || !isRecord(val)) continue
-        const entryPath = typeof val['path'] === 'string' ? val['path'] : ''
-        const projNum = parseFileDefaultProjectNumber(val['project_number'] ?? val['id'])
-        out[key] = {
-            path: entryPath,
-            ...(projNum !== undefined ? { project_number: projNum } : {}),
-        }
-    }
-    return out
-}
-
 /**
  * Inspect whether an on-disk config object currently holds an out-of-sandbox host default scope
  * that would be stripped under `registryAllowedRoots` on HTTP/stateless network transport.
@@ -63,7 +46,7 @@ export function inspectProtectedNetworkDiskScope(
     if (registryAllowedRoots === undefined) {
         return { protected: false, diskWs, diskProj }
     }
-    const rawDiskReg = extractRawDiskRegistryForGuard(parsed['projectRegistry'])
+    const rawDiskReg = parseStructuralDiskRegistry(parsed['projectRegistry'])
     const combinedUnfilteredReg =
         cliProjectRegistry !== undefined && rawDiskReg !== undefined
             ? mergeLiveAndDiskRegistry(cliProjectRegistry, rawDiskReg)

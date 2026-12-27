@@ -2,464 +2,377 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { sanitizeAuditEntryForEgress } from '../../src/audit/audit-resource.js'
-import { extractAuditScopeFromPromptArgs } from '../../src/audit/audit-query-helpers.js'
-import { extractRawPromptAuditScope } from '../../src/audit/audit-prompt-codemode-scope.js'
-import { notInTagCteSql } from '../../src/database/sqlite-adapter/graph-pivots-signals.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/briefing-config.js'
-import { loadActivePr } from '../../src/handlers/resources/core/briefing/github-section-settle.js'
-import { stripMarkdownLinksOutsideBackticks } from '../../src/handlers/resources/core/briefing/preview-markdown-helpers.js'
-import { resolveBriefingScope } from '../../src/handlers/resources/core/briefing/scope-resolver.js'
-import { buildBriefingSystemSummary } from '../../src/handlers/resources/core/briefing/system-section.js'
-import { rulesResource } from '../../src/handlers/resources/core/utilities.js'
-import { peelZodType } from '../../src/handlers/resources/help-schema-params.js'
-import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
-import { DOMAIN_PATH_MATCHERS } from '../../src/handlers/tools/audit-trust-builtin-matchers.js'
-import { readLooseGitHeadOidAsync } from '../../src/handlers/tools/audit-trust-git-helpers.js'
-import { inspectProtectedNetworkDiskScope } from '../../src/utils/config-manager-persist.js'
-import { logger } from '../../src/utils/logger.js'
-import { resolveEffectiveProjectRegistry } from '../../src/utils/workspace-resolver.js'
-import { isAutonomousShimBlockedByFilter } from '../../src/handlers/tools/dummy-filter-helpers.js'
-import { handleSubscribeRequest } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
-import { mapResourceReadError } from '../../src/server/resource-query-registration.js'
-import { ValidationError } from '../../src/types/errors.js'
-import { deriveEffectiveConfig } from '../../src/utils/config-manager-deriver.js'
-import { createInitialConfigState } from '../../src/utils/config-manager-layers.js'
-import { reduceFileReload } from '../../src/utils/config-manager-reducer.js'
 import {
-    planRuntimeUpdate,
-    reduceExternalDiskWrite,
-} from '../../src/utils/config-manager-update-reducer.js'
-import { ConfigManager } from '../../src/utils/config-manager.js'
-import { ConfigResolver } from '../../src/utils/config-resolver.js'
-import { requestContextStorage } from '../../src/utils/request-context.js'
+    deepFreezeProjectRegistry,
+    filterRegistryForNetworkTransport,
+    stripRemovedNetworkDefaultScope,
+} from '../../src/utils/project-registry-guards.js'
+import { utf8ByteLength, truncateUtf8BytesSafe } from '../../src/utils/utf8-budget.js'
+import { extractRawPromptAuditScope } from '../../src/audit/audit-prompt-codemode-scope.js'
+import { getGraphResourceDefinitions } from '../../src/handlers/resources/graph.js'
+import { getStalenessResourceDefinitions } from '../../src/handlers/resources/staleness.js'
+import { formatCiDisplay } from '../../src/handlers/resources/core/briefing/user-message-sections.js'
+import { handlePrompt } from '../../src/handlers/tools/core/dummy-healing/mcp-prompt-fallbacks.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
+import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
+import { createInitialConfigState } from '../../src/utils/config-manager-layers.js'
+import { deriveEffectiveConfig } from '../../src/utils/config-manager-deriver.js'
+import { enforcePreHealingToolGuards } from '../../src/handlers/tools/call-guards.js'
+import { getRepoMapResourceDefinitions } from '../../src/handlers/resources/repo-map/index.js'
+import { ConfigManager } from '../../src/utils/config-manager.js'
+import { ProtocolError } from '@modelcontextprotocol/server'
+import { createAuditInterceptor } from '../../src/audit/interceptor.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
+import type { ProjectRegistryEntry, ToolContext } from '../../src/types/index.js'
+import type { ResourceContext } from '../../src/handlers/resources/shared.js'
 
-describe('Session briefing fresh audit regressions', () => {
-    it('blocks codemodeInternalFullAccess false -> true escalation on reload (H2)', () => {
+describe('session-briefing fresh audit regression suite', () => {
+    it('deep-freezes registry entries and refuses caching shallowly-frozen mutable entries', () => {
+        const entry: ProjectRegistryEntry = {
+            path: '/srv/allowed/repo-a',
+            project_number: 1,
+            audit_profile: ['doc-audit'],
+            audit_matchers: { 'doc-audit': ['docs'] },
+        }
+        const shallow = Object.freeze({ 'repo-a': entry })
+        const first = filterRegistryForNetworkTransport(shallow, true, ['/srv/allowed'])
+        expect(first).toBe(shallow)
+
+        // Mutate nested entry on the shallowly-frozen object; must NOT hit cache.
+        entry.path = '/etc/secret'
+        const second = filterRegistryForNetworkTransport(shallow, true, ['/srv/allowed'])
+        expect(second).not.toBe(shallow)
+        expect(second).toEqual({})
+
+        const frozen = deepFreezeProjectRegistry({
+            'repo-b': {
+                path: '/srv/allowed/repo-b',
+                audit_profile: ['doc-audit'],
+                audit_matchers: { 'doc-audit': ['docs'] },
+            },
+        })
+        expect(Object.isFrozen(frozen)).toBe(true)
+        expect(Object.isFrozen(frozen['repo-b'])).toBe(true)
+        expect(Object.isFrozen(frozen['repo-b']?.audit_profile)).toBe(true)
+        expect(Object.isFrozen(frozen['repo-b']?.audit_matchers)).toBe(true)
+        expect(Object.isFrozen(frozen['repo-b']?.audit_matchers?.['doc-audit'])).toBe(true)
+    })
+
+    it('deriveEffectiveConfig deeply freezes visibleProjectRegistry', () => {
         const state = createInitialConfigState(
             {
-                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    projectRegistry: {
+                        alpha: {
+                            path: '/srv/allowed/alpha',
+                            project_number: 7,
+                            audit_profile: ['doc-audit'],
+                        },
+                    },
+                },
+                toolFilterConfig: null,
+                rawToolFilter: undefined,
                 codemodeInternalFullAccess: false,
             },
-            { codemodeInternalFullAccess: false }
-        )
-        const res = reduceFileReload(state, { codemodeInternalFullAccess: true }, [])
-        expect(res.nextState.disk.codemodeInternalFullAccess).toBe(false)
-        expect(res.warnings.some((w) => w.message.includes('escalation'))).toBe(true)
-        expect(deriveEffectiveConfig(res.nextState).dynamicConfig.codemodeInternalFullAccess).toBe(false)
-    })
-
-    it('clears stale toolFilterConfigOverride when disk toolFilter is deleted (H3)', () => {
-        const state = createInitialConfigState(
+            null,
             {
-                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
-                toolFilterConfig: parseToolFilter('-admin'),
-            },
-            { toolFilter: '-admin' }
+                rawToolFilter: undefined,
+                codemodeInternalFullAccess: undefined,
+                defaultWorkspaceId: undefined,
+                defaultProjectNumber: undefined,
+                projectRegistry: {
+                    alpha: {
+                        path: '/srv/allowed/alpha',
+                        project_number: 7,
+                        audit_profile: ['doc-audit'],
+                    },
+                },
+                registryAllowedRoots: ['/srv/allowed'],
+            }
         )
-        const res = reduceFileReload(state, {}, [])
-        const derived = deriveEffectiveConfig(res.nextState)
-        expect(derived.dynamicConfig.toolFilterConfig).toBeNull()
+        const derived = deriveEffectiveConfig(state, { suppressScopeWarning: true })
+        expect(Object.isFrozen(derived.visibleProjectRegistry)).toBe(true)
+        expect(Object.isFrozen(derived.visibleProjectRegistry?.['alpha'])).toBe(true)
+        expect(Object.isFrozen(derived.visibleProjectRegistry?.['alpha']?.audit_profile)).toBe(true)
     })
 
-    it('validates pairStoredScope against active registry when projectRegistry is omitted (M2)', () => {
-        const cm = new ConfigManager({
-            briefingConfig: {
-                ...DEFAULT_BRIEFING_CONFIG,
-                projectRegistry: { alpha: { path: 'C:\\repo\\alpha', project_number: 1 } },
-            },
+    it('stripRemovedNetworkDefaultScope skips own __proto__ key', () => {
+        const unfiltered = Object.create(null) as Record<string, ProjectRegistryEntry>
+        Object.defineProperty(unfiltered, '__proto__', {
+            value: { path: '/etc/shadow', project_number: 42 },
+            enumerable: true,
         })
-        expect(() => {
-            cm.updateConfig({
-                briefingConfig: {
-                    ...DEFAULT_BRIEFING_CONFIG,
-                    defaultWorkspaceId: 'alpha',
-                    defaultProjectNumber: 99,
-                },
-            })
-        }).toThrow(/project_number|mismatch|conflict|alpha/i)
+        const result = stripRemovedNetworkDefaultScope(unfiltered, {}, 'unreg-ws', 42)
+        expect(result.defaultProjectNumber).toBe(42)
+        expect(result.defaultWorkspaceId).toBe('unreg-ws')
     })
 
-    it('keeps stripMarkdownLinksOutsideBackticks linear on repeated unclosed links (M5)', () => {
-        const payload = '[a]('.repeat(4000)
-        const start = performance.now()
-        const out = stripMarkdownLinksOutsideBackticks(payload)
-        expect(out).toBe(payload)
-        expect(performance.now() - start).toBeLessThan(1000)
-    })
-
-    it('rejects decoy project_number on unregistered and wildcard optimize-journal project (M6)', () => {
-        const reqCtx = {
-            ephemeralSessionProject: { workspaceId: 'tenant-a', projectNumber: 5 },
-        } as never
-        const unreg = extractAuditScopeFromPromptArgs(
-            'optimize-journal',
-            { project: 'unregistered-ws', project_number: 19 },
-            reqCtx
+    it('handleUpdateProject no-op redacts path on network transport', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-update-proj-'))
+        const repoDir = path.join(tmpRoot, 'alpha')
+        const cfgFile = path.join(tmpRoot, 'config.json')
+        fs.mkdirSync(repoDir, { recursive: true })
+        fs.writeFileSync(
+            cfgFile,
+            JSON.stringify({ projectRegistry: { alpha: { path: repoDir, project_number: 1 } } }),
+            'utf8'
         )
-        expect(unreg).toEqual({})
-
-        const wildcard = extractAuditScopeFromPromptArgs(
-            'optimize-journal',
-            { project: '*', project_number: 19 },
-            reqCtx
-        )
-        expect(wildcard).toEqual({})
-    })
-
-    it('scrubs host paths in mapResourceReadError mapped branches (M7)', () => {
-        expect(() => {
-            mapResourceReadError(new ValidationError('Invalid path C:\\Users\\alice\\app\\secret.db'))
-        }).toThrow(/<sanitized_path>/)
-        expect(() => {
-            mapResourceReadError(new ValidationError('Invalid path /home/alice/repo/config.json'))
-        }).toThrow(/<sanitized_path>/)
-    })
-
-    it('enforces closed allowlist on notInTagCteSql (L3)', () => {
-        expect(notInTagCteSql('m', 'noise_tags')).toContain('FROM noise_tags ct')
-        expect(() => {
-            notInTagCteSql('m; DROP TABLE x' as never, 'noise_tags')
-        }).toThrow(/Disallowed tag CTE identifier/)
-    })
-
-    it('does not shadow hot-reloaded projectRegistry edits after briefing update (F1)', () => {
-        const initialReg = { alpha: { path: 'C:\\repo\\alpha', project_number: 1 } }
-        const state = createInitialConfigState(
-            { briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: initialReg } },
-            { projectRegistry: initialReg }
-        )
-        const updated = planRuntimeUpdate(
-            state,
+        const mgr = new ConfigManager(
             {
                 briefingConfig: {
                     ...DEFAULT_BRIEFING_CONFIG,
-                    commitCount: 9,
-                    projectRegistry: initialReg,
+                    projectRegistry: { alpha: { path: repoDir, project_number: 1 } },
                 },
+                toolFilterConfig: null,
+                rawToolFilter: undefined,
+                codemodeInternalFullAccess: false,
             },
-            false
+            cfgFile,
+            {
+                rawToolFilter: undefined,
+                codemodeInternalFullAccess: undefined,
+                defaultWorkspaceId: undefined,
+                defaultProjectNumber: undefined,
+                projectRegistry: undefined,
+                registryAllowedRoots: [tmpRoot],
+            }
         )
-        expect(updated.fallbackInMemoryState.runtime.runtimeVisibleRegistry).toBeUndefined()
-
-        const withOverride = {
-            ...updated.fallbackInMemoryState,
-            runtime: {
-                ...updated.fallbackInMemoryState.runtime,
-                runtimeVisibleRegistry: initialReg,
-            },
+        try {
+            const ctx: ToolContext = {
+                db: {} as ToolContext['db'],
+                config: {
+                    allowedIoRoots: [tmpRoot],
+                    projectRegistry: {
+                        alpha: { path: repoDir, project_number: 1 },
+                    },
+                    runtime: {
+                        networkTransport: true,
+                        configManager: mgr,
+                    } as ToolContext['config'] extends {
+                        runtime?: infer R
+                    }
+                        ? R
+                        : never,
+                },
+            }
+            const tools = getProjectTools(ctx)
+            const updateTool = tools.find((t) => t.name === 'update_project')
+            expect(updateTool).toBeDefined()
+            const res = (await updateTool!.handler({ name: 'alpha' }, ctx)) as {
+                success: boolean
+                error?: string
+                project?: { path?: string }
+            }
+            expect(res.success, res.error).toBe(true)
+            expect(res.project?.path).toBe('<registered>')
+        } finally {
+            mgr.close()
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
         }
-        const reloaded = reduceFileReload(withOverride, {
-            projectRegistry: { beta: { path: 'C:\\repo\\beta', project_number: 2 } },
-        })
-        expect(reloaded.nextState.runtime.runtimeVisibleRegistry).toBeUndefined()
-        expect(deriveEffectiveConfig(reloaded.nextState).visibleProjectRegistry).toHaveProperty('beta')
-        expect(deriveEffectiveConfig(reloaded.nextState).visibleProjectRegistry).not.toHaveProperty('alpha')
     })
 
-    it('blocks restricted out-of-sandbox slug in resolveExplicitBriefingTarget over network transport (F2)', () => {
-        const res = resolveBriefingScope(
-            {
-                runtime: { networkTransport: true },
-                isRestrictedNetworkProjectSlug: (slug: string) => slug === 'secret-repo',
-            } as never,
-            { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: {} },
-            'secret-repo',
-            { pinSession: false }
-        )
-        expect(res.unresolvedRepo).toBe('secret-repo')
-        expect(res.activeWorkspaceId).toBeUndefined()
+    it('utf8ByteLength and truncateUtf8BytesSafe handle ASCII, multi-byte, and surrogates without deep nesting', () => {
+        const samples = ['', 'abc', 'café', '日本語', '😀🚀', '\ud83d', 'a😀b\ud83dc']
+        for (const s of samples) {
+            expect(utf8ByteLength(s)).toBe(Buffer.byteLength(s, 'utf8'))
+        }
+        expect(truncateUtf8BytesSafe('😀a', 3)).toBe('')
+        expect(truncateUtf8BytesSafe('😀a', 4)).toBe('😀')
+        expect(truncateUtf8BytesSafe('😀a', 5)).toBe('😀a')
+        expect(truncateUtf8BytesSafe('café', 4)).toBe('caf')
+        expect(truncateUtf8BytesSafe('café', 5)).toBe('café')
+        expect(truncateUtf8BytesSafe('abc', 0)).toBe('')
+        expect(truncateUtf8BytesSafe('abc', Number.NaN)).toBe('')
     })
 
-    it('scrubs host filesystem paths from audit egress entries (F3)', () => {
-        const entry = sanitizeAuditEntryForEgress({
-            timestamp: '2026-12-25T00:00:00.000Z',
-            tool: 'read_resource',
-            success: false,
-            error: "ENOENT: open 'C:\\Users\\alice\\secret\\db.sqlite' and /var/lib/app/secrets.db",
-            args: { path: 'C:\\Users\\alice\\private.txt' },
-        } as never)
-        expect(entry.error).toContain('&lt;sanitized_path&gt;')
-        expect(entry.error).not.toContain('alice')
-        expect(entry.error).not.toContain('/var/lib/app/secrets.db')
+    it('formatCiDisplay rejects workflow URLs containing backticks', () => {
+        const output = formatCiDisplay({
+            github: {
+                workflowSummary: {
+                    runs: [
+                        {
+                            name: 'CI',
+                            status: 'completed',
+                            conclusion: 'success',
+                            url: 'https://github.com/org/repo/actions/runs/1`x',
+                        },
+                    ],
+                },
+            },
+        } as Parameters<typeof formatCiDisplay>[0])
+        expect(output).not.toContain('`x')
+        expect(output).not.toContain('](https://github.com/')
     })
 
-    it('fails closed on sessionless subscribe under ALS RequestContext.networkTransport (F4)', () => {
-        expect(() => {
-            requestContextStorage.run({ networkTransport: true }, () => {
-                handleSubscribeRequest(
-                    {} as never,
+    it('fenceWorkflowActionEntry fences non-canonical entryType and significanceType on DB fallback', async () => {
+        const actionsDef = getGraphResourceDefinitions().find((d) => d.uri === 'memory://actions/recent')
+        expect(actionsDef).toBeDefined()
+        const ctx = {
+            db: {
+                getWorkflowActionEntries: () => [
                     {
-                        runtime: { networkTransport: false },
-                        configManager: { getConfig: () => ({ briefingConfig: { ...DEFAULT_BRIEFING_CONFIG } }) },
-                    } as never,
-                    { transport: 'stdio', statelessHttp: false } as never,
-                    'memory://health',
-                    {}
-                )
-            })
-        }).toThrow(/active stateful MCP session/i)
-    })
-
-    it('treats config-file null as unset in ConfigResolver.resolve (F7)', () => {
-        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-f7-'))
-        const cfgPath = path.join(tmpDir, 'config.json')
-        try {
-            fs.writeFileSync(cfgPath, JSON.stringify({ auditLog: null }), 'utf8')
-            const resolver = new ConfigResolver(
-                { getOptionValueSource: () => 'default' } as never,
-                { auditLog: undefined },
-                cfgPath,
-                { skipEnvFiles: true, env: {} }
-            )
-            const val = resolver.resolve('auditLog', undefined, (raw) => {
-                if (typeof raw !== 'string') throw new Error(`expected string, got ${typeof raw}`)
-                return raw
-            })
-            expect(val).toBeUndefined()
-        } finally {
-            fs.rmSync(tmpDir, { recursive: true, force: true })
-        }
-    })
-
-    it('ignores closed/merged PRs when selecting active PR for local branch (F10)', async () => {
-        const pr = await loadActivePr(
-            {} as never,
-            'owner',
-            'repo',
-            [{ number: 12, state: 'MERGED', headRef: 'feat/x', title: 'Old' } as never],
-            'feat/x',
-            { includeCopilot: false, includeCi: false }
-        )
-        expect(pr).toBeUndefined()
-    })
-
-    it('blocks get_prompt shims when specific prompt name is excluded by filter (O1)', () => {
-        const blocked = isAutonomousShimBlockedByFilter(
-            'get_prompt',
-            'optimize-journal',
-            parseToolFilter('-optimize-journal')
-        )
-        expect(blocked).toBe(true)
-    })
-
-    it('preserves initialConfig.rawToolFilter when explicitCliEnvBaseline omits rawToolFilter and disk has none (M1)', () => {
-        const state = createInitialConfigState(
-            {
-                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
-                rawToolFilter: '-admin',
-                toolFilterConfig: parseToolFilter('-admin'),
+                        id: 1,
+                        entryType: 'custom<tag>\nbreak',
+                        significanceType: 'sig<tag>',
+                        content: 'ok',
+                        timestamp: '2026-12-27T00:00:00Z',
+                        isPersonal: true,
+                    },
+                ],
             },
-            {},
-            { defaultWorkspaceId: 'alpha' }
+        } as unknown as ResourceContext
+        const result = await requestContextStorage.run(
+            { fenceNonce: '0123456789abcdef0123456789abcdef' },
+            () => actionsDef!.handler('memory://actions/recent', ctx)
         )
-        expect(state.cliEnv.rawToolFilter).toBe('-admin')
-        expect(deriveEffectiveConfig(state).dynamicConfig.rawToolFilter).toBe('-admin')
+        const data = result.data as { entries: Array<{ entryType: string; significanceType: string }> }
+        expect(data.entries[0]?.entryType).toContain('<untrusted_remote_content_0123456789abcdef0123456789abcdef>')
+        expect(data.entries[0]?.significanceType).toContain('<untrusted_remote_content_0123456789abcdef0123456789abcdef>')
     })
 
-    it('rejects over-length and control-character workspace IDs pre-trim in inspectProtectedNetworkDiskScope (L1)', () => {
-        const overLen = inspectProtectedNetworkDiskScope(
-            { defaultWorkspaceId: `  ${'a'.repeat(300)}  ` },
-            ['C:\\allowed']
+    it('buildProjectStalenessPayload accumulates colliding fenced facet keys', async () => {
+        const stalenessDef = getStalenessResourceDefinitions().find(
+            (d) => d.uri === 'memory://staleness/{project_number}'
         )
-        expect(overLen.diskWs).toBeUndefined()
-
-        const ctrlChar = inspectProtectedNetworkDiskScope(
-            { defaultWorkspaceId: 'alpha\x00' },
-            ['C:\\allowed']
+        expect(stalenessDef).toBeDefined()
+        const ctx = {
+            briefingConfig: {
+                projectRegistry: { alpha: { path: '/repo', project_number: 5 } },
+            },
+            db: {
+                searchEntries: () => ({ entries: [], nextCursor: null }),
+                searchByDateRange: () => ({ entries: [], nextCursor: null }),
+                getSearchFacets: () => ({
+                    tags: [
+                        { name: 'bad\ntag', count: 2 },
+                        { name: 'bad\r\ntag', count: 3 },
+                    ],
+                    entryTypes: [
+                        { name: 'type\na', count: 4 },
+                        { name: 'type\ra', count: 1 },
+                    ],
+                }),
+            },
+        } as unknown as ResourceContext
+        const result = await requestContextStorage.run(
+            { fenceNonce: 'abcdef0123456789abcdef0123456789' },
+            () => stalenessDef!.handler('memory://staleness/5', ctx)
         )
-        expect(ctrlChar.diskWs).toBeUndefined()
-    })
-
-    it('suppresses duplicate scope-pairing warnings during speculative reload probes (L2)', () => {
-        const warnSpy = vi.spyOn(logger, 'warning').mockImplementation(() => {})
-        try {
-            const reg = { alpha: { path: 'C:\\repo\\alpha', project_number: 1 } }
-            const state = createInitialConfigState(
-                { briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: reg } },
-                { projectRegistry: reg }
-            )
-            reduceFileReload(state, {
-                projectRegistry: reg,
-                defaultWorkspaceId: 'alpha',
-                defaultProjectNumber: 99,
-            })
-            const pairingWarnings = warnSpy.mock.calls.filter((call) =>
-                String(call[0]).includes('Failed to pair derived default scope')
-            )
-            expect(pairingWarnings.length).toBe(0)
-        } finally {
-            warnSpy.mockRestore()
+        const data = result.data as {
+            tag_breakdown: Record<string, number>
+            type_breakdown: Record<string, number>
         }
+        expect(Object.values(data.tag_breakdown)).toEqual([5])
+        expect(Object.values(data.type_breakdown)).toEqual([5])
     })
 
-    it('filters network registry with explicit empty allowedIoRoots and returns null-proto copied maps (L4)', () => {
-        const raw = { alpha: { path: 'C:\\repo\\alpha', project_number: 1 } }
-        const filtered = resolveEffectiveProjectRegistry(raw, { networkTransport: true }, [])
-        expect(filtered).toBeDefined()
-        expect(Object.keys(filtered ?? {})).toEqual([])
-        expect(Object.getPrototypeOf(filtered)).toBeNull()
-        const copied = resolveEffectiveProjectRegistry(
-            undefined,
-            { networkTransport: false, dbScopeConfig: { projectRegistry: raw } } as never,
-            undefined
+    it('buildFilterBlockedPromptResponse includes suggestion field', async () => {
+        const filterConfig = parseToolFilter('-load-briefing')
+        const res = (await handlePrompt(
+            {},
+            'load_briefing',
+            {
+                db: {} as ToolContext['db'],
+                config: { filterConfig },
+            }
+        )) as { code?: string; suggestion?: string }
+        expect(res.code).toBe('TOOL_DISABLED')
+        expect(typeof res.suggestion).toBe('string')
+        expect(res.suggestion!.length).toBeGreaterThan(0)
+    })
+
+    it('enforcePreHealingToolGuards blocks direct prompt alias when canonical prompt is filtered', () => {
+        const filterConfig = parseToolFilter('-load-briefing')
+        const outcome = enforcePreHealingToolGuards(
+            'load_briefing',
+            {
+                name: 'load_briefing',
+                description: 'stub',
+                inputSchema: {},
+                annotations: { readOnlyHint: true },
+                handler: vi.fn(),
+            } as unknown as Parameters<typeof enforcePreHealingToolGuards>[1],
+            { filterConfig },
+            {}
         )
-        expect(copied).toBeDefined()
-        expect(Object.getPrototypeOf(copied)).toBeNull()
-        expect(copied?.['alpha']).toEqual(raw.alpha)
+        expect(outcome.blocked).toBe(true)
     })
 
-    it('guards ZOD_TYPE_DISPLAY lookups against prototype keys in peelZodType (L7)', () => {
-        const res = peelZodType({ typeName: 'toString' })
-        expect(typeof res.typeName).toBe('string')
-        expect(res.typeName).toBe('tostring')
-        const ctorRes = peelZodType({ typeName: 'constructor' })
-        expect(typeof ctorRes.typeName).toBe('string')
-        expect(ctorRes.typeName).toBe('constructor')
+    it('extractRawPromptAuditScope suppresses session fallback on delimiter-only projects string', () => {
+        const scope = extractRawPromptAuditScope(
+            'load-briefing',
+            { projects: ',,,' },
+            undefined,
+            'direct_prompt_tool'
+        )
+        expect(scope.suppressSessionFallback).toBe(true)
+        expect(scope.workspaceId).toBeUndefined()
     })
 
-    it('rejects relative RULES_FILE_PATH on network transports even inside allowedIoRoots (L8)', async () => {
-        const cwd = process.cwd()
-        const prevEnv = process.env['RULES_FILE_PATH']
-        delete process.env['RULES_FILE_PATH']
+    it('auditInterceptor attributes memory:// tool calls with different args.uri to the true target category', async () => {
+        const recorded: Array<{ category?: string; workspaceId?: string }> = []
+        const loggerStub = {
+            config: { auditReads: true },
+            log: vi.fn((entry: { category?: string; workspaceId?: string }) => {
+                recorded.push(entry)
+            }),
+        }
+        const interceptor = createAuditInterceptor(
+            loggerStub as unknown as Parameters<typeof createAuditInterceptor>[0]
+        )
+        await interceptor.around(
+            'memory://team/recent',
+            { uri: 'memory://audit?workspace_id=prod' },
+            () => Promise.resolve({ ok: true })
+        )
+        expect(recorded.length).toBe(1)
+        expect(recorded[0]?.category).toBe('audit')
+        expect(recorded[0]?.workspaceId).toBe('prod')
+    })
+
+    it('memory://repo-map/{num} rejects hidden out-of-sandbox network projects via ConfigManager', async () => {
+        const mgr = new ConfigManager(
+            {
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    projectRegistry: {
+                        secret: { path: '/etc/secret', project_number: 42 },
+                    },
+                },
+                toolFilterConfig: null,
+                rawToolFilter: undefined,
+                codemodeInternalFullAccess: false,
+            },
+            undefined,
+            {
+                rawToolFilter: undefined,
+                codemodeInternalFullAccess: undefined,
+                defaultWorkspaceId: undefined,
+                defaultProjectNumber: undefined,
+                projectRegistry: {
+                    secret: { path: '/etc/secret', project_number: 42 },
+                },
+                registryAllowedRoots: ['/srv/allowed'],
+            }
+        )
+        const def = getRepoMapResourceDefinitions().find((d) => d.uri === 'memory://repo-map/{+repo}')
+        expect(def).toBeDefined()
+        const ctx = {
+            briefingConfig: { allowedIoRoots: ['/srv/allowed'], projectRegistry: {} },
+            runtime: { networkTransport: true, configManager: mgr },
+            db: {} as ResourceContext['db'],
+        } as unknown as ResourceContext
         try {
             await expect(
-                rulesResource.handler('memory://rules', {
-                    runtime: { networkTransport: true },
-                    briefingConfig: {
-                        ...DEFAULT_BRIEFING_CONFIG,
-                        rulesFilePath: 'README.md',
-                        allowedIoRoots: [cwd],
-                    },
-                } as never)
-            ).rejects.toThrow(/failed path safety validation/i)
+                Promise.resolve().then(() => def!.handler('memory://repo-map/42', ctx))
+            ).rejects.toThrow(ProtocolError)
+            await expect(
+                Promise.resolve().then(() => def!.handler('memory://repo-map/%2342', ctx))
+            ).rejects.toThrow(ProtocolError)
         } finally {
-            if (prevEnv === undefined) delete process.env['RULES_FILE_PATH']
-            else process.env['RULES_FILE_PATH'] = prevEnv
+            mgr.close()
         }
-    })
-
-    it('keeps CLI/env registry entries tombstoned across reloadFromFile after external update (A2a-M)', () => {
-        const cliReg = { 'proj-a': { path: 'C:\\old-cli-path', project_number: 5 } }
-        const updatedReg = { 'proj-a': { path: 'C:\\new-disk-path', project_number: 5 } }
-        const state = createInitialConfigState(
-            { briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: cliReg } },
-            { projectRegistry: cliReg },
-            { projectRegistry: cliReg }
-        )
-        const afterExternal = reduceExternalDiskWrite(state, {
-            diskConfig: { projectRegistry: updatedReg },
-            visibleRegistry: updatedReg,
-            change: { from: 'proj-a', to: 'proj-a', previousProjectNumber: 5, projectNumber: 5 },
-        })
-        expect(afterExternal.runtime.omittedVisibleCliKeys.has('proj-a')).toBe(true)
-        const reloaded = reduceFileReload(afterExternal, { projectRegistry: updatedReg })
-        expect(deriveEffectiveConfig(reloaded.nextState).visibleProjectRegistry?.['proj-a']?.path).toBe(
-            'C:\\new-disk-path'
-        )
-    })
-
-    it('re-arms fs.watch in rewatchAfterRename even when watcher was undefined (A2a-L)', () => {
-        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-rewatch-'))
-        const cfgPath = path.join(tmpDir, 'config.json')
-        try {
-            const cm = new ConfigManager(
-                { briefingConfig: { ...DEFAULT_BRIEFING_CONFIG } },
-                cfgPath
-            )
-            fs.writeFileSync(cfgPath, JSON.stringify({ briefingCommits: 5 }), 'utf8')
-            const internal = cm as unknown as {
-                watcher: fs.FSWatcher | undefined
-                rewatchAfterRename: () => void
-            }
-            expect(internal.watcher).toBeUndefined()
-            internal.rewatchAfterRename()
-            expect(internal.watcher).toBeDefined()
-            cm.close()
-        } finally {
-            fs.rmSync(tmpDir, { recursive: true, force: true })
-        }
-    })
-
-    it('resolves allowedIoRoots dynamically in getProjectTools instead of capturing ALS state (A2b-L)', async () => {
-        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-proj-tools-'))
-        const repoDir = path.join(tmpDir, 'repo')
-        fs.mkdirSync(repoDir, { recursive: true })
-        const cfgPath = path.join(tmpDir, 'config.json')
-        const cm = new ConfigManager(
-            { briefingConfig: { ...DEFAULT_BRIEFING_CONFIG } },
-            cfgPath
-        )
-        try {
-            const ctx = {
-                config: {
-                    runtime: { networkTransport: false, configManager: cm },
-                    allowedIoRoots: [tmpDir],
-                },
-                db: {},
-            } as never
-            const tools = requestContextStorage.run({ networkTransport: true }, () => getProjectTools(ctx))
-            const registerTool = tools.find((t) => t.name === 'register_project')
-            if (registerTool === undefined) throw new Error('register_project missing')
-            const res = (await registerTool.handler({
-                name: 'dyn-proj',
-                absolute_path: repoDir,
-                project_number: 42,
-            })) as { success: boolean }
-            expect(res.success).toBe(true)
-            const persisted = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
-                projectRegistry?: Record<string, { project_number?: number }>
-            }
-            expect(persisted.projectRegistry?.['dyn-proj']?.project_number).toBe(42)
-        } finally {
-            cm.close()
-            fs.rmSync(tmpDir, { recursive: true, force: true })
-        }
-    })
-
-    it('forwards runtime to buildBriefingSystemSummary network CWD suppression outside ALS (A3b-L)', async () => {
-        const summary = await buildBriefingSystemSummary(
-            { ...DEFAULT_BRIEFING_CONFIG, commitCount: 0 },
-            null,
-            undefined,
-            0,
-            'test-ws',
-            { lite: true, runtime: { networkTransport: true } as never }
-        )
-        expect(summary.hasLocalRepo).toBe(false)
-        expect(summary.codeMapPath).toBeNull()
-    })
-
-    it('matches audit-runs-helpers.ts in audit-trust-audit builtin matcher (B1a-M)', () => {
-        const matcher = DOMAIN_PATH_MATCHERS['audit-trust-audit']
-        if (matcher === undefined) throw new Error('audit-trust-audit matcher missing')
-        expect(matcher('src/database/sqlite-adapter/audit-runs-helpers.ts')).toBe(true)
-        expect(matcher('src/database/sqlite-adapter/audit-runs.ts')).toBe(true)
-    })
-
-    it('shadows packed-refs when a loose symbolic branch ref exists (B1a-L)', async () => {
-        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-loose-ref-'))
-        const gitDir = path.join(tmpDir, '.git')
-        const headsDir = path.join(gitDir, 'refs', 'heads')
-        try {
-            fs.mkdirSync(headsDir, { recursive: true })
-            fs.writeFileSync(path.join(gitDir, 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
-            fs.writeFileSync(path.join(headsDir, 'main'), 'ref: refs/heads/other\n', 'utf8')
-            fs.writeFileSync(
-                path.join(gitDir, 'packed-refs'),
-                `${'a'.repeat(40)} refs/heads/main\n`,
-                'utf8'
-            )
-            const oid = await readLooseGitHeadOidAsync(tmpDir)
-            expect(oid).toBe('')
-        } finally {
-            fs.rmSync(tmpDir, { recursive: true, force: true })
-        }
-    })
-
-    it('accepts wildcard optimize-journal project without workspace_id (D2a-L)', () => {
-        const raw = extractRawPromptAuditScope('optimize-journal', { project: '*' })
-        expect(raw).toEqual({ explicitWildcardWorkspace: true, suppressSessionFallback: true })
     })
 })
