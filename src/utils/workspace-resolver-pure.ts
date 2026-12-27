@@ -10,6 +10,7 @@ import {
     findCanonicalRegistryKey,
     findWorkspaceByProjectNumber,
     isForbiddenProjectKey,
+    isRegistryDeeplyFrozen,
     MAX_WORKSPACE_ID_LENGTH,
     matchRegistryByTagsOrContent,
     PROJECT_KEY_CONTROL_CHAR_RE,
@@ -282,7 +283,7 @@ function getCachedCwdMatch(
     registry: Record<string, RegistryEntry> | undefined
 ): ReturnType<typeof findBestMatchingPathEntry> {
     if (registry === undefined) return undefined
-    if (!Object.isFrozen(registry)) {
+    if (!isRegistryDeeplyFrozen(registry)) {
         return findBestMatchingPathEntry(cwd, registry)
     }
     let byCwd = CWD_REGISTRY_MATCH_CACHE.get(registry)

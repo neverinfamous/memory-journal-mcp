@@ -33,6 +33,7 @@ const BUFFER_HIGH_WATER = 50
 const FLUSH_INTERVAL_MS = 100
 const DEFAULT_RECENT_COUNT = 50
 const STDERR_SENTINEL = 'stderr'
+const STDERR_C1_AND_LINE_SEP_RE = /[\u007f-\u009f\u2028\u2029]/g
 const MAX_ARCHIVES = 5
 
 export class AuditLogger {
@@ -164,7 +165,11 @@ export class AuditLogger {
                 try {
                     const payload = lines.join('\n') + '\n'
                     if (this.stderrMode) {
-                        process.stderr.write(payload)
+                        const safeStderrPayload = payload.replace(
+                            STDERR_C1_AND_LINE_SEP_RE,
+                            (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+                        )
+                        process.stderr.write(safeStderrPayload)
                     } else {
                         await this.ensureDirectory()
                         await appendRegularFileNoFollow(this.config.logPath, payload)

@@ -8,6 +8,8 @@ import {
     resolveEffectiveProjectRegistry,
     sanitizeScopeConfigForNetwork,
 } from '../../../utils/workspace-resolver.js'
+import { deepFreezeProjectRegistry } from '../../../utils/project-registry-guards.js'
+import { isRegistryDeeplyFrozen } from '../../../utils/workspace-registry-match.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import {
     normalizeUserContextPayload,
@@ -94,10 +96,10 @@ function getCachedEgressSanitizedRegistry(
     if (!shouldRedactNetworkProjectPaths(runtime)) {
         return rawEffReg
     }
-    if (Object.isFrozen(rawEffReg)) {
+    if (isRegistryDeeplyFrozen(rawEffReg)) {
         const cached = EGRESS_SANITIZED_REGISTRY_CACHE.get(rawEffReg)
         if (cached !== undefined) return cached
-        const sanitized = Object.freeze(sanitizeRegistryPathsForEgress(rawEffReg, runtime))
+        const sanitized = deepFreezeProjectRegistry(sanitizeRegistryPathsForEgress(rawEffReg, runtime))
         EGRESS_SANITIZED_REGISTRY_CACHE.set(rawEffReg, sanitized)
         return sanitized
     }

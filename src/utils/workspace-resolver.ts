@@ -1,12 +1,13 @@
 import type { ProjectRegistryEntry, ToolHandlerConfig } from '../types/index.js'
 import { ValidationError } from '../types/errors.js'
 import {
+    deepFreezeProjectRegistry,
     filterRegistryForNetworkTransport,
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
 import { getRequestContext } from './request-context.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
-import { isForbiddenProjectKey } from './workspace-registry-match.js'
+import { isForbiddenProjectKey, isRegistryDeeplyFrozen } from './workspace-registry-match.js'
 import {
     findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
@@ -68,7 +69,7 @@ const FROZEN_REGISTRY_RECORD_CACHE = new WeakMap<object, Record<string, ProjectR
 
 function toProjectRegistryRecord(val: unknown): Record<string, ProjectRegistryEntry> | undefined {
     if (!isRecord(val)) return undefined
-    const isFrozen = Object.isFrozen(val)
+    const isFrozen = isRegistryDeeplyFrozen(val)
     if (isFrozen) {
         const cached = FROZEN_REGISTRY_RECORD_CACHE.get(val)
         if (cached !== undefined) return cached
@@ -82,7 +83,7 @@ function toProjectRegistryRecord(val: unknown): Record<string, ProjectRegistryEn
             out[k] = entry
         }
     }
-    const frozen = Object.freeze(out)
+    const frozen = deepFreezeProjectRegistry(out)
     if (isFrozen) FROZEN_REGISTRY_RECORD_CACHE.set(val, frozen)
     return frozen
 }
@@ -203,7 +204,7 @@ export function sanitizeScopeConfigForNetwork(
     const effectiveRoots = config.allowedIoRoots ?? readRuntimeAllowedIoRoots(runtime)
     const rootsKey = effectiveRoots !== undefined ? effectiveRoots.join('\0') : undefined
     const isCacheable =
-        config.projectRegistry === undefined || Object.isFrozen(config.projectRegistry)
+        config.projectRegistry === undefined || isRegistryDeeplyFrozen(config.projectRegistry)
     const now = Date.now()
     if (isCacheable) {
         const cached = SANITIZED_SCOPE_CACHE.get(config)

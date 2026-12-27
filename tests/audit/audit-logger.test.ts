@@ -455,6 +455,46 @@ describe('AuditLogger', () => {
             await logger.close()
         })
 
+        it('should escape C1 control characters and Unicode line separators in stderr mode', async () => {
+            const chunks: string[] = []
+            const stderrSpy = vi
+                .spyOn(process.stderr, 'write')
+                .mockImplementation((chunk: string | Uint8Array): boolean => {
+                    chunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf-8'))
+                    return true
+                })
+            const logger = new AuditLogger({
+                ...enabledConfig(dir),
+                logPath: 'stderr',
+                redact: false,
+            })
+
+            try {
+                logger.log(
+                    fakeEntry({
+                        args: {
+                            note: 'a\u007fb\u009bc\u009dd\u2028e\u2029f',
+                        },
+                    })
+                )
+                await logger.flush()
+
+                const output = chunks.join('')
+                expect(output).not.toMatch(/[\u007f-\u009f\u2028\u2029]/)
+                expect(output).toContain('\\u007f')
+                expect(output).toContain('\\u009b')
+                expect(output).toContain('\\u009d')
+                expect(output).toContain('\\u2028')
+                expect(output).toContain('\\u2029')
+
+                const parsed = JSON.parse(output.trim()) as { args?: { note?: string } }
+                expect(parsed.args?.note).toBe('a\u007fb\u009bc\u009dd\u2028e\u2029f')
+            } finally {
+                stderrSpy.mockRestore()
+                await logger.close()
+            }
+        })
+
         it('should handle concurrent fast flushes on an empty buffer', async () => {
             const config = enabledConfig(dir)
             const logger = new AuditLogger(config)

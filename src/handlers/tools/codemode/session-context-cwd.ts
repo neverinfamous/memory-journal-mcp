@@ -4,6 +4,7 @@
 
 import type { ToolContext } from '../../../types/index.js'
 import { cwdMatchesRegistryPath, findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
+import { isRegistryDeeplyFrozen } from '../../../utils/workspace-registry-match.js'
 
 type ProjectRegistry = NonNullable<ToolContext['config']>['projectRegistry']
 
@@ -43,7 +44,8 @@ const SORTED_REGISTRY_ENTRIES_CACHE = new WeakMap<
 function getSortedRegistryEntries(
     effectiveRegistry: NonNullable<ProjectRegistry>
 ): readonly SortedRegistryEntry[] {
-    if (Object.isFrozen(effectiveRegistry)) {
+    const deeplyFrozen = isRegistryDeeplyFrozen(effectiveRegistry)
+    if (deeplyFrozen) {
         const cached = SORTED_REGISTRY_ENTRIES_CACHE.get(effectiveRegistry)
         if (cached !== undefined) return cached
     }
@@ -62,7 +64,7 @@ function getSortedRegistryEntries(
         }
     }
     entries.sort((a, b) => b.normalizedLen - a.normalizedLen)
-    if (Object.isFrozen(effectiveRegistry)) {
+    if (deeplyFrozen) {
         SORTED_REGISTRY_ENTRIES_CACHE.set(effectiveRegistry, entries)
     }
     return entries

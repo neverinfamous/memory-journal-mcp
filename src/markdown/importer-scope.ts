@@ -20,6 +20,7 @@ import {
     sanitizeScopeConfigForNetwork,
 } from '../utils/workspace-resolver.js'
 import { resolveProjectContextWithRegistry } from '../utils/workspace-resolver-pure.js'
+import { isRegistryDeeplyFrozen } from '../utils/workspace-registry-match.js'
 import { effectiveWorkspace } from '../database/workspace-scope.js'
 import { activeProjectRegistry, pairStoredScope } from '../utils/write-scope.js'
 import type { ImportOptions, ImportResult, ParsedFile } from './importer.js'
@@ -66,8 +67,8 @@ function getRegistryProjectOwner(
     registry: NonNullable<ReturnType<typeof activeProjectRegistry>>,
     projectNumber: number
 ): string | undefined {
-    // [INVARIANT] Bypass REGISTRY_PROJECT_OWNER_CACHE for unfrozen registries so mutable test/dynamic registries never serve stale ownership mappings.
-    if (!Object.isFrozen(registry)) {
+    // [INVARIANT] Bypass REGISTRY_PROJECT_OWNER_CACHE unless deeply frozen so mutable entries never serve stale ownership mappings.
+    if (!isRegistryDeeplyFrozen(registry)) {
         for (const key in registry) {
             if (Object.hasOwn(registry, key) && registry[key]?.project_number === projectNumber) {
                 return key

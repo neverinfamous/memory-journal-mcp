@@ -12,6 +12,7 @@ import {
     exactRegistryKey,
     hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
+    isRegistryDeeplyFrozen,
     isUntaintedBlankString,
     MAX_WORKSPACE_ID_LENGTH,
     PROJECT_KEY_CONTROL_CHAR_RE,
@@ -29,6 +30,7 @@ export {
     exactRegistryKey,
     hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
+    isRegistryDeeplyFrozen,
     isUntaintedBlankString,
     MAX_WORKSPACE_ID_LENGTH,
     PROJECT_KEY_CONTROL_CHAR_RE,
@@ -64,7 +66,7 @@ function filterProjectRegistryEntries(
     if (registry === undefined || allowedIoRoots === undefined) return registry
     const rootsKey = allowedIoRoots.join('\0')
     const now = Date.now()
-    const isFrozenInput = Object.isFrozen(registry)
+    const isFrozenInput = isRegistryDeeplyFrozen(registry)
     if (isFrozenInput) {
         const cached = WRITE_SCOPE_FILTER_CACHE.get(registry)
         if (cached?.rootsKey === rootsKey && now < cached.expiresAt) {

@@ -6,7 +6,7 @@
 
 import type { ProjectRegistryEntry } from '../types/index.js'
 import { ValidationError } from '../types/errors.js'
-import { PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
+import { isRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import {
     KEYWORD_ALIAS_TO_CANONICAL,
     PROJECT_KEYWORD_ALIASES,
@@ -83,12 +83,42 @@ interface RegistryLookupIndex {
     sortedNonSentinelEntries: readonly [string, RegistryEntry][]
 }
 
+const deeplyFrozenRegistries = new WeakSet()
+
+export function isEntryDeeplyFrozen(entry: unknown): boolean {
+    if (!isRecord(entry)) return true
+    if (!Object.isFrozen(entry)) return false
+    const profile = entry['audit_profile']
+    if (Array.isArray(profile) && !Object.isFrozen(profile)) return false
+    const matchers = entry['audit_matchers']
+    if (!isRecord(matchers)) return true
+    if (!Object.isFrozen(matchers)) return false
+    for (const mk in matchers) {
+        if (Object.hasOwn(matchers, mk) && Array.isArray(matchers[mk]) && !Object.isFrozen(matchers[mk])) {
+            return false
+        }
+    }
+    return true
+}
+
+/** True only when `registry` and every own `ProjectRegistryEntry` (plus nested audit arrays/maps) are frozen. */
+export function isRegistryDeeplyFrozen(registry: Record<string, unknown>): boolean {
+    if (deeplyFrozenRegistries.has(registry)) return true
+    if (!Object.isFrozen(registry)) return false
+    for (const key in registry) {
+        if (Object.hasOwn(registry, key) && !isEntryDeeplyFrozen(registry[key])) return false
+    }
+    deeplyFrozenRegistries.add(registry)
+    return true
+}
+
 const REGISTRY_INDEX_CACHE = new WeakMap<object, RegistryLookupIndex>()
 
 function getRegistryLookupIndex(
     registry: Record<string, RegistryEntry | undefined>
 ): RegistryLookupIndex {
-    const cached = Object.isFrozen(registry) ? REGISTRY_INDEX_CACHE.get(registry) : undefined
+    const deeplyFrozen = isRegistryDeeplyFrozen(registry)
+    const cached = deeplyFrozen ? REGISTRY_INDEX_CACHE.get(registry) : undefined
     if (cached !== undefined) {
         return cached
     }
@@ -120,7 +150,7 @@ function getRegistryLookupIndex(
         byProjectNumber,
         sortedNonSentinelEntries: nonSentinelEntries,
     }
-    if (Object.isFrozen(registry)) {
+    if (deeplyFrozen) {
         REGISTRY_INDEX_CACHE.set(registry, index)
     }
     return index

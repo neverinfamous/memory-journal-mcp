@@ -5,6 +5,10 @@ import { getTools } from '../../src/handlers/tools/index.js'
 import { getTeamTools } from '../../src/handlers/tools/team/index.js'
 import { READ_ONLY_SENSITIVE } from '../../src/utils/annotations.js'
 import { DUMMY_HEALING_TOOL_NAMES } from '../../src/handlers/tools/core/dummy-healing/alias-catalog.js'
+import { activeProjectRegistry } from '../../src/utils/write-scope.js'
+import { sanitizeScopeConfigForNetwork } from '../../src/utils/workspace-resolver.js'
+import { workspaceForProject } from '../../src/utils/workspace-registry-match.js'
+import { resolveCwdRegistryProjectNumber } from '../../src/handlers/tools/codemode/session-context-cwd.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
 
 const VIEWER_READABLE_SENSITIVE_TEAM_TOOLS = new Set([
@@ -155,5 +159,48 @@ describe('Security parity invariants', () => {
             offenders,
             'Import isWinReservedDeviceName from src/utils/path-safety.ts instead of re-declaring local Win32 reserved-device regexes'
         ).toEqual([])
+    })
+
+    it('shallow-frozen projectRegistry mutations are never served stale from WeakMap caches', () => {
+        const allowedRoot = path.resolve(process.cwd())
+        const outsidePath = path.resolve(allowedRoot, '..', 'outside-sandbox-repo')
+        const entry = { path: allowedRoot, project_number: 5 }
+        const shallowFrozen = Object.freeze({ proj: entry })
+        const networkRuntime = { networkTransport: true as const }
+        const scopeConfig = {
+            projectRegistry: shallowFrozen,
+            defaultWorkspaceId: 'proj',
+            defaultProjectNumber: 5,
+            allowedIoRoots: [allowedRoot],
+        }
+
+        // Prime caches while entry points inside allowedRoot with project_number 5
+        expect(
+            activeProjectRegistry(shallowFrozen, {
+                runtime: networkRuntime,
+                allowedIoRoots: [allowedRoot],
+            })?.['proj']
+        ).toBeDefined()
+        expect(sanitizeScopeConfigForNetwork(scopeConfig, networkRuntime).projectRegistry?.['proj']).toBeDefined()
+        expect(workspaceForProject(5, shallowFrozen)).toBe('proj')
+        expect(resolveCwdRegistryProjectNumber(shallowFrozen)).toBe(5)
+
+        // Mutate nested unfrozen entry in place
+        entry.path = outsidePath
+        entry.project_number = 99
+
+        expect(
+            activeProjectRegistry(shallowFrozen, {
+                runtime: networkRuntime,
+                allowedIoRoots: [allowedRoot],
+            })?.['proj']
+        ).toBeUndefined()
+        const sanitizedAfter = sanitizeScopeConfigForNetwork(scopeConfig, networkRuntime)
+        expect(sanitizedAfter.projectRegistry?.['proj']).toBeUndefined()
+        expect(sanitizedAfter.defaultWorkspaceId).toBeUndefined()
+        expect(sanitizedAfter.defaultProjectNumber).toBeUndefined()
+        expect(workspaceForProject(5, shallowFrozen)).toBeUndefined()
+        expect(workspaceForProject(99, shallowFrozen)).toBe('proj')
+        expect(resolveCwdRegistryProjectNumber(shallowFrozen)).toBeUndefined()
     })
 })

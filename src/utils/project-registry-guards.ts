@@ -10,9 +10,11 @@ import { assertSafeDirectoryPath } from './security-utils.js'
 import { createNullProtoRecord, getErrnoCode, isRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import {
     PROJECT_KEY_CONTROL_CHAR_RE,
+    isEntryDeeplyFrozen,
     isForbiddenProjectKey,
+    isRegistryDeeplyFrozen,
 } from './workspace-registry-match.js'
-export { PROJECT_KEY_CONTROL_CHAR_RE, isForbiddenProjectKey }
+export { PROJECT_KEY_CONTROL_CHAR_RE, isForbiddenProjectKey, isRegistryDeeplyFrozen }
 export {
     AUDIT_PROFILE_SLUG_RE,
     MAX_AUDIT_MATCHER_KEYS,
@@ -311,22 +313,6 @@ const networkRegistryFilterCache = new WeakMap<
     }
 >()
 
-const deeplyFrozenRegistries = new WeakSet()
-
-function isEntryDeeplyFrozen(entry: unknown): boolean {
-    if (!isRecord(entry)) return true
-    if (!Object.isFrozen(entry)) return false
-    const profile = entry['audit_profile']
-    if (Array.isArray(profile) && !Object.isFrozen(profile)) return false
-    const matchers = entry['audit_matchers']
-    if (!isRecord(matchers)) return true
-    if (!Object.isFrozen(matchers)) return false
-    for (const mk in matchers) {
-        if (Object.hasOwn(matchers, mk) && Array.isArray(matchers[mk]) && !Object.isFrozen(matchers[mk])) return false
-    }
-    return true
-}
-
 function freezeMatchersRecord(val: Record<string, unknown>): Record<string, unknown> {
     const mClone = createNullProtoRecord()
     for (const mk in val) {
@@ -345,17 +331,6 @@ export function deepFreezeProjectRegistryEntry<T extends object>(entry: T): T {
         ...(Array.isArray(auditProfile) ? { audit_profile: Object.freeze(auditProfile.slice()) } : {}),
         ...(isRecord(auditMatchers) ? { audit_matchers: freezeMatchersRecord(auditMatchers) } : {}),
     })
-}
-
-/** True only when `registry` and every own `ProjectRegistryEntry` (plus nested audit arrays/maps) are frozen. */
-export function isRegistryDeeplyFrozen(registry: Record<string, unknown>): boolean {
-    if (deeplyFrozenRegistries.has(registry)) return true
-    if (!Object.isFrozen(registry)) return false
-    for (const key in registry) {
-        if (Object.hasOwn(registry, key) && !isEntryDeeplyFrozen(registry[key])) return false
-    }
-    deeplyFrozenRegistries.add(registry)
-    return true
 }
 
 /** Deep-freeze a `projectRegistry` record and all nested entry objects into a frozen null-prototype copy if needed. */

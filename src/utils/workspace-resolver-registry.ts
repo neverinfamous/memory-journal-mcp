@@ -6,6 +6,7 @@ import {
 } from './registry-config-file.js'
 import { getRequestContext } from './request-context.js'
 import {
+    deepFreezeProjectRegistry,
     filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
     isValidProjectPath,
@@ -16,6 +17,7 @@ import { createNullProtoRecord, isRecord } from './type-guards.js'
 import {
     PROJECT_KEYWORD_ALIASES,
     findCanonicalRegistryKey,
+    isRegistryDeeplyFrozen,
     matchRegistryByTagsOrContent,
     findWorkspaceByProjectNumber,
     cwdMatchesRegistryPath,
@@ -93,7 +95,7 @@ function sanitizeLoadedProjectRegistry(
     if (!isRecord(raw)) {
         return undefined
     }
-    const isFrozen = Object.isFrozen(raw)
+    const isFrozen = isRegistryDeeplyFrozen(raw)
     if (isFrozen) {
         const cached = SANITIZED_REGISTRY_CACHE.get(raw)
         if (cached !== undefined) return cached
@@ -127,11 +129,11 @@ function sanitizeLoadedProjectRegistry(
             if (entryNum !== undefined) seenProjectNumbers.add(entryNum)
         }
     }
-    Object.freeze(clean)
+    const frozen = deepFreezeProjectRegistry(clean)
     if (isFrozen) {
-        SANITIZED_REGISTRY_CACHE.set(raw, clean)
+        SANITIZED_REGISTRY_CACHE.set(raw, frozen)
     }
-    return clean
+    return frozen
 }
 
 export function loadProjectRegistryFromConfig(): Record<string, ProjectRegistryEntry> | undefined {
