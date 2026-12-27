@@ -158,7 +158,7 @@ function parseCliStrictFlag(argv: string[]): boolean {
 function checkUnassignedEntries(): void {
     const isStrict = parseCliStrictFlag(process.argv.slice(2)) || process.env['CI'] === 'true'
     const dbPath = getDatabasePath()
-    if (!fs.existsSync(dbPath)) {
+    if (fs.lstatSync(dbPath, { throwIfNoEntry: false }) === undefined) {
         const message = `Database file not found at '${stripScriptControlChars(dbPath)}', skipping workspace isolation check.`
         if (isStrict || Boolean(process.env['MJ_DB_ENCRYPTION_KEY']) || Boolean(process.env['DB_ENCRYPTION_KEY'])) {
             console.error(message)

@@ -93,8 +93,11 @@ function sanitizeLoadedProjectRegistry(
     if (!isRecord(raw)) {
         return undefined
     }
-    const cached = SANITIZED_REGISTRY_CACHE.get(raw)
-    if (cached !== undefined) return cached
+    const isFrozen = Object.isFrozen(raw)
+    if (isFrozen) {
+        const cached = SANITIZED_REGISTRY_CACHE.get(raw)
+        if (cached !== undefined) return cached
+    }
     const clean = createNullProtoRecord<ProjectRegistryEntry>()
     const seenLowerKeys = new Set<string>()
     const seenProjectNumbers = new Set<number>()
@@ -125,7 +128,9 @@ function sanitizeLoadedProjectRegistry(
         }
     }
     Object.freeze(clean)
-    SANITIZED_REGISTRY_CACHE.set(raw, clean)
+    if (isFrozen) {
+        SANITIZED_REGISTRY_CACHE.set(raw, clean)
+    }
     return clean
 }
 

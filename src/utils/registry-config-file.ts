@@ -424,10 +424,11 @@ export function resolveRegistryConfigPath(
         if (rawEnvPath.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(rawEnvPath)) {
             assertSafeRegistryConfigPath(rawEnvPath, 'MEMORY_JOURNAL_CONFIG')
         }
-        if (rawEnvPath.trim() !== '') {
-            assertSafeRegistryConfigPath(rawEnvPath, 'MEMORY_JOURNAL_CONFIG')
-            return path.resolve(rawEnvPath.trim())
+        if (rawEnvPath.trim() === '') {
+            throw new ValidationError('MEMORY_JOURNAL_CONFIG must not be blank.')
         }
+        assertSafeRegistryConfigPath(rawEnvPath, 'MEMORY_JOURNAL_CONFIG')
+        return path.resolve(rawEnvPath.trim())
     }
     return path.resolve(homeDir, '.gemini', 'config', 'memory-journal.config.json')
 }

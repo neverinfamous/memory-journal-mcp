@@ -146,7 +146,7 @@ export function copyOptionalEntryFields(
         ['trust_score', ['trust_score', 'trustScore', 'trust']],
     ] as const) {
         const raw = firstDefinedAlias(target, fallback, aliases)
-        if (typeof raw === 'number') entryParams[outKey] = raw
+        if (typeof raw === 'number' && Number.isFinite(raw)) entryParams[outKey] = raw
     }
     for (const [outKey, aliases] of [
         ['is_personal', ['is_personal', 'isPersonal']],

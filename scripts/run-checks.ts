@@ -229,6 +229,7 @@ function hasLintableSkillFiles(dir = 'skills'): boolean {
 
 export function loadHealthStatus(filePath: string): HealthStatus {
     const defaults: HealthStatus = { lintOk: true, typecheckOk: true, codeMapOk: true, unassignedOk: true }
+    const failClosed: HealthStatus = { lintOk: false, typecheckOk: false, codeMapOk: false, unassignedOk: false }
     let rawText: string
     try {
         rawText = readFileSync(filePath, 'utf-8')
@@ -236,14 +237,14 @@ export function loadHealthStatus(filePath: string): HealthStatus {
         if (isEnoent(error)) return defaults
         const msg = error instanceof Error ? error.message : String(error)
         console.warn(`⚠️  Failed to read ${filePath}: ${msg}`)
-        return defaults
+        return failClosed
     }
 
     try {
         const parsed: unknown = JSON.parse(rawText)
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
             console.warn(`⚠️  Ignoring non-object health status in ${filePath}`)
-            return defaults
+            return failClosed
         }
         return {
             lintOk: 'lintOk' in parsed && typeof parsed.lintOk === 'boolean' ? parsed.lintOk : true,
@@ -263,7 +264,7 @@ export function loadHealthStatus(filePath: string): HealthStatus {
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error)
         console.warn(`⚠️  Failed to parse ${filePath}: ${msg}`)
-        return defaults
+        return failClosed
     }
 }
 

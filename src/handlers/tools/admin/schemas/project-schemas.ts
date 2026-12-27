@@ -122,9 +122,8 @@ function resolveProjectNameAlias(obj: Record<string, unknown>): string | undefin
 export const GetProjectSchemaMcp = z.preprocess(
     (val: unknown) => {
         if (getRequestContext()?.agentHealing === false) return val
-        if (typeof val === 'object' && val !== null) {
+        if (isRecord(val)) {
             if (
-                !Array.isArray(val) &&
                 typeof Reflect.get(val, 'name') === 'string' &&
                 !PROJECT_ALIAS_CLEANUP_KEYS.some((key) => Object.hasOwn(val, key))
             ) {

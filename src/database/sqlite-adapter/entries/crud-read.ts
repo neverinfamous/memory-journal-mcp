@@ -38,7 +38,8 @@ function fetchEntriesByIds(
     includeDeleted: boolean
 ): Map<number, JournalEntry> {
     const result = new Map<number, JournalEntry>()
-    if (ids.length === 0) return result
+    const validIds = ids.filter((id) => Number.isSafeInteger(id) && id > 0)
+    if (validIds.length === 0) return result
 
     const { db, tagsMgr } = context
     const scopeId = effectiveWorkspace(workspaceId)
@@ -46,7 +47,7 @@ function fetchEntriesByIds(
     const wsClause = scopeId === '*' ? '' : ' AND workspace_id = ?'
     const rows: unknown[] = []
 
-    for (const { placeholders, params } of bucketInParams(ids, SCOPED_IN_PARAM_BUCKETS)) {
+    for (const { placeholders, params } of bucketInParams(validIds, SCOPED_IN_PARAM_BUCKETS)) {
         const stmt = db.prepare(
             `SELECT ${ENTRY_COLUMNS} FROM memory_journal WHERE id IN (${placeholders})${deletedClause}${wsClause}`
         )

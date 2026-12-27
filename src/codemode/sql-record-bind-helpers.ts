@@ -39,7 +39,12 @@ export function parseLiteral(raw: string): unknown {
     if (/^null$/i.test(trimmed)) return null
     if (/^true$/i.test(trimmed)) return true
     if (/^false$/i.test(trimmed)) return false
-    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed)
+    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+        const parsed = Number(trimmed)
+        if (!Number.isFinite(parsed)) return UNPARSEABLE
+        if (!trimmed.includes('.') && !Number.isSafeInteger(parsed)) return UNPARSEABLE
+        return parsed
+    }
     if (isSingleSqlStringLiteral(trimmed)) {
         const inner = trimmed.slice(1, -1)
         const doubled = trimmed.startsWith("'") ? inner.replace(/''/g, "'") : inner.replace(/""/g, '"')

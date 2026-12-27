@@ -52,13 +52,17 @@ export async function getOrComputeCachedEmbedding(
     }
 
     const promise = computeRaw().then((vec) => {
-        setSharedCachedEmbedding(cacheKey, vec)
+        if (INFLIGHT_EMBEDDINGS.get(cacheKey) === promise) {
+            setSharedCachedEmbedding(cacheKey, vec)
+        }
         return vec
     })
     INFLIGHT_EMBEDDINGS.set(cacheKey, promise)
     try {
         return (await promise).slice()
     } finally {
-        INFLIGHT_EMBEDDINGS.delete(cacheKey)
+        if (INFLIGHT_EMBEDDINGS.get(cacheKey) === promise) {
+            INFLIGHT_EMBEDDINGS.delete(cacheKey)
+        }
     }
 }

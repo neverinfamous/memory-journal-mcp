@@ -3,9 +3,10 @@
  * token estimation helpers for audit entries.
  */
 
+import { logger } from '../utils/logger.js'
 import { isRecord } from '../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
-import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
+import { scrubBoundedLogString } from '../utils/sanitize-value-helpers.js'
 import { estimatePayloadTokens, estimateTokens } from '../observability/token-estimator.js'
 import {
     extractSandboxMetricsFromResult,
@@ -34,11 +35,14 @@ export function inspectToolResult(
                 success = false
                 const errField = result['error']
                 if (typeof errField === 'string') {
-                    error = sanitizeErrorForLogging(sliceForLogScrub(errField))
+                    error = scrubBoundedLogString(errField, sanitizeErrorForLogging)
                 }
             }
-        } catch {
-            // Leave default success=true/error=undefined if a getter throws on result inspection
+        } catch (err: unknown) {
+            logger.debug('Tool result getter threw during audit inspection', {
+                module: 'Audit',
+                error: scrubBoundedLogString(err instanceof Error ? err.message : String(err), sanitizeErrorForLogging),
+            })
         }
     }
 

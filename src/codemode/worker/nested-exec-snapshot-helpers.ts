@@ -5,7 +5,7 @@
 
 import { types as utilTypes } from 'node:util'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
-import { isPlainRecord, matchesNormalizedModeFlagKey } from './nested-exec-validation.js'
+import { matchesNormalizedModeFlagKey } from './nested-exec-validation.js'
 import { unboxPrimitiveSafely } from './rpc-bridge-intrinsics.js'
 
 const NESTED_OPT_CONFLICT_GROUPS: readonly (readonly string[])[] = [
@@ -99,7 +99,7 @@ interface SnapshotBudget {
 }
 
 function snapshotPlainRecord(
-    val: Record<string, unknown>,
+    val: object,
     depth: number,
     budget: SnapshotBudget,
     active: WeakSet<object>
@@ -124,7 +124,7 @@ function snapshotPlainRecord(
             if (budget.remainingBytes < 0) {
                 throw new Error('Nested executeCode argument exceeds snapshot byte limit')
             }
-            snap[key] = snapshotUntrustedValue(val[key], depth + 1, budget, active)
+            snap[key] = snapshotUntrustedValue(Reflect.get(val, key), depth + 1, budget, active)
         }
         return snap
     } finally {
@@ -206,7 +206,7 @@ function snapshotUntrustedValue(
             active.delete(val)
         }
     }
-    if (!isPlainRecord(val)) return val
+    if (typeof val !== 'object' || val === null) return val
     return snapshotPlainRecord(val, depth, budget, active)
 }
 
@@ -244,7 +244,7 @@ function snapshotUntrustedArg(arg: unknown): {
         )
         return { safeArg: snapArr, argRec: undefined }
     }
-    if (!isPlainRecord(arg)) return { safeArg: arg, argRec: undefined }
+    if (arg === null || typeof arg !== 'object') return { safeArg: arg, argRec: undefined }
     const snap = snapshotPlainRecord(
         arg,
         0,

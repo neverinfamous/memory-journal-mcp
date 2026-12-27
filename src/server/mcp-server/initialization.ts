@@ -86,7 +86,12 @@ async function configureMetricsPersistence(
     const configuredPath = options.metricsPath ?? dbPath.replace(/\.db$/, '') + '_metrics.json'
     await runtime.metrics.loadFromFile(configuredPath)
     const metricsTimer = setInterval(() => {
-        void runtime.metrics.saveToFile(configuredPath)
+        void runtime.metrics.saveToFile(configuredPath).catch((err: unknown) => {
+            logger.debug('Periodic metrics save failed', {
+                module: 'Metrics',
+                error: err instanceof Error ? err.message : String(err),
+            })
+        })
     }, 5 * 60 * 1000)
     metricsTimer.unref()
     const previousStop = runtime.stopBackgroundTasks

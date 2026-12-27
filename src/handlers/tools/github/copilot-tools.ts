@@ -87,6 +87,7 @@ export function getCopilotReviewTools(context: ToolContext): ToolDefinition[] {
                         prNumber: summary.prNumber,
                         state: summary.state,
                         commentCount: summary.commentCount,
+                        ...(summary.truncated === true ? { truncated: true } : {}),
                         comments: summary.comments.map((c) => ({
                             body: ensureBlockFenced(truncateCopilotCommentBody(c.body)),
                             path: ensureInlineFenced(c.path),

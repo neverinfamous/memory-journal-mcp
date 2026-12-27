@@ -9,7 +9,10 @@ import { readProjectRegistryPayload } from './registry-state.js'
 import { parseStringContextPayload } from '../shared-context-parsers.js'
 
 export function isPlainRecord(val: unknown): val is Record<string, unknown> {
-    return typeof val === 'object' && val !== null && !Array.isArray(val)
+    if (typeof val !== 'object' || val === null || Array.isArray(val)) return false
+    const proto: unknown = Object.getPrototypeOf(val)
+    // Support both null-prototype and cross-realm VM plain objects (whose Object.prototype has prototype null).
+    return proto === null || Object.getPrototypeOf(proto) === null
 }
 
 function getRegistryEntryPathBasename(entry: ProjectRegistryEntry | undefined): string {

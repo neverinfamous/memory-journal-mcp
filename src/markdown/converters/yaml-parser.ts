@@ -91,6 +91,36 @@ function extractFrontmatterHeaderBounds(
     return null
 }
 
+function splitFlowArrayItems(itemsStr: string): string[] {
+    const parts: string[] = []
+    let buf = ''
+    let quote: '"' | "'" | null = null
+    for (let i = 0; i < itemsStr.length; i++) {
+        const ch = itemsStr[i]
+        if (ch === undefined) break
+        if (quote !== null) {
+            if (ch === '\\' && quote === '"' && i + 1 < itemsStr.length) {
+                buf += itemsStr[++i] ?? ''
+            } else if (ch === quote) {
+                quote = null
+                buf += ch
+            } else {
+                buf += ch
+            }
+        } else if (ch === '"' || ch === "'") {
+            quote = ch
+            buf += ch
+        } else if (ch === ',') {
+            parts.push(buf)
+            buf = ''
+        } else {
+            buf += ch
+        }
+    }
+    if (buf.length > 0 || parts.length > 0) parts.push(buf)
+    return parts.map((s) => stripQuotes(s.trim())).filter(Boolean)
+}
+
 function parseYamlFrontmatterLines(fmLines: string[]): FrontmatterData {
     const metadata = createNullProtoRecord<string | string[]>()
     let currentArrayKey: string | null = null
@@ -124,14 +154,7 @@ function parseYamlFrontmatterLines(fmLines: string[]): FrontmatterData {
             currentArray = []
         } else if (val.startsWith('[') && val.endsWith(']')) {
             const itemsStr = val.substring(1, val.length - 1)
-            assignFrontmatterKey(
-                metadata,
-                key,
-                itemsStr
-                    .split(',')
-                    .map((s) => stripQuotes(s.trim()))
-                    .filter(Boolean)
-            )
+            assignFrontmatterKey(metadata, key, splitFlowArrayItems(itemsStr))
         } else {
             assignFrontmatterKey(metadata, key, stripQuotes(val))
         }

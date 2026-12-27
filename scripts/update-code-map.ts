@@ -79,9 +79,16 @@ export function parseCliArgs(argv: readonly string[]): ParsedCodeMapArgs {
             check = true
             continue
         }
+        const safeArg =
+            arg
+                // eslint-disable-next-line no-control-regex -- strip ANSI/C0/C1 controls from untrusted CLI arg
+                .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+                // eslint-disable-next-line no-control-regex -- strip ANSI/C0/C1 controls from untrusted CLI arg
+                .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '')
+                .slice(0, 128)
         return {
             ok: false,
-            error: `Unknown argument "${arg}". Supported flags: "--check".`,
+            error: `Unknown argument "${safeArg}". Supported flags: "--check".`,
         }
     }
     return { ok: true, check }

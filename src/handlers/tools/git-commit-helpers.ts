@@ -53,7 +53,9 @@ function ensureBlockFenced(value: string): string {
 function parseNumericMeta(value: unknown, fallback: number): number {
     if (typeof value === 'number') return Number.isFinite(value) ? value : fallback
     if (typeof value === 'string') {
-        const parsed = parseFloat(value)
+        const trimmed = value.trim()
+        if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) return fallback
+        const parsed = Number(trimmed)
         return Number.isFinite(parsed) ? parsed : fallback
     }
     return fallback

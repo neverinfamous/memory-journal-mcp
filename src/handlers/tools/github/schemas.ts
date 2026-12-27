@@ -301,6 +301,7 @@ export const CopilotReviewsOutputSchema = z
         state: z.enum(['approved', 'changes_requested', 'commented', 'none']).optional(),
         commentCount: z.number().optional(),
         comments: z.array(CopilotReviewCommentOutputSchema).optional(),
+        truncated: z.boolean().optional(),
         owner: z.string().optional(),
         repo: z.string().optional(),
         detectedOwner: z.string().nullable().optional(),

@@ -423,7 +423,7 @@ export class ConfigResolver {
                 if (item === undefined || item === null) continue
                 if (typeof item !== 'string' && typeof item !== 'number' && typeof item !== 'boolean') {
                     throw new ConfigurationError(
-                        `Invalid string-array element for ${cliKey}: expected string, got ${typeof item}`
+                        `Invalid string-array element for ${cliKey}: expected string, number, or boolean, got ${typeof item}`
                     )
                 }
                 const trimmed = String(item).trim()

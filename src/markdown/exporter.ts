@@ -13,6 +13,7 @@ import type { IDatabaseAdapter } from '../database/core/interfaces.js'
 import { serializeFrontmatter } from './frontmatter.js'
 import type { FrontmatterAnchor, FrontmatterData } from './frontmatter.js'
 import { logger } from '../utils/logger.js'
+import { getErrnoCode } from '../utils/type-guards.js'
 
 import { assertSafeDirectoryPathAsync } from '../utils/security-utils.js'
 
@@ -306,7 +307,8 @@ async function prepareSafeExportDir(
             try {
                 // eslint-disable-next-line no-await-in-loop -- walks ancestor directories sequentially until nearest existing path
                 return await fsPromises.realpath(cur)
-            } catch {
+            } catch (err: unknown) {
+                if (getErrnoCode(err) !== 'ENOENT') throw err
                 const parent = resolve(cur, '..')
                 if (parent === cur) return cur
                 cur = parent

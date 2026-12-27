@@ -328,6 +328,11 @@ export async function runVectorManagerInitialize(host: VectorInitHost): Promise<
         if (host.hasCustomEmbeddingFn) {
             logger.info('Detecting embedding dimensions via custom embedding generator...')
             const testEmbedding = await host.generateProbe()
+            if (testEmbedding.length === 0 || !Number.isSafeInteger(testEmbedding.length)) {
+                throw new Error(
+                    `Invalid embedding dimensions (${String(testEmbedding.length)}) returned for ${host.modelName}`
+                )
+            }
             host.setCustomProbeResult(testEmbedding.length)
             logger.info(`Detected ${String(testEmbedding.length)} dimensions for ${host.modelName}`)
         } else {

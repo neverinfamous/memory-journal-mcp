@@ -71,8 +71,11 @@ export function readProjectRegistryPayload(
     value: unknown
 ): Record<string, ProjectRegistryEntry> | undefined {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
-    const cached = parsedRegistryPayloadCache.get(value)
-    if (cached !== undefined) return cached
+    const isFrozen = Object.isFrozen(value)
+    if (isFrozen) {
+        const cached = parsedRegistryPayloadCache.get(value)
+        if (cached !== undefined) return cached
+    }
     const registry = createNullProtoRecord<ProjectRegistryEntry>()
     for (const key in value) {
         if (!Object.hasOwn(value, key)) continue
@@ -97,6 +100,8 @@ export function readProjectRegistryPayload(
         if (hasProject) record.project_number = projectNumber
         registry[key] = record
     }
-    parsedRegistryPayloadCache.set(value, registry)
+    if (isFrozen) {
+        parsedRegistryPayloadCache.set(value, registry)
+    }
     return registry
 }

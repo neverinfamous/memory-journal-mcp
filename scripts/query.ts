@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 
@@ -9,8 +10,12 @@ const dbPath =
     path.resolve(process.cwd(), 'data/memory_journal.db')
 let db: Database.Database | undefined
 try {
+    const dbStat = fs.lstatSync(dbPath, { throwIfNoEntry: false })
+    if (dbStat === undefined || dbStat.isSymbolicLink() || !dbStat.isFile()) {
+        throw new Error('Database path must be an existing regular file (symlinks are not allowed).')
+    }
     db = new Database(dbPath, { readonly: true, fileMustExist: true })
-    const rawKey = process.env['MJ_DB_ENCRYPTION_KEY'] ?? process.env['DB_ENCRYPTION_KEY']
+    const rawKey = process.env['MJ_DB_ENCRYPTION_KEY'] || process.env['DB_ENCRYPTION_KEY']
     if (rawKey !== undefined && rawKey !== '') {
         if (rawKey.includes('\0')) {
             throw new Error('Invalid encryption key: NUL bytes are not allowed')
@@ -33,7 +38,7 @@ try {
     console.log(JSON.stringify(entries, null, 2))
 } catch (err: unknown) {
     const rawMsg = err instanceof Error ? err.message : String(err)
-    const rawKey = process.env['MJ_DB_ENCRYPTION_KEY'] ?? process.env['DB_ENCRYPTION_KEY']
+    const rawKey = process.env['MJ_DB_ENCRYPTION_KEY'] || process.env['DB_ENCRYPTION_KEY']
     let safeMsg = rawMsg
         .replace(/x'[0-9a-fA-F]*'/gi, "x'[REDACTED]'")
         .replace(/(pragma\s+(?:re)?key\s*=\s*)(?:"(?:[^"]|"")*"|'(?:[^']|'')*')/gi, "$1'[REDACTED]'")

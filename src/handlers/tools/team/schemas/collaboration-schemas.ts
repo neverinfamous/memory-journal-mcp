@@ -23,6 +23,7 @@ export const TeamCrossProjectInsightsOutputSchema = z
     .object({
         project_count: z.number().optional(),
         total_entries: z.number().optional(),
+        truncated: z.boolean().optional(),
         projects: z.array(TeamProjectSummaryOutputSchema).optional(),
         inactive_projects: z
             .array(

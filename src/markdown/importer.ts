@@ -10,6 +10,7 @@ import * as fsPromises from 'node:fs/promises'
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'
 import type { VectorSearchManager } from '../vector/vector-search-manager/index.js'
 import type { JournalEntry, ToolHandlerConfig } from '../types/index.js'
+import { ValidationError } from '../types/errors.js'
 import {
     applyImportedRelationshipBatch,
     validateDryRunRelationships,
@@ -127,10 +128,10 @@ export async function importMarkdownEntries(
             })
         }
     }
-    const safeLimit =
-        Number.isSafeInteger(limit) && limit >= 0
-            ? Math.min(limit, MAX_IMPORT_DIR_ENTRIES)
-            : 100
+    if (!Number.isSafeInteger(limit) || limit < 0) {
+        throw new ValidationError(`Invalid import limit: ${String(limit)}. Must be a non-negative safe integer.`)
+    }
+    const safeLimit = Math.min(limit, MAX_IMPORT_DIR_ENTRIES)
     allMdFiles.sort((a, b) => NUMERIC_FILENAME_COLLATOR.compare(a, b))
     const mdFiles = allMdFiles.slice(0, safeLimit)
 
@@ -205,8 +206,18 @@ function runDryRunImportValidation(
         }
         const storedProj = effectiveProjNum ?? existing?.projectNumber ?? undefined
         if (file.metadata.mj_id !== undefined) {
+            const ws = effectiveWsId ?? 'default'
+            const prevScope = inBatchScopes.get(file.metadata.mj_id)
+            if (
+                prevScope !== undefined &&
+                (prevScope.workspaceId !== ws || prevScope.projectNumber !== storedProj)
+            ) {
+                throw new ValidationError(
+                    `Duplicate mj_id ${String(file.metadata.mj_id)} in dry-run batch with conflicting scope`
+                )
+            }
             inBatchScopes.set(file.metadata.mj_id, {
-                workspaceId: effectiveWsId ?? 'default',
+                workspaceId: ws,
                 ...(storedProj !== undefined ? { projectNumber: storedProj } : {}),
             })
         }
@@ -374,12 +385,11 @@ export async function processImportBatch(
     vectorManager: VectorSearchManager | undefined
 ): Promise<ImportResult> {
     const { dry_run = false, limit } = options
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) {
+        throw new ValidationError(`Invalid import limit: ${String(limit)}. Must be a non-negative safe integer.`)
+    }
     const effectiveLimit =
-        limit === undefined
-            ? MAX_IMPORT_DIR_ENTRIES
-            : Number.isSafeInteger(limit) && limit >= 0
-              ? Math.min(limit, MAX_IMPORT_DIR_ENTRIES)
-              : 100
+        limit === undefined ? MAX_IMPORT_DIR_ENTRIES : Math.min(limit, MAX_IMPORT_DIR_ENTRIES)
     // [BOUNDARY] Direct callers (e.g. team import) bypass the directory scan, so enforce limit here too.
     const files = parsedFiles.slice(0, effectiveLimit)
 

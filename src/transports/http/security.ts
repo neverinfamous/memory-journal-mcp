@@ -198,6 +198,7 @@ function getCachedCorsPolicy(config: HttpTransportConfig): CachedCorsPolicy {
         (typeof config.authToken === 'string' && config.authToken.trim() !== '') ||
         config.oauthEnabled === true
     const cached = CORS_POLICY_CACHE.get(config)
+    // Callers must treat config.corsOrigins as immutable after construction (HttpTransport freezes it).
     if (
         cached !== undefined &&
         cached.originsRef === originsRef &&

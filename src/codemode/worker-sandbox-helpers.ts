@@ -36,7 +36,9 @@ export function resolveEffectiveMaxResultSize(override?: number): number {
         maxResultSize = envVal ? (parseByteSizeValue(envVal, 'b') ?? 100 * 1024) : 100 * 1024
     }
     if (Number.isNaN(maxResultSize) || maxResultSize <= 0) return 100 * 1024
-    return maxResultSize > 50 * 1024 * 1024 ? 50 * 1024 * 1024 : maxResultSize
+    const floored = Math.floor(maxResultSize)
+    if (!Number.isFinite(floored) || floored < 1) return 100 * 1024
+    return floored > 50 * 1024 * 1024 ? 50 * 1024 * 1024 : floored
 }
 
 export function resolveEffectiveSandboxTimeout(timeoutMs: number | undefined, defaultMs: number): number {

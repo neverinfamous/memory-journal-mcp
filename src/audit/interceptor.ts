@@ -16,7 +16,7 @@ import { getRequestContext } from '../utils/request-context.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { isRecord } from '../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
-import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
+import { scrubBoundedLogString } from '../utils/sanitize-value-helpers.js'
 import { scrubAuditArgs } from './audit-arg-scrubber.js'
 import { estimateErrorTokens, inspectToolResult } from './audit-result-inspector.js'
 import type { SandboxAuditMetrics } from '../observability/sandbox-metrics.js'
@@ -222,7 +222,7 @@ async function executeAuditedTool<T>(
         sandboxMetrics = inspected.sandboxMetrics
         return result
     } catch (err) {
-        error = sanitizeErrorForLogging(sliceForLogScrub(err instanceof Error ? err.message : String(err)))
+        error = scrubBoundedLogString(err instanceof Error ? err.message : String(err), sanitizeErrorForLogging)
         tokenEstimate = estimateErrorTokens(error)
         throw err
     } finally {
@@ -412,7 +412,7 @@ export async function auditOperation<T>(
         tokenEstimate = estimateOperationResultTokens(result, name)
         return result
     } catch (err) {
-        error = sanitizeErrorForLogging(sliceForLogScrub(err instanceof Error ? err.message : String(err)))
+        error = scrubBoundedLogString(err instanceof Error ? err.message : String(err), sanitizeErrorForLogging)
         tokenEstimate = estimateErrorTokens(error)
         throw err
     } finally {

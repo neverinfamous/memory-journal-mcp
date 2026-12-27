@@ -354,7 +354,7 @@ export async function startServer(
     mkdirSync(e2eOutputDir, { recursive: true })
     const suffix = dbSuffix ? `${dbSuffix}-${port}` : String(port)
     const serverProcess = spawn(
-        'node',
+        process.execPath,
         [
             join(process.cwd(), 'dist/cli.js'),
             '--allowed-io-roots',

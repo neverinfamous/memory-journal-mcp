@@ -29,7 +29,8 @@ export function asNumberArrayLike(val: unknown): ArrayLike<number> | undefined {
         isRecord(val) &&
         typeof val['length'] === 'number' &&
         Number.isInteger(val['length']) &&
-        val['length'] >= 0
+        val['length'] >= 0 &&
+        val['length'] <= 65_536
     ) {
         const len = val['length']
         const arr = new Float32Array(len)
@@ -302,6 +303,9 @@ export async function loadDefaultEmbeddingSession(
     logger.info('Embedding model loaded')
 
     const testVec = await invokeSingleEmbeddingPipeline(pipeline, 'test')
+    if (testVec.length === 0 || !Number.isSafeInteger(testVec.length)) {
+        throw new Error(`Invalid embedding dimensions (${String(testVec.length)}) returned for ${modelName}`)
+    }
     logger.info(`Detected ${String(testVec.length)} dimensions for ${modelName}`)
     return testVec.length
 }

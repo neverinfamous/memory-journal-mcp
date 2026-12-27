@@ -128,12 +128,12 @@ function executeTeamGetCrossProjectInsights(
 
     const limitedProjects = insights.projects.slice(0, input.limit)
     const limitedInactive = insights.inactiveProjects.slice(0, input.limit)
-    const totalEntries = limitedProjects.reduce(
+    const totalEntries = insights.projects.reduce(
         (sum: number, p: Record<string, unknown>) =>
             sum + (typeof p['entry_count'] === 'number' ? p['entry_count'] : 0),
         0
     )
-    const distribution = limitedProjects.slice(0, 5).map((p: Record<string, unknown>) => {
+    const distribution = insights.projects.slice(0, 5).map((p: Record<string, unknown>) => {
         const entryCount = typeof p['entry_count'] === 'number' ? p['entry_count'] : 0
         return {
             project_number: typeof p['project_number'] === 'number' ? p['project_number'] : 0,
@@ -143,8 +143,9 @@ function executeTeamGetCrossProjectInsights(
 
     return {
         success: true,
-        project_count: limitedProjects.length,
+        project_count: insights.projects.length,
         total_entries: totalEntries,
+        ...(limitedProjects.length < insights.projects.length ? { truncated: true } : {}),
         projects: limitedProjects,
         inactive_projects: limitedInactive,
         inactiveThresholdDays: INACTIVE_THRESHOLD_DAYS,

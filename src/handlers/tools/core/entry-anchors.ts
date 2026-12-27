@@ -104,6 +104,9 @@ async function fetchRepoCommitFilesBatch(
         )
         return parseGitShowPerCommitFiles(stdout, shas)
     } catch (err: unknown) {
+        mcpLogger.debug('EntryAnchors', 'Batch git show for commit anchors failed; falling back or skipping', {
+            error: err instanceof Error ? err.message : String(err),
+        })
         if (shas.length <= 1 || isRepoLevelGitFailure(err)) return new Map()
         const mapped = new Map<string, string[]>()
         const shaChunks: (readonly string[])[] = []

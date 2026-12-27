@@ -24,17 +24,13 @@ const DELTA_THRESHOLD_PCT = 10;
 const MAX_VITEST_JSON_BYTES = 32 * 1024 * 1024;
 const TAIL_READ_BYTES = 256 * 1024;
 const GIT_TIMEOUT_MS = 15_000;
-const SANITIZED_GIT_ENV_KEYS = [
-  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR',
-  'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM',
-  'GIT_EXEC_PATH', 'GIT_EXTERNAL_DIFF', 'GIT_SSH_COMMAND',
-];
 const NOFOLLOW_FLAG = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
 
 function getSanitizedGitEnv(readOnly) {
   const env = { ...process.env };
-  for (const key of SANITIZED_GIT_ENV_KEYS) delete env[key];
+  for (const key of Object.keys(env)) {
+    if (/^GIT_/i.test(key)) delete env[key];
+  }
   env.GIT_TERMINAL_PROMPT = '0';
   if (readOnly) env.GIT_OPTIONAL_LOCKS = '0';
   return env;

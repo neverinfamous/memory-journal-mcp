@@ -436,8 +436,8 @@ export function rewriteContextJsonParseCalls(src: string): string {
     )
     executionCode = replaceOutsideNonCode(
         executionCode,
-        /\bJSON\.parse\s*\(\s*context\s*(?:\|\||\?\?)\s*['"][^'"\n]{0,500}['"]\s*\)/g,
-        () => '(typeof context === "string" ? JSON.parse(context) : context)'
+        /\bJSON\.parse\s*\(\s*(context\s*(?:\|\||\?\?)\s*['"][^'"\n]{0,500}['"])\s*\)/g,
+        (_m: string, expr: string): string => `(typeof context === "string" && context !== "" ? JSON.parse(context) : context !== undefined && context !== null && typeof context === "object" ? context : JSON.parse(${expr}))`
     )
     return replaceOutsideNonCode(
         executionCode,

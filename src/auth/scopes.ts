@@ -10,6 +10,7 @@
  */
 
 import type { ToolGroup } from '../types/index.js'
+import { logger } from '../utils/logger.js'
 
 /**
  * Standard OAuth scopes for memory-journal-mcp
@@ -234,7 +235,15 @@ export function resolveEnvAuthScopes(
               .filter(Boolean)
         : []
     if (parsed.length === 0) return [SCOPES.READ]
-    return parsed.every((s) => isValidScope(s)) ? parsed : [SCOPES.READ]
+    const invalidScopes = parsed.filter((s) => !isValidScope(s))
+    if (invalidScopes.length > 0) {
+        logger.warning(
+            `Invalid MCP_AUTH_SCOPES detected: ${invalidScopes.join(', ')}. Falling back to safe defaults.`,
+            { module: 'Auth' }
+        )
+        return [SCOPES.READ]
+    }
+    return parsed
 }
 
 /**

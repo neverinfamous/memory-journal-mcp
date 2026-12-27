@@ -170,6 +170,7 @@ function resolveProbeDbAndWorkspace(
     try {
         resolved = resolveAuditCliDbAndRegistry(request.cwd, request.configPath, env)
     } catch {
+        // Intentional fail-safe downgrade to EMPTY_PROBE_LOCATION (mode: 'fallback') when DB/registry cannot be resolved.
         return EMPTY_PROBE_LOCATION
     }
     const { workspaceId, auditProfile, auditMatchers } = resolveProbeWorkspaceFromRegistry(

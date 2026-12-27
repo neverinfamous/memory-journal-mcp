@@ -64,7 +64,7 @@ export class OAuthResourceServer {
             authorization_servers: this.config.authorizationServers,
             scopes_supported: this.config.scopesSupported,
             bearer_methods_supported: this.config.bearerMethodsSupported,
-            resource_documentation: `${this.config.resource}/docs`,
+            resource_documentation: `${this.config.resource.replace(/\/+$/, '')}/docs`,
             resource_signing_alg_values_supported: [...DEFAULT_SUPPORTED_ALGORITHMS],
         }
     }

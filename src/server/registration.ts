@@ -281,7 +281,7 @@ async function executePromptDefinition(
                 HOST_FILESYSTEM_PATH_RE,
                 '<sanitized_path>'
             )
-            if (scrubbed !== error.message) {
+            if (scrubbed !== error.message || error.data !== undefined) {
                 throw new ProtocolError(error.code, scrubbed)
             }
             throw error

@@ -9,7 +9,7 @@ import type { Request, Response } from 'express'
 import type { TokenClaims } from '../../auth/types.js'
 import { logger } from '../../utils/logger.js'
 import { VERSION } from '../../version.js'
-import { isValidScope, hasScope, SCOPES } from '../../auth/scopes.js'
+import { resolveEnvAuthScopes, hasScope, SCOPES } from '../../auth/scopes.js'
 import { getAuthContext } from '../../auth/auth-context.js'
 import { getClientIp } from './security.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
@@ -74,21 +74,7 @@ function resolveBearerDefaultScopes(): readonly string[] {
     if (cachedParsedScopes !== undefined && cachedScopeEnv === envScopes) {
         return cachedParsedScopes
     }
-    const parsedScopes = envScopes
-        ? envScopes
-              .split(/[\s,]+/)
-              .map((s) => s.trim())
-              .filter(Boolean)
-        : []
-    let defaultScopes = parsedScopes.length > 0 ? parsedScopes : ['read']
-    const invalidScopes = defaultScopes.filter((s) => !isValidScope(s))
-    if (invalidScopes.length > 0) {
-        logger.warning(
-            `Invalid MCP_AUTH_SCOPES detected: ${invalidScopes.join(', ')}. Falling back to safe defaults.`,
-            { module: 'HTTP' }
-        )
-        defaultScopes = ['read']
-    }
+    const defaultScopes = resolveEnvAuthScopes(envScopes)
     cachedScopeEnv = envScopes
     cachedParsedScopes = Object.freeze([...defaultScopes])
     return cachedParsedScopes

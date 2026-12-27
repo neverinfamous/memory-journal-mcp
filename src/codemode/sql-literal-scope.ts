@@ -245,8 +245,7 @@ export function scopeFromInsertLiterals(cleanSql: string): Record<string, unknow
     const trailing = cleanSql.slice(valGroup.endIdx + 1).replace(/;\s*$/, '').trim()
     if (trailing !== '' && !/^RETURNING\b/i.test(trailing)) return {}
 
-    const columns = colGroup.inner
-        .split(',')
+    const columns = splitSqlValueList(colGroup.inner)
         .map((column) => column.trim().replace(/[`"'[\]]/g, '').toLowerCase())
     const values = splitSqlValueList(valGroup.inner)
     const scope: Record<string, unknown> = {}

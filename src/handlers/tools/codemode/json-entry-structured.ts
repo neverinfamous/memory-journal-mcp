@@ -3,6 +3,7 @@
  */
 
 import { safeJsonForJs } from './safe-json-js.js'
+import { createNullProtoRecord } from '../../../utils/type-guards.js'
 import { appendOptionalQuerySearchFields } from '../../../codemode/shared-context-parsers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import {
@@ -168,9 +169,10 @@ function recoverNamedToolCall(target: Record<string, unknown>, original: Record<
         : isRecord(target['args'])
           ? target['args']
           : undefined
-    const toolParams: Record<string, unknown> = {}
+    const toolParams = createNullProtoRecord()
     const copyDefined = (src: Record<string, unknown>, omitOuterScope: boolean): void => {
         for (const [k, v] of Object.entries(src)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
             const norm = k.replace(/_/g, '').toLowerCase()
             if (
                 NAMED_TOOL_OMIT_KEYS.has(k) ||
@@ -188,6 +190,7 @@ function recoverNamedToolCall(target: Record<string, unknown>, original: Record<
     copyDefined(target, explicitParams !== undefined)
     if (explicitParams !== undefined) {
         for (const [k, v] of Object.entries(explicitParams)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
             const norm = k.replace(/_/g, '').toLowerCase()
             if (norm === 'readonly' || norm === 'dryrun' || norm === 'usetestdb') continue
             if (v !== undefined) toolParams[k] = v

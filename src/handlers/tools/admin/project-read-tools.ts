@@ -158,7 +158,13 @@ function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
             configurable: true,
         })
     }
-    if (typeof val['project_number'] === 'number') entry.project_number = val['project_number']
+    if (
+        typeof val['project_number'] === 'number' &&
+        Number.isSafeInteger(val['project_number']) &&
+        val['project_number'] > 0
+    ) {
+        entry.project_number = val['project_number']
+    }
     if (typeof val['id'] === 'number') {
         entry.id = val['id']
         if (entry.project_number === undefined && Number.isSafeInteger(val['id']) && val['id'] > 0) {

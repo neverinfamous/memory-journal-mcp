@@ -383,13 +383,13 @@ function resolveSignificanceType(
     return matched
 }
 
-const CANONICAL_SCORE_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/
+const CANONICAL_SCORE_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/
 
 function parseStrictUnitScore(raw: unknown, label: string): number | undefined {
     if (raw === undefined || raw === null) return undefined
     let parsed: number
     if (typeof raw === 'number') {
-        parsed = raw
+        parsed = Object.is(raw, -0) ? 0 : raw
     } else if (typeof raw === 'string') {
         const trimmed = raw.trim()
         parsed = CANONICAL_SCORE_RE.test(trimmed) ? Number(trimmed) : Number.NaN

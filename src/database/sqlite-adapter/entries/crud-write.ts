@@ -304,10 +304,12 @@ function findExistingIdsForDelete(
     scopeId: string
 ): Set<number> {
     const existingIds = new Set<number>()
+    const validIds = uniqueIds.filter((id) => Number.isSafeInteger(id) && id > 0)
+    if (validIds.length === 0) return existingIds
     const hasWorkspaceFilter = scopeId !== '*'
     const deletedFilter = permanent ? '' : ' AND deleted_at IS NULL'
     const wsClause = hasWorkspaceFilter ? ' AND workspace_id = ?' : ''
-    for (const { placeholders, params } of bucketInParams(uniqueIds, SCOPED_IN_PARAM_BUCKETS)) {
+    for (const { placeholders, params } of bucketInParams(validIds, SCOPED_IN_PARAM_BUCKETS)) {
         const rows = db
             .prepare<unknown[], { id: number }>(
                 `SELECT id FROM memory_journal WHERE id IN (${placeholders})${deletedFilter}${wsClause}`

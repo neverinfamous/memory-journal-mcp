@@ -19,7 +19,7 @@ import {
 import { DatabaseAdapterFactory } from '../../../database/adapter-factory.js'
 import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
 import type { ToolContext, ToolDefinition } from '../../../types/index.js'
-import { ConfigurationError, PermissionError, ValidationError } from '../../../types/errors.js'
+import { AuthorizationError, ConfigurationError, PermissionError, ValidationError } from '../../../types/errors.js'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { enforceTeamRbac, getCallerIdentity } from '../team/rbac.js'
 import { resolveTeamProjectNumber } from '../team/helpers.js'
@@ -228,7 +228,7 @@ function collectSettledTeamResults(
             }
         } else {
             degraded = true
-            if (authFailure === undefined && result.reason instanceof Error && result.reason.name === 'AuthorizationError') {
+            if (authFailure === undefined && result.reason instanceof AuthorizationError) {
                 authFailure = result.reason
             }
             const rawErrMsg =

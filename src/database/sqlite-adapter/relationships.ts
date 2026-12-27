@@ -227,6 +227,7 @@ export class RelationshipsManager {
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
         const baseActiveFilter = `endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.is_archived = 0 AND peer.is_archived = 0`
+        // [INTENT] Wildcard ('*') hub counts intentionally include cross-workspace bridge edges.
         const peerFilter = scoped
             ? `${baseActiveFilter} AND endpoint.workspace_id = ? AND peer.workspace_id = ?`
             : baseActiveFilter
@@ -285,6 +286,7 @@ export class RelationshipsManager {
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
         const filter = scoped ? ' AND e.workspace_id = ?' : ''
+        // [INTENT] Wildcard ('*') orphan counts treat cross-workspace bridge edges as linked.
         const peerFilter = scoped ? ' AND p.workspace_id = ?' : ''
         const params: unknown[] = scoped ? [scopeId, scopeId, scopeId] : []
 

@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import Database from 'better-sqlite3'
 import { resolve } from 'node:path'
 
@@ -26,6 +27,14 @@ function stripControlChars(raw) {
     return raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '')
 }
 
+function openCheckedDatabase(dbPath) {
+    const dbStat = fs.lstatSync(dbPath, { throwIfNoEntry: false })
+    if (dbStat === undefined || dbStat.isSymbolicLink() || !dbStat.isFile()) {
+        throw new Error('Database path must be an existing regular file (symlinks are not allowed).')
+    }
+    return new Database(dbPath, { readonly: true, fileMustExist: true })
+}
+
 function checkOrphans() {
     const defaultDbPath = resolve(process.cwd(), 'data', 'memory_journal.db')
     const rawArgs = process.argv.slice(2)
@@ -49,8 +58,8 @@ function checkOrphans() {
     let rawKey
     try {
         console.log(`Checking for orphaned entries in: ${stripControlChars(dbPath)}`)
-        db = new Database(dbPath, { readonly: true, fileMustExist: true })
-        rawKey = process.env['MJ_DB_ENCRYPTION_KEY'] ?? process.env['DB_ENCRYPTION_KEY']
+        db = openCheckedDatabase(dbPath)
+        rawKey = process.env['MJ_DB_ENCRYPTION_KEY'] || process.env['DB_ENCRYPTION_KEY']
         if (rawKey !== undefined && rawKey !== '') {
             if (rawKey.includes('\0')) {
                 throw new Error('Invalid encryption key: NUL bytes are not allowed')

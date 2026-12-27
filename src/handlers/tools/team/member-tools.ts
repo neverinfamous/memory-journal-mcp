@@ -126,7 +126,7 @@ function executeTeamRemoveMember(
         }
     }
     triggerTeamNotifications(context)
-    return { success: true, message: `Removed ${author} from team` }
+    return { success: true, message: `Removed ${sanitizeAuthor(author)} from team` }
 }
 
 function executeTeamUpdateMemberRole(

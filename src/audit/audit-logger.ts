@@ -24,7 +24,7 @@ import { logger } from '../utils/logger.js'
 import { getRequestContext } from '../utils/request-context.js'
 import { getErrnoCode } from '../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
-import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
+import { scrubBoundedLogString } from '../utils/sanitize-value-helpers.js'
 import { serializeBoundedAuditEntry } from './audit-entry-serializer.js'
 import { appendRegularFileNoFollow, rotateAuditLogFiles, searchAuditFileBackward } from './audit-file-helpers.js'
 import { compileAuditSearchFilters } from './audit-filter-helpers.js'
@@ -119,8 +119,8 @@ export class AuditLogger {
         reason: string,
         context?: { user?: string | null; scopes?: string[]; category?: AuditEntry['category']; scope?: string; requestId?: string; sessionId?: string }
     ): void {
-        const safeTool = sanitizeErrorForLogging(sliceForLogScrub(toolName)).replace(/[\r\n]+/g, ' ')
-        const safeReason = sanitizeErrorForLogging(sliceForLogScrub(reason)).replace(/[\r\n]+/g, ' ')
+        const safeTool = scrubBoundedLogString(toolName, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' ')
+        const safeReason = scrubBoundedLogString(reason, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' ')
         this.log({
             timestamp: new Date().toISOString(),
             requestId: context?.requestId ?? `denied-${Date.now().toString()}`,
