@@ -84,5 +84,8 @@ ${indent}  - *Manifest map*: \`tsconfig.json\`/\`package.json\` -> \`typescript\
     if (profile === undefined) {
         throw new Error(`Unsupported audit language: ${effective}`)
     }
+    if (!Object.hasOwn(profile.inlineOverlays, kind)) {
+        throw new Error(`Unsupported audit prompt kind: ${kind}`)
+    }
     return `${indent}${profile.inlineOverlays[kind]}`
 }

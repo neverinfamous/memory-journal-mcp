@@ -104,11 +104,12 @@ export function getProjectRegistryHint(
         )
         if (registry !== undefined) {
             const projects = Object.entries(registry)
-                .map(([name, data]) =>
-                    data.project_number !== undefined
-                        ? `${name} (${String(data.project_number)})`
-                        : name
-                )
+                .map(([name, data]) => {
+                    const safeName = fenceNonCanonicalRefOrKey(name)
+                    return data.project_number !== undefined
+                        ? `${safeName} (${String(data.project_number)})`
+                        : safeName
+                })
                 .join(', ')
             if (projects) {
                 return `\n**Projects:** ${projects} (Use these IDs instead of memory://agent-context/{repo} if applicable)\n`

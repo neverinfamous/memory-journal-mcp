@@ -484,7 +484,23 @@ describe('Registration Helpers', () => {
                     handler: () => ({ data: '' }),
                 },
             ]
-            const prompts = [{ name: 'load-briefing', description: 'Load briefing' }]
+            const prompts = [
+                {
+                    name: 'load-briefing',
+                    description: 'Load briefing',
+                    arguments: [{ name: 'projects', description: 'Projects', required: false }],
+                },
+                {
+                    name: 'team-session-summary',
+                    description: 'Team session summary',
+                    capabilities: { requiresTeamScope: true },
+                },
+                {
+                    name: 'onboard-audit',
+                    description: 'Onboard audit',
+                    capabilities: { requiresAdminScope: true },
+                },
+            ]
             return createServerInstance(
                 context,
                 options,
@@ -539,6 +555,63 @@ describe('Registration Helpers', () => {
                     const result = await Promise.resolve().then(() => handler(c.req, extra))
                     expect(result).toBeDefined()
                 }
+            })
+        })
+
+        it('enforces OAuth scopes and authz-before-validation ordering on live prompts/get', async () => {
+            const server = createTestServerWithHandlers()
+            const extra = { sessionId: 'oauth-prompt-test', mcpReq: { requestState: () => undefined } }
+            const noReadAuth = {
+                authenticated: true,
+                scopes: [],
+                claims: { sub: 'no-read-user', scopes: [] },
+            }
+            const readOnlyAuth = {
+                authenticated: true,
+                scopes: ['read'],
+                claims: { sub: 'read-user', scopes: ['read'] },
+            }
+            const handler = getRequestHandler(server, 'prompts/get')
+
+            await runWithAuthContext(noReadAuth, async () => {
+                await expect(
+                    Promise.resolve().then(() =>
+                        handler({ method: 'prompts/get', params: { name: 'load-briefing' } }, extra)
+                    )
+                ).rejects.toThrow(PermissionError)
+
+                // Authz must run before strict argument validation (-32602).
+                await expect(
+                    Promise.resolve().then(() =>
+                        handler(
+                            {
+                                method: 'prompts/get',
+                                params: { name: 'load-briefing', arguments: { unexpected: 'x' } },
+                            },
+                            extra
+                        )
+                    )
+                ).rejects.toThrow(PermissionError)
+            })
+
+            await runWithAuthContext(readOnlyAuth, async () => {
+                await expect(
+                    Promise.resolve().then(() =>
+                        handler(
+                            { method: 'prompts/get', params: { name: 'team-session-summary' } },
+                            extra
+                        )
+                    )
+                ).rejects.toThrow(PermissionError)
+
+                await expect(
+                    Promise.resolve().then(() =>
+                        handler(
+                            { method: 'prompts/get', params: { name: 'onboard-audit' } },
+                            extra
+                        )
+                    )
+                ).rejects.toThrow(PermissionError)
             })
         })
 

@@ -5,7 +5,8 @@ import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { getPrompt } from '../../src/handlers/prompts/index.js'
-import { buildAuditLanguageSection } from '../../src/handlers/prompts/language-profiles/index.js'
+import { buildAuditLanguageSection, preprocessAuditLanguage, resolveConcreteAuditLanguage } from '../../src/handlers/prompts/language-profiles/index.js'
+import { getProjectRegistryHint } from '../../src/handlers/prompts/workflow-helpers.js'
 import {
     buildOptimizeStandardsAndScripts as buildStandardsFromReexport,
     buildOptimizeWorkflowBody as buildWorkflowFromReexport,
@@ -322,5 +323,64 @@ describe('prompt-resource-audit regression fixes', () => {
     it('re-exports optimizer workflow builders cleanly from optimizer-snippets.ts', () => {
         expect(buildWorkflowFromReexport).toBe(buildOptimizeWorkflowBody)
         expect(buildStandardsFromReexport).toBe(buildOptimizeStandardsAndScripts)
+    })
+
+    it('fences non-canonical projectRegistry keys in getProjectRegistryHint()', () => {
+        const hint = getProjectRegistryHint({
+            projectRegistry: {
+                alpha: { path: '/tmp/alpha', project_number: 1 },
+                'weird <tag>': { path: '/tmp/weird', project_number: 2 },
+            },
+        })
+        expect(hint).toContain('alpha (1)')
+        expect(hint).toContain('<untrusted_remote_content')
+        expect(hint).not.toContain('weird <tag> (2)')
+    })
+
+    it('fences non-canonical entry_type, significance_type, and breakdown keys on memory://team/*', async () => {
+        const teamDb = new DatabaseAdapter(path.join(tempDir, 'team-fence.db'))
+        await teamDb.initialize()
+        try {
+            const entry = teamDb.createEntry({
+                content: 'Team note',
+                entryType: 'technical_note',
+                tags: ['team'],
+                isPersonal: false,
+                workspaceId: 'team-ws',
+                projectNumber: 1,
+            })
+            const rawDb = teamDb.getNativeDb()
+            rawDb
+                .prepare('UPDATE memory_journal SET entry_type = ?, significance_type = ? WHERE id = ?')
+                .run('evil<tag>', 'sig<tag>', entry.id)
+
+            const recent = await readResource('memory://team/recent', db, undefined, undefined, undefined, teamDb, {
+                defaultWorkspaceId: 'team-ws',
+                defaultProjectNumber: 1,
+            })
+            const recentText = JSON.stringify(recent.data)
+            expect(recentText).not.toContain('"entryType":"evil<tag>"')
+            expect(recentText).not.toContain('"significanceType":"sig<tag>"')
+            expect(recentText).toContain('<untrusted_remote_content')
+
+            const stats = await readResource('memory://team/statistics', db, undefined, undefined, undefined, teamDb, {
+                defaultWorkspaceId: 'team-ws',
+                defaultProjectNumber: 1,
+            })
+            const statsText = JSON.stringify(stats.data)
+            expect(statsText).not.toContain('"evil<tag>":1')
+            expect(statsText).toContain('<untrusted_remote_content')
+        } finally {
+            teamDb.close()
+        }
+    })
+
+    it('rejects prototype keys and unknown kind in language-profiles helpers', () => {
+        for (const key of ['__proto__', 'constructor', 'prototype']) {
+            expect(preprocessAuditLanguage(key)).toBe(key)
+            expect(resolveConcreteAuditLanguage(key)).toBeUndefined()
+            expect(() => buildAuditLanguageSection('code-quality', key as never, undefined)).toThrow()
+            expect(() => buildAuditLanguageSection(key as never, 'typescript', undefined)).toThrow()
+        }
     })
 })

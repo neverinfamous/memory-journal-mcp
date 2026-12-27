@@ -20,6 +20,8 @@ import { logger } from '../../utils/logger.js'
 import { markUntrustedContent, sanitizeAuthor } from '../../utils/security-utils.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { fenceUntrustedInline } from './uri-and-fencing.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
+import { createNullProtoRecord } from '../../utils/type-guards.js'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import {
@@ -28,6 +30,19 @@ import {
 } from '../../utils/workspace-resolver.js'
 import type { BriefingConfig } from './shared.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
+
+function fenceNumericRecordKeys(value: unknown): unknown {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        return value
+    }
+    const out = createNullProtoRecord<number>()
+    for (const [key, rawCount] of Object.entries(value)) {
+        const count = typeof rawCount === 'number' ? rawCount : 0
+        const safeKey = fenceNonCanonicalRefOrKey(key)
+        out[safeKey] = (out[safeKey] ?? 0) + count
+    }
+    return out
+}
 
 function enrichWithAuthor<T extends { id: number }>(
     entries: T[],
@@ -137,6 +152,10 @@ function handleTeamRecentResource(uri: string, context: ResourceContext): Resour
     const responseData = {
         entries: enriched.map((e) => ({
             ...e,
+            entryType: fenceNonCanonicalRefOrKey(e.entryType),
+            ...(e.significanceType !== null
+                ? { significanceType: fenceNonCanonicalRefOrKey(e.significanceType) }
+                : {}),
             content: markUntrustedContent(e.content),
             author: e.author ? sanitizeAuthor(e.author) : null,
             tags: Array.isArray(e.tags) ? e.tags.map((t) => fenceUntrustedInline(t)) : e.tags,
@@ -229,6 +248,12 @@ function handleTeamStatisticsResource(uri: string, context: ResourceContext): Re
     const responseData = {
         configured: true,
         ...stats,
+        ...(stats['entriesByType'] !== undefined
+            ? { entriesByType: fenceNumericRecordKeys(stats['entriesByType']) }
+            : {}),
+        ...(stats['relationshipBreakdown'] !== undefined
+            ? { relationshipBreakdown: fenceNumericRecordKeys(stats['relationshipBreakdown']) }
+            : {}),
         authors: sanitizedAuthors,
         source: 'team',
         ...(authorStatsWarning !== undefined
