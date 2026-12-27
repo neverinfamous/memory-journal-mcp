@@ -36,9 +36,15 @@ import {
 import * as gitRecencyModule from '../../../src/handlers/resources/repo-map/git-recency.js'
 import { parseGitRecencyOutput } from '../../../src/handlers/resources/repo-map/git-recency.js'
 import {
+    detectCodeMapSummaryAsync as detectCodeMapSummaryAsyncDirect,
+    readSmallRegularFileAsync as readSmallRegularFileAsyncDirect,
+    resolveSafeSubpathAsync as resolveSafeSubpathAsyncDirect,
+} from '../../../src/handlers/resources/repo-map/file-reader.js'
+import {
     clearRepoMapCache,
     parseRepoMapQueryOptions,
 } from '../../../src/handlers/resources/repo-map/index.js'
+import { parseRepoMapQueryOptions as parseRepoMapQueryOptionsDirect } from '../../../src/handlers/resources/repo-map/query-options.js'
 import { renderRepoMapMarkdown } from '../../../src/handlers/resources/repo-map/renderer.js'
 import {
     isOsJunkFileName,
@@ -2012,5 +2018,36 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         } finally {
             fs.rmSync(outsideDir, { recursive: true, force: true })
         }
+    })
+
+    it('stops parsing code-map H2 headings once 6 headings are collected', () => {
+        const md = [
+            '> Last updated: December 27, 2026',
+            '## Section 1',
+            '## Section 2',
+            '## Section 3',
+            '## Section 4',
+            '## Section 5',
+            '## Section 6',
+            '## Section 7',
+            '## Section 8',
+        ].join('\n')
+        const summary = parseCodeMapSummaryContent('test-server/code-map.md', md)
+        expect(summary.lastUpdated).toBe('December 27, 2026')
+        expect(summary.sections).toEqual([
+            'Section 1',
+            'Section 2',
+            'Section 3',
+            'Section 4',
+            'Section 5',
+            'Section 6',
+        ])
+    })
+
+    it('keeps query-options and file-reader direct exports identical to index/async-scanner re-exports', () => {
+        expect(parseRepoMapQueryOptions).toBe(parseRepoMapQueryOptionsDirect)
+        expect(detectCodeMapSummaryAsync).toBe(detectCodeMapSummaryAsyncDirect)
+        expect(readSmallRegularFileAsync).toBe(readSmallRegularFileAsyncDirect)
+        expect(resolveSafeSubpathAsync).toBe(resolveSafeSubpathAsyncDirect)
     })
 })

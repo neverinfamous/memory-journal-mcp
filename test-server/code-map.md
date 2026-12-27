@@ -595,11 +595,13 @@ src/
     │   ├── template-helpers.ts           # Template URI parameter & project resolution helpers
     │   ├── tools-catalog.ts              # memory://tools/available catalog resource
     │   ├── repo-map/                     # Live repository map resource (memory://repo-map/{+repo})
-    │   │   ├── index.ts                  # Resource handler, target resolver, and query option parser
+    │   │   ├── index.ts                  # Resource handler, target resolver, and query option parser re-export
+    │   │   ├── query-options.ts          # Strict query parameter parsing and stateless pin_session guard
     │   │   ├── generator.ts              # Core Markdown generator decoupled from MCP resource/tool-filter wiring
     │   │   ├── cache.ts                  # Bounded 60s LRU TTL cache for tree scans and per-root static metadata
     │   │   ├── scanner.ts                # Bounded filesystem scanner, realpath containment, secret exclusion
     │   │   ├── async-scanner.ts          # Async bounded filesystem scanner for memory://repo-map
+    │   │   ├── file-reader.ts            # Symlink-free async subpath resolution, bounded reader, code-map detector
     │   │   ├── git-files.ts              # Git-aware .gitignore path filter (git ls-files) with non-git fallback
     │   │   ├── labels.ts                 # AGENT_README.md tree labels + deterministic header fallback coordinator
     │   │   ├── labels-polyglot.ts        # Polyglot TS/JS/Py/Go/Rust/PS/Shell & manifest header label extractors

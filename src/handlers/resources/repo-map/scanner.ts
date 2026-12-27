@@ -2,7 +2,8 @@
  * Repo Map — Shared Containment Predicates, Secret Exclusions & Code-Map Parser
  *
  * [BOUNDARY] Shared containment predicates, secret-filename exclusions, and code-map
- * content parser used by `async-scanner.ts` and briefing helpers.
+ * content parser used by `async-scanner.ts`, `file-reader.ts`, `git-files.ts`,
+ * `query-options.ts`, and briefing helpers.
  */
 
 import * as fs from 'node:fs'
@@ -299,6 +300,7 @@ export function parseCodeMapSummaryContent(relPath: string, content: string): Co
         const heading = (match[1] ?? '').trim()
         if (heading !== '' && sections.length < 6) {
             sections.push(heading)
+            if (sections.length >= 6) break
         }
     }
     return { relPath, lastUpdated, sections }

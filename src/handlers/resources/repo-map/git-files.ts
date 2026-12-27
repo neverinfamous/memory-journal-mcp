@@ -18,6 +18,7 @@ import { promisify } from 'node:util'
 
 import { logger } from '../../../utils/logger.js'
 import { isWinReservedDeviceName } from '../../../utils/path-safety.js'
+import { readAllBytesBounded } from '../../../utils/path-safety-async.js'
 import { getSanitizedGitEnv } from '../../tools/git-workdir.js'
 import { isPathContained } from './scanner.js'
 
@@ -70,9 +71,9 @@ async function readBoundedGitDirFileAsync(dotGitPath: string): Promise<string | 
         fh = await fs.promises.open(dotGitPath, flags)
         const stat = await fh.stat()
         if (!stat.isFile() || stat.size > GIT_DIR_FILE_MAX_BYTES) return null
-        const buf = Buffer.alloc(stat.size)
-        const { bytesRead } = await fh.read(buf, 0, stat.size, 0)
-        return buf.subarray(0, bytesRead).toString('utf8')
+        if (stat.size <= 0) return ''
+        const buf = await readAllBytesBounded(fh, stat.size)
+        return buf.toString('utf8')
     } catch {
         return null
     } finally {
