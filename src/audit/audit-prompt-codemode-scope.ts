@@ -33,6 +33,7 @@ const COLLIDING_CRUD_TOOL_NAMES = new Set<string>([
 ])
 export const PROMPT_NAME_ARG_KEYS = ['name', 'Name', 'prompt', 'prompt_name', 'promptName'] as const
 
+/** [INVARIANT] Retains conflicting alias keys so strict Zod validation fails closed. */
 export function promoteGetPromptArgAliases(raw: Record<string, unknown>): Record<string, unknown> {
     const promoteName = raw['Name'] !== undefined && raw['name'] === undefined
     const promotePromptName = raw['promptName'] !== undefined && raw['prompt_name'] === undefined

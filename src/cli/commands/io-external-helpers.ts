@@ -153,6 +153,7 @@ export async function collectExternalMarkdownFiles(
 
     await batches.reduce<Promise<void>>(async (prev, batch) => {
         await prev
+        // [INVARIANT] Re-verify pinnedDir realpath before each read batch to defeat TOCTOU directory swaps during async import.
         if ((await fs.realpath(pinnedDir)) !== pinnedDir) {
             throw new Error('Source directory realpath changed during import scan.')
         }

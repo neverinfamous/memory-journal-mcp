@@ -45,13 +45,8 @@ export class SubscriptionManager {
     private static readonly MAX_TRACKED_URIS = 1000
     private static readonly MAX_SUBSCRIPTIONS_PER_SESSION = 100
 
-    // Map of Session ID (or 'stdio') -> McpServer instance
     private servers = new Map<string, McpServer>()
-
-    // Map of URI string -> Set of Session IDs
     private subscriptions = new Map<string, Set<string>>()
-
-    // Reverse index: Session ID -> Set of subscribed URI strings
     private sessionUris = new Map<string, Set<string>>()
 
     // Reverse index: canonicalized base URI -> Set of subscribed full URI strings

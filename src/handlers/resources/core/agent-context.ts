@@ -48,6 +48,7 @@ function formatYamlIdentifier(value: string): string {
     return YAML_RESERVED_SCALAR_RE.test(value) ? JSON.stringify(value) : value
 }
 
+// [SIDE-EFFECT] Mutates server-global active session state via setActiveSessionProject when pinSession is true.
 function formatDefaultAgentContext(
     uri: string,
     context: ResourceContext,
@@ -277,7 +278,7 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
 
 /** Maximum session entries listed by `?session_id=`. */
 const SESSION_ENTRY_LIMIT = 10
-/** Maximum byte/character length accepted for `?session_id=` before querying SQLite (matches 255-char schema contract). */
+/** Maximum UTF-16 character length (`rawParam.length`) accepted for `?session_id=` before querying SQLite (matches 255-char schema contract). */
 const MAX_SESSION_ID_LENGTH = 255
 // eslint-disable-next-line no-control-regex -- explicit C0/C1 + line/paragraph separator validation on untrusted query param
 const SESSION_ID_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/

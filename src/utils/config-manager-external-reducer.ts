@@ -1,6 +1,5 @@
 /**
- * [INTENT] Pure external disk-write and startup scope-seeding reducers extracted from
- * `config-manager-update-reducer.ts` to keep both modules well below the 500-line ceiling.
+ * [INTENT] Pure external disk-write and startup scope-seeding reducers for ConfigManager.
  */
 
 import type { ProjectRegistryEntry } from '../types/index.js'

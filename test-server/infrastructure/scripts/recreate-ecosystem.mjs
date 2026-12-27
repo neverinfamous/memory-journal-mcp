@@ -160,6 +160,7 @@ try {
     await setTimeout(3000);
 
     // ── Phase 2.5: Ensure WSL2 -> Windows 127.0.0.1:9465 metrics relay ─
+    // [SIDE-EFFECT] Overwrites ~/.local/share/memory-journal-mcp/wsl-metrics-relay.mjs and installs/restarts systemd --user unit mj-metrics-relay.service.
     if (dockerCmd === 'wsl' || fs.existsSync('/mnt/c/Windows/System32/curl.exe')) {
         console.log('\n[2.5/4] Ensuring WSL2 loopback metrics relay (mj-metrics-relay.service)...');
         const relaySource = fs.readFileSync(join(__dirname, 'wsl-metrics-relay.mjs'), 'utf-8');

@@ -289,6 +289,7 @@ export function createProgram(): Command {
         formatHelp: formatProgramHelp,
     })
 
+    // [INVARIANT] Track active argv per program in commandActiveArgv WeakMap (cleared in finally) so error/help formatting stays free of global mutable state.
     const origParseAsync = program.parseAsync.bind(program)
     program.parseAsync = async (argv?: readonly string[], parseOptions?: Parameters<Command['parseAsync']>[1]) => {
         commandActiveArgv.set(

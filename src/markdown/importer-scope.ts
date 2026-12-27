@@ -66,6 +66,7 @@ function getRegistryProjectOwner(
     registry: NonNullable<ReturnType<typeof activeProjectRegistry>>,
     projectNumber: number
 ): string | undefined {
+    // [INVARIANT] Bypass REGISTRY_PROJECT_OWNER_CACHE for unfrozen registries so mutable test/dynamic registries never serve stale ownership mappings.
     if (!Object.isFrozen(registry)) {
         for (const key in registry) {
             if (Object.hasOwn(registry, key) && registry[key]?.project_number === projectNumber) {

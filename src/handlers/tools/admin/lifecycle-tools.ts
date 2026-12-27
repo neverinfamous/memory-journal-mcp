@@ -211,6 +211,7 @@ async function executeRunAutoPrune(
         )
     }
 
+    // [SIDE-EFFECT] For target: 'both', personal DB pruning commits before team pruning runs; a team abort returns success: false with committed personal counts and backupFile.
     const teamOutcome = await resolveTeamPruneExtra(parsed, context, pruneScope, pruneResult)
     if (teamOutcome.abortResponse !== undefined) return teamOutcome.abortResponse
 

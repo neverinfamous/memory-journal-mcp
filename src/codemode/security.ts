@@ -131,7 +131,7 @@ export class CodeModeSecurityManager {
         this.cleanupInterval = setInterval(() => {
             this.cleanupRateLimits()
         }, RATE_LIMIT_WINDOW_MS)
-        this.cleanupInterval.unref() // Don't block process exit
+        this.cleanupInterval.unref()
     }
 
     /**

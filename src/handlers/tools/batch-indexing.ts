@@ -13,7 +13,7 @@ interface BatchIndexParams {
     entries?: readonly JournalEntry[]
     /** Prefix for per-entry failure messages, e.g. "Entry" or "Team entry". */
     errorPrefix: string
-    /** Final progress message when no indexing runs. */
+    /** Final progress message reported on completion (whether indexing runs or is skipped). */
     doneMessage: string
     /** Optional filter selecting which entries need (re)indexing. */
     shouldIndex?: (entryId: number) => boolean

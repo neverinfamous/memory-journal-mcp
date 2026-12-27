@@ -77,6 +77,10 @@ export function getPrompts(): object[] {
     return [...cachedPublicPrompts]
 }
 
+/**
+ * [BOUNDARY] Central prompt-dispatch gate: 10,000-char own-property arg cap -> enforceAccessBoundary
+ * -> sanitizeScopeConfigForNetwork -> permanently memoized cachedPromptMap lookup.
+ */
 export function getPrompt(
     name: string,
     args: Record<string, string>,

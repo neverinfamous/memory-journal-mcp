@@ -47,7 +47,7 @@ export {
 
 const WORKSPACE_DESC =
     'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-const SORT_BY_DESC = 'Sort results by timestamp (default) or importance score'
+const SORT_BY_DESC = 'Sort results by timestamp (default), importance score, or blended score'
 const TEAM_RELATION_TYPES = [
     'evolves_from', 'references', 'implements', 'clarifies', 'response_to',
     'blocked_by', 'resolved', 'caused', 'resolves', 'relates_to', 'related_to',

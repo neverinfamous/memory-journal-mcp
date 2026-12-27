@@ -1,16 +1,14 @@
 /**
  * memory-journal-mcp - Worker Script (Worker Thread Entry Point)
  *
- * Runs inside `node:worker_threads`. Receives serialized API bindings,
- * builds an async Proxy API object (`mj.*`), and executes user code
- * within a secondary `vm.createContext` boundary.
+ * Runs inside `node:worker_threads`. Receives method/schema metadata
+ * (`methodList`, `schemaList`, `projectRegistry`) and an `rpcPort: MessagePort`
+ * (`apiBindings` remain on the host thread), builds an async Proxy API object (`mj.*`),
+ * and executes user code within a secondary `vm.createContext` boundary.
  */
 
 import { parentPort } from 'node:worker_threads'
 import type * as vm from 'node:vm'
-
-// Capture host macrotask scheduler before prototype/global hardening runs.
-const hostSetImmediate = setImmediate
 import type { ProjectRegistryEntry } from '../types/index.js'
 import type { SandboxResult, ExecutionMetrics } from './types.js'
 import { transformAutoReturn } from './auto-return.js'
@@ -41,6 +39,8 @@ import {
 } from './worker/script-and-metadata-cache.js'
 import { hasUnbalancedClosingDelimiter, stripCommentsAndStrings } from './security-stripper.js'
 
+// Capture host macrotask scheduler before prototype/global hardening runs.
+const hostSetImmediate = setImmediate
 // [INVARIANT] Hardening failures are fatal: refuse to execute any user code in a half-hardened realm.
 const hardeningFailures = hardenOuterFunctionPrototypes()
 const hardeningError =

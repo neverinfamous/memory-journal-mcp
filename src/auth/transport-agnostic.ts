@@ -29,8 +29,6 @@ export function extractBearerToken(authHeader: string | undefined): string | nul
     return token.length > 0 ? token : null
 }
 
-// Transport-Agnostic Auth Context
-
 /**
  * Transport-agnostic authenticated request context.
  * Usable by Express middleware, Streamable HTTP, or any future transport.

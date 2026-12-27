@@ -57,8 +57,8 @@ export interface BucketedInChunk<T> {
 }
 
 /**
- * [INTENT] Splits `ids` into chunks <= max bucket and pads each chunk to a power-of-2 bucket
- * by repeating its last element so SQLite prepared statements reuse at most 10 SQL shapes.
+ * [INTENT] Splits `ids` into chunks <= max bucket and pads each chunk to the next configured bucket
+ * by repeating its last element so SQLite prepared statements reuse at most `buckets.length` SQL shapes.
  */
 export function bucketInParams<T>(
     ids: readonly T[],

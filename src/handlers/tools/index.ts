@@ -321,9 +321,7 @@ function ensureToolCache(
     }
 }
 
-/**
- * Call a tool by name
- */
+/** Dispatch a tool call through bounds check, healing/URI rewrite, filter/authz re-check, maintenance-job wrapping, and response enrichment. */
 export async function callTool(
     name: string,
     args: Record<string, unknown>,

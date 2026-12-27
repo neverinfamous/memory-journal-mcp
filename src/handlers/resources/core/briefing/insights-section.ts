@@ -189,9 +189,6 @@ export function buildInsightsSection(
     return formatDigest(resolved.snapshot, options?.includeTopImportance !== false)
 }
 
-/**
- * Format a DigestSnapshot into a compact BriefingInsights payload.
- */
 function formatDigest(
     snapshot: DigestSnapshot,
     includeTopImportance = true

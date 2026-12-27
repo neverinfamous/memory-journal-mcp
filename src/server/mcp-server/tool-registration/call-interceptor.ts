@@ -105,9 +105,8 @@ function checkCallElementLimit(
 }
 
 /**
- * [BOUNDARY] Enforce active `--tool-filter` and `enforceAccessBoundary` for registered tools
- * BEFORE healing and BEFORE SDK `validateToolInput` so unauthorized/disabled calls cannot
- * bypass `auditLogger.logDenial()`, leak schema errors, or pollute `agent-issues.jsonl`.
+ * [BOUNDARY] Enforce active `--tool-filter` (access boundary/denial logging run in `enforceBlockedRegisteredTool`)
+ * BEFORE healing and BEFORE SDK `validateToolInput` so disabled calls cannot leak schema errors or pollute `agent-issues.jsonl`.
  */
 function checkRegisteredToolFilterBlock(
     checkName: string,

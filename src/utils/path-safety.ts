@@ -291,7 +291,7 @@ export function stripWinTrailingDotsAndSpaces(targetPath: string): string {
 
 /**
  * Returns true if any non-drive path segment matches a Win32 reserved device name
- * (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, including trailing dots/spaces).
+ * (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0`–`COM9`/`¹²³`, `LPT0`–`LPT9`/`¹²³`, incl. trailing dots/spaces).
  */
 export function hasWinReservedDeviceSegment(targetPath: string): boolean {
     const segments = targetPath.split(/[\\/]/)

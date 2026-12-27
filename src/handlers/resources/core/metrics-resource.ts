@@ -195,6 +195,7 @@ export const metricsSystemResource: InternalResourceDef = {
     },
 }
 
+// [BOUNDARY] Only metrics resource gated by requiresAuditScope: true (protects per-user activity counts).
 export const metricsUsersResource: InternalResourceDef = {
     uri: 'memory://metrics/users',
     name: 'Metrics Users',

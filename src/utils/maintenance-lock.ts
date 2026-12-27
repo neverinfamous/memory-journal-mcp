@@ -61,7 +61,7 @@ export class MaintenanceManager {
             throw new MemoryJournalMcpError('Maintenance lock is already acquired.', 'LOCK_ACQUIRED', 'internal')
         }
         this.inMaintenanceMode = true
-        // [INVARIANT] Clamp selfJobs >= 1 (acquiring maintenance caller counts as 1 active job; tested by maintenance-lock.test.ts).
+        // [INVARIANT] Clamp selfJobs >= 1 (acquiring maintenance caller counts as 1 active job).
         const selfJobs = Math.max(1, this.activeJobDepth.getStore() ?? 0)
         this.maintenanceTargetJobs = selfJobs
 

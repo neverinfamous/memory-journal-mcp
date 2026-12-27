@@ -124,6 +124,7 @@ function buildUpdatedEntryPayload(
     return { content, payload, metaSourceWs }
 }
 
+// [INVARIANT] Cross-workspace reassignment must verify 'member' RBAC on both source and target workspaces before ownership check.
 async function enforceCliUpdateTeamPermissions(
     db: IDatabaseAdapter,
     config: ToolHandlerConfig,

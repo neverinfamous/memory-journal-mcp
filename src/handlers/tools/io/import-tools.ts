@@ -126,6 +126,7 @@ async function readAndConvertExternalFiles(
         '../../../utils/security-utils.js'
     )
 
+    // [BOUNDARY] Pin realpath + opendir cap (10,000) + O_RDONLY|O_NOFOLLOW to prevent symlink-swap TOCTOU during external import.
     await assertSafeDirectoryPathAsync(input.source_dir, allowedRoots)
     const pinnedSourceDir = await fs.realpath(input.source_dir)
     await assertSafeDirectoryPathAsync(pinnedSourceDir, allowedRoots)

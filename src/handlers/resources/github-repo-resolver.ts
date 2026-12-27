@@ -31,9 +31,6 @@ export interface GitHubRepoResolved {
     registryKey?: string
 }
 
-/**
- * Type guard: returns true if the result is a ResourceResult error.
- */
 export function isResourceError(
     result: GitHubRepoResolved | ResourceResult
 ): result is ResourceResult {
@@ -260,7 +257,7 @@ export async function resolveGitHubRepo(
             data: injectTokenEstimate({
                 error: 'GitHub integration not available',
                 hint: hasRegistry
-                    ? 'Set GITHUB_TOKEN, or assure the dynamic repo URI correctly matches a registered project.'
+                    ? 'Set GITHUB_TOKEN, or ensure the dynamic repo URI correctly matches a registered project.'
                     : 'Set GITHUB_TOKEN securely.',
             }),
             annotations: { lastModified },

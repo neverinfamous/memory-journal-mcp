@@ -44,7 +44,6 @@ export function convertObsidian(
 
     const mergedTags = new Set<string>()
 
-    // 1. Process Frontmatter Tags and Aliases
     extractTags(yamlMeta, mergedTags, 'aliases')
 
     // Extract Timestamp (try common frontmatter keys, fallback to filename if daily note)
@@ -91,7 +90,6 @@ export function convertObsidian(
         mjMeta.tags = toBoundedTags(mergedTags)
     }
 
-    // 3. Heuristic Entry Type Inference
     if (!defaultEntryType) {
         if (filename.toLowerCase().includes('daily') || (OBSIDIAN_DATE_PREFIX_RE.exec(baseFilename))) {
             mjMeta.entry_type = 'standup'

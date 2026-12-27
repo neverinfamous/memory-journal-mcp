@@ -399,6 +399,7 @@ export async function raceWithSandboxTimeout<T>(
         handle.unref()
         activeTimers?.add(handle)
     })
+    // [INVARIANT] Suppresses unhandledRejection worker eviction when `promise` rejects after the timeout branch wins Promise.race.
     void promise.catch(() => undefined)
     try {
         return await Promise.race([promise, timeoutPromise])

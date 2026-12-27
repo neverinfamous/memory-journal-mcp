@@ -300,7 +300,7 @@ export interface ResourceDefinition {
         requiresAuditScope?: boolean
     }
 
-    /** Resource handler - NOTE: db is passed at runtime, not in the definition */
+    /** Public stub handler signature; runtime handlers receive `ResourceContext` via `InternalResourceDef`. */
     handler: (uri: string) => Promise<unknown>
 }
 

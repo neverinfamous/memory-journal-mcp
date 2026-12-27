@@ -219,6 +219,7 @@ export async function executeBatchUpdateEntries(
                   '*'
               )
             : undefined
+    // [INVARIANT] Atomic preflight abort (0 rows updated on mismatch), distinct from partial AggregateError failures during updateEntries/re-indexing.
     const wildcardMismatches = findWildcardProjectMismatches(
         db,
         input.updates,

@@ -34,7 +34,6 @@ export class VectorSearchManager {
     private dbAdapter: IDatabaseAdapter
     private modelName: string
     private dimensions: number | null = null
-    // Lazy-loaded dependencies
     private pipeline: unknown = null
     private transformers: TransformersPipelineModule | null = null
     private initializationPromise: Promise<void> | null = null
@@ -279,7 +278,7 @@ export class VectorSearchManager {
         )
     }
 
-    /** Remove an entry from the vector index. */
+    /** Remove an entry from the vector index (tracks tombstone in `pendingRemovedIds` during active mutations/rebuilds). */
     public removeEntry(entryId: number): boolean {
         if (this.disposed || isMissingDbAdapter(this)) return false
         if (this.pendingMutationCount > 0 || this.rebuildActiveCount > 0) {
@@ -319,7 +318,6 @@ export class VectorSearchManager {
         })
     }
 
-    /** Search for similar entries by text query. */
     public search(
         query: string, limit = 10, threshold = 0.0, workspaceId?: string, projectNumber?: number
     ): Promise<SemanticSearchResult[]> {

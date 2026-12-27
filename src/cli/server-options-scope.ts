@@ -151,6 +151,7 @@ function pairConfiguredScope(
     return { defaultWorkspaceId: nextWs, defaultProjectNumber: nextProj }
 }
 
+// [INVARIANT] Ranks cli=3 > env=2 > config=1 > unset=0 and strips HTTP-filtered default scopes before conflict clearing and pairStoredScope().
 export function resolveConfiguredDefaultScope(
     resolver: ConfigResolver,
     command: CliCommandLike,

@@ -59,7 +59,7 @@ function safeNormalizeRelPaths(paths: readonly string[] | undefined): string[] {
                 out.push(norm)
             }
         } catch {
-            // Skip non-repo-relative paths cleanly
+            // Ignore caller-supplied paths outside the repo root (e.g., absolute or traversal paths) rather than failing the trust probe.
         }
     }
     return out

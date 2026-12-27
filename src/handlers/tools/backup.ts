@@ -212,7 +212,6 @@ async function executeRestoreBackup(
         }
     }
 
-    // Capture progress context BEFORE any async operations (db.restoreFromFile reinitializes DB)
     const capturedProgress = progress
 
     await sendProgress(capturedProgress, 0, 3, 'Validating backup...')

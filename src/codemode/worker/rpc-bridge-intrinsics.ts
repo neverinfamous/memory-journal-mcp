@@ -1,5 +1,5 @@
 /**
- * Cached intrinsic prototype descriptors and slot readers for `execution-rpc-bridge.ts`.
+ * Cached intrinsic prototype descriptors and slot readers for `execution-rpc-bridge.ts`, `nested-exec-snapshot-helpers.ts`, and `result-compactor.ts`.
  * Worker-thread safe (zero host DB, config-file, or external npm imports).
  */
 

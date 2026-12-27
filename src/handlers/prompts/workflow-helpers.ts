@@ -37,6 +37,7 @@ interface PromptTeamRuntime {
     networkTransport?: boolean | undefined
 }
 
+// [BOUNDARY] Fail-closed team RBAC gate (no-ops only when teamDb?.isTeamRbacActive?.() !== true; defaults teamDefaultRole to 'denied').
 function enforceWorkflowTeamPromptRbac(
     teamDb: IDatabaseAdapter | undefined,
     requiredRole: TeamRole,

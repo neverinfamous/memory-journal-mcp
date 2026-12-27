@@ -94,6 +94,7 @@ function invokeGroupToolMethod(
                 return await dispatcher(tool.name, normalizedParams)
             }
             let cleanDirectParams = normalizedParams
+            // [BOUNDARY] Direct tool.handler() bypasses secure-dispatcher.ts middleware; strip internal _alias_derived_workspace before invocation.
             if (isRecord(normalizedParams) && Object.hasOwn(normalizedParams, '_alias_derived_workspace')) {
                 const rest: Record<string, unknown> = {}
                 for (const key in normalizedParams) {

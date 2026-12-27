@@ -56,6 +56,7 @@ function isLoopbackHostHeader(
     return hostPart === 'localhost' || hostPart === '127.0.0.1' || hostPart === '::1';
 }
 
+// [BOUNDARY] DNS-rebinding guard: loopback binds reject non-loopback Host even with auth; missing Host denied when auth is enabled or non-loopback.
 function isMetricsHostHeaderAllowed(
     hostHeader: string | string[] | undefined,
     boundHost: string,

@@ -163,7 +163,7 @@ function hasUnsafeRestoreSegment(name: string): boolean {
     )
 }
 
-/** Validate `filename` against traversal and symlinks inside `backupsDir`, and verify SQLite integrity. */
+/** Validate `filename` against traversal and symlinks inside `backupsDir`, and verify SQLite integrity (unless `options?.skipIntegrityCheck` is `true`). */
 export async function resolveValidatedRestorePath(
     backupsDir: string,
     filename: string,

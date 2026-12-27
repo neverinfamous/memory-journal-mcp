@@ -15,9 +15,6 @@ import { getClientIp } from './security.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { formatPrometheusMetrics } from '../../observability/index.js'
 
-/**
- * Handle the /health endpoint
- */
 export function handleHealthCheck(_req: Request, res: Response): void {
     res.status(200).json({
         status: 'healthy',
@@ -25,9 +22,6 @@ export function handleHealthCheck(_req: Request, res: Response): void {
     })
 }
 
-/**
- * Handle the /metrics endpoint (Prometheus format)
- */
 export function handlePrometheusMetrics(runtime: ServerRuntime): (req: Request, res: Response) => void {
     return (_req: Request, res: Response): void => {
         if (runtime?.metrics === undefined) {
@@ -54,9 +48,6 @@ export function handlePrometheusMetrics(runtime: ServerRuntime): (req: Request, 
     }
 }
 
-/**
- * Handle the / endpoint — helpful for browser visitors and debugging
- */
 export function handleRootInfo(_req: Request, res: Response): void {
     res.status(200).json({
         name: 'memory-journal-mcp',

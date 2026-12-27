@@ -88,6 +88,7 @@ export class RepositoryManager {
                 error: error instanceof Error ? error.message : String(error),
             })
             const emptyRepoInfo: RepoInfo = { owner: null, repo: null, branch: null, remoteUrl: null }
+            // [SIDE-EFFECT] Negative-caches empty RepoInfo on any git failure for CACHE_TTL_MS (5 min).
             this.client.setCache('repoInfo', emptyRepoInfo)
             return emptyRepoInfo
         }

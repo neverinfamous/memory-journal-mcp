@@ -294,9 +294,7 @@ export interface CreateEntryInput {
     originPersonalId?: number | undefined
 }
 
-/**
- * Input for creating a team entry (extends standard entry with author)
- */
+/** Input for creating a team entry (typed alias extending `CreateEntryInput` for team handlers). */
 export interface CreateTeamEntryInput extends CreateEntryInput {
     author?: string | undefined
     workspaceId?: string | undefined

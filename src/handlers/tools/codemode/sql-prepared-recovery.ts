@@ -1,5 +1,5 @@
 /**
- * Prepared statement recovery helpers.
+ * [BOUNDARY] Single-prepare/single-exec linear-parser recovery (no `vm` execution) for Code Mode prepared SQL payloads.
  */
 
 import { parseSqlStatement } from '../../../codemode/sql-positional-binder.js'

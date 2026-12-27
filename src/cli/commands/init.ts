@@ -86,7 +86,7 @@ function writeAtomicRegularFileSync(
             try {
                 fs.rmSync(tmpPath, { force: true })
             } catch {
-                // [SIDE-EFFECT] Best-effort temp cleanup before rethrowing original error.
+                // [INTENT] Best-effort temp cleanup; preserve original write/rename error.
             }
         }
         throw err

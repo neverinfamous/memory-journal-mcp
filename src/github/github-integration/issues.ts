@@ -55,6 +55,7 @@ export class IssuesManager {
 
         try {
             const perPage = 100
+            // [INVARIANT] GitHub /issues mixes PRs with issues; cap at 300 raw items and store exhaustive=false with result.length so partial results never satisfy larger limits.
             const maxPages = 3
             const collected: GitHubIssue[] = []
             let exhaustive = false

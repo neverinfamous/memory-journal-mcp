@@ -1,5 +1,5 @@
 /**
- * SQL and prepared statement recovery helpers for Code Mode execution payloads.
+ * SQL recovery helpers for Code Mode execution payloads (prepared-statement helpers live in `sql-prepared-recovery.ts`).
  */
 
 import {

@@ -21,9 +21,7 @@ export interface CodemodeInvocationState {
 
 const codemodeInvocationStorage = new AsyncLocalStorage<CodemodeInvocationState>()
 
-/**
- * Execute `fn` with the active Code Mode invocation state bound via AsyncLocalStorage.
- */
+/** [BOUNDARY] Host-only AsyncLocalStorage scope for the active Code Mode invocation chain. */
 export function runWithCodemodeInvocation<T>(
     state: CodemodeInvocationState,
     fn: () => Promise<T>
@@ -31,9 +29,6 @@ export function runWithCodemodeInvocation<T>(
     return codemodeInvocationStorage.run(state, fn)
 }
 
-/**
- * Retrieve the active Code Mode invocation state for the current async execution chain.
- */
 export function getCodemodeInvocationState(): CodemodeInvocationState | undefined {
     return codemodeInvocationStorage.getStore()
 }

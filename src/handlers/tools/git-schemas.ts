@@ -18,7 +18,7 @@ export function isPathLikeGitTarget(target: string): boolean {
     return target.includes('\0') || PATH_LIKE_GIT_TARGET_RE.test(target)
 }
 
-/** Reject drive-root-relative (`\foo`, `/foo`), drive-relative (`C:foo`), and cross-OS prefixes on `networkTransport`. */
+/** Return true only for explicit absolute paths (drive/UNC on win32, POSIX root otherwise); callers reject drive-root-relative, drive-relative, and cross-OS prefixes when false on `networkTransport`. */
 export function isCrossPlatformAbsolutePath(candidate: string): boolean {
     if (process.platform === 'win32') {
         return WIN32_DRIVE_ABS_RE.test(candidate) || WIN32_UNC_ABS_RE.test(candidate)

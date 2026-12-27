@@ -160,6 +160,7 @@ function resolveValidatedProjectPath(rawPath: unknown, missingMessage: string): 
     return absPath
 }
 
+// [INVARIANT] buildValidatedProjectServerOptions must run before saveConfig; mutates serverOptions/briefingConfig.projectRegistry in place for follow-up DB init.
 function validateAndRegisterProjectEntry(
     name: string,
     options: Record<string, unknown>,

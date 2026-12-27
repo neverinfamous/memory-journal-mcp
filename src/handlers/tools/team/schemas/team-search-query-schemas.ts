@@ -25,7 +25,7 @@ import {
 
 const WORKSPACE_DESC =
     'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-const SORT_BY_DESC = 'Sort results by timestamp (default) or importance score'
+const SORT_BY_DESC = 'Sort results by timestamp (default), importance score, or blended score'
 
 /** team_search — strict */
 export const TeamSearchSchema = z.preprocess(

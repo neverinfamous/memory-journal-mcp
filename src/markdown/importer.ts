@@ -39,8 +39,6 @@ import {
     type ImportedVectorItem,
 } from './importer-scope.js'
 
-// Types
-
 const MAX_IMPORT_DIR_ENTRIES = 10_000
 
 /** Options for the import operation */
@@ -76,8 +74,6 @@ export interface ImportResult {
     errors: { file: string; error: string }[]
     dry_run: boolean
 }
-
-// Importer
 
 export interface ParsedFile {
     filename: string

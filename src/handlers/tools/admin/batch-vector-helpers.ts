@@ -303,6 +303,7 @@ function groupUnscopedBatchDeleteIds(
     return { missing, groups }
 }
 
+// [INVARIANT] Unscoped deletes run sequentially per workspace group (not one cross-workspace tx); later failures leave earlier groups committed.
 async function runUnscopedBatchDelete(
     context: ToolContext,
     input: BatchDeleteInput
@@ -422,7 +423,7 @@ async function runScopedBatchDelete(
     }
 }
 
-/** Validate target existence/scope and execute `batch_delete_entries` with shallow control flow. */
+/** Validate target existence/scope and execute `batch_delete_entries`. */
 export async function executeBatchDeleteEntries(
     context: ToolContext,
     input: BatchDeleteInput

@@ -95,7 +95,7 @@ export function extractHealedEntryOptions(raw: unknown): HealedEntryOptions {
     return out
 }
 
-/** Normalize CLI flag aliases (--tag, --content-file, --body, --validation, --significance, --workspace, --summary, --description) and positional content. */
+/** Normalize CLI entry flag aliases (workspace, content, validation, significance, trust/impact, session, relationship) and positional content. */
 export function applyCliEntryFlagAliases(
     options: HealedEntryOptions,
     restArgs: unknown[] = []

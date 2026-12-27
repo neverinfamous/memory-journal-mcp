@@ -2,9 +2,8 @@ import type { Database } from 'better-sqlite3'
 import type { Migration } from './migration.js'
 
 /**
- * [INTENT] Add a partial covering index on `audit_runs(entry_id)` so `ON DELETE SET NULL`
- * foreign-key enforcement avoids full table scans during `memory_journal` hard deletes
- * and retention purges.
+ * [INTENT] Add a partial covering index on `audit_runs(entry_id)` (superseded by Migration 040;
+ * SQLite cannot use partial indexes for FK `ON DELETE SET NULL` enforcement) so deletes avoid full table scans.
  * [INVARIANT] Shipped Migration 036 remains immutable; new indexes land in 037+.
  */
 export const Migration037AddAuditRunsEntryIdIndex: Migration = {

@@ -235,7 +235,7 @@ function exposeLazyTopLevelMethods(
     }
 }
 
-// [INVARIANT] Prunes unreferenced top-level globals only when DYNAMIC_GLOBAL_EVAL_RE does not match (disabled for eval/Function/globalThis/Reflect/this[...]).
+// [INVARIANT] Prunes unreferenced top-level globals only when DYNAMIC_GLOBAL_EVAL_RE does not match (disabled for eval/Function/globalThis/self/window/Reflect/this[...]).
 function exposeApiMethodsOnSandbox(
     sandbox: Record<string, unknown>,
     mjApi: Record<string, unknown>,

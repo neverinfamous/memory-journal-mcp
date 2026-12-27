@@ -77,6 +77,7 @@ function sanitizeScriptError(err: unknown, secret?: string): string {
 
 const tmpPath = `${outPath}.tmp-${String(process.pid)}-${crypto.randomBytes(6).toString('hex')}`
 
+// [BOUNDARY] Copies plaintext via O_NOFOLLOW|O_EXCL 0o600 temp file and verifies source (dev, ino) matches expectedStat to block TOCTOU swaps.
 function copyPlaintextSecurely(srcPath: string, destPath: string, expectedStat: fs.BigIntStats): void {
     const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0)
     const dstFd = fs.openSync(destPath, flags, 0o600)

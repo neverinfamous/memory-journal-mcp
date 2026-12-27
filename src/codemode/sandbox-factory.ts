@@ -63,17 +63,14 @@ export interface SandboxModeInfo {
 
 let defaultMode: SandboxMode = 'worker'
 
-/** Set the default sandbox mode for new sandbox instances. */
 export function setDefaultSandboxMode(mode: SandboxMode): void {
     defaultMode = mode
 }
 
-/** Get the current default sandbox mode. */
 export function getDefaultSandboxMode(): SandboxMode {
     return defaultMode
 }
 
-/** Get all available sandbox modes. */
 export function getAvailableSandboxModes(): SandboxMode[] {
     return ['worker']
 }

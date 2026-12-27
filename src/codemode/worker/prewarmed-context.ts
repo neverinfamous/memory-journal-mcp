@@ -40,7 +40,7 @@ export function takePrewarmedContext(): PrewarmedVmContext {
 
 /**
  * Schedule off-critical-path creation of the next single-use hardened context
- * via `hostSetImmediate` when the 1-slot cache is empty and hardening succeeded.
+ * via `scheduleImmediate` when the 1-slot cache is empty and hardening succeeded.
  */
 export function schedulePrewarmContext(
     scheduleImmediate: (cb: () => void) => unknown,

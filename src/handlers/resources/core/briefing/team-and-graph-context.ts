@@ -153,6 +153,7 @@ function fetchDistinctTeamBriefingEntries(
     })
 }
 
+// [BOUNDARY] Fails closed silently (returns false to omit team section) when team_search is filtered out, projectNumber is missing under an active registry, or canAccessTeamSilently denies access.
 function canBuildScopedTeamContext(
     teamDb: NonNullable<ResourceContext['teamDb']>,
     config: BriefingConfig,

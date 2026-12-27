@@ -316,6 +316,7 @@ export function extractExecuteCodeAuditScope(
             extractSingleExecuteCodeRecordScope(sub, reg)
         )
     }
+    // [INVARIANT] Only fold `context` into outer audit scope when `code` is absent (otherwise it is script payload data).
     if (args['code'] === undefined && isRecord(args['context'])) {
         combined = mergeOuterAndContainerCodeScope(
             combined,

@@ -48,6 +48,7 @@ export function resolveAllowedRegistryConfigPath(configOpts?: RegistryOpsConfig)
         }
         if (rawEnvPath.trim() !== '') return resolveRegistryConfigPath(rawEnvPath)
     }
+    // [BOUNDARY] Fail closed in network mode by suppressing implicit default disk config lookup when no config path is configured.
     if (isNetworkRegistryMode(configOpts)) return undefined
     return resolveRegistryConfigPath(undefined)
 }
@@ -130,6 +131,7 @@ export function resolveRegistry(
             return sanitizeRegistryItemsForNetwork(parseProjectRegistry(live), configOpts)
         }
     }
+    // [BOUNDARY] Fail closed in network mode by suppressing implicit default disk config lookup when no config path is configured.
     if (isNetworkRegistryMode(configOpts)) return undefined
     return parseProjectRegistry()
 }

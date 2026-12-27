@@ -26,6 +26,7 @@ const BYTES_PER_TOKEN_JSON = 2.8
 const BYTES_PER_TOKEN_CODE = 3.2
 
 const payloadTokenCache = new WeakMap<object, number>()
+// [INVARIANT] Any post-estimation mutation of a cached payload requires calling invalidateSerializedPayload(payload).
 const serializedPayloadCache = new WeakMap<object, string>()
 const TOKEN_ESTIMATE_SENTINEL = '__MJ_TOKEN_EST__'
 const TOKEN_SENTINEL_META_SUFFIX = `,"_meta":{"tokenEstimate":"${TOKEN_ESTIMATE_SENTINEL}"}}`

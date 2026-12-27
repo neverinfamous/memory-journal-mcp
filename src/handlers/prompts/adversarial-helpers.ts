@@ -24,10 +24,10 @@ export {
     sanitizeCopilotTarget,
 } from './adversarial-args.js'
 
-/** Maximum characters of a user-supplied target or topic echoed into a prompt header. */
+/** Maximum target/topic length echoed by `sanitizePromptTarget`. */
 const MAX_PROMPT_TARGET_LENGTH = 300
 
-/** Maximum characters accepted for a user-supplied workspace id. */
+/** Maximum characters retained when truncating a resolved prior-workspace id for prompt text. */
 const MAX_WORKSPACE_ID_LENGTH = 128
 
 /**

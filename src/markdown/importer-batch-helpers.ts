@@ -100,6 +100,7 @@ export function applyBatchImportUpdates(
         projectNumber: number | undefined
     }
 ): void {
+    // [INVARIANT] Delegate single-entry updates to upsertSingle; multi-entry batch errors rethrow the first error to roll back the enclosing transaction.
     if (pendingBatchUpdates.length === 1 && pendingBatchUpdates[0] !== undefined) {
         const single = pendingBatchUpdates[0]
         const outcome = upsertSingle(single.file, single.validated)

@@ -1,5 +1,4 @@
-// [INTENT] Pure CLI help, terminal sanitization, and argument validation helpers extracted from
-// scripts/record-bench.mjs to keep both modules well below the 500-line ceiling.
+// [INTENT] Pure CLI help, terminal sanitization, and argument validation helpers for scripts/record-bench.mjs.
 
 export const MAX_NOTE_LENGTH = 200;
 export const MAX_FILTER_LENGTH = 256;

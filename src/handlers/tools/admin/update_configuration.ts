@@ -219,7 +219,7 @@ function resolveScopeWorkspaceAndProject(
     return { nextWorkspaceId, nextProjectNumber }
 }
 
-/** Validate and apply workspace_id / project_number scope updates without deep nesting. */
+/** Validate and apply workspace_id / project_number scope updates. */
 function applyScopeConfigurationUpdate(
     args: UpdateConfigurationArgs,
     newBc: StoredBriefingConfig,

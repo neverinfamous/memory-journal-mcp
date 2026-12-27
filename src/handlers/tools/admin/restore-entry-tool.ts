@@ -138,7 +138,6 @@ async function executeRestoreEntry(
     }
 }
 
-/** Build the `restore_entry` admin tool. */
 export function createRestoreEntryTool(context: ToolContext): ToolDefinition {
     return {
         name: 'restore_entry',

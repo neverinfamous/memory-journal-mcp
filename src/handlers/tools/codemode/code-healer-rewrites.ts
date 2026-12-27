@@ -302,7 +302,7 @@ function scanLexicalSpans(
     return { stateAtOffset: scan.inString !== null ? 'string' : 'code', spans }
 }
 
-/** Collects non-code (string/template/comment) ranges in one linear pass for O(log K) offset checks. */
+/** Collects non-code (string/template/comment/regex) ranges in one linear pass for O(log K) offset checks. */
 export function buildNonCodeSpans(code: string): readonly NonCodeSpan[] {
     return scanLexicalSpans(code).spans
 }

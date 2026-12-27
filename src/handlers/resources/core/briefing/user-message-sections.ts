@@ -294,7 +294,7 @@ export function buildJournalParts(opts: BriefingUserMessageOptions): string[] {
         journalParts.push('Latest: No entries yet')
     }
     if (summaryPreviews && summaryPreviews.length > 0) {
-        // The Graph row's Expand line already names the expansion tool when pivots are on.
+        // Omit summaryHint when graph pivots are on (Graph row already points to visualize_relationships).
         const summaryTool =
             opts.toolHints?.summary ??
             (opts.toolNaming === 'codemode' ? 'mj.core.getEntryById' : 'get_entry_by_id')

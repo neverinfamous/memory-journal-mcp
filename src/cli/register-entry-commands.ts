@@ -108,7 +108,7 @@ export function registerEntryCommands(program: Command): void {
         )
     )
 
-    // Agent healing for the 'delete' hallucination
+    // [INTENT] Hidden guard redirecting 'entry delete' attempts to Code Mode.
     entryCmd
         .command('delete [args...]', { hidden: true })
         .allowUnknownOption()

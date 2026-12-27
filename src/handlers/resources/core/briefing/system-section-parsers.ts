@@ -1,6 +1,6 @@
 import * as path from 'node:path'
 
-/**
+/*
  * Briefing System Section — Types, Pure Markdown Parsers, and TTL/LRU Cache Helpers
  */
 

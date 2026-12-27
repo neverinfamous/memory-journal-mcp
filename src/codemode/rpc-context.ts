@@ -19,7 +19,7 @@ const rpcOverridesStorage = new AsyncLocalStorage<RpcExecutionOverrides>()
 
 /**
  * Execute an asynchronous callback with merged RPC execution overrides.
- * Nested calls tighten permissions and scope monotonically (once readonly/dryRun/useTestDb or a concrete workspace/project is active, it cannot be widened).
+ * [INVARIANT] Nested calls tighten permissions and scope monotonically (once readonly/dryRun/useTestDb or a concrete workspace/project/session is active, it cannot be widened; conflicting workspace drops projectNumber).
  */
 export function runWithRpcExecutionOverrides<T>(
     overrides: RpcExecutionOverrides,

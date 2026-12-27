@@ -25,7 +25,7 @@ export {
     type TeamContext,
 } from './team-and-graph-context.js'
 
-/** Content preview length for briefing entry summaries */
+/** Content preview length for briefing latest entries */
 const PREVIEW_LENGTH = 120
 
 /** Unfenced multi-line preview (markers stripped, session-summary headings skipped, home paths redacted). */

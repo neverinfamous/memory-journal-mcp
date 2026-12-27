@@ -276,6 +276,7 @@ function resolveExplicitRepoMapTarget(
             ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
         }
     }
+    // [BOUNDARY] Restricted out-of-sandbox network project slugs throw InvalidParams here (unlike briefing/agent-context stub responses).
     if (isEffectiveNetworkTransport(context.runtime)) {
         const mgr = context.runtime?.configManager
         const isRestricted =

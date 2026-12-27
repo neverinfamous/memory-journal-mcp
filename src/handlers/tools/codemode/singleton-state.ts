@@ -41,6 +41,7 @@ import { getTeamTools } from '../team/index.js'
 
 let globalSandboxPool: ISandboxPool | null = null
 
+// [INVARIANT] Disposed WorkerSandboxPool singletons are recreated lazily rather than reused.
 export function getSandboxPool(): ISandboxPool {
     if (
         globalSandboxPool === null ||

@@ -134,6 +134,7 @@ export async function vacuumAction(options: z.infer<typeof vacuumSchema>, comman
 
 type CliAdminServerOptions = Awaited<ReturnType<typeof getDb>>['serverOptions']
 
+// [INVARIANT] Wildcard pruning requires explicit dual confirmation (--workspace '*' + --all-workspaces) and is validated before opening the DB.
 function resolveCliPruneScope(
     options: z.infer<typeof pruneSchema>,
     serverOptions: CliAdminServerOptions

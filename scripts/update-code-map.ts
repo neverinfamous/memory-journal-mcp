@@ -278,6 +278,7 @@ function readRegularFileNoFollow(filePath: string): string | null {
     }
 }
 
+// [SIDE-EFFECT] Atomically replaces filePath via 0o600 O_EXCL|O_NOFOLLOW sibling temp + renameSync (unlinking temp on failure).
 function writeFileAtomically(filePath: string, content: string): void {
     assertRegularDir(path.dirname(filePath))
     const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`

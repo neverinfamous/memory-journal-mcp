@@ -124,6 +124,7 @@ export function resolveEmbeddingCacheDir(dbPath: string | undefined): string {
 const MODEL_CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f]/
 const ENCODED_TRAVERSAL_RE = /%(?:2e|2f|5c|00)/i
 
+// [BOUNDARY] Enforces cache-root path containment, Win32 reserved-device names, and rejects encoded path separators/traversal.
 function resolveSafeModelPaths(
     cacheDir: string,
     modelName: string

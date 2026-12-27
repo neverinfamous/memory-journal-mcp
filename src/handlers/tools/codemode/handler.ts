@@ -395,6 +395,7 @@ async function executeCodeModeHandler(
             context.config?.runtime,
             context.config?.allowedIoRoots
         )
+        // [INVARIANT] Pre-session payload recovery must run under the network-filtered registry before resolveCodeModeSessionContext.
         const payloadRes = runWithScopedRegistry(effectivePreRegistry, isNetwork, () =>
             resolveExecutionPayload(input, params, healingEnabled, start, effectiveReadonly, true)
         )

@@ -126,6 +126,7 @@ function assertTeamAccessBoundary(
     )
 }
 
+// [INVARIANT] ADMIN/FULL precedence over requiresTeamScope/requiresAuditScope prevents dual-flagged tools from downgrading.
 function resolveTargetRequiredScope(
     targetName: string,
     targetType: 'resource' | 'tool' | 'prompt' | 'protocol',

@@ -336,6 +336,7 @@ function hasUnsafeUngroupedQuantifiers(pattern: string): boolean {
         if (ch === '^' || ch === '$') { state.prevQuantAtoms = []; i++; continue }
         if (ch === '(') {
             const prefix = groupPrefixSkipLength(pattern, i)
+            // [INVARIANT] Unknown (?...) group prefixes fail closed to prevent bypassing ReDoS nesting/quantifier tracking.
             if (prefix.unknownPrefix === true) return true
             state.groupStack.push({
                 entryPrev: state.prevQuantAtoms, hasAlternation: false, zeroWidth: prefix.zeroWidth,
