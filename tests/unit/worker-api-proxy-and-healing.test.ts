@@ -253,6 +253,28 @@ describe('Worker API Proxy (buildApiProxy)', () => {
         const unknownTop = mj['nonexistentGroup'] as Record<string, () => Promise<Record<string, unknown>>>
         expect((await unknownTop['subMethod']!())['error']).toContain('Attempted to access')
     })
+
+    it('distinguishes misspelled methods from readonly-blocked write ops when schema catalog is populated', async () => {
+        const rpcCall = async () => ({ success: true })
+        const methods = {
+            github: ['getGithubIssues', 'get_github_issues', 'getGithubMilestones'],
+        }
+        const schemas = {
+            github: {
+                get_github_issues: '{ state?: string }',
+                create_github_issue_with_entry: '{ title: string }',
+            },
+        }
+        const mj = buildApiProxy(rpcCall, methods, schemas, true)
+        const github = mj['github'] as Record<string, (...a: unknown[]) => Promise<Record<string, unknown>>>
+
+        const typoRes = await github['getGitHubIssues']!()
+        expect(typoRes['error']).toContain("Operation 'getGitHubIssues' is not found in group 'github'")
+        expect(typoRes['error']).toContain('getGithubIssues')
+
+        const writeRes = await github['createGithubIssueWithEntry']!()
+        expect(writeRes['error']).toContain("Operation 'createGithubIssueWithEntry' is blocked in readonly mode")
+    })
 })
 
 describe('Dummy Healing Tools (getDummyHealingTools & searchDirectory)', () => {

@@ -94,8 +94,12 @@ function createUnknownGroupMethodFallback(
 ): (...args: unknown[]) => Promise<unknown> {
     const { group, methodNames, schemas, readonlyMode } = ctx
     const available = methodNames.join(', ') || 'none'
+    const fallbackSchema = resolveFallbackSchema(schemas, group, key, resolvedKey)
+    const hasSchemaCatalog = schemas !== undefined && Object.keys(schemas).length > 0
+    // [INTENT] Only claim readonly-blocked when the operation exists in the schema catalog (or no catalog was supplied);
+    // misspelled/non-existent methods (e.g. getGitHubIssues vs getGithubIssues) must report 'not found' with Available list.
     const reason =
-        readonlyMode === true
+        readonlyMode === true && (fallbackSchema !== undefined || !hasSchemaCatalog)
             ? `🛠️ AUTONOMOUS HEALING: Operation '${key}' is blocked in readonly mode. Read operations only.`
             : methodNames.length === 0
               ? `🛠️ AUTONOMOUS HEALING: Operation '${key}' is not available — this group has no methods (read-only mode?). Available: ${available}.`
@@ -117,7 +121,7 @@ function createUnknownGroupMethodFallback(
         fallbackFn,
         group,
         key,
-        () => resolveFallbackSchema(schemas, group, key, resolvedKey) ?? 'unknown',
+        () => fallbackSchema ?? 'unknown',
         reason
     )
     return fallbackFn
