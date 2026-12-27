@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
+// [AGENT-HINT] Add new SSoT / prompt-parity validators in validate-domain-checks.mjs to keep this file < 470 lines.
 import { checkEmptyDomainChecksAndReqParity } from './validate-domain-checks.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
