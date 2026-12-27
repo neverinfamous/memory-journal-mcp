@@ -139,7 +139,7 @@ memory-journal-mcp/
 │   └── setup-prompt.md                      # Zero-Friction Agent Setup Prompt (`memory-journal-mcp`)
 ├── examples/                                # Portable monitoring, Keycloak OAuth, YAML config, and CMS automation templates
 │   ├── automations/ (8 files)               # Portable Antigravity CMS sidecar and Antigravity/Cursor hook starter templates
-│   ├── configs/ (2 files)                    # Annotated YAML configuration example and precedence guide
+│   ├── configs/ (1 file)                    # Annotated YAML configuration example and precedence guide
 │   ├── oauth-keycloak/ (3 files)            # Local Keycloak OAuth 2.1 Compose stack and realm export
 │   ├── observability/ (15 files)            # Prometheus, Grafana, Loki, Alloy, and Datadog AD templates
 │   └── README.md                            # Examples index and deployment cross-links
@@ -155,6 +155,7 @@ memory-journal-mcp/
 │   ├── print-summary.ts                     # Prints live session-summary prompt output from a temp DB
 │   ├── query.ts                             # Quick readonly SQLite inspection helper script
 │   ├── README.md                            # Repository scripts usage reference
+│   ├── record-bench-helpers.mjs             # Pure CLI help, terminal sanitization, and arg validation helpers for record-bench
 │   ├── record-bench.mjs                     # Runs Vitest benchmarks and appends JSONL history to docs/benchmarks.jsonl
 │   ├── run-checks.ts                        # Runs sequential lint, line-limit, and typecheck gates
 │   ├── sync-vendor-guards.ts                # Safety lock and path-neutrality checks for vendor sync
@@ -218,7 +219,7 @@ memory-journal-mcp/
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (7 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (305 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
+│   ├── unit/ (306 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test
