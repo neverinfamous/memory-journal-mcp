@@ -332,7 +332,7 @@ export function applyStandardFixes2(file, fixedContent) {
     );
     fixedContent = fixedContent.replace(
       /^- `search_entries` with `mode: 'auto'` correctly identifies conversational prompts and bridges keyword \+ semantic via Reciprocal Rank Fusion$/m,
-      "- `search_entries` with `mode: 'auto'` routes questions to `semantic (auto)` and 3+ word multi-term queries to `hybrid (auto)` via Reciprocal Rank Fusion"
+      "- `search_entries` with `mode: 'auto'` routes questions and 3+ word multi-term queries to `hybrid (auto)` via Reciprocal Rank Fusion"
     );
     fixedContent = fixedContent.replace(
       /^- Default `sort_by` \(timestamp\) produces zero overhead — no `importanceScore` field present$/m,

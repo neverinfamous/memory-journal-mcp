@@ -64,7 +64,7 @@ const ANCHOR_ALIAS_KEYS_FOR_FAST_PATH = new Set([
     'anchorType', 'type', 'kind', 'symbol_name', 'symbolName', 'symbol',
 ])
 const RELATIONSHIP_ALIAS_KEYS_FOR_FAST_PATH = new Set([
-    'targetId', 'target_id', 'entry_id', 'entryId', 'toId', 'to', 'id',
+    'targetId', 'target_id', 'related_entry_id', 'relatedEntryId', 'entry_id', 'entryId', 'toId', 'to', 'id',
     'relationType', 'relation_type', 'type', 'rel',
 ])
 

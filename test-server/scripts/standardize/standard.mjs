@@ -97,6 +97,14 @@ export function standardizeStandardPrompts(ctx) {
     if (file === 'test-tool-group-io-part2.md') {
       fixedContent = fixedContent.replace(/\| `export_entries` \| [^\n]+\n/g, '');
       fixedContent = fixedContent.replace(/^- \*\*(?:Silent Filter Bug check|Date Ignorance Bug)\*\*: [^\r\n]*\r?\n/gm, '');
+      fixedContent = fixedContent.replace(
+        'Ensure `export_markdown`, `import_markdown`, and `import_external`',
+        'Ensure `import_markdown` and `import_external`'
+      );
+      fixedContent = fixedContent.replace(
+        '- Export filters correctly applied.',
+        '- Import dry-run counts and `AGGREGATE_ERROR` / `VALIDATION_ERROR` handling on malformed files verified.'
+      );
     } else if (file === 'test-tool-group-analytics-part2.md') {
       fixedContent = fixedContent.replace(/get_statistics/g, 'get_cross_project_insights');
     } else if (file === 'test-tool-group-relationships-part1.md') {
@@ -111,6 +119,22 @@ export function standardizeStandardPrompts(ctx) {
         '| `list_backups`    | `unknown_key_xyz: 123` (`VALIDATION_ERROR`) | Success (all backups listed) | `unknown_key: true` |'
       );
       fixedContent = fixedContent.replace(/^- \*\*Cleanup Count Limitation\*\*: [^\r\n]*\r?\n/gm, '');
+      fixedContent = fixedContent.replace(
+        /### Specific Domain Checks\r?\n(?:\r?\n)+(?=## Success Criteria)/,
+        [
+          '### Specific Domain Checks',
+          '',
+          '- **Path Traversal Defense**: Verify `backup_journal` rejects `name: "../../etc/passwd"` with `PATH_TRAVERSAL` / `VALIDATION_ERROR`.',
+          '- **Strict Schema Validation**: Verify `list_backups` rejects unknown keys (`unknown_key_xyz: 123`) with structured `VALIDATION_ERROR`.',
+          '- **Test DB Cleanup**: Pass `use_test_db: true` on all calls and clean up any disposable test backup files created during verification.',
+          '',
+          '',
+        ].join(eol)
+      );
+      fixedContent = fixedContent.replace(
+        '- Filter boundaries strictly enforced without silent omissions.',
+        '- Strict schema validation rejects unknown keys on `list_backups` and cleans up disposable test backups.'
+      );
     }
 
     fixedContent = fixedContent.replace(/name: "test-proj", default_owner: "dev", github_repo: "user\/test-proj"/g, 'name: "test-proj", absolute_path: "/tmp/test-proj"');

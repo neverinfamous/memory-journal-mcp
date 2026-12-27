@@ -30,12 +30,12 @@
 
 ### Specific Domain Checks
 
-- **Path Traversal Defense**: Ensure `export_markdown`, `import_markdown`, and `import_external` correctly reject paths containing `..` or paths outside `ALLOWED_IO_ROOTS`.
+- **Path Traversal Defense**: Ensure `import_markdown` and `import_external` correctly reject paths containing `..` or paths outside `ALLOWED_IO_ROOTS`.
 
 ## Success Criteria
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - Path traversal correctly triggers Domain/Validation errors.
-- Export filters correctly applied.
+- Import dry-run counts and `AGGREGATE_ERROR` / `VALIDATION_ERROR` handling on malformed files verified.
 - Zod bounds correctly enforced.

@@ -17,7 +17,12 @@ import {
     GitSearchOptionsSchemaMcp,
     GitUnreleasedOptionsSchema,
 } from '../../src/handlers/tools/git-schemas.js'
-import { FROM_ENTRY_ID_RELATIONSHIP_ERROR } from '../../src/handlers/tools/schemas/entry-constants.js'
+import {
+    FROM_ENTRY_ID_RELATIONSHIP_ERROR,
+    IMPLEMENTED_BY_RELATIONSHIP_ERROR,
+    relationshipTypeEnumError,
+} from '../../src/handlers/tools/schemas/entry-constants.js'
+import { applyDomainToolInterceptions } from '../../src/codemode/normalizers/domain-tool-interceptions.js'
 import { callTool, getTools } from '../../src/handlers/tools/index.js'
 import { getCoreTools } from '../../src/handlers/tools/core/tools.js'
 import { getTeamCoreTools } from '../../src/handlers/tools/team/core-tools.js'
@@ -911,6 +916,43 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
                 }
             } finally {
                 db.close()
+            }
+        })
+
+        it('dynamic-audit: guides implemented_by, accepts related_entry_id alias, keeps GROUP_EXAMPLES.core canonical, and heals RECENT_METHODS filter keys', () => {
+            for (const variant of ['implemented_by', 'implemented-by', 'implementedBy']) {
+                expect(relationshipTypeEnumError({ input: variant })).toBe(IMPLEMENTED_BY_RELATIONSHIP_ERROR)
+            }
+
+            const parsed = CreateEntrySchema.parse({
+                workspace_id: 'memory-journal-mcp',
+                content: 'Related entry alias check',
+                relationships: [
+                    { related_entry_id: 42, relation_type: 'references' },
+                    { relatedEntryId: 99, relation_type: 'clarifies' },
+                ],
+            })
+            expect(parsed.relationships).toEqual([
+                { targetId: 42, relationType: 'references' },
+                { targetId: 99, relationType: 'clarifies' },
+            ])
+
+            const conflict = CreateEntrySchema.safeParse({
+                workspace_id: 'memory-journal-mcp',
+                content: 'Conflicting target alias check',
+                relationships: [{ targetId: 42, related_entry_id: 99, relation_type: 'references' }],
+            })
+            expect(conflict.success).toBe(false)
+
+            expect(GROUP_EXAMPLES['core']).toBeDefined()
+            expect(GROUP_EXAMPLES['core']?.join('\n')).not.toContain('createEntryMinimal')
+
+            for (const method of ['get_recent_entries', 'team_get_recent']) {
+                for (const key of ['entry_type', 'tags']) {
+                    const res = applyDomainToolInterceptions(method, [{ [key]: key === 'tags' ? ['a'] : 'technical_note' }])
+                    expect(res.error?.['code']).toBe('VALIDATION_ERROR')
+                    expect(String(res.error?.['error'])).toContain('🛠️ AUTONOMOUS HEALING:')
+                }
             }
         })
     })

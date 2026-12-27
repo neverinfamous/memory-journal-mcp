@@ -30,10 +30,13 @@
 
 ### Specific Domain Checks
 
+- **Path Traversal Defense**: Verify `backup_journal` rejects `name: "../../etc/passwd"` with `PATH_TRAVERSAL` / `VALIDATION_ERROR`.
+- **Strict Schema Validation**: Verify `list_backups` rejects unknown keys (`unknown_key_xyz: 123`) with structured `VALIDATION_ERROR`.
+- **Test DB Cleanup**: Pass `use_test_db: true` on all calls and clean up any disposable test backup files created during verification.
 
 ## Success Criteria
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - Restricting malicious or absent file paths in Backup tools.
-- Filter boundaries strictly enforced without silent omissions.
+- Strict schema validation rejects unknown keys on `list_backups` and cleans up disposable test backups.

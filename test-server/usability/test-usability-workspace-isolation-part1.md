@@ -16,7 +16,7 @@ Use direct tool calls to interact with tools that accept workspace contextualiza
 - Expect uncoercible/invalid inputs to return a structured `VALIDATION_ERROR` (`{ success: false, error, code, category, suggestion, recoverable }`) rather than unhandled exceptions.
 - Do not perfectly structure your initial calls. Act intuitively as an agent.
 - Explicitly fuzz the `workspace_id` parameter to deliberately cause a data leak by omitting it, or passing wildcard/invalid formats.
-- Confirm the server safely falls back to the default workspace or correctly filters, returning `{ success: false }` or an empty list if no data, rather than crashing or leaking data across isolated workspaces.
+- Confirm write tools (`create_entry` / `team_create_entry`) return `VALIDATION_ERROR` on omitted or `default` workspace scope (never silently writing to `default`), while read tools (`get_recent_entries` / `search_by_date_range`) safely filter or return an empty list without leaking data across isolated workspaces.
 - Try natural, ambiguous scripting (e.g., guessing property names, forgetting `await`, assuming incorrect return types like arrays instead of objects).
 - Explicitly test alias mappings if applicable (e.g., passing `keep`, `path`, `q`, `mode`, `text`, `message`, or `description`).
 - Try to execute MCP Prompts as if they were tools to verify that the server heals this.

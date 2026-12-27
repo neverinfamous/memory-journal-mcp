@@ -17,6 +17,7 @@ Use the following tools in this test pass:
 - Do not perfectly structure your initial calls. Act intuitively as an agent.
 - Try natural, ambiguous scripting (e.g., guessing property names, forgetting `await`, assuming incorrect return types like arrays instead of objects).
 - Explicitly test alias mappings if applicable (e.g., passing `keep`, `path`, `q`, `mode`, `text`, `message`, or `description`).
+- Fuzz `check_entry_staleness` parameters (`include_downstream_impact`, `transitions_only`, `include_invalidated`) with string/numeric coercions, unknown keys, and missing scope to verify strict validation and structured errors.
 - Try to execute MCP Prompts as if they were tools to verify that the server heals this.
 - For mutation/destructive tools, call them without expected constraints (like omitting `expected_version`) to test optimistic concurrency and explicit traps.
 - Do not try to bypass the sandbox, simply test the API surface.

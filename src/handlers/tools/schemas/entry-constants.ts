@@ -153,6 +153,8 @@ export const RELATIONSHIP_TARGET_KEYS = [
     'toEntryId',
     'to_id',
     'toId',
+    'related_entry_id',
+    'relatedEntryId',
     'entry_id',
     'entryId',
     'target',
@@ -170,6 +172,9 @@ export const RELATIONSHIP_TYPE_KEYS = [
 
 export const CAUSED_BY_RELATIONSHIP_ERROR =
     "[ANTI-HALLUCINATION] 'caused_by' is not a canonical relationship type. Invert source/target with 'caused', or use 'resolved' / 'evolves_from' / 'blocked_by'."
+
+export const IMPLEMENTED_BY_RELATIONSHIP_ERROR =
+    "[ANTI-HALLUCINATION] 'implemented_by' is not a canonical relationship type. Invert source/target with 'implements', or use 'resolved' / 'evolves_from' / 'references'."
 
 export const FROM_ENTRY_ID_RELATIONSHIP_ERROR =
     "[ANTI-HALLUCINATION] 'from_entry_id' is not valid in create_entry.relationships — the newly created entry is always the source. Pass 'targetId' for the existing target entry."
@@ -197,7 +202,7 @@ export const RELATIONSHIP_TYPE_SYNONYMS: Readonly<Record<string, string>> = {
     resolves: 'resolved',
 }
 
-/** Normalize common relationship type synonyms (preserving `'caused_by'` so targeted guidance fires). */
+/** Normalize common relationship type synonyms (preserving `'caused_by'` / `'implemented_by'` so targeted guidance fires). */
 export function normalizeRelationshipTypeInput(raw: string): string {
     const normalized = raw
         .trim()
@@ -216,7 +221,7 @@ export function hasRelationshipSourceKey(relObj: Record<string, unknown>): boole
 
 /**
  * Targeted Zod v4 enum error mapper for relationship type fields.
- * Returns a specific recovery hint for `'caused_by'` variants and falls back to Zod's default error otherwise.
+ * Returns specific recovery hints for `'caused_by'` / `'implemented_by'` variants and falls back to Zod's default error otherwise.
  */
 export function relationshipTypeEnumError(issue: { readonly input?: unknown }): string | undefined {
     if (typeof issue.input !== 'string') return undefined
@@ -225,7 +230,9 @@ export function relationshipTypeEnumError(issue: { readonly input?: unknown }): 
         .replace(/([a-z])([A-Z])/g, '$1_$2')
         .toLowerCase()
         .replace(/[\s-]+/g, '_')
-    return normalized === 'caused_by' ? CAUSED_BY_RELATIONSHIP_ERROR : undefined
+    if (normalized === 'caused_by') return CAUSED_BY_RELATIONSHIP_ERROR
+    if (normalized === 'implemented_by') return IMPLEMENTED_BY_RELATIONSHIP_ERROR
+    return undefined
 }
 
 /** Pick the first defined value matching `keys` from a plain record. */

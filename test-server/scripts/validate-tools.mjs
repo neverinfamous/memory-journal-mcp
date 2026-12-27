@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
+import { checkEmptyDomainChecksAndReqParity } from './validate-domain-checks.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const projectDir = join(scriptDir, '..', '..')
@@ -232,6 +233,9 @@ function checkGithubKanbanWorkspaceParamDrift() {
 const totalToolsMismatch = toolMapData.coverage?.totalTools !== mapTools.length
 const testedToolsMismatch = toolMapData.coverage?.testedTools !== mapTools.length
 const missingToolsMismatch = toolMapData.coverage?.missingTools !== 0
+const coveragePercentageMismatch = toolMapData.coverage?.percentage !== '100.00%'
+const missingArrayMismatch =
+    !Array.isArray(toolMapData.missing) || toolMapData.missing.length !== 0
 const standardWorkflowOk = checkWorkflowParity(
     ['test-server/standard/coordinator-workflow.md'],
     'test-server/standard',
@@ -403,6 +407,7 @@ const successCriteriaOk = checkEmptySuccessCriteria()
 const codemodeTestWsProjectOk = checkCodemodeTestWsProjectNumber()
 const standardTestWsProjectOk = checkStandardTestWsProjectNumber()
 const placeholderStubRowsOk = checkPlaceholderStubRows()
+const domainChecksAndReqOk = checkEmptyDomainChecksAndReqParity(projectDir)
 
 console.log(`Live TOOL_GROUPS tools: ${liveTools.length}`)
 console.log(`Reference tools: ${ssotTools.length}`)
@@ -430,37 +435,25 @@ if (missingPromptFiles.length > 0) {
 if (orphanPromptFiles.length > 0) {
     console.error('Orphan codemode/standard prompt files missing from tool-map.json:', orphanPromptFiles)
 }
-if (totalToolsMismatch || testedToolsMismatch || missingToolsMismatch) {
+const coverageMismatch =
+    totalToolsMismatch || testedToolsMismatch || missingToolsMismatch ||
+    coveragePercentageMismatch || missingArrayMismatch
+if (coverageMismatch) {
     console.error('tool-map.json coverage summary mismatch:', {
-        coverage: toolMapData.coverage,
-        mapToolCount: mapTools.length,
+        coverage: toolMapData.coverage, missing: toolMapData.missing, mapToolCount: mapTools.length,
     })
 }
 
-if (
-    liveDupes.length > 0 ||
-    refDupes.length > 0 ||
-    missingInRefFromLive.length > 0 ||
-    extraInRefFromLive.length > 0 ||
-    missingInMap.length > 0 ||
-    missingInSSoT.length > 0 ||
-    missingFromLiveInMap.length > 0 ||
-    extraInMapFromLive.length > 0 ||
-    missingPromptFiles.length > 0 ||
-    orphanPromptFiles.length > 0 ||
-    totalToolsMismatch ||
-    testedToolsMismatch ||
-    missingToolsMismatch ||
-    !standardWorkflowOk ||
-    !codemodeWorkflowOk ||
-    !usabilityWorkflowOk ||
-    !githubKanbanParamsOk ||
-    !successCriteriaOk ||
-    !codemodeTestWsProjectOk ||
-    !standardTestWsProjectOk ||
-    !placeholderStubRowsOk
-) {
-    process.exit(1)
-}
+const hasFailure =
+    liveDupes.length > 0 || refDupes.length > 0 ||
+    missingInRefFromLive.length > 0 || extraInRefFromLive.length > 0 ||
+    missingInMap.length > 0 || missingInSSoT.length > 0 ||
+    missingFromLiveInMap.length > 0 || extraInMapFromLive.length > 0 ||
+    missingPromptFiles.length > 0 || orphanPromptFiles.length > 0 ||
+    coverageMismatch ||
+    !standardWorkflowOk || !codemodeWorkflowOk || !usabilityWorkflowOk ||
+    !githubKanbanParamsOk || !successCriteriaOk || !codemodeTestWsProjectOk ||
+    !standardTestWsProjectOk || !placeholderStubRowsOk || !domainChecksAndReqOk
+if (hasFailure) process.exit(1)
 
 console.log('Tool map matches tool-constants.ts and tool-reference.md.')

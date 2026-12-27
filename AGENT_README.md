@@ -174,7 +174,7 @@ memory-journal-mcp/
 │   ├── audit/ (17 files)                    # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
 │   ├── cli/ (50 files)                      # CLI option parsing, config loading, and subcommands (serve, init, project, exec, admin, entry, search, io, visualize, analytics, session, commit)
-│   ├── codemode/ (97 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
+│   ├── codemode/ (98 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
 │   ├── database/ (124 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
@@ -193,7 +193,7 @@ memory-journal-mcp/
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
 │   ├── codemode/ (57 files)                 # Code Mode manual test prompts and coordinator workflow
 │   ├── infrastructure/ (31 files)           # Docker Compose observability stack (:3002/:9091/:3102/:8082)
-│   ├── scripts/ (23 files)                  # Prompt standardization generator and tool-map.json
+│   ├── scripts/ (24 files)                  # Prompt standardization generator and tool-map.json
 │   ├── standard/ (69 files)                 # Direct MCP tool manual test prompts and coordinator workflow
 │   ├── usability/ (70 files)                # Hallucination/fuzzing prompts and coordinator workflow
 │   ├── code-map.md                          # Auto-regenerated architecture and tool/resource/prompt map

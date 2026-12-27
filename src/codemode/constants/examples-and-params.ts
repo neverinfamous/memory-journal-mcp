@@ -15,7 +15,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
         'mj.core.createEntry({ content: "Implemented Code Mode" })',
         'mj.core.getEntryById({ entry_id: 1 })',
         'mj.core.getRecentEntries({ limit: 10 })',
-        'mj.core.createEntryMinimal({ content: "Quick note" })',
+        'mj.core.getEntryHistory({ entry_id: 1 })',
         'mj.core.listTags()',
         'mj.core.markAnchorsStale({ updates: [{ id: 1, status: "stale" }] })',
     ],
