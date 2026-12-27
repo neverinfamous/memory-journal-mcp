@@ -7,7 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { loadHealthStatus } from '../../scripts/run-checks.js'
+import { rethrowScrubbedProtocolError } from '../../src/server/resource-query-registration.js'
 import { isPlainRecord } from '../../src/codemode/worker/nested-exec-validation.js'
 import { parseYamlFrontmatter } from '../../src/markdown/converters/yaml-parser.js'
 import { resolveRegistryConfigPath } from '../../src/utils/registry-config-file.js'
@@ -85,5 +87,34 @@ describe('Fresh Code-Quality Audit Regressions', () => {
     it('rewriteContextJsonParseCalls preserves fallback literal for context || default', () => {
         const rewritten = rewriteContextJsonParseCalls('const obj = JSON.parse(context || "{}")')
         expect(rewritten).toContain('context || "{}"')
+    })
+
+    it('rethrowScrubbedProtocolError drops data on clean message and scrubs host paths', () => {
+        const withData = new ProtocolError(ProtocolErrorCode.InvalidParams, 'clean error', {
+            secret: 'should-be-dropped',
+        })
+        try {
+            rethrowScrubbedProtocolError(withData)
+            expect.fail('Expected rethrowScrubbedProtocolError to throw')
+        } catch (err: unknown) {
+            expect(err).toBeInstanceOf(ProtocolError)
+            const pe = err as ProtocolError
+            expect(pe.code).toBe(ProtocolErrorCode.InvalidParams)
+            expect(pe.message).toBe('clean error')
+            expect(pe.data).toBeUndefined()
+        }
+
+        const withPath = new ProtocolError(
+            ProtocolErrorCode.InternalError,
+            'Failed reading /Users/alice/secret.db'
+        )
+        try {
+            rethrowScrubbedProtocolError(withPath)
+            expect.fail('Expected rethrowScrubbedProtocolError to throw')
+        } catch (err: unknown) {
+            expect(err).toBeInstanceOf(ProtocolError)
+            expect((err as ProtocolError).message).toContain('<sanitized_path>')
+            expect((err as ProtocolError).message).not.toContain('/Users/alice')
+        }
     })
 })

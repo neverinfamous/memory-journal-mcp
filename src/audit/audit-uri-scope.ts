@@ -9,7 +9,7 @@ import { isForbiddenProjectKey } from '../utils/project-registry-guards.js'
 import type { RequestContext } from '../utils/request-context.js'
 import { parseCanonicalPositiveInt } from '../utils/safe-positive-int.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
-import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
+import { scrubBoundedLogString } from '../utils/sanitize-value-helpers.js'
 import {
     classifyAuditWorkspaceString,
     decodeResourceRepoSegment,
@@ -55,7 +55,7 @@ function classifyUriPathRepoSegment(
     if (trimmed === '*') return 'wildcard'
     if (isForbiddenProjectKey(decodedRepo)) return 'invalid'
     if (trimmed.toLowerCase() === 'default') return 'default'
-    return { workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmed)).slice(0, 255) }
+    return { workspaceId: scrubBoundedLogString(trimmed, sanitizeErrorForLogging, 255) }
 }
 
 /** True when an explicit URI query/path scope was invalid or blank and must suppress active-session fallback. */
@@ -162,7 +162,7 @@ function resolveUriWorkspaceParamScope(
         !explicitInvalidWorkspace &&
         !explicitBlankWorkspace
     if (canUseDefault && repoClass === 'default' && trimmedRepo !== undefined) {
-        workspaceId = sanitizeErrorForLogging(sliceForLogScrub(trimmedRepo)).slice(0, 255)
+        workspaceId = scrubBoundedLogString(trimmedRepo, sanitizeErrorForLogging, 255)
     }
     return {
         workspaceId,

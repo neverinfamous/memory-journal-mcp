@@ -44,16 +44,23 @@ function scrubResourceErrorMessage(message: string): string {
 }
 
 /**
+ * Rethrow a ProtocolError after scrubbing secrets/host paths and dropping any non-undefined `data` payload.
+ */
+export function rethrowScrubbedProtocolError(error: ProtocolError): never {
+    const scrubbed = scrubResourceErrorMessage(error.message)
+    // [BOUNDARY] Always drop error.data on rethrown ProtocolError so paths/secrets cannot leak via data.
+    if (scrubbed !== error.message || error.data !== undefined) {
+        throw new ProtocolError(error.code, scrubbed)
+    }
+    throw error
+}
+
+/**
  * Map domain/validation resource-read and subscription exceptions to scrubbed JSON-RPC ProtocolError codes.
  */
 export function mapResourceReadError(error: unknown): never {
     if (error instanceof ProtocolError) {
-        const scrubbed = scrubResourceErrorMessage(error.message)
-        // [BOUNDARY] Always drop error.data on rethrown ProtocolError so paths/secrets cannot leak via data.
-        if (scrubbed !== error.message || error.data !== undefined) {
-            throw new ProtocolError(error.code, scrubbed)
-        }
-        throw error
+        rethrowScrubbedProtocolError(error)
     }
     if (
         error instanceof InsufficientScopeError ||

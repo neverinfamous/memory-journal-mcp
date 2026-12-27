@@ -5,7 +5,7 @@
 import { toSnakeCaseKey } from '../codemode/api/key-normalizer-postprocess.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
-import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
+import { scrubBoundedLogString } from '../utils/sanitize-value-helpers.js'
 
 const FORBIDDEN_WORKSPACE_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
 const WORKSPACE_SNAKE_KEYS = new Set(['workspace_id', 'workspace'])
@@ -34,7 +34,7 @@ function classifyToolArgWorkspace(
     if (trimmed === '*') return raw.length > 255 ? 'invalid' : 'wildcard'
     if (FORBIDDEN_WORKSPACE_NAMES.has(trimmed)) return 'invalid'
     return {
-        workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmed)).slice(0, 255),
+        workspaceId: scrubBoundedLogString(trimmed, sanitizeErrorForLogging, 255),
         overlong: raw.length > 255,
     }
 }

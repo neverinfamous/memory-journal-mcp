@@ -105,6 +105,12 @@ export default tseslint.config(
                     message:
                         'Avoid synchronous fs/subprocess calls inside async functions; use fs.promises or async execFile.',
                 },
+                {
+                    selector:
+                        "CallExpression[callee.name='sanitizeErrorForLogging'] > CallExpression[callee.name='sliceForLogScrub']",
+                    message:
+                        'Avoid sanitizeErrorForLogging(sliceForLogScrub(...)); use scrubBoundedLogString(input, sanitizeErrorForLogging, maxOut?) so secrets straddling truncation boundaries are redacted first.',
+                },
             ],
             'no-restricted-imports': [
                 'error',

@@ -31,6 +31,7 @@ import {
     HOST_FILESYSTEM_PATH_RE,
 } from '../utils/error-helpers.js'
 import { enforceAccessBoundary } from '../auth/validation.js'
+import { rethrowScrubbedProtocolError } from './resource-query-registration.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 import type { GitHubIntegration } from '../github/github-integration/index.js'
 import {
@@ -277,14 +278,7 @@ async function executePromptDefinition(
         )
     } catch (error) {
         if (error instanceof ProtocolError) {
-            const scrubbed = sanitizeErrorForLogging(error.message).replace(
-                HOST_FILESYSTEM_PATH_RE,
-                '<sanitized_path>'
-            )
-            if (scrubbed !== error.message || error.data !== undefined) {
-                throw new ProtocolError(error.code, scrubbed)
-            }
-            throw error
+            rethrowScrubbedProtocolError(error)
         }
         if (
             error instanceof InsufficientScopeError ||

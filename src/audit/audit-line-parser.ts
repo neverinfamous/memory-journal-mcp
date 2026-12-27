@@ -3,7 +3,7 @@ import { getToolGroup } from '../filtering/tool-filter.js'
 import { projectAliasTarget } from '../handlers/tools/core/dummy-healing/alias-catalog.js'
 import { isForbiddenProjectKey } from '../utils/project-registry-guards.js'
 import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
-import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
+import { scrubBoundedLogString } from '../utils/sanitize-value-helpers.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { isRecord } from '../utils/type-guards.js'
 import { hasInvalidRepoPathSegments } from '../utils/workspace-registry-paths.js'
@@ -284,7 +284,7 @@ export function classifyAuditWorkspaceString(
     if (trimmedWs.length === 0) return 'blank'
     if (trimmedWs === '*') return 'wildcard'
     if (isForbiddenProjectKey(wsParam)) return 'invalid'
-    return { workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255) }
+    return { workspaceId: scrubBoundedLogString(trimmedWs, sanitizeErrorForLogging, 255) }
 }
 
 const PROJECT_REGISTRY_NAMED_TOOLS = new Set([
@@ -372,7 +372,7 @@ export function extractProjectRegistryNamedWorkspace(
         if (typeof rawVal !== 'string' || /[\p{Cc}\u2028\u2029]/u.test(rawVal)) return { kind: 'invalid' }
         const trimmed = rawVal.trim()
         if (trimmed === '' || trimmed === '*' || isForbiddenProjectKey(rawVal)) return { kind: 'invalid' }
-        const cleaned = sanitizeErrorForLogging(sliceForLogScrub(trimmed)).slice(0, 255)
+        const cleaned = scrubBoundedLogString(trimmed, sanitizeErrorForLogging, 255)
         if (agreed !== undefined && agreed.toLowerCase() !== cleaned.toLowerCase()) {
             return { kind: 'invalid' }
         }
