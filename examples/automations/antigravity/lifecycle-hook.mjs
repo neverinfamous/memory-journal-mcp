@@ -148,7 +148,9 @@ function handleSessionStart(event, isCamelCase) {
   const workspace = sanitizeContextValue(rawWorkspace);
   if (workspace === '') return {};
   const anchor = `[Session Context Anchor] session_id: "${sessionId}" | workspace_id: "${workspace}" | briefing_uri: "memory://briefing/${workspace}" | repo_map_uri: "memory://repo-map/${workspace}"`;
-  return isCamelCase ? { injectSteps: anchor } : { additionalContext: anchor };
+  return isCamelCase
+    ? { injectSteps: [{ systemMessage: { systemMessage: anchor } }] }
+    : { additionalContext: anchor };
 }
 
 function handlePreToolUse(event, isCamelCase) {

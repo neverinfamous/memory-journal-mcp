@@ -172,9 +172,13 @@ describe('Security audit regression tests (H1-H4, M1-M7)', () => {
             encoding: 'utf8',
             windowsHide: true,
         })
-        const sessionParsed = JSON.parse(sessionOut) as { injectSteps?: string; additionalContext?: string }
-        expect(sessionParsed.injectSteps).toContain('session_id: "conv-camel-1"')
-        expect(sessionParsed.injectSteps).toContain('workspace_id: "demo-app"')
+        const sessionParsed = JSON.parse(sessionOut) as {
+            injectSteps?: Array<{ systemMessage?: { systemMessage?: string } }>
+            additionalContext?: string
+        }
+        const injectedMessage = sessionParsed.injectSteps?.[0]?.systemMessage?.systemMessage
+        expect(injectedMessage).toContain('session_id: "conv-camel-1"')
+        expect(injectedMessage).toContain('workspace_id: "demo-app"')
         expect(sessionParsed.additionalContext).toBeUndefined()
 
         const teamCodeOut = execFileSync(process.execPath, [hookPath], {
