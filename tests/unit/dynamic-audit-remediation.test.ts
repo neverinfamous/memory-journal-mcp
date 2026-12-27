@@ -62,6 +62,11 @@ import { parseAuditLine } from '../../src/audit/audit-line-parser.js'
 import { MAX_AUDIT_LINE_BYTES, serializeBoundedAuditEntry } from '../../src/audit/audit-entry-serializer.js'
 import { isCanonicalDirectAgentRecord } from '../../src/handlers/tools/schemas/hallucination-healer-fast-path.js'
 import { isCleanCanonicalGenericRecord } from '../../src/codemode/normalizers/generic-interceptions-fastpath.js'
+import {
+    formatTimedOutExecutionError,
+    type InFlightRpcEntry,
+} from '../../src/codemode/worker-sandbox-helpers.js'
+import { handleRpcRequest } from '../../src/codemode/worker-rpc-handler.js'
 
 describe('Dynamic Audit Remediation (2026-11-26)', () => {
     it('B-L1: normalizes continues/evolves synonyms and rejects from_entry_id with directional guidance', () => {
@@ -990,6 +995,98 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
                     relationship_type: 'references',
                 })
             }
+        })
+
+        it('formats active in-flight RPC timeout diagnostics and invokes lifecycle hooks post-allowlist', async () => {
+            expect(formatTimedOutExecutionError(new Map(), 1000)).toContain(
+                'No active RPC was in flight'
+            )
+
+            const one = new Map<number, InFlightRpcEntry>([
+                [1, { label: 'mj.git.getAuditTrust', startedAt: 500 }],
+            ])
+            expect(formatTimedOutExecutionError(one, 12800)).toContain(
+                'Active RPC: mj.git.getAuditTrust (12.3s).'
+            )
+
+            const many = new Map<number, InFlightRpcEntry>([
+                [1, { label: 'mj.a.one', startedAt: 100 }],
+                [2, { label: 'mj.b.two', startedAt: 200 }],
+                [3, { label: 'mj.c.three', startedAt: 300 }],
+                [4, { label: 'mj.d.four', startedAt: 400 }],
+            ])
+            const manyMsg = formatTimedOutExecutionError(many, 2100)
+            expect(manyMsg).toContain('mj.a.one (2.0s), mj.b.two (1.9s), mj.c.three (1.8s) (+1 more).')
+            expect(manyMsg).not.toContain('mj.d.four')
+
+            const badClock = new Map<number, InFlightRpcEntry>([
+                [1, { label: 'mj.git.getAuditTrust', startedAt: Number.NaN }],
+            ])
+            expect(formatTimedOutExecutionError(badClock, 1000)).toContain(
+                'Active RPC: mj.git.getAuditTrust (0.0s).'
+            )
+
+            const events: string[] = []
+            const posted: unknown[] = []
+            const fakePort = { postMessage: (msg: unknown) => posted.push(msg) } as unknown as MessagePort
+            const lifecycle = {
+                onStart: (id: number, label: string) => events.push(`start:${String(id)}:${label}`),
+                onEnd: (id: number) => events.push(`end:${String(id)}`),
+            }
+            const bindings = {
+                git: {
+                    ok: async () => 'done',
+                    fail: async () => {
+                        throw new Error('boom')
+                    },
+                },
+            }
+            const allowed = { git: new Set(['ok', 'fail']) }
+
+            await handleRpcRequest(
+                { id: 1, group: 'git', method: 'ok', args: [] },
+                bindings,
+                fakePort,
+                allowed,
+                undefined,
+                undefined,
+                lifecycle
+            )
+            await handleRpcRequest(
+                { id: 2, group: 'git', method: 'fail', args: [] },
+                bindings,
+                fakePort,
+                allowed,
+                undefined,
+                undefined,
+                lifecycle
+            )
+            await handleRpcRequest(
+                { id: 3, group: 'git', method: 'evil', args: [] },
+                bindings,
+                fakePort,
+                allowed,
+                undefined,
+                undefined,
+                lifecycle
+            )
+            await handleRpcRequest(
+                { id: 4, group: 'git', method: 'missing', args: [] },
+                bindings,
+                fakePort,
+                { git: new Set(['missing']) },
+                undefined,
+                undefined,
+                lifecycle
+            )
+
+            expect(events).toEqual([
+                'start:1:mj.git.ok',
+                'end:1',
+                'start:2:mj.git.fail',
+                'end:2',
+            ])
+            expect(posted).toHaveLength(4)
         })
     })
 })

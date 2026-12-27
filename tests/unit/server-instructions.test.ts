@@ -1,3 +1,5 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { describe, it, expect } from 'vitest'
 import {
     generateStandardInstructions,
@@ -179,5 +181,20 @@ describe('server-instructions generation', () => {
                 extractParams(GIT_HELP, mcpName)
             )
         }
+    })
+
+    it('keeps instruction markdown bullet lines within the 1,500-char monolith ceiling', () => {
+        const mdDir = path.resolve(process.cwd(), 'src/constants/instructions/markdown')
+        const violations: string[] = []
+        for (const file of fs.readdirSync(mdDir).filter((f) => f.endsWith('.md')).sort()) {
+            const lines = fs.readFileSync(path.join(mdDir, file), 'utf8').split(/\r?\n/)
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i] ?? ''
+                if (/^\s*[-*]\s+/.test(line) && line.length > 1500) {
+                    violations.push(`${file}:${String(i + 1)} (${String(line.length)} chars)`)
+                }
+            }
+        }
+        expect(violations).toEqual([])
     })
 })

@@ -16,6 +16,7 @@ import { METHOD_ALIASES } from './constants/method-aliases.js'
 import { applyArgInterceptions } from './param-normalizer.js'
 import { markFreshNormalizedRecord } from './api/key-normalizer.js'
 import { checkSerializedByteLimit } from './serialized-byte-bounds.js'
+import type { RpcLifecycleHooks } from './worker-sandbox-helpers.js'
 
 // [INVARIANT] Must stay in sync with worker `src/codemode/worker/execution-rpc-bridge.ts` (`MAX_CONCURRENT_RPC_CALLS`).
 export const MAX_CONCURRENT_RPC_CALLS = 32
@@ -241,7 +242,8 @@ export async function handleRpcRequest(
     hostPort: MessagePort,
     methodList: Record<string, string[] | ReadonlySet<string>>,
     configuredMaxToolInputElements?: number,
-    hostBaselineFlags?: HostBaselineRpcFlags
+    hostBaselineFlags?: HostBaselineRpcFlags,
+    rpcLifecycle?: RpcLifecycleHooks
 ): Promise<void> {
     if (typeof req !== 'object' || req === null || typeof req.id !== 'number') return
     const response: RpcResponse = { id: req.id }
@@ -264,12 +266,18 @@ export async function handleRpcRequest(
         }
         const target = resolveRpcTarget(req, apiBindings)
         if (isCallable(target)) {
-            const callFn = (): Promise<unknown> => Promise.resolve(target(...prepared.args))
-            const overrides = buildRpcOverrides(req, hostBaselineFlags)
-            response.result =
-                overrides !== undefined
-                    ? await runWithRpcExecutionOverrides(overrides, callFn)
-                    : await callFn()
+            const label = req.group === '_topLevel' ? req.method : `mj.${req.group}.${req.method}`
+            rpcLifecycle?.onStart(req.id, label)
+            try {
+                const callFn = (): Promise<unknown> => Promise.resolve(target(...prepared.args))
+                const overrides = buildRpcOverrides(req, hostBaselineFlags)
+                response.result =
+                    overrides !== undefined
+                        ? await runWithRpcExecutionOverrides(overrides, callFn)
+                        : await callFn()
+            } finally {
+                rpcLifecycle?.onEnd(req.id)
+            }
         } else {
             response.error = `Unknown method: ${req.group}.${req.method}`
         }
@@ -284,7 +292,8 @@ export function createHostRpcMessageHandler(
     hostPort: MessagePort,
     methodList: Record<string, string[] | ReadonlySet<string>>,
     configuredMaxToolInputElements?: number,
-    hostBaselineFlags?: HostBaselineRpcFlags
+    hostBaselineFlags?: HostBaselineRpcFlags,
+    rpcLifecycle?: RpcLifecycleHooks
 ): (msg: RpcRequest) => void {
     let inFlightCount = 0
     return (msg: RpcRequest): void => {
@@ -309,7 +318,8 @@ export function createHostRpcMessageHandler(
             hostPort,
             methodList,
             configuredMaxToolInputElements,
-            hostBaselineFlags
+            hostBaselineFlags,
+            rpcLifecycle
         )
             .catch((err: unknown) => {
                 safePostRpcResponse(hostPort, {

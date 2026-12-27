@@ -179,6 +179,35 @@ export function standardizeUsabilityPrompts(ctx) {
       );
     }
 
+    if (
+      (file === 'test-usability-search-core-part2.md' ||
+        file === 'test-usability-team-search-part1.md') &&
+      !updatedContent.includes('**Content Byte Budget (`max_content_bytes`)**')
+    ) {
+      updatedContent = updatedContent.replace(
+        '- Note any errors, exceptions, or unexpected behavior.',
+        `- **Content Byte Budget (\`max_content_bytes\`)**: Fuzz \`max_content_bytes\` bounds (\`50..150000\`, out-of-range/zero/non-integer rejection, and truncation metadata parity with \`compact: true\`).${eol}- Note any errors, exceptions, or unexpected behavior.`
+      );
+    }
+    if (
+      file === 'test-usability-git-analysis-part1.md' &&
+      !updatedContent.includes('**Downstream Impact (`include_downstream_impact` / `impacted_entries`)**')
+    ) {
+      updatedContent = updatedContent.replace(
+        '- Note any errors, exceptions, or unexpected behavior.',
+        `- **Downstream Impact (\`include_downstream_impact\` / \`impacted_entries\`)**: Fuzz \`include_downstream_impact\` (default \`false\`, non-boolean rejection, and workspace-isolated 1-hop \`impacted_entries\` cap when stale/invalidated anchors are found).${eol}- Note any errors, exceptions, or unexpected behavior.`
+      );
+    }
+    if (
+      file === 'test-usability-git-audit-trust.md' &&
+      !updatedContent.includes('**Model Provenance (`model` / `latest_model`)**')
+    ) {
+      updatedContent = updatedContent.replace(
+        '- Note any errors, exceptions, or unexpected behavior.',
+        `- **Model Provenance (\`model\` / \`latest_model\`)**: Fuzz optional \`model\` provenance on \`record_audit_run\` (length/control-char bounds, \`"<model>"\` and \`"<model> (<effort>)"\` formats) and verify \`by_audit_kind.*.latest_model\` surfaces on \`get_audit_trust\`.${eol}- Note any errors, exceptions, or unexpected behavior.`
+      );
+    }
+
     updatedContent = syncUsabilityVerificationBlock(ctx, updatedContent, file, eol);
     updatedContent = applySharedProjectParamFixes(updatedContent);
     updatedContent = fixHallucinations(updatedContent);

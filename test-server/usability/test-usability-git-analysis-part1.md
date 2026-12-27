@@ -21,6 +21,7 @@ Use the following tools in this test pass:
 - Try to execute MCP Prompts as if they were tools to verify that the server heals this.
 - For mutation/destructive tools, call them without expected constraints (like omitting `expected_version`) to test optimistic concurrency and explicit traps.
 - Do not try to bypass the sandbox, simply test the API surface.
+- **Downstream Impact (`include_downstream_impact` / `impacted_entries`)**: Fuzz `include_downstream_impact` (default `false`, non-boolean rejection, and workspace-isolated 1-hop `impacted_entries` cap when stale/invalidated anchors are found).
 - Note any errors, exceptions, or unexpected behavior.
 
 ## 2. Heal Phase

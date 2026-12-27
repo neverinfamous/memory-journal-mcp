@@ -48,6 +48,43 @@ export function resolveEffectiveSandboxTimeout(timeoutMs: number | undefined, de
         : Math.min(Math.max(1, Math.ceil(defaultMs)), 30000)
 }
 
+export interface InFlightRpcEntry {
+    label: string
+    startedAt: number
+}
+
+export interface RpcLifecycleHooks {
+    onStart: (id: number, label: string) => void
+    onEnd: (id: number) => void
+}
+
+const MAX_REPORTED_IN_FLIGHT_RPCS = 3
+
+/**
+ * Format a 30s Code Mode timeout error with the oldest active allowlisted RPC calls (if any).
+ * [BOUNDARY] Labels come strictly from allowlisted, callable `group.method` RPC dispatches.
+ */
+export function formatTimedOutExecutionError(
+    inFlightRpcs: ReadonlyMap<number, InFlightRpcEntry> | undefined,
+    nowMs: number
+): string {
+    let activeClause = 'No active RPC was in flight (script CPU/wait timeout).'
+    if (inFlightRpcs !== undefined && inFlightRpcs.size > 0) {
+        const sorted = [...inFlightRpcs.values()].sort((a, b) => a.startedAt - b.startedAt)
+        const shown = sorted.slice(0, MAX_REPORTED_IN_FLIGHT_RPCS).map((entry) => {
+            const elapsed = (nowMs - entry.startedAt) / 1000
+            const sec = Number.isFinite(elapsed) && elapsed >= 0 ? elapsed.toFixed(1) : '0.0'
+            return `${entry.label} (${sec}s)`
+        })
+        const overflow = sorted.length - shown.length
+        const suffix = overflow > 0 ? ` (+${String(overflow)} more)` : ''
+        activeClause = `Active RPC: ${shown.join(', ')}${suffix}.`
+    }
+    return sanitizeErrorForLogging(
+        `Code execution timed out (30s cap). ${activeClause} Single high-latency calls (e.g. cold-cache mj.git.getAuditTrust or git ancestry scans) or large multi-repo loops can exceed 30s — split independent calls across separate mj_execute_code invocations, or batch multi-repo loops with Promise.all in chunks of <= 16.`
+    )
+}
+
 export function sanitizeFailedSandboxResult(result: SandboxResult): void {
     if (result.success) return
     if (typeof result.error === 'string') result.error = sanitizeErrorForLogging(result.error)

@@ -20,9 +20,11 @@ import {
 } from './worker-rpc-handler.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import {
+    formatTimedOutExecutionError,
     resolveEffectiveMaxResultSize,
     resolveEffectiveSandboxTimeout,
     sanitizeFailedSandboxResult,
+    type InFlightRpcEntry,
     type WorkerDispatchParams,
 } from './worker-sandbox-helpers.js'
 
@@ -59,6 +61,7 @@ export class WorkerSandbox {
         startTime: number
         startRss: number
         rpcCalls: number
+        inFlightRpcs: Map<number, InFlightRpcEntry>
     } | null = null
     private executionId = 0
     private lastSentMethodListKey: string | null = null
@@ -241,7 +244,7 @@ export class WorkerSandbox {
         this.resetSentMetadata()
         if (this.currentExecution !== null && this.executionId === timedOutId) {
             this.handleWorkerDeath(
-                'Code execution timed out (30s cap). Single high-latency calls (e.g. cold-cache mj.git.getAuditTrust or git ancestry scans) or large multi-repo loops can exceed 30s — split independent calls across separate mj_execute_code invocations, or batch multi-repo loops with Promise.all in chunks of <= 16.',
+                formatTimedOutExecutionError(this.currentExecution.inFlightRpcs, performance.now()),
                 undefined,
                 true
             )
@@ -351,12 +354,23 @@ export class WorkerSandbox {
             ...(useTestDbMode === true ? { useTestDb: true } : {}),
             ...(interceptArgs ? { interceptArgs: true } : {}),
         }
+        const inFlightRpcs = this.currentExecution?.inFlightRpcs
         const innerHandler = createHostRpcMessageHandler(
             apiBindings,
             hostPort,
             methodSets,
             maxToolInputElements,
-            hostBaselineFlags
+            hostBaselineFlags,
+            inFlightRpcs !== undefined
+                ? {
+                      onStart: (id, label) => {
+                          inFlightRpcs.set(id, { label, startedAt: performance.now() })
+                      },
+                      onEnd: (id) => {
+                          inFlightRpcs.delete(id)
+                      },
+                  }
+                : undefined
         )
         hostPort.on('message', (msg: Parameters<typeof innerHandler>[0]) => {
             if (this.currentExecution !== null) {
@@ -433,7 +447,7 @@ export class WorkerSandbox {
                 }, effectiveTimeout)
                 timeoutHandle.unref()
 
-                this.currentExecution = { resolve, hostPort, startTime, startRss, timeoutHandle, rpcCalls: 0 }
+                this.currentExecution = { resolve, hostPort, startTime, startRss, timeoutHandle, rpcCalls: 0, inFlightRpcs: new Map() }
                 this.attachHostRpcHandler(hostPort, apiBindings, methodSets, modeFlags?.maxToolInputElements, readonlyMode, modeFlags?.dryRunMode, modeFlags?.useTestDbMode, modeFlags?.healingEnabled)
                 this.worker?.ref()
 

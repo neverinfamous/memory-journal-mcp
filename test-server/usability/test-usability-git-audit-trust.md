@@ -18,6 +18,7 @@ Use the following tools in this test pass:
 - Explicitly test alias mappings and case drift: camelCase/alias keys (`auditKind`, `headSha`, `passCount`, `scopePaths`, `openCounts`, `fixedCounts`, `entryId`, `workspaceId`, `projectNumber`, `model_id`/`modelId`, `auditedAt`, `medium` → `moderate`) on direct MCP calls, plus `scope`, `repo`, `repo_name`, and lowercase/underscore `audit_kind` normalization (which are healed on default direct MCP calls too via `staleness-repo-interceptions.ts` / `audit-trust-schemas.ts`), while short aliases (`kind`, `sha`, `commit`, `passes`) — or all healed aliases when `--no-agent-healing` is active — are expected to be rejected on direct MCP `.strict()` calls.
 - Probe monotonic outcome violations (`outcome: "converged"` with `pass_count: 1` or open findings; `outcome: "findings_open"` with zero open findings), cross-workspace/deleted `entry_id` references, `model` control-char/`>128`-char rejections, `get_audit_trust` `scope_paths` vs `paths`, and unsafe `scope_paths`/`paths` (`..`, UNC, ADS `:`, leading `/`).
 - Do not try to bypass the sandbox, simply test the API surface.
+- **Model Provenance (`model` / `latest_model`)**: Fuzz optional `model` provenance on `record_audit_run` (length/control-char bounds, `"<model>"` and `"<model> (<effort>)"` formats) and verify `by_audit_kind.*.latest_model` surfaces on `get_audit_trust`.
 - Note any errors, exceptions, or unexpected behavior.
 
 ## 2. Heal Phase
