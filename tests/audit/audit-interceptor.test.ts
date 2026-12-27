@@ -11,6 +11,8 @@ import { readFile, rm, mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { AuditLogger } from '../../src/audit/audit-logger.js'
 import { createAuditInterceptor } from '../../src/audit/interceptor.js'
+import { inspectToolResult } from '../../src/audit/audit-result-inspector.js'
+import { estimateOperationResultTokens } from '../../src/audit/audit-arg-scrubber.js'
 import type { AuditEntry, AuditConfig } from '../../src/audit/types.js'
 
 async function createTempDir(): Promise<string> {
@@ -241,5 +243,44 @@ describe('AuditInterceptor', () => {
         expect(entry.category).toBe('read')
         expect(entry.success).toBe(true)
         expect(entry.tokenEstimate).toBeGreaterThan(0)
+    })
+
+    it('should survive throwing _meta and metrics getters in inspectToolResult', () => {
+        const hostile: Record<string, unknown> = { success: true }
+        Object.defineProperty(hostile, '_meta', {
+            enumerable: true,
+            get() {
+                throw new Error('boom _meta')
+            },
+        })
+        Object.defineProperty(hostile, 'metrics', {
+            enumerable: true,
+            get() {
+                throw new Error('boom metrics')
+            },
+        })
+
+        const inspected = inspectToolResult(hostile, true, 'mj_execute_code')
+        expect(inspected).toEqual({ success: true })
+    })
+
+    it('should survive throwing contents and messages getters in estimateOperationResultTokens', () => {
+        const hostileContents: Record<string, unknown> = {}
+        Object.defineProperty(hostileContents, 'contents', {
+            enumerable: true,
+            get() {
+                throw new Error('boom contents')
+            },
+        })
+        const hostileMessages: Record<string, unknown> = {}
+        Object.defineProperty(hostileMessages, 'messages', {
+            enumerable: true,
+            get() {
+                throw new Error('boom messages')
+            },
+        })
+
+        expect(estimateOperationResultTokens(hostileContents, 'memory://test')).toBeUndefined()
+        expect(estimateOperationResultTokens(hostileMessages, 'test-prompt')).toBeUndefined()
     })
 })

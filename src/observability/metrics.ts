@@ -2,115 +2,53 @@
  * In-memory, Map-based accumulator for tool call telemetry (managed per server via `ServerRuntime.metrics`).
  */
 
-import { z } from 'zod'
 import { LatencyTracker } from './latency-tracker.js'
 import type { LatencyPercentiles } from './latency-tracker.js'
 import { logger } from '../utils/logger.js'
 import { createNullProtoRecord } from '../utils/type-guards.js'
 import { readMetricsSnapshotFile, writeMetricsSnapshotFile } from './metrics-persistence.js'
 import {
-    SandboxMetricsSnapshotSchema,
     SandboxMetricsTracker,
     type SandboxAuditMetrics,
     type SandboxMetricsSnapshot,
 } from './sandbox-metrics.js'
+import {
+    FORBIDDEN_KEYS,
+    MAX_DEPRECATION_WARNINGS,
+    MAX_METRIC_KEYS,
+    MetricsStateSchema,
+    normalizeResourceUri,
+    toIsoOrNull,
+    toResourceMetrics,
+    toToolMetrics,
+    type InternalResourceMetrics,
+    type InternalToolMetrics,
+    type MetricsSummary,
+    type ResourceCounters,
+    type ResourceMetrics,
+    type SystemMetrics,
+    type ToolCounters,
+    type ToolMetrics,
+} from './metrics-types.js'
 
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-
-const ToolMetricsSchema = z.object({
-    callCount: z.number().nonnegative(),
-    errorCount: z.number().nonnegative(),
-    totalDurationMs: z.number().nonnegative(),
-    totalInputTokens: z.number().nonnegative(),
-    totalOutputTokens: z.number().nonnegative(),
-    lastCalledAt: z.string().nullable(),
-})
-
-const ResourceMetricsSchema = z.object({
-    readCount: z.number().nonnegative(),
-    errorCount: z.number().nonnegative(),
-    lastReadAt: z.string().nullable(),
-})
-
-const MAX_METRIC_KEYS = 1000
-
-const MetricsStateSchema = z
-    .object({
-        toolData: z.array(z.tuple([z.string().max(256), ToolMetricsSchema])).max(MAX_METRIC_KEYS * 2).optional(),
-        resourceData: z.array(z.tuple([z.string().max(256), ResourceMetricsSchema])).max(MAX_METRIC_KEYS * 2).optional(),
-        userCounts: z.array(z.tuple([z.string().max(256), z.number().nonnegative()])).max(10001).optional(),
-        sandboxMetrics: SandboxMetricsSnapshotSchema.optional(),
-    })
-    .loose()
-
-export interface ToolMetrics {
-    callCount: number
-    errorCount: number
-    totalDurationMs: number
-    totalInputTokens: number
-    totalOutputTokens: number
-    lastCalledAt: string | null
-}
-
-export interface ResourceMetrics {
-    readCount: number
-    errorCount: number
-    lastReadAt: string | null
-}
-
-export interface MetricsSummary {
-    totalCalls: number
-    totalErrors: number
-    totalDurationMs: number
-    totalInputTokens: number
-    totalOutputTokens: number
-    totalResourceReads: number
-    upSince: string
-    toolBreakdown: Record<string, ToolMetrics>
-    resourceBreakdown: Record<string, ResourceMetrics>
-}
-
-export interface SystemMetrics {
-    upSince: string
-    uptimeSeconds: number
-    processMemoryMb: number
-    nodeVersion: string
-    platform: string
-}
-
-const MAX_DEPRECATION_WARNINGS = 500
-
-function normalizeResourceUri(uri: string): string {
-    const queryIdx = uri.indexOf('?')
-    const hashIdx = uri.indexOf('#')
-    if (queryIdx === -1 && hashIdx === -1) return uri
-    const cutIdx =
-        queryIdx === -1 ? hashIdx : hashIdx === -1 ? queryIdx : Math.min(queryIdx, hashIdx)
-    return uri.slice(0, cutIdx)
-}
-
-export interface ToolCounters {
-    callCount: number; errorCount: number; totalDurationMs: number; totalInputTokens: number; totalOutputTokens: number
-}
-export interface ResourceCounters { readCount: number; errorCount: number }
-interface InternalToolMetrics extends ToolCounters { lastCalledAtMs: number | null }
-interface InternalResourceMetrics extends ResourceCounters { lastReadAtMs: number | null }
-
-const toIsoOrNull = (ms: number | null): string | null => (ms !== null ? new Date(ms).toISOString() : null)
-const toToolMetrics = (m: InternalToolMetrics): ToolMetrics => ({
-    callCount: m.callCount, errorCount: m.errorCount, totalDurationMs: m.totalDurationMs,
-    totalInputTokens: m.totalInputTokens, totalOutputTokens: m.totalOutputTokens, lastCalledAt: toIsoOrNull(m.lastCalledAtMs),
-})
-const toResourceMetrics = (m: InternalResourceMetrics): ResourceMetrics => ({
-    readCount: m.readCount, errorCount: m.errorCount, lastReadAt: toIsoOrNull(m.lastReadAtMs),
-})
+export type {
+    ToolMetrics,
+    ResourceMetrics,
+    MetricsSummary,
+    SystemMetrics,
+    ToolCounters,
+    ResourceCounters,
+} from './metrics-types.js'
 
 export class MetricsAccumulator {
     private readonly toolData = new Map<string, InternalToolMetrics>()
     private readonly resourceData = new Map<string, InternalResourceMetrics>()
+    private readonly userCounts = new Map<string, number>()
     private readonly deprecationWarnings = new Set<string>()
     private readonly latencyTracker: LatencyTracker
     private readonly sandboxMetrics = new SandboxMetricsTracker()
+    private inFlightSave: Promise<void> | null = null
+    private readonly pendingSavePaths = new Set<string>()
     readonly upSince: string = new Date().toISOString()
     private readonly startTime: number = Date.now()
 
@@ -164,7 +102,10 @@ export class MetricsAccumulator {
         const dMs = Number.isFinite(opts.durationMs) && opts.durationMs >= 0 ? opts.durationMs : 0
         const inTok = Number.isFinite(opts.inputTokens) && opts.inputTokens >= 0 ? opts.inputTokens : 0
         const outTok = Number.isFinite(opts.outputTokens) && opts.outputTokens >= 0 ? opts.outputTokens : 0
-        m.callCount++; m.totalDurationMs += dMs; m.totalInputTokens += inTok; m.totalOutputTokens += outTok
+        m.callCount++
+        m.totalDurationMs += dMs
+        m.totalInputTokens += inTok
+        m.totalOutputTokens += outTok
         if (opts.isError) m.errorCount++
         m.lastCalledAtMs = Date.now()
         this.latencyTracker.record(metricKey, dMs)
@@ -312,10 +253,6 @@ export class MetricsAccumulator {
         return out
     }
 
-    private readonly userCounts = new Map<string, number>()
-    private inFlightSave: Promise<void> | null = null
-    private readonly pendingSavePaths = new Set<string>()
-
     /** Record host-sanitized Code Mode sandbox execution telemetry. */
     recordSandboxExecution(metrics: SandboxAuditMetrics): void {
         this.sandboxMetrics.record(metrics)
@@ -460,8 +397,16 @@ export class MetricsAccumulator {
     }
 
     private async saveSnapshotSafe(path: string): Promise<void> {
-        try { await writeMetricsSnapshotFile(path, this.exportState()); logger.debug('Metrics saved to disk', { module: 'Metrics', path }) }
-        catch (error) { logger.error('Failed to save metrics to disk', { module: 'Metrics', error: String(error), path }) }
+        try {
+            await writeMetricsSnapshotFile(path, this.exportState())
+            logger.debug('Metrics saved to disk', { module: 'Metrics', path })
+        } catch (error) {
+            logger.error('Failed to save metrics to disk', {
+                module: 'Metrics',
+                error: String(error),
+                path,
+            })
+        }
     }
 
     private async drainPendingSaves(): Promise<void> {

@@ -16,6 +16,7 @@ import { readFile, rm, mkdtemp, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AuditLogger } from '../../src/audit/audit-logger.js'
+import { rotateAuditLogFiles } from '../../src/audit/audit-file-helpers.js'
 import { logger as appLogger } from '../../src/utils/logger.js'
 import type { AuditEntry, AuditConfig } from '../../src/audit/types.js'
 
@@ -432,6 +433,25 @@ describe('AuditLogger', () => {
             const logger = new AuditLogger({ ...enabledConfig(dir), logPath: dir })
             const result = await logger.recent()
             expect(result).toEqual([])
+            await logger.close()
+        })
+
+        it('should skip rotation when maxSizeBytes is negative or NaN', async () => {
+            const logPath = join(dir, 'audit-neg.jsonl')
+            await writeFile(logPath, `${JSON.stringify(fakeEntry())}\n`, 'utf-8')
+
+            expect(await rotateAuditLogFiles(logPath, -1, 5)).toBeNull()
+            expect(await rotateAuditLogFiles(logPath, Number.NaN, 5)).toBeNull()
+            await expect(stat(`${logPath}.1`)).rejects.toThrow()
+
+            const logger = new AuditLogger({
+                ...enabledConfig(dir),
+                logPath,
+                maxSizeBytes: -100,
+            })
+            logger.log(fakeEntry())
+            await logger.flush()
+            await expect(stat(`${logPath}.1`)).rejects.toThrow()
             await logger.close()
         })
 

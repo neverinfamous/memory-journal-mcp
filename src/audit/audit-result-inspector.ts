@@ -48,17 +48,31 @@ export function inspectToolResult(
 
     // Compute token estimate from result (uses WeakMap cache when metrics interceptor already computed it)
     if (computeTokens) {
-        if (typeof result === 'object' && result !== null) {
-            tokenEstimate = estimatePayloadTokens(result)
-        } else if (typeof result === 'string') {
-            tokenEstimate = estimateTokens(result, 'prose')
+        try {
+            if (typeof result === 'object' && result !== null) {
+                tokenEstimate = estimatePayloadTokens(result)
+            } else if (typeof result === 'string') {
+                tokenEstimate = estimateTokens(result, 'prose')
+            }
+        } catch (err: unknown) {
+            logger.debug('Tool result token estimation threw during audit inspection', {
+                module: 'Audit',
+                error: scrubBoundedLogString(err instanceof Error ? err.message : String(err), sanitizeErrorForLogging),
+            })
         }
     }
 
-    const sandboxMetrics =
-        toolName !== undefined && isExecuteCodeAuditToolName(toolName)
-            ? extractSandboxMetricsFromResult(result)
-            : undefined
+    let sandboxMetrics: SandboxAuditMetrics | undefined
+    if (toolName !== undefined && isExecuteCodeAuditToolName(toolName)) {
+        try {
+            sandboxMetrics = extractSandboxMetricsFromResult(result)
+        } catch (err: unknown) {
+            logger.debug('Sandbox metrics extraction threw during audit inspection', {
+                module: 'Audit',
+                error: scrubBoundedLogString(err instanceof Error ? err.message : String(err), sanitizeErrorForLogging),
+            })
+        }
+    }
 
     return {
         success,

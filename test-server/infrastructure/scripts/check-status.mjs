@@ -282,6 +282,11 @@ if (promStatus.ok) {
             });
             if (targetsRes.ok) {
                 payload = await targetsRes.json();
+            } else {
+                console.log(
+                    `⚠️ ${'Prometheus Targets'.padEnd(24)} : HTTP ${targetsRes.status} querying /api/v1/targets`
+                );
+                allUp = false;
             }
         } else {
             const raw = execDocker(
@@ -290,14 +295,24 @@ if (promStatus.ok) {
             );
             if (raw) {
                 payload = JSON.parse(raw);
+            } else {
+                console.log(
+                    `⚠️ ${'Prometheus Targets'.padEnd(24)} : Failed to query /api/v1/targets via container fallback`
+                );
+                allUp = false;
             }
         }
         if (payload) {
             const activeTargets = payload?.data?.activeTargets || [];
             const downTargets = activeTargets.filter((t) => t.health !== 'up');
-            if (activeTargets.length > 0 && downTargets.length === 0) {
+            if (activeTargets.length === 0) {
+                console.log(
+                    `⚠️ ${'Prometheus Targets'.padEnd(24)} : No active scrape targets configured`
+                );
+                allUp = false;
+            } else if (downTargets.length === 0) {
                 console.log(`✅ ${'Prometheus Targets'.padEnd(24)} : ${activeTargets.length} target(s) all UP`);
-            } else if (downTargets.length > 0) {
+            } else {
                 console.log(
                     `⚠️ ${'Prometheus Targets'.padEnd(24)} : ${downTargets.length}/${activeTargets.length} DOWN (${downTargets.map((t) => t.lastError || t.labels?.job).join('; ')})`
                 );

@@ -292,31 +292,20 @@ function resolveAuditOperationCategory(
     return resolveResourceAuditCategory(target, operationType)
 }
 
-function resolveAuditOperationScope(
+function mergeResourceOperationScope(
     target: string,
-    operationType: 'resource' | 'prompt',
+    optWsClass: ReturnType<typeof classifyAuditWorkspaceString> | undefined,
+    effectiveOptWs: string | undefined,
+    hasOptProj: boolean,
+    effectiveOptProj: number | undefined,
     reqCtx: ReturnType<typeof getRequestContext>,
-    options?: AuditOperationOptions
+    runtime?: object | null
 ): AuditScopeMetadata {
-    const optWsClass =
-        options?.workspaceId !== undefined
-            ? classifyAuditWorkspaceString(options.workspaceId)
-            : undefined
-    const effectiveOptWs =
-        optWsClass !== undefined && typeof optWsClass === 'object' ? optWsClass.workspaceId : undefined
-    const hasOptProj = options !== undefined && Object.hasOwn(options, 'projectNumber') && options.projectNumber !== undefined
-    const effectiveOptProj = hasOptProj ? parsePositiveProjectNumber(options.projectNumber) : undefined
-    const optInvalidProj = hasOptProj && effectiveOptProj === undefined
-    if (operationType === 'prompt') {
-        return {
-            ...(effectiveOptWs !== undefined ? { workspaceId: effectiveOptWs } : {}),
-            ...(effectiveOptProj !== undefined ? { projectNumber: effectiveOptProj } : {}),
-        }
-    }
     const uriDetails = extractAuditScopeFromUriDetails(target)
     const uriScope = uriDetails.scope
     const uriWildcard = uriDetails.explicitWildcardWorkspace
     const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
+    const optInvalidProj = hasOptProj && effectiveOptProj === undefined
     const optInvalidWs = optWsClass === 'invalid' || optWsClass === 'blank'
     const wildcardWs = optWsClass !== undefined ? optWsClass === 'wildcard' : uriWildcard
     const canInheritUriWs =
@@ -361,7 +350,38 @@ function resolveAuditOperationScope(
         (!hasOptProj &&
             !wildcardWs &&
             (optWsClass === undefined ? uriSuppress : uriDetails.explicitInvalidProject))
-    return applyActiveSessionScopeFallback(merged, reqCtx, wildcardWs, options?.runtime, suppressFallback)
+    return applyActiveSessionScopeFallback(merged, reqCtx, wildcardWs, runtime, suppressFallback)
+}
+
+function resolveAuditOperationScope(
+    target: string,
+    operationType: 'resource' | 'prompt',
+    reqCtx: ReturnType<typeof getRequestContext>,
+    options?: AuditOperationOptions
+): AuditScopeMetadata {
+    const optWsClass =
+        options?.workspaceId !== undefined
+            ? classifyAuditWorkspaceString(options.workspaceId)
+            : undefined
+    const effectiveOptWs =
+        optWsClass !== undefined && typeof optWsClass === 'object' ? optWsClass.workspaceId : undefined
+    const hasOptProj = options !== undefined && Object.hasOwn(options, 'projectNumber') && options.projectNumber !== undefined
+    const effectiveOptProj = hasOptProj ? parsePositiveProjectNumber(options.projectNumber) : undefined
+    if (operationType === 'prompt') {
+        return {
+            ...(effectiveOptWs !== undefined ? { workspaceId: effectiveOptWs } : {}),
+            ...(effectiveOptProj !== undefined ? { projectNumber: effectiveOptProj } : {}),
+        }
+    }
+    return mergeResourceOperationScope(
+        target,
+        optWsClass,
+        effectiveOptWs,
+        hasOptProj,
+        effectiveOptProj,
+        reqCtx,
+        options?.runtime
+    )
 }
 
 /**

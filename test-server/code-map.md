@@ -31,7 +31,7 @@ flowchart TD
     Ctx --> CallInt["src/server/mcp-server/tool-registration/call-interceptor.ts: arg normalization & -32602 catch"]
     Reg --> CallInt
     CallInt --> Guards["src/handlers/tools/call-guards.ts: 25k input cap, tool-filter & maintenance lock"]
-    Guards --> Audit["src/audit/interceptor.ts & src/observability/interceptor.ts: JSONL audit & OTel metrics"]
+    Guards --> Audit["src/audit/interceptor.ts & src/observability/interceptor.ts: JSONL audit & Prometheus metrics"]
     Audit --> ToolH["src/handlers/tools/: healAgentHallucinations -> strictSchema.parse -> formatHandlerError"]
     Audit --> CM["src/handlers/tools/codemode/handler.ts: mj_execute_code"]
     CM --> Pool["src/codemode/worker-sandbox-pool.ts <-> src/codemode/worker-script.ts: MessagePort RPC (32 cap)"]
@@ -390,6 +390,7 @@ src/
 ├── observability/                        # In-memory tool call metrics & Prometheus telemetry
 │   ├── index.ts                          # Barrel — exports MetricsAccumulator + runtime metrics helpers
 │   ├── metrics.ts                        # MetricsAccumulator — per-tool counts, durations, token estimates, percentiles
+│   ├── metrics-types.ts                  # Zod snapshot schemas, metric interfaces, and URI/counter normalization helpers
 │   ├── metrics-persistence.ts            # Atomic 0o600 symlink-safe metrics snapshot persistence
 │   ├── metrics-server.ts                 # Optional HTTP metrics exposition server
 │   ├── prometheus-formatter.ts           # Prometheus text exposition formatter
@@ -408,6 +409,7 @@ src/
 │   ├── audit-codemode-scope.ts     # Outer mj_execute_code repo/project alias & container audit scope extraction
 │   ├── audit-entry-serializer.ts   # JSONL audit record serialization helpers
 │   ├── audit-file-helpers.ts       # Symlink-safe file ops, backward-seek search & rotation helpers
+│   ├── audit-tool-scope.ts         # Tool-call memory:// URI extraction & URI-vs-arg audit scope reconciliation
 │   ├── audit-filter-helpers.ts     # Pre-compiled JSONL audit search filter matching
 │   ├── audit-line-parser.ts        # Safe JSONL audit line parsing helpers
 │   ├── audit-prompt-codemode-scope.ts # MCP prompt dispatch & target/topic audit scope attribution

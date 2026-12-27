@@ -6,6 +6,7 @@ import {
     isCrossRealmDate,
     isCrossRealmError,
     redactUrlPassword,
+    scrubBoundedLogString,
     tryResolveToJson,
 } from '../utils/sanitize-value-helpers.js'
 
@@ -307,15 +308,18 @@ function estimateEnvelopeTextTokens(result: unknown): number | undefined {
 /** Estimate token count for resource/prompt operation audit records, avoiding full JSON stringification on envelopes. */
 export function estimateOperationResultTokens(result: unknown, name: string): number | undefined {
     if (typeof result === 'object' && result !== null) {
-        const fastTokens = estimateEnvelopeTextTokens(result)
-        if (fastTokens !== undefined) return fastTokens
         try {
+            const fastTokens = estimateEnvelopeTextTokens(result)
+            if (fastTokens !== undefined) return fastTokens
             return estimatePayloadTokens(result)
         } catch (serializeError) {
             logger.debug('Token estimate skipped: result is not serializable', {
                 module: 'Audit',
-                tool: name,
-                error: serializeError instanceof Error ? serializeError.message : String(serializeError),
+                tool: scrubBoundedLogString(name, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
+                error: scrubBoundedLogString(
+                    serializeError instanceof Error ? serializeError.message : String(serializeError),
+                    sanitizeErrorForLogging
+                ),
             })
             return undefined
         }

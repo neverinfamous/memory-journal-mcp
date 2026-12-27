@@ -357,6 +357,43 @@ function computeBatchExplicitFlags(
     return { hasExplicitWs, hasExplicitProj, hasExplicitInvalidWs }
 }
 
+function applyBatchScopeReconciliation(
+    base: {
+        workspaceId: string | undefined
+        projectNumber: number | undefined
+        explicitWildcardWorkspace: boolean
+    },
+    isCodeTool: boolean,
+    codeScope: ReturnType<typeof extractExecuteCodeAuditScope> | undefined,
+    wsClass: ReturnType<typeof resolveToolArgClasses>['wsClass'],
+    projClass: ReturnType<typeof resolveToolArgClasses>['projClass'],
+    batchScope: ReturnType<typeof extractBatchArgsScope>
+): {
+    workspaceId: string | undefined
+    projectNumber: number | undefined
+    explicitWildcardWorkspace: boolean
+    suppressBatchFallback: boolean
+} {
+    const reconciled = reconcileTopAndBatchAuditScope({
+        workspaceId: base.workspaceId,
+        projectNumber: base.projectNumber,
+        explicitWildcardWorkspace: base.explicitWildcardWorkspace,
+        explicitZeroProject: isCodeTool
+            ? codeScope?.hasExplicitProj === true && base.projectNumber === undefined
+            : projClass.kind === 'invalid',
+        explicitInvalidWorkspace: isCodeTool
+            ? codeScope?.hasExplicitInvalidWs === true
+            : wsClass.kind === 'blank' || wsClass.kind === 'invalid',
+        batchScope,
+    })
+    return {
+        workspaceId: reconciled.workspaceId,
+        projectNumber: reconciled.projectNumber,
+        explicitWildcardWorkspace: reconciled.explicitWildcardWorkspace,
+        suppressBatchFallback: reconciled.suppressBatchFallback,
+    }
+}
+
 /** Single-pass extraction of tool-arg scope metadata and explicit-presence flags for URI reconciliation. */
 export function extractToolArgAuditScopeSummary(
     rec: Record<string, unknown>,
@@ -375,20 +412,21 @@ export function extractToolArgAuditScopeSummary(
         hasBatch,
         isNamedProjCall
     )
-    let workspaceId = isCodeTool
-        ? codeScope?.workspaceId
-        : wsClass.kind === 'valid'
-          ? wsClass.workspaceId
-          : undefined
-    let projectNumber = isCodeTool
-        ? codeScope?.projectNumber
-        : projClass.kind === 'valid'
-          ? projClass.projectNumber
-          : undefined
-    let explicitWildcardWorkspace = isCodeTool
-        ? codeScope?.explicitWildcardWorkspace === true
-        : wsClass.kind === 'wildcard'
-    let suppressBatchFallback = false
+    const base = {
+        workspaceId: isCodeTool
+            ? codeScope?.workspaceId
+            : wsClass.kind === 'valid'
+              ? wsClass.workspaceId
+              : undefined,
+        projectNumber: isCodeTool
+            ? codeScope?.projectNumber
+            : projClass.kind === 'valid'
+              ? projClass.projectNumber
+              : undefined,
+        explicitWildcardWorkspace: isCodeTool
+            ? codeScope?.explicitWildcardWorkspace === true
+            : wsClass.kind === 'wildcard',
+    }
     const hasOverlongWs =
         (wsClass.kind === 'valid' && wsClass.overlong === true) ||
         codeScope?.hasOverlongWs === true
@@ -400,37 +438,22 @@ export function extractToolArgAuditScopeSummary(
         batchScope,
         hasBatch
     )
-    if (hasBatch) {
-        const reconciled = reconcileTopAndBatchAuditScope({
-            workspaceId,
-            projectNumber,
-            explicitWildcardWorkspace,
-            explicitZeroProject: isCodeTool
-                ? codeScope?.hasExplicitProj === true && projectNumber === undefined
-                : projClass.kind === 'invalid',
-            explicitInvalidWorkspace: isCodeTool
-                ? codeScope?.hasExplicitInvalidWs === true
-                : wsClass.kind === 'blank' || wsClass.kind === 'invalid',
-            batchScope,
-        })
-        workspaceId = reconciled.workspaceId
-        projectNumber = reconciled.projectNumber
-        explicitWildcardWorkspace = reconciled.explicitWildcardWorkspace
-        suppressBatchFallback = reconciled.suppressBatchFallback
-    }
+    const resolved = hasBatch
+        ? applyBatchScopeReconciliation(base, isCodeTool, codeScope, wsClass, projClass, batchScope)
+        : { ...base, suppressBatchFallback: false }
     return {
         argScope: {
-            ...(workspaceId !== undefined ? { workspaceId } : {}),
-            ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...(resolved.workspaceId !== undefined ? { workspaceId: resolved.workspaceId } : {}),
+            ...(resolved.projectNumber !== undefined ? { projectNumber: resolved.projectNumber } : {}),
         },
         batchScope,
         hasBatch,
-        suppressBatchFallback,
+        suppressBatchFallback: resolved.suppressBatchFallback,
         isNamedProjCall,
         hasOverlongWs,
         hasExplicitInvalidWs,
         hasExplicitWs,
-        hasExplicitWildcard: explicitWildcardWorkspace,
+        hasExplicitWildcard: resolved.explicitWildcardWorkspace,
         hasExplicitProj,
     }
 }

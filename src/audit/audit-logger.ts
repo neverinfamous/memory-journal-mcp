@@ -330,7 +330,13 @@ export class AuditLogger {
      * Rotation failure is non-fatal — audit must not block tool execution.
      */
     private async rotateIfNeeded(): Promise<void> {
-        if (this.stderrMode || !this.config.maxSizeBytes) return
+        if (
+            this.stderrMode ||
+            !Number.isFinite(this.config.maxSizeBytes) ||
+            this.config.maxSizeBytes <= 0
+        ) {
+            return
+        }
         if (this.approxSizeBytes !== null && this.approxSizeBytes < this.config.maxSizeBytes) {
             return
         }
