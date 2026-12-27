@@ -6,7 +6,16 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { getPrompt } from '../../src/handlers/prompts/index.js'
 import { buildAuditLanguageSection } from '../../src/handlers/prompts/language-profiles/index.js'
-import { formatAutoPruneScopeArg } from '../../src/handlers/prompts/optimizer-snippets.js'
+import {
+    buildOptimizeStandardsAndScripts as buildStandardsFromReexport,
+    buildOptimizeWorkflowBody as buildWorkflowFromReexport,
+    formatAutoPruneScopeArg,
+} from '../../src/handlers/prompts/optimizer-snippets.js'
+import {
+    buildOptimizeStandardsAndScripts,
+    buildOptimizeWorkflowBody,
+} from '../../src/handlers/prompts/optimizer-workflow-sections.js'
+import { sanitizeErrorEchoToken } from '../../src/handlers/resources/fencing-helpers.js'
 import { buildPriorAuditSection, planReviewArgsSchema } from '../../src/handlers/prompts/adversarial-helpers.js'
 import { readResource } from '../../src/handlers/resources/index.js'
 import { ValidationError } from '../../src/types/errors.js'
@@ -293,5 +302,25 @@ describe('prompt-resource-audit regression fixes', () => {
         const netText = netRes.messages[0]?.content.text ?? ''
         expect(netText).toContain('| 1 | alpha | <registered> |')
         expect(netText).not.toContain('/tmp/weird')
+    })
+
+    it('sanitizeErrorEchoToken strips control chars, neutralizes quotes/angles, preserves *, and caps <= 128', () => {
+        expect(sanitizeErrorEchoToken('*')).toBe('*')
+        expect(sanitizeErrorEchoToken('bad\r\n"token"\'`<tag>')).toBe('bad _token____tag_')
+        expect(sanitizeErrorEchoToken('x'.repeat(200), 200).length).toBe(128)
+    })
+
+    it('rejects wildcard * explicitly on memory://help/audit/* and memory://actions/recent/*', async () => {
+        await expect(readResource('memory://help/audit/*', db)).rejects.toThrow(
+            /Wildcard "\*" is not supported for memory:\/\/help\/audit\/\{lang\}\./
+        )
+        await expect(readResource('memory://actions/recent/*', db)).rejects.toThrow(
+            /Wildcard "\*" is not supported for memory:\/\/actions\/recent\/\{\+repo\}\./
+        )
+    })
+
+    it('re-exports optimizer workflow builders cleanly from optimizer-snippets.ts', () => {
+        expect(buildWorkflowFromReexport).toBe(buildOptimizeWorkflowBody)
+        expect(buildStandardsFromReexport).toBe(buildOptimizeStandardsAndScripts)
     })
 })

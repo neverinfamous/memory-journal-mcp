@@ -178,7 +178,7 @@ memory-journal-mcp/
 │   ├── database/ (124 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (22 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (319 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (320 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (9 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (31 files)                   # MCP server factory, briefing, and capability wiring

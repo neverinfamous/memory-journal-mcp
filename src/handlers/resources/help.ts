@@ -19,7 +19,7 @@ import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { getAllToolNames, getToolGroup, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
-import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
+import { sanitizeErrorEchoToken } from './fencing-helpers.js'
 import {
     getBaseUri,
     safeDecodeUriSegment,
@@ -224,7 +224,7 @@ function throwUnknownHelpGroupError(
     const prefix =
         groupName === '*'
             ? 'Wildcard "*" is not supported for memory://help/{group}.'
-            : `Group "${sanitizeDisplayIdentifier(groupName, 64)}" not found.`
+            : `Group "${sanitizeErrorEchoToken(groupName, 64)}" not found.`
     throw new ProtocolError(
         ProtocolErrorCode.InvalidParams,
         `${prefix}${availableGroupsHint} Static help: ${staticKeys.join(', ')}.`
@@ -311,9 +311,13 @@ function handleHelpAuditLanguageResource(uri: string): ResourceResult {
     const profile = canonical !== undefined ? LANGUAGE_PROFILE_MAP.get(canonical) : undefined
 
     if (profile === undefined) {
+        const prefix =
+            rawLang === '*'
+                ? 'Wildcard "*" is not supported for memory://help/audit/{lang}.'
+                : `Audit language "${sanitizeErrorEchoToken(rawLang ?? '', 64)}" not found.`
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            `Audit language "${sanitizeDisplayIdentifier(rawLang ?? '', 64)}" not found. Supported languages: ${CONCRETE_AUDIT_LANGUAGES.join(', ')}.`
+            `${prefix} Supported languages: ${CONCRETE_AUDIT_LANGUAGES.join(', ')}.`
         )
     }
     return { data: profile.fullMarkdown, mimeType: 'text/markdown' }

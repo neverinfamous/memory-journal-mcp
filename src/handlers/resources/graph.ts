@@ -107,6 +107,12 @@ function parseRecentActionsTargetRepo(uri: string): string | undefined {
             'Repository name exceeds maximum length of 255 characters for memory://actions/recent/{+repo}.'
         )
     }
+    if (decodedActionRepo?.trim() === '*') {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Wildcard "*" is not supported for memory://actions/recent/{+repo}.'
+        )
+    }
     if (
         decodedActionRepo !== undefined &&
         (isForbiddenProjectKey(decodedActionRepo) || hasInvalidRepoPathSegments(decodedActionRepo))

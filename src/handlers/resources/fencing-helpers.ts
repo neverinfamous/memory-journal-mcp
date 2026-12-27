@@ -121,6 +121,44 @@ export function sanitizeDisplayIdentifier(value: string, maxLen = 128): string {
     return value.replace(/[^A-Za-z0-9._\-/@]/g, '_').slice(0, maxLen)
 }
 
+/**
+ * Sanitize user-supplied URI/token values echoed inside plain-text JSON-RPC error messages.
+ * Unlike `sanitizeDisplayIdentifier` (for markdown/YAML headings), this preserves harmless
+ * literal tokens such as `*` while neutralizing control chars, line separators, quotes,
+ * backticks, and angle brackets, capped at `<= 128` characters.
+ */
+export function sanitizeErrorEchoToken(value: string, maxLen = 64): string {
+    if (Number.isNaN(maxLen)) return ''
+    const cap = Math.min(Math.max(Math.floor(maxLen), 0), 128)
+    if (cap === 0 || value.length === 0) return ''
+    let out = ''
+    let pendingSpace = false
+    for (let i = 0; i < value.length && out.length < cap; i++) {
+        const code = value.charCodeAt(i)
+        if (code === 0x0d || code === 0x0a || code === 0x2028 || code === 0x2029) {
+            pendingSpace = true
+            continue
+        }
+        if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+            continue
+        }
+        if (pendingSpace) {
+            out += ' '
+            pendingSpace = false
+            if (out.length >= cap) break
+        }
+        if (code === 0x22 || code === 0x27 || code === 0x60 || code === 0x3c || code === 0x3e) {
+            out += '_'
+        } else {
+            out += value[i] ?? ''
+        }
+    }
+    if (pendingSpace && out.length < cap) {
+        out += ' '
+    }
+    return out
+}
+
 /** Separator between items sharing one inline fence (cannot collide with markdown table syntax). */
 export const UNTRUSTED_LIST_SEPARATOR = ' ¦ '
 
