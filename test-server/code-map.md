@@ -180,7 +180,8 @@ src/
 │   ├── path-safety-async.ts              # Async symlink/containment path safety helpers
 │   ├── progress-utils.ts                 # MCP progress notification helpers (ProgressContext)
 │   ├── audit-profile-guards.ts           # Audit matcher & profile validation, equality & cache-key helpers
-│   ├── project-registry-guards.ts        # Project registry path & key security validation
+│   ├── project-path-guards.ts            # Pure directory path validation guards for project roots
+│   ├── project-registry-guards.ts        # Project registry key, merge & network-filter security validation
 │   ├── query-helpers.ts                  # coerceLimit(), buildLimitClause(), DEFAULT_QUERY_LIMIT
 │   ├── registry-config-file.ts           # Registry config file load/persist helpers
 │   ├── request-context.ts                # AsyncLocalStorage request context (including per-request fenceNonce)
@@ -541,6 +542,7 @@ src/
     │   │   ├── project-tools.ts          # Project registry CRUD handlers
     │   │   ├── project-mutation-helpers.ts # Registered-project mutation & conflict-check helpers
     │   │   ├── project-registry-merge.ts # Precedence-preserving registry merge, validation & path redaction helpers
+    │   │   ├── project-validation-helpers.ts # Project registry error builders, profile/matcher validators & parsers
     │   │   ├── project-read-tools.ts     # list_projects, get_project & registry defaults helpers
     │   │   ├── misc-tools.ts             # Misc admin tools (merge_tags, search_audit_log)
     │   │   ├── vector-tools.ts           # Vector admin tools (rebuild_vector_index, add_to_vector_index)
