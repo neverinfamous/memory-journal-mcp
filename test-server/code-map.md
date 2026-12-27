@@ -471,7 +471,7 @@ src/
     │   ├── git.ts                        # Git History tool group (commit history, release info, changelog, staleness, audit-driven trust)
     │   ├── audit-trust.ts                # record_audit_run, get_audit_trust & list_audit_runs MCP tool handlers
     │   ├── audit-trust-critical-helpers.ts # Acyclic leaf helpers for rename walkback, Critical-blocker supersession & kind stats
-    │   ├── audit-trust-builtin-matchers.ts # Pure built-in domain path matchers (11 built-ins incl. doc-audit, dynamic-test, test-audit, fuzz-test)
+    │   ├── audit-trust-builtin-matchers.ts # Pure built-in domain path matchers (11 built-ins: doc-audit + 10 KNOWN_DOMAIN_AUDIT_SET slugs)
     │   ├── audit-trust-domain-matchers.ts # Domain touch matchers, file-target resolvers & supplementary slot scoring
     │   ├── audit-trust-git.ts            # Single-pass 501-commit SHA-ancestry scanner, rename tracker & git ls-tree new-file guard
     │   ├── audit-trust-git-trees.ts      # Narrow cat-file --batch-check & full-tree snapshot population helpers
@@ -936,7 +936,7 @@ catch (error) {
 
 ---
 
-## ⚠️ CRITICAL: SDK Input Schema Validation (Read This First)
+## SDK Input Schema Validation
 
 **If you see a raw MCP `-32602` error from the SDK, the problem is ALWAYS in our schema definition. It is NEVER an Antigravity/client issue.**
 

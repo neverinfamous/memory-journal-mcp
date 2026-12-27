@@ -41,7 +41,10 @@ function hydratePersonalMirrorCandidates(
     let hasUnstampedTeamRow = false
     for (const e of teamCandidates) {
         const explicitOrigin =
-            'originPersonalId' in e && typeof e.originPersonalId === 'number'
+            'originPersonalId' in e &&
+            typeof e.originPersonalId === 'number' &&
+            Number.isSafeInteger(e.originPersonalId) &&
+            e.originPersonalId > 0
                 ? e.originPersonalId
                 : undefined
         const originId = origins?.get(e.id) ?? explicitOrigin
@@ -136,7 +139,10 @@ function fetchDistinctTeamBriefingEntries(
 
     return teamCandidates.filter((e) => {
         const explicitOrigin =
-            'originPersonalId' in e && typeof e.originPersonalId === 'number'
+            'originPersonalId' in e &&
+            typeof e.originPersonalId === 'number' &&
+            Number.isSafeInteger(e.originPersonalId) &&
+            e.originPersonalId > 0
                 ? e.originPersonalId
                 : undefined
         const originId = origins?.get(e.id) ?? explicitOrigin
