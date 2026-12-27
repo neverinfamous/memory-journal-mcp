@@ -23,7 +23,7 @@ import {
 } from '../../../utils/project-registry-guards.js'
 export { mergeLiveAndDiskRegistry }
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
-import { createNullProtoRecord } from '../../../utils/type-guards.js'
+import { PROTOTYPE_POLLUTION_KEYS, createNullProtoRecord } from '../../../utils/type-guards.js'
 import {
     findCanonicalRegistryKey,
     isEffectiveNetworkTransport,
@@ -82,8 +82,6 @@ export function applyDefaultsChange(
     return true
 }
 
-const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-
 function resolveEntryNumber(entry: ProjectRegistryEntry & { id?: number }): number | undefined {
     if (typeof entry.project_number === 'number') return entry.project_number
     return typeof entry.id === 'number' ? entry.id : undefined
@@ -101,7 +99,7 @@ export function omitRegistryEntries<T extends ProjectRegistryEntry>(
     )
     const next = createNullProtoRecord<T>()
     for (const key in registry) {
-        if (!Object.hasOwn(registry, key) || PROTO_KEYS.has(key)) continue
+        if (!Object.hasOwn(registry, key) || PROTOTYPE_POLLUTION_KEYS.has(key)) continue
         if (lowerKeys.has(key.trim().toLowerCase())) continue
         const val = registry[key]
         if (val === undefined) continue
@@ -131,7 +129,7 @@ export function filterValidDiskRegistry<T extends ProjectRegistryEntry & { id?: 
     const seenLowerKeys = new Set<string>()
     const seenProjectNumbers = new Set<number>()
     for (const key in rawRegistry) {
-        if (!Object.hasOwn(rawRegistry, key) || PROTO_KEYS.has(key)) continue
+        if (!Object.hasOwn(rawRegistry, key) || PROTOTYPE_POLLUTION_KEYS.has(key)) continue
         const trimmedKey = key.trim()
         if (trimmedKey === '' || isForbiddenProjectKey(key)) continue
         const lowerKey = trimmedKey.toLowerCase()
@@ -225,7 +223,7 @@ export function sanitizeRegistryPathsForEgress<T extends ProjectRegistryEntry>(
     if (!shouldRedactNetworkProjectPaths(runtime)) return registry
     const sanitized = createNullProtoRecord<T>()
     for (const key in registry) {
-        if (!Object.hasOwn(registry, key) || PROTO_KEYS.has(key)) continue
+        if (!Object.hasOwn(registry, key) || PROTOTYPE_POLLUTION_KEYS.has(key)) continue
         const val = registry[key]
         if (val === undefined) continue
         sanitized[key] =

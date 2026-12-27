@@ -1249,5 +1249,79 @@ describe('ConfigManager & Configuration Tools', () => {
                 }).success
             ).toBe(true)
         })
+
+        it('strips legacy id when updating project_number so get_project does not match stale id', async () => {
+            const cfgPath = path.join(tmpDir, 'legacy-id.json')
+            const repoDir = path.join(tmpDir, 'foo-repo')
+            fs.mkdirSync(repoDir, { recursive: true })
+            fs.writeFileSync(
+                cfgPath,
+                JSON.stringify({
+                    projectRegistry: {
+                        foo: { path: repoDir, id: 5 },
+                    },
+                }),
+                'utf-8'
+            )
+            process.env['MEMORY_JOURNAL_CONFIG'] = cfgPath
+            const db = new DatabaseAdapter(':memory:')
+            await db.initialize()
+            try {
+                const mgr = new ConfigManager(
+                    {
+                        rawToolFilter: 'full',
+                        toolFilterConfig: null,
+                        briefingConfig: {
+                            ...DEFAULT_BRIEFING_CONFIG,
+                            projectRegistry: {
+                                foo: { path: repoDir, id: 5 } as never,
+                            },
+                        },
+                    },
+                    cfgPath
+                )
+                mgr.close()
+                const toolCfg = {
+                    runtime: new ServerRuntime(),
+                } as unknown as ToolHandlerConfig
+                ;(toolCfg.runtime as unknown as { configManager: ConfigManager }).configManager = mgr
+                const res = await callTool(
+                    'update_project',
+                    { name: 'foo', project_number: 10 },
+                    db,
+                    undefined,
+                    undefined,
+                    toolCfg
+                )
+                expect((res as { success?: boolean }).success).toBe(true)
+                const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as {
+                    projectRegistry: Record<string, Record<string, unknown>>
+                }
+                expect(saved.projectRegistry['foo']?.['project_number']).toBe(10)
+                expect(saved.projectRegistry['foo']?.['id']).toBeUndefined()
+
+                const staleGet = (await callTool(
+                    'get_project',
+                    { name: 'foo', project_number: 5 },
+                    db,
+                    undefined,
+                    undefined,
+                    toolCfg
+                )) as { success?: boolean }
+                expect(staleGet.success).toBe(false)
+
+                const okGet = (await callTool(
+                    'get_project',
+                    { name: 'foo', project_number: 10 },
+                    db,
+                    undefined,
+                    undefined,
+                    toolCfg
+                )) as { success?: boolean }
+                expect(okGet.success).toBe(true)
+            } finally {
+                db.close()
+            }
+        })
     })
 })

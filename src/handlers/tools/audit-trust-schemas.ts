@@ -242,13 +242,10 @@ function toFullCounts(raw?: z.infer<typeof FindingCountsStrictSchema>): AuditFin
     }
 }
 
-export function parseRecordAuditRunInput(
-    params: unknown,
+function normalizeRecordAuditRunAliases(
+    params: Record<string, unknown>,
     registry?: Record<string, RegistryEntry | undefined>
-): ValidatedRecordAuditRun {
-    if (!isRecord(params)) {
-        throw new ValidationError('record_audit_run requires an input object.')
-    }
+): Record<string, unknown> {
     const out: Record<string, unknown> = { ...params }
     const omitted = new Set<string>()
     const healingEnabled = getRequestContext()?.agentHealing !== false
@@ -293,8 +290,19 @@ export function parseRecordAuditRunInput(
     if (typeof out['model'] === 'string' && !AUDIT_MODEL_CONTROL_RE.test(out['model'])) {
         out['model'] = out['model'].trim()
     }
+    return omitPromotedAliasKeys(out, omitted)
+}
 
-    const parsed = RecordAuditRunStrictObjectSchema.parse(omitPromotedAliasKeys(out, omitted))
+export function parseRecordAuditRunInput(
+    params: unknown,
+    registry?: Record<string, RegistryEntry | undefined>
+): ValidatedRecordAuditRun {
+    if (!isRecord(params)) {
+        throw new ValidationError('record_audit_run requires an input object.')
+    }
+    const parsed = RecordAuditRunStrictObjectSchema.parse(
+        normalizeRecordAuditRunAliases(params, registry)
+    )
     const wsTrimmed = parsed.workspace_id.trim()
     if (wsTrimmed === '' || wsTrimmed === '*' || wsTrimmed.toLowerCase() === 'default') {
         throw new ValidationError(

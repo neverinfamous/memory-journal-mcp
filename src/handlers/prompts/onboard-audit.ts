@@ -130,7 +130,7 @@ Follow these steps sequentially to classify and onboard an audit kind into audit
    - **Built-in Domain** (${domainList}): Supported out of the box when listed in \`audit_profile\`.
      - *Default supplementary profile*: When omitted, defaults to ${defaultProfile}.
      - *Tiered runtime weights* (\`dynamic-test > Big Four each > test-audit > supplementary\`):
-       - Only \`'dynamic-test'\`: \`0.25 + 0.40 Big4 + 0.20 dynamic-test + 0.15 supp\`.
+       - Only \`'dynamic-test'\`: \`0.25 + 0.40 Big4 + 0.20 dynamic-test + 0.15 supp\` (\`0.40 + 0.35\` when sole).
        - Only \`'test-audit'\`: \`0.25 + 0.52 Big4 + 0.12 test-audit + 0.11 supp\` (\`0.61 + 0.14\` when sole).
        - Both enabled: \`0.25 + 0.40 Big4 + 0.18 dynamic-test + 0.09 test-audit + 0.08 supp\` (\`0.44 + 0.22 + 0.09\` when \`N=2\`).
      - *Opt-in exclusion*: \`'fuzz-test'\` stays excluded by default.

@@ -28,7 +28,8 @@ function collectNarrowTrackedPaths(
     commits: readonly AncestryCommitRecord[],
     targetPaths: readonly string[]
 ): string[] | null {
-    if (targetPaths.length === 0 || targetPaths.length > 100) return null
+    if (targetPaths.length === 0) return []
+    if (targetPaths.length > 100) return null
     const tracked = new Set<string>(targetPaths)
     for (const commit of commits) {
         // [INVARIANT] Scoring stops walking renames and skips `treeBySha` lookups at/past the first
@@ -89,6 +90,7 @@ export async function populateSnapshotTreesAsync(params: {
             headTree !== undefined
                 ? collectNarrowTrackedPaths(commits, resolveNarrowTargetPaths(headTree, queryPaths))
                 : null
+        if (trackedPaths?.length === 0) return
         const batchRes =
             trackedPaths !== null
                 ? await checkGitTreeEntriesBatchAsync(cwd, remainingColdShas, trackedPaths, ceilingDir)

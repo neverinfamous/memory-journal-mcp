@@ -43,7 +43,8 @@ export function buildRegisteredProjectMutation(params: {
         : Object.hasOwn(diskRegistry, cleanName)
           ? diskRegistry[cleanName]
           : undefined
-    const previousProjNum = existing?.project_number
+    const existingTyped = existing as (ProjectRegistryEntry & { id?: number }) | undefined
+    const previousProjNum = existingTyped?.project_number ?? existingTyped?.id
     const keyChange: RegistryKeyChange | undefined =
         existing !== undefined && coercedNum !== undefined && coercedNum !== previousProjNum
             ? {
@@ -55,10 +56,15 @@ export function buildRegisteredProjectMutation(params: {
                   projectNumber: coercedNum,
               }
             : undefined
+    const existingBase: ProjectRegistryEntry & { id?: number } = {
+        ...(existingTyped ?? { path: absolutePath }),
+    }
+    delete existingBase.id
+    const effectiveNum = coercedNum ?? previousProjNum
     const projectRef: ProjectRegistryEntry = {
-        ...(existing ?? { path: absolutePath }),
+        ...existingBase,
         path: absolutePath,
-        ...(coercedNum !== undefined ? { project_number: coercedNum } : {}),
+        ...(effectiveNum !== undefined ? { project_number: effectiveNum } : {}),
         ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
         ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
     }

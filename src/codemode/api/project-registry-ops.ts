@@ -92,16 +92,18 @@ function validateAndPersistRegistryMutation(params: {
     return undefined
 }
 
+function readNumericProjectNumber(entry: Record<string, unknown>): number | undefined {
+    if (typeof entry['project_number'] === 'number') return entry['project_number']
+    return typeof entry['id'] === 'number' ? entry['id'] : undefined
+}
+
 function buildRegisterKeyChange(
     name: string,
     existingEntry: Record<string, unknown> | undefined,
     projectNumber: number | undefined
 ): RegistryKeyMutationChange | undefined {
     if (existingEntry === undefined || projectNumber === undefined) return undefined
-    const prevProjNum =
-        typeof existingEntry['project_number'] === 'number'
-            ? existingEntry['project_number']
-            : undefined
+    const prevProjNum = readNumericProjectNumber(existingEntry)
     if (projectNumber === prevProjNum) return undefined
     return {
         from: name,
@@ -173,7 +175,10 @@ export function createRegisterProjectFn(
             ...(existingEntry ?? {}),
             path: resolveCanonicalDirPath(absolutePath),
         }
-        if (projectNumber !== undefined) entry['project_number'] = projectNumber
+        if (projectNumber !== undefined) {
+            entry['project_number'] = projectNumber
+            delete entry['id']
+        }
         const nextVisibleRegistry = { ...visibleRegistry, [name]: entry }
         const keyChange = buildRegisterKeyChange(name, existingEntry, projectNumber)
         const persistErr = validateAndPersistRegistryMutation({
@@ -252,11 +257,13 @@ export function createUpdateProjectFn(
             return Promise.resolve(registryFail(conflict, 'CONFLICT', 'conflict', true))
         }
 
-        const prevProjNum = typeof rawProject['project_number'] === 'number' ? rawProject['project_number'] : undefined
+        const prevProjNum = readNumericProjectNumber(rawProject)
         const updatedProject: Record<string, unknown> = { ...rawProject }
         if (absolutePath !== undefined) updatedProject['path'] = resolveCanonicalDirPath(absolutePath)
-        if (projectNumber !== undefined) updatedProject['project_number'] = projectNumber
-        const effProjNum = typeof updatedProject['project_number'] === 'number' ? updatedProject['project_number'] : undefined
+        if (projectNumber !== undefined) {
+            updatedProject['project_number'] = projectNumber; delete updatedProject['id']
+        }
+        const effProjNum = readNumericProjectNumber(updatedProject)
         const change: RegistryKeyMutationChange | undefined =
             targetName !== existingKey || effProjNum !== prevProjNum
                 ? {
@@ -309,7 +316,7 @@ export function createDeleteProjectFn(configOpts?: RegistryOpsConfig): (...args:
         if (existingKey === undefined || !isRecord(rawExisting)) {
             return Promise.resolve(registryFail(`🛠️ AUTONOMOUS HEALING: Project not found: '${name}'`, 'RESOURCE_NOT_FOUND', 'resource', true))
         }
-        const prevProjNum = typeof rawExisting['project_number'] === 'number' ? rawExisting['project_number'] : undefined
+        const prevProjNum = readNumericProjectNumber(rawExisting)
         const nextVisibleRegistry = Object.fromEntries(
             Object.entries(visibleRegistry).filter(([key]) => key !== existingKey)
         )

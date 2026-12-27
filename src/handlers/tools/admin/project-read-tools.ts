@@ -10,7 +10,7 @@ import {
     parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../../../utils/project-registry-guards.js'
-import { createNullProtoRecord, isRecord } from '../../../utils/type-guards.js'
+import { PROTOTYPE_POLLUTION_KEYS, createNullProtoRecord, isRecord } from '../../../utils/type-guards.js'
 import {
     findCanonicalRegistryKey,
     isEffectiveNetworkTransport,
@@ -140,7 +140,7 @@ function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
     }
     for (const k in val) {
         if (!Object.hasOwn(val, k)) continue
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
+        if (PROTOTYPE_POLLUTION_KEYS.has(k)) continue
         if (
             k === 'path' ||
             k === 'project_number' ||
@@ -178,7 +178,7 @@ export function readRegistryObject(value: unknown): RawRegistry | undefined {
     const out: RawRegistry = createNullProtoRecord<RawRegistryEntry>()
     for (const key in value) {
         if (!Object.hasOwn(value, key)) continue
-        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
+        if (PROTOTYPE_POLLUTION_KEYS.has(key)) continue
         const parsed = toRawRegistryEntry(value[key])
         if (parsed !== undefined) {
             out[key] = parsed
@@ -279,11 +279,11 @@ function resolveLiveRegistry(
     if (live === undefined) {
         if (!canReadDisk) return {}
         const dedupedDisk = filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), undefined, isNetwork)
-        return filterValidDiskRegistry(dedupedDisk, inMemoryRoots) ?? {}
+        return (isNetwork ? filterValidDiskRegistry(dedupedDisk, inMemoryRoots) : dedupedDisk) ?? {}
     }
     if (!canReadDisk || (mgr === undefined && Object.keys(live).length === 0)) return live
     const dedupedDisk = filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), undefined, isNetwork)
-    const disk = filterValidDiskRegistry(dedupedDisk, inMemoryRoots)
+    const disk = isNetwork ? filterValidDiskRegistry(dedupedDisk, inMemoryRoots) : dedupedDisk
     return disk !== undefined ? mergeLiveAndDiskRegistry(live, disk) : live
 }
 
@@ -291,7 +291,7 @@ function formatListItems(registry: RawRegistry): Record<string, unknown>[] {
     const items: Record<string, unknown>[] = []
     for (const name in registry) {
         if (!Object.hasOwn(registry, name)) continue
-        if (name === '__proto__' || name === 'constructor' || name === 'prototype') continue
+        if (PROTOTYPE_POLLUTION_KEYS.has(name)) continue
         const data = registry[name]
         if (data === undefined) continue
         const desc = typeof data.description === 'string' ? data.description : ''
@@ -318,9 +318,9 @@ function lookupProjectByNumber(
     if (targetNum === undefined) return undefined
     for (const pName in registry) {
         if (!Object.hasOwn(registry, pName)) continue
-        if (pName === '__proto__' || pName === 'constructor' || pName === 'prototype') continue
+        if (PROTOTYPE_POLLUTION_KEYS.has(pName)) continue
         const pData = registry[pName]
-        if (pData !== undefined && (pData.project_number === targetNum || pData.id === targetNum)) {
+        if (pData !== undefined && (pData.project_number ?? pData.id) === targetNum) {
             return { foundName: pName, projectInfo: pData }
         }
     }
@@ -359,8 +359,7 @@ function resolveProjectMatch(
     if (
         projectInfo &&
         parsedProjNum !== undefined &&
-        projectInfo.project_number !== parsedProjNum &&
-        projectInfo.id !== parsedProjNum
+        (projectInfo.project_number ?? projectInfo.id) !== parsedProjNum
     ) {
         return {
             error: projectValidationError(

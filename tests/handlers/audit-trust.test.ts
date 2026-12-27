@@ -1883,4 +1883,36 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             fs.rmSync(dir, { recursive: true, force: true })
         }
     })
+
+    it('uses narrow batch check without full-tree fallback when queryPaths are absent from HEAD', async () => {
+        const readGitTreeFilesAtShaAsync = vi.fn().mockResolvedValue(new Set(['src/existing.ts']))
+        const populateTreeBatchesAsync = vi.fn().mockResolvedValue(undefined)
+        const treeBySha = new Map<string, ReadonlySet<string>>()
+        await populateSnapshotTreesAsync({
+            cwd: process.cwd(),
+            headSha: 'a'.repeat(40),
+            commits: [],
+            coldShas: ['a'.repeat(40), 'b'.repeat(40)],
+            treeBySha,
+            queryPaths: ['src/new-untracked-file.ts'],
+            readGitTreeFilesAtShaAsync,
+            populateTreeBatchesAsync,
+        })
+        expect(readGitTreeFilesAtShaAsync).toHaveBeenCalledTimes(1)
+        expect(populateTreeBatchesAsync).not.toHaveBeenCalled()
+        expect(treeBySha.get('b'.repeat(40))).toEqual(new Set())
+    })
+
+    it('hasSymlinkAncestorSync fails closed when an ancestor is a regular file (ENOTDIR)', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-lstat-enotdir-'))
+        try {
+            const regularFile = path.join(dir, 'not-a-dir')
+            fs.writeFileSync(regularFile, 'x', 'utf-8')
+            const impossibleChild = path.join(regularFile, 'nested', 'config.json')
+            const cache = new Map<string, boolean>()
+            expect(hasSymlinkAncestorSync(impossibleChild, cache)).toBe(true)
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
+    })
 })

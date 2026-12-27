@@ -223,12 +223,17 @@ function buildUpdatedProjectEntry(
     auditProfile: string[] | undefined,
     matchersCheck: { matchers?: Record<string, string[]>; clear?: boolean }
 ): ProjectRegistryEntry {
-    const baseEntry = existing ?? { path: '' }
-    const { audit_matchers: existingMatchers, ...baseWithoutMatchers } = baseEntry
+    const baseEntry = (existing ?? { path: '' }) as ProjectRegistryEntry & { id?: number }
+    const {
+        audit_matchers: existingMatchers,
+        id: legacyId,
+        ...baseWithoutMatchers
+    } = baseEntry
+    const effectiveNum = coercedUpdateNum ?? baseWithoutMatchers.project_number ?? legacyId
     return {
         ...baseWithoutMatchers,
         ...(absolutePath !== undefined ? { path: absolutePath } : {}),
-        ...(coercedUpdateNum !== undefined ? { project_number: coercedUpdateNum } : {}),
+        ...(effectiveNum !== undefined ? { project_number: effectiveNum } : {}),
         ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
         ...(matchersCheck.clear === true
             ? {}

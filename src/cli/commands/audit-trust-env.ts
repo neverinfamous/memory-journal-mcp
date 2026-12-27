@@ -219,7 +219,14 @@ export function hasSymlinkAncestorSync(targetPath: string, cache?: Map<string, b
             for (const v of visited) cache?.set(v, cached)
             return cached
         }
-        const st = fs.lstatSync(cur, { throwIfNoEntry: false })
+        let st: fs.Stats | undefined
+        try {
+            st = fs.lstatSync(cur, { throwIfNoEntry: false })
+        } catch {
+            visited.push(cur)
+            for (const v of visited) cache?.set(v, true)
+            return true
+        }
         const isDarwinRootAlias =
             process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
         if (st !== undefined && !isDarwinRootAlias && (st.isSymbolicLink() || !st.isDirectory())) {
