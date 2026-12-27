@@ -20,7 +20,7 @@ const FALLBACK_VALUE_FLAGS = new Set([
     '--db',
     '--team-db',
     '--transport',
-    '--host',
+    '--server-host',
     '--port',
     '--agent',
     '--scope',

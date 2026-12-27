@@ -14,6 +14,7 @@ import {
 } from './db-helper.js'
 import { resolveAutoPruneScope } from '../../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
+import { ValidationError } from '../../types/errors.js'
 import {
     adminBackupOptionsSchema,
     adminRestoreOptionsSchema,
@@ -48,7 +49,8 @@ export async function backupAction(options: z.infer<typeof backupSchema>, comman
             assertSyntacticallySafeCliPath(trimmedDest, '--dest')
         } catch (e) {
             process.stderr.write(`Backup failed: ${formatCliError(e)}\n`)
-            process.exit(1)
+            process.exitCode = 1
+            return
         }
     }
     const { db } = await getDb(options, command)
@@ -84,7 +86,8 @@ export async function restoreAction(file: string, options: z.infer<typeof restor
             assertSyntacticallySafeCliPath(trimmedFile, 'backup file')
         } catch (e) {
             process.stderr.write(`Restore failed: ${formatCliError(e)}\n`)
-            process.exit(1)
+            process.exitCode = 1
+            return
         }
     }
     const { db } = await getDb(options, command)
@@ -233,7 +236,8 @@ export async function pruneAction(options: z.infer<typeof pruneSchema>, command:
             pruneScope = resolveCliPruneScope(options, preResolved.serverOptions)
         } catch (e) {
             process.stderr.write(`Prune failed: ${formatCliError(e)}\n`)
-            process.exit(1)
+            process.exitCode = 1
+            return
         }
     }
     const { db, serverOptions } = await getDb(options, command, { preResolved })
@@ -310,8 +314,9 @@ async function createCliAuditLogger(
     if (command.getOptionValueSource('auditLogMaxSize') === 'cli' && options.auditLogMaxSize !== undefined) {
         const parsedMaxSize = parseCanonicalPositiveInt(options.auditLogMaxSize)
         if (parsedMaxSize === undefined) {
-            process.stderr.write(`Error: Invalid --audit-log-max-size '${formatCliError(options.auditLogMaxSize)}'. Expected a positive safe integer.\n`)
-            process.exit(1)
+            throw new ValidationError(
+                `Invalid --audit-log-max-size '${formatCliError(options.auditLogMaxSize)}'. Expected a positive safe integer.`
+            )
         }
         maxSizeBytes = parsedMaxSize
     }
@@ -348,7 +353,8 @@ export async function auditAction(options: z.infer<typeof auditSchema>, command:
         if (configErrors.length > 0) {
             process.stderr.write('Startup Configuration Errors:\n')
             configErrors.forEach((err) => process.stderr.write(` - ${formatCliError(err)}\n`))
-            process.exit(1)
+            process.exitCode = 1
+            return
         }
         if (options.dumpConfig === true) {
             await dumpConfigAndExit(dumpConfigPayload)
@@ -357,11 +363,13 @@ export async function auditAction(options: z.infer<typeof auditSchema>, command:
 
         if (options.tool?.trim() === '') {
             process.stderr.write('Audit search failed: --tool cannot be blank.\n')
-            process.exit(1)
+            process.exitCode = 1
+            return
         }
         if (options.user?.trim() === '') {
             process.stderr.write('Audit search failed: --user cannot be blank.\n')
-            process.exit(1)
+            process.exitCode = 1
+            return
         }
         const rawEnvConfig = process.env['MEMORY_JOURNAL_CONFIG']
         const configPath =

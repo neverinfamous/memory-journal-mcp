@@ -194,19 +194,20 @@ describe('CLI Audit Regressions & Static Invariants', () => {
             const pruneCmd = new Command()
             pruneCmd.setOptionValueWithSource('db', pruneDb, 'cli')
             pruneCmd.setOptionValueWithSource('allWorkspaces', true, 'cli')
-            await expect(
-                pruneAction({ db: pruneDb, allWorkspaces: true }, pruneCmd)
-            ).rejects.toThrow('EXIT_1')
+            process.exitCode = undefined
+            await pruneAction({ db: pruneDb, allWorkspaces: true }, pruneCmd)
+            expect(process.exitCode).toBe(1)
             expect(fs.existsSync(pruneDb)).toBe(false)
 
             const rebuildDb = path.join(tmpDir, 'rebuild-never-created.db')
             const rebuildCmd = new Command()
             rebuildCmd.setOptionValueWithSource('db', rebuildDb, 'cli')
             rebuildCmd.setOptionValueWithSource('workspace', '*', 'cli')
-            await expect(
-                rebuildIndexAction({ db: rebuildDb, workspace: '*' }, rebuildCmd)
-            ).rejects.toThrow('EXIT_1')
+            process.exitCode = undefined
+            await rebuildIndexAction({ db: rebuildDb, workspace: '*' }, rebuildCmd)
+            expect(process.exitCode).toBe(1)
             expect(fs.existsSync(rebuildDb)).toBe(false)
+            process.exitCode = undefined
 
             const entryDb = path.join(tmpDir, 'entry-never-created.db')
             const entryCmd = new Command('create')

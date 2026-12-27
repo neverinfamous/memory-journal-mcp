@@ -230,6 +230,50 @@ async function resolveCliCreateAuthor(
     return canonicalizeTeamAuthor(db, authorResult.author, resolvedWs)
 }
 
+async function persistAndLinkCliEntry(params: {
+    db: IDatabaseAdapter
+    content: string
+    payload: Awaited<ReturnType<typeof loadCliEntryContentAndPayload>>['payload']
+    resolvedWs: string
+    resolvedAnchors: Awaited<ReturnType<typeof resolveEntryAnchors>>
+    resolvedAuthor: string | undefined
+    isTeam: boolean
+    json: boolean | undefined
+    inProcess: boolean
+}): Promise<number | undefined> {
+    const { db, content, payload, resolvedWs, resolvedAnchors, resolvedAuthor, isTeam, json, inProcess } = params
+    const newEntry = db.createEntry({
+        content,
+        entryType: payload.entryType,
+        significanceType: payload.significanceType,
+        tags: payload.tags,
+        projectNumber: payload.projectNumber,
+        workspaceId: resolvedWs,
+        trustScore: payload.trustScore,
+        impactScore: payload.impactScore,
+        validationStatus: payload.validationStatus,
+        sessionId: payload.sessionId,
+        autoContext: payload.autoContextStr,
+        ...(resolvedAnchors !== undefined ? { anchors: resolvedAnchors } : {}),
+        ...(isTeam && resolvedAuthor !== undefined
+            ? { isPersonal: false, author: resolvedAuthor }
+            : {}),
+    })
+    await autoPopulateCliSuggestedLinks({
+        db, entry: newEntry, workspaceId: resolvedWs, projectNumber: payload.projectNumber,
+        sessionId: payload.sessionId, relationships: payload.relationships,
+        relatedIds: payload.relatedIds, autoLink: payload.autoLink,
+    })
+    const effectiveProjectNumber =
+        typeof newEntry.projectNumber === 'number' && newEntry.projectNumber > 0
+            ? newEntry.projectNumber
+            : payload.projectNumber
+    const linkFailures = linkCliEntryRelationships(db, newEntry.id, payload, resolvedWs, effectiveProjectNumber)
+    db.flushSave()
+    writeCliEntryResult(newEntry, linkFailures, json, 'created', !inProcess)
+    return linkFailures.length > 0 && inProcess ? 1 : undefined
+}
+
 async function runCreateEntry(
     options: HealedEntryOptions,
     command: CliCommandLike,
@@ -273,36 +317,10 @@ async function runCreateEntry(
             return undefined
         }
 
-        const newEntry = db.createEntry({
-            content,
-            entryType: payload.entryType,
-            significanceType: payload.significanceType,
-            tags: payload.tags,
-            projectNumber: payload.projectNumber,
-            workspaceId: resolvedWs,
-            trustScore: payload.trustScore,
-            impactScore: payload.impactScore,
-            validationStatus: payload.validationStatus,
-            sessionId: payload.sessionId,
-            autoContext: payload.autoContextStr,
-            ...(resolvedAnchors !== undefined ? { anchors: resolvedAnchors } : {}),
-            ...(options.team === true && resolvedAuthor !== undefined
-                ? { isPersonal: false, author: resolvedAuthor }
-                : {}),
+        exitCode = await persistAndLinkCliEntry({
+            db, content, payload, resolvedWs, resolvedAnchors, resolvedAuthor,
+            isTeam: options.team === true, json: options.json, inProcess,
         })
-        await autoPopulateCliSuggestedLinks({
-            db, entry: newEntry, workspaceId: resolvedWs, projectNumber: payload.projectNumber,
-            sessionId: payload.sessionId, relationships: payload.relationships,
-            relatedIds: payload.relatedIds, autoLink: payload.autoLink,
-        })
-        const effectiveProjectNumber =
-            typeof newEntry.projectNumber === 'number' && newEntry.projectNumber > 0
-                ? newEntry.projectNumber
-                : payload.projectNumber
-        const linkFailures = linkCliEntryRelationships(db, newEntry.id, payload, resolvedWs, effectiveProjectNumber)
-        db.flushSave()
-        writeCliEntryResult(newEntry, linkFailures, options.json, 'created', !inProcess)
-        if (linkFailures.length > 0 && inProcess) exitCode = 1
     } catch (e) {
         exitCode = handleCliEntryError(e, 'create')
     } finally {

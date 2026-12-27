@@ -335,6 +335,10 @@ export function resolveAuditCliDbAndRegistry(
     env: NodeJS.ProcessEnv = process.env
 ): { dbPath: string; registry: Record<string, ProjectRegistryEntry> | undefined } {
     const hasExplicitConfig = configPath !== undefined
+    const hasExplicitEnvConfig =
+        !hasExplicitConfig &&
+        typeof env['MEMORY_JOURNAL_CONFIG'] === 'string' &&
+        env['MEMORY_JOURNAL_CONFIG'].trim() !== ''
     if (hasExplicitConfig && (!isSafeCliPath(configPath) || configPath.trim() === '')) {
         throw new ValidationError('Unsafe config path rejected.')
     }
@@ -351,7 +355,7 @@ export function resolveAuditCliDbAndRegistry(
         throw new ValidationError(`Failed to read config file: ${formatCliError(err)}`)
     }
     // [INVARIANT] readCachedConfigObject returns undefined on ENOENT; fail closed for explicit configs.
-    if (hasExplicitConfig && configObj === undefined) {
+    if ((hasExplicitConfig || hasExplicitEnvConfig) && configObj === undefined) {
         throw new ValidationError(`Config file not found: '${resolvedConfigFile}'.`)
     }
     const rawCfgDb =

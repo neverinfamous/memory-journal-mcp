@@ -236,15 +236,23 @@ export function resolveStartupProjectRegistry(
         }
     }
     let cliEnvRegistry: ServerOptions['projectRegistry']
+    const rejectBlankProjectRegistry =
+        resolver.isCliProvided('projectRegistry') ||
+        (resolver.hasConfigFileKey('projectRegistry') &&
+            ((resolver.env ?? process.env)['PROJECT_REGISTRY']?.trim() ?? '') === '')
     const rawProjectRegistry = catchConfig(() => {
         if (hasCliOrEnvReg) {
             cliEnvRegistry = validateProjectRegistryObject(
-                resolver.resolve('projectRegistry', 'PROJECT_REGISTRY')
+                resolver.resolve('projectRegistry', 'PROJECT_REGISTRY'),
+                { rejectBlank: resolver.isCliProvided('projectRegistry') }
             )
             let fileReg: ServerOptions['projectRegistry']
             if (resolver.hasConfigFileKey('projectRegistry')) {
                 try {
-                    fileReg = validateProjectRegistryObject(resolver.getConfigFileValue('projectRegistry'))
+                    fileReg = validateProjectRegistryObject(
+                        resolver.getConfigFileValue('projectRegistry'),
+                        { rejectBlank: true }
+                    )
                 } catch (err) {
                     logger.warning('Ignoring invalid projectRegistry in startup config file', {
                         module: 'ServerOptions',
@@ -256,7 +264,10 @@ export function resolveStartupProjectRegistry(
                 ? mergeLiveAndDiskRegistry(cliEnvRegistry, fileReg)
                 : (cliEnvRegistry ?? fileReg)
         }
-        return validateProjectRegistryObject(resolver.resolve('projectRegistry', 'PROJECT_REGISTRY'))
+        return validateProjectRegistryObject(
+            resolver.resolve('projectRegistry', 'PROJECT_REGISTRY'),
+            { rejectBlank: rejectBlankProjectRegistry }
+        )
     }, undefined)
     const projectRegistry = filterHttp(rawProjectRegistry)
     if (projectRegistry !== undefined) {
@@ -417,6 +428,11 @@ function parseCorsOriginsValue(
             .map((item) => {
                 if (typeof item !== 'string') {
                     throw new Error(`Invalid ${label}: entries must be strings.`)
+                }
+                if (item.length > MAX_CORS_ORIGINS_RAW_LENGTH) {
+                    throw new Error(
+                        `Invalid ${label}: exceeds maximum length of ${String(MAX_CORS_ORIGINS_RAW_LENGTH)} characters.`
+                    )
                 }
                 return item.trim()
             })

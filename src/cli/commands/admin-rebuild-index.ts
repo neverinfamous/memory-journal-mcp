@@ -64,7 +64,8 @@ export async function rebuildIndexAction(
             preValidatedScope = resolveCliRebuildScope(options, preResolved.serverOptions)
         } catch (e) {
             process.stderr.write(`Rebuild index failed: ${formatCliError(e)}\n`)
-            process.exit(1)
+            process.exitCode = 1
+            return
         }
     }
     const { db, serverOptions } = await getDb(options, command, { preResolved })

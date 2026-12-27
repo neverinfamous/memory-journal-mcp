@@ -5,7 +5,7 @@ import type { Command } from 'commander'
 import { CANONICAL_SERVER_ENV_KEYS } from '../server-options-groups.js'
 import { ConfigurationError, ValidationError } from '../../types/errors.js'
 import { ConfigResolver } from '../../utils/config-resolver.js'
-import { isSafeCliPath } from '../../utils/config-file-safety.js'
+import { isSafeCliPath, MAX_CLI_PATH_LENGTH } from '../../utils/config-file-safety.js'
 import {
     parseFileDefaultProjectNumber,
     readFileDefaultProjectEntry,
@@ -128,9 +128,14 @@ export function resolveProjectConfigPath(
     const rawEnvConfig = env['MEMORY_JOURNAL_CONFIG']
     let envConfig: string | undefined
     if (rawEnvConfig !== undefined && rawEnvConfig !== '') {
-        assertSafeCustomRegistryPath(rawEnvConfig)
+        if (rawEnvConfig.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(rawEnvConfig)) {
+            throw new PathTraversalError('Unsafe project registry config path.')
+        }
         const trimmedEnv = rawEnvConfig.trim()
-        envConfig = trimmedEnv !== '' ? trimmedEnv : undefined
+        if (trimmedEnv !== '') {
+            assertSafeCustomRegistryPath(rawEnvConfig)
+            envConfig = trimmedEnv
+        }
     }
     const custom = cliConfig ?? envConfig
     if (custom !== undefined) {
@@ -161,9 +166,12 @@ export function withIsolatedProjectConfigEnv<T>(
     if (explicitConfig === undefined) {
         const rawEnvConfig = process.env['MEMORY_JOURNAL_CONFIG']
         if (rawEnvConfig !== undefined && rawEnvConfig !== '') {
-            assertSafeCustomRegistryPath(rawEnvConfig)
+            if (rawEnvConfig.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(rawEnvConfig)) {
+                throw new PathTraversalError('Unsafe project registry config path.')
+            }
             const envConfig = rawEnvConfig.trim()
             if (envConfig !== '') {
+                assertSafeCustomRegistryPath(rawEnvConfig)
                 return fn(path.resolve(envConfig))
             }
         }

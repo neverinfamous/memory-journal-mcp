@@ -109,6 +109,7 @@ function resolveValidatedProjectPath(key: string, entryPath: string): string {
         throw new Error(`Invalid or unsafe project registry path for '${key}': ${entryPath}`)
     }
     const resolvedPath = path.resolve(entryPath)
+    assertAdditionalTeamDbAncestorsNotSymlink(resolvedPath, fs.lstatSync)
     let stat: fs.Stats | undefined
     try {
         stat = fs.lstatSync(resolvedPath)
@@ -121,7 +122,6 @@ function resolveValidatedProjectPath(key: string, entryPath: string): string {
         if (stat.isSymbolicLink()) throw new Error(`Project registry path cannot be a symlink: ${resolvedPath}`)
         if (!stat.isDirectory()) throw new Error(`Project registry path is not a directory: ${resolvedPath}`)
     }
-    assertAdditionalTeamDbAncestorsNotSymlink(resolvedPath, fs.lstatSync)
     return resolvedPath
 }
 
@@ -145,9 +145,16 @@ function assertNoForbiddenRawRegistryKeys(safeParsed: unknown): void {
 
 /** Validate and normalise a project registry object without mutating process.env. */
 export function validateProjectRegistryObject(
-    raw: unknown
+    raw: unknown,
+    options?: { rejectBlank?: boolean }
 ): Record<string, ProjectRegistryEntry> | undefined {
-    if (raw === undefined || raw === null || raw === '') return undefined
+    if (raw === undefined || raw === null) return undefined
+    if (typeof raw === 'string' && raw.trim() === '') {
+        if (options?.rejectBlank === true) {
+            throw new Error('PROJECT_REGISTRY cannot be empty or whitespace.')
+        }
+        return undefined
+    }
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('PROJECT_REGISTRY environment variable exceeds size limit (50KB)')
     try {
         const safeParsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw

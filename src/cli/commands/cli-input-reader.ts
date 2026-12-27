@@ -79,7 +79,8 @@ export function readBoundedCliInputFile(
     const trimmed = rawPath.trim()
     assertSyntacticallySafeCliPath(trimmed, flagName)
 
-    const resolvedDir = path.dirname(path.resolve(trimmed))
+    const resolvedPath = path.resolve(trimmed)
+    const resolvedDir = path.dirname(resolvedPath)
     let cur = resolvedDir
     while (true) {
         const dirStat = fs.lstatSync(cur, { throwIfNoEntry: false })
@@ -93,13 +94,13 @@ export function readBoundedCliInputFile(
         cur = parent
     }
 
-    const lstat = fs.lstatSync(trimmed, { bigint: true, throwIfNoEntry: false })
+    const lstat = fs.lstatSync(resolvedPath, { bigint: true, throwIfNoEntry: false })
     if (lstat === undefined) {
-        throw new ValidationError(`File not found for ${flagName}: ${trimmed}`)
+        throw new ValidationError(`File not found for ${flagName}: ${resolvedPath}`)
     }
     if (lstat.isSymbolicLink() || !lstat.isFile()) {
         throw new ValidationError(
-            `${flagName} must point to a regular non-symlink file: ${trimmed}`
+            `${flagName} must point to a regular non-symlink file: ${resolvedPath}`
         )
     }
     if (lstat.size > BigInt(maxBytes)) {
@@ -111,7 +112,7 @@ export function readBoundedCliInputFile(
     const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
     let fd: number
     try {
-        fd = fs.openSync(trimmed, openFlags)
+        fd = fs.openSync(resolvedPath, openFlags)
     } catch (err: unknown) {
         throw new ValidationError(`Failed to open ${flagName}: ${formatCliError(err)}`)
     }

@@ -280,8 +280,13 @@ export async function projectCreateAction(
     if (options['skipInit'] === true || effectiveProjNum === undefined) {
         if (isJson) {
             process.stdout.write(
-                JSON.stringify({ status: 'success', name, path: absPath, initialized: false }) +
-                    '\n'
+                JSON.stringify({
+                    status: 'success',
+                    name,
+                    path: absPath,
+                    ...(effectiveProjNum !== undefined ? { project_number: effectiveProjNum } : {}),
+                    initialized: false,
+                }) + '\n'
             )
         } else {
             process.stdout.write(

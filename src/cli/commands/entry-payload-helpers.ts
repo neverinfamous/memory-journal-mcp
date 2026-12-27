@@ -5,6 +5,7 @@ import { ValidationError } from '../../types/errors.js'
 import { normalizeSignificanceValue } from '../../handlers/tools/schemas/constants-and-primitives.js'
 import { createEntryOptionsSchema } from '../schemas.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
+import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { readBoundedCliInputFile } from './cli-input-reader.js'
 import {
@@ -296,13 +297,17 @@ function parseStrictPositiveProjectNumber(raw: unknown): number | undefined {
 }
 
 function firstDefinedProjectRaw(...values: readonly unknown[]): unknown {
+    let firstBlank: unknown
     for (const val of values) {
         if (val === undefined || val === null) continue
-        // [INTENT] Skip blank alias strings so a non-blank sibling alias (e.g., project -> project_number) is preserved.
-        if (typeof val === 'string' && val.trim().length === 0) continue
+        // [INTENT] Skip blank alias strings when a non-blank sibling alias exists; preserve lone blank to fail closed.
+        if (typeof val === 'string' && val.trim().length === 0) {
+            if (firstBlank === undefined) firstBlank = val
+            continue
+        }
         return val
     }
-    return undefined
+    return firstBlank
 }
 
 export function resolveExplicitProjectAndWorkspace(
@@ -322,15 +327,23 @@ export function resolveExplicitProjectAndWorkspace(
     const optsRec = UNKNOWN_RECORD_SCHEMA.parse(options)
     const cliWsCandidates = [optsRec['workspaceId'], optsRec['workspace_id'], optsRec['workspace']]
     for (const candidate of cliWsCandidates) {
-        if (typeof candidate === 'string' && candidate.trim() === '') {
+        if (typeof candidate !== 'string') continue
+        if (candidate.trim() === '') {
             throw new ValidationError('Workspace cannot be blank.')
+        }
+        if (candidate.trim() !== '*' && isForbiddenProjectKey(candidate)) {
+            throw new ValidationError('Invalid workspace identifier.')
+        }
+    }
+    const metaWsCandidates = [metadata['workspace_id'], metadata['workspaceId'], metadata['workspace']]
+    for (const candidate of metaWsCandidates) {
+        if (typeof candidate === 'string' && candidate.trim() !== '' && candidate.trim() !== '*' && isForbiddenProjectKey(candidate)) {
+            throw new ValidationError('Invalid workspace identifier.')
         }
     }
     const explicitWorkspaceId = firstNonBlankString(
         ...cliWsCandidates,
-        metadata['workspace_id'],
-        metadata['workspaceId'],
-        metadata['workspace']
+        ...metaWsCandidates
     )
     if (explicitWorkspaceId === '*') {
         throw new ValidationError(

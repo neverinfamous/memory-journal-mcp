@@ -296,13 +296,16 @@ describe('CLI Audit Hardening Regressions', () => {
             throw new Error(`EXIT:${String(code)}`)
         }) as never)
 
-        // L2: unsafe --dest / <file> rejected before DB open
-        await expect(
-            backupAction({ dest: 'bad\u0000path.db', db: dbPath } as never, new Command('backup'))
-        ).rejects.toThrow('EXIT:1')
-        await expect(
-            restoreAction('bad\u0000backup.db', { db: dbPath } as never, new Command('restore'))
-        ).rejects.toThrow('EXIT:1')
+        // L2: unsafe --dest / <file> rejected before DB open via process.exitCode = 1
+        process.exitCode = undefined
+        await backupAction({ dest: 'bad\u0000path.db', db: dbPath } as never, new Command('backup'))
+        expect(process.exitCode).toBe(1)
+        expect(exitSpy).not.toHaveBeenCalled()
+        process.exitCode = undefined
+        await restoreAction('bad\u0000backup.db', { db: dbPath } as never, new Command('restore'))
+        expect(process.exitCode).toBe(1)
+        expect(exitSpy).not.toHaveBeenCalled()
+        process.exitCode = undefined
         expect(fs.existsSync(dbPath)).toBe(false)
 
         // L2: --dump-config skips blank --dest pre-check and dumps config instead of rejecting --dest ""

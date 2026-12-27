@@ -67,11 +67,57 @@ function resolvePreDbExportScope(
     return { preResolved, workspaceId, projectNumber }
 }
 
+function emitImportResult(
+    label: string,
+    result: { success: boolean; created: number; updated: number; skipped: number; errors: readonly unknown[] },
+    json: boolean | undefined
+): void {
+    const summary = result.success
+        ? `${label} import finished (${String(result.created)} created, ${String(result.updated)} updated, ${String(result.skipped)} skipped).`
+        : `${label} import failed (${String(result.errors.length)} errors).`
+    if (!result.success && json === false) {
+        process.stderr.write(`${summary}\n`)
+    } else {
+        writeCliResult(result, json, summary)
+    }
+    if (!result.success) {
+        process.exitCode = 1
+    }
+}
+
+async function preValidateImportAction(
+    options: z.infer<typeof importMarkdownSchema> | z.infer<typeof importExternalSchema>,
+    command: Command,
+    modeLabel: string,
+    errorPrefix: string
+): Promise<{ preResolved: ReturnType<typeof resolveCliServerOptions>; preResolvedDir: string } | undefined> {
+    try {
+        assertValidRawCliWorkspaceFlag(options.workspace)
+        if (options.workspace?.trim() === '*') {
+            throw new Error("Workspace '*' cannot be used for import writes")
+        }
+        const preResolved = resolveCliServerOptions(options, command)
+        const preResolvedDir = await assertSafeCliDir(
+            options.dir,
+            modeLabel,
+            preResolved.serverOptions.allowedIoRoots
+        )
+        resolveImportWriteScope(options, preResolved.serverOptions)
+        return { preResolved, preResolvedDir }
+    } catch (e) {
+        process.stderr.write(`${errorPrefix}: ${formatCliError(e)}\n`)
+        process.exit(1)
+    }
+}
+
 export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>, command: Command): Promise<void> {
     let preResolvedScope: ReturnType<typeof resolvePreDbExportScope> | undefined
     if (options.dumpConfig !== true) {
         try {
             preResolvedScope = resolvePreDbExportScope(options, command, 'single-file')
+            if (options.dest === undefined && preResolvedScope.preResolved.serverOptions.dbPath === ':memory:') {
+                throw new Error("Explicit --dest is required when exporting from ':memory:'.")
+            }
             if (options.dest !== undefined) {
                 await assertSafeCliOutputFile(
                     options.dest,
@@ -199,38 +245,16 @@ export async function exportMarkdownAction(options: z.infer<typeof exportMarkdow
 }
 
 export async function importMarkdownAction(options: z.infer<typeof importMarkdownSchema>, command: Command): Promise<void> {
-    let preResolvedDir: string | undefined
-    let preResolved: ReturnType<typeof resolveCliServerOptions> | undefined
-    if (options.dumpConfig !== true) {
-        try {
-            assertValidRawCliWorkspaceFlag(options.workspace)
-        } catch (e) {
-            process.stderr.write(`Import markdown failed: ${formatCliError(e)}\n`)
-            process.exit(1)
-        }
-        if (options.workspace?.trim() === '*') {
-            process.stderr.write("Import markdown failed: Workspace '*' cannot be used for import writes\n")
-            process.exit(1)
-        }
-        try {
-            preResolved = resolveCliServerOptions(options, command)
-            preResolvedDir = await assertSafeCliDir(
-                options.dir,
-                'markdown import',
-                preResolved.serverOptions.allowedIoRoots
-            )
-            resolveImportWriteScope(options, preResolved.serverOptions)
-        } catch (e) {
-            process.stderr.write(`Import markdown failed: ${formatCliError(e)}\n`)
-            process.exit(1)
-        }
-    }
-    const { db, serverOptions } = await getDb(options, command, { preResolved })
+    const preCheck =
+        options.dumpConfig !== true
+            ? await preValidateImportAction(options, command, 'markdown import', 'Import markdown failed')
+            : undefined
+    const { db, serverOptions } = await getDb(options, command, { preResolved: preCheck?.preResolved })
     let exitCode = 0
     let vectorManager: VectorSearchManager | undefined
     try {
         const resolvedDir =
-            preResolvedDir ??
+            preCheck?.preResolvedDir ??
             (await assertSafeCliDir(options.dir, 'markdown import', serverOptions.allowedIoRoots))
         const { workspaceId, projectNumber } = resolveImportWriteScope(options, serverOptions)
         const { VectorSearchManager: VectorSearchManagerCtor } = await import(
@@ -255,17 +279,7 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
             effectiveRoots
         )
 
-        const summary = result.success
-            ? `Markdown import finished (${String(result.created)} created, ${String(result.updated)} updated, ${String(result.skipped)} skipped).`
-            : `Markdown import failed (${String(result.errors.length)} errors).`
-        if (!result.success && options.json === false) {
-            process.stderr.write(`${summary}\n`)
-        } else {
-            writeCliResult(result, options.json, summary)
-        }
-        if (!result.success) {
-            process.exitCode = 1
-        }
+        emitImportResult('Markdown', result, options.json)
     } catch (e) {
         process.stderr.write(`Import markdown failed: ${formatCliError(e)}\n`)
         exitCode = 1
@@ -279,38 +293,22 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
 }
 
 export async function importExternalAction(options: z.infer<typeof importExternalSchema>, command: Command): Promise<void> {
-    let preResolvedDir: string | undefined
-    let preResolved: ReturnType<typeof resolveCliServerOptions> | undefined
+    let preCheck: Awaited<ReturnType<typeof preValidateImportAction>>
     if (options.dumpConfig !== true) {
         if (!options.format) {
             process.stderr.write('Import external failed: --format is required for external import\n')
             process.exit(1)
         }
-        try {
-            assertValidRawCliWorkspaceFlag(options.workspace)
-        } catch (e) {
-            process.stderr.write(`Import external failed: ${formatCliError(e)}\n`)
-            process.exit(1)
-        }
-        if (options.workspace?.trim() === '*') {
-            process.stderr.write("Import external failed: Workspace '*' cannot be used for import writes\n")
-            process.exit(1)
-        }
-        try {
-            preResolved = resolveCliServerOptions(options, command)
-            preResolvedDir = await assertSafeCliDir(options.dir, 'external import', preResolved.serverOptions.allowedIoRoots)
-            resolveImportWriteScope(options, preResolved.serverOptions)
-        } catch (e) {
-            process.stderr.write(`Import external failed: ${formatCliError(e)}\n`)
-            process.exit(1)
-        }
+        preCheck = await preValidateImportAction(options, command, 'external import', 'Import external failed')
     }
-    const { db, serverOptions } = await getDb(options, command, { preResolved })
+    const { db, serverOptions } = await getDb(options, command, { preResolved: preCheck?.preResolved })
     let exitCode = 0
     let vectorManager: VectorSearchManager | undefined
     try {
         if (!options.format) throw new Error('--format is required for external import')
-        const resolvedDir = preResolvedDir ?? (await assertSafeCliDir(options.dir, 'external import', serverOptions.allowedIoRoots))
+        const resolvedDir =
+            preCheck?.preResolvedDir ??
+            (await assertSafeCliDir(options.dir, 'external import', serverOptions.allowedIoRoots))
         const { workspaceId, projectNumber } = resolveImportWriteScope(options, serverOptions)
         const { VectorSearchManager: VectorSearchManagerCtor } = await import(
             '../../vector/vector-search-manager/index.js'
@@ -322,7 +320,6 @@ export async function importExternalAction(options: z.infer<typeof importExterna
             options.limit ?? 500,
             serverOptions.allowedIoRoots
         )
-
         const result = await processImportBatch(
             parsedFiles,
             db,
@@ -337,17 +334,7 @@ export async function importExternalAction(options: z.infer<typeof importExterna
             result.success = false
             result.errors.push(...errors)
         }
-        const summary = result.success
-            ? `External import finished (${String(result.created)} created, ${String(result.updated)} updated, ${String(result.skipped)} skipped).`
-            : `External import failed (${String(result.errors.length)} errors).`
-        if (!result.success && options.json === false) {
-            process.stderr.write(`${summary}\n`)
-        } else {
-            writeCliResult(result, options.json, summary)
-        }
-        if (!result.success) {
-            process.exitCode = 1
-        }
+        emitImportResult('External', result, options.json)
     } catch (e) {
         process.stderr.write(`Import external failed: ${formatCliError(e)}\n`)
         exitCode = 1
