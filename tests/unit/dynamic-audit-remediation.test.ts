@@ -650,8 +650,8 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
             expect(isCleanCanonicalGenericRecord(nonPlain, 'createEntry')).toBe(false)
         })
 
-        it('Deferred Low fixes: serializeBoundedAuditEntry overflow fallback caps scope/drops sandboxMetrics; nested anchor/relationship prototype & forbidden-key guards', () => {
-            const hugeSerialized = serializeBoundedAuditEntry({
+        it('Deferred Low fixes: serializeBoundedAuditEntry caps scope in tier-2 and drops sandboxMetrics in tier-3 overflow fallback; nested anchor/relationship prototype & forbidden-key guards', () => {
+            const hugeScopeSerialized = serializeBoundedAuditEntry({
                 timestamp: '2026-12-22T00:00:00.000Z',
                 requestId: 'req-1',
                 tool: 'create_entry',
@@ -670,8 +670,40 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
                     workerRestarted: false,
                 },
             })
-            expect(Buffer.byteLength(hugeSerialized, 'utf8')).toBeLessThanOrEqual(MAX_AUDIT_LINE_BYTES)
-            const parsedOverflow = JSON.parse(hugeSerialized) as Record<string, unknown>
+            expect(Buffer.byteLength(hugeScopeSerialized, 'utf8')).toBeLessThanOrEqual(MAX_AUDIT_LINE_BYTES)
+            const parsedTier2 = JSON.parse(hugeScopeSerialized) as Record<string, unknown>
+            expect(parsedTier2['scope']).toBe('s'.repeat(128))
+            expect(parsedTier2['sandboxMetrics']).toBeDefined()
+
+            const hugeMetricsOverflow = serializeBoundedAuditEntry({
+                timestamp: '2026-12-22T00:00:00.000Z',
+                requestId: 'req-2',
+                tool: 'mj_execute_code',
+                category: 'write',
+                scope: 's'.repeat(500),
+                user: 'u',
+                scopes: [],
+                durationMs: 1,
+                success: true,
+                sandboxMetrics: {
+                    wallTimeMs: 1,
+                    cpuTimeMs: 1,
+                    memoryUsedMb: 1,
+                    rpcCalls: 1,
+                    timedOut: false,
+                    workerRestarted: false,
+                    oversized: 'm'.repeat(MAX_AUDIT_LINE_BYTES + 100),
+                } as unknown as {
+                    wallTimeMs: number
+                    cpuTimeMs: number
+                    memoryUsedMb: number
+                    rpcCalls: number
+                    timedOut: boolean
+                    workerRestarted: boolean
+                },
+            })
+            expect(Buffer.byteLength(hugeMetricsOverflow, 'utf8')).toBeLessThanOrEqual(MAX_AUDIT_LINE_BYTES)
+            const parsedOverflow = JSON.parse(hugeMetricsOverflow) as Record<string, unknown>
             expect(parsedOverflow['scope']).toBe('s'.repeat(128))
             expect(parsedOverflow['sandboxMetrics']).toBeUndefined()
 

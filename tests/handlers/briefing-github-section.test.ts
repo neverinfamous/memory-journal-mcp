@@ -703,7 +703,8 @@ describe('buildGitHubSection', () => {
         )
         expect(result!.degraded).toBe(true)
         expect(result!.activePr?.number).toBe(77)
-        expect(result!.activePr?.ciSuppressed).toBe(true)
+        expect(result!.activePr?.ciSuppressed).toBeUndefined()
+        expect(result!.activePr?.ciStatus).toBeUndefined()
         expect(getWorkflowRuns).toHaveBeenCalledTimes(1)
     })
 

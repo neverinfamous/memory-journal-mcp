@@ -86,6 +86,7 @@ describe('Pass 201 code-quality audit regressions (H1, M1, M2)', () => {
         childEnv['DB_ENCRYPTION_KEY'] = ''
         childEnv['MJ_DB_ENCRYPTION_KEY'] = ''
         childEnv['PROJECT_REGISTRY'] = '{}'
+        delete childEnv['DB_PATH']
 
         const tsxBin = path.resolve(
             process.cwd(),

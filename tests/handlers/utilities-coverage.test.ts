@@ -23,15 +23,21 @@ describe('utilities coverage', () => {
             let time = Date.now()
             vi.spyOn(Date, 'now').mockImplementation(() => time)
             const rulesBuf = Buffer.from('rules content', 'utf8')
+            let readCalled = false
             const fileMock = {
                 stat: vi.fn().mockResolvedValue({ isFile: () => true, mtimeMs: 1234, size: rulesBuf.length }),
                 read: vi.fn().mockImplementation(async (targetBuf: Buffer) => {
+                    if (readCalled) return { bytesRead: 0, buffer: targetBuf }
+                    readCalled = true
                     rulesBuf.copy(targetBuf, 0)
                     return { bytesRead: rulesBuf.length, buffer: targetBuf }
                 }),
                 close: vi.fn().mockResolvedValue(undefined),
             }
-            vi.spyOn(fs.promises, 'open').mockResolvedValue(fileMock as any)
+            vi.spyOn(fs.promises, 'open').mockImplementation(async () => {
+                readCalled = false
+                return fileMock as any
+            })
             vi.spyOn(fs.promises, 'lstat').mockResolvedValue({
                 isFile: () => true,
                 isSymbolicLink: () => false,

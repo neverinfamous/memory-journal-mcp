@@ -144,19 +144,28 @@ describe('Vector maintenance automation & SQLite hygiene', () => {
             expect(rebuildSpy).toHaveBeenCalledWith(undefined, { workspaceId: '*' })
 
             // Bare --workspace * without --all-workspaces must fail closed
-            rebuildSpy.mockClear()
-            await rebuildIndexAction({ db: dbPath, workspace: '*', json: true }, makeCmd())
-            expect(exitSpy).toHaveBeenCalledWith(1)
-            expect(rebuildSpy).not.toHaveBeenCalled()
+            const prevExitCode = process.exitCode
+            try {
+                rebuildSpy.mockClear()
+                process.exitCode = undefined
+                await rebuildIndexAction({ db: dbPath, workspace: '*', json: true }, makeCmd())
+                expect(exitSpy).not.toHaveBeenCalled()
+                expect(process.exitCode).toBe(1)
+                expect(rebuildSpy).not.toHaveBeenCalled()
 
-            // Conflicting --all-workspaces + concrete --workspace must fail closed
-            exitSpy.mockClear()
-            await rebuildIndexAction(
-                { db: dbPath, allWorkspaces: true, workspace: 'ws-a', json: true },
-                makeCmd()
-            )
-            expect(exitSpy).toHaveBeenCalledWith(1)
-            expect(rebuildSpy).not.toHaveBeenCalled()
+                // Conflicting --all-workspaces + concrete --workspace must fail closed
+                exitSpy.mockClear()
+                process.exitCode = undefined
+                await rebuildIndexAction(
+                    { db: dbPath, allWorkspaces: true, workspace: 'ws-a', json: true },
+                    makeCmd()
+                )
+                expect(exitSpy).not.toHaveBeenCalled()
+                expect(process.exitCode).toBe(1)
+                expect(rebuildSpy).not.toHaveBeenCalled()
+            } finally {
+                process.exitCode = prevExitCode
+            }
         } finally {
             if (origKey === undefined) delete process.env['DB_ENCRYPTION_KEY']
             else process.env['DB_ENCRYPTION_KEY'] = origKey

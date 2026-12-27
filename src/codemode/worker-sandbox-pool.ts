@@ -124,6 +124,14 @@ export class WorkerSandboxPool {
                     return candidate
                 }
             }
+            // [INVARIANT] Fall back to an idle unreserved disposed slot (`worker === null`) so
+            // `WorkerSandbox.execute()` can lazily respawn it (`initWorker()` resets `createdAt`)
+            // instead of starving `maxInstances` capacity until the periodic `lifecycleSweep`.
+            for (const candidate of this.pool) {
+                if (!candidate.isBusy && !this.reservedSandboxes.has(candidate)) {
+                    return candidate
+                }
+            }
         }
         if (this.pool.length < this.options.maxInstances) {
             const created = new WorkerSandbox(this.sandboxOptions)

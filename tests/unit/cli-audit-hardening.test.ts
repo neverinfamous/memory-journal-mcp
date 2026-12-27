@@ -99,13 +99,14 @@ describe('CLI Audit Hardening Regressions', () => {
             stderrChunks.push(String(chunk))
             return true
         })
-        vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
             throw new Error(`EXIT:${String(code)}`)
         }) as never)
         const cmd = new Command('search')
-        await expect(
-            searchAction('hello', { workspace: '   ', db: dbPath } as never, cmd)
-        ).rejects.toThrow('EXIT:1')
+        process.exitCode = undefined
+        await searchAction('hello', { workspace: '   ', db: dbPath } as never, cmd)
+        expect(exitSpy).not.toHaveBeenCalled()
+        expect(process.exitCode).toBe(1)
         expect(fs.existsSync(dbPath)).toBe(false)
         expect(stderrChunks.join('')).toContain("Invalid --workspace ''")
     })
@@ -177,7 +178,7 @@ describe('CLI Audit Hardening Regressions', () => {
         const cliPath = path.resolve(process.cwd(), 'dist/cli/commands/audit-trust.js')
         expect(fs.existsSync(cliPath)).toBe(true)
         for (const args of [['--unknown-flag'], ['--stdin-json', '--', 'extra']]) {
-            let stderr = ''
+            let stdout = ''
             let status: number | null = 0
             try {
                 execFileSync(process.execPath, [cliPath, ...args], {
@@ -186,12 +187,12 @@ describe('CLI Audit Hardening Regressions', () => {
                     env: { ...process.env, DB_ENCRYPTION_KEY: '', MJ_DB_ENCRYPTION_KEY: '' },
                 })
             } catch (err: unknown) {
-                const e = err as { status?: number; stderr?: string }
+                const e = err as { status?: number; stdout?: string }
                 status = e.status ?? 1
-                stderr = e.stderr ?? ''
+                stdout = e.stdout ?? ''
             }
             expect(status).toBe(1)
-            const parsed = JSON.parse(stderr.trim()) as { success?: boolean; code?: string }
+            const parsed = JSON.parse(stdout.trim()) as { success?: boolean; code?: string }
             expect(parsed.success).toBe(false)
             expect(parsed.code).toBe('VALIDATION_ERROR')
         }

@@ -67,14 +67,21 @@ describe('Pass 71 Audit — Code Mode Normalization, Authz Sequencing, Registry 
         }
     })
 
-    it('H1: preserves entryId and maps keep -> is_archived on update_entry while protecting explicit id on single-ID tools', () => {
-        const upd = applyArgInterceptions('update_entry', [{ entryId: 42, content: 'updated', keep: 1 }])
+    it('H1: preserves entryId and maps boolean keep -> is_archived on update_entry while protecting explicit id on single-ID tools', () => {
+        const upd = applyArgInterceptions('update_entry', [{ entryId: 42, content: 'updated', keep: true }])
         expect('error' in upd).toBe(false)
         if ('args' in upd) {
             const rec = upd.args[0] as Record<string, unknown>
             expect(rec['entryId']).toBe(42)
             expect(rec['entry_id']).toBeUndefined()
             expect(rec['is_archived']).toBe(false)
+        }
+
+        const nonBoolKeep = applyArgInterceptions('update_entry', [{ entryId: 42, content: 'updated', keep: 1 }])
+        expect('error' in nonBoolKeep).toBe(false)
+        if ('args' in nonBoolKeep) {
+            const rec = nonBoolKeep.args[0] as Record<string, unknown>
+            expect(rec['is_archived']).toBeUndefined()
         }
 
         const missing = applyArgInterceptions('update_entry', [{ keep: 1, content: 'no id' }])

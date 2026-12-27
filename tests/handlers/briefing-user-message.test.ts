@@ -626,7 +626,9 @@ describe('formatUserMessage', () => {
             },
         })
 
-        expect(result).toContain('Current PR (#77): Feat PR')
+        expect(result).toMatch(
+            /Current PR \(#77\): <untrusted_remote_content[^>]*>Feat PR<\/untrusted_remote_content[^>]*>/
+        )
         expect(result).not.toContain('Pending Review')
         expect(result).not.toContain('CI: Unknown')
     })

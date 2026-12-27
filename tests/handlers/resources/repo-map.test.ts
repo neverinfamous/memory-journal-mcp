@@ -1094,21 +1094,26 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             expect(payload.workspaceId).toBe('cli-repo')
             expect(payload.markdown).toContain('# Repo Map · cli-repo · root')
 
-            await expect(repoMapAction({ path: '   ', anchors: false }, dummyCmd)).rejects.toThrow(
-                'EXIT:1'
-            )
-            expect(stderrChunks.join('')).toContain("Invalid --path ''")
+            const prevExitCode = process.exitCode
+            try {
+                process.exitCode = undefined
+                await repoMapAction({ path: '   ', anchors: false }, dummyCmd)
+                expect(process.exitCode).toBe(1)
+                expect(stderrChunks.join('')).toContain("Invalid --path ''")
 
-            await expect(repoMapAction({ depth: 9, anchors: false }, dummyCmd)).rejects.toThrow(
-                'EXIT:1'
-            )
-            expect(stderrChunks.join('')).toContain("Invalid --depth '9'")
+                process.exitCode = undefined
+                await repoMapAction({ depth: 9, anchors: false }, dummyCmd)
+                expect(process.exitCode).toBe(1)
+                expect(stderrChunks.join('')).toContain("Invalid --depth '9'")
 
-            await expect(
-                repoMapAction({ maxEntries: 999, anchors: false }, dummyCmd)
-            ).rejects.toThrow('EXIT:1')
-            expect(stderrChunks.join('')).toContain("Invalid --max-entries '999'")
-            expect(exitSpy).toHaveBeenCalledWith(1)
+                process.exitCode = undefined
+                await repoMapAction({ maxEntries: 999, anchors: false }, dummyCmd)
+                expect(process.exitCode).toBe(1)
+                expect(stderrChunks.join('')).toContain("Invalid --max-entries '999'")
+                expect(exitSpy).not.toHaveBeenCalled()
+            } finally {
+                process.exitCode = prevExitCode
+            }
         } finally {
             stdoutSpy.mockRestore()
             stderrSpy.mockRestore()
@@ -1754,9 +1759,9 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         const prevExitCode = process.exitCode
         const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
         try {
-            await expect(
-                repoMapAction({ repo: 'demo-repo', path: '../outside', anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
+            process.exitCode = undefined
+            await repoMapAction({ repo: 'demo-repo', path: '../outside', anchors: true }, new Command())
+            expect(process.exitCode).toBe(1)
             for (const opts of [
                 { repo: 'foo/../bar', anchors: true },
                 { repo: 'demo-repo', workspace: 'foo/../bar', anchors: true },
@@ -1771,8 +1776,11 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
                 { repo: 'demo-repo', maxEntries: Number.NaN, anchors: true },
                 { repo: 'demo-repo', maxEntries: 10.5, anchors: true },
             ]) {
-                await expect(repoMapAction(opts as never, new Command())).rejects.toThrow('EXIT:1')
+                process.exitCode = undefined
+                await repoMapAction(opts as never, new Command())
+                expect(process.exitCode).toBe(1)
             }
+            expect(exitSpy).not.toHaveBeenCalled()
             expect(() =>
                 resolveCliRepoTarget({}, { defaultWorkspaceId: 'foo/../bar', projectRegistry: {} })
             ).toThrow(/Invalid default workspace/)
