@@ -48,13 +48,19 @@ function assertAdditionalTeamDbPathSafe(rawPath: string): void {
     }
 }
 
+const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
+
 function assertAdditionalTeamDbAncestorsNotSymlink(
     resolvedPath: string,
-    lstat: (targetPath: string) => { isSymbolicLink: () => boolean }
+    lstat: (targetPath: string) => { isSymbolicLink: () => boolean },
+    label = 'Additional team DB path'
 ): void {
     let cur = path.dirname(resolvedPath)
     while (true) {
-        assertAdditionalTeamDbIsNotSymlink(cur, lstat)
+        const isDarwinRootAlias = process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
+        if (!isDarwinRootAlias) {
+            assertAdditionalTeamDbIsNotSymlink(cur, lstat, label)
+        }
         const parent = path.dirname(cur)
         if (parent === cur) break
         cur = parent
@@ -67,7 +73,8 @@ function assertAdditionalTeamDbAncestorsNotSymlink(
  */
 export function assertAdditionalTeamDbIsNotSymlink(
     resolvedPath: string,
-    lstat: (targetPath: string) => { isSymbolicLink: () => boolean }
+    lstat: (targetPath: string) => { isSymbolicLink: () => boolean },
+    label = 'Additional team DB path'
 ): void {
     let stat: { isSymbolicLink: () => boolean }
     try {
@@ -77,7 +84,7 @@ export function assertAdditionalTeamDbIsNotSymlink(
         throw err
     }
     if (stat.isSymbolicLink()) {
-        throw new Error(`Additional team DB path cannot be a symlink: ${resolvedPath}`)
+        throw new Error(`${label} cannot be a symlink: ${resolvedPath}`)
     }
 }
 
@@ -109,7 +116,7 @@ function resolveValidatedProjectPath(key: string, entryPath: string): string {
         throw new Error(`Invalid or unsafe project registry path for '${key}': ${entryPath}`)
     }
     const resolvedPath = path.resolve(entryPath)
-    assertAdditionalTeamDbAncestorsNotSymlink(resolvedPath, fs.lstatSync)
+    assertAdditionalTeamDbAncestorsNotSymlink(resolvedPath, fs.lstatSync, 'Project registry path')
     let stat: fs.Stats | undefined
     try {
         stat = fs.lstatSync(resolvedPath)

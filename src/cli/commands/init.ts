@@ -187,9 +187,15 @@ function validateInitFlagsAndPlanProject(
     const projectNameOpt = assertNonBlankCleanOption('--project-name', options.projectName)
     const coreConfigOpt = assertNonBlankCleanOption('--config', options.config)
 
-    if (dbPath !== undefined) assertSafeUserProvidedPathFlag('--db-path', dbPath)
-    if (configPathOpt !== undefined) assertSafeUserProvidedPathFlag('--config-path', configPathOpt)
-    if (coreConfigOpt !== undefined) assertSafeUserProvidedPathFlag('--config', coreConfigOpt)
+    if (dbPath !== undefined && options.dbPath !== undefined) {
+        assertSafeUserProvidedPathFlag('--db-path', options.dbPath)
+    }
+    if (configPathOpt !== undefined && options.configPath !== undefined) {
+        assertSafeUserProvidedPathFlag('--config-path', options.configPath)
+    }
+    if (coreConfigOpt !== undefined && options.config !== undefined) {
+        assertSafeUserProvidedPathFlag('--config', options.config)
+    }
     if (coreConfigOpt !== undefined && options.registerProject !== true) {
         throw new ValidationError(
             'Pass --register-project (or --dump-config) when supplying --config, or use --config-path to override the MCP client config file.'

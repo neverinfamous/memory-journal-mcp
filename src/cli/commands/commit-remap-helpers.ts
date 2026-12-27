@@ -5,7 +5,6 @@
  * so `tsup` never hoists `commit-remap.ts` CLI entry checks into a shared chunk.
  */
 
-import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { z } from 'zod'
 import { ValidationError } from '../../types/errors.js'
@@ -15,20 +14,14 @@ import {
     isForbiddenProjectKey,
     PROJECT_KEY_CONTROL_CHAR_RE,
 } from '../../utils/project-registry-guards.js'
-import { readCachedConfigObject } from '../../utils/registry-config-file.js'
-import { isRecord } from '../../utils/type-guards.js'
 import {
     findBestMatchingPathEntry,
     findCanonicalRegistryKey,
 } from '../../utils/workspace-registry-match.js'
-import { defaultDbPath } from '../default-paths.js'
 import {
-    discoverDefaultConfigPath,
-    hasSymlinkAncestorSync,
     isSafeCliPath,
     MAX_CLI_PATH_LENGTH,
-    normalizeAuditProjectRegistry,
-    parseEnvProjectRegistry,
+    resolveAuditCliDbAndRegistry,
 } from './audit-trust-env.js'
 
 const HEX_SHA_40_RE = /^[0-9a-f]{40}$/i
@@ -175,25 +168,6 @@ export function parseCommitRemapRequest(raw: unknown): CommitRemapRequest {
     return data
 }
 
-function readOptionalSafeDbPath(val: unknown): string | undefined {
-    if (val === undefined || val === null) return undefined
-    if (typeof val !== 'string') {
-        throw new ValidationError('Invalid database path: expected a string.')
-    }
-    if (val.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(val)) {
-        throw new ValidationError('Unsafe database path rejected.')
-    }
-    const trimmed = val.trim()
-    if (trimmed === '') return undefined
-    if (trimmed === ':memory:') {
-        throw new ValidationError("Database path requires an on-disk SQLite file (':memory:' is not supported).")
-    }
-    if (!isSafeCliPath(val)) {
-        throw new ValidationError('Unsafe database path rejected.')
-    }
-    return trimmed
-}
-
 function assertCwdMatchesTargetWorkspace(
     cwd: string,
     resolvedKey: string,
@@ -265,53 +239,10 @@ export function resolveRemapDbAndWorkspace(
     request: CommitRemapRequest,
     env: NodeJS.ProcessEnv = process.env
 ): { dbPath: string; workspaceId: string; registry: Record<string, ProjectRegistryEntry> | undefined } {
-    const symlinkCache = new Map<string, boolean>()
-    const cwd = path.resolve(request.cwd)
-    const hasExplicitConfig = request.configPath !== undefined
-    const resolvedConfigFile = hasExplicitConfig
-        ? path.resolve(cwd, request.configPath ?? '')
-        : discoverDefaultConfigPath(cwd, env)
-    if (!isSafeCliPath(resolvedConfigFile) || hasSymlinkAncestorSync(resolvedConfigFile, symlinkCache)) {
-        throw new ValidationError('Unsafe resolved config path rejected.')
-    }
-    let configObj: Record<string, unknown> | undefined
-    try {
-        configObj = readCachedConfigObject(resolvedConfigFile)
-    } catch (err: unknown) {
-        throw new ValidationError(`Failed to read config file: ${err instanceof Error ? err.message : String(err)}`)
-    }
-    if (hasExplicitConfig && configObj === undefined) {
-        throw new ValidationError(`Config file not found: '${resolvedConfigFile}'.`)
-    }
-    const rawCfgDb =
-        readOptionalSafeDbPath(configObj?.['db']) ??
-        readOptionalSafeDbPath(configObj?.['database']) ??
-        readOptionalSafeDbPath(configObj?.['dbPath'])
-    const nonEmptyEnvDb =
-        hasExplicitConfig && rawCfgDb !== undefined ? undefined : readOptionalSafeDbPath(env['DB_PATH'])
-    const fromConfig = rawCfgDb !== undefined && (hasExplicitConfig || nonEmptyEnvDb === undefined)
-    const rawCandidateDb = fromConfig ? rawCfgDb : (nonEmptyEnvDb ?? defaultDbPath)
-    if (!isSafeCliPath(rawCandidateDb)) {
-        throw new ValidationError('Unsafe database path rejected.')
-    }
-    const candidateDb = fromConfig
-        ? (path.isAbsolute(rawCandidateDb)
-              ? rawCandidateDb
-              : path.resolve(path.dirname(resolvedConfigFile), rawCandidateDb))
-        : path.resolve(cwd, rawCandidateDb)
-    if (!isSafeCliPath(candidateDb) || hasSymlinkAncestorSync(candidateDb, symlinkCache)) {
-        throw new ValidationError('Unsafe resolved database path rejected.')
-    }
-    const dbStat = fs.lstatSync(candidateDb, { throwIfNoEntry: false })
-    if (dbStat === undefined || dbStat.isSymbolicLink() || !dbStat.isFile()) {
-        throw new ValidationError(`Database file not found or unsafe: '${candidateDb}'.`)
-    }
-    const rawReg =
-        (!hasExplicitConfig ? parseEnvProjectRegistry(env) : undefined) ??
-        (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
-    const registry = normalizeAuditProjectRegistry(rawReg)
+    const cwd = path.resolve(request.cwd.trim())
+    const { dbPath, registry } = resolveAuditCliDbAndRegistry(cwd, request.configPath, env)
     const workspaceId = resolveTargetWorkspaceId(request, cwd, registry)
-    return { dbPath: candidateDb, workspaceId, registry }
+    return { dbPath, workspaceId, registry }
 }
 
 export function remapShaToken(

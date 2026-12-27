@@ -190,7 +190,7 @@ export async function resolveStagedAuditTrustInProcess(
         if (!isSafeRawProbePath(request.cwd) || !isSafeCliPath(request.cwd) || request.cwd.trim() === '') {
             return fallbackResult()
         }
-        const cwd = path.resolve(request.cwd)
+        const cwd = path.resolve(request.cwd.trim())
         const { dbPath, workspaceId, auditProfile, auditMatchers } = resolveProbeDbAndWorkspace(
             { ...request, cwd },
             env
