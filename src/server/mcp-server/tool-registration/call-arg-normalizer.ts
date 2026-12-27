@@ -35,6 +35,7 @@ import {
 } from './create-scope-interceptor.js'
 import type { resolveActiveBriefingConfig } from './register-tools-helpers.js'
 import { ALREADY_HEALED_ARGS } from './healed-args-marker.js'
+import { toSnakeCaseKey } from '../../../utils/snake-case-key.js'
 import { deepCamelToSnake, FORBIDDEN_KEYS, isPlainRecord } from './call-arg-snake.js'
 
 export { ALREADY_HEALED_ARGS, deepCamelToSnake }
@@ -90,10 +91,15 @@ const ALIASED_LIST_DIR_NAMES = new Set(
 )
 
 const EXECUTE_CODE_OPAQUE_KEYS = new Set(['context'])
+const PROJECT_MUTATION_OPAQUE_KEYS = new Set(['audit_matchers'])
 
 function resolveOpaqueTopLevelKeys(toolName: string | undefined): ReadonlySet<string> | undefined {
     if (toolName === undefined || toolName === '') return undefined
     if (EXECUTE_CODE_TOOL_NAMES.has(toolName)) return EXECUTE_CODE_OPAQUE_KEYS
+    const canonical = toSnakeCaseKey(toolName)
+    if (canonical === 'register_project' || canonical === 'update_project') {
+        return PROJECT_MUTATION_OPAQUE_KEYS
+    }
     return undefined
 }
 

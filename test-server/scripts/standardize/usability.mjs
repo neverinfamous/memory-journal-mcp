@@ -94,6 +94,10 @@ export function standardizeUsabilityPrompts(ctx) {
     updatedContent = updatedContent.replace(/\(including `mj_execute_code`\)/g, '');
     updatedContent = updatedContent.replace(/ or `permanent: true`/g, '');
     updatedContent = updatedContent.replace(
+      /`src\/handlers\/tools\/\[group\]\/schemas\.ts`/g,
+      '`src/handlers/tools/schemas/` or `src/handlers/tools/[group]/schemas/`'
+    );
+    updatedContent = updatedContent.replace(
       /(?:the\s+`\/heal-mcp-server`\s+skill|skills\/mj-mcp-heal\/SKILL\.md|\/mcp:memory-journal-mcp:mcp-heal prompt|`?\.agents\/workflows\/heal-mcp-server\.md`?\s*\(`?\/heal-mcp-server`?\))/g,
       'the `/mcp-audit` anti-hallucination guide (`references/anti-hallucination-healing.md`)'
     );

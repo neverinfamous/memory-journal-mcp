@@ -35,10 +35,11 @@ import { METHOD_ALIASES } from '../../src/codemode/constants/method-aliases.js'
 import { GROUP_EXAMPLES } from '../../src/codemode/constants/examples-and-params.js'
 import { TOOL_GROUPS } from '../../src/filtering/tool-constants.js'
 import { verifyGitCommitShaAsync } from '../../src/handlers/tools/audit-trust-git.js'
+import { RecordAuditRunSchemaMcp, parseRecordAuditRunInput } from '../../src/handlers/tools/audit-trust-schemas.js'
 import {
-    RecordAuditRunSchemaMcp,
-    parseRecordAuditRunInput,
-} from '../../src/handlers/tools/audit-trust-schemas.js'
+    RegisterProjectSchemaMcp,
+    UpdateProjectSchemaMcp,
+} from '../../src/handlers/tools/admin/schemas/project-schemas.js'
 import { applyGitInterceptions } from '../../src/codemode/api/git-api.js'
 import { optimizeJournalArgsSchema } from '../../src/handlers/prompts/optimizer.js'
 import { handleGetPrompt } from '../../src/handlers/tools/core/dummy-healing/mcp-prompt-fallbacks.js'
@@ -953,6 +954,41 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
                     expect(res.error?.['code']).toBe('VALIDATION_ERROR')
                     expect(String(res.error?.['error'])).toContain('🛠️ AUTONOMOUS HEALING:')
                 }
+            }
+        })
+
+        it('dynamic-audit (2026-12-27): preserves own __proto__ in audit_matchers and remaps source_entry_id/target_entry_id', () => {
+            for (const toolName of ['register_project', 'update_project', 'registerProject', 'updateProject']) {
+                const rawMatchers = JSON.parse('{"__proto__":{"doc-audit":["docs/"]}}') as Record<string, unknown>
+                const params = {
+                    name: toolName,
+                    arguments: {
+                        name: 'demo',
+                        ...(toolName.toLowerCase().includes('register') ? { absolute_path: '/tmp/demo' } : {}),
+                        audit_matchers: rawMatchers,
+                    },
+                }
+                normalizeAndAliasToolCall(params)
+                const normalized = params.arguments as Record<string, unknown>
+                const matchers = normalized['audit_matchers'] as Record<string, unknown>
+                expect(Object.hasOwn(matchers, '__proto__')).toBe(true)
+
+                const schema = toolName.toLowerCase().includes('register')
+                    ? RegisterProjectSchemaMcp
+                    : UpdateProjectSchemaMcp
+                expect(schema.safeParse(normalized).success).toBe(false)
+            }
+
+            for (const method of ['link_entries', 'unlink_entries']) {
+                const res = applyDomainToolInterceptions(method, [
+                    { source_entry_id: 10, target_entry_id: 20, relationship_type: 'references' },
+                ])
+                expect(res.error).toBeUndefined()
+                expect(res.args?.[0]).toEqual({
+                    from_entry_id: 10,
+                    to_entry_id: 20,
+                    relationship_type: 'references',
+                })
             }
         })
     })

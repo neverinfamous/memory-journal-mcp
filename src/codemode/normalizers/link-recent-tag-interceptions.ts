@@ -59,20 +59,20 @@ export function applyEntryLinkRecentTagInterceptions(
     if (args.length !== 1 || !isRecord(args[0])) return { args }
     const raw = args[0]
     if (LINK_METHODS.has(methodName)) {
-        if (hasAnyKey(raw, ['source', 'from', 'source_id', 'from_id', 'target', 'to', 'target_id', 'to_id', 'dest', 'type', 'rel', 'notes', 'message', 'text'])) {
+        if (hasAnyKey(raw, ['source', 'from', 'source_id', 'from_id', 'source_entry_id', 'target', 'to', 'target_id', 'to_id', 'target_entry_id', 'dest', 'type', 'rel', 'notes', 'message', 'text'])) {
             const obj = alreadyCloned ? raw : { ...raw }
             args[0] = obj
-            remapKeys(obj, ['source', 'from', 'source_id', 'from_id'], 'from_entry_id')
-            remapKeys(obj, ['target', 'to', 'target_id', 'to_id', 'dest'], 'to_entry_id')
+            remapKeys(obj, ['source', 'from', 'source_id', 'from_id', 'source_entry_id'], 'from_entry_id')
+            remapKeys(obj, ['target', 'to', 'target_id', 'to_id', 'target_entry_id', 'dest'], 'to_entry_id')
             remapKeys(obj, ['type', 'rel'], 'relationship_type')
             remapKeys(obj, ['notes', 'message', 'text'], 'description')
         }
     } else if (UNLINK_METHODS.has(methodName)) {
-        if (hasAnyKey(raw, ['source', 'from', 'source_id', 'from_id', 'target', 'to', 'target_id', 'to_id', 'dest', 'type', 'rel'])) {
+        if (hasAnyKey(raw, ['source', 'from', 'source_id', 'from_id', 'source_entry_id', 'target', 'to', 'target_id', 'to_id', 'target_entry_id', 'dest', 'type', 'rel'])) {
             const obj = alreadyCloned ? raw : { ...raw }
             args[0] = obj
-            remapKeys(obj, ['source', 'from', 'source_id', 'from_id'], 'from_entry_id')
-            remapKeys(obj, ['target', 'to', 'target_id', 'to_id', 'dest'], 'to_entry_id')
+            remapKeys(obj, ['source', 'from', 'source_id', 'from_id', 'source_entry_id'], 'from_entry_id')
+            remapKeys(obj, ['target', 'to', 'target_id', 'to_id', 'target_entry_id', 'dest'], 'to_entry_id')
             remapKeys(obj, ['type', 'rel'], 'relationship_type')
         }
     } else if (RECENT_METHODS.has(methodName)) {

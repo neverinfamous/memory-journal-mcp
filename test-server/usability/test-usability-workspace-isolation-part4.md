@@ -30,7 +30,7 @@ If you encounter any failures, data corruption, data leaks between workspaces, o
 
 1. STOP. Do not just work around the issue in your script.
 2. Read the hardening guidelines in the `/mcp-audit` anti-hallucination guide (`references/anti-hallucination-healing.md`).
-3. Locate the appropriate file in the codebase (e.g., schemas in `src/handlers/tools/[group]/schemas.ts`, proxies in `src/codemode/worker-api-proxy.ts`, or dispatch logic).
+3. Locate the appropriate file in the codebase (e.g., schemas in `src/handlers/tools/schemas/` or `src/handlers/tools/[group]/schemas/`, proxies in `src/codemode/worker-api-proxy.ts`, or dispatch logic).
 4. Apply the permanent fix. Ensure that both strict validation schemas and MCP relaxed schemas are appropriately hardened.
 
 > **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.

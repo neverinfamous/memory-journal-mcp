@@ -3,6 +3,7 @@ import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 // [AGENT-HINT] Add new SSoT / prompt-parity validators in validate-domain-checks.mjs.
 import { checkEmptyDomainChecksAndReqParity } from './validate-domain-checks.mjs'
+import { CODEMODE_NON_PREFIX_FILES, splitMarkdownTableRow } from './standardize/helpers.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const projectDir = join(scriptDir, '..', '..')
@@ -88,7 +89,6 @@ function checkWorkflowParity(workflowRelPaths, trackRelDir, label) {
     return ok
 }
 
-const CODEMODE_NON_PREFIX_FILES = new Set(['test-git.md'])
 const liveDupes = findDuplicates(liveTools)
 const refDupes = findDuplicates(ssotTools)
 const mapTools = Object.keys(toolMapData.toolMap)
@@ -201,13 +201,24 @@ function extractParenBody(source, openParenIdx) {
     return null
 }
 
+function loadTrackFiles() {
+    const cache = new Map()
+    for (const track of ['standard', 'codemode', 'usability']) {
+        const dir = join(projectDir, 'test-server', track)
+        const files = readdirSync(dir)
+            .filter((f) => f.startsWith('test-') && f.endsWith('.md'))
+            .map((file) => ({ file, content: readFileSync(join(dir, file), 'utf8') }))
+        cache.set(track, files)
+    }
+    return cache
+}
+
+const trackFiles = loadTrackFiles()
+
 function checkGithubKanbanWorkspaceParamDrift() {
     const violations = []
     for (const track of ['standard', 'codemode', 'usability']) {
-        const dir = join(projectDir, 'test-server', track)
-        const files = readdirSync(dir).filter((f) => f.startsWith('test-') && f.endsWith('.md'))
-        for (const file of files) {
-            const content = readFileSync(join(dir, file), 'utf8')
+        for (const { file, content } of trackFiles.get(track)) {
             for (const match of content.matchAll(GITHUB_KANBAN_CALL_RE)) {
                 const openIdx = match.index + match[0].length - 1
                 const body = extractParenBody(content, openIdx)
@@ -259,16 +270,15 @@ const usabilityWorkflowOk = checkWorkflowParity(
 function checkEmptySuccessCriteria() {
     const violations = []
     for (const track of ['standard', 'codemode']) {
-        const dir = join(projectDir, 'test-server', track)
-        const files = readdirSync(dir).filter((f) => f.startsWith('test-') && f.endsWith('.md'))
-        for (const file of files) {
-            const content = readFileSync(join(dir, file), 'utf8')
+        for (const { file, content } of trackFiles.get(track)) {
             const idx = content.indexOf('## Success Criteria')
             if (idx === -1) {
                 violations.push(`${track}/${file} (missing section)`)
                 continue
             }
-            const section = content.slice(idx)
+            const afterHeading = content.slice(idx)
+            const nextSectionIdx = afterHeading.search(/\r?\n## /)
+            const section = nextSectionIdx === -1 ? afterHeading : afterHeading.slice(0, nextSectionIdx)
             const hasBullet = /^-\s+(?:\[[ x]\]\s+)?\S/m.test(section)
             if (!hasBullet) {
                 violations.push(`${track}/${file}`)
@@ -291,17 +301,14 @@ const TEST_WS_WRITE_CALL_RE =
 
 function checkCodemodeTestWsProjectNumber() {
     const violations = []
-    const dir = join(projectDir, 'test-server', 'codemode')
-    const files = readdirSync(dir).filter(
-        (f) =>
-            f.startsWith('test-') &&
-            f.endsWith('.md') &&
-            !f.includes('error-matrix') &&
-            !f.includes('-errors-') &&
-            !TEST_WS_SCOPE_SKIP_FILES.has(f)
-    )
-    for (const file of files) {
-        const content = readFileSync(join(dir, file), 'utf8')
+    for (const { file, content } of trackFiles.get('codemode')) {
+        if (
+            file.includes('error-matrix') ||
+            file.includes('-errors-') ||
+            TEST_WS_SCOPE_SKIP_FILES.has(file)
+        ) {
+            continue
+        }
         for (const match of content.matchAll(TEST_WS_WRITE_CALL_RE)) {
             const openIdx = match.index + match[0].length - 1
             const body = extractParenBody(content, openIdx)
@@ -331,12 +338,8 @@ function checkCodemodeTestWsProjectNumber() {
 
 function checkPlaceholderStubRows() {
     const violations = []
-    const dir = join(projectDir, 'test-server', 'standard')
-    const files = readdirSync(dir).filter(
-        (f) => f.startsWith('test-tool-group-') && f.endsWith('.md')
-    )
-    for (const file of files) {
-        const content = readFileSync(join(dir, file), 'utf8')
+    for (const { file, content } of trackFiles.get('standard')) {
+        if (!file.startsWith('test-tool-group-')) continue
         const lines = content.split(/\r?\n/)
         for (let i = 0; i < lines.length; i++) {
             if (lines[i].includes('| Happy path | Domain check |')) {
@@ -356,16 +359,8 @@ const STANDARD_TEST_WS_WRITE_CALL_RE =
 
 function checkStandardTestWsProjectNumber() {
     const violations = []
-    const dir = join(projectDir, 'test-server', 'standard')
-    const files = readdirSync(dir).filter(
-        (f) =>
-            f.startsWith('test-') &&
-            f.endsWith('.md') &&
-            !f.includes('error-matrix') &&
-            !f.includes('-errors-')
-    )
-    for (const file of files) {
-        const content = readFileSync(join(dir, file), 'utf8')
+    for (const { file, content } of trackFiles.get('standard')) {
+        if (file.includes('error-matrix') || file.includes('-errors-')) continue
         const lines = content.split(/\r?\n/)
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i]
@@ -379,7 +374,7 @@ function checkStandardTestWsProjectNumber() {
             ) {
                 continue
             }
-            const colText = line.startsWith('|') ? (line.split('|')[2] ?? '') : line
+            const colText = line.startsWith('|') ? (splitMarkdownTableRow(line)[2] ?? '') : line
             for (const match of colText.matchAll(STANDARD_TEST_WS_WRITE_CALL_RE)) {
                 const openIdx = match.index + match[0].length - 1
                 const body = extractParenBody(colText, openIdx)
@@ -408,7 +403,7 @@ const successCriteriaOk = checkEmptySuccessCriteria()
 const codemodeTestWsProjectOk = checkCodemodeTestWsProjectNumber()
 const standardTestWsProjectOk = checkStandardTestWsProjectNumber()
 const placeholderStubRowsOk = checkPlaceholderStubRows()
-const domainChecksAndReqOk = checkEmptyDomainChecksAndReqParity(projectDir)
+const domainChecksAndReqOk = checkEmptyDomainChecksAndReqParity(projectDir, trackFiles)
 
 console.log(`Live TOOL_GROUPS tools: ${liveTools.length}`)
 console.log(`Reference tools: ${ssotTools.length}`)

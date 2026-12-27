@@ -8,6 +8,33 @@ const __dirname = path.dirname(__filename);
 export const scriptsDir = path.resolve(__dirname, '..');
 export const testServerDir = path.resolve(__dirname, '..', '..');
 
+/** Non-`test-cm-*` files that belong to the Code Mode deterministic suite. */
+export const CODEMODE_NON_PREFIX_FILES = new Set(['test-git.md']);
+
+/**
+ * Split a Markdown table row on unescaped `|` delimiters (preserves `\|` inside cells).
+ */
+export function splitMarkdownTableRow(line) {
+  const cells = [];
+  let current = '';
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '\\' && i + 1 < line.length && line[i + 1] === '|') {
+      current += '\\|';
+      i++;
+      continue;
+    }
+    if (ch === '|') {
+      cells.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current);
+  return cells;
+}
+
 const toolMapPath = path.join(scriptsDir, 'tool-map.json');
 const templatePath = path.join(scriptsDir, 'prompt-template.md');
 const PREREQUISITES_BLOCK_RE = /\*\*Prerequisites:\*\*[\s\S]*?(?=\r?\n---)/;
@@ -141,7 +168,7 @@ export function fixFormatting(text) {
   fixed = fixed.replace(/\be*ntry_type\b/g, 'entry_type');
   fixed = fixed.replace(/\be*nd_date\b/g, 'end_date');
   fixed = fixed.replace(/\(\s*e*ntry_id\)/g, '(entry_id)');
-  fixed = fixed.replace(/\butoContext\b/g, 'autoContext');
+  fixed = fixed.replace(/\ba*utoContext\b/g, 'autoContext');
 
   // Use the repo typecheck script (pnpm-only policy) and explicit staging instead of `npx tsc` / `--add .`
   fixed = fixed.replace(/\bnpx tsc --noEmit\b/g, 'pnpm run typecheck');

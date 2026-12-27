@@ -241,7 +241,7 @@ export class WorkerSandbox {
         this.resetSentMetadata()
         if (this.currentExecution !== null && this.executionId === timedOutId) {
             this.handleWorkerDeath(
-                'Code execution timed out (30s cap). For multi-repo or high-latency loops (e.g. mj.git.getAuditTrust), batch calls with Promise.all in chunks of <= 16 or split across fewer repos per call.',
+                'Code execution timed out (30s cap). Single high-latency calls (e.g. cold-cache mj.git.getAuditTrust or git ancestry scans) or large multi-repo loops can exceed 30s — split independent calls across separate mj_execute_code invocations, or batch multi-repo loops with Promise.all in chunks of <= 16.',
                 undefined,
                 true
             )
