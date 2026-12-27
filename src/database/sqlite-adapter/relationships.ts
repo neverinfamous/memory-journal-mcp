@@ -114,14 +114,14 @@ export class RelationshipsManager {
         const buildParams = (first: unknown[]): unknown[] => (scoped ? [...first, scopeId, scopeId] : first)
         const rows = this.db
             .prepare<unknown[], Relationship>(
-                `SELECT r.id, r.from_entry_id as fromEntryId, r.to_entry_id as toEntryId,
+                `SELECT r.id as id, r.from_entry_id as fromEntryId, r.to_entry_id as toEntryId,
                         r.relationship_type as relationshipType, r.description, r.created_at as createdAt
                  FROM relationships r
                  CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id
                  CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id
                  WHERE r.from_entry_id = ? AND r.from_entry_id != r.to_entry_id AND ${peerFilter}
                  UNION ALL
-                 SELECT r.id, r.from_entry_id as fromEntryId, r.to_entry_id as toEntryId,
+                 SELECT r.id as id, r.from_entry_id as fromEntryId, r.to_entry_id as toEntryId,
                         r.relationship_type as relationshipType, r.description, r.created_at as createdAt
                  FROM relationships r
                  CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id

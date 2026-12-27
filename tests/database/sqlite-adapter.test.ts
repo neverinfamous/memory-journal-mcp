@@ -340,6 +340,18 @@ describe('DatabaseAdapter', () => {
             expect(rels.some((r) => r.relationshipType === 'evolves_from')).toBe(true)
         })
 
+        it('should return outbound and inbound relationships ordered by id ASC', () => {
+            const e1 = db.createEntry({ content: 'Order center' })
+            const e2 = db.createEntry({ content: 'Order peer 2' })
+            const e3 = db.createEntry({ content: 'Order peer 3' })
+            const r1 = db.linkEntries(e1.id, e2.id, 'references')
+            const r2 = db.linkEntries(e3.id, e1.id, 'evolves_from')
+            const r3 = db.linkEntries(e1.id, e3.id, 'implements')
+
+            const rels = db.getRelationships(e1.id)
+            expect(rels.map((r) => r.id)).toEqual([r1.id, r2.id, r3.id])
+        })
+
         it('should throw for nonexistent source entry', () => {
             const e2 = db.createEntry({ content: 'Target exists' })
             expect(() => db.linkEntries(99999, e2.id, 'references')).toThrow()
