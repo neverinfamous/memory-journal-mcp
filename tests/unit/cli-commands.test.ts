@@ -197,6 +197,22 @@ describe('CLI Program & Commands', () => {
             })
             await expect(errWrapped({ count: 1 }, dummyCmd)).rejects.toThrow('Boom')
         })
+
+        it('should propagate runtime ZodError thrown by action without invoking command.help', async () => {
+            const schema = z.object({ count: z.coerce.number().int().positive() })
+            const helpSpy = vi.spyOn(dummyCmd, 'help').mockImplementation((() => {
+                throw new Error('HELP_SHOULD_NOT_BE_CALLED')
+            }) as never)
+            const actionZodWrapped = withValidation(schema, () => {
+                z.object({ inner: z.string() }).parse({ inner: 123 })
+                return Promise.resolve()
+            })
+
+            await expect(actionZodWrapped({ count: '2' }, dummyCmd)).rejects.toThrow(z.ZodError)
+            expect(helpSpy).not.toHaveBeenCalled()
+            expect(stderrOutput.join('')).not.toContain('Validation Error:')
+            helpSpy.mockRestore()
+        })
     })
 
     describe('src/cli/commands/admin.ts', () => {

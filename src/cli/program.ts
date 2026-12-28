@@ -206,14 +206,10 @@ export function withValidation<T>(
         const command = rawCommand;
         const rawOptions = args.length > 1 ? args[args.length - 2] : {};
         const effectiveRawOptions = mergeGlobalJsonOption(command, rawOptions);
+        let validOptions: T;
         try {
             const schema = typeof schemaOrLoader === 'function' ? await schemaOrLoader() : schemaOrLoader;
-            const validOptions = schema.parse(effectiveRawOptions);
-            const newArgs = [...args];
-            if (newArgs.length > 1) {
-                newArgs[newArgs.length - 2] = validOptions;
-            }
-            await action(...newArgs);
+            validOptions = schema.parse(effectiveRawOptions);
         } catch (err: unknown) {
             if (err instanceof Error && err.name === 'ZodError' && 'issues' in err) {
                 const [{ ZodError }, { logAgentIssue }] = await Promise.all([
@@ -247,10 +243,16 @@ export function withValidation<T>(
                 } finally {
                     errorHelpInProgress.delete(root);
                 }
+                return;
             } else {
                 throw err;
             }
         }
+        const newArgs = [...args];
+        if (newArgs.length > 1) {
+            newArgs[newArgs.length - 2] = validOptions;
+        }
+        await action(...newArgs);
     }
 }
 
@@ -275,7 +277,10 @@ export function createProgram(): Command {
                             error: redacted.trim()
                         });
                     })
-                    .catch(() => undefined);
+                    .catch((logErr: unknown) => {
+                        const msg = logErr instanceof Error ? logErr.message : String(logErr);
+                        process.stderr.write(`[issue-logger] Failed to record CLI parsing issue: ${formatCliError(msg)}\n`);
+                    });
 
                 if (redacted.includes('unknown option')) {
                     write(`${colorizeStderrError('Error:')} 🛠️ AUTONOMOUS HEALING: CLI parsing failed. Read the error below and fix your flags immediately.\n${redacted}`)
