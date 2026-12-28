@@ -4,7 +4,7 @@
  * [INTENT]: Isolates named-call workspace/project attribution extraction
  * for project-registry operations from `audit-line-parser.ts`.
  * [BOUNDARY]: Requires cross-alias agreement, case-insensitive `new_name`/`newName`
- * equality, and propagates `overlong` flags for downstream audit clamping.
+ * equality, and fails closed as `{ kind: 'invalid' }` on overlong or forbidden keys.
  */
 
 import { methodTokens } from '../codemode/method-tokens.js'
@@ -76,13 +76,13 @@ export function isProjectRegistryNamedCall(
     )
 }
 
-// [BOUNDARY] Requires cross-alias agreement, case-insensitive new_name/newName equality, and propagates overlong flags.
+// [BOUNDARY] Requires cross-alias agreement, case-insensitive new_name/newName equality, and fails closed on overlong/forbidden keys.
 export function extractProjectRegistryNamedWorkspace(
     rec: Record<string, unknown>
 ):
     | { kind: 'absent' }
     | { kind: 'invalid' }
-    | { kind: 'valid'; workspaceId: string; overlong?: boolean } {
+    | { kind: 'valid'; workspaceId: string } {
     const candidates: unknown[] = []
     for (const k of PROJECT_REGISTRY_NAME_KEYS) {
         if (Object.hasOwn(rec, k) && rec[k] !== undefined) {
@@ -95,9 +95,8 @@ export function extractProjectRegistryNamedWorkspace(
     }
     if (candidates.length === 0) return { kind: 'absent' }
     let agreed: string | undefined
-    let overlong = false
     for (const rawVal of candidates) {
-        if (typeof rawVal !== 'string' || /[\p{Cc}\u2028\u2029]/u.test(rawVal)) return { kind: 'invalid' }
+        if (typeof rawVal !== 'string' || rawVal.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(rawVal)) return { kind: 'invalid' }
         const trimmed = rawVal.trim()
         if (trimmed === '' || trimmed === '*' || isForbiddenProjectKey(rawVal)) return { kind: 'invalid' }
         const cleaned = scrubBoundedLogString(trimmed, sanitizeErrorForLogging, 255)
@@ -105,7 +104,6 @@ export function extractProjectRegistryNamedWorkspace(
             return { kind: 'invalid' }
         }
         agreed = cleaned
-        if (rawVal.length > 255) overlong = true
     }
     for (const nk of ['new_name', 'newName'] as const) {
         if (!Object.hasOwn(rec, nk) || rec[nk] === undefined) continue
@@ -123,7 +121,7 @@ export function extractProjectRegistryNamedWorkspace(
         }
     }
     return agreed !== undefined
-        ? { kind: 'valid', workspaceId: agreed, ...(overlong ? { overlong: true } : {}) }
+        ? { kind: 'valid', workspaceId: agreed }
         : { kind: 'invalid' }
 }
 

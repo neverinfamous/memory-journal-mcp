@@ -44,6 +44,7 @@ export class AuditLogger {
     private flushTimer: ReturnType<typeof setTimeout> | null = null
     private flushQueue: Promise<void> = Promise.resolve()
     private closed = false
+    private flushing = false
     private flushError: Error | null = null
     private dirEnsured = false
     private readonly stderrMode: boolean
@@ -110,8 +111,11 @@ export class AuditLogger {
             this._droppedCount++
         }
 
-        if (this.buffer.length - this.bufferHead >= BUFFER_HIGH_WATER) void this.flush()
-        else this.scheduleFlush()
+        if (!this.flushing && this.flushError === null && this.buffer.length - this.bufferHead >= BUFFER_HIGH_WATER) {
+            void this.flush()
+        } else {
+            this.scheduleFlush()
+        }
     }
 
     /** Log a denied access attempt. */
@@ -155,6 +159,7 @@ export class AuditLogger {
             .then(async () => {
                 if (this.buffer.length - this.bufferHead === 0) return
 
+                this.flushing = true
                 await this.rotateIfNeeded()
 
                 // Swap the buffer so new entries can accumulate while we write
@@ -180,6 +185,11 @@ export class AuditLogger {
                     // A successful write supersedes any earlier (retried) failure
                     this.flushError = null
                 } catch (err) {
+                    if (getErrnoCode(err) === 'ENOENT') {
+                        // Reset cached dir state and size estimate so the next flush recreates and re-stats cleanly.
+                        this.dirEnsured = false
+                        this.approxSizeBytes = null
+                    }
                     // Never throw from flush() — telemetry must not break tool execution.
                     // The failure is recorded so close() can surface it.
                     const message = err instanceof Error ? err.message : String(err)
@@ -201,9 +211,12 @@ export class AuditLogger {
                     } else {
                         this.buffer = combined
                     }
+                } finally {
+                    this.flushing = false
                 }
             })
             .catch((err: unknown) => {
+                this.flushing = false
                 this.flushError = err instanceof Error ? err : new Error(String(err))
             })
 

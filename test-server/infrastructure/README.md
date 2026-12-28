@@ -10,6 +10,7 @@ This directory contains the satellite monitoring stack for `memory-journal-mcp`,
    ```bash
    pnpm infra:up
    ```
+   This starts the 5 local services (`mj-dozzle`, `mj-prometheus`, `mj-grafana`, `mj-loki`, `mj-alloy`). `mj-datadog-unified` is opt-in under `profiles: ["datadog"]`: start it via `docker compose -f test-server/infrastructure/docker-compose.yml --profile datadog up -d` (or `pnpm infra:reset`, which auto-enables `--profile datadog` when `DD_API_KEY` is set).
 3. **Verify:**
    ```bash
    pnpm infra:status

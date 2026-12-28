@@ -20,13 +20,16 @@ function escapeLabelValue(value: string): string {
 }
 
 /**
- * Converts a string to a valid Prometheus label name.
- * Prometheus label names may contain ASCII letters, numbers, and underscores.
- * Any other character is replaced with an underscore.
+ * Converts a string to a valid Prometheus 0.0.4 label name (`[a-zA-Z_][a-zA-Z0-9_]*`).
+ * Replaces invalid characters with underscores and prefixes `_` if empty or digit-leading.
  */
 function sanitizeLabelName(name: string): string {
-    if (!LABEL_SANITIZE_CHECK_RE.test(name)) return name
-    return name.replace(/[^a-zA-Z0-9_]/g, '_')
+    const sanitized = LABEL_SANITIZE_CHECK_RE.test(name)
+        ? name.replace(/[^a-zA-Z0-9_]/g, '_')
+        : name
+    if (sanitized.length === 0) return '_'
+    const first = sanitized.charCodeAt(0)
+    return first >= 48 && first <= 57 ? `_${sanitized}` : sanitized
 }
 
 function formatSafeMetricValue(value: number): string {

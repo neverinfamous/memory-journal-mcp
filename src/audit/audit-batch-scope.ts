@@ -258,7 +258,10 @@ function reconcileWithTopWorkspace(
         projectNumber: nextProj,
         explicitWildcardWorkspace,
         explicitZeroProject: nextZero,
-        suppressBatchFallback: batchScope.hasMixedProj === true || batchScope.hasPartialProj === true,
+        suppressBatchFallback:
+            batchScope.hasMixedProj === true ||
+            batchScope.hasPartialProj === true ||
+            batchScope.hasPartialWs === true,
     }
 }
 
