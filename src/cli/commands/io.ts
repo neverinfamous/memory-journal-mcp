@@ -106,28 +106,37 @@ async function preValidateImportAction(
         return { preResolved, preResolvedDir }
     } catch (e) {
         process.stderr.write(`${errorPrefix}: ${formatCliError(e)}\n`)
-        process.exit(1)
+        process.exitCode = 1
+        return undefined
     }
 }
 
 export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>, command: Command): Promise<void> {
     let preResolvedScope: ReturnType<typeof resolvePreDbExportScope> | undefined
+    let defaultRawDest: string | undefined
     if (options.dumpConfig !== true) {
         try {
             preResolvedScope = resolvePreDbExportScope(options, command, 'single-file')
             if (options.dest === undefined && preResolvedScope.preResolved.serverOptions.dbPath === ':memory:') {
                 throw new Error("Explicit --dest is required when exporting from ':memory:'.")
             }
-            if (options.dest !== undefined) {
-                await assertSafeCliOutputFile(
-                    options.dest,
-                    '--dest',
-                    preResolvedScope.preResolved.serverOptions.allowedIoRoots
+            if (options.dest === undefined) {
+                const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+                defaultRawDest = path.resolve(
+                    path.dirname(preResolvedScope.preResolved.serverOptions.dbPath),
+                    'backups',
+                    `journal_export_${timestamp}.json`
                 )
             }
+            await assertSafeCliOutputFile(
+                options.dest ?? defaultRawDest ?? '',
+                '--dest',
+                preResolvedScope.preResolved.serverOptions.allowedIoRoots
+            )
         } catch (e) {
             process.stderr.write(`JSON export failed: ${formatCliError(e)}\n`)
-            process.exit(1)
+            process.exitCode = 1
+            return
         }
     }
     const { db, serverOptions } = await getDb(
@@ -142,13 +151,18 @@ export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>
         if (workspaceId === '*') throw new Error("Workspace '*' cannot be used for a single-file export.")
         const entries = fetchAllWorkspaceEntries(db, workspaceId, projectNumber)
 
-        const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-        const defaultName = `journal_export_${timestamp}.json`
         if (options.dest === undefined && serverOptions.dbPath === ':memory:') {
             throw new Error("Explicit --dest is required when exporting from ':memory:'.")
         }
-        const rawDest =
-            options.dest ?? path.resolve(path.dirname(serverOptions.dbPath), 'backups', defaultName)
+        let rawDest = options.dest ?? defaultRawDest
+        if (rawDest === undefined) {
+            const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+            rawDest = path.resolve(
+                path.dirname(serverOptions.dbPath),
+                'backups',
+                `journal_export_${timestamp}.json`
+            )
+        }
         const jsonPayload = JSON.stringify({ exportedAt: new Date().toISOString(), count: entries.length, entries }, null, 2)
         const destPath = await writeSafeCliOutputFile(
             rawDest,
@@ -188,7 +202,8 @@ export async function exportMarkdownAction(options: z.infer<typeof exportMarkdow
             )
         } catch (e) {
             process.stderr.write(`Markdown export failed: ${formatCliError(e)}\n`)
-            process.exit(1)
+            process.exitCode = 1
+            return
         }
     }
     const { db, serverOptions } = await getDb(
@@ -249,6 +264,7 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
         options.dumpConfig !== true
             ? await preValidateImportAction(options, command, 'markdown import', 'Import markdown failed')
             : undefined
+    if (options.dumpConfig !== true && preCheck === undefined) return
     const { db, serverOptions } = await getDb(options, command, { preResolved: preCheck?.preResolved })
     let exitCode = 0
     let vectorManager: VectorSearchManager | undefined
@@ -297,9 +313,11 @@ export async function importExternalAction(options: z.infer<typeof importExterna
     if (options.dumpConfig !== true) {
         if (!options.format) {
             process.stderr.write('Import external failed: --format is required for external import\n')
-            process.exit(1)
+            process.exitCode = 1
+            return
         }
         preCheck = await preValidateImportAction(options, command, 'external import', 'Import external failed')
+        if (preCheck === undefined) return
     }
     const { db, serverOptions } = await getDb(options, command, { preResolved: preCheck?.preResolved })
     let exitCode = 0

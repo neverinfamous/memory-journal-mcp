@@ -150,16 +150,18 @@ describe('CLI Audit Hardening Regressions', () => {
             stderrChunks.push(String(chunk))
             return true
         })
-        vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
             throw new Error(`EXIT:${String(code)}`)
         }) as never)
         const cmd = new Command('import-markdown')
-        await expect(
-            importMarkdownAction(
-                { dir: notesDir, workspace: 'repo-a', defaultProject: 999, db: dbPath, config: configPath } as never,
-                cmd
-            )
-        ).rejects.toThrow('EXIT:1')
+        process.exitCode = undefined
+        await importMarkdownAction(
+            { dir: notesDir, workspace: 'repo-a', defaultProject: 999, db: dbPath, config: configPath } as never,
+            cmd
+        )
+        expect(process.exitCode).toBe(1)
+        expect(exitSpy).not.toHaveBeenCalled()
+        process.exitCode = undefined
         expect(fs.existsSync(dbPath)).toBe(false)
         expect(stderrChunks.join('')).toContain('Import markdown failed:')
     })
@@ -265,22 +267,24 @@ describe('CLI Audit Hardening Regressions', () => {
             stderrChunks.push(String(chunk))
             return true
         })
-        vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
             throw new Error(`EXIT:${String(code)}`)
         }) as never)
 
-        await expect(
-            exportJsonAction(
-                { workspace: 'repo-a', defaultProject: 999, db: dbPath, config: configPath } as never,
-                new Command('export-json')
-            )
-        ).rejects.toThrow('EXIT:1')
-        await expect(
-            exportMarkdownAction(
-                { dir: exportDir, workspace: 'repo-a', defaultProject: 999, db: dbPath, config: configPath } as never,
-                new Command('export-markdown')
-            )
-        ).rejects.toThrow('EXIT:1')
+        process.exitCode = undefined
+        await exportJsonAction(
+            { workspace: 'repo-a', defaultProject: 999, db: dbPath, config: configPath } as never,
+            new Command('export-json')
+        )
+        expect(process.exitCode).toBe(1)
+        process.exitCode = undefined
+        await exportMarkdownAction(
+            { dir: exportDir, workspace: 'repo-a', defaultProject: 999, db: dbPath, config: configPath } as never,
+            new Command('export-markdown')
+        )
+        expect(process.exitCode).toBe(1)
+        expect(exitSpy).not.toHaveBeenCalled()
+        process.exitCode = undefined
         expect(fs.existsSync(dbPath)).toBe(false)
         expect(stderrChunks.join('')).toContain('JSON export failed:')
         expect(stderrChunks.join('')).toContain('Markdown export failed:')

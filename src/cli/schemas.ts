@@ -132,6 +132,7 @@ export const safeCoerceDefaultProject = z.preprocess((val) => {
 export const workspaceOptionsSchema = z.object({
     defaultProject: safeCoerceDefaultProject,
     defaultWorkspaceId: z.string().optional(),
+    defaultOrg: z.string().optional(),
     workspace: z.string().optional()
 })
 

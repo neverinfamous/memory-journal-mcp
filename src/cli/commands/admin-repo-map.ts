@@ -30,6 +30,7 @@ import {
     workspacesForProject,
 } from '../../utils/write-scope.js'
 import type { adminRepoMapOptionsSchema } from '../schemas.js'
+import { assertRawCliPathBounds } from './cli-input-reader.js'
 import { formatCliError } from './cli-output.js'
 import { getCliCommandDb as getDb, resolveCliServerOptions } from './db-helper.js'
 
@@ -229,6 +230,7 @@ function validateCliRepoMapBounds(options: RepoMapCliOptions): {
 } {
     let subpath: string | undefined
     if (options.path !== undefined) {
+        assertRawCliPathBounds(options.path, '--path')
         if (options.path.trim() === '') {
             throw new Error("Invalid --path '': expected a non-empty relative subpath.")
         }

@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { convertFile, type ParsedFile } from '../../markdown/index.js'
 import { assertSafeDirectoryPathAsync } from '../../utils/security-utils.js'
+import { formatCliError } from './cli-output.js'
 
 const MAX_IMPORT_FILE_SIZE_BYTES = 5 * 1024 * 1024
 const MAX_DIRECTORY_SCAN_ENTRIES = 10_000
@@ -97,7 +98,7 @@ async function readSingleExternalFile(
     } catch (err) {
         return {
             ok: false,
-            error: err instanceof Error ? err.message : String(err),
+            error: formatCliError(err),
         }
     } finally {
         if (handle) await Promise.resolve(handle.close()).catch(() => undefined)

@@ -479,16 +479,17 @@ describe('CLI Program & Commands', () => {
             const logseqImport = JSON.parse(stdoutOutput.join('')) as { created: number }
             expect(logseqImport.created).toBe(1)
 
-            // Missing --dir error path
-            await expect(exportMarkdownAction({ db: dbPath }, dummyCmd)).rejects.toThrow(
-                'PROCESS_EXIT_1'
-            )
-            await expect(importMarkdownAction({ db: dbPath }, dummyCmd)).rejects.toThrow(
-                'PROCESS_EXIT_1'
-            )
-            await expect(importExternalAction({ db: dbPath }, dummyCmd)).rejects.toThrow(
-                'PROCESS_EXIT_1'
-            )
+            // Missing --dir error path sets process.exitCode = 1 without calling process.exit
+            process.exitCode = undefined
+            await exportMarkdownAction({ db: dbPath }, dummyCmd)
+            expect(process.exitCode).toBe(1)
+            process.exitCode = undefined
+            await importMarkdownAction({ db: dbPath }, dummyCmd)
+            expect(process.exitCode).toBe(1)
+            process.exitCode = undefined
+            await importExternalAction({ db: dbPath }, dummyCmd)
+            expect(process.exitCode).toBe(1)
+            process.exitCode = undefined
         })
     })
 
