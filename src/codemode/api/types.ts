@@ -13,6 +13,7 @@ import {
 import {
     findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,
+    findSlugEquivalentKeyConflict,
     isForbiddenProjectKey,
     isValidProjectPath,
     parseAuditMatchersRecord,
@@ -121,7 +122,7 @@ export function checkHiddenNetworkRegistryConflict(
     }
     if (
         Object.hasOwn(hiddenRegistry, targetName) ||
-        findCaseInsensitiveKeyConflict(guardHidden, targetName) !== undefined
+        findSlugEquivalentKeyConflict(guardHidden, targetName) !== undefined
     ) {
         return 'Project name conflicts with an existing out-of-sandbox registration.'
     }

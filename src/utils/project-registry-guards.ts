@@ -19,6 +19,10 @@ export {
     serializeAuditMatchersCacheKey,
 } from './audit-profile-guards.js'
 
+function normalizeRegistrySlugKey(key: string): string {
+    return key.trim().toLowerCase().replace(/_/g, '-')
+}
+
 /**
  * Return an existing registry key that collides case-insensitively with `candidateName`
  * (excluding `ignoreExactKey` when updating an entry in place).
@@ -32,6 +36,25 @@ export function findCaseInsensitiveKeyConflict(
     for (const key of Object.keys(registry)) {
         if (key === ignoreExactKey) continue
         if (key.trim().toLowerCase() === lowerCandidate) {
+            return key
+        }
+    }
+    return undefined
+}
+
+/**
+ * Return an existing registry key that collides with `candidateName` after case-folding
+ * and underscore-to-hyphen slug normalization (matching `exactRegistryKey` resolution).
+ */
+export function findSlugEquivalentKeyConflict(
+    registry: Record<string, { path?: string | undefined; project_number?: number | undefined } | undefined>,
+    candidateName: string,
+    ignoreExactKey?: string
+): string | undefined {
+    const slugCandidate = normalizeRegistrySlugKey(candidateName)
+    for (const key of Object.keys(registry)) {
+        if (key === ignoreExactKey) continue
+        if (normalizeRegistrySlugKey(key) === slugCandidate) {
             return key
         }
     }
@@ -56,6 +79,24 @@ export function findProjectNumberConflict(
         }
     }
     return undefined
+}
+
+/**
+ * Return true when any entry in `registry` owns `projectNumber` via either
+ * `project_number` or legacy `id` (zero extra array/Set allocations).
+ */
+export function hasHiddenProjectNumberConflict(
+    registry: Record<string, (ProjectRegistryEntry & { id?: number }) | undefined>,
+    projectNumber: number
+): boolean {
+    for (const key in registry) {
+        if (!Object.hasOwn(registry, key) || REGISTRY_PROTO_KEYS.has(key)) continue
+        const entry = registry[key]
+        if (entry !== undefined && resolveMergedEntryNumber(entry) === projectNumber) {
+            return true
+        }
+    }
+    return false
 }
 
 const REGISTRY_PROTO_KEYS = PROTOTYPE_POLLUTION_KEYS
@@ -223,6 +264,82 @@ export function filterRegistryForNetworkTransport(
     return keptAll ? registry : frozenOut
 }
 
+export interface RemovedNetworkScopeIndex {
+    readonly survivingSlugKeys: ReadonlySet<string>
+    readonly survivingProjectNumbers: ReadonlySet<number>
+    readonly removedSlugKeys: ReadonlySet<string>
+    readonly removedProjectNumbers: ReadonlySet<number>
+}
+
+/**
+ * Build a reusable index of surviving vs removed slug-normalized keys and project numbers
+ * after `filterRegistryForNetworkTransport` removes out-of-sandbox entries.
+ */
+export function buildRemovedNetworkScopeIndex(
+    unfilteredRegistry: Record<string, ProjectRegistryEntry>,
+    filteredRegistry: Record<string, ProjectRegistryEntry> | undefined
+): RemovedNetworkScopeIndex {
+    const survivingSlugKeys = new Set(
+        Object.keys(filteredRegistry ?? {}).map((k) => normalizeRegistrySlugKey(k))
+    )
+    const survivingProjectNumbers = new Set<number>()
+    for (const entry of Object.values(filteredRegistry ?? {})) {
+        if (entry === undefined) continue
+        const num = resolveMergedEntryNumber(entry)
+        if (num !== undefined) survivingProjectNumbers.add(num)
+    }
+    const removedSlugKeys = new Set<string>()
+    const removedProjectNumbers = new Set<number>()
+    for (const [key, entry] of Object.entries(unfilteredRegistry)) {
+        if (entry === undefined || REGISTRY_PROTO_KEYS.has(key)) continue
+        const slug = normalizeRegistrySlugKey(key)
+        if (survivingSlugKeys.has(slug)) continue
+        removedSlugKeys.add(slug)
+        const num = resolveMergedEntryNumber(entry)
+        if (num !== undefined && !survivingProjectNumbers.has(num)) {
+            removedProjectNumbers.add(num)
+        }
+    }
+    return {
+        survivingSlugKeys,
+        survivingProjectNumbers,
+        removedSlugKeys,
+        removedProjectNumbers,
+    }
+}
+
+/**
+ * Strip `defaultWorkspaceId` / `defaultProjectNumber` using a precomputed `RemovedNetworkScopeIndex`.
+ */
+export function applyRemovedNetworkScopeIndex(
+    index: RemovedNetworkScopeIndex | undefined,
+    defaultWorkspaceId: string | undefined,
+    defaultProjectNumber: number | undefined
+): { defaultWorkspaceId: string | undefined; defaultProjectNumber: number | undefined } {
+    if (index === undefined) {
+        return { defaultWorkspaceId, defaultProjectNumber }
+    }
+    const wsRemoved =
+        defaultWorkspaceId !== undefined &&
+        index.removedSlugKeys.has(normalizeRegistrySlugKey(defaultWorkspaceId))
+    const projRemoved =
+        defaultProjectNumber !== undefined && index.removedProjectNumbers.has(defaultProjectNumber)
+    const clearWs =
+        wsRemoved ||
+        (projRemoved &&
+            defaultWorkspaceId !== undefined &&
+            !index.survivingSlugKeys.has(normalizeRegistrySlugKey(defaultWorkspaceId)))
+    const clearProj =
+        projRemoved ||
+        (wsRemoved &&
+            defaultProjectNumber !== undefined &&
+            !index.survivingProjectNumbers.has(defaultProjectNumber))
+    return {
+        defaultWorkspaceId: clearWs ? undefined : defaultWorkspaceId,
+        defaultProjectNumber: clearProj ? undefined : defaultProjectNumber,
+    }
+}
+
 /**
  * Strip `defaultWorkspaceId` / `defaultProjectNumber` when they matched a `projectRegistry`
  * entry that was removed by `filterRegistryForNetworkTransport` on HTTP/network transport.
@@ -236,43 +353,9 @@ export function stripRemovedNetworkDefaultScope(
     if (unfilteredRegistry === undefined) {
         return { defaultWorkspaceId, defaultProjectNumber }
     }
-    const survivingLowerKeys = new Set(
-        Object.keys(filteredRegistry ?? {}).map((k) => k.trim().toLowerCase())
+    return applyRemovedNetworkScopeIndex(
+        buildRemovedNetworkScopeIndex(unfilteredRegistry, filteredRegistry),
+        defaultWorkspaceId,
+        defaultProjectNumber
     )
-    const survivingProjectNumbers = new Set<number>()
-    for (const entry of Object.values(filteredRegistry ?? {})) {
-        const num = resolveMergedEntryNumber(entry)
-        if (num !== undefined) survivingProjectNumbers.add(num)
-    }
-    const removedLowerKeys = new Set<string>()
-    const removedProjectNumbers = new Set<number>()
-    for (const [key, entry] of Object.entries(unfilteredRegistry)) {
-        if (REGISTRY_PROTO_KEYS.has(key)) continue
-        const lower = key.trim().toLowerCase()
-        if (survivingLowerKeys.has(lower)) continue
-        removedLowerKeys.add(lower)
-        const num = resolveMergedEntryNumber(entry)
-        if (num !== undefined && !survivingProjectNumbers.has(num)) {
-            removedProjectNumbers.add(num)
-        }
-    }
-    const wsRemoved =
-        defaultWorkspaceId !== undefined &&
-        removedLowerKeys.has(defaultWorkspaceId.trim().toLowerCase())
-    const projRemoved =
-        defaultProjectNumber !== undefined && removedProjectNumbers.has(defaultProjectNumber)
-    const clearWs =
-        wsRemoved ||
-        (projRemoved &&
-            defaultWorkspaceId !== undefined &&
-            !survivingLowerKeys.has(defaultWorkspaceId.trim().toLowerCase()))
-    const clearProj =
-        projRemoved ||
-        (wsRemoved &&
-            defaultProjectNumber !== undefined &&
-            !survivingProjectNumbers.has(defaultProjectNumber))
-    return {
-        defaultWorkspaceId: clearWs ? undefined : defaultWorkspaceId,
-        defaultProjectNumber: clearProj ? undefined : defaultProjectNumber,
-    }
 }

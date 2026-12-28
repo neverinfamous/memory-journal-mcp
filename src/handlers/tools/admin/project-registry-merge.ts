@@ -17,6 +17,8 @@ import {
 import {
     findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,
+    findSlugEquivalentKeyConflict,
+    hasHiddenProjectNumberConflict,
     isForbiddenProjectKey,
     isValidProjectPath,
     mergeLiveAndDiskRegistry,
@@ -442,13 +444,13 @@ export function checkHiddenNetworkConflict(
     if (
         targetName !== undefined &&
         (Object.hasOwn(hiddenRegistry, targetName) ||
-            findCaseInsensitiveKeyConflict(hiddenRegistry, targetName) !== undefined)
+            findSlugEquivalentKeyConflict(hiddenRegistry, targetName) !== undefined)
     ) {
         return projectConflictError('Project name conflicts with a restricted host project entry.')
     }
     if (
         projectNumber !== undefined &&
-        findProjectNumberConflict(hiddenRegistry, projectNumber, []) !== undefined
+        hasHiddenProjectNumberConflict(hiddenRegistry, projectNumber)
     ) {
         return projectConflictError(
             `Project number ${String(projectNumber)} is already assigned to a restricted host project.`

@@ -9,6 +9,20 @@ import { activeProjectRegistry } from '../../src/utils/write-scope.js'
 import { sanitizeScopeConfigForNetwork } from '../../src/utils/workspace-resolver.js'
 import { workspaceForProject } from '../../src/utils/workspace-registry-match.js'
 import { resolveCwdRegistryProjectNumber } from '../../src/handlers/tools/codemode/session-context-cwd.js'
+import {
+    findSlugEquivalentKeyConflict,
+    stripRemovedNetworkDefaultScope,
+} from '../../src/utils/project-registry-guards.js'
+import {
+    assertNoHiddenScopeCollision,
+    validateNetworkDiskScopePersistence,
+} from '../../src/handlers/tools/admin/update-configuration-preprocess.js'
+import { checkHiddenNetworkConflict } from '../../src/handlers/tools/admin/project-registry-merge.js'
+import {
+    hasRestrictedNetworkProjectKey,
+    type DerivedConfigSnapshot,
+} from '../../src/utils/config-manager-deriver.js'
+import * as os from 'node:os'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
 
 const VIEWER_READABLE_SENSITIVE_TEAM_TOOLS = new Set([
@@ -202,5 +216,101 @@ describe('Security parity invariants', () => {
         expect(workspaceForProject(5, shallowFrozen)).toBeUndefined()
         expect(workspaceForProject(99, shallowFrozen)).toBe('proj')
         expect(resolveCwdRegistryProjectNumber(shallowFrozen)).toBeUndefined()
+    })
+
+    it('detects slug-equivalent (_ vs -) hidden host registry collisions without leaking name or project_number', () => {
+        const hiddenRegistry = { host_secret: { path: '/outside/secret', project_number: 42 } }
+        expect(findSlugEquivalentKeyConflict(hiddenRegistry, 'host-secret')).toBe('host_secret')
+        expect(findSlugEquivalentKeyConflict(hiddenRegistry, 'HOST-SECRET')).toBe('host_secret')
+        expect(findSlugEquivalentKeyConflict(hiddenRegistry, 'host-secret', 'host_secret')).toBeUndefined()
+
+        const stripped = stripRemovedNetworkDefaultScope(
+            {
+                host_secret: { path: '/outside/secret', project_number: 42 },
+                ...({ empty_entry: undefined } as unknown as Record<string, { path: string; project_number: number }>),
+            },
+            {
+                ...({ empty_visible: undefined } as unknown as Record<string, { path: string; project_number: number }>),
+            },
+            'host-secret',
+            undefined
+        )
+        expect(stripped.defaultWorkspaceId).toBeUndefined()
+
+        let collisionMessage = ''
+        try {
+            assertNoHiddenScopeCollision(hiddenRegistry, 'host-secret', 99)
+        } catch (err) {
+            collisionMessage = err instanceof Error ? err.message : String(err)
+        }
+        expect(collisionMessage).toContain('restricted host project')
+        expect(collisionMessage).not.toContain('host_secret')
+        expect(collisionMessage).not.toContain('42')
+
+        const mergeErr = checkHiddenNetworkConflict('host-secret', 99, hiddenRegistry, true)
+        expect(mergeErr?.['success']).toBe(false)
+        expect(JSON.stringify(mergeErr)).not.toContain('host_secret')
+        expect(JSON.stringify(mergeErr)).not.toContain('42')
+
+        const legacyHidden = {
+            legacy_host: { path: '/outside/legacy', id: 77 },
+        } as unknown as Record<string, { path: string; project_number?: number; id?: number }>
+        let legacyErr = ''
+        try {
+            assertNoHiddenScopeCollision(legacyHidden, undefined, 77)
+        } catch (err) {
+            legacyErr = err instanceof Error ? err.message : String(err)
+        }
+        expect(legacyErr).toContain('restricted host project')
+        expect(checkHiddenNetworkConflict(undefined, 77, legacyHidden, true)?.['success']).toBe(false)
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-slug-guard-'))
+        const prevEnvCfg = process.env['MEMORY_JOURNAL_CONFIG']
+        try {
+            const allowedDir = path.join(tmpDir, 'allowed')
+            const outsideDir = path.join(tmpDir, 'outside')
+            fs.mkdirSync(allowedDir, { recursive: true })
+            fs.mkdirSync(outsideDir, { recursive: true })
+            const cfgPath = path.join(tmpDir, 'config.json')
+            fs.writeFileSync(
+                cfgPath,
+                JSON.stringify({
+                    projectRegistry: {
+                        host_secret: { path: outsideDir, project_number: 42 },
+                    },
+                }),
+                'utf8'
+            )
+            process.env['MEMORY_JOURNAL_CONFIG'] = cfgPath
+
+            const snapshot = {
+                dynamicConfig: {} as DerivedConfigSnapshot['dynamicConfig'],
+                visibleProjectRegistry: undefined,
+                hiddenNetworkRegistry: { host_secret: { path: outsideDir, project_number: 42 } },
+                unfilteredMergedRegistry: { host_secret: { path: outsideDir, project_number: 42 } },
+            } satisfies DerivedConfigSnapshot
+            expect(hasRestrictedNetworkProjectKey(snapshot, 'host-secret')).toBe(true)
+
+            let diskErrMessage = ''
+            try {
+                validateNetworkDiskScopePersistence(
+                    undefined,
+                    { allowedIoRoots: [allowedDir] },
+                    { workspaceId: 'host-secret', projectNumber: 99 }
+                )
+            } catch (err) {
+                diskErrMessage = err instanceof Error ? err.message : String(err)
+            }
+            expect(diskErrMessage).toContain('restricted host project')
+            expect(diskErrMessage).not.toContain('host_secret')
+            expect(diskErrMessage).not.toContain('42')
+        } finally {
+            if (prevEnvCfg === undefined) {
+                Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
+            } else {
+                process.env['MEMORY_JOURNAL_CONFIG'] = prevEnvCfg
+            }
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
     })
 })

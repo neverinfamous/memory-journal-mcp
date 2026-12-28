@@ -9,8 +9,8 @@ import {
     readFileDefaultWorkspaceEntry,
 } from '../../../utils/config-manager-helpers.js'
 import {
-    findCaseInsensitiveKeyConflict,
-    findProjectNumberConflict,
+    findSlugEquivalentKeyConflict,
+    hasHiddenProjectNumberConflict,
     isForbiddenProjectKey,
     stripRemovedNetworkDefaultScope,
 } from '../../../utils/project-registry-guards.js'
@@ -293,17 +293,41 @@ export function assertNoHiddenScopeCollision(
     if (
         workspaceId !== undefined &&
         (Object.hasOwn(hiddenRegistry, workspaceId) ||
-            findCaseInsensitiveKeyConflict(hiddenRegistry, workspaceId) !== undefined)
+            findSlugEquivalentKeyConflict(hiddenRegistry, workspaceId) !== undefined)
     ) {
         throw new ValidationError('workspace_id conflicts with a restricted host project entry.')
     }
     if (
         typeof projectNumber === 'number' &&
-        findProjectNumberConflict(hiddenRegistry, projectNumber, []) !== undefined
+        hasHiddenProjectNumberConflict(hiddenRegistry, projectNumber)
     ) {
         throw new ValidationError(
             `project_number ${String(projectNumber)} is already assigned to a restricted host project.`
         )
+    }
+}
+
+function pairNetworkDiskScopeOrRedact(
+    workspaceId: string | undefined,
+    projectNumber: number | null | undefined,
+    visibleDiskReg: Record<string, ToolHandlerConfig['projectRegistry'] extends Record<string, infer V> | undefined ? V : never>,
+    structuralDiskReg: Record<string, ToolHandlerConfig['projectRegistry'] extends Record<string, infer V> | undefined ? V : never>
+): void {
+    const pairedProjNum = typeof projectNumber === 'number' ? projectNumber : undefined
+    pairStoredScope(workspaceId, pairedProjNum, activeProjectRegistry(visibleDiskReg, false))
+    try {
+        pairStoredScope(
+            workspaceId,
+            pairedProjNum,
+            activeProjectRegistry(structuralDiskReg, false)
+        )
+    } catch (err) {
+        if (err instanceof ValidationError) {
+            throw new ValidationError(
+                'workspace_id or project_number conflicts with a restricted host project entry.'
+            )
+        }
+        throw err
     }
 }
 
@@ -372,10 +396,11 @@ export function validateNetworkDiskScopePersistence(
     ) {
         return false
     }
-    pairStoredScope(
+    pairNetworkDiskScopeOrRedact(
         paired.workspaceId,
-        typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
-        activeProjectRegistry(structuralDiskReg, false)
+        paired.projectNumber,
+        visibleDiskReg,
+        structuralDiskReg
     )
     return true
 }

@@ -20,12 +20,12 @@ import {
 
 export { areProjectRegistriesEqual }
 import {
+    applyRemovedNetworkScopeIndex,
+    buildRemovedNetworkScopeIndex,
     deepFreezeProjectRegistry,
     filterRegistryForNetworkTransport,
-    findCaseInsensitiveKeyConflict,
-    findProjectNumberConflict,
+    findSlugEquivalentKeyConflict,
     mergeLiveAndDiskRegistry,
-    stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
 import { createNullProtoRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
@@ -166,10 +166,13 @@ function resolveEffectiveScopePair(
     isNetwork: boolean,
     suppressScopeWarning = false
 ): ScopePair {
+    const removedScopeIndex =
+        isNetwork && unfilteredMerged !== undefined
+            ? buildRemovedNetworkScopeIndex(unfilteredMerged, visibleReg)
+            : undefined
     const strippedCli = isNetwork
-        ? stripRemovedNetworkDefaultScope(
-              unfilteredMerged,
-              visibleReg,
+        ? applyRemovedNetworkScopeIndex(
+              removedScopeIndex,
               state.cliEnv.unfilteredScope.workspaceId,
               state.cliEnv.unfilteredScope.projectNumber
           )
@@ -178,9 +181,8 @@ function resolveEffectiveScopePair(
               defaultProjectNumber: state.cliEnv.unfilteredScope.projectNumber,
           }
     const strippedDisk = isNetwork
-        ? stripRemovedNetworkDefaultScope(
-              unfilteredMerged,
-              visibleReg,
+        ? applyRemovedNetworkScopeIndex(
+              removedScopeIndex,
               state.disk.rawScope.workspaceId,
               state.disk.rawScope.projectNumber
           )
@@ -199,7 +201,7 @@ function resolveEffectiveScopePair(
         strippedDisk.defaultProjectNumber
     )
     const strippedCandidate = isNetwork
-        ? stripRemovedNetworkDefaultScope(unfilteredMerged, visibleReg, rawWs, rawProj)
+        ? applyRemovedNetworkScopeIndex(removedScopeIndex, rawWs, rawProj)
         : { defaultWorkspaceId: rawWs, defaultProjectNumber: rawProj }
     try {
         const paired = pairStoredScope(
@@ -314,7 +316,7 @@ export function hasRestrictedNetworkProjectKey(
     if (trimmed === '') return false
     return (
         Object.hasOwn(snapshot.hiddenNetworkRegistry, trimmed) ||
-        findCaseInsensitiveKeyConflict(snapshot.hiddenNetworkRegistry, trimmed) !== undefined
+        findSlugEquivalentKeyConflict(snapshot.hiddenNetworkRegistry, trimmed) !== undefined
     )
 }
 
@@ -329,9 +331,6 @@ export function findHiddenNetworkScopeConflict(
         return { kind: 'workspace_id' }
     }
     if (typeof projectNumber === 'number' && Number.isSafeInteger(projectNumber) && projectNumber > 0) {
-        if (findProjectNumberConflict(hidden, projectNumber, []) !== undefined) {
-            return { kind: 'project_number', projectNumber }
-        }
         for (const key in hidden) {
             if (!Object.hasOwn(hidden, key) || PROTO_KEYS.has(key)) continue
             const entry = hidden[key]
