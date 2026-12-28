@@ -100,7 +100,7 @@ export function addNetworkOptions(command: Command): Command {
                 '--auth-scopes <scopes>',
                 'Comma-separated scopes granted to static Bearer token requests (default: read, env: MCP_AUTH_SCOPES)'
             )
-            .option('--trust-proxy', 'Trust reverse proxy headers (e.g. X-Forwarded-For env: TRUST_PROXY)')
+            .option('--trust-proxy', 'Trust reverse proxy headers (e.g. X-Forwarded-For, env: TRUST_PROXY)')
             .option(
                 '--public-origin <url>',
                 'Public HTTP server origin for RFC 9728 OAuth Protected Resource Metadata and Host allowlisting (env: PUBLIC_ORIGIN)'
