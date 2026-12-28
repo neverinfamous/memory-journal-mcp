@@ -311,4 +311,55 @@ describe('Session Briefing Audit — Round 13', () => {
             }
         })
     })
+
+    describe('H1: network-transport allowedIoRoots realpath containment in system-section', () => {
+        it('suppresses targetRepoPath outside allowedIoRoots or when allowedIoRoots is unset/empty, and allows contained realpaths', async () => {
+            const allowedDir = fs.mkdtempSync(path.join(os.tmpdir(), `mj-r13-allow-${crypto.randomUUID()}-`))
+            const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), `mj-r13-out-${crypto.randomUUID()}-`))
+            try {
+                fs.mkdirSync(path.join(allowedDir, 'test-server'), { recursive: true })
+                fs.writeFileSync(path.join(allowedDir, 'test-server', 'code-map.md'), '# Code Map\n', 'utf-8')
+                fs.mkdirSync(path.join(outsideDir, 'test-server'), { recursive: true })
+                fs.writeFileSync(path.join(outsideDir, 'test-server', 'code-map.md'), '# Outside\n', 'utf-8')
+
+                const unsetSummary = await buildBriefingSystemSummary(
+                    { ...DEFAULT_BRIEFING_CONFIG, commitCount: 0, allowedIoRoots: [] },
+                    null,
+                    outsideDir,
+                    0,
+                    'ws-net-unset',
+                    { runtime: { networkTransport: true } }
+                )
+                expect(unsetSummary.hasLocalRepo).toBe(false)
+                expect(unsetSummary.codeMapPath).toBeNull()
+                expect(unsetSummary.gitHistory).toBeNull()
+
+                const outsideSummary = await buildBriefingSystemSummary(
+                    { ...DEFAULT_BRIEFING_CONFIG, commitCount: 0, allowedIoRoots: [allowedDir] },
+                    null,
+                    outsideDir,
+                    0,
+                    'ws-net-out',
+                    { runtime: { networkTransport: true } }
+                )
+                expect(outsideSummary.hasLocalRepo).toBe(false)
+                expect(outsideSummary.codeMapPath).toBeNull()
+                expect(outsideSummary.gitHistory).toBeNull()
+
+                const insideSummary = await buildBriefingSystemSummary(
+                    { ...DEFAULT_BRIEFING_CONFIG, commitCount: 0, allowedIoRoots: [allowedDir] },
+                    null,
+                    allowedDir,
+                    0,
+                    'ws-net-in',
+                    { runtime: { networkTransport: true } }
+                )
+                expect(insideSummary.hasLocalRepo).toBe(true)
+                expect(insideSummary.codeMapPath).toBe('test-server/code-map.md')
+            } finally {
+                fs.rmSync(allowedDir, { recursive: true, force: true })
+                fs.rmSync(outsideDir, { recursive: true, force: true })
+            }
+        })
+    })
 })

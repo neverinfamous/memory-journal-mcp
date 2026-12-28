@@ -5126,4 +5126,28 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         }
         expect(fs.existsSync(p25AuditPath)).toBe(false)
     })
+
+    it('rejects leading/trailing ASCII whitespace on query-bearing resources/read URIs', async () => {
+        const handlers = new Map<string, (...args: unknown[]) => unknown>()
+        const mockServer = {
+            server: {
+                _requestHandlers: handlers,
+                setRequestHandler: (schema: { shape?: { method?: { value?: string } } }, fn: (...args: unknown[]) => unknown) => {
+                    const key = schema.shape?.method?.value ?? 'resources/read'
+                    handlers.set(key, fn)
+                },
+            },
+        }
+        const originalHandler = vi.fn().mockResolvedValue({ contents: [] })
+        handlers.set('resources/read', originalHandler)
+        attachResourceQueryHandler(mockServer as never)
+        const wrapped = handlers.get('resources/read') as (req: unknown, extra: unknown) => Promise<unknown>
+
+        for (const badUri of [' memory://repo-map?depth=2 ', ' memory://briefing?pin_session=false ']) {
+            await expect(wrapped({ method: 'resources/read', params: { uri: badUri } }, {})).rejects.toThrow(
+                /leading or trailing whitespace/
+            )
+        }
+        expect(originalHandler).not.toHaveBeenCalled()
+    })
 })

@@ -422,3 +422,30 @@ export async function readLocalCheckAsync(root: string | null): Promise<boolean 
     const parsed: unknown = JSON.parse(content)
     return isRecord(parsed) && typeof parsed['ok'] === 'boolean' ? parsed['ok'] : null
 }
+
+/**
+ * Resolve and verify that a network-transport `repoRoot` falls inside at least one realpath-resolved `allowedIoRoots` entry.
+ *
+ * [BOUNDARY] Fails closed (returns `null`) when `allowedIoRoots` is unset/empty, `realpath(repoRoot)` fails,
+ * or no fulfilled `allowedIoRoots` entry contains the resolved `repoRoot`. Returns the canonical `realTarget`
+ * so callers reuse it downstream without redundant `realpath` calls.
+ */
+export async function resolveNetworkRootWithinAllowedRootsAsync(
+    repoRoot: string,
+    allowedIoRoots: readonly string[] | undefined
+): Promise<string | null> {
+    if (allowedIoRoots === undefined || allowedIoRoots.length === 0) return null
+    let realTarget: string
+    try {
+        realTarget = await fsPromises.realpath(repoRoot)
+    } catch {
+        return null
+    }
+    const settled = await Promise.allSettled(
+        allowedIoRoots.filter((root) => root.length > 0).map((root) => fsPromises.realpath(root))
+    )
+    const allowed = settled.some(
+        (res) => res.status === 'fulfilled' && isPathContained(res.value, realTarget)
+    )
+    return allowed ? realTarget : null
+}

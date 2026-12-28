@@ -1,4 +1,3 @@
-import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { IDatabaseAdapter } from '../../../../database/core/interfaces.js'
 import { readFastGitHeadTokenAsync } from '../../../tools/audit-trust-git.js'
@@ -13,7 +12,6 @@ import { BIG_FOUR_CORE_AUDITS } from '../../../tools/audit-trust-schemas.js'
 import type { BriefingConfig } from '../../shared.js'
 import { logger } from '../../../../utils/logger.js'
 import { serializeAuditMatchersCacheKey } from '../../../../utils/project-registry-guards.js'
-import { isPathContained } from '../../repo-map/scanner.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
 import {
     findCanonicalRegistryKey,
@@ -21,7 +19,10 @@ import {
     resolveEffectiveProjectRegistry,
 } from '../../../../utils/workspace-resolver.js'
 import { resolveSafeLocalGitRootAsync } from '../../repo-map/git-files.js'
-import { resolveProjectRootAsync } from './system-section-helpers.js'
+import {
+    resolveNetworkRootWithinAllowedRootsAsync,
+    resolveProjectRootAsync,
+} from './system-section-helpers.js'
 
 export interface BriefingAuditAssurance {
     trustScore: number
@@ -200,25 +201,6 @@ async function computeBriefingAuditAssuranceAsync(
     }
 }
 
-async function isNetworkRootWithinAllowedRootsAsync(
-    repoRoot: string,
-    allowedIoRoots: readonly string[] | undefined
-): Promise<boolean> {
-    if (allowedIoRoots === undefined || allowedIoRoots.length === 0) return false
-    let realTarget: string
-    try {
-        realTarget = await fs.promises.realpath(repoRoot)
-    } catch {
-        return false
-    }
-    const settled = await Promise.allSettled(
-        allowedIoRoots.filter((root) => root.length > 0).map((root) => fs.promises.realpath(root))
-    )
-    return settled.some(
-        (res) => res.status === 'fulfilled' && isPathContained(res.value, realTarget)
-    )
-}
-
 async function resolveEffectiveAssuranceRootAsync(
     repoRoot: string | null | undefined,
     networkTransport: boolean | undefined,
@@ -229,12 +211,9 @@ async function resolveEffectiveAssuranceRootAsync(
         networkTransport === true ? { networkTransport: true } : undefined
     )
     if (repoRoot !== undefined && repoRoot !== '') {
-        if (
-            isNetwork &&
-            (!NATIVE_ABS_PATH_RE.test(repoRoot) ||
-                !(await isNetworkRootWithinAllowedRootsAsync(repoRoot, allowedIoRoots)))
-        ) {
-            return null
+        if (isNetwork) {
+            if (!NATIVE_ABS_PATH_RE.test(repoRoot)) return null
+            return resolveNetworkRootWithinAllowedRootsAsync(repoRoot, allowedIoRoots)
         }
         return repoRoot
     }

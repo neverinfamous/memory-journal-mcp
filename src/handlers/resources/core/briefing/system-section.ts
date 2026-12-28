@@ -25,6 +25,7 @@ import {
     fenceGitHistorySummary,
     fetchGitHistoryFromRepoAsync,
     formatBriefingLocalTime,
+    resolveNetworkRootWithinAllowedRootsAsync,
     parseGitCommitLines,
     readCodeMapPathAsync,
     readContainedBoundedFileAsync,
@@ -285,12 +286,14 @@ const NATIVE_ABS_PATH_RE = process.platform === 'win32' ? /^[A-Za-z]:[\\/]/ : /^
 async function resolveTargetRootForSummary(
     targetRepoPath: string | null | undefined,
     onFanOutStarted?: () => void,
-    runtime?: ResourceContext['runtime']
+    runtime?: ResourceContext['runtime'],
+    allowedIoRoots?: readonly string[]
 ): Promise<string | null> {
     if (targetRepoPath === null) return null
     if (targetRepoPath !== undefined && targetRepoPath !== '') {
-        if (isEffectiveNetworkTransport(runtime) && !NATIVE_ABS_PATH_RE.test(targetRepoPath)) {
-            return null
+        if (isEffectiveNetworkTransport(runtime)) {
+            if (!NATIVE_ABS_PATH_RE.test(targetRepoPath)) return null
+            return resolveNetworkRootWithinAllowedRootsAsync(targetRepoPath, allowedIoRoots)
         }
         return targetRepoPath
     }
@@ -354,7 +357,8 @@ export async function buildBriefingSystemSummary(
     const root = await resolveTargetRootForSummary(
         targetRepoPath,
         options?.onFanOutStarted,
-        options?.runtime
+        options?.runtime,
+        config?.allowedIoRoots
     )
     const workspaceId = activeWorkspaceId ?? config?.defaultWorkspaceId
     if (options?.lite === true) {

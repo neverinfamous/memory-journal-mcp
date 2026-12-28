@@ -242,6 +242,31 @@ async function executeResourceReadWithTelemetry(
     , isEffectiveNetworkTransport(runtime))
 }
 
+function rejectInvalidResourceUri(
+    request: unknown,
+    extra: unknown,
+    rawUri: string,
+    message: string,
+    runtime?: ServerRuntime
+): Promise<unknown> {
+    return executeResourceReadWithTelemetry(
+        async () =>
+            auditOperation(
+                runtime?.auditLogger ?? null,
+                'resource',
+                rawUri,
+                () => {
+                    throw new ProtocolError(ProtocolErrorCode.InvalidParams, message)
+                },
+                { resourceUri: rawUri, ...(runtime !== undefined ? { runtime } : {}) }
+            ),
+        request,
+        extra,
+        rawUri,
+        runtime
+    )
+}
+
 /**
  * Wrap the SDK's `resources/read` request handler so URIs carrying `?query` or `#fragment`
  * match static/template registrations cleanly while forwarding the original URL downstream,
@@ -273,24 +298,14 @@ export function attachResourceQueryHandler(server: McpServer, runtime?: ServerRu
             )
         }
         if (hasRawUriTraversalSegments(rawUri)) {
-            return executeResourceReadWithTelemetry(
-                async () => {
-                    return auditOperation(
-                        runtime?.auditLogger ?? null,
-                        'resource',
-                        rawUri,
-                        () => {
-                            throw new ProtocolError(
-                                ProtocolErrorCode.InvalidParams,
-                                'Invalid resource URI path segments'
-                            )
-                        },
-                        { resourceUri: rawUri, ...(runtime !== undefined ? { runtime } : {}) }
-                    )
-                },
+            return rejectInvalidResourceUri(request, extra, rawUri, 'Invalid resource URI path segments', runtime)
+        }
+        if (rawUri !== rawUri.trim()) {
+            return rejectInvalidResourceUri(
                 request,
                 extra,
                 rawUri,
+                'Resource URI must not contain leading or trailing whitespace',
                 runtime
             )
         }
