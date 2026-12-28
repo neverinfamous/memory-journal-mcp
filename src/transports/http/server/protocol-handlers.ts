@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import type { Express } from 'express'
 import type { McpServerFactory } from '../../../server/mcp-server/index.js'
+import { logger } from '../../../utils/logger.js'
 import type { HttpTransportConfig } from '../types.js'
 import {
     createDeleteHandler,
@@ -70,9 +71,17 @@ export function registerMcpProtocolRoutes(
         sseTransports.clear()
         state.sessionOwners.clear()
         state.sessionLastActivity.clear()
-        await Promise.allSettled([
+        const closeResults = await Promise.allSettled([
             closeStatelessHandler(),
             ...transportsToClose.map((transport) => transport.close()),
         ])
+        for (const result of closeResults) {
+            if (result.status === 'rejected') {
+                logger.error('Error closing HTTP protocol handler/transport', {
+                    module: 'HTTP',
+                    error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+                })
+            }
+        }
     }
 }

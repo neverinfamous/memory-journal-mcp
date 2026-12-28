@@ -199,7 +199,7 @@ export function applyReloadedBriefingScope(
     bc.defaultProjectNumber = nextBc.defaultProjectNumber
     return {
         changed: reloaded.changed,
-        scopeAccepted: true,
+        scopeAccepted: reloaded.scopeAccepted,
         defaultWorkspaceIdFromFile: reloaded.nextState.active.scope.ws.kind === 'disk',
         defaultProjectNumberFromFile: reloaded.nextState.active.scope.proj.kind === 'disk',
         nextLastFileDefaultWorkspaceId: reloaded.nextState.disk.rawScope.workspaceId,

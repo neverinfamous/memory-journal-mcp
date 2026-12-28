@@ -12,6 +12,7 @@ import {
     relationshipTypeEnumError,
 } from './schemas.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
+import { getRequestContext } from '../../utils/request-context.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import {
     normalizeLinkRelationship,
@@ -130,6 +131,8 @@ export const LinkEntriesSchemaMcp = z
     })
     .strict()
     .superRefine((data, ctx) => {
+        // [BOUNDARY] Preserve alias/noise keys intact for strict rejection when agent healing is disabled.
+        if (getRequestContext()?.agentHealing === false) return
         if (data.from_id !== undefined || data.from !== undefined || data.source_id !== undefined) {
             addConflictIfDifferent(
                 [data.from_entry_id, data.from_id, data.from, data.source_id].map(coerceCanonicalId),
@@ -165,7 +168,9 @@ export const LinkEntriesSchemaMcp = z
             )
         }
     })
-    .transform(({ from, to, from_id, to_id, source_id, target_id, type, rel, message, text, ...data }) => {
+    .transform((raw) => {
+        if (getRequestContext()?.agentHealing === false) return raw
+        const { from, to, from_id, to_id, source_id, target_id, type, rel, message, text, ...data } = raw
         const rawRel = data.relationship_type ?? type ?? rel ?? 'references'
         return {
             ...data,
@@ -281,6 +286,8 @@ export const VisualizeInputSchemaMcp = z
     })
     .strict()
     .superRefine((data, ctx) => {
+        // [BOUNDARY] Preserve alias/noise keys and unclamped limits when agent healing is disabled.
+        if (getRequestContext()?.agentHealing === false) return
         if (data.id !== undefined) {
             addConflictIfDifferent(
                 [coerceCanonicalId(data.entry_id), coerceCanonicalId(data.id)],
@@ -338,7 +345,9 @@ export const VisualizeInputSchemaMcp = z
             }
         }
     })
-    .transform(({ id, q, text, message, description, type, rel, path, keep, ...data }) => {
+    .transform((raw) => {
+        if (getRequestContext()?.agentHealing === false) return raw
+        const { id, q, text, message, description, type, rel, path, keep, ...data } = raw
         let extractedTags = data.tags
         if (!extractedTags) {
             const queryVal = [q, text, message, description].find(

@@ -6,7 +6,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import express from 'express'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { loadHealthStatus } from '../../scripts/run-checks.js'
 import { rethrowScrubbedProtocolError } from '../../src/server/resource-query-registration.js'
@@ -32,6 +33,21 @@ import type { ToolContext, ToolDefinition } from '../../src/types/index.js'
 import { z } from 'zod'
 import { ValidationError } from '../../src/types/errors.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
+import {
+    LinkEntriesSchema,
+    LinkEntriesSchemaMcp,
+    UnlinkEntriesSchema,
+    UnlinkEntriesSchemaMcp,
+    VisualizeInputSchema,
+    VisualizeInputSchemaMcp,
+    normalizeLinkRelationship,
+} from '../../src/handlers/tools/relationship-schemas.js'
+import { getAnalyticsTools, omitNonStrictCrossProjectKeys } from '../../src/handlers/tools/analytics.js'
+import { applyReloadedBriefingScope } from '../../src/utils/config-manager-helpers.js'
+import { DEFAULT_BRIEFING_CONFIG } from '../../src/utils/config-manager-layers.js'
+import { registerMcpProtocolRoutes } from '../../src/transports/http/server/protocol-handlers.js'
+import { logger } from '../../src/utils/logger.js'
 
 describe('Fresh Code-Quality Audit Regressions', () => {
     it('loadHealthStatus returns all-false on malformed JSON and all-true on ENOENT', () => {
@@ -252,5 +268,101 @@ describe('Fresh Code-Quality Audit Regressions', () => {
             { sessionContext, projectId: 5, workspaceId: 'memory-journal-mcp', explicitWorkspace: true }
         )
         expect('params' in threeSeg ? threeSeg.params['workspace_id'] : undefined).toBeUndefined()
+    })
+
+    it('preserves/rejects relationship and analytics alias keys when agentHealing is false', () => {
+        requestContextStorage.run({ agentHealing: false }, () => {
+            const linkOut = LinkEntriesSchemaMcp.parse({ from: 1, to: 2, type: 'resolves' })
+            expect(LinkEntriesSchema.safeParse(linkOut).success).toBe(false)
+
+            const unlinkOut = UnlinkEntriesSchemaMcp.parse({ from_id: 1, to_id: 2, rel: 'resolves' })
+            expect(UnlinkEntriesSchema.safeParse(unlinkOut).success).toBe(false)
+
+            const vizOut = VisualizeInputSchemaMcp.parse({ id: 1, limit: 999 })
+            expect(VisualizeInputSchema.safeParse(vizOut).success).toBe(false)
+
+            expect(omitNonStrictCrossProjectKeys({ query: 'x', limit: 5 })).toEqual({
+                query: 'x',
+                limit: 5,
+            })
+
+            const analyticsTools = getAnalyticsTools({ db: {} as IDatabaseAdapter })
+            const statsTool = analyticsTools.find((t) => t.name === 'get_statistics')
+            expect(statsTool).toBeDefined()
+            const res = statsTool?.handler({ timeframe: 'day' }, {
+                db: {} as IDatabaseAdapter,
+            } as unknown as ToolContext) as { success?: boolean } | undefined
+            expect(res?.success).toBe(false)
+        })
+    })
+
+    it('normalizeLinkRelationship matches canonical synonym and case/camelCase folding', () => {
+        expect(normalizeLinkRelationship('documents')).toBe('clarifies')
+        expect(normalizeLinkRelationship('buildsOn')).toBe('evolves_from')
+        expect(normalizeLinkRelationship('follows-up')).toBe('evolves_from')
+        expect(normalizeLinkRelationship('caused_by')).toBe('caused_by')
+    })
+
+    it('applyReloadedBriefingScope reports scopeAccepted: false on conflicting workspace/project scope', () => {
+        const bc = {
+            ...DEFAULT_BRIEFING_CONFIG,
+            defaultWorkspaceId: 'alpha',
+            defaultProjectNumber: 1,
+            projectRegistry: {
+                alpha: { path: '/repo/alpha', project_number: 1 },
+                beta: { path: '/repo/beta', project_number: 2 },
+            },
+        }
+        const baseline = {
+            rawToolFilter: undefined,
+            codemodeInternalFullAccess: undefined,
+            initialCodemodeFullAccess: false,
+            briefingBaseline: new Map(),
+            unfilteredScope: { workspaceId: undefined, projectNumber: undefined },
+            unfilteredProjectRegistry: undefined,
+            registryAllowedRoots: undefined,
+        }
+        const res = applyReloadedBriefingScope(
+            { defaultWorkspaceId: 'alpha', defaultProjectNumber: 2, projectRegistry: bc.projectRegistry },
+            bc,
+            baseline
+        )
+        expect(res.scopeAccepted).toBe(false)
+        expect(res.changed).toBe(false)
+    })
+
+    it('registerMcpProtocolRoutes teardown logs rejected transport close promises', async () => {
+        const errSpy = vi.spyOn(logger, 'error').mockImplementation(() => undefined)
+        const app = express()
+        const sseTransports = new Map<string, { close: () => Promise<void> }>()
+        sseTransports.set('s1', {
+            close: () => Promise.reject(new Error('boom-close')),
+        })
+        try {
+            const shutdown = registerMcpProtocolRoutes(
+                app,
+                {
+                    port: 0,
+                    host: '127.0.0.1',
+                    enableCors: false,
+                    corsOrigins: [],
+                    enableRateLimit: false,
+                    stateless: true,
+                    trustProxy: false,
+                } as unknown as Parameters<typeof registerMcpProtocolRoutes>[1],
+                () => {
+                    throw new Error('not called')
+                },
+                new Set(),
+                sseTransports as unknown as Parameters<typeof registerMcpProtocolRoutes>[4]
+            )
+            await shutdown()
+            expect(errSpy).toHaveBeenCalledWith(
+                'Error closing HTTP protocol handler/transport',
+                expect.objectContaining({ module: 'HTTP', error: 'boom-close' })
+            )
+        } finally {
+            errSpy.mockRestore()
+        }
     })
 })

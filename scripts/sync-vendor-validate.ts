@@ -2,7 +2,7 @@
  * Specifier classification and library validation helpers for `sync-vendor.ts`.
  */
 
-import { lstatSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { assertNoSymlinkInSubpath } from './sync-vendor-guards.js';
@@ -48,11 +48,21 @@ export function classifyVendorSpecifiers(
   return { relative: relativeSpecifiers, packages };
 }
 
-function targetExists(target: string, existingTargets: Set<string>, missingTargets: Set<string>): boolean {
+function targetExists(
+  target: string,
+  vendorRoot: string,
+  existingTargets: Set<string>,
+  missingTargets: Set<string>,
+  stagedOnly: boolean
+): boolean {
   if (existingTargets.has(target)) return true;
+  if (stagedOnly) return false;
   if (missingTargets.has(target)) return false;
-  const st = lstatSync(target, { throwIfNoEntry: false });
-  if (st !== undefined && !st.isSymbolicLink() && st.isFile()) { existingTargets.add(target); return true; }
+  const st = assertNoSymlinkInSubpath(vendorRoot, target, 'vendor import target');
+  if (st !== undefined && !st.isSymbolicLink() && st.isFile()) {
+    existingTargets.add(target);
+    return true;
+  }
   missingTargets.add(target);
   return false;
 }
@@ -66,6 +76,7 @@ export function validateVendorLibraries(
   const unresolved = new Map<string, Set<string>>();
   const existingTargets = new Set<string>(stagedPaths);
   const missingTargets = new Set<string>();
+  const stagedOnly = stagedPaths !== undefined;
   const vendorRoot = resolve(join(cwd, 'src', 'vendor'));
   for (const lib of libsToSync) {
     const libConfig = manifest.libs[lib];
@@ -88,7 +99,7 @@ export function validateVendorLibraries(
         const found = candidates.some((target) => {
           const targetRel = relative(libRoot, target);
           const escapesLib = targetRel === '..' || targetRel.startsWith('..' + sep) || isAbsolute(targetRel);
-          return !escapesLib && targetExists(target, existingTargets, missingTargets);
+          return !escapesLib && targetExists(target, vendorRoot, existingTargets, missingTargets, stagedOnly);
         });
         if (found) continue;
         const users = unresolved.get(`${lib}/${specifier.replace(/\\/g, '/')}`) ?? new Set<string>();

@@ -27,6 +27,7 @@ import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 export interface FileReloadResult {
     readonly nextState: ConfigState
     readonly changed: boolean
+    readonly scopeAccepted: boolean
     readonly warnings: readonly ReloadWarning[]
 }
 
@@ -375,6 +376,7 @@ function reduceReloadScopeAndRegistry(
     activeScope: ScopeActiveSource
     changed: boolean
     regChanged: boolean
+    scopeAccepted: boolean
 } {
     const { nextDiskReg, regChanged } = parseReloadedDiskRegistry(state, parsed, warnings)
     const inputs = parseReloadedScopeInputs(parsed, warnings)
@@ -414,6 +416,7 @@ function reduceReloadScopeAndRegistry(
             activeScope: state.active.scope,
             changed: false,
             regChanged: false,
+            scopeAccepted: false,
         }
     }
     return {
@@ -422,6 +425,7 @@ function reduceReloadScopeAndRegistry(
         activeScope,
         changed: regChanged || validated.scopeChanged,
         regChanged,
+        scopeAccepted: true,
     }
 }
 
@@ -456,6 +460,7 @@ export function reduceFileReload(state: ConfigState, parsedFile: Record<string, 
     return {
         nextState,
         changed: filterRes.changed || codemodeRes.changed || briefingRes.changed || scopeRes.changed,
+        scopeAccepted: scopeRes.scopeAccepted,
         warnings,
     }
 }

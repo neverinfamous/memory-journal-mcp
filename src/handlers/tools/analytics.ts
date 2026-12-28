@@ -8,6 +8,7 @@ import type { ErrorResponse } from '../../types/error-types.js'
 import type { ToolDefinition, ToolContext } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
+import { getRequestContext } from '../../utils/request-context.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { resolveWorkspaceId } from '../../utils/workspace-resolver.js'
@@ -174,6 +175,8 @@ function isStatisticsArgRecord(params: unknown): params is Record<string, unknow
 
 /** Map documented hint keys (timeframe, period, time) onto group_by before the strict parse. */
 function omitNonStrictStatisticsKeys(params: unknown): unknown {
+    // [BOUNDARY] Preserve alias/hint keys for strict rejection when agent healing is disabled.
+    if (getRequestContext()?.agentHealing === false) return params
     if (!isStatisticsArgRecord(params)) return params
     let hasDefinedHint = false
     const definedHintVals: string[] = []
@@ -201,6 +204,8 @@ function omitNonStrictStatisticsKeys(params: unknown): unknown {
 
 /** Strip anti-hallucination hint fields before strict cross-project schema parsing. */
 export function omitNonStrictCrossProjectKeys(params: unknown): unknown {
+    // [BOUNDARY] Preserve noise keys for strict rejection when agent healing is disabled.
+    if (getRequestContext()?.agentHealing === false) return params
     if (typeof params !== 'object' || params === null || Array.isArray(params)) {
         return params
     }

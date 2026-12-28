@@ -12,7 +12,9 @@ import {
     relationshipTypeEnumError,
 } from './schemas.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
+import { getRequestContext } from '../../utils/request-context.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
+import { normalizeRelationshipTypeInput } from './schemas/entry-constants.js'
 
 export const StrictTargetWorkspaceIdSchema = strictNonBlankString('target_workspace_id', 255)
 export const StrictTargetProjectNumberSchema = z
@@ -32,13 +34,7 @@ export const StrictTargetProjectNumberSchema = z
     .optional()
 
 export function normalizeLinkRelationship(raw: string): string {
-    if (raw === 'resolves') return 'resolved'
-    if (raw === 'relates_to' || raw === 'related_to' || raw === 'duplicates') return 'references'
-    if (raw === 'depends_on') return 'blocked_by'
-    if (raw === 'builds_on' || raw === 'continues' || raw === 'evolves' || raw === 'supersedes') {
-        return 'evolves_from'
-    }
-    return raw
+    return normalizeRelationshipTypeInput(raw)
 }
 
 function coerceUnlinkId(v: number | string | undefined): number | undefined {
@@ -121,6 +117,8 @@ export const UnlinkEntriesSchemaMcp = z
     })
     .strict()
     .superRefine((data, ctx) => {
+        // [BOUNDARY] Preserve alias/noise keys intact for strict rejection when agent healing is disabled.
+        if (getRequestContext()?.agentHealing === false) return
         if (data.from_id !== undefined || data.from !== undefined || data.source_id !== undefined) {
             addUnlinkConflictIfDifferent(
                 [data.from_entry_id, data.from_id, data.from, data.source_id].map(coerceUnlinkId),
@@ -148,7 +146,9 @@ export const UnlinkEntriesSchemaMcp = z
             )
         }
     })
-    .transform(({ from, to, from_id, to_id, source_id, target_id, type, rel, ...data }) => {
+    .transform((raw) => {
+        if (getRequestContext()?.agentHealing === false) return raw
+        const { from, to, from_id, to_id, source_id, target_id, type, rel, ...data } = raw
         const rawRel = data.relationship_type ?? type ?? rel
         return {
             ...data,
