@@ -15,6 +15,10 @@ import { parseYamlFrontmatter } from '../../src/markdown/converters/yaml-parser.
 import { resolveRegistryConfigPath } from '../../src/utils/registry-config-file.js'
 import { processImportBatch } from '../../src/markdown/importer.js'
 import { rewriteContextJsonParseCalls } from '../../src/handlers/tools/codemode/code-healer-rewrites.js'
+import { rewriteModuleImportsAndExports } from '../../src/handlers/tools/codemode/code-healer-module-rewrites.js'
+import { readProjectRegistryPayload } from '../../src/codemode/worker/registry-state.js'
+import { cleanSdkMetadataKeys } from '../../src/codemode/normalizers/generic-field-aliases.js'
+import { assertJsonMaxDepth } from '../../src/cli/commands/audit-trust-env.js'
 import { ValidationError } from '../../src/types/errors.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
 
@@ -116,5 +120,33 @@ describe('Fresh Code-Quality Audit Regressions', () => {
             expect((err as ProtocolError).message).toContain('<sanitized_path>')
             expect((err as ProtocolError).message).not.toContain('/Users/alice')
         }
+    })
+
+    it('readProjectRegistryPayload does not cache shallow-frozen registries with mutable entries', () => {
+        const entry = { path: '/repo/a', project_number: 1 }
+        const reg = Object.freeze({ alpha: entry })
+        expect(readProjectRegistryPayload(reg)?.['alpha']?.project_number).toBe(1)
+        entry.project_number = 2
+        expect(readProjectRegistryPayload(reg)?.['alpha']?.project_number).toBe(2)
+    })
+
+    it('cleanSdkMetadataKeys preserves own __proto__ keys instead of renaming to proto__', () => {
+        const payload = JSON.parse('{"__proto__":{"polluted":true},"_meta":"drop"}') as Record<string, unknown>
+        cleanSdkMetadataKeys(payload)
+        expect(Object.hasOwn(payload, '__proto__')).toBe(true)
+        expect(Object.hasOwn(payload, 'proto__')).toBe(false)
+        expect(Object.hasOwn(payload, '_meta')).toBe(false)
+    })
+
+    it('rewriteModuleImportsAndExports preserves local tools bindings while rewriting unbound tools.', () => {
+        const withLocal = 'const tools = await mj.core.getRecentEntries({ limit: 1 }); return tools.entries;'
+        expect(rewriteModuleImportsAndExports(withLocal)).toContain('return tools.entries;')
+        const withoutLocal = 'return await tools.create_entry({ content: "hi" });'
+        expect(rewriteModuleImportsAndExports(withoutLocal)).toContain('return await mj.create_entry(')
+    })
+
+    it('assertJsonMaxDepth rejects deeply nested JSON payloads before JSON.parse', () => {
+        const deep = `${'['.repeat(70)}0${']'.repeat(70)}`
+        expect(() => assertJsonMaxDepth(deep)).toThrow(ValidationError)
     })
 })

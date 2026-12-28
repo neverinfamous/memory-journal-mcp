@@ -364,7 +364,8 @@ export function mergeNestedSynthesizedScope(
             EXECUTE_CODE_CONTROL_KEYS.has(key) ||
             matchesNormalizedModeFlagKey(key, 'readonly') ||
             matchesNormalizedModeFlagKey(key, 'dryrun') ||
-            matchesNormalizedModeFlagKey(key, 'usetestdb')
+            matchesNormalizedModeFlagKey(key, 'usetestdb') ||
+            matchesNormalizedModeFlagKey(key, 'autoversion')
         ) {
             Reflect.deleteProperty(merged, key)
         }

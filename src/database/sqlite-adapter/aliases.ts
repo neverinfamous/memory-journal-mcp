@@ -76,6 +76,9 @@ export class AliasManager {
             }
             return this.mapToAuthorAlias(row)
         } catch (error) {
+            if (error instanceof QueryError) {
+                throw error
+            }
             if (error instanceof Error && error.message.includes('UNIQUE constraint failed')) {
                 throw new QueryError(`Alias '${alias}' already exists`)
             }

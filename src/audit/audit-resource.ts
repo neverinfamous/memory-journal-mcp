@@ -19,6 +19,7 @@ import * as path from 'node:path'
 import { getAuthContext } from '../auth/auth-context.js'
 import { hasScope, SCOPES } from '../auth/scopes.js'
 import { getGrantedAuthScopes } from '../auth/validation.js'
+import { getRequestContext } from '../utils/request-context.js'
 import { HOST_FILESYSTEM_PATH_RE } from '../utils/error-helpers.js'
 import { redactHomePaths } from '../handlers/resources/core/briefing/preview-helpers.js'
 import { sanitizeDisplayIdentifier } from '../handlers/resources/fencing-helpers.js'
@@ -69,7 +70,7 @@ export function validateAuditResourceQueryParams(uri: string): ReturnType<typeof
 function parseAuditResourceQueryScope(uri: string, runtime?: object | null): { workspaceId?: string; projectNumber?: number } {
     const details = validateAuditResourceQueryParams(uri)
     const scopeFilter = applyActiveSessionScopeFallback(
-        details.scope, undefined, details.explicitWildcardWorkspace, runtime, details.explicitInvalidProject
+        details.scope, getRequestContext(), details.explicitWildcardWorkspace, runtime, details.explicitInvalidProject
     )
     const proj = details.explicitZeroProject === true ? 0 : scopeFilter.projectNumber
     return {

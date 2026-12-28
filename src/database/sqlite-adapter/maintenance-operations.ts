@@ -346,7 +346,11 @@ export class MaintenanceOperations {
 
     optimizeDatabase(options: OptimizeDatabaseOptions = {}): OptimizeDatabaseResult {
         const vacuumMode = options.vacuum ?? 'auto'
-        const freelistThreshold = options.freelistThreshold ?? DEFAULT_VACUUM_FREELIST_THRESHOLD
+        const rawThreshold = options.freelistThreshold ?? DEFAULT_VACUUM_FREELIST_THRESHOLD
+        const freelistThreshold =
+            Number.isFinite(rawThreshold) && rawThreshold >= 0 && rawThreshold <= 1
+                ? rawThreshold
+                : DEFAULT_VACUUM_FREELIST_THRESHOLD
         const dryRun = options.dryRun ?? false
 
         const db = this.connection.getNativeDb()

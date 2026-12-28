@@ -272,7 +272,7 @@ async function handleSkillsResource(
     }
 
     try {
-        const currentDirs = `${userSkillsDir ?? ''}|${shippedSkillsDir ?? ''}`
+        const currentDirs = `${userSkillsDir ?? ''}\0${shippedSkillsDir ?? ''}`
         const cached = cachedSkillsMap.get(currentDirs)
         if (cached && Date.now() - cached.timestamp < SKILLS_CACHE_TTL_MS) {
             cachedSkillsMap.delete(currentDirs)

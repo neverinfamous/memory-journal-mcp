@@ -352,7 +352,6 @@ function handleOpenParenPunctuation<T extends ForOfStateLike>(
     const isNonAsyncFnParam = (isFnDecl || isFnExpr) && state.asyncTracker.pendingAsyncMode !== 'fn_only'
     const pushesNonAsyncParam = isNonAsyncFnParam || isNonAsyncObjMethodParen(state, isCtrl)
     onOpenParenAsync(state.asyncTracker, pushesNonAsyncParam)
-    state.parenCtrl.push(isCtrl)
     state.parenKind.push(isFor ? 'for' : isCtrl ? 'ctrl' : isFnDecl ? 'decl' : 'expr')
     state.parenBraceDepth.push(state.braceStack.length)
     state.parenFnDecl.push(isFnDecl)
@@ -377,7 +376,6 @@ export function handleParenOrBracePunctuation<T extends ForOfStateLike>(
 ): string | null {
     if (ch === '(') return handleOpenParenPunctuation(prevToken, state, isAtPendingClassTop)
     if (ch === ')') {
-        state.parenCtrl.pop()
         const kind = state.parenKind.pop()
         state.parenBraceDepth.pop()
         const isFnDecl = state.parenFnDecl.pop() === true

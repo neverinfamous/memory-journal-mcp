@@ -113,6 +113,18 @@ function stripBarePackageStatement(
     return candidate !== src && hasExecutableCodeOutsideComments(candidate) ? candidate : src
 }
 
+const LOCAL_TOOLS_BINDING_RE =
+    /\b(?:const|let|var|function|class)\s+tools\b|\(\s*tools\s*[,)=]|\{\s*(?:[^\s}][^}]{0,200},\s*)?tools(?:\s*[:=,}]|$)/g
+
+function hasLocalToolsBinding(src: string, getSpans: () => readonly NonCodeSpan[]): boolean {
+    const spans = getSpans()
+    LOCAL_TOOLS_BINDING_RE.lastIndex = 0
+    for (const m of src.matchAll(LOCAL_TOOLS_BINDING_RE)) {
+        if (!isOffsetInNonCodeSpan(spans, m.index)) return true
+    }
+    return false
+}
+
 /** Rewrite top-level ESM/CommonJS module statements outside string literals and comments into `mj` bindings. */
 export function rewriteModuleImportsAndExports(src: string): string {
     let executionCode = src
@@ -138,7 +150,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
         }
         applyStep(replaceOutsideNonCode(executionCode, /export\s+default\s+/g, () => '', getSpans))
     }
-    if (executionCode.includes('tools.')) {
+    if (executionCode.includes('tools.') && !hasLocalToolsBinding(executionCode, getSpans)) {
         applyStep(replaceOutsideNonCode(executionCode, /(?<![.\w$])tools\./g, () => 'mj.', getSpans))
     }
     if (executionCode.includes('import')) {

@@ -186,6 +186,7 @@ export function writeTempAndRenameConfig(
             if (process.platform !== 'win32') {
                 fs.fchmodSync(fd, 0o600)
             }
+            fs.fsyncSync(fd)
         } finally {
             fs.closeSync(fd)
         }

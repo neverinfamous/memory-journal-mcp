@@ -379,7 +379,7 @@ export async function readAndConvertExternalMarkdownFiles(
     try {
         for await (const dirent of dir) {
             if (++scannedEntries > MAX_DIRECTORY_SCAN_ENTRIES) break
-            if (dirent.isFile() && !dirent.isSymbolicLink() && dirent.name.endsWith('.md')) {
+            if (dirent.isFile() && !dirent.isSymbolicLink() && dirent.name.toLowerCase().endsWith('.md')) {
                 allMdFiles.push(dirent.name)
                 if (allMdFiles.length >= MAX_DIRECTORY_SCAN_ENTRIES) break
             }

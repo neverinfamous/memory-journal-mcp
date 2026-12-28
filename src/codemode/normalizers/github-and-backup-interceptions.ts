@@ -298,6 +298,8 @@ function splitOwnerRepoSlug(obj: Record<string, unknown>): void {
         Boolean(parts[1]) &&
         parts[0] !== '.' &&
         parts[0] !== '..' &&
+        parts[1] !== '.' &&
+        parts[1] !== '..' &&
         !/^[a-zA-Z]:$/.test(parts[0] ?? '')
     if (isSlug && parts[0] && parts[1]) {
         if (obj['owner'] === undefined) {

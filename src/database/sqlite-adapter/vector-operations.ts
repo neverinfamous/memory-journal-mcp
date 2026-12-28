@@ -1,3 +1,4 @@
+import { ValidationError } from '../../types/errors.js'
 import type { NativeConnectionManager } from './native-connection.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { isMissingTableError } from './schema-errors.js'
@@ -28,6 +29,9 @@ export class VectorOperations {
     }
 
     upsertVector(entryId: number, embedding: Float32Array): void {
+        if (!Number.isSafeInteger(entryId) || entryId <= 0) {
+            throw new ValidationError('entryId must be a positive safe integer')
+        }
         // [INVARIANT] sqlite-vec vec0 requires BigInt binds for INTEGER PRIMARY KEY (entry_id).
         const bigId = BigInt(entryId)
         const db = this.connection.getNativeDb()
@@ -45,6 +49,9 @@ export class VectorOperations {
         if (vectors.length === 0) return
         const deduped = new Map<bigint, Float32Array>()
         for (const vec of vectors) {
+            if (!Number.isSafeInteger(vec.entryId) || vec.entryId <= 0) {
+                throw new ValidationError('entryId must be a positive safe integer')
+            }
             deduped.set(BigInt(vec.entryId), vec.embedding)
         }
         const uniqueIds = Array.from(deduped.keys())

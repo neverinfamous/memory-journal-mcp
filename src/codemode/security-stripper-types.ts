@@ -33,7 +33,6 @@ export type ParenKind = 'for' | 'ctrl' | 'decl' | 'expr'
 
 export interface DelimiterState {
     templateBraces: number[]
-    parenCtrl: boolean[]
     parenKind: ParenKind[]
     parenBraceDepth: number[]
     parenFnDecl: boolean[]
@@ -62,7 +61,6 @@ export interface DelimiterState {
 export function createDelimiterState(): DelimiterState {
     return {
         templateBraces: [],
-        parenCtrl: [],
         parenKind: [],
         parenBraceDepth: [],
         parenFnDecl: [],

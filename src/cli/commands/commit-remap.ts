@@ -18,7 +18,7 @@ import { isMissingTableError } from '../../database/sqlite-adapter/schema-errors
 import { ValidationError } from '../../types/errors.js'
 import { logger } from '../../utils/logger.js'
 import { isRecord } from '../../utils/type-guards.js'
-import { readBoundedStdin, withScopedSqlCipherEnv } from './audit-trust-env.js'
+import { assertJsonMaxDepth, readBoundedStdin, withScopedSqlCipherEnv } from './audit-trust-env.js'
 import { formatCliError } from './cli-output.js'
 import {
     parseCommitRemapRequest,
@@ -260,6 +260,7 @@ export async function remapCommitShasInProcess(
 async function runStdinJsonCli(): Promise<void> {
     try {
         const raw = await readBoundedStdin()
+        assertJsonMaxDepth(raw)
         let parsedJson: unknown
         try {
             parsedJson = JSON.parse(raw)

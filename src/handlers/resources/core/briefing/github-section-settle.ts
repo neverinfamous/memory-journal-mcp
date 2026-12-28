@@ -246,6 +246,7 @@ async function readPullRequestCi(
     headRef: string | undefined,
     prefetchedRuns?: CiResult['runs'],
 ): Promise<string | undefined> {
+    if (typeof headRef !== 'string' || headRef === '') return undefined
     try {
         const runs = prefetchedRuns ?? (await github.getWorkflowRuns(owner, repo, 20))
         const prRun = runs.find((run) => run.headBranch === headRef)

@@ -231,7 +231,7 @@ export class IssuesManager {
         limit = 30
     ): Promise<{ author: string; body: string; createdAt: string }[]> {
         if (Number.isFinite(limit) && limit <= 0) return []
-        const _limit = clampPositiveLimit(limit, 30, 100)
+        const cappedLimit = clampPositiveLimit(limit, 30, 100)
         if (!this.client.octokit) {
             throw new Error('GitHub API not available')
         }
@@ -239,13 +239,13 @@ export class IssuesManager {
         const cacheKey = `issue-comments:${owner}:${repo}:${String(issueNumber)}`
         const cached = extractCachedLimitedSlice(
             this.client.getCached(cacheKey),
-            _limit,
+            cappedLimit,
             isCachedIssueComments
         )
         if (cached !== null) return cached
 
         try {
-            const perPage = Math.min(Math.max(1, _limit), 100)
+            const perPage = Math.min(Math.max(1, cappedLimit), 100)
             const response = await this.client.octokit.issues.listComments({
                 owner,
                 repo,

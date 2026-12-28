@@ -10,6 +10,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
+import { logger } from '../../../utils/logger.js'
 import { loadGitAllowedPathsAsync, type GitAllowedPathSet } from './git-files.js'
 import {
     detectCodeMapSummaryAsync,
@@ -126,7 +127,11 @@ async function drainCountDirBatchAsync(
                         return fs.promises.readdir(item.dirPath, { withFileTypes: true })
                     })
                     return entries.length > 0 ? { item, entries } : null
-                } catch {
+                } catch (err: unknown) {
+                    const code = err instanceof Error && 'code' in err ? String(err.code) : ''
+                    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+                        logger.debug('Repo-map readdir failed', { dirPath: item.dirPath, code, error: err instanceof Error ? err.message : String(err) })
+                    }
                     return null
                 }
             })
@@ -242,7 +247,11 @@ async function walkDirectoryLevelAsync(
             }
             return fs.promises.readdir(dirPath, { withFileTypes: true })
         })
-    } catch {
+    } catch (err: unknown) {
+        const code = err instanceof Error && 'code' in err ? String(err.code) : ''
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+            logger.debug('Repo-map readdir failed', { dirPath, code, error: err instanceof Error ? err.message : String(err) })
+        }
         return { nodes: [], fileCount: 0 }
     }
     if (entries.length === 0) return { nodes: [], fileCount: 0 }

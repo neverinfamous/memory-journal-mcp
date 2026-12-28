@@ -92,16 +92,15 @@ export class WorkerSandboxPool {
         }
 
         const idleCandidates = this.pool
-            .map((w, idx) => ({ worker: w, idx }))
             .filter(
-                ({ worker }) =>
+                (worker) =>
                     !worker.isBusy &&
                     !this.reservedSandboxes.has(worker) &&
                     now - worker.lastUsedAt > this.options.idleTimeoutMs
             )
-            .sort((a, b) => a.worker.lastUsedAt - b.worker.lastUsedAt)
+            .sort((a, b) => a.lastUsedAt - b.lastUsedAt)
 
-        for (const { worker } of idleCandidates) {
+        for (const worker of idleCandidates) {
             if (this.pool.length <= this.options.minInstances) break
             worker.dispose()
             const poolIdx = this.pool.indexOf(worker)

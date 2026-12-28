@@ -2,6 +2,7 @@
  * GitHub Tool Helpers - Shared owner/repo resolution
  */
 
+import { logger } from '../../../utils/logger.js'
 import type { ToolContext } from '../../../types/index.js'
 import { getGitHubIntegration } from '../../../github/github-integration/index.js'
 import type { GitHubIntegration } from '../../../github/github-integration/index.js'
@@ -82,8 +83,10 @@ async function validateCwdMatchesTargetScope(
         typeof contextGithub.getCachedRepoInfo === 'function'
             ? contextGithub.getCachedRepoInfo()?.repo
             : undefined
-    const detectedRepo =
-        cachedRepo ?? (await contextGithub.getRepoInfo().catch(() => ({ repo: null }))).repo
+    const detectedRepo = cachedRepo ?? (await contextGithub.getRepoInfo().catch((err: unknown) => {
+        logger.debug('GitHub repo info lookup failed', { error: err instanceof Error ? err.message : String(err) })
+        return { repo: null }
+    })).repo
     const detectedCanonical =
         detectedRepo !== null && detectedRepo !== undefined && detectedRepo !== ''
             ? (findCanonicalRegistryKey(detectedRepo, registry) ?? detectedRepo).toLowerCase()

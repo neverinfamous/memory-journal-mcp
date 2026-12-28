@@ -157,7 +157,7 @@ export function validateProjectRegistryObject(
 ): Record<string, ProjectRegistryEntry> | undefined {
     if (raw === undefined || raw === null) return undefined
     if (typeof raw === 'string' && raw.trim() === '') {
-        if (options?.rejectBlank === true) {
+        if (options?.rejectBlank === true || raw !== '') {
             throw new Error('PROJECT_REGISTRY cannot be empty or whitespace.')
         }
         return undefined

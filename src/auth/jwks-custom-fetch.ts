@@ -66,22 +66,26 @@ async function readLimitedJwksStream(body: NonNullable<Response['body']>): Promi
     const reader = body.getReader()
     const chunks: Uint8Array[] = []
     let total = 0
-    for (;;) {
-        // eslint-disable-next-line no-await-in-loop -- Sequential stream chunks must be read in order
-        const step: unknown = await reader.read()
-        if (!isRecord(step) || step['done'] === true) {
-            return Buffer.concat(chunks)
-        }
-        const value = step['value']
-        if (value instanceof Uint8Array) {
-            total += value.byteLength
-            if (total > MAX_JWKS_RESPONSE_BYTES) {
-                // eslint-disable-next-line no-await-in-loop -- Terminal stream cancel before throwing on 1MB cap
-                await reader.cancel().catch(() => undefined)
-                throw new Error('JWKS response exceeded 1MB limit')
+    try {
+        for (;;) {
+            // eslint-disable-next-line no-await-in-loop -- Sequential stream chunks must be read in order
+            const step: unknown = await reader.read()
+            if (!isRecord(step) || step['done'] === true) {
+                return Buffer.concat(chunks)
             }
-            chunks.push(value)
+            const value = step['value']
+            if (value instanceof Uint8Array) {
+                total += value.byteLength
+                if (total > MAX_JWKS_RESPONSE_BYTES) {
+                    // eslint-disable-next-line no-await-in-loop -- Terminal stream cancel before throwing on 1MB cap
+                    await reader.cancel().catch(() => undefined)
+                    throw new Error('JWKS response exceeded 1MB limit')
+                }
+                chunks.push(value)
+            }
         }
+    } finally {
+        reader.releaseLock()
     }
 }
 

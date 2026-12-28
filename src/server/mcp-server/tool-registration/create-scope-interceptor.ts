@@ -118,6 +118,7 @@ function resolveBatchDefaultScope(
             projectNumber: paired.projectNumber,
         }
     } catch {
+        // Defer validation or pairing errors to the underlying tool handler for structured error reporting.
         return null
     }
 }

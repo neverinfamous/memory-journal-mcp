@@ -125,7 +125,10 @@ function estimateErrorByteBounds(
         const extra: unknown = Reflect.get(val, extraField)
         if (extra !== undefined) {
             const sub = estimateSerializedByteBounds(extra, limitBytes, seen, depth + 1, elementBudget)
-            if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
+            if (sub.circular === true || sub.overDepth === true || sub.overElements === true) {
+                seen.delete(val)
+                return sub
+            }
             errLower += sub.lowerBytes
             if (errLower > limitBytes) {
                 seen.delete(val)
@@ -137,6 +140,46 @@ function estimateErrorByteBounds(
     if (expando.abort !== undefined) return expando.abort
     seen.delete(val)
     return { lowerBytes: errLower + expando.lowerBytes, exactBytes: null }
+}
+
+function isAbortBound(res: SerializedByteBoundsResult): boolean {
+    return res.circular === true || res.overDepth === true || res.overElements === true
+}
+
+function estimateMapOrSetByteBounds(
+    val: object,
+    limitBytes: number,
+    seen: Set<unknown>,
+    depth: number,
+    elementBudget?: SerializedElementBudget
+): SerializedByteBoundsResult | null {
+    if (utilTypes.isMap(val)) {
+        let mapLower = 2
+        for (const [k, v] of Map.prototype.entries.call(val)) {
+            const subK = estimateSerializedByteBounds(k, limitBytes, seen, depth + 1, elementBudget)
+            if (isAbortBound(subK)) { seen.delete(val); return subK }
+            const subV = estimateSerializedByteBounds(v, limitBytes, seen, depth + 1, elementBudget)
+            if (isAbortBound(subV)) { seen.delete(val); return subV }
+            mapLower += Math.max(1, subK.lowerBytes + subV.lowerBytes)
+            if (mapLower > limitBytes) { seen.delete(val); return { lowerBytes: mapLower, exactBytes: null } }
+        }
+        const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget)
+        seen.delete(val)
+        return expando.abort ?? { lowerBytes: mapLower + expando.lowerBytes, exactBytes: null }
+    }
+    if (utilTypes.isSet(val)) {
+        let setLower = 2
+        for (const item of Set.prototype.values.call(val)) {
+            const sub = estimateSerializedByteBounds(item, limitBytes, seen, depth + 1, elementBudget)
+            if (isAbortBound(sub)) { seen.delete(val); return sub }
+            setLower += Math.max(1, sub.lowerBytes)
+            if (setLower > limitBytes) { seen.delete(val); return { lowerBytes: setLower, exactBytes: null } }
+        }
+        const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget)
+        seen.delete(val)
+        return expando.abort ?? { lowerBytes: setLower + expando.lowerBytes, exactBytes: null }
+    }
+    return null
 }
 
 function estimateCollectionByteBounds(
@@ -162,9 +205,9 @@ function estimateCollectionByteBounds(
             return { lowerBytes: rawBytes + 2, exactBytes: null }
         }
         const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget, undefined, prim.length)
+        seen.delete(val)
         if (expando.abort !== undefined) return expando.abort
         const totalLower = rawBytes + 2 + expando.lowerBytes
-        seen.delete(val)
         return {
             lowerBytes: totalLower,
             exactBytes: totalLower > limitBytes || expando.hasKeys ? null : rawBytes * 6 + 2,
@@ -172,50 +215,13 @@ function estimateCollectionByteBounds(
     }
     if (utilTypes.isRegExp(val)) {
         const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget)
+        seen.delete(val)
         if (expando.abort !== undefined) return expando.abort
         const src: unknown = regExpSourceDesc?.get?.call(val)
-        seen.delete(val)
         const baseLower = typeof src === 'string' ? Buffer.byteLength(src, 'utf-8') + 2 : 2
-        return {
-            lowerBytes: baseLower + expando.lowerBytes,
-            exactBytes: null,
-        }
+        return { lowerBytes: baseLower + expando.lowerBytes, exactBytes: null }
     }
-    if (utilTypes.isMap(val)) {
-        let mapLower = 2
-        for (const [k, v] of Map.prototype.entries.call(val)) {
-            const subK = estimateSerializedByteBounds(k, limitBytes, seen, depth + 1, elementBudget)
-            if (subK.circular === true || subK.overDepth === true || subK.overElements === true) return subK
-            const subV = estimateSerializedByteBounds(v, limitBytes, seen, depth + 1, elementBudget)
-            if (subV.circular === true || subV.overDepth === true || subV.overElements === true) return subV
-            mapLower += Math.max(1, subK.lowerBytes + subV.lowerBytes)
-            if (mapLower > limitBytes) {
-                seen.delete(val)
-                return { lowerBytes: mapLower, exactBytes: null }
-            }
-        }
-        const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget)
-        if (expando.abort !== undefined) return expando.abort
-        seen.delete(val)
-        return { lowerBytes: mapLower + expando.lowerBytes, exactBytes: null }
-    }
-    if (utilTypes.isSet(val)) {
-        let setLower = 2
-        for (const item of Set.prototype.values.call(val)) {
-            const sub = estimateSerializedByteBounds(item, limitBytes, seen, depth + 1, elementBudget)
-            if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
-            setLower += Math.max(1, sub.lowerBytes)
-            if (setLower > limitBytes) {
-                seen.delete(val)
-                return { lowerBytes: setLower, exactBytes: null }
-            }
-        }
-        const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget)
-        if (expando.abort !== undefined) return expando.abort
-        seen.delete(val)
-        return { lowerBytes: setLower + expando.lowerBytes, exactBytes: null }
-    }
-    return null
+    return estimateMapOrSetByteBounds(val, limitBytes, seen, depth, elementBudget)
 }
 
 function estimateArrayOrObjectByteBounds(
@@ -230,7 +236,10 @@ function estimateArrayOrObjectByteBounds(
     if (Array.isArray(val)) {
         for (let i = 0; i < val.length; i++) {
             const sub = estimateSerializedByteBounds(val[i], limitBytes, seen, depth + 1, elementBudget)
-            if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
+            if (sub.circular === true || sub.overDepth === true || sub.overElements === true) {
+                seen.delete(val)
+                return sub
+            }
             lowerBytes += sub.lowerBytes + (i > 0 ? 1 : 0)
             if (lowerBytes > limitBytes) {
                 seen.delete(val)
@@ -240,7 +249,10 @@ function estimateArrayOrObjectByteBounds(
                 exactUpper !== null && sub.exactBytes !== null ? exactUpper + sub.exactBytes + 1 : null
         }
         const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget, undefined, val.length)
-        if (expando.abort !== undefined) return expando.abort
+        if (expando.abort !== undefined) {
+            seen.delete(val)
+            return expando.abort
+        }
         if (expando.hasKeys) {
             lowerBytes += expando.lowerBytes
             exactUpper = null
@@ -259,7 +271,10 @@ function estimateArrayOrObjectByteBounds(
             const rawKeyBytes = utf8ByteLengthFast(k)
             const keyBytes = rawKeyBytes + 3
             const sub = estimateSerializedByteBounds(v, limitBytes, seen, depth + 1, elementBudget)
-            if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
+            if (sub.circular === true || sub.overDepth === true || sub.overElements === true) {
+                seen.delete(val)
+                return sub
+            }
             lowerBytes += keyBytes + sub.lowerBytes + (first ? 0 : 1)
             first = false
             if (lowerBytes > limitBytes) {
@@ -332,7 +347,10 @@ export function estimateSerializedByteBounds(
             return { lowerBytes: baseLower, exactBytes: null }
         }
         const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget, undefined, typedLen)
-        if (expando.abort !== undefined) return expando.abort
+        if (expando.abort !== undefined) {
+            seen.delete(val)
+            return expando.abort
+        }
         seen.delete(val)
         const totalLower = baseLower + expando.lowerBytes
         return {

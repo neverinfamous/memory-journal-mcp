@@ -172,6 +172,7 @@ export async function importMarkdownEntries(
     result.success = result.success && batchResult.success
     result.created += batchResult.created
     result.updated += batchResult.updated
+    result.skipped += batchResult.skipped
     result.relationshipsLinked += batchResult.relationshipsLinked
     result.vectorsIndexed += batchResult.vectorsIndexed
     result.errors.push(...batchResult.errors)

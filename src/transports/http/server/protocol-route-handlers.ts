@@ -270,8 +270,11 @@ function hasUnparsedNonEmptyBody(req: Request): boolean {
     if (req.body !== undefined) return false
     if (req.headers['transfer-encoding'] !== undefined) return true
     const contentLength = req.headers['content-length']
-    if (typeof contentLength === 'string' && contentLength.trim() !== '' && contentLength.trim() !== '0') {
-        return true
+    if (typeof contentLength === 'string') {
+        const trimmed = contentLength.trim()
+        if (trimmed !== '' && !/^0+$/.test(trimmed)) {
+            return true
+        }
     }
     return false
 }

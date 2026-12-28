@@ -84,7 +84,6 @@ export interface ForOfStateLike {
     lastParenWasFnExpr: boolean
     pendingClasses: { isDecl: boolean; braceDepth: number; parenDepth: number; inExtends: boolean }[]
     templateBraces: number[]
-    parenCtrl: boolean[]
     parenFnDecl: boolean[]
     parenFnExpr: boolean[]
     parenIsSwitch: boolean[]

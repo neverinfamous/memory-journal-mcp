@@ -3,6 +3,7 @@ import {
     buildImportanceSqlExpression,
     buildStatsCteBody,
 } from './entries/importance.js'
+import { ValidationError } from '../../types/errors.js'
 import { expandTagFilterValues } from './tags.js'
 import { bucketInParams, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
 
@@ -285,6 +286,12 @@ export function buildCandidateQueries(options: LifecycleOptions): CandidateQueri
     const rawWs = options.workspaceId?.trim()
     const scopedWorkspace =
         rawWs !== undefined && rawWs !== '' && rawWs !== '*' ? rawWs : undefined
+    if (
+        options.projectNumber !== undefined &&
+        (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0)
+    ) {
+        throw new ValidationError('projectNumber must be a positive safe integer')
+    }
     const scope: CandidateScope = {
         excludeTags: expandTagFilterValues(options.excludeTags ?? []),
         scopedWorkspace,

@@ -138,7 +138,7 @@ export function checkRateLimit(
     }
 
     if (entry.count >= maxRequests) {
-        const retryAfterSeconds = Math.ceil((entry.resetTime - now) / 1000)
+        const retryAfterSeconds = Math.max(1, Math.ceil((entry.resetTime - now) / 1000))
         return { allowed: false, retryAfterSeconds }
     }
 

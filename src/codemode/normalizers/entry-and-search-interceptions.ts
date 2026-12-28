@@ -435,9 +435,6 @@ function applySingleIdInterception(
         const raw = args[0]
         const needsClone =
             alreadyCloned ||
-            typeof raw['entry_id'] === 'string' ||
-            typeof raw['entryId'] === 'string' ||
-            typeof raw['id'] === 'string' ||
             (!UPDATE_ENTRY_METHODS.has(methodName) &&
                 raw['entry_id'] === undefined &&
                 raw['entryId'] === undefined &&

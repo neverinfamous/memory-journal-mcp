@@ -67,15 +67,25 @@ export function getActiveProjectRegistry(): Record<string, ProjectRegistryEntry>
 
 const parsedRegistryPayloadCache = new WeakMap<object, Record<string, ProjectRegistryEntry>>()
 
+function isRegistryValueDeeplyFrozen(value: object): boolean {
+    if (!Object.isFrozen(value)) return false
+    for (const key in value) {
+        if (!Object.hasOwn(value, key)) continue
+        const entry: unknown = Reflect.get(value, key)
+        if (typeof entry === 'object' && entry !== null && !Object.isFrozen(entry)) {
+            return false
+        }
+    }
+    return true
+}
+
 export function readProjectRegistryPayload(
     value: unknown
 ): Record<string, ProjectRegistryEntry> | undefined {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
-    const isFrozen = Object.isFrozen(value)
-    if (isFrozen) {
-        const cached = parsedRegistryPayloadCache.get(value)
-        if (cached !== undefined) return cached
-    }
+    const cached = parsedRegistryPayloadCache.get(value)
+    if (cached !== undefined) return cached
+    const isFrozen = isRegistryValueDeeplyFrozen(value)
     const registry = createNullProtoRecord<ProjectRegistryEntry>()
     for (const key in value) {
         if (!Object.hasOwn(value, key)) continue

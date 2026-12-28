@@ -65,13 +65,14 @@ export async function readAllBytesBounded(
 ): Promise<Buffer> {
     if (maxBytes <= 0) return Buffer.alloc(0)
     const buf = Buffer.allocUnsafe(maxBytes)
-    const readNext = async (offset: number): Promise<number> => {
-        if (offset >= maxBytes) return offset
+    let offset = 0
+    while (offset < maxBytes) {
+        // eslint-disable-next-line no-await-in-loop -- Sequential bounded chunk read into single buffer
         const { bytesRead } = await handle.read(buf, offset, maxBytes - offset, offset)
-        return bytesRead === 0 ? offset : readNext(offset + bytesRead)
+        if (bytesRead === 0) break
+        offset += bytesRead
     }
-    const totalRead = await readNext(0)
-    return buf.subarray(0, totalRead)
+    return buf.subarray(0, offset)
 }
 
 async function resolveAllowedRootsAsync(rawRoots: string[]): Promise<readonly string[]> {
