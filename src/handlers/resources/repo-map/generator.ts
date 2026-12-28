@@ -141,7 +141,11 @@ function buildAllowedRootsCacheKey(allowedIoRoots?: readonly string[]): string {
     const isWin = process.platform === 'win32'
     const normalized = allowedIoRoots
         .filter((r) => r.length > 0)
-        .map((r) => (isWin ? r.replace(/\\/g, '/').toLowerCase() : r))
+        .map((r) => {
+            const unified = isWin ? r.replace(/\\/g, '/').toLowerCase() : r
+            if (isWin && /^[a-z]:\/+$/i.test(unified)) return unified.slice(0, 3)
+            return unified.replace(/\/+$/, '') || (isWin ? '' : '/')
+        })
     return [...new Set(normalized)].sort().join('\x1f')
 }
 

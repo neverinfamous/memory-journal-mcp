@@ -334,7 +334,12 @@ async function readOpenedBoundedFileAsync(
         const buf = await readAllBytesBounded(handle, readLen)
         return buf.toString('utf-8')
     } finally {
-        await Promise.resolve(handle.close()).catch(() => undefined)
+        await Promise.resolve(handle.close()).catch((closeErr: unknown) => {
+            logger.debug('Briefing bounded file handle close failed', {
+                operation: 'readOpenedBoundedFileAsync',
+                error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+            })
+        })
     }
 }
 

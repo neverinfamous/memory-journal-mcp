@@ -605,7 +605,7 @@ src/
     │   │   ├── query-options.ts          # Strict query parameter parsing and stateless pin_session guard
     │   │   ├── generator.ts              # Core Markdown generator decoupled from MCP resource/tool-filter wiring
     │   │   ├── cache.ts                  # Bounded 60s LRU TTL cache for tree scans and per-root static metadata
-    │   │   ├── scanner.ts                # Bounded filesystem scanner, realpath containment, secret exclusion
+    │   │   ├── scanner.ts                # Shared containment predicates, secret exclusions, and code-map parser
     │   │   ├── async-scanner.ts          # Async bounded filesystem scanner for memory://repo-map
     │   │   ├── file-reader.ts            # Symlink-free async subpath resolution, bounded reader, code-map detector
     │   │   ├── git-files.ts              # Git-aware .gitignore path filter (git ls-files) with non-git fallback

@@ -107,6 +107,7 @@ export async function readSmallRegularFileAsync(
         try {
             const stat = await handle.stat()
             if (!stat.isFile()) return null
+            if (Number.isNaN(maxBytes) || maxBytes <= 0) return ''
             const readLen = Math.min(stat.size, maxBytes)
             if (readLen <= 0) return ''
             const buf = await readAllBytesBounded(handle, readLen)

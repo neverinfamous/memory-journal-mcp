@@ -207,45 +207,31 @@ export function extractAuditScopeFromArgs(toolArgs: unknown, reqCtx?: RequestCon
     let suppressNamedProjectFallback = false
     if (isRecord(args)) {
         const batchScope = extractBatchArgsScope(args)
-        const useBatchAliases = batchScope.hasBatchContainer === true
-        let wsClass = extractRawWorkspaceArgClass(args, useBatchAliases)
-        const isNamedProjCall = !useBatchAliases && (precomputedIsNamedProj ?? isProjectRegistryNamedCall(args, toolName))
+        const hasBatch = batchScope.hasBatchContainer === true
+        const isNamedProjCall =
+            !hasBatch && (precomputedIsNamedProj ?? isProjectRegistryNamedCall(args, toolName))
         if (isNamedProjCall) {
             suppressNamedProjectFallback = true
-            if (wsClass.kind === 'absent') {
-                wsClass = extractProjectRegistryNamedWorkspace(args)
-            }
         }
+        const { wsClass, projClass } = resolveToolArgClasses(args, hasBatch, isNamedProjCall)
         if (wsClass.kind === 'wildcard') explicitWildcardWorkspace = true
         else if (wsClass.kind === 'valid') {
             workspaceId = wsClass.workspaceId
             if (wsClass.overlong === true) overlongWorkspace = true
-        } else if (wsClass.kind === 'blank' || wsClass.kind === 'invalid') explicitInvalidWorkspace = true
-        let projClass = extractRawProjectArgClass(args, useBatchAliases)
-        if (isNamedProjCall) {
-            const namedProj = extractProjectRegistryNamedProject(args)
-            if (projClass.kind === 'absent') {
-                projClass = namedProj
-            } else if (
-                namedProj.kind !== 'absent' &&
-                (projClass.kind !== 'valid' ||
-                    namedProj.kind !== 'valid' ||
-                    projClass.projectNumber !== namedProj.projectNumber)
-            ) {
-                projClass = { kind: 'invalid' }
-            }
+        } else if (wsClass.kind === 'blank' || wsClass.kind === 'invalid') {
+            explicitInvalidWorkspace = true
         }
         if (projClass.kind === 'valid') projectNumber = projClass.projectNumber
         else if (projClass.kind === 'invalid') explicitZeroProject = true
-        if (useBatchAliases) {
-            const reconciled = reconcileTopAndBatchAuditScope({
-                workspaceId,
-                projectNumber,
-                explicitWildcardWorkspace,
-                explicitZeroProject,
-                explicitInvalidWorkspace,
-                batchScope,
-            })
+        if (hasBatch) {
+            const reconciled = applyBatchScopeReconciliation(
+                { workspaceId, projectNumber, explicitWildcardWorkspace },
+                false,
+                undefined,
+                wsClass,
+                projClass,
+                batchScope
+            )
             workspaceId = reconciled.workspaceId
             projectNumber = reconciled.projectNumber
             explicitWildcardWorkspace = reconciled.explicitWildcardWorkspace
@@ -376,6 +362,7 @@ function applyBatchScopeReconciliation(
     workspaceId: string | undefined
     projectNumber: number | undefined
     explicitWildcardWorkspace: boolean
+    explicitZeroProject: boolean
     suppressBatchFallback: boolean
 } {
     const reconciled = reconcileTopAndBatchAuditScope({
@@ -394,6 +381,7 @@ function applyBatchScopeReconciliation(
         workspaceId: reconciled.workspaceId,
         projectNumber: reconciled.projectNumber,
         explicitWildcardWorkspace: reconciled.explicitWildcardWorkspace,
+        explicitZeroProject: reconciled.explicitZeroProject,
         suppressBatchFallback: reconciled.suppressBatchFallback,
     }
 }
