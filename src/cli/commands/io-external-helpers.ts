@@ -57,7 +57,7 @@ async function readSingleExternalFile(
         }
         const filepath = path.resolve(resolvedDir, filename)
         const rel = path.relative(resolvedDir, filepath)
-        if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+        if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
             throw new Error(`Import file escapes source directory: ${filename}`)
         }
         const preLstat = await fs.lstat(filepath, { bigint: true })

@@ -266,8 +266,9 @@ addAgentInstructions(sessionCmd,
 )
 sessionCmd.action(withValidation(() => import('./schemas.js').then((m) => m.searchOptionsSchema), async (args: string[], options: ReturnType<typeof cliSchemas.searchOptionsSchema.parse>, command: Command) => {
     const { query: optQuery, term, keyword, ...rest } = options;
-    const extra = optQuery ?? term ?? keyword;
-    const terms = [...args, ...(extra !== undefined && extra !== '' ? [extra] : [])];
+    const extra = [optQuery, term, keyword].find((v) => v !== undefined && v.trim() !== '')?.trim();
+    const cleanedArgs = args.map((a) => a.trim()).filter((a) => a !== '');
+    const terms = [...cleanedArgs, ...(extra !== undefined ? [extra] : [])];
     const query = terms.length > 0 ? "session " + terms.join(" ") : "session summary";
     const { searchAction } = await import('./commands/search.js');
     await searchAction(query, rest, command);

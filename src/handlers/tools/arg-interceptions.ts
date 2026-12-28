@@ -24,6 +24,7 @@ import {
     loadProjectRegistryFromConfig,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
+import { isRegistryDeeplyFrozen } from '../../utils/workspace-registry-match.js'
 import { createNullProtoRecord, isRecord, isUnknownArray } from '../../utils/type-guards.js'
 import { SDK_PREPROCESSED_ARGS } from '../../server/mcp-server/tool-registration/healed-args-marker.js'
 
@@ -99,7 +100,8 @@ const projectNumberToNameCache = new WeakMap<
 function getReverseProjectMap(
     registry: Record<string, ProjectRegistryEntry>
 ): Map<number, string> {
-    let reverseMap = projectNumberToNameCache.get(registry)
+    const canCache = isRegistryDeeplyFrozen(registry)
+    let reverseMap = canCache ? projectNumberToNameCache.get(registry) : undefined
     if (reverseMap === undefined) {
         reverseMap = new Map<number, string>()
         for (const [name, entry] of Object.entries(registry)) {
@@ -107,7 +109,9 @@ function getReverseProjectMap(
                 reverseMap.set(entry.project_number, name)
             }
         }
-        projectNumberToNameCache.set(registry, reverseMap)
+        if (canCache) {
+            projectNumberToNameCache.set(registry, reverseMap)
+        }
     }
     return reverseMap
 }

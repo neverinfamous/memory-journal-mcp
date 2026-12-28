@@ -392,7 +392,7 @@ export function createServerInstance(
             configManager.getConfig().briefingConfig,
             allowedIoRoots,
             undefined,
-            isNetwork
+            isNetwork || isEffectiveNetworkTransport(runtime)
         )
     registerPrompts(server, prompts, db, teamDb ?? undefined, runtime, context.github, resolveLiveBriefingConfig)
 

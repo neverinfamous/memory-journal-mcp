@@ -93,6 +93,36 @@ export function sameMoveWorkspace(
     return isReg ? destWs.toLowerCase() === existingWs.toLowerCase() : destWs === existingWs
 }
 
+function hasMoveSourceProjectMismatch(
+    isWildcardSource: boolean,
+    isDefaultSource: boolean,
+    inputProject: number,
+    targetWorkspaceId: string,
+    scoped: ReturnType<ToolContext['db']['getEntryById']> | undefined,
+    registry: ReturnType<typeof activeProjectRegistry>,
+    config: ToolContext['config']
+): boolean {
+    if (isWildcardSource) return scoped?.projectNumber !== inputProject
+    if (!isDefaultSource) return false
+    const targetCanonical = canonicalTargetWorkspace(targetWorkspaceId, config)
+    const targetRegProj =
+        targetCanonical !== undefined && registry !== undefined
+            ? registry[targetCanonical]?.project_number
+            : undefined
+    if (targetRegProj === undefined || inputProject !== targetRegProj) {
+        return scoped?.projectNumber !== inputProject
+    }
+    return (
+        scoped?.projectNumber !== null &&
+        scoped?.projectNumber !== undefined &&
+        scoped.projectNumber > 0 &&
+        scoped.projectNumber !== inputProject
+    )
+}
+
+const MOVE_PROJECT_MISMATCH_SUGGESTION =
+    "🛠️ AUTONOMOUS HEALING: Verify the entry ID and source project_number. When moving an entry across workspaces via update_entry({ entry_id, workspace_id: '*', target_workspace_id }), omit project_number so target_workspace_id resolves the destination project_number from projectRegistry (and in mj_execute_code omit top-level project_number when moving foreign-project entries)."
+
 function resolveMoveUpdateScope(
     input: UpdateEntryParsed,
     targetWorkspaceId: string,
@@ -114,32 +144,32 @@ function resolveMoveUpdateScope(
             trimmedInputWs === undefined ||
             typeof input.project_number === 'number')
     const scoped = needsLookup ? db.getEntryById(input.entry_id, '*') : undefined
-    const isWildcardOrDefaultSource =
-        trimmedInputWs === '*' ||
+    const isWildcardSource = trimmedInputWs === '*'
+    const isDefaultSource =
         trimmedInputWs?.toLowerCase() === 'default' ||
         (trimmedInputWs === undefined && scoped?.workspaceId?.toLowerCase() === 'default')
+    const registry = activeProjectRegistry(config?.projectRegistry, config)
 
     if (
-        isWildcardOrDefaultSource &&
+        (isWildcardSource || isDefaultSource) &&
         typeof input.project_number === 'number' &&
         hasGetById &&
-        scoped?.projectNumber !== null &&
-        scoped?.projectNumber !== undefined &&
-        scoped.projectNumber > 0 &&
-        scoped.projectNumber !== input.project_number
+        hasMoveSourceProjectMismatch(
+            isWildcardSource, isDefaultSource, input.project_number,
+            targetWorkspaceId, scoped, registry, config
+        )
     ) {
         return {
             errorResponse: {
                 ...notFoundErrorResponse(input.entry_id),
-                suggestion:
-                    "🛠️ AUTONOMOUS HEALING: Verify the entry ID and source project_number. When moving an entry across workspaces via update_entry({ entry_id, workspace_id: '*', target_workspace_id }), omit project_number so target_workspace_id resolves the destination project_number from projectRegistry (and in mj_execute_code omit top-level project_number when moving foreign-project entries).",
+                suggestion: MOVE_PROJECT_MISMATCH_SUGGESTION,
             },
         }
     }
 
-    const registry = activeProjectRegistry(config?.projectRegistry, config)
     if (
-        !isWildcardOrDefaultSource &&
+        !isWildcardSource &&
+        !isDefaultSource &&
         typeof input.project_number === 'number' &&
         sameMoveWorkspace(targetWorkspaceId, scoped?.workspaceId, registry) &&
         scoped?.projectNumber !== null &&

@@ -145,10 +145,13 @@ interface ScopePathsIndex {
 const SCOPE_PATHS_INDEX_CACHE = new WeakMap<readonly string[], ScopePathsIndex>()
 
 function getScopePathsIndex(scopePaths: readonly string[]): ScopePathsIndex {
-    let cached = SCOPE_PATHS_INDEX_CACHE.get(scopePaths)
+    const canCache = Object.isFrozen(scopePaths)
+    let cached = canCache ? SCOPE_PATHS_INDEX_CACHE.get(scopePaths) : undefined
     if (cached === undefined) {
         cached = { hasWildcard: scopePaths.includes('*'), scopeSet: new Set(scopePaths) }
-        SCOPE_PATHS_INDEX_CACHE.set(scopePaths, cached)
+        if (canCache) {
+            SCOPE_PATHS_INDEX_CACHE.set(scopePaths, cached)
+        }
     }
     return cached
 }

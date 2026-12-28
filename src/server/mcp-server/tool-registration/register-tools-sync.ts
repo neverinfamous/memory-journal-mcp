@@ -4,17 +4,21 @@
 
 import type { ToolHandlerConfig } from '../../../types/index.js'
 import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
+import { isRegistryDeeplyFrozen } from '../../../utils/workspace-registry-match.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 import {
     resolveActiveBriefingConfig,
     syncLiveHandlerConfig,
 } from './register-tools-helpers.js'
 
+const NETWORK_BRIEFING_CACHE_TTL_MS = 1000
+
 export interface SyncBriefingCache {
     rawConfig?: unknown
-    allowedIoRoots?: string[]
+    rootsKey?: string
     resolvedBriefing?: unknown
     isNetwork?: boolean
+    expiresAt?: number
 }
 
 export function syncBriefingConfigIfNeeded(
@@ -29,11 +33,20 @@ export function syncBriefingConfigIfNeeded(
         options.transport === 'http' ||
         options.statelessHttp === true ||
         isEffectiveNetworkTransport(context.runtime)
+    const rootsKey = allowedIoRoots.join('\0')
+    const now = Date.now()
+    const hasUnfrozenRegistry =
+        currentConfig.briefingConfig.projectRegistry !== undefined &&
+        !isRegistryDeeplyFrozen(currentConfig.briefingConfig.projectRegistry)
+    const networkExpired =
+        isNetwork && (syncCache.expiresAt === undefined || now >= syncCache.expiresAt)
     if (
         syncCache.rawConfig !== currentConfig ||
-        syncCache.allowedIoRoots !== allowedIoRoots ||
+        syncCache.rootsKey !== rootsKey ||
         customToolHandlerConfig.briefingConfig !== syncCache.resolvedBriefing ||
-        syncCache.isNetwork !== isNetwork
+        syncCache.isNetwork !== isNetwork ||
+        networkExpired ||
+        hasUnfrozenRegistry
     ) {
         const nextBriefing = resolveActiveBriefingConfig(
             currentConfig.briefingConfig,
@@ -43,8 +56,9 @@ export function syncBriefingConfigIfNeeded(
         )
         syncLiveHandlerConfig(customToolHandlerConfig, currentConfig, options, nextBriefing)
         syncCache.rawConfig = currentConfig
-        syncCache.allowedIoRoots = allowedIoRoots
+        syncCache.rootsKey = rootsKey
         syncCache.resolvedBriefing = nextBriefing
         syncCache.isNetwork = isNetwork
+        syncCache.expiresAt = isNetwork ? now + NETWORK_BRIEFING_CACHE_TTL_MS : Number.POSITIVE_INFINITY
     }
 }

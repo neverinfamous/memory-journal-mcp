@@ -33,6 +33,8 @@ import { logger } from '../../../utils/logger.js'
 
 export { CrossTeamSearchSchema, CrossTeamSearchSchemaMcp, CrossTeamSearchOutputSchema }
 
+let cacheGeneration = 0
+
 // [SIDE-EFFECT] Module-level cache of lazy team DB adapters keyed by label; closes synchronously on path change, coalesces in-flight opens by `${label}\0${dbPath}`, and requires `closeCrossTeamAdapters()` on shutdown.
 const adapterCache = new Map<string, { path: string; adapter: IDatabaseAdapter }>()
 const initPromises = new Map<string, Promise<IDatabaseAdapter>>()
@@ -59,11 +61,29 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
     if (inflight !== undefined) {
         return inflight
     }
+    const gen = cacheGeneration
     const promise = (async () => {
         const adapter = await DatabaseAdapterFactory.create(dbPath)
         try {
             await adapter.initialize()
             adapter.applyTeamSchema()
+            if (gen !== cacheGeneration) {
+                throw new ConfigurationError(
+                    'Cross-team adapter cache was closed while initializing; retry the request.'
+                )
+            }
+            const displaced = adapterCache.get(label)
+            if (displaced !== undefined && displaced.adapter !== adapter) {
+                try {
+                    displaced.adapter.close()
+                } catch (closeErr: unknown) {
+                    logger.debug('Cross-team displaced adapter close failed', {
+                        module: 'CrossTeamSearch',
+                        label,
+                        error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+                    })
+                }
+            }
             adapterCache.set(label, { path: dbPath, adapter })
             return adapter
         } catch (err) {
@@ -86,6 +106,7 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
 }
 
 export function closeCrossTeamAdapters(): void {
+    cacheGeneration++
     for (const [label, entry] of adapterCache.entries()) {
         try {
             entry.adapter.close()

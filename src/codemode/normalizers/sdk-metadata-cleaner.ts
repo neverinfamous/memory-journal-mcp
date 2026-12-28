@@ -115,16 +115,17 @@ export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
             continue
         }
         // [INVARIANT] Preserve prototype-pollution keys and overpadded control-flag aliases / >64-char keys so strict validation rejects them.
+        const strippedKey = key.replace(/^_+/, '')
         if (
             key === '__proto__' ||
-            key === '_constructor' ||
-            key === '_prototype' ||
+            strippedKey === 'constructor' ||
+            strippedKey === 'prototype' ||
+            strippedKey === 'proto__' ||
             classifyControlFlagAlias(key) === 'overpadded' ||
             key.length > 64
         ) {
             continue
         }
-        const strippedKey = key.replace(/^_+/, '')
         if (strippedKey.length > 0) {
             const norm = strippedKey.replace(/_/g, '').toLowerCase()
             const rawVal = obj[key]
@@ -136,7 +137,6 @@ export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
             } else if (norm === 'usetestdb' && rawVal !== undefined) {
                 spillConflictingBooleanAlias(obj, 'use_test_db', 'useTestDb', rawVal)
             } else if (
-                strippedKey !== '__proto__' &&
                 strippedKey !== 'constructor' &&
                 strippedKey !== 'prototype' &&
                 obj[strippedKey] === undefined

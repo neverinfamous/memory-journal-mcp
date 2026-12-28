@@ -13,6 +13,7 @@ import {
     getActiveSessionProject,
     isEffectiveNetworkTransport,
 } from '../../../utils/workspace-resolver.js'
+import { isRegistryDeeplyFrozen } from '../../../utils/workspace-registry-match.js'
 import {
     filterRegistryForNetworkTransport,
     stripRemovedNetworkDefaultScope,
@@ -112,9 +113,11 @@ function resolveDefaultBriefingProject(params: {
     return candidateProj
 }
 
+const NETWORK_BRIEFING_CACHE_TTL_MS = 1000
+
 const activeBriefingConfigCache = new WeakMap<
     object,
-    { roots: string[]; network: boolean; resolved: typeof DEFAULT_BRIEFING_CONFIG }
+    { rootsKey: string; network: boolean; expiresAt: number; resolved: typeof DEFAULT_BRIEFING_CONFIG }
 >()
 
 function sanitizeScopeWorkspaceId(raw: string | undefined): string | undefined {
@@ -236,12 +239,20 @@ export function resolveActiveBriefingConfig(
         sessionRuntime !== undefined ? getActiveSessionProject(sessionRuntime) : {}
     const hasSessionOverride =
         sessionCtx.workspaceId !== undefined || sessionCtx.projectNumber !== undefined
-    if (!hasSessionOverride) {
+    const rootsKey = allowedIoRoots.join('\0')
+    const canCache =
+        !hasSessionOverride &&
+        (briefingConfig.projectRegistry === undefined ||
+            isRegistryDeeplyFrozen(briefingConfig.projectRegistry))
+    const now = Date.now()
+    if (canCache) {
         const cached = activeBriefingConfigCache.get(briefingConfig)
-        if (cached !== undefined) {
-            if (cached.roots === allowedIoRoots && cached.network === effectiveNetwork) {
-                return cached.resolved
-            }
+        if (
+            cached?.rootsKey === rootsKey &&
+            cached.network === effectiveNetwork &&
+            (!effectiveNetwork || now < cached.expiresAt)
+        ) {
+            return cached.resolved
         }
     }
     const scopedInput = scopeBriefingConfigForNetwork(
@@ -281,10 +292,11 @@ export function resolveActiveBriefingConfig(
         ...(resolvedRegistry !== undefined ? { projectRegistry: resolvedRegistry } : {}),
         ...(resolvedDefaultWs !== undefined ? { defaultWorkspaceId: resolvedDefaultWs } : {}),
     }
-    if (!hasSessionOverride) {
+    if (canCache) {
         activeBriefingConfigCache.set(briefingConfig, {
-            roots: allowedIoRoots,
+            rootsKey,
             network: effectiveNetwork,
+            expiresAt: effectiveNetwork ? now + NETWORK_BRIEFING_CACHE_TTL_MS : Number.POSITIVE_INFINITY,
             resolved: nextConfig,
         })
     }

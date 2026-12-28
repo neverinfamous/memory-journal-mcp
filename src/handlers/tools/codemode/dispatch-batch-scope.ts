@@ -94,9 +94,10 @@ function resolveBatchItemAliasAndTarget(
             },
         }
     }
+    const callerItemRepo = trimmedRepoField(nextItem)
     const itemCrossWsMove = isCrossWorkspaceBatchItemMove(itemTargetWs, callerItemWs, parentScope, ctx, reg)
     pairBatchItemWorkspaceProject(
-        nextItem, batchArrayKey, reg, ctx, hasItemWs, itemCrossWsMove, itemProjNum
+        nextItem, batchArrayKey, reg, ctx, hasItemWs, itemCrossWsMove, itemProjNum, parentScope, callerItemRepo
     )
     return undefined
 }

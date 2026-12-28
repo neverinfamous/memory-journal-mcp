@@ -205,9 +205,11 @@ function resolveRootScopePairing(
     if ('errorResult' in targetScopeRes) return targetScopeRes
     const { hasCrossWorkspaceTarget } = targetScopeRes
 
+    const { repoTargetsForeignProject } = resolveForeignRepoHint(paramsObj, ctx, reg)
     if (
         !callerHasExplicitWs &&
         callerPassedProjectOnly &&
+        !repoTargetsForeignProject &&
         explicitWorkspace === true &&
         workspaceId !== undefined &&
         workspaceId !== '*'
@@ -264,17 +266,16 @@ function repoMatchesSessionWs(
     return h.split(/[/\\]/).filter(Boolean).pop() === w.split(/[/\\]/).filter(Boolean).pop()
 }
 
-function applyRootSessionInheritance(
-    tool: ToolDefinition,
+function resolveForeignRepoHint(
     paramsObj: Record<string, unknown>,
     ctx: DispatchParamContext,
-    flags: RootScopeFlags,
     reg: NonNullable<ToolContext['config']>['projectRegistry']
-): void {
-    if (SESSION_INHERITANCE_EXCLUDED_TOOLS.has(tool.name)) return
-    const { projectId, workspaceId, explicitWorkspace } = ctx
-    const callerWorkspaceId =
-        typeof paramsObj['workspace_id'] === 'string' ? paramsObj['workspace_id'] : undefined
+): {
+    callerRepoHint: string | undefined
+    repoReg: ReturnType<typeof lookupRegistryEntry>
+    repoTargetsForeignProject: boolean
+} {
+    const { projectId, workspaceId } = ctx
     const rawRepoHint = paramsObj['repo'] ?? paramsObj['repo_name'] ?? paramsObj['repository']
     const callerRepoHint =
         typeof rawRepoHint === 'string' && rawRepoHint.trim() !== ''
@@ -286,7 +287,33 @@ function applyRootSessionInheritance(
         ((repoReg?.project_number !== undefined &&
             typeof projectId === 'number' &&
             repoReg.project_number !== projectId) ||
-            (typeof workspaceId === 'string' && workspaceId !== '*' && !repoMatchesSessionWs(callerRepoHint, workspaceId, reg, ctx.defaultOrg ?? ctx.sessionContext.config?.defaultOrg)))
+            (typeof workspaceId === 'string' &&
+                workspaceId !== '*' &&
+                !repoMatchesSessionWs(
+                    callerRepoHint,
+                    workspaceId,
+                    reg,
+                    ctx.defaultOrg ?? ctx.sessionContext.config?.defaultOrg
+                )))
+    return { callerRepoHint, repoReg, repoTargetsForeignProject }
+}
+
+function applyRootSessionInheritance(
+    tool: ToolDefinition,
+    paramsObj: Record<string, unknown>,
+    ctx: DispatchParamContext,
+    flags: RootScopeFlags,
+    reg: NonNullable<ToolContext['config']>['projectRegistry']
+): void {
+    if (SESSION_INHERITANCE_EXCLUDED_TOOLS.has(tool.name)) return
+    const { projectId, workspaceId, explicitWorkspace } = ctx
+    const callerWorkspaceId =
+        typeof paramsObj['workspace_id'] === 'string' ? paramsObj['workspace_id'] : undefined
+    const { repoReg, repoTargetsForeignProject } = resolveForeignRepoHint(
+        paramsObj,
+        ctx,
+        reg
+    )
     if (
         repoTargetsForeignProject &&
         paramsObj['project_number'] === undefined &&

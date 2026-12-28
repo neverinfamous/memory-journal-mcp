@@ -114,7 +114,7 @@ function stripBarePackageStatement(
 }
 
 const LOCAL_TOOLS_BINDING_RE =
-    /\b(?:const|let|var|function|class)\s+tools\b|\(\s*tools\s*[,)=]|\{\s*(?:[^\s}][^}]{0,200},\s*)?tools(?:\s*[:=,}]|$)/g
+    /\b(?:const|let|var|function|class)\s+tools\b|[,(]\s*(?:\.\.\.)?tools\s*(?:[,)=]|$)|(?<![.\w$])tools\s*=>|\{\s*(?:[^\s}][^}]{0,200},\s*)?tools(?:\s*[:=,}]|$)|\[\s*(?:[^\]\n]{0,200},\s*)?(?:\.\.\.)?tools\s*(?:[,=\]]|$)/g
 
 function hasLocalToolsBinding(src: string, getSpans: () => readonly NonCodeSpan[]): boolean {
     const spans = getSpans()

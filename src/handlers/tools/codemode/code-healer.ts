@@ -208,6 +208,12 @@ const DELIMITER_HEAL_PROP_OR_CALL_RE =
 const DELIMITER_HEAL_VAR_RE = /\b(?:const|let|var)\b/
 const DELIMITER_HEAL_KEYWORD_RE =
     /\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading|createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries|const|let|var)\b/g
+const HEALABLE_CALL_BACKTICK_RE =
+    /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries)\s*\(\s*)`([\s\S]*?)`(?=\s*(?:,\s*|\)))/g
+const HEALABLE_CALL_SINGLE_RE =
+    /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries)\s*\(\s*)'([\s\S]*?)'(?=\s*(?:,\s*|\)))/g
+const HEALABLE_CALL_DOUBLE_RE =
+    /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries)\s*\(\s*)"([\s\S]*?)"(?=\s*(?:,\s*|\)))/g
 
 function countRegexMatchesUpTo(src: string, re: RegExp, cap: number): number {
     let count = 0
@@ -269,7 +275,7 @@ function applyTemplateAndQuoteDelimiterHealing(
     if (hasParen && executionCode.includes('`')) {
         executionCode = replaceOutsideNonCode(
             executionCode,
-            /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries)\s*\(\s*)`([\s\S]*?)`(?=\s*(?:,\s*|\)))/g,
+            HEALABLE_CALL_BACKTICK_RE,
             (match: string, prefix: string, content: string): string =>
                 statementKeywordsOrBraces.test(content) ||
                 (!hasAccidentalTaggedTemplateBackticks(match) && isValidJsScript(`${match})`))
@@ -281,7 +287,7 @@ function applyTemplateAndQuoteDelimiterHealing(
     if (hasParen && executionCode.includes("'")) {
         executionCode = replaceOutsideNonCode(
             executionCode,
-            /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch)\s*\(\s*)'([\s\S]*?)'(?=\s*(?:,\s*|\)))/g,
+            HEALABLE_CALL_SINGLE_RE,
             (match: string, prefix: string, content: string): string =>
                 healQuotedCallArgMatch(match, prefix, content, "'", statementKeywordsOrBraces)
         )
@@ -290,7 +296,7 @@ function applyTemplateAndQuoteDelimiterHealing(
     if (hasParen && executionCode.includes('"')) {
         executionCode = replaceOutsideNonCode(
             executionCode,
-            /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch)\s*\(\s*)"([\s\S]*?)"(?=\s*(?:,\s*|\)))/g,
+            HEALABLE_CALL_DOUBLE_RE,
             (match: string, prefix: string, content: string): string =>
                 healQuotedCallArgMatch(match, prefix, content, '"', statementKeywordsOrBraces)
         )

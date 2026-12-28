@@ -2,12 +2,13 @@
  * Cross-group alias wiring and entry-creation scope enrichment helpers for JournalApi.
  */
 
-import type { ProjectRegistryEntry, ToolDefinition } from '../../types/index.js'
+import type { ProjectRegistryEntry } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
 import {
     findCanonicalRegistryKey,
-    resolveProjectContext,
+    isEffectiveNetworkTransport,
 } from '../../utils/workspace-resolver.js'
+import { resolveProjectContextWithRegistry } from '../../utils/workspace-resolver-pure.js'
 import {
     activeProjectRegistry,
     pairStoredScope,
@@ -31,7 +32,6 @@ export interface CrossGroupAliasesContext {
     /** Skip pre-dispatch enrichment when caller authorizes/RBAC-checks in secure-dispatcher first. */
     deferEntryEnrichment?: boolean
     copyFnSchema(source: (...args: unknown[]) => Promise<unknown>, wrapper: (...args: unknown[]) => Promise<unknown>): void
-    getToolDefinition?(methodName: string): ToolDefinition | undefined
 }
 
 function parseEntryProjectNumber(
@@ -156,9 +156,11 @@ export function enrichEntryRecord(
         rec['project_number'] === undefined &&
         rec['projectNumber'] === undefined
     ) {
-        const resolved = resolveProjectContext(
+        const resolved = resolveProjectContextWithRegistry(
             { workspace_id: trimmedWs },
-            providerRegistry !== undefined ? { projectRegistry: providerRegistry } : undefined
+            undefined,
+            activeReg,
+            isEffectiveNetworkTransport()
         )
         if (resolved.projectNumber !== undefined) {
             rec['project_number'] = resolved.projectNumber

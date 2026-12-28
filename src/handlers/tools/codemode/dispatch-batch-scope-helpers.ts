@@ -127,7 +127,9 @@ export function pairBatchItemWorkspaceProject(
     ctx: BatchScopeHelpersContext,
     hasItemWs: boolean,
     itemCrossWsMove: boolean,
-    itemProjNum: number | undefined
+    itemProjNum: number | undefined,
+    parentScope: { parentWs: string | undefined; overridesSessionScope: boolean },
+    callerItemRepo: string | undefined
 ): void {
     const callerItemWs = trimmedStringField(nextItem, 'workspace_id')
     const itemTargetWs = trimmedStringField(nextItem, 'target_workspace_id')
@@ -149,13 +151,21 @@ export function pairBatchItemWorkspaceProject(
     }
     if (
         !itemCrossWsMove &&
-        ctx.explicitWorkspace === true &&
+        callerItemRepo === undefined &&
         !hasItemWs &&
-        itemProjNum !== undefined &&
-        typeof ctx.workspaceId === 'string' &&
-        ctx.workspaceId !== '*'
+        itemProjNum !== undefined
     ) {
-        pairStoredScope(ctx.workspaceId, itemProjNum, reg)
-        nextItem['workspace_id'] = ctx.workspaceId
+        if (parentScope.overridesSessionScope) {
+            if (typeof parentScope.parentWs === 'string' && parentScope.parentWs !== '*') {
+                pairStoredScope(parentScope.parentWs, itemProjNum, reg)
+            }
+        } else if (
+            ctx.explicitWorkspace === true &&
+            typeof ctx.workspaceId === 'string' &&
+            ctx.workspaceId !== '*'
+        ) {
+            pairStoredScope(ctx.workspaceId, itemProjNum, reg)
+            nextItem['workspace_id'] = ctx.workspaceId
+        }
     }
 }

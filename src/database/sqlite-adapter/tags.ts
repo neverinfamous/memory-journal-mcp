@@ -155,10 +155,11 @@ export class TagsManager {
 
     batchGetTagsForEntries(ids: number[]): Map<number, string[]> {
         const tagMap = new Map<number, string[]>()
-        if (ids.length === 0) return tagMap
+        const validIds = Array.from(new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0)))
+        if (validIds.length === 0) return tagMap
 
         const stmts = getTagLinkStatements(this.db)
-        for (const { placeholders, params } of bucketInParams(ids)) {
+        for (const { placeholders, params } of bucketInParams(validIds)) {
             let stmt = stmts.selectEntryTagsByBucket.get(params.length)
             if (stmt === undefined) {
                 stmt = this.db.prepare<unknown[], { entry_id: number; name: string }>(

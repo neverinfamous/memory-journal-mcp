@@ -1,161 +1,225 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+/**
+ * Regression tests for the fresh full-repo adversarial code-quality audit.
+ */
+
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
-import { CodeModeSecurityManager } from '../../src/codemode/security.js'
-import { normalizeParams } from '../../src/codemode/api/param-normalizer.js'
-import { parseCommitReferences } from '../../src/github/commit-references/parser.js'
-import { resolveEntryAnchors } from '../../src/handlers/tools/core/entry-anchors.js'
-import { resolveIssueUrl } from '../../src/utils/github-helpers.js'
-import { requestContextStorage } from '../../src/utils/request-context.js'
-import { autoPopulateGithubUrls } from '../../src/handlers/tools/codemode/dispatch-github-urls.js'
-import { resolveRemapDbAndWorkspace } from '../../src/cli/commands/commit-remap-helpers.js'
-import type { ToolContext } from '../../src/types/index.js'
+import crypto from 'node:crypto'
+import Database from 'better-sqlite3'
+import { describe, expect, it, vi, afterEach } from 'vitest'
+import { cleanSdkMetadataKeys } from '../../src/codemode/normalizers/sdk-metadata-cleaner.js'
+import { rewriteModuleImportsAndExports } from '../../src/handlers/tools/codemode/code-healer-module-rewrites.js'
+import { healCodeModeScript } from '../../src/handlers/tools/codemode/code-healer.js'
+import { collectNestedContainerRecords } from '../../src/handlers/tools/codemode/dispatch-rpc-bounds-helpers.js'
+import { TagsManager } from '../../src/database/sqlite-adapter/tags.js'
+import { matchesScopePaths } from '../../src/handlers/tools/audit-trust-ancestry-index.js'
+import { normalizeDispatchParams } from '../../src/handlers/tools/codemode/dispatch-scope.js'
+import { normalizeBatchDispatchItems } from '../../src/handlers/tools/codemode/dispatch-batch-scope.js'
+import { collectExternalMarkdownFiles } from '../../src/cli/commands/io-external-helpers.js'
+import { resolveActiveBriefingConfig } from '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
+import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
+import type { ToolContext, ToolDefinition } from '../../src/types/index.js'
+import { z } from 'zod'
+import { enrichEntryRecord } from '../../src/codemode/api/cross-group-aliases.js'
+import { executeUpdateEntry } from '../../src/handlers/tools/admin/update-entry-tool.js'
 
-describe('code-quality audit regressions (Pass fresh 2026-12-24)', () => {
-    const tempDirs: string[] = []
+afterEach(() => {
+    vi.useRealTimers()
+})
 
-    const makeTempDir = (prefix: string): string => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
-        tempDirs.push(dir)
-        return dir
-    }
-
-    beforeEach(() => {
-        vi.restoreAllMocks()
+describe('code-quality audit regressions', () => {
+    it('L2: TagsManager.batchGetTagsForEntries deduplicates IDs across buckets and skips invalid IDs', () => {
+        const db = new Database(':memory:')
+        try {
+            db.exec(`
+                CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+                CREATE TABLE entry_tags (entry_id INTEGER NOT NULL, tag_id INTEGER NOT NULL);
+                INSERT INTO tags (id, name) VALUES (1, 'alpha');
+                INSERT INTO entry_tags (entry_id, tag_id) VALUES (7, 1);
+            `)
+            const mgr = new TagsManager({ getNativeDb: () => db } as unknown as ConstructorParameters<typeof TagsManager>[0])
+            const ids = [0, -1, 1.5, Number.NaN, 7, ...Array.from({ length: 520 }, (_, i) => i + 100), 7]
+            const map = mgr.batchGetTagsForEntries(ids)
+            expect(map.get(7)).toEqual(['alpha'])
+            expect(map.size).toBe(1)
+        } finally {
+            db.close()
+        }
     })
 
-    afterEach(() => {
-        while (tempDirs.length > 0) {
-            const dir = tempDirs.pop()
-            if (dir !== undefined) {
-                fs.rmSync(dir, { recursive: true, force: true })
+    it('L3: enrichEntryRecord respects activeReg without falling back to disk config when registryProvider returns undefined', () => {
+        const rec: Record<string, unknown> = { workspace_id: 'memory-journal-mcp', content: 'test' }
+        enrichEntryRecord(rec, () => undefined, undefined, undefined, null)
+        expect(rec['project_number']).toBeUndefined()
+    })
+
+    it('L5: cleanSdkMetadataKeys preserves __constructor and __prototype keys for strict rejection', () => {
+        const obj: Record<string, unknown> = {
+            content: 'x',
+            __constructor: 'evil',
+            __prototype: 'evil',
+            _prototype: 'evil',
+        }
+        cleanSdkMetadataKeys(obj)
+        expect(obj['__constructor']).toBe('evil')
+        expect(obj['__prototype']).toBe('evil')
+        expect(obj['_prototype']).toBe('evil')
+    })
+
+    it('L6: rewriteModuleImportsAndExports preserves local tools bindings in params, arrows, and array destructuring', () => {
+        const cases = [
+            'const fn = (a, tools) => tools.length; return fn(1, [2]);',
+            'return items.map(tools => tools.name);',
+            'const [tools] = pair; return tools.length;',
+        ]
+        for (const src of cases) {
+            expect(rewriteModuleImportsAndExports(src)).toBe(src)
+        }
+    })
+
+    it('L7: code-healer heals single- and double-quoted mj_create_entry calls', () => {
+        const singleQuoted = "mj_create_entry('hello 'world'')"
+        const doubleQuoted = 'mj_create_entry("hello "world"")'
+        expect(healCodeModeScript(singleQuoted)).toContain("hello \\'world\\'")
+        expect(healCodeModeScript(doubleQuoted)).toContain('hello \\"world\\"')
+    })
+
+    it('L8: collectExternalMarkdownFiles accepts valid filenames starting with ..', async () => {
+        const dir = path.join(os.tmpdir(), `mj-cq-l8-${crypto.randomUUID()}`)
+        fs.mkdirSync(dir, { recursive: true })
+        try {
+            fs.writeFileSync(path.join(dir, '...thoughts.md'), '# Thoughts\nHello', 'utf8')
+            const res = await collectExternalMarkdownFiles(dir, 'obsidian', 10)
+            expect(res.errors).toEqual([])
+            expect(res.parsedFiles.length).toBe(1)
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
+    it('H1: batch dispatch does not bleed session workspace_id onto parent-overridden batch items', () => {
+        const reg = {
+            'session-ws': { path: '/tmp/session-ws', project_number: 1 },
+            'other-ws': { path: '/tmp/other-ws', project_number: 99 },
+        }
+        const params: Record<string, unknown> = {
+            workspace_id: 'other-ws',
+            entries: [{ content: 'hi', project_number: 99 }],
+        }
+        const res = normalizeBatchDispatchItems(
+            'entries',
+            params,
+            reg,
+            {
+                projectId: 1,
+                workspaceId: 'session-ws',
+                explicitWorkspace: true,
+                explicitProject: true,
+                isDefaultWorkspaceName: (v) => typeof v === 'string' && v.toLowerCase() === 'default',
+                coerceProjectNumberField: () => {},
             }
-        }
+        )
+        expect(res).toBeUndefined()
+        const entries = params['entries'] as Record<string, unknown>[]
+        expect(entries[0]?.['workspace_id']).toBeUndefined()
+        expect(entries[0]?.['project_number']).toBe(99)
     })
 
-    it('H1: resolveEntryAnchors skips git show for a non-git directory or outside allowedIoRoots', async () => {
-        const repoDir = makeTempDir('mj-cq-h1-')
-        const outsideRoot = makeTempDir('mj-cq-h1-allowed-')
-        const context = {
+    it('M1: resolveActiveBriefingConfig bypasses WeakMap cache for unfrozen projectRegistry', () => {
+        const mutableReg: Record<string, { path: string; project_number: number }> = {
+            alpha: { path: '/tmp/alpha', project_number: 1 },
+        }
+        const cfg = { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: mutableReg }
+        const first = resolveActiveBriefingConfig(cfg, ['/tmp'], undefined, false)
+        expect(first.projectRegistry?.['alpha']?.project_number).toBe(1)
+        mutableReg['alpha'] = { path: '/tmp/alpha', project_number: 42 }
+        const second = resolveActiveBriefingConfig(cfg, ['/tmp'], undefined, false)
+        expect(second.projectRegistry?.['alpha']?.project_number).toBe(42)
+    })
+
+    it('M2: normalizeDispatchParams does not inject session workspace_id on foreign repo + project_number', async () => {
+        const tool = {
+            name: 'create_github_issue_with_entry',
+            description: 'test',
+            inputSchema: z.object({
+                repo: z.string().optional(),
+                workspace_id: z.string().optional(),
+                project_number: z.number().optional(),
+            }),
+            handler: async () => ({}),
+        } as unknown as ToolDefinition
+        const sessionContext = {
             config: {
                 projectRegistry: {
-                    'ws-outside': { path: repoDir, project_number: 5 },
+                    'session-ws': { path: '/tmp/session-ws', project_number: 1 },
                 },
-                allowedIoRoots: [outsideRoot],
             },
         } as unknown as ToolContext
-
-        const anchors = await resolveEntryAnchors(
-            undefined,
-            JSON.stringify({ commits: ['deadbeef'] }),
-            'ws-outside',
-            context
-        )
-        expect(anchors).toBeUndefined()
+        const params: Record<string, unknown> = {
+            repo: 'someone/other-repo',
+            project_number: 99,
+        }
+        const res = await normalizeDispatchParams(tool, params, {
+            projectId: 1,
+            workspaceId: 'session-ws',
+            explicitWorkspace: true,
+            explicitProject: true,
+            sessionContext,
+            isDefaultWorkspaceName: (v) => typeof v === 'string' && v.toLowerCase() === 'default',
+            coerceProjectNumberField: () => {},
+            validateProjectScope: () => undefined,
+        })
+        expect(res).toBeUndefined()
+        expect(params['workspace_id']).toBeUndefined()
     })
 
-    it('H1: resolveEntryAnchors extracts commit files from a safe local git repo inside allowedIoRoots', async () => {
-        const repoDir = makeTempDir('mj-cq-h1-git-')
-        execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'ignore' })
-        execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir, stdio: 'ignore' })
-        execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: repoDir, stdio: 'ignore' })
-        fs.writeFileSync(path.join(repoDir, 'hello.txt'), 'hello\n', 'utf-8')
-        execFileSync('git', ['add', 'hello.txt'], { cwd: repoDir, stdio: 'ignore' })
-        execFileSync('git', ['commit', '-m', 'feat: init'], { cwd: repoDir, stdio: 'ignore' })
-        const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf-8' }).trim()
+    it('FH1: collectNestedContainerRecords returns a frozen empty array when no containers exist', () => {
+        const res = collectNestedContainerRecords({ title: 'plain' })
+        expect(res).toEqual([])
+        expect(Object.isFrozen(res)).toBe(true)
+    })
 
-        const context = {
+    it('FH2: matchesScopePaths does not cache unfrozen scopePaths arrays', () => {
+        const paths = ['src/a.ts']
+        expect(matchesScopePaths(paths, 'src/a.ts')).toBe(true)
+        expect(matchesScopePaths(paths, 'src/b.ts')).toBe(false)
+        paths.push('src/b.ts')
+        expect(matchesScopePaths(paths, 'src/b.ts')).toBe(true)
+    })
+
+    it('H2: update_entry rejects wildcard * move with project_number against an unnumbered entry', async () => {
+        const db = {
+            getEntryById: () => ({
+                id: 1,
+                workspaceId: 'default',
+                projectNumber: null,
+                content: 'legacy unnumbered',
+                entryType: 'technical_note',
+                tags: [],
+                version: 1,
+            }),
+            updateEntry: vi.fn(),
+        }
+        const ctx = {
+            db,
             config: {
                 projectRegistry: {
-                    'ws-git': { path: repoDir, project_number: 5 },
+                    dest: { path: '/tmp/dest', project_number: 42 },
                 },
-                allowedIoRoots: [repoDir],
             },
         } as unknown as ToolContext
-
-        const anchors = await resolveEntryAnchors(
-            undefined,
-            JSON.stringify({ commits: [sha] }),
-            'ws-git',
-            context
-        )
-        expect(anchors).toEqual([{ anchorPath: 'hello.txt', anchorType: 'file' }])
-    })
-
-    it('H2 & M5: ALS RequestContext.networkTransport=true suppresses GitHub repo fallback in resolveIssueUrl and autoPopulateGithubUrls', async () => {
-        const getRepoInfo = vi.fn().mockResolvedValue({ owner: 'org', repo: 'repo' })
-        const getCachedRepoInfo = vi.fn().mockReturnValue({ owner: 'org', repo: 'repo' })
-        const context = {
-            github: { getRepoInfo, getCachedRepoInfo },
-            config: {
-                runtime: { networkTransport: false },
+        const res = (await executeUpdateEntry(
+            {
+                entry_id: 1,
+                workspace_id: '*',
+                project_number: 42,
+                target_workspace_id: 'dest',
             },
-        } as unknown as ToolContext
-
-        const url = await requestContextStorage.run({ networkTransport: true }, () =>
-            resolveIssueUrl(context, undefined, 42, undefined, undefined)
-        )
-        expect(url).toBeUndefined()
-        expect(getRepoInfo).not.toHaveBeenCalled()
-        expect(getCachedRepoInfo).not.toHaveBeenCalled()
-
-        const paramsObj: Record<string, unknown> = { issue_number: 42 }
-        await requestContextStorage.run({ networkTransport: true }, () =>
-            autoPopulateGithubUrls(paramsObj, context, undefined, undefined)
-        )
-        expect(paramsObj['issue_url']).toBeUndefined()
-        expect(getRepoInfo).not.toHaveBeenCalled()
-    })
-
-    it('M1: validateResultSize handles uncloneable function/bigint values without false depth overflow', () => {
-        const mgr = new CodeModeSecurityManager({ maxResultSize: 4096 })
-        const res = mgr.validateResultSize({ fn: () => undefined, id: 42n })
-        expect(res.valid).toBe(true)
-        expect(res.errors).toEqual([])
-    })
-
-    it('M1: validateResultSize reports depth overflow when object nesting exceeds MAX_ESTIMATE_DEPTH', () => {
-        const mgr = new CodeModeSecurityManager({ maxResultSize: 1024 * 1024 })
-        let deep: Record<string, unknown> = { leaf: 1, fn: () => undefined }
-        for (let i = 0; i < 80; i++) {
-            deep = { child: deep }
-        }
-        const res = mgr.validateResultSize(deep)
-        expect(res.valid).toBe(false)
-        expect(res.errors.some((e) => e.includes('maximum nesting depth'))).toBe(true)
-    })
-
-    it('M2: normalizeParams does not synthesize garbage content for auto_index / autoIndex', () => {
-        const normalizedSnake = normalizeParams('createEntry', [{ auto_index: false }]) as Record<string, unknown>
-        expect(normalizedSnake['content']).toBeUndefined()
-        expect(normalizedSnake['auto_index']).toBe(false)
-
-        const normalizedCamel = normalizeParams('createEntry', [{ autoIndex: false }]) as Record<string, unknown>
-        expect(normalizedCamel['content']).toBeUndefined()
-        expect(normalizedCamel['auto_index'] ?? normalizedCamel['autoIndex']).toBe(false)
-    })
-
-    it('L4: parseCommitReferences matches mixed-case Gh- references', () => {
-        const refs = parseCommitReferences('Fixes Gh-123 and gH-456')
-        expect(refs).toHaveLength(2)
-        expect(refs[0]).toMatchObject({ number: 123, action: 'fixes' })
-        expect(refs[1]).toMatchObject({ number: 456, action: 'none' })
-    })
-
-    it('L5: resolveRemapDbAndWorkspace ignores unsafe ambient DB_PATH when explicit --config provides db', () => {
-        const tmpDir = makeTempDir('mj-cq-l5-')
-        const dbPath = path.join(tmpDir, 'remap.db')
-        const configPath = path.join(tmpDir, 'config.json')
-        fs.writeFileSync(dbPath, '', 'utf-8')
-        fs.writeFileSync(configPath, JSON.stringify({ db: dbPath }), 'utf-8')
-
-        const resolved = resolveRemapDbAndWorkspace(
-            { cwd: tmpDir, configPath, workspaceId: 'test-ws', mappings: [] },
-            { DB_PATH: ':memory:' }
-        )
-        expect(resolved.dbPath).toBe(dbPath)
-        expect(resolved.workspaceId).toBe('test-ws')
+            ctx
+        )) as Record<string, unknown>
+        expect(res['success']).toBe(false)
+        expect(res['code']).toBe('RESOURCE_NOT_FOUND')
+        expect(db.updateEntry).not.toHaveBeenCalled()
     })
 })

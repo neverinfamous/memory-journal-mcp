@@ -268,13 +268,13 @@ function collectNestedRecursive(
     }
 }
 
-const EMPTY_CONTAINER_RECORDS: Record<string, unknown>[] = []
+const EMPTY_CONTAINER_RECORDS: readonly Record<string, unknown>[] = Object.freeze([])
 
 /** Collect nested container objects (`entry`, `filters`, `filter`, `metadata`, `context`) for bounds checks. */
 export function collectNestedContainerRecords(
     rec: Record<string, unknown>,
     maxDepth = 4
-): Record<string, unknown>[] {
+): readonly Record<string, unknown>[] {
     let hasContainer = false
     for (const key of NESTED_CONTAINER_KEYS) {
         if (isRecord(rec[key])) {
