@@ -1915,4 +1915,95 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             fs.rmSync(dir, { recursive: true, force: true })
         }
     })
+
+    it('fails closed when canonical audit_kind or head_sha is paired with a control-char-tainted alias', () => {
+        const validSha = 'a'.repeat(40)
+        expect(() =>
+            parseRecordAuditRunInput({
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                audit_kind: 'security',
+                auditKind: 'security\n',
+                scope_paths: ['src/a.ts'],
+                head_sha: validSha,
+                pass_count: 1,
+                outcome: 'passed',
+            })
+        ).toThrow()
+
+        expect(() =>
+            parseRecordAuditRunInput({
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                audit_kind: 'security',
+                scope_paths: ['src/a.ts'],
+                head_sha: validSha,
+                headSha: `${validSha}\t`,
+                pass_count: 1,
+                outcome: 'passed',
+            })
+        ).toThrow()
+
+        expect(() =>
+            normalizeAuditReadAliases({
+                audit_kind: 'security',
+                auditKind: 'security\n',
+            })
+        ).toThrow(/Conflicting values/)
+
+        expect(() =>
+            normalizeAuditReadAliases({
+                head_sha: validSha,
+                headSha: `${validSha}\t`,
+            })
+        ).toThrow(/Conflicting values/)
+    })
+
+    it('reuses warm IMMUTABLE_TREE_CACHE entries on narrow queryPaths calls both with and without ceilingDir', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-tree-cache-'))
+        try {
+            const repoDir = path.join(dir, 'repo')
+            fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true })
+            gitExec(repoDir, ['init'])
+            gitExec(repoDir, ['config', 'user.email', 'test@example.com'])
+            gitExec(repoDir, ['config', 'user.name', 'Test User'])
+            fs.writeFileSync(path.join(repoDir, 'src', 'a.ts'), 'export const a = 1\n', 'utf-8')
+            gitExec(repoDir, ['add', 'src/a.ts'])
+            gitExec(repoDir, ['commit', '-m', 'feat: initial'])
+            const headSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+            const dummyRuns = [{ headSha }]
+
+            // Without ceilingDir: warm full-tree load then narrow queryPaths hit
+            const fullNoCeiling = await buildGitAncestrySnapshotAsync(repoDir, dummyRuns, 10)
+            const warmNoCeiling = await buildGitAncestrySnapshotAsync(
+                repoDir,
+                dummyRuns,
+                10,
+                ['src/a.ts']
+            )
+            expect(fullNoCeiling.headSha).toBe(headSha)
+            expect(warmNoCeiling.treeBySha.get(headSha)).toBe(fullNoCeiling.treeBySha.get(headSha))
+
+            // With ceilingDir: warm full-tree load then narrow queryPaths hit
+            const fullWithCeiling = await buildGitAncestrySnapshotAsync(
+                repoDir,
+                dummyRuns,
+                10,
+                undefined,
+                dir
+            )
+            const warmWithCeiling = await buildGitAncestrySnapshotAsync(
+                repoDir,
+                dummyRuns,
+                10,
+                ['src/a.ts'],
+                dir
+            )
+            expect(warmWithCeiling.treeBySha.get(headSha)).toBe(
+                fullWithCeiling.treeBySha.get(headSha)
+            )
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
+    })
 })

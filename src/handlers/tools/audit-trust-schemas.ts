@@ -30,6 +30,8 @@ import {
     coercedPosInt,
     eqModel,
     eqScalar,
+    eqSha,
+    eqTrim,
     isValidIsoTimestamp,
     normalizeAuditReadAliases,
 } from './audit-trust-read-schemas.js'
@@ -250,14 +252,8 @@ function normalizeRecordAuditRunAliases(
     const omitted = new Set<string>()
     const healingEnabled = getRequestContext()?.agentHealing !== false
     if (healingEnabled) {
-        const eqSha = (a: unknown, b: unknown): boolean =>
-            typeof a === 'string' && typeof b === 'string'
-                ? a.trim().toLowerCase() === b.trim().toLowerCase()
-                : a === b
         const eqWs = (a: unknown, b: unknown): boolean =>
             typeof a === 'string' && typeof b === 'string' ? sameWorkspaceScope(a, b, registry) : a === b
-        const eqTrim = (a: unknown, b: unknown): boolean =>
-            typeof a === 'string' && typeof b === 'string' ? a.trim() === b.trim() : a === b
         promoteAliasField(params, out, 'workspace_id', 'workspaceId', eqWs, omitted)
         promoteAliasField(params, out, 'workspace_id', 'repo', eqWs, omitted)
         promoteAliasField(params, out, 'workspace_id', 'repo_name', eqWs, omitted)

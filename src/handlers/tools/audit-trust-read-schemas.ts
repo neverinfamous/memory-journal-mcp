@@ -50,6 +50,20 @@ export const eqModel = (a: unknown, b: unknown): boolean =>
     !AUDIT_MODEL_CONTROL_RE.test(b) &&
     a.trim() === b.trim()
 
+export const eqTrim = (a: unknown, b: unknown): boolean =>
+    typeof a === 'string' &&
+    typeof b === 'string' &&
+    !AUDIT_MODEL_CONTROL_RE.test(a) &&
+    !AUDIT_MODEL_CONTROL_RE.test(b) &&
+    a.trim() === b.trim()
+
+export const eqSha = (a: unknown, b: unknown): boolean =>
+    typeof a === 'string' &&
+    typeof b === 'string' &&
+    !AUDIT_MODEL_CONTROL_RE.test(a) &&
+    !AUDIT_MODEL_CONTROL_RE.test(b) &&
+    a.trim().toLowerCase() === b.trim().toLowerCase()
+
 export const StrictAuditModelSchema = z
     .string()
     .max(MAX_AUDIT_MODEL_LEN)
@@ -170,12 +184,6 @@ export function normalizeAuditReadAliases(
         const sameWs = (a: unknown, b: unknown): boolean =>
             typeof a === 'string' && typeof b === 'string'
                 ? (a.trim() === '*' && b.trim() === '*') || sameWorkspaceScope(a, b, registry)
-                : a === b
-        const eqTrim = (a: unknown, b: unknown): boolean =>
-            typeof a === 'string' && typeof b === 'string' ? a.trim() === b.trim() : a === b
-        const eqSha = (a: unknown, b: unknown): boolean =>
-            typeof a === 'string' && typeof b === 'string'
-                ? a.trim().toLowerCase() === b.trim().toLowerCase()
                 : a === b
         promoteAliasField(raw, out, 'workspace_id', 'workspaceId', sameWs, omitted)
         promoteAliasField(raw, out, 'workspace_id', 'repo', sameWs, omitted)

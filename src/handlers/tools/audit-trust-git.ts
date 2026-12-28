@@ -129,6 +129,12 @@ export async function verifyGitCommitShaAsync(
     }
 }
 
+function buildTreeCacheKey(normalizedRoot: string, sha: string, ceilingDir?: string): string {
+    const normalizedCeiling =
+        ceilingDir !== undefined && ceilingDir !== '' ? normalizeCacheRoot(ceilingDir) : ''
+    return `${normalizedRoot}\0${sha}\0${normalizedCeiling}`
+}
+
 // [INVARIANT] Requires canonical 40-hex commit OIDs, enforces `--full-tree` for subdirectory `cwd`
 // parity with `git log --name-status`, coalesces concurrent reads, and clears inflight state in `finally`.
 async function readGitTreeFilesAtShaAsync(
@@ -139,9 +145,7 @@ async function readGitTreeFilesAtShaAsync(
     if (!HEX_SHA_40_RE.test(sha)) {
         throw new ValidationError(`Git tree lookup requires a canonical 40-hex commit SHA, got '${sha}'.`)
     }
-    const normalizedCeiling =
-        ceilingDir !== undefined && ceilingDir !== '' ? normalizeCacheRoot(ceilingDir) : ''
-    const cacheKey = `${normalizeCacheRoot(cwd)}\0${sha}\0${normalizedCeiling}`
+    const cacheKey = buildTreeCacheKey(normalizeCacheRoot(cwd), sha, ceilingDir)
     const hit = getBoundedLru(IMMUTABLE_TREE_CACHE, cacheKey)
     if (hit !== undefined) return hit
     const inflight = INFLIGHT_TREE_READS.get(cacheKey)
@@ -426,7 +430,10 @@ export async function buildGitAncestrySnapshotAsync(
     const coldShas: string[] = []
     for (const sha of distinctShas) {
         if (treeBySha.has(sha)) continue
-        const warmTree = getBoundedLru(IMMUTABLE_TREE_CACHE, `${normalizedRoot}\0${sha}`)
+        const warmTree = getBoundedLru(
+            IMMUTABLE_TREE_CACHE,
+            buildTreeCacheKey(normalizedRoot, sha, ceilingDir)
+        )
         if (warmTree !== undefined) {
             treeBySha.set(sha, warmTree)
         } else {
