@@ -151,6 +151,11 @@ export function standardizeStandardPrompts(ctx) {
       fixedContent = fixedContent.replace(/project #5/gi, 'workspace test-ws');
     }
 
+    // [INVARIANT] Normalize CRLF to LF strictly around applyStandardFixes1..7 and applyStandardFixesRelationships so LF regexes match, then restore original EOL.
+    const hadCrlf = content.includes('\r\n');
+    if (hadCrlf) {
+      fixedContent = fixedContent.replace(/\r\n/g, '\n');
+    }
     fixedContent = applyStandardFixes1(file, fixedContent);
     fixedContent = applyStandardFixes2(file, fixedContent);
     fixedContent = applyStandardFixes3(file, fixedContent);
@@ -159,6 +164,9 @@ export function standardizeStandardPrompts(ctx) {
     fixedContent = applyStandardFixes6(file, fixedContent);
     fixedContent = applyStandardFixes7(file, fixedContent);
     fixedContent = applyStandardFixesRelationships(file, fixedContent);
+    if (hadCrlf) {
+      fixedContent = fixedContent.replace(/\n/g, '\r\n');
+    }
 
     fixedContent = injectPromptBoilerplate(
       ctx,

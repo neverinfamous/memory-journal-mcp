@@ -25,12 +25,13 @@
 
 | Tool                      | Happy Path                                                         | Domain Error Test                                                                                           | Zod Empty Param (`{}`)            | Zod Type Mismatch             |
 | ------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | --------------------------------- | ----------------------------- |
-| `link_entries`            | Link valid entries (`workspace_id: "test-ws", project_number: 999`) | `from_entry_id: 999999` (`RESOURCE_NOT_FOUND`), self-loop, `workspace_id: "*"` (`VALIDATION_ERROR`)          | ⚠️ Should return validation error | `from_entry_id: "abc"`        |
-| `unlink_entries`          | Unlink specific type & all directed edges (`deleted`, `deleted_count`) | `from_entry_id: 999999` (`RESOURCE_NOT_FOUND`), self-loop, `workspace_id: "*"` (`VALIDATION_ERROR`)          | ⚠️ Should return validation error | `from_entry_id: "abc"`        |
+| `link_entries`            | Link valid entries (`workspace_id: "test-ws", project_number: 999`) and cross-workspace `target_workspace_id` / `target_project_number` | `from_entry_id: 999999` (`RESOURCE_NOT_FOUND`), self-loop, `workspace_id: "*"`, `target_workspace_id: "*"` / `""`, `target_project_number` without `target_workspace_id` (`VALIDATION_ERROR`) | ⚠️ Should return validation error | `from_entry_id: "abc"`        |
+| `unlink_entries`          | Unlink specific type, cross-workspace `target_workspace_id` / `target_project_number`, & all directed edges (`deleted`, `deleted_count`) | `from_entry_id: 999999` (`RESOURCE_NOT_FOUND`), self-loop, `workspace_id: "*"`, `target_workspace_id: "*"` / `""`, `target_project_number` without `target_workspace_id` (`VALIDATION_ERROR`) | ⚠️ Should return validation error | `from_entry_id: "abc"`        |
 
 ### Specific Domain Checks
 
 - **Duplicate Links**: Ensure calling `link_entries` with the same `(from_entry_id, to_entry_id, relationship_type)` twice returns atomic `{ success: true, duplicate: true }` and all 9 legacy synonyms normalize cleanly.
+- **Cross-Workspace Targets**: Verify `target_workspace_id` and `target_project_number` work for valid personal cross-workspace edges and reject `"*"`, blank strings, and `target_project_number` without `target_workspace_id` (`VALIDATION_ERROR`).
 - **Idempotent Unlinks**: Ensure calling `unlink_entries` on a missing edge returns `{ success: true, deleted: false, deleted_count: 0 }` and omitting `relationship_type` deletes all directed edges `(from -> to)` while preserving reverse `(to -> from)`.
 
 ## Success Criteria

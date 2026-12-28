@@ -169,4 +169,3 @@ return {
 - get_statistics returns all 4 enhanced analytics metrics via Code Mode
 - get_cross_project_insights returns schema-compliant response
 - search_entries emits 16-hex query_id and record_search_feedback records/resets Personal DB recall feedback via Code Mode
-> **Note**: When updating schemas or validation logic, please refer to the /zod skill for best practices on Standard Schema and Safe Parsing.

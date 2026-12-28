@@ -25,10 +25,11 @@
 
 | Tool                      | Happy Path         | Domain Error Test                                                       | Zod Empty Param (`{}`)            | Zod Type Mismatch             |
 | ------------------------- | ------------------ | ----------------------------------------------------------------------- | --------------------------------- | ----------------------------- |
-| `visualize_relationships` | Visualize entry #1 | `entry_id: 999999` (nonexistent entry)                                  | Should succeed / empty graph      | `entry_id: "abc"`             |
+| `visualize_relationships` | Visualize entry #1 & `workspace_id: "*", cross_workspace_only: true` | `entry_id: 999999` (nonexistent entry), `cross_workspace_only: true` with concrete `workspace_id` (`VALIDATION_ERROR`) | Should succeed / empty graph      | `entry_id: "abc"`             |
 
 ### Specific Domain Checks
 
+- **Cross-Workspace Filtering**: Verify `cross_workspace_only: true` succeeds with `workspace_id: "*"` and rejects concrete `workspace_id` values (`VALIDATION_ERROR`).
 - **Visualize Tags**: Ensure `visualize_relationships` gracefully handles valid queries using tags instead of entry IDs.
 
 ## Success Criteria

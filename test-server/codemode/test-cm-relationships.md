@@ -185,6 +185,67 @@ return {
 | `unlinkZeroOk` | `true`   |
 | `unlinkAllOk`  | `true`   |
 
+### 24.5 Cross-Workspace Relationships & Boundary Guards
+
+```javascript
+// Test code (Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):
+const src = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: 'CM24 cross-ws source' })
+const dst = await mj.core.createEntry({ workspace_id: "ws-cm24-target", project_number: 999, content: 'CM24 cross-ws target' })
+const linked = await mj.relationships.linkEntries({
+  from_entry_id: src.entry.id,
+  to_entry_id: dst.entry.id,
+  relationship_type: 'references',
+  target_workspace_id: 'ws-cm24-target',
+  target_project_number: 999,
+})
+const badTargetWild = await mj.relationships.linkEntries({
+  from_entry_id: src.entry.id,
+  to_entry_id: dst.entry.id,
+  relationship_type: 'references',
+  target_workspace_id: '*',
+})
+const badOrphanProj = await mj.relationships.linkEntries({
+  from_entry_id: src.entry.id,
+  to_entry_id: dst.entry.id,
+  relationship_type: 'references',
+  target_project_number: 999,
+})
+const crossViz = await mj.relationships.visualizeRelationships({
+  workspace_id: '*',
+  cross_workspace_only: true,
+})
+const badCrossViz = await mj.relationships.visualizeRelationships({
+  workspace_id: 'test-ws',
+  cross_workspace_only: true,
+})
+const unlinked = await mj.relationships.unlinkEntries({
+  from_entry_id: src.entry.id,
+  to_entry_id: dst.entry.id,
+  relationship_type: 'references',
+  target_workspace_id: 'ws-cm24-target',
+  target_project_number: 999,
+})
+await mj.admin.deleteEntry({ entry_id: src.entry.id, workspace_id: 'test-ws', project_number: 999, permanent: true })
+await mj.admin.deleteEntry({ entry_id: dst.entry.id, workspace_id: 'ws-cm24-target', project_number: 999, permanent: true })
+return {
+  linkedOk: linked.success === true,
+  badTargetWildRejected: badTargetWild.success === false && badTargetWild.code === 'VALIDATION_ERROR',
+  badOrphanProjRejected: badOrphanProj.success === false && badOrphanProj.code === 'VALIDATION_ERROR',
+  crossVizOk: typeof crossViz.mermaid === 'string',
+  badCrossVizRejected: badCrossViz.success === false && badCrossViz.code === 'VALIDATION_ERROR',
+  unlinkedOk: unlinked.success === true && unlinked.deleted === true,
+}
+```
+
+| Check                   | Expected |
+| ----------------------- | -------- |
+| `linkedOk`              | `true`   |
+| `badTargetWildRejected` | `true`   |
+| `badOrphanProjRejected` | `true`   |
+| `crossVizOk`            | `true`   |
+| `badCrossVizRejected`   | `true`   |
+| `unlinkedOk`            | `true`   |
+
 ---
 
 ## Cleanup

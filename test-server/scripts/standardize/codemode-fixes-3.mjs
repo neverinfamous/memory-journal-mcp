@@ -5,6 +5,7 @@
  * - check_entry_staleness: transitions_only, summary, alias-conflict check
  * - get_consolidation_plan: anchorBacklog assertions
  * - update_project: empty audit_matchers: {} VALIDATION_ERROR check
+ * - test-cm-relationships.md: cross-workspace relationships & boundary guards (section 24.5)
  */
 export function applyCodemodeFixes3(file, fixedContent) {
   if (file === 'test-git.md') {
@@ -147,6 +148,77 @@ export function applyCodemodeFixes3(file, fixedContent) {
       fixedContent = fixedContent.replace(
         "if (searchOver.success !== false) failures.push('search limit 501 should be rejected')",
         "if (searchOver.success !== false) failures.push('search limit 501 should be rejected')\n\n// max_content_bytes valid & boundary checks\nconst bytesValid = await mj.core.getRecentEntries({ workspace_id: \"test-ws\", limit: 1, max_content_bytes: 120 })\nif (bytesValid.success === false) failures.push('max_content_bytes 120 rejected: ' + bytesValid.error)\nconst bytesLow = await mj.core.getRecentEntries({ workspace_id: \"test-ws\", limit: 1, max_content_bytes: 10 })\nif (bytesLow.success !== false || bytesLow.code !== 'VALIDATION_ERROR') failures.push('max_content_bytes 10 should fail VALIDATION_ERROR')\nconst bytesHigh = await mj.core.getRecentEntries({ workspace_id: \"test-ws\", limit: 1, max_content_bytes: 150001 })\nif (bytesHigh.success !== false || bytesHigh.code !== 'VALIDATION_ERROR') failures.push('max_content_bytes 150001 should fail VALIDATION_ERROR')"
+      );
+    }
+  }
+  if (file === 'test-cm-relationships.md') {
+    if (!fixedContent.includes('### 24.5 Cross-Workspace Relationships')) {
+      fixedContent = fixedContent.replace(
+        /\n---\n\n## Cleanup/,
+        `\n### 24.5 Cross-Workspace Relationships & Boundary Guards
+
+\`\`\`javascript
+// Test code (Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):
+const src = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: 'CM24 cross-ws source' })
+const dst = await mj.core.createEntry({ workspace_id: "ws-cm24-target", project_number: 999, content: 'CM24 cross-ws target' })
+const linked = await mj.relationships.linkEntries({
+  from_entry_id: src.entry.id,
+  to_entry_id: dst.entry.id,
+  relationship_type: 'references',
+  target_workspace_id: 'ws-cm24-target',
+  target_project_number: 999,
+})
+const badTargetWild = await mj.relationships.linkEntries({
+  from_entry_id: src.entry.id,
+  to_entry_id: dst.entry.id,
+  relationship_type: 'references',
+  target_workspace_id: '*',
+})
+const badOrphanProj = await mj.relationships.linkEntries({
+  from_entry_id: src.entry.id,
+  to_entry_id: dst.entry.id,
+  relationship_type: 'references',
+  target_project_number: 999,
+})
+const crossViz = await mj.relationships.visualizeRelationships({
+  workspace_id: '*',
+  cross_workspace_only: true,
+})
+const badCrossViz = await mj.relationships.visualizeRelationships({
+  workspace_id: 'test-ws',
+  cross_workspace_only: true,
+})
+const unlinked = await mj.relationships.unlinkEntries({
+  from_entry_id: src.entry.id,
+  to_entry_id: dst.entry.id,
+  relationship_type: 'references',
+  target_workspace_id: 'ws-cm24-target',
+  target_project_number: 999,
+})
+await mj.admin.deleteEntry({ entry_id: src.entry.id, workspace_id: 'test-ws', project_number: 999, permanent: true })
+await mj.admin.deleteEntry({ entry_id: dst.entry.id, workspace_id: 'ws-cm24-target', project_number: 999, permanent: true })
+return {
+  linkedOk: linked.success === true,
+  badTargetWildRejected: badTargetWild.success === false && badTargetWild.code === 'VALIDATION_ERROR',
+  badOrphanProjRejected: badOrphanProj.success === false && badOrphanProj.code === 'VALIDATION_ERROR',
+  crossVizOk: typeof crossViz.mermaid === 'string',
+  badCrossVizRejected: badCrossViz.success === false && badCrossViz.code === 'VALIDATION_ERROR',
+  unlinkedOk: unlinked.success === true && unlinked.deleted === true,
+}
+\`\`\`
+
+| Check                   | Expected |
+| ----------------------- | -------- |
+| \`linkedOk\`              | \`true\`   |
+| \`badTargetWildRejected\` | \`true\`   |
+| \`badOrphanProjRejected\` | \`true\`   |
+| \`crossVizOk\`            | \`true\`   |
+| \`badCrossVizRejected\`   | \`true\`   |
+| \`unlinkedOk\`            | \`true\`   |
+
+---
+
+## Cleanup`
       );
     }
   }

@@ -28,10 +28,24 @@ export const FACTORY_METHOD_NAMES = new Set([
     'connect', 'open', 'default',
 ])
 
-const KNOWN_PROMPTS = [
-    'session-summary', 'plan-draft', 'adversarial-review',
-    'copilot-validation', 'plan-refinement', 'team-session-summary',
-]
+// [INVARIANT] Kept in parity with canonical kebab-case prompt names in `src/auth/scope-map.ts`
+// (verified by `tests/unit/prompt-scope-registry-parity.test.ts`). Must stay zero-dep for `dist/worker-script.js`.
+export const KNOWN_PROMPT_NAMES: ReadonlySet<string> = new Set([
+    // READ prompts (+ 'briefing' alias)
+    'load-briefing', 'briefing', 'session-summary', 'create-entry', 'update-entry',
+    'prepare-standup', 'prepare-retro', 'weekly-digest', 'goal-tracker',
+    'commit', 'quickcommit', 'issue-commander', 'pr-commander', 'actions-failure-digest',
+    'project-status-summary', 'project-milestone-tracker', 'pr-summary',
+    'code-review-prep', 'pr-retrospective', 'adversarial-plan-review',
+    'adversarial-audit-code-quality', 'adversarial-audit-comments',
+    'adversarial-audit-security', 'adversarial-audit-performance',
+    'adversarial-audit-seo', 'adversarial-audit-skill', 'adversarial-build-skill',
+    'maintain-code-map',
+    // TEAM prompts
+    'team-session-summary', 'create-team-entry', 'update-team-entry',
+    // ADMIN prompts
+    'project-setup', 'optimize-journal', 'cms-rem-supervisor', 'onboard-audit',
+])
 
 export interface ApiRootTrapContext {
     api: Record<string, unknown>
@@ -137,9 +151,9 @@ function resolveReadonlyOrUnknownRoot(ctx: ApiRootTrapContext, prop: string): un
     let reason = `Group or property '${prop}' is not found on 'mj'. Available groups: ${available}. Use mj.help() for more info.`
     const normalized = prop.replace(/^mj_/, '').replace(/_/g, '-')
     const isPrompt =
-        KNOWN_PROMPTS.includes(normalized) ||
-        KNOWN_PROMPTS.includes(prop) ||
-        KNOWN_PROMPTS.includes(prop.replace(/^mj_/, ''))
+        KNOWN_PROMPT_NAMES.has(normalized) ||
+        KNOWN_PROMPT_NAMES.has(prop) ||
+        KNOWN_PROMPT_NAMES.has(prop.replace(/^mj_/, ''))
     if (isPrompt) {
         reason = `'${prop}' is an MCP Prompt, not an MCP Tool. Code Mode cannot invoke MCP Prompts directly. Please use the 'get_prompt' tool (or your native MCP Prompts integration) outside of Code Mode to evaluate it, then use 'mj.core.createEntry' to save the result.`
     } else if (prop.startsWith('mj_')) {

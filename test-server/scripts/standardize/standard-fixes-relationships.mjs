@@ -26,6 +26,7 @@ export function applyStandardFixesRelationships(file, fixedContent) {
       '| Visualize depth 3       | Link `<C> -> <D> -> <E>` (3 hops from `<A>`), then `visualize_relationships(workspace_id: "test-ws", project_number: 999, entry_id: <A>, depth: 3)`                | Deeper traversal than default `depth: 2` (reaches `<E>` at hop 3)                                                                           |',
       '| Visualize custom limit  | Link `<D> -> <F>`, `<D> -> <G>` (> 5 connected nodes), then `visualize_relationships(workspace_id: "test-ws", project_number: 999, entry_id: <A>, depth: 3, limit: 5)` | Diagram limited to `5` entries (`entry_count: 5`)                                                                                           |',
       '| Graph resource          | Read `memory://graph`                                                                                                                                              | Compact Markdown (`text/markdown` MIME) with `edges (prioritized, newest first)` header (Tier 0 causal > Tier 1 non-narrative > Tier 2 narrative), degrees (`↔N`), and unlinked entry IDs |',
+      '| Cross-workspace links   | `link_entries` & `unlink_entries` with `target_workspace_id` / `target_project_number` (disposable target entry) and `visualize_relationships(workspace_id: "*", cross_workspace_only: true)` | Creates/removes cross-workspace personal edges cleanly; `cross_workspace_only: true` returns only cross-workspace edges when `workspace_id: "*"` |',
       '',
       '### 4.2 Causal Relationship Types',
       '',
@@ -44,6 +45,7 @@ export function applyStandardFixesRelationships(file, fixedContent) {
       '| Empty / type mismatch / loop    | `link_entries({})`, `unlink_entries({})`, `from_entry_id: "abc"`, `entry_id: "abc"`, self-loop (`from_entry_id === to_entry_id`), invalid `relationship_type`/`format`/`source` | Structured `VALIDATION_ERROR` (never raw `-32602`)                                                                                          |',
       '| Bounds, clamp & alias conflicts | `depth: 0` / `4`, `limit: 0`, `limit: 600` (auto-clamps to `500`), > 2000-char `description`, > 100-char tag, conflicting `from_entry_id`/`from` or `tags`/`q`     | `limit: 600` clamps to `500`; invalid bounds, lengths, and conflicting aliases fail closed with `VALIDATION_ERROR`                          |',
       '| Strict keys, workspace & tags   | `unknown_key_xyz: 123`, `workspace_id: ""` / `"   "`, `link_entries(..., workspace_id: "*")`, `unlink_entries(..., workspace_id: "*")`, `visualize_relationships(tags: [] / ["   "] / q: "   ")` | Fails closed with `VALIDATION_ERROR` (`StrictWorkspaceIdSchema`, `StrictTagNameSchema`, `.strict()`) instead of silent fallback             |',
+      '| Cross-workspace boundary guards | `target_workspace_id: "*"` / `""`, `target_project_number` without `target_workspace_id` (`link_entries`/`unlink_entries`), and `visualize_relationships(workspace_id: "test-ws", cross_workspace_only: true)` | Fails closed with `VALIDATION_ERROR` (wildcard/blank target workspace, orphaned target project number, or non-wildcard `cross_workspace_only`) |',
       '',
       '---',
       '',
@@ -59,6 +61,35 @@ export function applyStandardFixesRelationships(file, fixedContent) {
       '- `memory://graph` returns the compact Markdown neighborhood (`edges (prioritized, newest first)`) prioritizing Tier 0 causal and Tier 1 non-narrative edges ahead of Tier 2 commit narratives without sibling-workspace starvation',
     ].join('\n');
     fixedContent = fixedContent.replace(/## Phase 5: Relationships & Visualization[\s\S]*$/, relBody);
+  }
+  if (file === 'test-tool-group-relationships-part1.md') {
+    fixedContent = fixedContent
+      .replace(
+        '| `link_entries`            | Link valid entries (`workspace_id: "test-ws", project_number: 999`) | `from_entry_id: 999999` (`RESOURCE_NOT_FOUND`), self-loop, `workspace_id: "*"` (`VALIDATION_ERROR`)          | ⚠️ Should return validation error | `from_entry_id: "abc"`        |',
+        '| `link_entries`            | Link valid entries (`workspace_id: "test-ws", project_number: 999`) and cross-workspace `target_workspace_id` / `target_project_number` | `from_entry_id: 999999` (`RESOURCE_NOT_FOUND`), self-loop, `workspace_id: "*"`, `target_workspace_id: "*"` / `""`, `target_project_number` without `target_workspace_id` (`VALIDATION_ERROR`) | ⚠️ Should return validation error | `from_entry_id: "abc"`        |'
+      )
+      .replace(
+        '| `unlink_entries`          | Unlink specific type & all directed edges (`deleted`, `deleted_count`) | `from_entry_id: 999999` (`RESOURCE_NOT_FOUND`), self-loop, `workspace_id: "*"` (`VALIDATION_ERROR`)          | ⚠️ Should return validation error | `from_entry_id: "abc"`        |',
+        '| `unlink_entries`          | Unlink specific type, cross-workspace `target_workspace_id` / `target_project_number`, & all directed edges (`deleted`, `deleted_count`) | `from_entry_id: 999999` (`RESOURCE_NOT_FOUND`), self-loop, `workspace_id: "*"`, `target_workspace_id: "*"` / `""`, `target_project_number` without `target_workspace_id` (`VALIDATION_ERROR`) | ⚠️ Should return validation error | `from_entry_id: "abc"`        |'
+      );
+    if (!fixedContent.includes('Cross-Workspace Targets')) {
+      fixedContent = fixedContent.replace(
+        '- **Idempotent Unlinks**:',
+        '- **Cross-Workspace Targets**: Verify `target_workspace_id` and `target_project_number` work for valid personal cross-workspace edges and reject `"*"`, blank strings, and `target_project_number` without `target_workspace_id` (`VALIDATION_ERROR`).\n- **Idempotent Unlinks**:'
+      );
+    }
+  }
+  if (file === 'test-tool-group-relationships-part2.md') {
+    fixedContent = fixedContent.replace(
+      '| `visualize_relationships` | Visualize entry #1 | `entry_id: 999999` (nonexistent entry)                                  | Should succeed / empty graph      | `entry_id: "abc"`             |',
+      '| `visualize_relationships` | Visualize entry #1 & `workspace_id: "*", cross_workspace_only: true` | `entry_id: 999999` (nonexistent entry), `cross_workspace_only: true` with concrete `workspace_id` (`VALIDATION_ERROR`) | Should succeed / empty graph      | `entry_id: "abc"`             |'
+    );
+    if (!fixedContent.includes('Cross-Workspace Filtering')) {
+      fixedContent = fixedContent.replace(
+        '- **Visualize Tags**:',
+        '- **Cross-Workspace Filtering**: Verify `cross_workspace_only: true` succeeds with `workspace_id: "*"` and rejects concrete `workspace_id` values (`VALIDATION_ERROR`).\n- **Visualize Tags**:'
+      );
+    }
   }
   return fixedContent;
 }

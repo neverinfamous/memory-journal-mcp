@@ -174,5 +174,8 @@ export function fixFormatting(text) {
   fixed = fixed.replace(/\bnpx tsc --noEmit\b/g, 'pnpm run typecheck');
   fixed = fixed.replace(/--journal --add \.` utility\./g, '--journal --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`).');
 
+  // Strip legacy host-specific `/zod skill` footer superseded by path-neutral prompt-template.md
+  fixed = fixed.replace(/\r?\n> \*\*Note\*\*: When updating schemas or validation logic, please refer to the \/zod skill[^\r\n]*/g, '');
+
   return fixed;
 }

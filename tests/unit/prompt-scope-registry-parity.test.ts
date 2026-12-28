@@ -8,6 +8,7 @@ import {
     getRequiredScope,
 } from '../../src/auth/scope-map.js'
 import { SCOPES } from '../../src/auth/scopes.js'
+import { KNOWN_PROMPT_NAMES } from '../../src/codemode/worker/api-proxy-trap.js'
 
 interface PublicPromptShape {
     name: string
@@ -100,6 +101,22 @@ describe('Prompt scope registry parity (SP1)', () => {
                 getRequiredScope(prompt.name),
                 `getRequiredScope('${prompt.name}') mismatch`
             ).toBe(expectedScope)
+        }
+    })
+
+    it('keeps Code Mode KNOWN_PROMPT_NAMES in parity with registered prompts and ALL_KNOWN_PROMPT_NAMES', () => {
+        const prompts = getPrompts() as PublicPromptShape[]
+        for (const prompt of prompts) {
+            expect(
+                KNOWN_PROMPT_NAMES.has(prompt.name),
+                `Prompt '${prompt.name}' is missing from KNOWN_PROMPT_NAMES in api-proxy-trap.ts`
+            ).toBe(true)
+        }
+        for (const name of KNOWN_PROMPT_NAMES) {
+            expect(
+                ALL_KNOWN_PROMPT_NAMES.has(name),
+                `Stale prompt '${name}' in KNOWN_PROMPT_NAMES is missing from ALL_KNOWN_PROMPT_NAMES`
+            ).toBe(true)
         }
     })
 })
