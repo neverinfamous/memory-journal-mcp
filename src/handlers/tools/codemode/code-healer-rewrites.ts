@@ -7,10 +7,11 @@ import * as crypto from 'node:crypto'
 import * as vm from 'node:vm'
 import {
     canStartRegexLiteral,
+    createContinuationMemo,
     createDelimiterState,
     flushPendingArrowOnNonBrace,
     markLineTerminator,
-    nextTokenContinuesExpression,
+    memoizedNextTokenContinuesExpression,
     onQuotedLiteralAsync,
     pruneConciseArrows,
     resetPendingAsyncFlags,
@@ -30,7 +31,7 @@ const _canStartRegexLiteral = canStartRegexLiteral
 const _createDelimiterState = createDelimiterState
 const _flushPendingArrowOnNonBrace = flushPendingArrowOnNonBrace
 const _markLineTerminator = markLineTerminator
-const _nextTokenContinuesExpression = nextTokenContinuesExpression
+const _memoNextContinues = memoizedNextTokenContinuesExpression
 const _onQuotedLiteralAsync = onQuotedLiteralAsync
 const _pruneConciseArrows = pruneConciseArrows
 const _resetPendingAsyncFlags = resetPendingAsyncFlags
@@ -60,13 +61,34 @@ function isHealerWs(code: number, ch: string): boolean {
     return code === 0x20 || code === 0x09 || code === 0x0b || code === 0x0c || (code > 0x7f && /\s/.test(ch))
 }
 
-function findNextHealerStringSpecial(code: string, i: number, inString: string): number {
-    const bs = code.indexOf('\\', i)
-    const endQ = code.indexOf(inString, i)
-    let min = bs === -1 ? endQ : endQ === -1 ? bs : bs < endQ ? bs : endQ
-    if (inString === '`') {
-        const interp = code.indexOf('${', i)
-        if (interp !== -1 && (min === -1 || interp < min)) min = interp
+function findNextHealerStringSpecial(
+    code: string,
+    i: number,
+    inString: string,
+    scan: LexicalScanState
+): number {
+    if (scan.strCursorFor !== inString) {
+        scan.strCursorFor = inString
+        scan.strBs = code.indexOf('\\', i)
+        scan.strEndQ = code.indexOf(inString, i)
+        scan.strInterp = inString === '`' ? code.indexOf('${', i) : -1
+    } else {
+        if (scan.strBs !== -1 && scan.strBs < i) scan.strBs = code.indexOf('\\', i)
+        if (scan.strEndQ !== -1 && scan.strEndQ < i) scan.strEndQ = code.indexOf(inString, i)
+        if (inString === '`' && scan.strInterp !== -1 && scan.strInterp < i) {
+            scan.strInterp = code.indexOf('${', i)
+        }
+    }
+    let min =
+        scan.strBs === -1
+            ? scan.strEndQ
+            : scan.strEndQ === -1
+              ? scan.strBs
+              : scan.strBs < scan.strEndQ
+                ? scan.strBs
+                : scan.strEndQ
+    if (inString === '`' && scan.strInterp !== -1 && (min === -1 || scan.strInterp < min)) {
+        min = scan.strInterp
     }
     return min
 }
@@ -98,6 +120,11 @@ interface LexicalScanState {
     prevToken: string
     lineOnlyWsOrComments: boolean
     abortState: 'code' | 'regex' | null
+    strCursorFor: string | null
+    strBs: number
+    strEndQ: number
+    strInterp: number
+    readonly contMemo: ReturnType<typeof createContinuationMemo>
 }
 
 function isLineBreakChar(ch: string): boolean {
@@ -222,7 +249,7 @@ function stepCodeLexicalChar(
     }
     if (isLineBreakChar(ch)) {
         scan.lineOnlyWsOrComments = true
-        _markLineTerminator(delim, undefined, _nextTokenContinuesExpression(code, i + 1))
+        _markLineTerminator(delim, undefined, _memoNextContinues(scan.contMemo, code, i + 1))
     } else if (!isHealerWs(chCode, ch)) {
         scan.prevToken = _trackPunctuationToken(ch, scan.prevToken, delim)
         scan.lineOnlyWsOrComments = false
@@ -244,12 +271,17 @@ function scanLexicalSpans(
         prevToken: '',
         lineOnlyWsOrComments: true,
         abortState: null,
+        strCursorFor: null,
+        strBs: -1,
+        strEndQ: -1,
+        strInterp: -1,
+        contMemo: createContinuationMemo(),
     }
 
     for (let i = 0; i < limit; i++) {
         if (scan.inString !== null) {
             if (!scan.isEscaped) {
-                const jump = findNextHealerStringSpecial(code, i, scan.inString)
+                const jump = findNextHealerStringSpecial(code, i, scan.inString, scan)
                 if (jump === -1 || jump >= limit) {
                     break
                 }
@@ -281,7 +313,7 @@ function scanLexicalSpans(
             if (stopAtOffset === undefined) spans.push([i, comment.next])
             if (comment.hasNewline === true) {
                 scan.lineOnlyWsOrComments = true
-                _markLineTerminator(delim, undefined, _nextTokenContinuesExpression(code, comment.next))
+                _markLineTerminator(delim, undefined, _memoNextContinues(scan.contMemo, code, comment.next))
             }
             i = comment.next - 1
             continue

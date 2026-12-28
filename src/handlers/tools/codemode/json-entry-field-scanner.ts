@@ -286,10 +286,14 @@ export function stripNonKeyStringLiterals(code: string): string {
     const out: string[] = []
     let i = 0
     let plainStart = 0
+    let sq = code.indexOf("'", 0)
+    let dq = code.indexOf('"', 0)
+    let bt = code.indexOf('`', 0)
+    let bs = code.indexOf('\\', 0)
     while (i < code.length) {
-        const sq = code.indexOf("'", i)
-        const dq = code.indexOf('"', i)
-        const bt = code.indexOf('`', i)
+        if (sq !== -1 && sq < i) sq = code.indexOf("'", i)
+        if (dq !== -1 && dq < i) dq = code.indexOf('"', i)
+        if (bt !== -1 && bt < i) bt = code.indexOf('`', i)
         let qIdx = sq === -1 ? dq : dq === -1 ? sq : sq < dq ? sq : dq
         if (bt !== -1 && (qIdx === -1 || bt < qIdx)) qIdx = bt
         if (qIdx === -1) break
@@ -297,9 +301,10 @@ export function stripNonKeyStringLiterals(code: string): string {
         const ch = code[qIdx] ?? ''
         if (qIdx > plainStart) out.push(code.slice(plainStart, qIdx))
         let j = qIdx + 1
+        let endQ = code.indexOf(ch, j)
         while (j < code.length) {
-            const bs = code.indexOf('\\', j)
-            const endQ = code.indexOf(ch, j)
+            if (bs !== -1 && bs < j) bs = code.indexOf('\\', j)
+            if (endQ !== -1 && endQ < j) endQ = code.indexOf(ch, j)
             if (endQ === -1) {
                 j = code.length
                 break
