@@ -37,6 +37,7 @@ export interface DispatchParamContext {
     sessionId?: string | undefined
     rpcPinnedProject?: boolean | undefined
     deferSideEffects?: boolean | undefined
+    defaultOrg?: string | undefined
     effectiveRegistry?: NonNullable<ToolContext['config']>['projectRegistry']
 }
 
@@ -236,7 +237,8 @@ function resolveRootScopePairing(
 function repoMatchesSessionWs(
     hint: string,
     wsId: string,
-    reg?: NonNullable<ToolContext['config']>['projectRegistry']
+    reg?: NonNullable<ToolContext['config']>['projectRegistry'],
+    defaultOrg?: string
 ): boolean {
     const h = hint.toLowerCase()
     const w = wsId.toLowerCase()
@@ -244,12 +246,17 @@ function repoMatchesSessionWs(
     const slug = (s: string): boolean => s.includes('/') && !s.includes('\\') && !/^[a-z]:/i.test(s) && !s.startsWith('/')
     if (slug(h)) {
         if (w.includes('/')) return false
-        const regEntry = reg !== undefined ? lookupRegistryEntry(reg, wsId) : undefined
-        const regSegments = regEntry?.path?.toLowerCase().replace(/\\/g, '/').split('/').filter(Boolean)
-        const parentSegment = regSegments !== undefined && regSegments.length >= 2 ? regSegments[regSegments.length - 2] : undefined
         const owner = h.split('/')[0]
-        if (parentSegment === undefined || owner === undefined || parentSegment !== owner) {
-            return false
+        const configuredOrg = defaultOrg?.trim().toLowerCase()
+        if (configuredOrg !== undefined && configuredOrg !== '') {
+            if (owner !== configuredOrg) return false
+        } else {
+            const regEntry = reg !== undefined ? lookupRegistryEntry(reg, wsId) : undefined
+            const regSegments = regEntry?.path?.toLowerCase().replace(/\\/g, '/').split('/').filter(Boolean)
+            const parentSegment = regSegments !== undefined && regSegments.length >= 2 ? regSegments[regSegments.length - 2] : undefined
+            if (parentSegment === undefined || owner === undefined || parentSegment !== owner) {
+                return false
+            }
         }
     }
     return h.split(/[/\\]/).filter(Boolean).pop() === w.split(/[/\\]/).filter(Boolean).pop()
@@ -277,7 +284,7 @@ function applyRootSessionInheritance(
         ((repoReg?.project_number !== undefined &&
             typeof projectId === 'number' &&
             repoReg.project_number !== projectId) ||
-            (typeof workspaceId === 'string' && workspaceId !== '*' && !repoMatchesSessionWs(callerRepoHint, workspaceId, reg)))
+            (typeof workspaceId === 'string' && workspaceId !== '*' && !repoMatchesSessionWs(callerRepoHint, workspaceId, reg, ctx.defaultOrg)))
     if (
         repoTargetsForeignProject &&
         paramsObj['project_number'] === undefined &&

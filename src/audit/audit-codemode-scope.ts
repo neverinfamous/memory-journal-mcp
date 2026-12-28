@@ -2,7 +2,10 @@
  * Code Mode (`mj_execute_code` and aliases) outer audit-record scope extraction.
  */
 
-import { DUMMY_SQL_EXECUTION_TOOL_NAMES } from '../handlers/tools/core/dummy-healing/alias-catalog.js'
+import {
+    ALIASED_EXECUTE_CODE_TOOL_NAMES,
+    DUMMY_SQL_EXECUTION_TOOL_NAMES,
+} from '../handlers/tools/core/dummy-healing/alias-catalog.js'
 import type { ProjectRegistryEntry } from '../types/index.js'
 import { uniqueWorkspaceForProject } from '../utils/workspace-registry-match.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
@@ -39,16 +42,7 @@ export const CONFLICT_SCOPE: RawExtractedAuditScope = {
 
 const EXECUTE_CODE_AUDIT_TOOL_NAMES = new Set<string>([
     'mj_execute_code',
-    'mysql_execute_code',
-    'mysqlExecuteCode',
-    'execute_code',
-    'executeCode',
-    'mjExecuteCode',
-    'mj_eval',
-    'eval_code',
-    'run_code',
-    'exec_code',
-    'code_execute',
+    ...ALIASED_EXECUTE_CODE_TOOL_NAMES,
     ...DUMMY_SQL_EXECUTION_TOOL_NAMES,
 ])
 const REPO_ALIAS_KEYS = ['repo', 'repo_name', 'repoName', 'repository'] as const

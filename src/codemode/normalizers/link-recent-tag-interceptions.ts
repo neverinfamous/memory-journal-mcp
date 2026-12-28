@@ -5,7 +5,7 @@
  */
 
 import { healIncludeArchivedField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
-import { isRecord } from './shared-utils.js'
+import { hasAnyKey, isRecord, remapKeys } from './shared-utils.js'
 import {
     LINK_METHODS,
     RECENT_METHODS,
@@ -15,19 +15,6 @@ import {
 
 function validationErr(error: string, suggestion: string): { error: Record<string, unknown> } {
     return { error: { success: false, error, code: 'VALIDATION_ERROR', category: 'validation', suggestion, recoverable: true } }
-}
-
-function remapKeys(obj: Record<string, unknown>, fromKeys: string[], targetKey: string): void {
-    for (const k of fromKeys) {
-        if (obj[k] !== undefined && obj[targetKey] === undefined) {
-            obj[targetKey] = obj[k]
-            Reflect.deleteProperty(obj, k)
-        }
-    }
-}
-
-function hasAnyKey(obj: Record<string, unknown>, keys: readonly string[]): boolean {
-    return keys.some((k) => obj[k] !== undefined)
 }
 
 function coerceRecentCursorToOffset(obj: Record<string, unknown>): void {

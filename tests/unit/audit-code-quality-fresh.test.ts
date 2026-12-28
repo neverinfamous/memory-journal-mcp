@@ -19,6 +19,9 @@ import { rewriteModuleImportsAndExports } from '../../src/handlers/tools/codemod
 import { readProjectRegistryPayload } from '../../src/codemode/worker/registry-state.js'
 import { cleanSdkMetadataKeys } from '../../src/codemode/normalizers/generic-field-aliases.js'
 import { assertJsonMaxDepth } from '../../src/cli/commands/audit-trust-env.js'
+import { ALIASED_EXECUTE_CODE_TOOL_NAMES } from '../../src/handlers/tools/core/dummy-healing/alias-catalog.js'
+import { isExecuteCodeAuditToolName } from '../../src/audit/audit-codemode-scope.js'
+import { hasAnyKey, remapKeys } from '../../src/codemode/normalizers/shared-utils.js'
 import { ValidationError } from '../../src/types/errors.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
 
@@ -148,5 +151,16 @@ describe('Fresh Code-Quality Audit Regressions', () => {
     it('assertJsonMaxDepth rejects deeply nested JSON payloads before JSON.parse', () => {
         const deep = `${'['.repeat(70)}0${']'.repeat(70)}`
         expect(() => assertJsonMaxDepth(deep)).toThrow(ValidationError)
+    })
+
+    it('shares ALIASED_EXECUTE_CODE_TOOL_NAMES with audit-codemode-scope and remapKeys/hasAnyKey', () => {
+        for (const alias of ALIASED_EXECUTE_CODE_TOOL_NAMES) {
+            expect(isExecuteCodeAuditToolName(alias)).toBe(true)
+        }
+        const obj: Record<string, unknown> = { fromId: 10 }
+        expect(hasAnyKey(obj, ['fromId', 'from_id'])).toBe(true)
+        remapKeys(obj, ['fromId'], 'from_id')
+        expect(obj).toEqual({ from_id: 10 })
+        expect(hasAnyKey(obj, ['fromId'])).toBe(false)
     })
 })

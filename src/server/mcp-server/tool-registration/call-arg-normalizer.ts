@@ -1,4 +1,5 @@
 import {
+    ALIASED_EXECUTE_CODE_TOOL_NAMES,
     DUMMY_DIR_LIST_TOOL_NAMES,
     DUMMY_FILE_VIEW_TOOL_NAMES,
     DUMMY_GET_PROMPT_TOOL_NAMES,
@@ -40,18 +41,7 @@ import { deepCamelToSnake, FORBIDDEN_KEYS, isPlainRecord } from './call-arg-snak
 
 export { ALREADY_HEALED_ARGS, deepCamelToSnake }
 
-const ALIASED_EXECUTE_CODE_NAMES = new Set([
-    'mysql_execute_code',
-    'mysqlExecuteCode',
-    'execute_code',
-    'executeCode',
-    'mjExecuteCode',
-    'mj_eval',
-    'eval_code',
-    'run_code',
-    'exec_code',
-    'code_execute',
-])
+const ALIASED_EXECUTE_CODE_NAMES = new Set(ALIASED_EXECUTE_CODE_TOOL_NAMES)
 
 const EXECUTE_CODE_TOOL_NAMES = new Set([
     'mj_execute_code',

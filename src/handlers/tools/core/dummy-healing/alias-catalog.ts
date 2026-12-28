@@ -4,6 +4,19 @@
 
 import { methodTokens } from '../../../../codemode/method-tokens.js'
 
+export const ALIASED_EXECUTE_CODE_TOOL_NAMES: readonly string[] = [
+    'mysql_execute_code',
+    'mysqlExecuteCode',
+    'execute_code',
+    'executeCode',
+    'mjExecuteCode',
+    'mj_eval',
+    'eval_code',
+    'run_code',
+    'exec_code',
+    'code_execute',
+]
+
 export const DUMMY_DOTTED_TOOL_NAMES = [
     'mj.core.createEntry',
     'mj.core.create_entry',

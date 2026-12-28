@@ -174,12 +174,12 @@ memory-journal-mcp/
 │   ├── audit/ (18 files)                    # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
 │   ├── cli/ (51 files)                      # CLI option parsing, config loading, and subcommands (serve, init, project, exec, admin, entry, search, io, visualize, analytics, session, commit)
-│   ├── codemode/ (98 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
+│   ├── codemode/ (99 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
 │   ├── database/ (124 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (22 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (323 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (324 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (10 files)            # Prometheus metrics accumulator, exporter server (:9465), and token/latency helpers
 │   ├── server/ (31 files)                   # MCP server factory, briefing, and capability wiring

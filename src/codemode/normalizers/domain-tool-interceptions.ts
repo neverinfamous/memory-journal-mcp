@@ -6,7 +6,7 @@
 
 import { unwrapAndNormalizeConfigLayers } from '../../handlers/tools/admin/update-configuration-preprocess.js'
 import { normalizeProjectAliases } from './project-alias-helpers.js'
-import { isRecord } from './shared-utils.js'
+import { hasAnyKey, isRecord, remapKeys } from './shared-utils.js'
 import { applyStalenessRepoInterception } from './staleness-repo-interceptions.js'
 import { applyGithubAndBackupInterceptions } from './github-and-backup-interceptions.js'
 import { applyAnalyticsInterceptions } from './analytics-interceptions.js'
@@ -33,20 +33,7 @@ function validationErr(error: string, suggestion: string): { error: Record<strin
     return { error: { success: false, error, code: 'VALIDATION_ERROR', category: 'validation', suggestion, recoverable: true } }
 }
 
-function remapKeys(obj: Record<string, unknown>, fromKeys: string[], targetKey: string): void {
-    for (const k of fromKeys) {
-        if (obj[k] !== undefined && obj[targetKey] === undefined) {
-            obj[targetKey] = obj[k]
-            Reflect.deleteProperty(obj, k)
-        }
-    }
-}
-
 const CONTEXT_PARAM_KEYS = ['maxTokens', 'max_tokens', 'temperature', 'model', 'top_p', 'topP'] as const
-
-function hasAnyKey(obj: Record<string, unknown>, keys: readonly string[]): boolean {
-    return keys.some((k) => obj[k] !== undefined)
-}
 
 function applyConfigInterceptions(
     rawObj: Record<string, unknown>
