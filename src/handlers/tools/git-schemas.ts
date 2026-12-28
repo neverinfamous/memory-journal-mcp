@@ -8,6 +8,7 @@ import {
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { relaxedNumber, StrictProjectNumberSchema } from './schemas/constants-and-primitives.js'
 import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
+import { getRequestContext } from '../../utils/request-context.js'
 import { isRecord } from '../../utils/type-guards.js'
 
 const PATH_LIKE_GIT_TARGET_RE = /[/\\:%~]|^\s|\s$|^\.|\.$|\.\./
@@ -102,6 +103,23 @@ const StrictGitTargetSchema = strictNonBlankString('Repository or workspace iden
     { error: 'Invalid repository or workspace identifier.' }
 )
 
+function rejectAliasesWhenHealingDisabled(
+    data: Record<string, unknown>,
+    aliasKeys: readonly string[],
+    ctx: z.RefinementCtx
+): void {
+    if (getRequestContext()?.agentHealing !== false) return
+    for (const key of aliasKeys) {
+        if (data[key] !== undefined) {
+            ctx.addIssue({
+                code: 'custom',
+                path: [key],
+                message: `Alias '${key}' is disabled under --no-agent-healing.`,
+            })
+        }
+    }
+}
+
 export const GitHistoryOptionsSchema = z.object({
     ref: strictNonBlankString('ref', 255).optional(),
     path: strictNonBlankString('path', 500).optional(),
@@ -118,7 +136,9 @@ export const GitHistoryOptionsSchema = z.object({
     workspaceId: StrictGitTargetSchema.optional(),
     project_number: StrictProjectNumberSchema.optional(),
     cwd: strictNonBlankString('cwd', 500).optional(),
-}).strict()
+}).strict().superRefine((d, ctx) => {
+    rejectAliasesWhenHealingDisabled(d, ['repo_name', 'workspaceId'], ctx)
+})
 
 function checkMaxCountConflicts(
     d: { maxCount?: number | string | undefined; max_count?: number | string | undefined; limit?: number | string | undefined },
@@ -149,6 +169,7 @@ function coerceGitCountValue(val: unknown): unknown {
 
 function normalizeGitHistoryOrSearchInput(raw: unknown): unknown {
     if (!isRecord(raw)) return raw
+    if (getRequestContext()?.agentHealing === false) return raw
     const rawMaxCount = raw['maxCount']
     const rawMaxUnderscore = raw['max_count']
     const rawLimit = raw['limit']
@@ -224,6 +245,7 @@ export function normalizeGitSearchInput(raw: unknown): unknown {
 
 export function normalizeGitReleaseInfoInput(raw: unknown): unknown {
     if (!isRecord(raw)) return raw
+    if (getRequestContext()?.agentHealing === false) return raw
     if (typeof raw['project_number'] !== 'string') return raw
     return { ...raw, project_number: coerceCanonicalProject(raw['project_number']) }
 }
@@ -284,8 +306,17 @@ export const GitHistoryOptionsSchemaMcp = z
         uncommitted: z.boolean().optional().describe('Include uncommitted working-tree status and diffstat (staged, unstaged, untracked) in uncommitted field'),
     })
     .strict()
-    .superRefine(checkHistoryAndSearchConflicts)
-    .transform(({ max_count, limit, sort_by, tech_debt_audit, ...rest }) => {
+    .superRefine((d, ctx) => {
+        checkHistoryAndSearchConflicts(d, ctx)
+        rejectAliasesWhenHealingDisabled(
+            d,
+            ['max_count', 'limit', 'sort_by', 'tech_debt_audit', 'repo_name', 'workspaceId'],
+            ctx
+        )
+    })
+    .transform((data) => {
+        if (getRequestContext()?.agentHealing === false) return data
+        const { max_count, limit, sort_by, tech_debt_audit, ...rest } = data
         const resolvedMaxCount = coerceRelaxed(rest.maxCount ?? max_count ?? limit)
         const resolvedProject = coerceCanonicalProject(rest.project_number)
         const resolvedSortBy = rest.sortBy ?? sort_by
@@ -312,7 +343,9 @@ export const GitSearchOptionsSchema = z.object({
     workspaceId: StrictGitTargetSchema.optional(),
     project_number: StrictProjectNumberSchema.optional(),
     cwd: strictNonBlankString('cwd', 500).optional(),
-}).strict()
+}).strict().superRefine((d, ctx) => {
+    rejectAliasesWhenHealingDisabled(d, ['repo_name', 'workspaceId'], ctx)
+})
 
 export const GitSearchOptionsSchemaMcp = z
     .object({
@@ -334,8 +367,17 @@ export const GitSearchOptionsSchemaMcp = z
         summary: z.boolean().optional().describe('Skip per-file diffstat computation for fast commit search queries'),
     })
     .strict()
-    .superRefine(checkHistoryAndSearchConflicts)
-    .transform(({ max_count, limit, sort_by, tech_debt_audit, ...rest }) => {
+    .superRefine((d, ctx) => {
+        checkHistoryAndSearchConflicts(d, ctx)
+        rejectAliasesWhenHealingDisabled(
+            d,
+            ['max_count', 'limit', 'sort_by', 'tech_debt_audit', 'repo_name', 'workspaceId'],
+            ctx
+        )
+    })
+    .transform((data) => {
+        if (getRequestContext()?.agentHealing === false) return data
+        const { max_count, limit, sort_by, tech_debt_audit, ...rest } = data
         const resolvedMaxCount = coerceRelaxed(rest.maxCount ?? max_count ?? limit)
         const resolvedProject = coerceCanonicalProject(rest.project_number)
         const resolvedSortBy = rest.sortBy ?? sort_by
@@ -360,6 +402,9 @@ export const GitReleaseInfoOptionsSchema = z
         cwd: strictNonBlankString('cwd', 500).optional(),
     })
     .strict()
+    .superRefine((d, ctx) => {
+        rejectAliasesWhenHealingDisabled(d, ['repo_name', 'workspaceId'], ctx)
+    })
 
 export const GitReleaseInfoOptionsSchemaMcp = z
     .object({
@@ -372,7 +417,12 @@ export const GitReleaseInfoOptionsSchemaMcp = z
         cwd: z.string().optional().describe('Working directory path for git operations'),
     })
     .strict()
-    .transform(({ project_number: rawProject, ...rest }) => {
+    .superRefine((d, ctx) => {
+        rejectAliasesWhenHealingDisabled(d, ['repo_name', 'workspaceId'], ctx)
+    })
+    .transform((data) => {
+        if (getRequestContext()?.agentHealing === false) return data
+        const { project_number: rawProject, ...rest } = data
         const resolvedProject = coerceCanonicalProject(rawProject)
         return {
             ...rest,
@@ -399,7 +449,10 @@ export const GitUnreleasedOptionsSchema = z
         cwd: z.string().max(500).optional().describe('Working directory path for git operations'),
     })
     .strict()
-    .superRefine(checkMaxCountConflicts)
+    .superRefine((d, ctx) => {
+        checkMaxCountConflicts(d, ctx)
+        rejectAliasesWhenHealingDisabled(d, ['max_count', 'limit', 'repo_name', 'workspaceId'], ctx)
+    })
     .transform(({ max_count, limit, ...d }) => {
         const resolvedMaxCount = coerceRelaxed(d.maxCount ?? max_count ?? limit)
         const resolvedProject = coerceCanonicalProject(d.project_number)
@@ -423,7 +476,10 @@ export const GitAnalyzePatternsOptionsSchema = z
         cwd: z.string().max(500).optional().describe('Working directory path for git operations'),
     })
     .strict()
-    .superRefine(checkMaxCountConflicts)
+    .superRefine((d, ctx) => {
+        checkMaxCountConflicts(d, ctx)
+        rejectAliasesWhenHealingDisabled(d, ['max_count', 'limit', 'repo_name', 'workspaceId'], ctx)
+    })
     .transform(({ max_count, limit, ...d }) => {
         const resolvedMaxCount = coerceRelaxed(d.maxCount ?? max_count ?? limit) ?? 50
         const resolvedProject = coerceCanonicalProject(d.project_number)

@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import { ValidationError } from '../../types/errors.js'
 import { relaxedNumber, StrictWorkspaceIdSchema } from './schemas/constants-and-primitives.js'
+import { getRequestContext } from '../../utils/request-context.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { sameWorkspaceScope, type RegistryEntry } from '../../utils/workspace-registry-match.js'
 
@@ -101,6 +102,17 @@ export const CheckEntryStalenessInputSchemaMcp = z
     })
     .strict()
 
+const STALENESS_CAMEL_ALIASES = [
+    'entryId',
+    'entryIds',
+    'statusFilter',
+    'workspaceId',
+    'projectNumber',
+    'includeInvalidated',
+    'includeDownstreamImpact',
+    'transitionsOnly',
+] as const
+
 export const CheckEntryStalenessParseSchema = z
     .object({
         entry_id: coercedPositiveInt.optional(),
@@ -128,6 +140,18 @@ export const CheckEntryStalenessParseSchema = z
             .optional(),
     })
     .strict()
+    .superRefine((d, ctx) => {
+        if (getRequestContext()?.agentHealing !== false) return
+        for (const key of STALENESS_CAMEL_ALIASES) {
+            if (d[key] !== undefined) {
+                ctx.addIssue({
+                    code: 'custom',
+                    path: [key],
+                    message: `Alias '${key}' is disabled under --no-agent-healing.`,
+                })
+            }
+        }
+    })
 
 function assertEqualIfBothDefined<T>(
     snakeVal: T | undefined,

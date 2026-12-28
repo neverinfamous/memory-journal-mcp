@@ -38,10 +38,83 @@ function checkOutOfScopeDomainChecks(standardEntries, toolMap) {
     return true
 }
 
+function checkCodemodeCoordinatorRanges(projectDir, codemodeEntries) {
+    const coordPath = join(projectDir, 'test-server/codemode/coordinator-workflow.md')
+    const coordText = readFileSync(coordPath, 'utf8')
+    const partRe = /^-\s+\[Part\s+\d+:[^(]*\((\d+)-(\d+)\)\]\((coordinator-workflow-part-\d+\.md)\)/gm
+    const ranges = []
+    let match
+    while ((match = partRe.exec(coordText)) !== null) {
+        ranges.push({
+            start: Number(match[1]),
+            end: Number(match[2]),
+            partFile: match[3],
+        })
+    }
+    if (ranges.length === 0) {
+        console.error('No part range links found in codemode/coordinator-workflow.md')
+        return false
+    }
+    const seen = new Set()
+    const duplicates = []
+    let expectedStart = 1
+    let hasInvalidRange = false
+    let ok = true
+    for (const { start, end, partFile } of ranges) {
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end) {
+            console.error(`Invalid range in codemode/coordinator-workflow.md: ${partFile} (${start}-${end})`)
+            hasInvalidRange = true
+            ok = false
+            continue
+        }
+        if (!hasInvalidRange && start !== expectedStart) {
+            console.error(
+                `Non-contiguous range in codemode/coordinator-workflow.md: ${partFile} starts at ${start}, expected ${expectedStart}`
+            )
+            ok = false
+        }
+        const partText = readFileSync(join(projectDir, 'test-server/codemode', partFile), 'utf8')
+        const partFiles = new Set(partText.match(/\btest-[a-z0-9-]+\.md\b/g) ?? [])
+        for (const f of partFiles) {
+            if (seen.has(f)) duplicates.push(`${partFile}: ${f}`)
+            else seen.add(f)
+        }
+        const declaredCount = end - start + 1
+        if (partFiles.size !== declaredCount) {
+            console.error(
+                `codemode/coordinator-workflow.md range drift for ${partFile}: declared ${declaredCount} (${start}-${end}), found ${partFiles.size} unique test-*.md entries`
+            )
+            ok = false
+        }
+        expectedStart = end + 1
+    }
+    if (duplicates.length > 0) {
+        console.error('Duplicate test-*.md entries across codemode coordinator parts:', duplicates)
+        ok = false
+    }
+    const disk = new Set(codemodeEntries.map((e) => e.file))
+    const missingInCoord = [...disk].filter((f) => !seen.has(f)).sort()
+    const extraInCoord = [...seen].filter((f) => !disk.has(f)).sort()
+    if (missingInCoord.length > 0 || extraInCoord.length > 0) {
+        console.error('codemode coordinator-workflow-part-*.md drift:', { missingInCoord, extraInCoord })
+        ok = false
+    }
+    const finalEnd = expectedStart - 1
+    if (!hasInvalidRange && finalEnd !== codemodeEntries.length) {
+        console.error(
+            `codemode/coordinator-workflow.md total range (${finalEnd}) does not match on-disk codemode test count (${codemodeEntries.length})`
+        )
+        ok = false
+    }
+    return ok
+}
+
 /**
  * Verify that `### Specific Domain Checks` sections are non-empty, that tool-group
- * domain check headings only reference tools assigned to that file in `toolMap`, and that
- * `test-server/standard/tool-group-requirements.md` matches on-disk standard test files.
+ * domain check headings only reference tools assigned to that file in `toolMap`, that
+ * `test-server/standard/tool-group-requirements.md` matches on-disk standard test files,
+ * and that `test-server/codemode/coordinator-workflow.md` part ranges are contiguous and
+ * match on-disk codemode test files (via `checkCodemodeCoordinatorRanges`).
  * Accepts an optional preloaded `trackFiles` map (`track -> [{ file, content }]`) to avoid redundant disk reads.
  */
 export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolMap) {
@@ -89,5 +162,12 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
     if (missingInReq.length > 0 || extraInReq.length > 0) {
         console.error('tool-group-requirements.md drift:', { missingInReq, extraInReq })
     }
-    return emptyChecks.length === 0 && scopeOk && missingInReq.length === 0 && extraInReq.length === 0
+    const coordOk = checkCodemodeCoordinatorRanges(projectDir, loadedByTrack['codemode'])
+    return (
+        emptyChecks.length === 0 &&
+        scopeOk &&
+        missingInReq.length === 0 &&
+        extraInReq.length === 0 &&
+        coordOk
+    )
 }

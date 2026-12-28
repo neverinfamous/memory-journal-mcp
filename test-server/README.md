@@ -91,7 +91,7 @@ The server supports three transport modes:
 | **Error items in checklists** | Marked with 🔴 prefix                                                                                                |
 | **Post-test**                 | Clean up test databases/data → plan fixes → implement → lint+typecheck → changelog → commit (no push)                |
 
-> **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.
+> **Note**: When updating schemas or validation logic, follow Zod 4 Standard Schema and safe parsing best practices.
 
 ## Connection Details & Portability
 

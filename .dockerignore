@@ -90,6 +90,8 @@ data/
 *.db-wal
 *.sqlite
 *.sqlite3
+backups/
+backups-*/
 # Legacy vector index files (before sqlite-vec migration)
 .vectra_index/
 *.vectra/
@@ -108,6 +110,8 @@ tmp/
 # -----------------------------------------------------------------------------
 *.log
 logs/
+mcp-audit.jsonl
+test-server/
 
 # -----------------------------------------------------------------------------
 # Security and Secrets

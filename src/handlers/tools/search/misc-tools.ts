@@ -4,6 +4,7 @@ import { ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, alignedProjectFilter } from '../../../utils/write-scope.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { VectorStatsOutputSchema } from './schemas.js'
 import { coerceIntString } from '../schemas/constants-and-primitives.js'
@@ -53,6 +54,18 @@ export const ListDeletedEntriesStrictSchema = z
         projectNumber: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
     })
     .strict()
+    .superRefine((d, ctx) => {
+        if (getRequestContext()?.agentHealing !== false) return
+        for (const key of ['workspaceId', 'projectNumber'] as const) {
+            if (d[key] !== undefined) {
+                ctx.addIssue({
+                    code: 'custom',
+                    path: [key],
+                    message: `Alias '${key}' is disabled under --no-agent-healing.`,
+                })
+            }
+        }
+    })
 
 function executeGetVectorIndexStats(
     vectorManager: ToolContext['vectorManager'],

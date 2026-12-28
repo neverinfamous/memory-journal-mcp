@@ -1,5 +1,22 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { wrapRootApiProxy } from '../../src/codemode/worker/api-proxy-trap.js'
+import {
+    GitAnalyzePatternsOptionsSchema,
+    GitHistoryOptionsSchema,
+    GitHistoryOptionsSchemaMcp,
+    GitReleaseInfoOptionsSchema,
+    GitReleaseInfoOptionsSchemaMcp,
+    GitSearchOptionsSchema,
+    GitSearchOptionsSchemaMcp,
+    GitUnreleasedOptionsSchema,
+    normalizeGitHistoryInput,
+    normalizeGitReleaseInfoInput,
+    normalizeGitSearchInput,
+} from '../../src/handlers/tools/git-schemas.js'
+import { CheckEntryStalenessParseSchema } from '../../src/handlers/tools/git-staleness-schemas.js'
+import { ListDeletedEntriesStrictSchema } from '../../src/handlers/tools/search/misc-tools.js'
 import { preprocessRelationshipItem } from '../../src/handlers/tools/schemas/constants-and-primitives.js'
 import { healAgentHallucinations } from '../../src/handlers/tools/schemas/hallucination-healer.js'
 import {
@@ -204,6 +221,121 @@ describe('dynamic-audit healing and --no-agent-healing parity', () => {
                 })
                 expect(parsed.success).toBe(false)
             })
+        })
+    })
+
+    describe('git and search strict schema --no-agent-healing parity', () => {
+        it('returns aliased git inputs untouched from normalizers when agentHealing is false', () => {
+            requestContextStorage.run({ agentHealing: false }, () => {
+                const histInput = { max_count: 5, limit: 5, sort_by: 'date', tech_debt_audit: true }
+                expect(normalizeGitHistoryInput(histInput)).toBe(histInput)
+
+                const searchInput = { query: 'feat', max_count: 3, project_number: '5' }
+                expect(normalizeGitSearchInput(searchInput)).toBe(searchInput)
+
+                const releaseInput = { project_number: '5' }
+                expect(normalizeGitReleaseInfoInput(releaseInput)).toBe(releaseInput)
+            })
+        })
+
+        it('rejects alias keys on strict git schemas when agentHealing is false while accepting canonical keys', () => {
+            requestContextStorage.run({ agentHealing: false }, () => {
+                expect(GitHistoryOptionsSchema.safeParse({ repo_name: 'r' }).success).toBe(false)
+                expect(GitHistoryOptionsSchema.safeParse({ workspaceId: 'ws' }).success).toBe(false)
+                expect(GitHistoryOptionsSchema.safeParse({ repo: 'r', workspace_id: 'ws' }).success).toBe(true)
+
+                expect(GitSearchOptionsSchema.safeParse({ query: 'q', repo_name: 'r' }).success).toBe(false)
+                expect(GitSearchOptionsSchema.safeParse({ query: 'q', workspaceId: 'ws' }).success).toBe(false)
+                expect(GitSearchOptionsSchema.safeParse({ query: 'q', repo: 'r', workspace_id: 'ws' }).success).toBe(true)
+
+                expect(GitReleaseInfoOptionsSchema.safeParse({ repo_name: 'r' }).success).toBe(false)
+                expect(GitReleaseInfoOptionsSchema.safeParse({ workspaceId: 'ws' }).success).toBe(false)
+                expect(GitReleaseInfoOptionsSchema.safeParse({ repo: 'r', workspace_id: 'ws' }).success).toBe(true)
+
+                for (const payload of [
+                    { max_count: 5 },
+                    { limit: 5 },
+                    { repo_name: 'r' },
+                    { workspaceId: 'ws' },
+                ]) {
+                    expect(GitUnreleasedOptionsSchema.safeParse(payload).success).toBe(false)
+                    expect(GitAnalyzePatternsOptionsSchema.safeParse(payload).success).toBe(false)
+                }
+                expect(GitUnreleasedOptionsSchema.safeParse({ maxCount: 5, repo: 'r', workspace_id: 'ws' }).success).toBe(true)
+                expect(GitAnalyzePatternsOptionsSchema.safeParse({ maxCount: 5, repo: 'r', workspace_id: 'ws' }).success).toBe(true)
+
+                for (const payload of [
+                    { max_count: 5 },
+                    { limit: 5 },
+                    { sort_by: 'date' },
+                    { tech_debt_audit: true },
+                    { repo_name: 'r' },
+                    { workspaceId: 'ws' },
+                ]) {
+                    expect(GitHistoryOptionsSchemaMcp.safeParse(payload).success).toBe(false)
+                    expect(GitSearchOptionsSchemaMcp.safeParse(payload).success).toBe(false)
+                }
+                expect(GitReleaseInfoOptionsSchemaMcp.safeParse({ repo_name: 'r' }).success).toBe(false)
+                expect(GitReleaseInfoOptionsSchemaMcp.safeParse({ workspaceId: 'ws' }).success).toBe(false)
+                expect(GitReleaseInfoOptionsSchemaMcp.parse({ project_number: '5' }).project_number).toBe('5')
+            })
+        })
+
+        it('rejects camelCase aliases on CheckEntryStalenessParseSchema and ListDeletedEntriesStrictSchema when agentHealing is false', () => {
+            requestContextStorage.run({ agentHealing: false }, () => {
+                for (const payload of [
+                    { entryId: 1 },
+                    { entryIds: [1] },
+                    { statusFilter: 'stale' },
+                    { workspaceId: 'test-ws' },
+                    { projectNumber: 5 },
+                    { includeInvalidated: true },
+                    { includeDownstreamImpact: true },
+                    { transitionsOnly: true },
+                ]) {
+                    expect(CheckEntryStalenessParseSchema.safeParse(payload).success).toBe(false)
+                }
+                expect(
+                    CheckEntryStalenessParseSchema.safeParse({
+                        entry_id: 1,
+                        workspace_id: 'test-ws',
+                        project_number: 5,
+                        include_invalidated: true,
+                        include_downstream_impact: true,
+                        transitions_only: true,
+                    }).success
+                ).toBe(true)
+
+                expect(ListDeletedEntriesStrictSchema.safeParse({ workspaceId: 'test-ws' }).success).toBe(false)
+                expect(ListDeletedEntriesStrictSchema.safeParse({ projectNumber: 5 }).success).toBe(false)
+                expect(
+                    ListDeletedEntriesStrictSchema.safeParse({ workspace_id: 'test-ws', project_number: 5 }).success
+                ).toBe(true)
+            })
+        })
+
+        it('keeps aliases accepted and conflicts rejected when agentHealing is true', () => {
+            requestContextStorage.run({ agentHealing: true }, () => {
+                expect(GitHistoryOptionsSchema.safeParse({ repo_name: 'r', workspaceId: 'ws' }).success).toBe(true)
+                expect(GitUnreleasedOptionsSchema.safeParse({ max_count: 5, repo_name: 'r' }).success).toBe(true)
+                expect(GitUnreleasedOptionsSchema.safeParse({ maxCount: 2, limit: 5 }).success).toBe(false)
+                expect(CheckEntryStalenessParseSchema.safeParse({ entryId: 1, workspaceId: 'test-ws' }).success).toBe(true)
+                expect(ListDeletedEntriesStrictSchema.safeParse({ workspaceId: 'test-ws', projectNumber: 5 }).success).toBe(true)
+            })
+        })
+    })
+
+    describe('.dockerignore runtime artifact parity with .gitignore', () => {
+        it('excludes runtime backup, audit, WAL, secret, and test-server entries from Docker build context', () => {
+            const lines = new Set(
+                readFileSync(resolve(process.cwd(), '.dockerignore'), 'utf8')
+                    .split(/\r?\n/)
+                    .map((line) => line.trim())
+                    .filter((line) => line.length > 0 && !line.startsWith('#'))
+            )
+            for (const required of ['backups/', 'mcp-audit.jsonl', '*.db-shm', '*.db-wal', 'secrets.env', 'test-server/']) {
+                expect(lines.has(required), `.dockerignore missing ${required}`).toBe(true)
+            }
         })
     })
 })
