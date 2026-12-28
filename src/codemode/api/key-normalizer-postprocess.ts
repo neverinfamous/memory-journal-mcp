@@ -7,6 +7,7 @@ import { isRecord, TAG_ALIASES, ENTRY_TYPE_ALIASES, healSessionSummaryContent, h
 import { healAnchorsField, healSortByField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
 import { RELATIONSHIP_TARGET_KEYS, RELATIONSHIP_TYPE_KEYS, pickRecordField } from '../../handlers/tools/schemas/entry-constants.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
+import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { READ_ONLY_PROJECT_FILTER_METHODS } from '../normalizers/generic-field-aliases.js'
 import { toSnakeCaseKey } from '../../utils/snake-case-key.js'
 import {
@@ -302,6 +303,51 @@ export function healArchitectureAndDecisionType(
 // anchor-item validation; never inject journal-entry `workspace_id`/`project_number` keys into it.
 const SKIP_BATCH_SCOPE_PROPAGATION_METHODS = new Set<string>(['markanchorsstale', 'mark_anchors_stale'])
 
+function mergeCommitsIntoAutoContextString(
+    existingAutoContext: string,
+    commits: unknown[]
+): string | undefined {
+    if (existingAutoContext.length > 65_536) return undefined
+    let parsed: unknown
+    try {
+        parsed = JSON.parse(existingAutoContext) as unknown
+    } catch {
+        // Leave `commits` intact so strict Zod fails closed instead of silently dropping it.
+        return undefined
+    }
+    if (!isRecord(parsed)) return undefined
+    const merged = createNullProtoRecord()
+    for (const key in parsed) {
+        if (!Object.hasOwn(parsed, key) || FORBIDDEN_DYNAMIC_KEYS.has(key)) continue
+        merged[key] = parsed[key]
+    }
+    merged['commits'] = commits
+    return JSON.stringify(merged)
+}
+
+function mergeCommitsIntoAutoContext(result: Record<string, unknown>): void {
+    const commits = result['commits']
+    if (!('commits' in result) || !Array.isArray(commits)) return
+    const existingAutoContext = result['auto_context']
+    if (existingAutoContext === undefined || existingAutoContext === null) {
+        result['auto_context'] = JSON.stringify({ commits })
+        delete result['commits']
+        return
+    }
+    if (isRecord(existingAutoContext)) {
+        result['auto_context'] = { ...existingAutoContext, commits }
+        delete result['commits']
+        return
+    }
+    if (typeof existingAutoContext === 'string') {
+        const merged = mergeCommitsIntoAutoContextString(existingAutoContext, commits)
+        if (merged !== undefined) {
+            result['auto_context'] = merged
+            delete result['commits']
+        }
+    }
+}
+
 /** Apply post-conversion normalization for anchors, tags, relationships, commits, and filters. */
 export function postProcessNormalizedKeys(result: Record<string, unknown>, methodLower?: string): void {
     flattenFilterObject(result)
@@ -352,15 +398,7 @@ export function postProcessNormalizedKeys(result: Record<string, unknown>, metho
         if (nextRels !== result['relationships']) result['relationships'] = nextRels
     }
 
-    if ('commits' in result && Array.isArray(result['commits'])) {
-        const existingAutoContext = result['auto_context']
-        if (existingAutoContext === undefined || existingAutoContext === null) {
-            result['auto_context'] = JSON.stringify({ commits: result['commits'] })
-        } else if (isRecord(existingAutoContext)) {
-            result['auto_context'] = { ...existingAutoContext, commits: result['commits'] }
-        }
-        delete result['commits']
-    }
+    mergeCommitsIntoAutoContext(result)
 
     if (methodLower === undefined || !SKIP_BATCH_SCOPE_PROPAGATION_METHODS.has(methodLower)) {
         propagateBatchProjectNumber(result)

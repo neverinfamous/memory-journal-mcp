@@ -68,6 +68,7 @@ export async function cleanupStaleMetricsTempFiles(
     maxAgeMs = DEFAULT_STALE_TMP_AGE_MS,
     nowMs = Date.now()
 ): Promise<number> {
+    if (filePath.trim() === '') return 0
     const dir = dirname(filePath)
     const pattern = buildMetricsTempFilePattern(basename(filePath))
     let entries: string[]
@@ -111,12 +112,14 @@ export async function cleanupStaleMetricsTempFiles(
 
 /** Atomically writes metrics state to `filePath` with `0o600` permissions and symlink protection. */
 export async function writeMetricsSnapshotFile(filePath: string, state: string): Promise<void> {
+    if (filePath.trim() === '') {
+        throw new Error('Metrics snapshot filePath must be a non-empty path')
+    }
     await assertSafeMetricsTarget(filePath, true)
     const tmpPath = `${filePath}.${String(process.pid)}.${String(Date.now())}.${randomUUID().slice(0, 8)}.tmp`
     let attemptedTempWrite = false
     try {
         await fs.mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
-        attemptedTempWrite = true
         const fh = await fs.open(
             tmpPath,
             fsConstants.O_WRONLY |
@@ -125,6 +128,7 @@ export async function writeMetricsSnapshotFile(filePath: string, state: string):
                 (fsConstants.O_NOFOLLOW ?? 0),
             0o600
         )
+        attemptedTempWrite = true
         try {
             await fh.writeFile(state, 'utf8')
             if (process.platform !== 'win32') {
@@ -154,6 +158,9 @@ export async function writeMetricsSnapshotFile(filePath: string, state: string):
  * [INVARIANT] On Win32 (`O_NOFOLLOW === 0`), compares `lstat` pre-stat `dev`/`ino` against `fstat` post-open to guard against TOCTOU swaps.
  */
 export async function readMetricsSnapshotFile(filePath: string): Promise<string | undefined> {
+    if (filePath.trim() === '') {
+        throw new Error('Metrics snapshot filePath must be a non-empty path')
+    }
     await cleanupStaleMetricsTempFiles(filePath)
     let preStat: { dev: bigint; ino: bigint } | undefined
     if ((fsConstants.O_NOFOLLOW ?? 0) === 0) {

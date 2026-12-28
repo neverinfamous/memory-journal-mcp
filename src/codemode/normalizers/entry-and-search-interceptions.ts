@@ -106,19 +106,19 @@ function applyExactMatchSearchInterception(
     obj: Record<string, unknown>,
     options?: { deferTeamProjectCheck?: boolean }
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
-    if (obj['exact_match'] !== undefined) {
-        const isFuzzy = obj['exact_match'] === false
+    if (typeof obj['exact_match'] === 'boolean') {
+        const isFuzzy = !obj['exact_match']
         obj['fuzzy_match'] = isFuzzy
         if (methodName !== 'cross_team_search' && methodName !== 'crossTeamSearch') obj['auto_correct'] = isFuzzy
         if (
             !(
                 (methodName === 'search_entries' || methodName === 'searchEntries') &&
-                obj['exact_match'] === true
+                obj['exact_match']
             )
         ) {
             delete obj['exact_match']
         }
-    } else {
+    } else if (obj['exact_match'] === undefined) {
         if ('exact_match' in obj) delete obj['exact_match']
         if (obj['fuzzy_match'] === true && obj['auto_correct'] === undefined) {
             if (methodName !== 'cross_team_search' && methodName !== 'crossTeamSearch') obj['auto_correct'] = true

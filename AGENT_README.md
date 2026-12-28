@@ -182,7 +182,7 @@ memory-journal-mcp/
 │   ├── handlers/ (328 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (10 files)            # Prometheus metrics accumulator, exporter server (:9465), and token/latency helpers
-│   ├── server/ (32 files)                   # MCP server factory, briefing, and capability wiring
+│   ├── server/ (33 files)                   # MCP server factory, briefing, and capability wiring
 │   ├── transports/ (13 files)               # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (9 files)                     # Core journal, relationship, and protocol TypeScript types
 │   ├── utils/ (53 files)                    # Security, error formatting, token estimation, and path helpers
@@ -219,7 +219,7 @@ memory-journal-mcp/
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (7 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (316 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
+│   ├── unit/ (317 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test

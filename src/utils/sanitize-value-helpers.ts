@@ -17,10 +17,6 @@ export interface ScrubBudget {
     count: number
 }
 
-export function sliceForLogScrub(raw: string): string {
-    return raw.length > MAX_LOG_SCRUB_RAW_CHARS ? raw.slice(0, MAX_LOG_SCRUB_RAW_CHARS) : raw
-}
-
 /**
  * Redact secrets with a bounded lookahead margin past `maxOut` so credentials straddling
  * the truncation boundary are redacted before slicing to `maxOut`.

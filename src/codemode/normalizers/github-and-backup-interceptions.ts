@@ -399,10 +399,16 @@ function applyGithubInterceptions(
 
     const hasStateParam = leafEquals(methodName, STATE_PARAM_LEAVES)
     if (hasStateParam && obj['keep'] !== undefined && obj['state'] === undefined) {
-        if (obj['keep'] === true) obj['state'] = 'open'
-        else if (obj['keep'] === false) obj['state'] = 'closed'
-        else if (typeof obj['keep'] === 'string') obj['state'] = obj['keep']
-        delete obj['keep']
+        if (obj['keep'] === true) {
+            obj['state'] = 'open'
+            delete obj['keep']
+        } else if (obj['keep'] === false) {
+            obj['state'] = 'closed'
+            delete obj['keep']
+        } else if (typeof obj['keep'] === 'string') {
+            obj['state'] = obj['keep']
+            delete obj['keep']
+        }
     }
 
     mapKanbanAndMilestoneKeepAliases(methodName, obj)

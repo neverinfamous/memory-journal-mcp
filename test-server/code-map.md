@@ -116,6 +116,7 @@ src/
 │   │   │   ├── server-instructions-cache.ts # Memoized readOnlyHint & instruction generation helpers
 │   │   │   ├── call-interceptor.ts       # tools/call dispatch wrapper & error/telemetry hooks
 │   │   │   ├── call-interceptor-helpers.ts # Interceptor normalization & scope helpers
+│   │   │   ├── project-registry-fallback.ts # Fail-closed fallback `get_project` alias resolver
 │   │   │   ├── call-arg-normalizer.ts    # Pre-SDK argument normalization & alias coercion
 │   │   │   ├── call-arg-snake.ts         # Snake-case key normalization helpers for call args
 │   │   │   ├── call-unknown-fallback.ts  # Unknown-tool fallback dispatch helpers

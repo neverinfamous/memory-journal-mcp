@@ -81,7 +81,15 @@ export function getActiveEntryIds(
 ): Set<number> {
     const active = new Set<number>()
     if (ids.length === 0) return active
-    for (const { placeholders, params } of bucketInParams(ids, SCOPED_IN_PARAM_BUCKETS)) {
+    const seen = new Set<number>()
+    const validIds: number[] = []
+    for (const id of ids) {
+        if (!Number.isSafeInteger(id) || id <= 0 || seen.has(id)) continue
+        seen.add(id)
+        validIds.push(id)
+    }
+    if (validIds.length === 0) return active
+    for (const { placeholders, params } of bucketInParams(validIds, SCOPED_IN_PARAM_BUCKETS)) {
         const rows = context.db
             .prepare<unknown[], { id: number }>(
                 `SELECT id FROM memory_journal WHERE id IN (${placeholders}) AND deleted_at IS NULL`

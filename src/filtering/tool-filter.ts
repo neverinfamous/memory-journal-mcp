@@ -287,14 +287,6 @@ export function isReadonlyMetaActive(raw: string | undefined): boolean {
 }
 
 /**
- * Collect tool names explicitly re-included after the final `readonly`/`+readonly`/`-write`
- * token, taking subsequent `-<target>` exclusions into account.
- */
-export function getPostReadonlyIncludedTools(raw: string | undefined): Set<string> {
-    return new Set(getCachedReadonlyFilterState(raw, READONLY_FILTER_OPS).postIncluded)
-}
-
-/**
  * Registration, tools/list, and tools/call share this gate.
  * update_configuration and mj_execute_code stay available. Code Mode still
  * limits mj.* dispatch to readOnlyHint on its own, while explicit inclusions after

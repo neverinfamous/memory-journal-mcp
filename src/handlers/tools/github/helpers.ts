@@ -81,6 +81,15 @@ async function resolveScopeAndGithub(
         return githubScopeValidationError('workspace_id cannot be empty or whitespace.')
     }
     const slug = parseRepoSlug(inputRepo)
+    if (
+        inputOwner !== undefined &&
+        slug.owner !== undefined &&
+        inputOwner.trim().toLowerCase() !== slug.owner.toLowerCase()
+    ) {
+        return githubScopeValidationError(
+            `Repository "${inputRepo ?? ''}" belongs to owner "${slug.owner}", which conflicts with explicit owner "${inputOwner}".`
+        )
+    }
     const initialRepo = slug.repo ?? inputRepo
     const parsedOwner = inputOwner ?? slug.owner
 
