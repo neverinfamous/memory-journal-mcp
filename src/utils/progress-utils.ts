@@ -85,8 +85,7 @@ export async function sendProgress(
 
         await effectiveCtx.server.notification(notification)
     } catch (err: unknown) {
-        // Non-critical: progress notifications are best-effort
-        // Don't let notification failures break the operation
+        // Best-effort: progress notification failures must not break the operation.
         logger.debug('Progress notification delivery failed', {
             module: 'PROGRESS',
             error: err instanceof Error ? err.message : String(err),

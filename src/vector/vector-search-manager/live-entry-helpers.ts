@@ -106,7 +106,7 @@ export async function generateValidatedSingleEmbedding(opts: {
     if (opts.isDisposed()) throw new Error(DISPOSED_MANAGER_ERROR)
     const dims = opts.getDimensions()
     if (dims === null || dims <= 0) {
-        throw new Error('Vector search not initialized properly. Cannot rebuild index.')
+        throw new Error('Vector search not initialized properly. Cannot generate embedding.')
     }
     const hasCustom =
         typeof opts.hasCustomGenerator === 'function'

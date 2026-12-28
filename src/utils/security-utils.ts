@@ -128,7 +128,7 @@ const TOKEN_PATTERNS: readonly { pattern: RegExp; replacement: string }[] = [
     },
 ] as const
 
-// [INVARIANT]: sanitizeErrorForLogging() short-circuits on POTENTIAL_SECRET_RE;
+// [INVARIANT] sanitizeErrorForLogging() short-circuits on POTENTIAL_SECRET_RE;
 // keep it in sync with every pattern added to TOKEN_PATTERNS above.
 const POTENTIAL_SECRET_RE =
     /(?:gh[pousr]_|github_pat_|eyJ|xox[baprs]-|AKIA|ABIA|ACCA|ASIA|Authorization:\s+(?!\s*(?:(?:Bearer|Basic|token)\s+)?\[REDACTED\])|Bearer\s+(?!\s*\[REDACTED\])|Basic\s+(?!\s*\[REDACTED\])|(?<![A-Za-z0-9_-])--(?:(?:[a-z0-9]{1,32}[-_]){0,4}(?:auth[-_]?token|token|secret|password|passwd|passphrase|authorization|auth[-_]?header|api[-_]?key|apikey|webhook[-_]?(?:auth|url)|encryption[-_]?key|private[-_]?key|credential|cookie|bearer)|key)(?:=|\s+)(?!\s*["']?\[REDACTED\])|pragma\s+(?:re)?key\s*=(?!\s*["']?\[REDACTED\])|(?:https?|rediss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|amqps?|s?ftp|ssh):\/\/[^/\s:@]*:(?!\[REDACTED\]@)[^/\s@]+@)/i

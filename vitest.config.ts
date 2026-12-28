@@ -129,7 +129,7 @@ export default defineConfig({
                 extends: true,
                 test: {
                     name: 'benchmarks',
-                    // [BOUNDARY]: isolate: true + forks + maxWorkers: 1 prevent worker_threads/vm/SQLite contention across bench files;
+                    // [BOUNDARY] isolate: true + forks + maxWorkers: 1 prevent worker_threads/vm/SQLite contention across bench files;
                     // suppressExportGetterWarnings silences Vite SSR module-runner getter notices.
                     isolate: true,
                     pool: 'forks' as const,

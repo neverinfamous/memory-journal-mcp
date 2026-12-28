@@ -29,7 +29,6 @@ import { logger } from '../../../utils/logger.js'
 /** RRF tuning constant (standard value from Cormack et al. 2009) */
 const RRF_K = 60
 
-/** Over-fetch multiplier for each source before fusion */
 const OVERFETCH_MULTIPLIER = 2
 
 export interface RRFResult {

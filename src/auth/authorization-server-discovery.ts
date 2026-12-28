@@ -195,7 +195,6 @@ export class AuthorizationServerDiscovery {
             }
         }
 
-        // Validate issuer matches the expected URL
         // Per RFC 8414 §3.3, issuer MUST be identical to the authorization server URL
         const expectedIssuer = this.authServerUrl
         const actualIssuer = metadata.issuer.replace(/\/+$/, '')

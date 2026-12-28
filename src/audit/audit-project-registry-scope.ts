@@ -1,9 +1,9 @@
 /**
  * Project-registry named-call audit scope extraction helpers.
  *
- * [INTENT]: Isolates named-call workspace/project attribution extraction
+ * [INTENT] Isolates named-call workspace/project attribution extraction
  * for project-registry operations from `audit-line-parser.ts`.
- * [BOUNDARY]: Requires cross-alias agreement, case-insensitive `new_name`/`newName`
+ * [BOUNDARY] Requires cross-alias agreement, case-insensitive `new_name`/`newName`
  * equality, and fails closed as `{ kind: 'invalid' }` on overlong or forbidden keys.
  */
 
