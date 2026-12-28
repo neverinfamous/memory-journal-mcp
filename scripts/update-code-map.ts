@@ -267,7 +267,7 @@ function assertRegularDir(dirPath: string): void {
 }
 
 function readRegularFileNoFollow(filePath: string): string | null {
-    const preStat = fs.lstatSync(filePath, { throwIfNoEntry: false })
+    const preStat = fs.lstatSync(filePath, { throwIfNoEntry: false, bigint: true })
     if (preStat === undefined) return null
     if (preStat.isSymbolicLink() || !preStat.isFile()) {
         throw new Error(`Refusing to update symlink or non-regular file: ${filePath}`)
@@ -275,8 +275,12 @@ function readRegularFileNoFollow(filePath: string): string | null {
     const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
     const fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow)
     try {
-        const openedStat = fs.fstatSync(fd)
-        if (!openedStat.isFile() || openedStat.dev !== preStat.dev || openedStat.ino !== preStat.ino) {
+        const openedStat = fs.fstatSync(fd, { bigint: true })
+        if (
+            !openedStat.isFile() ||
+            openedStat.dev !== preStat.dev ||
+            openedStat.ino !== preStat.ino
+        ) {
             throw new Error(`File changed during open: ${filePath}`)
         }
         return fs.readFileSync(fd, 'utf-8')

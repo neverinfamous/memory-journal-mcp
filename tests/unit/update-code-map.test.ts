@@ -117,4 +117,14 @@ describe('scripts/update-code-map.ts', () => {
         const backticks = Array.from(truncated).filter((c) => c === '`').length
         expect(backticks % 2).toBe(0)
     })
+
+    it('uses bigint: true on both lstatSync and fstatSync in readRegularFileNoFollow for 64-bit inode TOCTOU safety', () => {
+        const scriptPath = path.resolve(import.meta.dirname, '../../scripts/update-code-map.ts')
+        const source = fs.readFileSync(scriptPath, 'utf-8')
+        const fnStart = source.indexOf('function readRegularFileNoFollow(')
+        expect(fnStart).toBeGreaterThan(-1)
+        const fnBody = source.slice(fnStart, source.indexOf('\nfunction ', fnStart + 1))
+        expect(fnBody).toMatch(/fs\.lstatSync\([^)]*bigint:\s*true/)
+        expect(fnBody).toMatch(/fs\.fstatSync\([^)]*bigint:\s*true/)
+    })
 })
