@@ -83,7 +83,7 @@ export async function getAllToolDefinitionsAsync(
             context.github ?? undefined,
             getRuntimeWrapperConfig(context.runtime),
             context.teamDb,
-            undefined
+            context.teamVectorManager
         )
         return tools
             .filter((t) => CANONICAL_TOOL_NAMES.has(t.name))

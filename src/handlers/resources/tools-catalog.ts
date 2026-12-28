@@ -51,7 +51,7 @@ async function handleToolsCatalogResource(uri: string, context: ResourceContext)
         throw new ProtocolError(ProtocolErrorCode.InternalError, formatHelpLoadErrorMessage(err))
     }
     const [{ getTools: getToolsFn }, { getRuntimeWrapperConfig: getRuntimeWrapperConfigFn }] = deps
-    const { db, vectorManager, github, teamDb, filterConfig } = context
+    const { db, vectorManager, github, teamDb, teamVectorManager, filterConfig } = context
 
     // Pass null for filterConfig to get ALL tools regardless of active filter.
     // Exclude unregistered hallucination-trap dummy tools from the catalog.
@@ -62,7 +62,7 @@ async function handleToolsCatalogResource(uri: string, context: ResourceContext)
         github ?? undefined,
         getRuntimeWrapperConfigFn(context.runtime),
         teamDb,
-        undefined
+        teamVectorManager
     ).filter((t) => CANONICAL_TOOL_NAMES.has(t.name))
 
     const activeFilterRaw = filterConfig?.raw ?? 'full'
