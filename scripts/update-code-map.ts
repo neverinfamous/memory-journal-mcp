@@ -285,6 +285,18 @@ function readRegularFileNoFollow(filePath: string): string | null {
     }
 }
 
+function cleanupTempFile(tmpPath: string): void {
+    try {
+        fs.unlinkSync(tmpPath)
+    } catch (unlinkErr: unknown) {
+        if (!isEnoentError(unlinkErr)) {
+            console.error(
+                `Failed to remove temp file ${tmpPath}: ${unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr)}`
+            )
+        }
+    }
+}
+
 // [SIDE-EFFECT] Atomically replaces filePath via 0o600 O_EXCL|O_NOFOLLOW sibling temp + renameSync (unlinking temp on failure).
 function writeFileAtomically(filePath: string, content: string): void {
     assertRegularDir(path.dirname(filePath))
@@ -303,15 +315,7 @@ function writeFileAtomically(filePath: string, content: string): void {
         }
         fs.renameSync(tmpPath, filePath)
     } catch (writeOrRenameErr: unknown) {
-        try {
-            fs.unlinkSync(tmpPath)
-        } catch (unlinkErr: unknown) {
-            if (!isEnoentError(unlinkErr)) {
-                console.error(
-                    `Failed to remove temp file ${tmpPath}: ${unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr)}`
-                )
-            }
-        }
+        cleanupTempFile(tmpPath)
         throw writeOrRenameErr
     }
 }

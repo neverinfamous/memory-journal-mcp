@@ -284,10 +284,32 @@ export async function readCodeMapPathAsync(root: string | null): Promise<string 
         if (isMissingPathError(error)) return null
         throw error
     }
-    const checks = await Promise.all(
+    const checks = await Promise.allSettled(
         CODE_MAP_CANDIDATES.map((relPath) => isSafeCodeMapCandidateAsync(canonicalRoot, relPath))
     )
-    return checks.find((p): p is NonNullable<typeof p> => p !== null) ?? null
+    let firstError: unknown
+    let hasError = false
+    for (let i = 0; i < checks.length; i++) {
+        const res = checks[i]
+        if (res === undefined) continue
+        if (res.status === 'fulfilled' && res.value !== null) {
+            return res.value
+        }
+        if (res.status === 'rejected') {
+            if (!hasError) {
+                hasError = true
+                firstError = res.reason
+            }
+            logger.debug('Briefing code-map candidate probe failed', {
+                module: 'BRIEFING',
+                operation: 'code-map-probe',
+                candidate: CODE_MAP_CANDIDATES[i],
+                error: res.reason instanceof Error ? res.reason.message : String(res.reason),
+            })
+        }
+    }
+    if (hasError) throw firstError
+    return null
 }
 
 async function readOpenedBoundedFileAsync(

@@ -298,9 +298,16 @@ function validateSubscriptionQueryParams(uri: string, baseUri: string): void {
         (baseUri === 'memory://help' || baseUri.startsWith('memory://help/') || baseUri === 'memory://tools') &&
         (uri.includes('?') || uri.includes('#'))
     ) {
+        const label = baseUri === 'memory://tools' ? 'memory://tools' : 'memory://help'
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            'memory://help resources do not accept query parameters or fragments'
+            `${label} resources do not accept query parameters or fragments`
+        )
+    }
+    if (uri.includes('#')) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            `${baseUri} resources do not accept URI fragments`
         )
     }
     if (!uri.includes('?')) return
