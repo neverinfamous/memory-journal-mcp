@@ -89,7 +89,7 @@ export function notInTagCteSql(alias: TagCteAlias, cteName: TagCteName): string 
                 )`
 }
 
-const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR (typeof(m.impact_score) IN ('integer', 'real') AND m.impact_score >= 0.7))`
+const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR (typeof(m.significance_type) = 'text' AND m.significance_type != '') OR (typeof(m.impact_score) IN ('integer', 'real') AND m.impact_score >= 0.7))`
 /**
  * [INVARIANT] Single shared high-signal predicate over alias `m` (`memory_journal`) used by both the
  * stale-anchor summary and the dirty-path pivot so the two briefing signals cannot drift apart.

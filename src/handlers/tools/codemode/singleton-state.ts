@@ -8,6 +8,7 @@ import type { RegistryOpsConfig } from '../../../codemode/api/types.js'
 import { isFilterEffectivelyReadOnly, isToolVisibleForFilter } from '../../../filtering/tool-filter.js'
 import { ConfigManager } from '../../../utils/config-manager.js'
 import {
+    deepFreezeProjectRegistry,
     filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
     parseAuditMatchersRecord,
@@ -177,7 +178,7 @@ function toProjectRegistryMap(
             ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
             ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
         }
-        rawMap[key] = Object.freeze(entry)
+        rawMap[key] = entry
     }
     const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     const filtered =
@@ -186,7 +187,7 @@ function toProjectRegistryMap(
             isNetwork,
             isNetwork ? (context.config?.allowedIoRoots ?? []) : undefined
         ) ?? rawMap
-    return Object.freeze(filtered)
+    return deepFreezeProjectRegistry(filtered)
 }
 
 function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {

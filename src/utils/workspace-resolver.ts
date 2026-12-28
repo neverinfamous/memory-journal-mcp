@@ -382,7 +382,8 @@ export function resolveAutoPruneScope(
         trimmedWs !== '' &&
         isForbiddenProjectKey(effDefaultWs)
     ) {
-        throw new ValidationError(`Invalid auto-prune defaultWorkspaceId '${trimmedWs}'`)
+        const safeWs = trimmedWs.replace(/[\p{Cc}\u2028\u2029]+/gu, '').slice(0, 64)
+        throw new ValidationError(`Invalid auto-prune defaultWorkspaceId '${safeWs}'`)
     }
     const concreteDefaultWs =
         trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined

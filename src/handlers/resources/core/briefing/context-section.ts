@@ -145,6 +145,17 @@ function createImportanceFilter(
     }
 }
 
+function resolveBriefingTargetWorkspace(
+    activeWorkspaceId: string | undefined,
+    defaultWorkspaceId: string | undefined
+): string {
+    const active = activeWorkspaceId?.trim()
+    if (active !== undefined && active !== '') return active
+    const configured = defaultWorkspaceId?.trim()
+    if (configured !== undefined && configured !== '') return configured
+    return 'default'
+}
+
 /**
  * [BOUNDARY] SQLite failures degrade the Journal row instead of failing the whole briefing.
  */
@@ -166,7 +177,7 @@ export function safeBuildJournalContext(
             totalEntries: 0,
             latestEntries: [],
             lastModified: new Date().toISOString(),
-            workspaceId: activeWorkspaceId ?? config.defaultWorkspaceId ?? 'default',
+            workspaceId: resolveBriefingTargetWorkspace(activeWorkspaceId, config.defaultWorkspaceId),
             mirrorCandidates: [],
         }
     }
@@ -372,7 +383,7 @@ export function buildJournalContext(
     projectNumber?: number | null,
     activeWorkspaceId?: string
 ): JournalContext {
-    const targetWs = activeWorkspaceId ?? config.defaultWorkspaceId ?? 'default'
+    const targetWs = resolveBriefingTargetWorkspace(activeWorkspaceId, config.defaultWorkspaceId)
     const scopedProject = typeof projectNumber === 'number' ? projectNumber : undefined
     const totalEntries =
         scopedProject !== undefined

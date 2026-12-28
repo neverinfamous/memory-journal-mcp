@@ -135,6 +135,7 @@ export function parseRawConfigFileWithContent(
     isYaml: boolean
 ): RawConfigFileReadResult {
     try {
+        assertSafeConfigAncestorDirsSync(path.resolve(configPath))
         const loaded = readSafeRegularConfigTextSync(configPath)
         if (loaded === undefined) {
             return { parsed: null, rawContent: undefined, missing: true }
@@ -216,6 +217,7 @@ export function persistDynamicConfigToFile(
     onProtectedNetworkScope?: (info: ProtectedNetworkDiskScopeInfo) => void,
     cliProjectRegistry?: Record<string, ProjectRegistryEntry>
 ): string {
+    assertSafeConfigAncestorDirsSync(path.resolve(configPath))
     const loaded = readSafeRegularConfigTextSync(configPath)
     if (loaded === undefined) {
         throw new Error('Configuration file not found')

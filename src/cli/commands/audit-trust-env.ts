@@ -332,6 +332,7 @@ export function parseEnvProjectRegistry(env: NodeJS.ProcessEnv = process.env): R
         return undefined
     }
     try {
+        assertJsonMaxDepth(raw)
         const parsed: unknown = JSON.parse(raw)
         if (!isRecord(parsed)) {
             process.stderr.write('Warning: ignoring non-object PROJECT_REGISTRY env JSON.\n')

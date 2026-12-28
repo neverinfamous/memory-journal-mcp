@@ -89,7 +89,10 @@ export async function verifyGitCommitShaAsync(
     const normalizedRoot = normalizeCacheRoot(cwd)
     const fastHead = await readLooseGitHeadOidAsync(cwd)
     if (lower.length === 40 && fastHead === lower) return lower
-    const verifyKey = fastHead !== '' ? `${normalizedRoot}\0${fastHead}\0${lower}\0${ceilingDir ?? ''}` : ''
+    const normalizedCeiling =
+        ceilingDir !== undefined && ceilingDir !== '' ? normalizeCacheRoot(ceilingDir) : ''
+    const verifyKey =
+        fastHead !== '' ? `${normalizedRoot}\0${fastHead}\0${lower}\0${normalizedCeiling}` : ''
     if (verifyKey !== '') {
         const cached = getBoundedLru(VERIFIED_COMMIT_SHA_CACHE, verifyKey)
         if (cached !== undefined) return cached
@@ -136,7 +139,9 @@ async function readGitTreeFilesAtShaAsync(
     if (!HEX_SHA_40_RE.test(sha)) {
         throw new ValidationError(`Git tree lookup requires a canonical 40-hex commit SHA, got '${sha}'.`)
     }
-    const cacheKey = `${normalizeCacheRoot(cwd)}\0${sha}`
+    const normalizedCeiling =
+        ceilingDir !== undefined && ceilingDir !== '' ? normalizeCacheRoot(ceilingDir) : ''
+    const cacheKey = `${normalizeCacheRoot(cwd)}\0${sha}\0${normalizedCeiling}`
     const hit = getBoundedLru(IMMUTABLE_TREE_CACHE, cacheKey)
     if (hit !== undefined) return hit
     const inflight = INFLIGHT_TREE_READS.get(cacheKey)
@@ -327,11 +332,16 @@ async function resolveCommitsAndHeadTreeAsync(
     entry: CachedCommitsEntry
     preloadedFastHeadTree: ReadonlySet<string> | undefined
 }> {
-    const commitsKey = fastHead !== '' ? `${normalizedRoot}\0${fastHead}\0${String(maxCommits)}` : ''
+    const normalizedCeiling =
+        ceilingDir !== undefined && ceilingDir !== '' ? normalizeCacheRoot(ceilingDir) : ''
+    const commitsKey =
+        fastHead !== ''
+            ? `${normalizedRoot}\0${fastHead}\0${String(maxCommits)}\0${normalizedCeiling}`
+            : ''
     const inflightKey =
         commitsKey !== ''
             ? commitsKey
-            : `${normalizedRoot}\0HEAD\0${String(maxCommits)}\0${ceilingDir ?? ''}`
+            : `${normalizedRoot}\0HEAD\0${String(maxCommits)}\0${normalizedCeiling}`
     const hit = commitsKey !== '' ? getBoundedLru(IMMUTABLE_COMMITS_CACHE, commitsKey) : undefined
     if (hit !== undefined) return { entry: hit, preloadedFastHeadTree: undefined }
     const [commitsSettled, headTreeSettled] = await Promise.allSettled([
@@ -349,7 +359,7 @@ async function resolveCommitsAndHeadTreeAsync(
         setBoundedLru(
             IMMUTABLE_COMMITS_CACHE,
             MAX_COMMITS_CACHE_ENTRIES,
-            `${normalizedRoot}\0${actualHead}\0${String(maxCommits)}`,
+            `${normalizedRoot}\0${actualHead}\0${String(maxCommits)}\0${normalizedCeiling}`,
             entry
         )
     }

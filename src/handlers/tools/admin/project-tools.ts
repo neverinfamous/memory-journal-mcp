@@ -11,7 +11,7 @@ import {
     validateOptionalAuditProfile, type RegistryKeyChange, type RegistryMap,
 } from './project-read-tools.js'
 import {
-    isForbiddenProjectKey, isValidProjectPath,
+    deepFreezeProjectRegistry, isForbiddenProjectKey, isValidProjectPath,
 } from '../../../utils/project-registry-guards.js'
 import {
     findCanonicalRegistryKey,
@@ -87,17 +87,18 @@ function saveConfig(
     }
     clearBriefingAssuranceCache()
     if (context?.config === undefined || effectiveRegistry === undefined) return
-    context.config.projectRegistry = effectiveRegistry
+    const frozenRegistry = deepFreezeProjectRegistry(effectiveRegistry)
+    context.config.projectRegistry = frozenRegistry
     applyDefaultsChange(context.config, change)
     if (context.config.briefingConfig !== undefined) {
-        context.config.briefingConfig.projectRegistry = effectiveRegistry
+        context.config.briefingConfig.projectRegistry = frozenRegistry
         applyDefaultsChange(context.config.briefingConfig, change)
     }
     const runtime = context.config.runtime
     syncActiveSessionAfterRegistryChange(runtime, change)
     syncManagerRegistry(
         runtime?.configManager,
-        effectiveRegistry,
+        frozenRegistry,
         change,
         diskConfig,
         diskDefaultsChanged

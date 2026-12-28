@@ -15,6 +15,39 @@ import {
 } from './config-manager-layers.js'
 import { deriveEffectiveConfig } from './config-manager-deriver.js'
 import { filterRegistryForNetworkTransport } from './project-registry-guards.js'
+import { createNullProtoRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
+
+function cloneAuditMatchers(
+    matchers: ProjectRegistryEntry['audit_matchers']
+): ProjectRegistryEntry['audit_matchers'] {
+    if (matchers === undefined) return undefined
+    const out = createNullProtoRecord<readonly string[]>()
+    for (const key in matchers) {
+        if (!Object.hasOwn(matchers, key) || PROTOTYPE_POLLUTION_KEYS.has(key)) continue
+        const prefixes = matchers[key]
+        if (prefixes !== undefined) out[key] = [...prefixes]
+    }
+    return out
+}
+
+export function cloneProjectRegistry(
+    registry: Record<string, ProjectRegistryEntry> | undefined
+): Record<string, ProjectRegistryEntry> | undefined {
+    if (registry === undefined) return undefined
+    const copy = createNullProtoRecord<ProjectRegistryEntry>()
+    for (const key in registry) {
+        if (!Object.hasOwn(registry, key) || PROTOTYPE_POLLUTION_KEYS.has(key)) continue
+        const entry = registry[key]
+        if (entry === undefined) continue
+        const auditMatchers = cloneAuditMatchers(entry.audit_matchers)
+        copy[key] = {
+            ...entry,
+            ...(entry.audit_profile !== undefined ? { audit_profile: [...entry.audit_profile] } : {}),
+            ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
+        }
+    }
+    return copy
+}
 
 export interface ProtectedNetworkDiskScopeInfo {
     protected: boolean
@@ -153,7 +186,9 @@ export function reduceExternalDiskWrite(state: ConfigState, params: ExternalDisk
         disk: { ...state.disk, unfilteredProjectRegistry: nextDiskReg, rawScope: nextDiskRawScope },
         runtime: {
             ...state.runtime,
-            runtimeVisibleRegistry: params.visibleRegistry,
+            runtimeVisibleRegistry:
+                cloneProjectRegistry(params.visibleRegistry) ??
+                createNullProtoRecord<ProjectRegistryEntry>(),
             omittedVisibleCliKeys: omittedKeys,
             omittedVisibleCliNumbers: omittedNums,
         },

@@ -266,8 +266,8 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     setRegistryFileCacheEntry(resolved, {
         mtimeMs: statMtimeMs,
         size: stat.size,
-        ino: preStat?.ino ?? stat.ino,
-        dev: preStat?.dev ?? stat.dev,
+        ino: stat.ino,
+        dev: stat.dev,
         checkedAtMs: now,
         parsed,
     })

@@ -89,7 +89,7 @@ export function groupRunsByKind(runs: readonly AuditRunRecord[]): Map<string, Au
 }
 
 // [INVARIANT] Matches exact `headTreeFiles` entries and directory prefixes against `snapshot.headTreeFiles`;
-// unmatched `queryPaths` absent from `HEAD` are dropped so callers score only tracked repository files.
+// unmatched `queryPaths` absent from `HEAD` are retained literally by `matchDirectoryPrefixes` so paths absent from `HEAD` still evaluate against ancestry runs.
 export function resolveTargetFiles(
     snapshot: GitAncestrySnapshot,
     queryPaths?: readonly string[]

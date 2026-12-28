@@ -21,6 +21,15 @@ import { deriveEffectiveConfig } from '../../src/utils/config-manager-deriver.js
 import { enforcePreHealingToolGuards } from '../../src/handlers/tools/call-guards.js'
 import { getRepoMapResourceDefinitions } from '../../src/handlers/resources/repo-map/index.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
+import { parseRawConfigFileWithContent } from '../../src/utils/config-manager-persist.js'
+import { reduceExternalDiskWrite } from '../../src/utils/config-manager-external-reducer.js'
+import { loadBriefingAuditAssuranceAsync } from '../../src/handlers/resources/core/briefing/audit-section.js'
+import {
+    buildJournalContext,
+    safeBuildJournalContext,
+} from '../../src/handlers/resources/core/briefing/context-section.js'
+import { resolveAutoPruneScope } from '../../src/utils/workspace-resolver.js'
+import { parseEnvProjectRegistry } from '../../src/cli/commands/audit-trust-env.js'
 import { ProtocolError } from '@modelcontextprotocol/server'
 import { createAuditInterceptor } from '../../src/audit/interceptor.js'
 import { requestContextStorage } from '../../src/utils/request-context.js'
@@ -373,6 +382,241 @@ describe('session-briefing fresh audit regression suite', () => {
             ).rejects.toThrow(ProtocolError)
         } finally {
             mgr.close()
+        }
+    })
+
+    it('handleUpdateProject deeply freezes context projectRegistry and briefingConfig projectRegistry', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-savecfg-freeze-'))
+        const repoDir = path.join(tmpRoot, 'alpha')
+        const cfgFile = path.join(tmpRoot, 'config.json')
+        fs.mkdirSync(repoDir, { recursive: true })
+        fs.writeFileSync(
+            cfgFile,
+            JSON.stringify({
+                projectRegistry: {
+                    alpha: {
+                        path: repoDir,
+                        project_number: 1,
+                        audit_profile: ['doc-audit'],
+                        audit_matchers: { 'doc-audit': ['docs'] },
+                    },
+                },
+            }),
+            'utf8'
+        )
+        const mgr = new ConfigManager(
+            {
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    projectRegistry: {
+                        alpha: {
+                            path: repoDir,
+                            project_number: 1,
+                            audit_profile: ['doc-audit'],
+                            audit_matchers: { 'doc-audit': ['docs'] },
+                        },
+                    },
+                },
+                toolFilterConfig: null,
+                rawToolFilter: undefined,
+                codemodeInternalFullAccess: false,
+            },
+            cfgFile,
+            {
+                rawToolFilter: undefined,
+                codemodeInternalFullAccess: undefined,
+                defaultWorkspaceId: undefined,
+                defaultProjectNumber: undefined,
+                projectRegistry: undefined,
+                registryAllowedRoots: [tmpRoot],
+            }
+        )
+        const ctx = {
+            db: {} as ToolContext['db'],
+            config: {
+                projectRegistry: {
+                    alpha: {
+                        path: repoDir,
+                        project_number: 1,
+                        audit_profile: ['doc-audit'],
+                        audit_matchers: { 'doc-audit': ['docs'] },
+                    },
+                },
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    projectRegistry: {
+                        alpha: {
+                            path: repoDir,
+                            project_number: 1,
+                            audit_profile: ['doc-audit'],
+                            audit_matchers: { 'doc-audit': ['docs'] },
+                        },
+                    },
+                },
+                runtime: { configManager: mgr },
+            },
+        } as unknown as ToolContext
+        try {
+            const updateTool = getProjectTools(ctx).find((t) => t.name === 'update_project')
+            expect(updateTool).toBeDefined()
+            const res = (await updateTool!.handler(
+                {
+                    name: 'alpha',
+                    audit_profile: ['doc-audit', 'cli-audit'],
+                    audit_matchers: { 'doc-audit': ['docs', 'README.md'] },
+                },
+                ctx
+            )) as { success?: boolean }
+            expect(res.success).toBe(true)
+            expect(Object.isFrozen(ctx.config!.projectRegistry)).toBe(true)
+            expect(Object.isFrozen(ctx.config!.projectRegistry!['alpha'])).toBe(true)
+            expect(Object.isFrozen(ctx.config!.projectRegistry!['alpha']?.audit_profile)).toBe(true)
+            expect(Object.isFrozen(ctx.config!.projectRegistry!['alpha']?.audit_matchers)).toBe(true)
+            expect(
+                Object.isFrozen(ctx.config!.projectRegistry!['alpha']?.audit_matchers?.['doc-audit'])
+            ).toBe(true)
+            expect(Object.isFrozen(ctx.config!.briefingConfig!.projectRegistry)).toBe(true)
+            expect(
+                Object.isFrozen(
+                    ctx.config!.briefingConfig!.projectRegistry!['alpha']?.audit_matchers?.[
+                        'doc-audit'
+                    ]
+                )
+            ).toBe(true)
+        } finally {
+            mgr.close()
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('loadBriefingAuditAssuranceAsync falls back to db_only when network repoRoot is outside allowedIoRoots', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-assurance-root-'))
+        const allowedDir = path.join(tmpRoot, 'allowed')
+        const outsideDir = path.join(tmpRoot, 'outside')
+        fs.mkdirSync(allowedDir, { recursive: true })
+        fs.mkdirSync(path.join(outsideDir, '.git'), { recursive: true })
+        try {
+            const dbStub = {
+                getDbPath: () => path.join(tmpRoot, 'test.db'),
+                getLatestAuditRunId: () => 1,
+                listAuditRuns: () => [
+                    {
+                        id: 1,
+                        workspaceId: 'outside',
+                        projectNumber: 1,
+                        auditKind: 'code-quality',
+                        tier: 'core',
+                        scopePaths: ['src'],
+                        headSha: 'a'.repeat(40),
+                        passCount: 1,
+                        outcome: 'passed',
+                        openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                        fixedCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                        createdAt: new Date().toISOString(),
+                    },
+                ],
+            } as unknown as Parameters<typeof loadBriefingAuditAssuranceAsync>[0]['db']
+            const res = await loadBriefingAuditAssuranceAsync({
+                db: dbStub,
+                workspaceId: 'outside',
+                repoRoot: outsideDir,
+                networkTransport: true,
+                config: { ...DEFAULT_BRIEFING_CONFIG, allowedIoRoots: [allowedDir] },
+            })
+            expect(res).toBeDefined()
+            expect(res?.mode).toBe('db_only')
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('buildJournalContext and safeBuildJournalContext trim whitespace-only defaultWorkspaceId to default', () => {
+        const getActiveEntryCount = vi.fn(() => 0)
+        const ctx = { db: { getActiveEntryCount } } as unknown as ResourceContext
+        const cfg = { ...DEFAULT_BRIEFING_CONFIG, defaultWorkspaceId: '   ' }
+        const built = buildJournalContext(ctx, cfg)
+        expect(built.workspaceId).toBe('default')
+        expect(getActiveEntryCount).toHaveBeenCalledWith('default')
+
+        const failingCtx = {
+            db: {
+                getActiveEntryCount: () => {
+                    throw new Error('boom')
+                },
+            },
+        } as unknown as ResourceContext
+        const degraded = safeBuildJournalContext(failingCtx, cfg)
+        expect(degraded.workspaceId).toBe('default')
+    })
+
+    it('reduceExternalDiskWrite clones visibleRegistry so caller mutations do not leak into state', () => {
+        const state = createInitialConfigState(
+            {
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+                toolFilterConfig: null,
+                rawToolFilter: undefined,
+                codemodeInternalFullAccess: false,
+            },
+            null,
+            {
+                rawToolFilter: undefined,
+                codemodeInternalFullAccess: undefined,
+                defaultWorkspaceId: undefined,
+                defaultProjectNumber: undefined,
+                projectRegistry: undefined,
+                registryAllowedRoots: undefined,
+            }
+        )
+        const visible: Record<string, ProjectRegistryEntry> = {
+            alpha: {
+                path: '/srv/alpha',
+                project_number: 1,
+                audit_profile: ['doc-audit'],
+                audit_matchers: { 'doc-audit': ['docs'] },
+            },
+        }
+        const next = reduceExternalDiskWrite(state, { visibleRegistry: visible })
+        visible['alpha']!.path = '/mutated'
+        visible['alpha']!.audit_profile!.push('cli-audit')
+        visible['alpha']!.audit_matchers!['doc-audit'] = ['mutated']
+        expect(next.runtime.runtimeVisibleRegistry?.['alpha']?.path).toBe('/srv/alpha')
+        expect(next.runtime.runtimeVisibleRegistry?.['alpha']?.audit_profile).toEqual(['doc-audit'])
+        expect(next.runtime.runtimeVisibleRegistry?.['alpha']?.audit_matchers?.['doc-audit']).toEqual([
+            'docs',
+        ])
+    })
+
+    it('resolveAutoPruneScope strips control characters from invalid defaultWorkspaceId errors', () => {
+        expect(() => resolveAutoPruneScope('__proto__\x1b\n', undefined, {})).toThrow(
+            "Invalid auto-prune defaultWorkspaceId '__proto__'"
+        )
+    })
+
+    it('parseEnvProjectRegistry rejects JSON exceeding max nesting depth', () => {
+        const nested = `${'{"a":'.repeat(70)}1${'}'.repeat(70)}`
+        const warnSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+        try {
+            const parsed = parseEnvProjectRegistry({ PROJECT_REGISTRY: nested })
+            expect(parsed).toBeUndefined()
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('maximum nesting depth'))
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('parseRawConfigFileWithContent rejects config paths behind an ancestor symlink', () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-cfg-ancestor-sym-'))
+        const realDir = path.join(tmpRoot, 'real')
+        const linkDir = path.join(tmpRoot, 'linked')
+        fs.mkdirSync(realDir, { recursive: true })
+        fs.writeFileSync(path.join(realDir, 'config.json'), JSON.stringify({}), 'utf8')
+        try {
+            fs.symlinkSync(realDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir')
+            expect(() =>
+                parseRawConfigFileWithContent(path.join(linkDir, 'config.json'), false)
+            ).toThrow(/symlink|could not be parsed/i)
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
         }
     })
 })
