@@ -277,10 +277,10 @@ async function drainIssueQueue(): Promise<void> {
             if (preStat !== undefined && (preStat.dev !== fhStat.dev || preStat.ino !== fhStat.ino)) {
                 return
             }
-            await fh.writeFile(batch, 'utf8')
             if (process.platform !== 'win32' && (Number(fhStat.mode) & 0o777) !== 0o600) {
                 await fh.chmod(0o600).catch(() => undefined)
             }
+            await fh.writeFile(batch, 'utf8')
         } finally {
             await fh.close().catch(() => undefined)
         }
