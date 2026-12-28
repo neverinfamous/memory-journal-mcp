@@ -9,6 +9,10 @@ import {
 import { AUDIT_PROFILE_SLUG_RE } from '../../utils/audit-profile-guards.js'
 import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import {
+    BIG_FOUR_CORE_AUDIT_SET,
+    KNOWN_DOMAIN_AUDIT_SET,
+} from '../../handlers/tools/audit-trust-weights.js'
+import {
     assertMonotonicOutcomeCounts,
     normalizeScopePathsList,
 } from '../../handlers/tools/audit-trust-paths.js'
@@ -150,6 +154,16 @@ export class AuditRunsManager {
         }
         if (!VALID_AUDIT_TIERS.has(input.tier)) {
             throw new ValidationError('tier must be one of core, supplementary, or domain.')
+        }
+        const expectedTier = BIG_FOUR_CORE_AUDIT_SET.has(trimmedAuditKind)
+            ? 'core'
+            : KNOWN_DOMAIN_AUDIT_SET.has(trimmedAuditKind)
+              ? 'domain'
+              : 'supplementary'
+        if (input.tier !== expectedTier) {
+            throw new ValidationError(
+                `tier "${input.tier}" does not match expected tier "${expectedTier}" for audit_kind "${trimmedAuditKind}".`
+            )
         }
         if (!VALID_AUDIT_OUTCOMES.has(input.outcome)) {
             throw new ValidationError(
@@ -300,7 +314,7 @@ export class AuditRunsManager {
         }
     }
 
-    // [BOUNDARY] Fails soft (returns null -> empty page) on invalid limit/offset/projectNumber/headSha; recordAuditRun throws ValidationError.
+    // [BOUNDARY] Fails soft (returns null -> empty page) on invalid limit/offset/projectNumber/headSha/since; recordAuditRun throws ValidationError.
     private buildListQuery(
         options?: ListAuditRunsOptions
     ): { limit: number; offset: number; whereSql: string; params: unknown[] } | null {

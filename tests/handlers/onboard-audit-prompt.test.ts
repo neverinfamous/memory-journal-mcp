@@ -48,7 +48,8 @@ describe('onboard-audit prompt', () => {
         expect(text).toContain('doc-audit')
         expect(text).toContain('maintainer PR only')
         expect(text).toContain('demo-repo')
-        expect(text).toContain("Only `'dynamic-test'`: `0.25 + 0.40 Big4 + 0.20 dynamic-test + 0.15 supp` (`0.40 + 0.35` when sole).")
+        expect(text).toContain("Neither (Mode 1, default for `['doc-audit']`): `0.25 + 0.55 Big4 + 0.20 / N`.")
+        expect(text).toContain("Only `'dynamic-test'` (Mode 2): `0.25 + 0.40 Big4 + 0.20 dynamic-test + 0.15 supp` (`0.40 + 0.35` when sole).")
     })
 
     it('renders the no-registry-change branch for Big Four core slugs', () => {

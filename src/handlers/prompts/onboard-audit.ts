@@ -129,10 +129,11 @@ Follow these steps sequentially to classify and onboard an audit kind into audit
    - **Big Four Core** (${coreList}): **No registry change** — call \`record_audit_run\` directly. Core slugs must **never** appear in \`audit_profile\` or \`audit_matchers\`.
    - **Built-in Domain** (${domainList}): Supported out of the box when listed in \`audit_profile\`.
      - *Default supplementary profile*: When omitted, defaults to ${defaultProfile}.
-     - *Tiered runtime weights* (\`dynamic-test > Big Four each > test-audit > supplementary\`):
-       - Only \`'dynamic-test'\`: \`0.25 + 0.40 Big4 + 0.20 dynamic-test + 0.15 supp\` (\`0.40 + 0.35\` when sole).
-       - Only \`'test-audit'\`: \`0.25 + 0.52 Big4 + 0.12 test-audit + 0.11 supp\` (\`0.61 + 0.14\` when sole).
-       - Both enabled: \`0.25 + 0.40 Big4 + 0.18 dynamic-test + 0.09 test-audit + 0.08 supp\` (\`0.44 + 0.22 + 0.09\` when \`N=2\`).
+     - *Tiered runtime weights* (strict ordering \`dynamic-test > Big Four each > test-audit > supplementary\` holds for Modes 3–4 and larger cardinalities; inverts in Mode 1 \`N=1\` and Mode 2 \`N=2\`):
+       - Neither (Mode 1, default for \`['doc-audit']\`): \`0.25 + 0.55 Big4 + 0.20 / N\`.
+       - Only \`'dynamic-test'\` (Mode 2): \`0.25 + 0.40 Big4 + 0.20 dynamic-test + 0.15 supp\` (\`0.40 + 0.35\` when sole).
+       - Only \`'test-audit'\` (Mode 3): \`0.25 + 0.52 Big4 + 0.12 test-audit + 0.11 supp\` (\`0.61 + 0.14\` when sole).
+       - Both enabled (Mode 4): \`0.25 + 0.40 Big4 + 0.18 dynamic-test + 0.09 test-audit + 0.08 supp\` (\`0.44 + 0.22 + 0.09\` when \`N=2\`).
      - *Opt-in exclusion*: \`'fuzz-test'\` stays excluded by default.
    - **Custom Supplementary**: Any other valid slug added to \`audit_profile\` with repo-relative path prefixes in \`audit_matchers\`.
 3. **Verify Real Paths & Matching Semantics**:
