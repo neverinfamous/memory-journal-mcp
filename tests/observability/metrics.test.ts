@@ -208,6 +208,16 @@ describe('MetricsAccumulator', () => {
             expect(sys.nodeVersion.startsWith('v')).toBe(true)
             expect(typeof sys.platform).toBe('string')
         })
+
+        it('clamps uptimeSeconds to 0 if wall-clock Date.now() moves backward', () => {
+            const originalNow = Date.now
+            Date.now = () => originalNow.call(Date) - 60_000
+            try {
+                expect(acc.getSystemMetrics().uptimeSeconds).toBe(0)
+            } finally {
+                Date.now = originalNow
+            }
+        })
     })
 
     describe('reset()', () => {

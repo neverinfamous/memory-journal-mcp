@@ -285,7 +285,7 @@ export class MetricsAccumulator {
     getSystemMetrics(): SystemMetrics {
         return {
             upSince: this.upSince,
-            uptimeSeconds: Math.round((Date.now() - this.startTime) / 1000),
+            uptimeSeconds: Math.max(0, Math.round((Date.now() - this.startTime) / 1000)),
             processMemoryMb: Math.round(process.memoryUsage.rss() / (1024 * 1024)),
             nodeVersion: process.version,
             platform: process.platform,

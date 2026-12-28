@@ -171,7 +171,7 @@ memory-journal-mcp/
 │   └── vendor-import-scanner.ts             # Lightweight comment/string-aware ESM module specifier scanner for sync-vendor
 ├── skills/ (68 files)                       # Bundled SEP-2640 agent skills (memory-journal-mcp, datadog, opentelemetry)
 ├── src/                                     # Memory Journal MCP Server TypeScript source
-│   ├── audit/ (18 files)                    # AuditInterceptor and JSONL audit log writers
+│   ├── audit/ (19 files)                    # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
 │   ├── cli/ (51 files)                      # CLI option parsing, config loading, and subcommands (serve, init, project, exec, admin, entry, search, io, visualize, analytics, session, commit)
 │   ├── codemode/ (99 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges

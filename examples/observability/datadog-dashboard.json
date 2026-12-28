@@ -714,7 +714,7 @@
             "query": {
               "data_source": "logs_stream",
               "indexes": [],
-              "query_string": "service:memory_journal_mcp (@success:false OR status:error OR log_type:agent_issues)",
+              "query_string": "source:memory_journal_mcp (@success:false OR status:error OR log_type:agent_issues)",
               "sort": {
                 "column": "timestamp",
                 "order": "desc"
@@ -836,7 +836,7 @@
             "query": {
               "data_source": "logs_stream",
               "indexes": [],
-              "query_string": "service:memory_journal_mcp log_type:mcp_audit",
+              "query_string": "source:memory_journal_mcp log_type:mcp_audit",
               "sort": {
                 "column": "timestamp",
                 "order": "desc"

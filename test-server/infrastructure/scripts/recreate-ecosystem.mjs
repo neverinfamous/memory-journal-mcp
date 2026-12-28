@@ -198,12 +198,14 @@ try {
                 input: installScript,
                 stdio: ['pipe', 'inherit', 'inherit'],
                 cwd: REPO_ROOT,
+                timeout: 30_000,
             });
         } else {
             execFileSync('bash', ['-s'], {
                 input: installScript,
                 stdio: ['pipe', 'inherit', 'inherit'],
                 cwd: REPO_ROOT,
+                timeout: 30_000,
             });
         }
     }

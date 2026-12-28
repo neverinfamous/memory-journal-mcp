@@ -109,7 +109,7 @@ function resolveMetricsServerConfig(
             ? options.authToken
             : undefined;
     const rawHost = process.env['MJ_METRICS_HOST']?.trim();
-    const host = rawHost !== undefined && rawHost !== '' ? rawHost : '127.0.0.1';
+    const host = rawHost !== undefined && rawHost !== '' ? rawHost.replace(/^\[|\]$/g, '') : '127.0.0.1';
     const isLoopbackBind = isLoopbackBindHost(host);
     if (!isLoopbackBind && authToken === undefined) {
         throw new Error(

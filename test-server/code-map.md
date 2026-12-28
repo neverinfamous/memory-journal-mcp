@@ -413,6 +413,7 @@ src/
 │   ├── audit-tool-scope.ts         # Tool-call memory:// URI extraction & URI-vs-arg audit scope reconciliation
 │   ├── audit-filter-helpers.ts     # Pre-compiled JSONL audit search filter matching
 │   ├── audit-line-parser.ts        # Safe JSONL audit line parsing helpers
+│   ├── audit-project-registry-scope.ts # Project-registry named-call audit scope extraction helpers
 │   ├── audit-prompt-codemode-scope.ts # MCP prompt dispatch & target/topic audit scope attribution
 │   ├── audit-query-helpers.ts      # JSONL audit parsing & workspace/project scope extraction
 │   ├── audit-uri-scope.ts          # memory:// URI path/query scope extraction & traversal checks

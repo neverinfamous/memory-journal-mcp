@@ -30,7 +30,7 @@ function sanitizeLabelName(name: string): string {
 }
 
 function formatSafeMetricValue(value: number): string {
-    return Number.isFinite(value) ? String(value) : '0'
+    return Number.isFinite(value) && value >= 0 ? String(value) : '0'
 }
 
 function formatMetric(name: string, value: number, labels?: Record<string, string>): string {

@@ -243,7 +243,7 @@ if (alloyInfo && alloyInfo.state === 'running') {
         let match;
         while ((match = metricRe.exec(alloyMetrics)) !== null) {
             const [, metricName, labels, rawValue] = match;
-            const pathMatch = labels.match(/path="([^"]+)"/);
+            const pathMatch = labels.match(/(?:^|,)path="([^"]+)"/);
             const val = Number(rawValue);
             if (!pathMatch || !Number.isFinite(val)) continue;
             if (metricName === 'loki_source_file_read_bytes_total') {
@@ -270,6 +270,11 @@ if (alloyInfo && alloyInfo.state === 'running') {
                 `✅ ${'Alloy Tailer'.padEnd(24)} : ${fileBytesByPath.size} file(s) synced (no 9p re-read loop)`
             );
         }
+    } else {
+        console.log(
+            `⚠️ ${'Alloy Tailer'.padEnd(24)} : Failed to query http://alloy:12345/metrics via mj-prometheus`
+        );
+        allUp = false;
     }
 }
 
@@ -343,6 +348,11 @@ if (ddInfo && ddInfo.state === 'running') {
         } else if (okChecks.length > 0) {
             console.log(`✅ ${'Datadog Integrations'.padEnd(24)} : ${okChecks.length} integration checks all OK`);
         }
+    } else {
+        console.log(
+            `⚠️ ${'Datadog Integrations'.padEnd(24)} : Failed to query mj-datadog-unified agent status`
+        );
+        allUp = false;
     }
 }
 
