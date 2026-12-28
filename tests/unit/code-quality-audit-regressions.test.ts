@@ -22,7 +22,7 @@ import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import type { ToolContext, ToolDefinition } from '../../src/types/index.js'
 import { z } from 'zod'
 import { enrichEntryRecord } from '../../src/codemode/api/cross-group-aliases.js'
-import { executeUpdateEntry } from '../../src/handlers/tools/admin/update-entry-tool.js'
+import { resolveUpdateScope } from '../../src/handlers/tools/admin/update-scope-helpers.js'
 
 afterEach(() => {
     vi.useRealTimers()
@@ -188,7 +188,7 @@ describe('code-quality audit regressions', () => {
         expect(matchesScopePaths(paths, 'src/b.ts')).toBe(true)
     })
 
-    it('H2: update_entry rejects wildcard * move with project_number against an unnumbered entry', async () => {
+    it('H2: resolveUpdateScope rejects wildcard * move with project_number against an unnumbered entry', () => {
         const db = {
             getEntryById: () => ({
                 id: 1,
@@ -199,27 +199,27 @@ describe('code-quality audit regressions', () => {
                 tags: [],
                 version: 1,
             }),
-            updateEntry: vi.fn(),
-        }
-        const ctx = {
-            db,
-            config: {
-                projectRegistry: {
-                    dest: { path: '/tmp/dest', project_number: 42 },
-                },
+        } as unknown as ToolContext['db']
+        const config = {
+            projectRegistry: {
+                dest: { path: '/tmp/dest', project_number: 42 },
             },
-        } as unknown as ToolContext
-        const res = (await executeUpdateEntry(
+        } as unknown as ToolContext['config']
+        const res = resolveUpdateScope(
             {
                 entry_id: 1,
                 workspace_id: '*',
                 project_number: 42,
                 target_workspace_id: 'dest',
             },
-            ctx
-        )) as Record<string, unknown>
-        expect(res['success']).toBe(false)
-        expect(res['code']).toBe('RESOURCE_NOT_FOUND')
-        expect(db.updateEntry).not.toHaveBeenCalled()
+            'dest',
+            db,
+            config
+        )
+        expect('errorResponse' in res).toBe(true)
+        if ('errorResponse' in res) {
+            expect(res.errorResponse['success']).toBe(false)
+            expect(res.errorResponse['code']).toBe('RESOURCE_NOT_FOUND')
+        }
     })
 })
