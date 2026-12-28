@@ -4,7 +4,7 @@ import {
     type InternalResourceDef,
     type ResourceContext,
 } from './shared.js'
-import { formatHelpLoadErrorMessage } from './help.js'
+import { formatHelpLoadErrorMessage } from './help-tool-loader.js'
 import type { getTools } from '../tools/index.js'
 import type { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
 import { TOOL_GROUPS } from '../../filtering/tool-constants.js'

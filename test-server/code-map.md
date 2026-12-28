@@ -128,7 +128,8 @@ src/
 │   ├── resource-query-registration.ts    # Query-parameterized resource registration helpers
 │   ├── subscription-manager.ts           # Real-time resource subscriptions and state management
 │   ├── auto-prune.ts                     # Importance-based data lifecycle on startup (archive → soft-delete → hard-delete)
-│   ├── registration.ts                   # Tool/resource/prompt registration logic
+│   ├── registration.ts                   # Resource registration logic and prompt re-export barrel
+│   ├── registration-prompts.ts           # Prompt registration, argsSchema caching, and scope wrapping
 ├── types/                                # Core TypeScript types (barrel: types/index.ts)
 │   ├── entities.ts                       # EntryType, SignificanceType, RelationshipType, JournalEntry, Tag, Relationship, Embedding
 │   ├── auto-context.ts                   # AutoContext & structured session/git metadata types
@@ -592,6 +593,7 @@ src/
     │   ├── insights.ts                   # Insights resources (digest, team-collaboration)
     │   ├── team.ts                       # Team resources (recent, statistics)
     │   ├── help.ts                       # Dynamic help resources (memory://help, memory://help/{group}, memory://help/audit/{lang}) with codemode rewriting
+    │   ├── help-tool-loader.ts           # Lazy tool-definition loader and stale-dist error formatter shared by help and tools-catalog
     │   ├── help-schema-params.ts         # Zod schema parameter extraction helpers for memory://help/{group}
     │   ├── templates.ts                  # Template resources (projects, issues, PRs, commits, milestones)
     │   ├── templates-kanban.ts           # Kanban board template resource (memory://kanban/{project_number})
@@ -649,6 +651,7 @@ src/
         ├── index.ts                      # Prompt registration barrel
         ├── workflow.ts                   # Workflow prompts (session-summary, team-session-summary, create/update-entry, project-setup)
         ├── workflow-helpers.ts           # Shared workflow prompt formatting helpers
+        ├── workflow-scope-helpers.ts     # Workflow prompt scope, attribution, and team RBAC helpers
         ├── workflow-maintenance-prompts.ts # Maintenance & project-setup workflow prompt definitions
         ├── workflow-prompt-builders.ts   # Workflow prompt message assembly helpers
         ├── load-briefing.ts              # load-briefing prompt handler
@@ -662,6 +665,7 @@ src/
         ├── adversarial-code-quality.ts   # adversarial-audit-code-quality prompt definition
         ├── adversarial-comments.ts       # adversarial-audit-comments prompt definition
         ├── adversarial-helpers.ts        # Adversarial prompt shared helpers
+        ├── adversarial-protocol-guidance.ts # Portable read-only subagent protocol guidance builder
         ├── adversarial-performance.ts    # adversarial-audit-performance prompt definition
         ├── adversarial-plan-review.ts    # adversarial-plan-review prompt definition
         ├── adversarial-scan-snippets.ts  # Shared polyglot SCAN_OK / COMPLEXITY_OK / COMMENT_SCAN_OK snippets
@@ -670,6 +674,7 @@ src/
         ├── maintain-code-map.ts          # maintain-code-map archetype-adaptive architecture code-map prompt
         ├── language-profiles/            # Modular language audit profiles (index.ts, types.ts, typescript.ts, python.ts, powershell.ts, go.ts, rust.ts)
         ├── optimizer.ts                  # Optimizer prompt (optimize-journal with full/autoRun NREM consolidation mode)
+        ├── optimizer-args.ts             # Argument schema, parser, and scope resolution for optimize-journal
         ├── optimizer-snippets.ts         # Reusable SQL/Code Mode snippets for optimize-journal
         ├── optimizer-workflow-sections.ts # Static workflow, quality-standard, and script sections for optimize-journal
         └── cms-supervisor.ts             # REM Meta-Cognitive Supervisor prompt (cms-rem-supervisor)

@@ -4,8 +4,8 @@ import path from 'node:path'
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import { getPrompt } from '../../src/handlers/prompts/index.js'
-import { buildAuditLanguageSection, preprocessAuditLanguage, resolveConcreteAuditLanguage } from '../../src/handlers/prompts/language-profiles/index.js'
+import { getPrompt, getPrompts } from '../../src/handlers/prompts/index.js'
+import { CONCRETE_AUDIT_LANGUAGES, buildAuditLanguageSection, preprocessAuditLanguage, resolveConcreteAuditLanguage } from '../../src/handlers/prompts/language-profiles/index.js'
 import { getProjectRegistryHint } from '../../src/handlers/prompts/workflow-helpers.js'
 import {
     buildOptimizeStandardsAndScripts as buildStandardsFromReexport,
@@ -18,7 +18,8 @@ import {
 } from '../../src/handlers/prompts/optimizer-workflow-sections.js'
 import { sanitizeErrorEchoToken } from '../../src/handlers/resources/fencing-helpers.js'
 import { buildPriorAuditSection, planReviewArgsSchema } from '../../src/handlers/prompts/adversarial-helpers.js'
-import { readResource } from '../../src/handlers/resources/index.js'
+import { getBaseUri, RESOURCE_URI_ALIASES } from '../../src/handlers/resources/uri-and-fencing.js'
+import { getResources, getTemplateRegex, readResource } from '../../src/handlers/resources/index.js'
 import { ValidationError } from '../../src/types/errors.js'
 
 describe('prompt-resource-audit regression fixes', () => {
@@ -381,6 +382,69 @@ describe('prompt-resource-audit regression fixes', () => {
             expect(resolveConcreteAuditLanguage(key)).toBeUndefined()
             expect(() => buildAuditLanguageSection('code-quality', key as never, undefined)).toThrow()
             expect(() => buildAuditLanguageSection(key as never, 'typescript', undefined)).toThrow()
+        }
+    })
+
+    it('verifies every memory:// URI rendered by registered prompts matches a static resource, alias, or template', async () => {
+        const teamDb = new DatabaseAdapter(path.join(tempDir, 'team-uri-inv.db'))
+        await teamDb.initialize()
+        try {
+            const resources = getResources()
+            const staticUris = new Set(resources.filter((r) => !r.uri.includes('{')).map((r) => r.uri))
+            const templateRegexes = resources
+                .filter((r) => r.uri.includes('{'))
+                .map((r) => getTemplateRegex(r.uri))
+            const aliasUris = new Set(Object.keys(RESOURCE_URI_ALIASES))
+
+            const uriRe = /memory:\/\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%{}-]+/g
+            const checkedUris = new Set<string>()
+            const unmatched: string[] = []
+
+            const matchesRegistry = (rawUri: string): boolean => {
+                const base = getBaseUri(rawUri)
+                if (staticUris.has(base) || aliasUris.has(base)) return true
+                // Normalize RFC 6570 `{var}` / `{+var}` and `<placeholder>` tokens for template matching.
+                const sample = base
+                    .replace(/\{[^}]+\}/g, 'sample')
+                    .replace(/<[^>]+>/g, 'sample')
+                const trimmedSlash = sample.endsWith('/') ? sample.slice(0, -1) : sample
+                if (staticUris.has(trimmedSlash) || aliasUris.has(trimmedSlash)) return true
+                return templateRegexes.some((re) => re.test(sample) || re.test(trimmedSlash))
+            }
+
+            const prompts = getPrompts()
+            for (const p of prompts) {
+                const baseArgs: Record<string, string> = {}
+                if (p.arguments) {
+                    for (const a of p.arguments) {
+                        if (a.required) {
+                            baseArgs[a.name] = a.name.includes('number') || a.name.includes('id') ? '1' : 'sample'
+                        }
+                    }
+                }
+                const variants: Record<string, string>[] =
+                    p.arguments?.some((a) => a.name === 'language') === true
+                        ? CONCRETE_AUDIT_LANGUAGES.map((lang) => ({ ...baseArgs, language: lang }))
+                        : [baseArgs]
+                for (const args of variants) {
+                    const res = await getPrompt(p.name, args, db, teamDb)
+                    for (const msg of res.messages) {
+                        const text = msg.content.text
+                        for (const match of text.matchAll(uriRe)) {
+                            const cleaned = match[0].replace(/[.,;:!?)'"`]+$/, '')
+                            checkedUris.add(cleaned)
+                            if (!matchesRegistry(cleaned)) {
+                                unmatched.push(`${p.name}: ${cleaned}`)
+                            }
+                        }
+                    }
+                }
+            }
+
+            expect(checkedUris.size).toBeGreaterThan(0)
+            expect(unmatched).toEqual([])
+        } finally {
+            teamDb.close()
         }
     })
 })

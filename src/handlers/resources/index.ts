@@ -57,7 +57,7 @@ import {
 
 const templateRegexCache = new Map<string, RegExp>()
 
-function getTemplateRegex(uriTemplate: string): RegExp {
+export function getTemplateRegex(uriTemplate: string): RegExp {
     let regex = templateRegexCache.get(uriTemplate)
     if (regex === undefined) {
         const escapedUri = uriTemplate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

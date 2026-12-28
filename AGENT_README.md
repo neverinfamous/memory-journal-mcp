@@ -179,10 +179,10 @@ memory-journal-mcp/
 │   ├── database/ (124 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (22 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (324 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (328 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (10 files)            # Prometheus metrics accumulator, exporter server (:9465), and token/latency helpers
-│   ├── server/ (31 files)                   # MCP server factory, briefing, and capability wiring
+│   ├── server/ (32 files)                   # MCP server factory, briefing, and capability wiring
 │   ├── transports/ (13 files)               # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (9 files)                     # Core journal, relationship, and protocol TypeScript types
 │   ├── utils/ (53 files)                    # Security, error formatting, token estimation, and path helpers
