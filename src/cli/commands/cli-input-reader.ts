@@ -67,8 +67,8 @@ export function assertSyntacticallySafeCliPath(trimmedPath: string, flagName: st
 const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
 
 /**
- * Read a CLI input file safely with Win32 UNC/ADS/device checks, symlink rejection (`lstatSync` +
- * `O_NOFOLLOW`), regular-file verification, and a strict byte limit.
+ * [BOUNDARY] Read a CLI input file safely with Win32 UNC/ADS/device checks, ancestor symlink rejection,
+ * `lstatSync` + `O_NOFOLLOW` + `O_NONBLOCK` + `dev`/`ino` identity verification, and a strict byte limit.
  */
 export function readBoundedCliInputFile(
     rawPath: string,

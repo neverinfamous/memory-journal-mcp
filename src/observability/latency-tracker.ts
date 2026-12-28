@@ -128,7 +128,7 @@ export class LatencyTracker {
             }
         }
 
-        // Evict oldest sample in O(1) via ring buffer if window exceeded
+        // Evict oldest sample from ring buffer in O(1); sorted-window shift below is O(n).
         if (entry.sorted.length >= this.maxSamplesPerTool) {
             const oldest = entry.insertionOrder[entry.head]
             entry.insertionOrder[entry.head] = durationMs

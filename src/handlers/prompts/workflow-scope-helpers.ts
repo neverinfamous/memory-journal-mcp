@@ -1,8 +1,7 @@
 /**
  * Scope, Attribution & Team RBAC Helpers for Workflow Prompts
  *
- * [BOUNDARY] Extracted from `workflow-helpers.ts` as a leaf module so both
- * files stay well below the 450-line watch list.
+ * [BOUNDARY] Leaf module enforcing scope, attribution, and team RBAC for workflow prompts.
  */
 
 import type { IDatabaseAdapter, TeamRole } from '../../database/core/interfaces.js'

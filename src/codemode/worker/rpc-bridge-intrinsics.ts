@@ -29,6 +29,7 @@ export const mapSizeDesc = Object.getOwnPropertyDescriptor(Map.prototype, 'size'
 export const setSizeDesc = Object.getOwnPropertyDescriptor(Set.prototype, 'size')
 export const regExpSourceDesc = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')
 
+// [BOUNDARY] Cached intrinsic prototype getters prevent spoofed getters on untrusted VM objects from bypassing RPC size/budget checks.
 export function readIntrinsicSlotNumber(
     target: object,
     desc: PropertyDescriptor | undefined,

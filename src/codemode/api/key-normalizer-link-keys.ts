@@ -48,6 +48,7 @@ function sameConfigSlotValue(a: unknown, b: unknown): boolean {
     return true
 }
 
+// [INVARIANT] Tri-state: 'keep-camel' preserves conflicting defined camel aliases for strict Zod fail-closed checks; 'skip-camel' drops matching/undefined aliases; 'none' falls through. Maps project_id -> project_number and workspace -> workspace_id.
 export function shouldPreserveConflictingCamelAlias(
     key: string,
     snakeKey: string,

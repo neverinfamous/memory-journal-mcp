@@ -240,7 +240,7 @@ function buildBriefingLoadErrorResponse(
     }
 }
 
-// [SIDE-EFFECT] Invoking load-briefing with explicit `projects` mutates the active session project pin via setActiveSessionProject(resolvedUris[0]).
+// [SIDE-EFFECT] Invoking load-briefing with explicit `projects` mutates the active session project pin via setActiveSessionProject(primaryKey, primaryProjNum ?? null, runtime) for resolvedUris[0].
 function handleLoadBriefingPrompt(
     args: Record<string, string> | undefined,
     briefingConfig?: BriefingConfig,

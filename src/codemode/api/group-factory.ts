@@ -40,7 +40,6 @@ import { isCrossRealmError } from '../../utils/sanitize-value-helpers.js'
 export function toolNameToMethodName(toolName: string, groupName: string): string {
     let name = toolName
 
-    // For groups not in KEEP_PREFIX_GROUPS, strip the group prefix
     if (!KEEP_PREFIX_GROUPS.has(groupName)) {
         const groupPrefix = GROUP_PREFIX_MAP[groupName] ?? ''
         if (groupPrefix && name.startsWith(groupPrefix)) {

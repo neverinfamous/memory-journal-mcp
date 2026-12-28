@@ -60,6 +60,7 @@ export interface PreparedStatementShim {
     safeIntegers: () => PreparedStatementShim
 }
 
+// [BOUNDARY] Routes hallucinated `db.prepare(sql)` strictly through `parseSqlStatement` + null-prototype `ACTION_TARGETS`; fails closed on unmapped SQL without executing SQLite directly.
 export function createPreparedStatementShim(
     sql: string,
     shimMj: Record<string, unknown>

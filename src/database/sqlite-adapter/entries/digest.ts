@@ -21,8 +21,6 @@ export {
     type TopImportanceEntry,
 } from './digest-schema.js'
 
-// Digest Computation
-
 /** Days after which a project is considered stale */
 const STALE_PROJECT_THRESHOLD_DAYS = 14
 /** Max SQL characters fetched for top-importance entry preview extraction */

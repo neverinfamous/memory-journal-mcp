@@ -150,7 +150,7 @@ function fenceTeamRecentEntry(e: JournalEntry, rawAuthor: string | null): Record
 }
 
 function handleTeamRecentResource(uri: string, context: ResourceContext): ResourceResult {
-    // [ORDERING] Reject unknown/duplicate query params before unconfigured-DB early returns.
+    // [INVARIANT] Reject unknown/duplicate query params before unconfigured-DB early returns.
     parseAllowedResourceQuery(uri, EMPTY_TEAM_RESOURCE_QUERY_KEYS, 'memory://team/recent')
     if (!context.teamDb) {
         throw new ProtocolError(
@@ -196,7 +196,7 @@ function handleTeamRecentResource(uri: string, context: ResourceContext): Resour
 }
 
 function handleTeamStatisticsResource(uri: string, context: ResourceContext): ResourceResult {
-    // [ORDERING] Reject unknown/duplicate query params before unconfigured-DB early returns.
+    // [INVARIANT] Reject unknown/duplicate query params before unconfigured-DB early returns.
     parseAllowedResourceQuery(uri, EMPTY_TEAM_RESOURCE_QUERY_KEYS, 'memory://team/statistics')
     if (!context.teamDb) {
         throw new ProtocolError(

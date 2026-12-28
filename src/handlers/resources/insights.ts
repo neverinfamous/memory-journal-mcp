@@ -103,6 +103,7 @@ export const digestInsightsResource: InternalResourceDef = {
     },
 }
 
+// [BOUNDARY] Runs `enforceTeamResourceRbac` before requiring `project_number` when `wsId === '*'` or a registry is active; sanitizes contributor authors via `sanitizeAuthor`.
 export const teamCollaborationResource: InternalResourceDef = {
     uri: 'memory://insights/team-collaboration',
     name: 'Team Collaboration Matrix',

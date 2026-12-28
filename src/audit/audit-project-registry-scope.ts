@@ -1,9 +1,8 @@
 /**
  * Project-registry named-call audit scope extraction helpers.
  *
- * [INTENT]: Isolated from `audit-line-parser.ts` to keep both modules well below
- * the 470-line proactive split threshold while preserving exact named-call
- * workspace/project attribution semantics.
+ * [INTENT]: Isolates named-call workspace/project attribution extraction
+ * for project-registry operations from `audit-line-parser.ts`.
  * [BOUNDARY]: Requires cross-alias agreement, case-insensitive `new_name`/`newName`
  * equality, and propagates `overlong` flags for downstream audit clamping.
  */

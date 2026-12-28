@@ -177,7 +177,7 @@ export function preprocessTeamUnlinkEntries(val: unknown): unknown {
     return cloned ?? val
 }
 
-/** Preprocessor for TeamVisualizeRelationshipsSchema: coerces and clamps `limit` (1-500), normalizes `format`, and canonicalizes `relationship_type` aliases while preserving unknown keys for `.strict()`. */
+/** Preprocessor for TeamVisualizeRelationshipsSchema: coerces positive-int `limit` strings and caps upper bound at 500, normalizes `format`, and canonicalizes `relationship_type` aliases while preserving unknown keys for `.strict()`. */
 export function preprocessTeamVisualizeRelationships(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val

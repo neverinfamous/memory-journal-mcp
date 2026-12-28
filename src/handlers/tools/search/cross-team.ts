@@ -33,7 +33,7 @@ import { logger } from '../../../utils/logger.js'
 
 export { CrossTeamSearchSchema, CrossTeamSearchSchemaMcp, CrossTeamSearchOutputSchema }
 
-// Module-level cache for lazily initialized team DB adapters, keyed by label and verified by resolved path.
+// [SIDE-EFFECT] Module-level cache of lazy team DB adapters keyed by label; closes synchronously on path change, coalesces in-flight opens by `${label}\0${dbPath}`, and requires `closeCrossTeamAdapters()` on shutdown.
 const adapterCache = new Map<string, { path: string; adapter: IDatabaseAdapter }>()
 const initPromises = new Map<string, Promise<IDatabaseAdapter>>()
 

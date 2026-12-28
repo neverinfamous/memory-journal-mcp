@@ -168,7 +168,6 @@ export function findFuzzyMatches(token: string, vocabulary: string[], maxDistanc
     const matches: { match: string; distance: number }[] = []
 
     for (const word of vocabulary) {
-        // Quick length filter to avoid unnecessary distance calculations
         if (Math.abs(word.length - t.length) > maxDistance) continue
 
         const dist = levenshteinDistance(t, word, maxDistance)
@@ -203,7 +202,6 @@ export function expandFuzzyQuery(query: string, vocabulary: string[], autoCorrec
         const matches = findFuzzyMatches(token, vocabulary)
         
         if (matches.length > 0) {
-            // High confidence correction (distance 1)
             const bestMatch = matches[0]
             if (bestMatch && autoCorrect && bestMatch.distance <= 1) {
                 newTokens.push(bestMatch.match)

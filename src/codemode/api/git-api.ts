@@ -60,6 +60,7 @@ const GIT_METHODS: ReadonlySet<string> = new Set([
     'analyzeCommitPatterns',
 ])
 
+// [BOUNDARY] Runs first in `applyArgInterceptions`, rejecting unsupported `range`/`stats`/`include_files`/search-query flags early with autonomous-healing errors.
 export function applyGitInterceptions(
     methodName: string,
     args: unknown[]

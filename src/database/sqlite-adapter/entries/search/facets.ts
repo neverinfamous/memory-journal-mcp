@@ -86,6 +86,10 @@ function tryFtsTableFacetQuery(
     return hasFacetHits(combined) ? formatCombinedFacetRows(combined) : null
 }
 
+/**
+ * [BOUNDARY] Throws `ValidationError` when `queryStr.length > 500`, returns empty facets for invalid `projectNumber`,
+ * and falls back only on `isFts5QueryError` (other DB errors propagate).
+ */
 export function getSearchFacets(
     context: EntriesSharedContext,
     queryStr: string,

@@ -1,3 +1,7 @@
+/**
+ * [BOUNDARY] Fails closed on `> 255`-char, forbidden-key, or invalid-path-segment `{+repo}` values,
+ * and fences untrusted GitHub milestone fields (`title`, `description`, `creator`).
+ */
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_MILESTONE } from '../../constants/icons.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'

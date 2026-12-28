@@ -140,7 +140,7 @@ export function probeMatchingTeamEntries(
 }
 
 /**
- * Authorize team-DB merging on personal search tools:
+ * [BOUNDARY] Authorize team-DB merging on personal search tools:
  * - Explicit `include_team: true` enforces tool filter, scoped project_number, OAuth team scope, and Team RBAC.
  * - Defaulted `include_team` silently drops team results when unauthorized or unscoped so personal searches still work.
  */

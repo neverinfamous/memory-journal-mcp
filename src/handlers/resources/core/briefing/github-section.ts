@@ -45,7 +45,7 @@ export interface BriefingGitHub {
     openPRs: number
     /** `openIssues` is a lower bound (page hit `issueCount`); render as `N+ open`. */
     openIssuesCapped?: boolean | undefined
-    /** `openPRs` is a lower bound (page hit its fetch limit); render as `N+ open`. */
+    /** `openPRs` is a lower bound (page hit its fetch limit); appends `+` to `open`, `merged`, and `closed` PR summary counts. */
     openPRsCapped?: boolean | undefined
     milestones: { title: string; progress: string; dueOn: string | null }[]
     insights?:

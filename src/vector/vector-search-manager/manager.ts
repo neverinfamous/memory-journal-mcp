@@ -185,7 +185,6 @@ export class VectorSearchManager {
         )
     }
 
-    /** Generate an embedding for text. */
     public generateEmbedding(
         text: string,
         options?: { bypassQueryCache?: boolean }
@@ -364,7 +363,6 @@ export class VectorSearchManager {
         return isEmbeddingFormatVersionStale(this.dbAdapter)
     }
 
-    /** Helper to get vector search statistics */
     public getStats(): VectorStatsSnapshot {
         return collectVectorStatsSnapshot(
             this.dbAdapter,

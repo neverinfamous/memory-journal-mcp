@@ -40,6 +40,7 @@ function resolveCandidateWithHint(baseRoot: string, libConfig: VendorManifestLib
   return undefined;
 }
 
+// [BOUNDARY] Lookup order: --upstream-root > VENDOR_UPSTREAM_<LIB> > VENDOR_UPSTREAM_ROOT > ../<upstreamHint> > sorted ../ scan, with resolveSafeUpstreamHint containment.
 function resolveUpstreamRootForLib(
   cwd: string,
   lib: string,

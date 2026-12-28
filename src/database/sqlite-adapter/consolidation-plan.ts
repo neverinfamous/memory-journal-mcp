@@ -1,5 +1,5 @@
 /**
- * Deterministic read-only NREM consolidation planner & shared `audit_runs` ledger integrity check.
+ * Deterministic read-only NREM consolidation planner (re-exports `checkAuditLedgerAnomalies` from `consolidation-audit-ledger.ts`).
  *
  * [INVARIANT] Never emits `projectRegistry[ws].path` or local filesystem paths in output payloads.
  * [INVARIANT] Table-qualifies `memory_journal.id` inside correlated `NOT EXISTS` subqueries.

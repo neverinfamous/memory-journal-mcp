@@ -274,7 +274,7 @@ export class CodeModeSecurityManager {
             try {
                 actualBytes = v8.serialize(result).length
             } catch {
-                // Fallback to safe JSON serialization if v8 encounters uncloneable data or cyclic references.
+                // Fallback to safe JSON serialization if v8 encounters uncloneable values (e.g. functions, symbols, proxies).
                 const ancestors: object[] = []
                 actualBytes = Buffer.byteLength(
                     JSON.stringify(result, function (this: unknown, _key: string, value: unknown): unknown {

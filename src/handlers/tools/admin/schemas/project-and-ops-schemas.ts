@@ -4,6 +4,11 @@ import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
 
+/**
+ * [BOUNDARY] Bypasses alias normalization when `agentHealing === false`; otherwise promotes
+ * `start_date`/`end_date` -> `date_range`, `action`/`query`/`q`/`tool` -> `tool_name`, `success` -> `status`,
+ * and `target_user` -> `user` only when the canonical key is `undefined`, deleting promoted aliases.
+ */
 function preprocessSearchAuditLog(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val

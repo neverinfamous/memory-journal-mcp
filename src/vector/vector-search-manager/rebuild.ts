@@ -54,7 +54,7 @@ function shouldSkipEntry(
         return existingVectorIds.has(entry.id)
     }
 
-    // Check if already indexed unless forced or vector table is known empty
+    // Fallback single-entry lookup when batch getExistingVectorIds is unavailable.
     try {
         return Boolean(dbAdapter.getVector(entry.id))
     } catch (err) {

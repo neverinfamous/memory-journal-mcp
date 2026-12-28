@@ -1,8 +1,7 @@
 /**
  * MCP Server Prompt Registration Helpers
  *
- * [BOUNDARY] Extracted from `registration.ts` to keep both modules well below
- * the 450-line ceiling with zero back-imports to `registration.ts`.
+ * [BOUNDARY] Isolated prompt registration leaf with zero back-imports to `registration.ts`.
  */
 
 import type { GetPromptResult, McpServer } from '@modelcontextprotocol/server'

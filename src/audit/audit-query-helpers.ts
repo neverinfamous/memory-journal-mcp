@@ -76,6 +76,10 @@ export interface AuditScopeMetadata {
     projectNumber?: number | undefined
 }
 
+/**
+ * [INVARIANT] `explicitWildcardWorkspace` drops `workspaceId` while keeping `projectNumber`;
+ * `runtime === null` suppresses session fallback; `workspaceId` fallback requires matching `projectNumber`.
+ */
 export function applyActiveSessionScopeFallback(
     scope: AuditScopeMetadata,
     reqCtx?: RequestContext,

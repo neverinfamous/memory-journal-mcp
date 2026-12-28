@@ -125,7 +125,7 @@ function stderrText(err: unknown): string {
     return ''
 }
 
-/** Read the latest git tag, returning `null` when `git describe` finds no tags; other errors propagate. */
+/** Read the latest git tag, returning `null` when no tags exist or output is empty/option-like; maps non-repo errors to `ValidationError` and propagates other errors. */
 export async function readLatestGitTag(
     cwd: string,
     ceilingDir?: string,

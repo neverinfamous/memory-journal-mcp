@@ -41,6 +41,7 @@ export function isUntaintedBlankString(raw: string): boolean {
     return raw.length <= MAX_WORKSPACE_ID_LENGTH && !PROJECT_KEY_CONTROL_CHAR_RE.test(raw) && raw.trim() === ''
 }
 
+// [INVARIANT] Strip untainted blank source `workspace_id` only; fail closed on blank destination `target_workspace_id`.
 export function normalizeBatchItemWorkspaceFields(
     nextItem: Record<string, unknown>
 ): { errorResult: Record<string, unknown> } | undefined {

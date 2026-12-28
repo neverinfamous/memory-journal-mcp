@@ -31,7 +31,7 @@ export function createNullProtoRecord(): Record<string, unknown> {
     return out
 }
 
-/** Recursively reject own forbidden prototype keys before Zod v4 `z.record()` silently strips `__proto__`. */
+/** [INVARIANT] Recursively reject own forbidden prototype keys before Zod v4 `z.record()` silently strips `__proto__`. */
 export function assertNoForbiddenProtoKeys(
     value: unknown,
     source: string,

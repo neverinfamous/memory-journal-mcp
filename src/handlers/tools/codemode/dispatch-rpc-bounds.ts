@@ -430,7 +430,7 @@ export function resolveBatchItemsForBounds(
 }
 
 /**
- * Ensures nested `mj.executeCode` RPC overrides act as monotonic scope bounds that cannot be
+ * [BOUNDARY] Ensures nested `mj.executeCode` RPC overrides act as monotonic scope bounds that cannot be
  * widened by explicit tool or batch-item parameters.
  */
 export function validateRpcOverrideBounds(

@@ -188,7 +188,7 @@ class Logger {
         if (!this.shouldLog(level)) return
 
         // Sanitize all user-controlled inputs to prevent log injection (CodeQL js/log-injection).
-        // Each .replace() must be applied inline — CodeQL cannot track sanitization through method calls.
+        // Trailing .replace(/\n|\r/g, '') is applied inline because CodeQL cannot track newline sanitization through helper calls.
         const safeMessage = stripAnsiAndControlChars(
             scrubBoundedLogString(message, sanitizeErrorForLogging),
             { preserveNewlines: false }

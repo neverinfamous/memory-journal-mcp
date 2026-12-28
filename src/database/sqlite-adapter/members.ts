@@ -381,7 +381,7 @@ export class MembersManager {
     }
 
     resolveRole(author: string, defaultRole: TeamRole | 'denied' = 'denied'): TeamRole | null {
-        // If RBAC is not active (empty table), return 'admin' for legacy full access
+        // [BOUNDARY] Empty or missing `team_members` table fails open to `'admin'` for legacy compatibility.
         if (!this.isRbacActive()) {
             return 'admin'
         }

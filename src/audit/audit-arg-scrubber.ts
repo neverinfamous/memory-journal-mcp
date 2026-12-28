@@ -182,6 +182,10 @@ function scrubAuditMap(
     return entries
 }
 
+/**
+ * [BOUNDARY] Tracks active ancestors via `seen` (`[Circular]`), caps depth/node budgets
+ * (`[Truncated]`), invokes `toJSON()` before object traversal, and checks raw + formatted keys against `SENSITIVE_KEY_RE`.
+ */
 export function scrubAuditNode(
     val: unknown,
     depth: number,

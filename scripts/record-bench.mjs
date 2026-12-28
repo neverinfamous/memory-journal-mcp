@@ -81,7 +81,8 @@ function assertContainedBenchmarkLogPath() {
   }
 }
 
-// [SIDE-EFFECT] Spawns read-only git rev-parse with --no-optional-locks; [BOUNDARY] returns 'unknown' if git fails.
+// [SIDE-EFFECT] Spawns read-only git rev-parse with --no-optional-locks.
+// [BOUNDARY] Returns 'unknown' if git fails.
 function resolveHeadShortSha() {
   const res = runGit(['--no-optional-locks', 'rev-parse', '--short', 'HEAD'], true);
   if (res.error !== undefined) {

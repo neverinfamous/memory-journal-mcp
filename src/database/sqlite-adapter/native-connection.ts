@@ -137,7 +137,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
                 hasVectorMeta = isWarmCurrent && existingTables.has('vector_metadata')
             }
 
-            // Run schema migrations (creates memory_journal and other core tables versioned)
             this.migrateSchema(isWarmCurrent)
 
             if (!hasVectorMeta) {
@@ -189,7 +188,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
             return
         }
 
-        // 2. Perform post-migration checks and updates on cold/upgraded databases
         runImmediateWriteTx(db, () => {
             db.prepare('UPDATE tags SET usage_count = 0 WHERE usage_count IS NULL').run()
             const rebuildReason = detectFtsRebuildReason(db)

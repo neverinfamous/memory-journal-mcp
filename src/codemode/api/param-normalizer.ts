@@ -162,7 +162,6 @@ export function normalizeParams(methodName: string, args: unknown[]): unknown {
         return arg
     }
 
-    // Multi-arg: use positional parameter mapping
     const paramMapping = POSITIONAL_PARAM_MAP[methodName]
     if (paramMapping === undefined) {
         return args[0]

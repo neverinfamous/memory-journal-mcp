@@ -338,6 +338,7 @@ function validateUnpinnedScopeAliases(
 /**
  * Validates that nested `mj.executeCode` / `executeCode` arguments do not drift outside the
  * outer session's pinned `workspace_id` or `project_number`.
+ * [BOUNDARY] Traverses nested alias containers and cross-realm plain objects against the pinned session scope.
  */
 export function validateNestedExecScope(
     argRec: Record<string, unknown> | undefined,

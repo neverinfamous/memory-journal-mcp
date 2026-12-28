@@ -307,6 +307,7 @@ export function getSearchEntriesTool(context: ToolContext): ToolDefinition[] {
                     const input = SearchEntriesSchema.parse(params ?? {})
                     const prepared = buildSearchEntriesContext(context, input, params ?? {})
                     const res = await dispatchSearchStrategy(context, input, prepared)
+                    // [INVARIANT] Stamp query_id only on successful non-empty searches.
                     if (prepared.query !== '' && res['success'] === true) {
                         const modeLabel =
                             typeof res['searchMode'] === 'string'
@@ -320,6 +321,7 @@ export function getSearchEntriesTool(context: ToolContext): ToolDefinition[] {
                     }
                     return res
                 } catch (err) {
+                    // [BOUNDARY] Rethrow PermissionError instead of formatting so callers enforce authz boundaries.
                     if (err instanceof PermissionError) throw err
                     const formatted = formatHandlerError(err)
                     return err instanceof ValidationError ? { ...formatted, degraded: false } : { ...formatted }

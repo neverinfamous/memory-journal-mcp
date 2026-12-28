@@ -9,6 +9,10 @@ import {
 import { effectiveWorkspace } from '../../workspace-scope.js'
 import { bucketInParams, SCOPED_IN_PARAM_BUCKETS } from '../row-helpers.js'
 
+/**
+ * [BOUNDARY] Returns `null` for both soft-deleted and cross-workspace rows to avoid foreign-ID existence oracles;
+ * `workspaceId='*'` is for trusted internal reads only.
+ */
 export function getEntryById(
     context: EntriesSharedContext,
     id: number,

@@ -4,7 +4,7 @@
  * Combines FTS5 (keyword) and semantic (vector) search results
  * using Reciprocal Rank Fusion for optimal relevance ranking.
  *
- * RRF formula: score(d) = Σ 1 / (k + rank_i(d))
+ * RRF formula: score(d) = Σ weight_i / (k + rank_i(d))
  * where k=60 is a tuning constant (standard in literature).
  */
 

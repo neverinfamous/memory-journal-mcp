@@ -386,6 +386,7 @@ function resolveAuditOperationScope(
 /**
  * Execute an operation with audit logging.
  * Intended for resources and prompts which operate outside the standard tool interceptor.
+ * [INVARIANT] Skip-path bypass returns `fn()` directly without auth/session resolution or error scrubbing when logging is disabled or non-sensitive reads are un-audited.
  */
 export async function auditOperation<T>(
     auditLogger: AuditLogger | null,

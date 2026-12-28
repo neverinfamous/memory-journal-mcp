@@ -1,8 +1,7 @@
 /**
  * Adversarial Subagent Protocol Guidance Builder
  *
- * [INTENT] Pure string-formatting leaf extracted from `adversarial-helpers.ts`
- * so both modules stay well below the 450-line watch list.
+ * [INTENT] Pure string-formatting leaf for adversarial subagent protocol guidance.
  */
 
 /** Mode selector tailoring subagent verification rules to the audit domain. */

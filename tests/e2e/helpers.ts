@@ -339,6 +339,7 @@ process.once('exit', () => {
  * @param port - Port to start the server on
  * @param args - Additional CLI args (e.g., ['--stateless', '--auth-token', 'secret'])
  * @param dbSuffix - Database file suffix to avoid collisions (default: port number)
+ * @param options - Optional child-process `cwd` and `env` overrides
  */
 export async function startServer(
     port: number,

@@ -385,7 +385,7 @@ export function injectTokenEstimate(payload: unknown): unknown {
                 return enriched
             }
         } catch {
-            // Fall through to standard estimatePayloadTokens error handling below.
+            // Fall through to injectIntoExistingMeta (retries the sentinel fast-path before estimatePayloadTokens).
         }
     }
 

@@ -41,7 +41,7 @@ export function fenceUntrustedHandle(handle: string): string {
     return SAFE_GH_HANDLE_RE.test(handle) ? handle : ensureInlineFenced(handle)
 }
 
-/** Fence remote ref/path/label strings without altering cached GitHub integration structs. */
+/** Fence untrusted `title` and `headRef` fields without altering cached GitHub integration structs. */
 export function fenceGitHubPullRequestSummary<
     T extends { title: string; headRef?: string | undefined },
 >(pr: T): T {

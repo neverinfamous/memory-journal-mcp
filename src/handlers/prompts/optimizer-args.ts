@@ -1,8 +1,7 @@
 /**
  * Argument Schema & Scope Resolution for `optimize-journal` Prompt
  *
- * [BOUNDARY] Extracted from `optimizer.ts` as a pure leaf module so both files
- * stay well below the 450-line watch list.
+ * [BOUNDARY] Pure leaf module defining `optimize-journal` argument parsing and scope resolution.
  */
 
 import { z } from 'zod'

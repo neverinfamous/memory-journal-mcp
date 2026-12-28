@@ -42,6 +42,7 @@ export function resolveNestedBooleanFlag(
     return { value: res.value === true }
 }
 
+// [BOUNDARY] Rejects underscore-stripped keys > 64 chars and fails closed on conflicting boolean aliases to protect readonly/dryRun/useTestDb guards.
 export function resolveOptionalNestedBooleanFlag(
     argRec: Record<string, unknown> | undefined,
     normalizedName: string,

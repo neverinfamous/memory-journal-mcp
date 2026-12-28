@@ -9,6 +9,7 @@ import {
     type BatchScopeHelpersContext,
 } from './dispatch-batch-scope.js'
 
+// [BOUNDARY] Enforces source-project ownership on wildcard/default cross-workspace moves; deferred via `buildPostRbacSideEffects` until after team RBAC.
 export function verifyWildcardUpdateSourceProject(
     tool: ToolDefinition,
     paramsObj: Record<string, unknown>,

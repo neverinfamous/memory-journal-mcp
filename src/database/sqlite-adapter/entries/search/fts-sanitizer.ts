@@ -187,7 +187,7 @@ function longestNonWildcardRun(token: string): number {
 /**
  * Single-pass O(N) FTS5 `detail=none` trigram query builder.
  * Picks the single most selective token containing a contiguous non-`%`/`_` run of `>= 3`
- * Unicode code points for unescaped `fts.content LIKE ?` (`INDEX 32:L0` with BM25 `rank`),
+ * Unicode code points for unescaped `fts.content LIKE ?` (with BM25 `rank`),
  * and returns all tokens escaped via `sanitizeSearchQuery` for exact `e.content LIKE ... ESCAPE '\'`
  * verification on the tiny indexed candidate set. Returns `null` when no token is trigram-indexable.
  */

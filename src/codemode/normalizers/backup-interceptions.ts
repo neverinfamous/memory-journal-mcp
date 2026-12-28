@@ -27,6 +27,7 @@ const BACKUP_NAME_ALIASES = ['description', 'message', 'text', 'path', 'q', 'kee
 const BACKUP_RESTORE_ALIASES = ['path', 'file', 'text', 'message', 'description', 'q', 'keep', 'mode'] as const
 const BACKUP_CLEANUP_ALIASES = ['keep', 'limit', 'q', 'mode', 'text', 'message', 'description', 'path'] as const
 
+// [INVARIANT] Leaves subsequent defined aliases intact after the first promotion (deleting only undefined aliases) so strict handler validation fails closed on conflicts.
 function promoteFirstBackupAlias(
     obj: Record<string, unknown>,
     aliases: readonly string[],

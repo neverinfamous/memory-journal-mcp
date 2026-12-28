@@ -1,7 +1,7 @@
 /**
  * [INTENT] Built-in domain path matchers for audit-driven trust freshness evaluation.
  * [INVARIANT] Pure zero-dependency leaf table imported by `audit-trust-domain-matchers.ts`
- * (preserves strict acyclic DAG and keeps `audit-trust-domain-matchers.ts` below 400 lines).
+ * (preserves strict acyclic DAG).
  */
 
 const TEST_AUDIT_CONFIG_FILES: ReadonlySet<string> = new Set([

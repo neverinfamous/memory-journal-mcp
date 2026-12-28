@@ -36,7 +36,7 @@ export function enforceCliTeamRbac(
 }
 
 /**
- * Enforce Team RBAC on `--team` CLI read commands (`search`, `session`, `analytics`, `visualize`).
+ * [BOUNDARY] Enforce Team RBAC on `--team` CLI read commands (`search`, `session`, `analytics`, `visualize`).
  * Rejects unresolved `projectNumber` on non-wildcard workspaces unconditionally, and rejects wildcard `'*'` without `projectNumber` unless the caller holds `'admin'` team RBAC role.
  */
 export function enforceCliTeamReadScope(
@@ -207,7 +207,7 @@ export async function assertSafeCliOutputFile(
     return resolvedPath
 }
 
-/** Validate, atomically write to a `0o600` temp file (`O_EXCL`), and rename onto `safePath`. */
+/** [SIDE-EFFECT] Validate, atomically write to a `0o600` temp file (`O_EXCL`), refuse symlink/non-regular overwrites, rename onto `safePath`, and best-effort unlink temp on failure. */
 export async function writeSafeCliOutputFile(
     rawPath: string,
     flagName: string,
