@@ -8,7 +8,7 @@ export const GITHUB_HELP = `# GitHub Integration
 - Repo Insights & Commits: \`get_repo_insights\` defaults to \`sections: "stars"\` unless additional sections are requested; \`memory://commits/{project_number}/by-issue\` and \`memory://commits/{project_number}/by-pr\` group commits by referenced issues/PRs.
 - Rate Limits & Status: Check \`memory://github/status/{+repo}\` (or \`memory://github/status\`) before expensive API operations.
 - **Project Initialization**: Register a workspace with \`register_project\` / \`update_project\` (\`mj.admin.registerProject\` / \`mj.admin.updateProject\`) or \`memory-journal-mcp project create <name> --path <path> --number <N>\`.
-- **Multi-Project Routing**: When \`memory://briefing/{+repo}\` shows multiple workspaces:
+- **Multi-Project Routing**: When \`memory://briefing/{+repo}\` shows multiple workspaces (use startup \`--default-org\` / \`DEFAULT_ORG\` to configure default GitHub owner/org scope matching):
   - **Tools**: Registered workspaces resolve \`owner\`/\`repo\` automatically from \`workspace_id\` + \`project_number\` (or git remote when omitted); pass \`repo\` explicitly only when overriding or targeting an unregistered repository, and never pass empty strings \`""\`.
   - **Resources**: Prefer repo-scoped templates (\`memory://github/status/{+repo}\`, \`memory://actions/recent/{+repo}\`, \`memory://briefing/{+repo}\`, \`memory://kanban/{project_number}\`).
 

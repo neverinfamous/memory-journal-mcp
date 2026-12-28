@@ -34,7 +34,6 @@ Systematic verification of structured error handling across all `mj.*` API group
 ```javascript
 // Test code:
 const createEmpty = await mj.core.createEntry({ workspace_id: "test-ws" })
-const createMinEmpty = await mj.core.createEntry({ workspace_id: "test-ws", })
 const getByIdEmpty = await mj.core.getEntryById({})
 const recentEmpty = await mj.core.getRecentEntries({ workspace_id: "test-ws" })
 const statsEmpty = await mj.analytics.getStatistics({})
@@ -50,7 +49,6 @@ const historyIdStr = await mj.core.getEntryHistory({ entry_id: 'abc' })
 
 return {
   createEmpty: createEmpty.success === false,
-  createMinEmpty: createMinEmpty.success === false,
   getByIdEmpty: getByIdEmpty.success === false,
   recentDefaults: recentEmpty.entries?.length >= 0,
   statsDefaults: typeof statsEmpty.totalEntries === 'number',
@@ -67,7 +65,6 @@ return {
 | Check             | Expected                                   |
 | ----------------- | ------------------------------------------ |
 | `createEmpty`     | `true` (content required)                  |
-| `createMinEmpty`  | `true` (content required)                  |
 | `getByIdEmpty`    | `true` (id required)                 |
 | `recentDefaults`  | `true` (uses defaults)                     |
 | `statsDefaults`   | `true` (uses defaults)                     |

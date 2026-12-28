@@ -437,7 +437,11 @@ const successCriteriaOk = checkEmptySuccessCriteria()
 const codemodeTestWsProjectOk = checkCodemodeTestWsProjectNumber()
 const standardTestWsProjectOk = checkStandardTestWsProjectNumber()
 const placeholderStubRowsOk = checkPlaceholderStubRows()
-const domainChecksAndReqOk = checkEmptyDomainChecksAndReqParity(projectDir, trackFiles)
+const domainChecksAndReqOk = checkEmptyDomainChecksAndReqParity(
+    projectDir,
+    trackFiles,
+    toolMapData.toolMap
+)
 const toolMapNoDupesOk = checkToolMapDuplicateFiles()
 
 console.log(`Live TOOL_GROUPS tools: ${liveTools.length}`)

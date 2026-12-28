@@ -241,6 +241,11 @@ test.describe('Payload Contracts: Team Tools (no TEAM_DB_PATH)', () => {
         expectConfigError(payload)
     })
 
+    test('team_list_members → CONFIGURATION_ERROR', async () => {
+        const payload = await callToolAndParse(client, 'team_list_members', {})
+        expectConfigError(payload)
+    })
+
     test('team_export_markdown → CONFIGURATION_ERROR', async () => {
         const payload = await callToolAndParse(client, 'team_export_markdown', {
             output_dir: 'tmp_out',
