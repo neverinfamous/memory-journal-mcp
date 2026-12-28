@@ -44,7 +44,7 @@ export class InsightsManager {
                 'status' in error &&
                 (error.status === 403 || error.status === 404)
             ) {
-                // [SIDE-EFFECT] Negative-caches 403/404 responses (e.g., missing push/admin traffic permissions) as null for TRAFFIC_CACHE_TTL_MS.
+                // [SIDE-EFFECT] Negative-caches 403/404 responses (e.g., missing repository access or nonexistent repo) as null for TRAFFIC_CACHE_TTL_MS.
                 this.client.setCache(cacheKey, null)
             }
             logger.error('Failed to get repo stats', {

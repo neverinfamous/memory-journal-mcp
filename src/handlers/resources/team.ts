@@ -207,7 +207,7 @@ function handleTeamStatisticsResource(uri: string, context: ResourceContext): Re
 
     const wsId = resourceWorkspace(context)
     const projectNumber = resourceProjectNumber(context, wsId)
-    // [INVARIANT] Run RBAC before projectNumber validation; statistics requires projectNumber only on wildcard or multi-project registries.
+    // [INVARIANT] Run RBAC before projectNumber validation; statistics requires projectNumber only on wildcard or active (non-empty) registries.
     enforceTeamResourceRbac(context, wsId)
     if (projectNumber === undefined) {
         const hasActiveRegistry =

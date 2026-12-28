@@ -141,7 +141,7 @@ function healAutoContextField(obj: Record<string, unknown>): boolean {
     return modified
 }
 
-/** Promote `session-summary` entry_type and normalize its 4-header structure for direct MCP calls. */
+/** Set `entry_type` to `'retrospective'` and normalize 4-header structure for `session-summary`-tagged direct MCP calls (stripping the tag on consolidation summaries). */
 export function healSessionSummaryPayload(obj: Record<string, unknown>): boolean {
     if ('query' in obj || !Array.isArray(obj['tags']) || !obj['tags'].includes('session-summary')) {
         return false

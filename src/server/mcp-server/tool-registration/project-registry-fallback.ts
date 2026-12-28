@@ -1,7 +1,6 @@
 /**
  * Fail-closed fallback resolver for unknown-tool `get_project` aliases.
- * [INTENT] Extracted from `call-interceptor-helpers.ts` to keep that module under
- * the 470-line watch threshold while enforcing parity with canonical `get_project`.
+ * [INTENT] Enforces fail-closed parity with canonical `get_project` for unknown-tool aliases.
  * [INVARIANT] Rejects invalid raw `project_number`/`id`, conflicting numeric inputs,
  * unregistered non-numeric names paired with a `project_number`, and registered
  * entries whose `project_number` is absent when an explicit number is supplied.

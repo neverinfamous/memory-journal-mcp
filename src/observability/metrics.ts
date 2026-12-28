@@ -160,11 +160,11 @@ export class MetricsAccumulator {
         }
     }
 
-    /** Zero-allocation read-only counter iteration for Prometheus scrapes (omits ISO timestamp formatting). */
+    /** Zero-allocation read-only tool counter iteration for Prometheus scrapes (omits ISO timestamp formatting). */
     forEachToolCounters(cb: (toolName: string, data: Readonly<ToolCounters>) => void): void {
         this.toolData.forEach((data, toolName) => { cb(toolName, data) })
     }
-    /** Zero-allocation read-only counter iteration for Prometheus scrapes (omits ISO timestamp formatting). */
+    /** Zero-allocation read-only resource counter iteration for Prometheus scrapes (omits ISO timestamp formatting). */
     forEachResourceCounters(cb: (uri: string, data: Readonly<ResourceCounters>) => void): void {
         this.resourceData.forEach((data, uri) => { cb(uri, data) })
     }

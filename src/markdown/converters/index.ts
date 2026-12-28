@@ -37,7 +37,10 @@ export function convertFile(
     format: SourceFormat,
     defaultEntryType?: string
 ): ConvertedFile {
-    if (content.length > MAX_FRONTMATTER_CONTENT_LENGTH) {
+    if (
+        content.length > MAX_FRONTMATTER_CONTENT_LENGTH ||
+        Buffer.byteLength(content, 'utf8') > MAX_FRONTMATTER_CONTENT_LENGTH
+    ) {
         throw new ValidationError(
             `External markdown file exceeds maximum converter size of ${String(MAX_FRONTMATTER_CONTENT_LENGTH)} bytes`
         )

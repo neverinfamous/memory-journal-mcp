@@ -54,6 +54,8 @@ export const safeCoerceValidationStatus = z.preprocess((val) => {
     if (typeof val === 'boolean') {
         return val ? 'passed' : 'failed'
     }
+    if (val === 1) return 'passed'
+    if (val === 0) return 'failed'
     if (typeof val === 'string') {
         const lower = val.trim().toLowerCase()
         if (['passed', 'pass', 'success', 'ok', 'validated', 'valid', 'verified', 'true', '1'].includes(lower)) {

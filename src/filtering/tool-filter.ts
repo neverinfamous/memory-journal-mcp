@@ -371,6 +371,8 @@ const EFFECTIVE_READONLY_CACHE = new WeakMap<
  * Returns true when a parsed `--tool-filter` configuration permits zero mutating operations,
  * accounting for `readonly`, `-write`, and read-only groups even though `ALWAYS_ENABLED_TOOLS`
  * automatically keeps `mj_execute_code` and `update_configuration` in `enabledTools`.
+ * Explicitly including `codemode`, `mj_execute_code`, `starter`, `essential`, or `full` without a
+ * subsequent `readonly`/`-write` override returns `false`.
  * Callers must treat `ToolFilterConfig` (including `enabledTools`) as immutable after `parseToolFilter`.
  */
 export function isFilterEffectivelyReadOnly(filterConfig: ToolFilterConfig): boolean {

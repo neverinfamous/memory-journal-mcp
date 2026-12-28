@@ -264,7 +264,7 @@ function hasValidToolCache(
             isBareRuntimeWrapperConfig(config) &&
             rt.toolMapCache !== null &&
             refs !== null &&
-            isCacheHit(refs, rt.toolMapCache, db, vectorManager, github, refs.config, teamDb, refs.teamVectorManager)
+            isCacheHit(refs, rt.toolMapCache, db, vectorManager, github, refs.config, teamDb, teamVectorManager)
         )
     }
     return isCacheHit(cachedContextRefs, toolMapCache, db, vectorManager, github, config, teamDb, teamVectorManager)

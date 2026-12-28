@@ -104,7 +104,7 @@ export interface SystemContext {
     localTime: string
     gitHistory: GitHistorySummary | null
     testHealth: TestHealth | null
-    /** Compact filter summary, e.g. "codemode (1/70)", or null when all tools exposed */
+    /** Compact filter summary, e.g. "codemode (2/117)", or null when all tools exposed */
     filterSummary: string | null
     /** Whether the active tool filter permits zero mutating operations */
     isReadonly: boolean

@@ -141,7 +141,7 @@ export const RecordSearchFeedbackSchema = z.preprocess(
         })
 )
 
-// [BOUNDARY] Relaxed MCP SDK schema omits `.default()` on canonical keys so post-parse alias promotion never clobbers explicit arguments.
+// [BOUNDARY] Relaxed MCP SDK schema omits `.default()` on canonical keys and promotes aliases pre-parse in `preprocessRecordSearchFeedback` so defaults never clobber explicit arguments.
 export const RecordSearchFeedbackSchemaMcp = z.preprocess(
     preprocessRecordSearchFeedback,
     z

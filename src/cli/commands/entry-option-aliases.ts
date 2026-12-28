@@ -38,7 +38,7 @@ export function extractLooseCliOptions<T extends z.ZodRawShape>(
     throw new ValidationError(`Invalid CLI entry options: ${issueMessages}`)
 }
 
-/** Reject unrecognized CLI validation flags stripped during loose option extraction. */
+/** Reject unrecognized CLI validation flags missing from an extracted options object. */
 export function assertNoInvalidCliValidationOption(
     raw: unknown,
     extracted: Record<string, unknown>

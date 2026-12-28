@@ -69,9 +69,9 @@ export function resolveScopedTeamRole(
         }
         return defaultRole === 'denied' ? null : defaultRole
     }
-    const directRole = normalizeResolvedRole(teamDb.resolveTeamRole(author, defaultRole))
-    if (directRole === 'admin') {
-        return 'admin'
+    const directRole = normalizeResolvedRole(teamDb.resolveTeamRole(author, 'denied'))
+    if (directRole !== null) {
+        return directRole
     }
     const canonical = canonicalizeTeamAuthor(teamDb, author, workspaceId)
     if (canonical !== author) {
@@ -80,7 +80,7 @@ export function resolveScopedTeamRole(
             return canonicalRole
         }
     }
-    return directRole
+    return defaultRole === 'denied' ? null : defaultRole
 }
 
 function resolveTargetWorkspace(

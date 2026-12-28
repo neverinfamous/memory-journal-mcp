@@ -25,10 +25,10 @@ import {
 const LOGSEQ_PROP_RE = /^([ \t]*)([a-zA-Z0-9_-]+)::[ \t]+([^\s\r\n][^\r\n]*)$/
 const LOGSEQ_TAG_SPLIT_RE = /[, ]+/
 const LOGSEQ_LEADING_HASH_RE = /^#/
-const LOGSEQ_TODO_RE = /^\s*-\s+(?:TODO|LATER)\b/
-const LOGSEQ_TODO_REPLACE_RE = /^(\s*-\s+)(?:TODO|LATER)\s+/
-const LOGSEQ_DONE_RE = /^\s*-\s+(?:DONE|NOW)\b/
-const LOGSEQ_DONE_REPLACE_RE = /^(\s*-\s+)(?:DONE|NOW)\s+/
+const LOGSEQ_TODO_RE = /^\s*-\s+(?:TODO|LATER|NOW)\b/
+const LOGSEQ_TODO_REPLACE_RE = /^(\s*-\s+)(?:TODO|LATER|NOW)\s+/
+const LOGSEQ_DONE_RE = /^\s*-\s+DONE\b/
+const LOGSEQ_DONE_REPLACE_RE = /^(\s*-\s+)DONE\s+/
 const LOGSEQ_INLINE_TAG_RE = /(^|\s)#([a-zA-Z0-9_-]{1,128})\b/g
 const LOGSEQ_WIKILINK_RE = /\[\[([^\][\r\n]{1,500})\]\]/g
 const LOGSEQ_JOURNAL_DATE_RE = /\b(\d{4}_\d{2}_\d{2})\b/
