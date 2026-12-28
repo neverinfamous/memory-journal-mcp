@@ -246,7 +246,9 @@ function repoMatchesSessionWs(
     const slug = (s: string): boolean => s.includes('/') && !s.includes('\\') && !/^[a-z]:/i.test(s) && !s.startsWith('/')
     if (slug(h)) {
         if (w.includes('/')) return false
-        const owner = h.split('/')[0]
+        const parts = h.split('/')
+        if (parts.length !== 2) return false
+        const owner = parts[0]
         const configuredOrg = defaultOrg?.trim().toLowerCase()
         if (configuredOrg !== undefined && configuredOrg !== '') {
             if (owner !== configuredOrg) return false
@@ -284,7 +286,7 @@ function applyRootSessionInheritance(
         ((repoReg?.project_number !== undefined &&
             typeof projectId === 'number' &&
             repoReg.project_number !== projectId) ||
-            (typeof workspaceId === 'string' && workspaceId !== '*' && !repoMatchesSessionWs(callerRepoHint, workspaceId, reg, ctx.defaultOrg)))
+            (typeof workspaceId === 'string' && workspaceId !== '*' && !repoMatchesSessionWs(callerRepoHint, workspaceId, reg, ctx.defaultOrg ?? ctx.sessionContext.config?.defaultOrg)))
     if (
         repoTargetsForeignProject &&
         paramsObj['project_number'] === undefined &&

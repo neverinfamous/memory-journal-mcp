@@ -22,6 +22,14 @@ import { assertJsonMaxDepth } from '../../src/cli/commands/audit-trust-env.js'
 import { ALIASED_EXECUTE_CODE_TOOL_NAMES } from '../../src/handlers/tools/core/dummy-healing/alias-catalog.js'
 import { isExecuteCodeAuditToolName } from '../../src/audit/audit-codemode-scope.js'
 import { hasAnyKey, remapKeys } from '../../src/codemode/normalizers/shared-utils.js'
+import { resolveDefaultOrgOption } from '../../src/cli/server-options-groups.js'
+import { buildBaseToolConfig } from '../../src/server/mcp-server/core-helpers.js'
+import { normalizeDispatchParams } from '../../src/handlers/tools/codemode/dispatch-scope.js'
+import type { ConfigResolver } from '../../src/utils/config-resolver.js'
+import type { ServerOptions } from '../../src/server/mcp-server/types.js'
+import type { ServerRuntime } from '../../src/utils/maintenance-lock.js'
+import type { ToolContext, ToolDefinition } from '../../src/types/index.js'
+import { z } from 'zod'
 import { ValidationError } from '../../src/types/errors.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
 
@@ -162,5 +170,87 @@ describe('Fresh Code-Quality Audit Regressions', () => {
         remapKeys(obj, ['fromId'], 'from_id')
         expect(obj).toEqual({ from_id: 10 })
         expect(hasAnyKey(obj, ['fromId'])).toBe(false)
+    })
+
+    it('validates resolveDefaultOrgOption and forwards defaultOrg through buildBaseToolConfig', () => {
+        const makeResolver = (
+            val: unknown,
+            isCli = false,
+            hasCfg = false
+        ): ConfigResolver =>
+            ({
+                resolve: () => val,
+                isCliProvided: () => isCli,
+                hasConfigFileKey: () => hasCfg,
+            }) as unknown as ConfigResolver
+        const errors: string[] = []
+        const catchConfig = <T>(fn: () => T, fallback: T): T => {
+            try {
+                return fn()
+            } catch (e) {
+                errors.push(e instanceof Error ? e.message : String(e))
+                return fallback
+            }
+        }
+        expect(resolveDefaultOrgOption(makeResolver('my-org'), catchConfig)).toBe('my-org')
+        expect(resolveDefaultOrgOption(makeResolver(''), catchConfig)).toBeUndefined()
+        expect(errors).toEqual([])
+
+        expect(resolveDefaultOrgOption(makeResolver('   ', true), catchConfig)).toBeUndefined()
+        expect(resolveDefaultOrgOption(makeResolver('foo/bar'), catchConfig)).toBeUndefined()
+        expect(resolveDefaultOrgOption(makeResolver('-bad'), catchConfig)).toBeUndefined()
+        expect(resolveDefaultOrgOption(makeResolver('a..b'), catchConfig)).toBeUndefined()
+        expect(errors.length).toBe(4)
+
+        const baseCfg = buildBaseToolConfig(
+            { transport: 'stdio', dbPath: ':memory:', defaultOrg: 'my-org' } as ServerOptions,
+            {} as ServerRuntime,
+            [],
+            null
+        )
+        expect(baseCfg.defaultOrg).toBe('my-org')
+    })
+
+    it('normalizeDispatchParams uses defaultOrg for exact 2-segment owner/repo slug matching', async () => {
+        const tool = {
+            name: 'list_github_issues',
+            description: 'stub',
+            group: 'github',
+            inputSchema: z.object({
+                repo: z.string().optional(),
+                workspace_id: z.string().optional(),
+                project_number: z.number().optional(),
+            }),
+            handler: () => Promise.resolve({ success: true }),
+        } as unknown as ToolDefinition
+        const sessionContext = {
+            config: {
+                defaultOrg: 'my-org',
+                projectRegistry: {
+                    'memory-journal-mcp': { path: '/home/dev/desktop/memory-journal-mcp', project_number: 5 },
+                },
+            },
+        } as unknown as ToolContext
+
+        const matching = await normalizeDispatchParams(
+            tool,
+            { repo: 'my-org/memory-journal-mcp' },
+            { sessionContext, projectId: 5, workspaceId: 'memory-journal-mcp', explicitWorkspace: true }
+        )
+        expect('params' in matching ? matching.params['workspace_id'] : undefined).toBe('memory-journal-mcp')
+
+        const foreign = await normalizeDispatchParams(
+            tool,
+            { repo: 'desktop/memory-journal-mcp' },
+            { sessionContext, projectId: 5, workspaceId: 'memory-journal-mcp', explicitWorkspace: true }
+        )
+        expect('params' in foreign ? foreign.params['workspace_id'] : undefined).toBeUndefined()
+
+        const threeSeg = await normalizeDispatchParams(
+            tool,
+            { repo: 'my-org/sub/memory-journal-mcp' },
+            { sessionContext, projectId: 5, workspaceId: 'memory-journal-mcp', explicitWorkspace: true }
+        )
+        expect('params' in threeSeg ? threeSeg.params['workspace_id'] : undefined).toBeUndefined()
     })
 })

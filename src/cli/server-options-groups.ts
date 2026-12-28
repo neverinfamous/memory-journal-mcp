@@ -185,6 +185,23 @@ export function resolveNonBlankStringOption(
     return trimmed
 }
 
+const GITHUB_OWNER_SLUG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/
+
+export function resolveDefaultOrgOption(
+    resolver: ConfigResolver,
+    catchConfig: CatchConfig
+): string | undefined {
+    return catchConfig(() => {
+        const val = resolveNonBlankStringOption(resolver, 'defaultOrg', 'DEFAULT_ORG')
+        if (val !== undefined && !GITHUB_OWNER_SLUG_RE.test(val)) {
+            throw new Error(
+                'Invalid defaultOrg: expected a valid GitHub owner or organization slug (1-39 alphanumeric/hyphen characters).'
+            )
+        }
+        return val
+    }, undefined)
+}
+
 export function buildOAuthOptionsGroup(resolver: ConfigResolver, catchConfig: CatchConfig): {
     corsOrigins: string[] | undefined
     enableHSTS: boolean

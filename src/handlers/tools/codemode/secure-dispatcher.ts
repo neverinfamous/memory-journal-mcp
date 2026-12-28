@@ -295,12 +295,11 @@ async function executeDispatcherCall(
             sessionContext,
             projectId: scopeRes.effectiveProjectId,
             workspaceId: scopeRes.effectiveWorkspaceId,
-            ...(scopeRes.effectiveExplicitWorkspace !== undefined
-                ? { explicitWorkspace: scopeRes.effectiveExplicitWorkspace }
-                : {}),
+            ...(scopeRes.effectiveExplicitWorkspace !== undefined ? { explicitWorkspace: scopeRes.effectiveExplicitWorkspace } : {}),
             ...(explicitProject !== undefined ? { explicitProject } : {}),
             ...(scopeRes.effectiveSessionId !== undefined ? { sessionId: scopeRes.effectiveSessionId } : {}),
             ...(rpcOverrides?.projectNumber !== undefined ? { rpcPinnedProject: true } : {}),
+            ...(sessionContext.config?.defaultOrg !== undefined ? { defaultOrg: sessionContext.config.defaultOrg } : {}),
             // [INVARIANT] Defer DB probes/side effects to `postRbacCheck()` so they execute only
             // after `validateRpcOverrideBounds` and `enforceTeamToolRbac` authorize the caller.
             deferSideEffects: true,

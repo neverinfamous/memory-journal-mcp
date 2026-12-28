@@ -22,6 +22,7 @@ export function buildBaseToolConfig(
     return {
         defaultProjectNumber: options.defaultProjectNumber,
         defaultWorkspaceId: sanitizeDefaultWorkspaceId(options.defaultWorkspaceId),
+        ...(options.defaultOrg !== undefined ? { defaultOrg: options.defaultOrg } : {}),
         projectRegistry: options.projectRegistry,
         additionalTeamDbs: options.additionalTeamDbs,
 

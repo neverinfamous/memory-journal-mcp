@@ -194,6 +194,8 @@ export interface ToolHandlerConfig {
     defaultProjectNumber?: number | undefined
     /** Default workspace ID for isolating journal entries */
     defaultWorkspaceId?: string | undefined
+    /** Default GitHub owner/organization for slug scope matching */
+    defaultOrg?: string | undefined
     /** Project registry mapping dynamic repo IDs to local paths and kanban boards */
     projectRegistry?: Record<string, ProjectRegistryEntry> | undefined
     /** Additional team database mappings (label -> path) for cross-team discovery */

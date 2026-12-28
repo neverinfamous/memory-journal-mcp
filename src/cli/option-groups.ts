@@ -54,6 +54,7 @@ export function addWorkspaceOptions(command: Command): Command {
         cmd
             .option('--default-project <number>', 'Default GitHub Project number (env: DEFAULT_PROJECT_NUMBER)')
             .option('--default-workspace-id <string>', 'Default workspace ID for isolating journal entries (env: DEFAULT_WORKSPACE_ID)')
+            .option('--default-org <org>', 'Default GitHub owner/organization for slug scope matching (env: DEFAULT_ORG)')
     })
 }
 

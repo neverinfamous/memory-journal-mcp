@@ -19,6 +19,7 @@ import {
     collectCliEnvBriefingOverrides,
     collectCliEnvServerBaseline,
     resolveDatabasePaths,
+    resolveDefaultOrgOption,
     resolveInstructionLevelOption,
     resolveMaxToolInputElementsOption,
     resolveNonBlankStringOption,
@@ -242,6 +243,7 @@ function assembleServerOptions(params: {
         instructionLevel, projectRegistry, defaultWorkspaceId, defaultProjectNumber,
         toolFilter, pathListGroup, briefingConfig, briefingOverrides, cliEnvBaseline, metricsPort,
     } = params
+    const defaultOrg = resolveDefaultOrgOption(resolver, catchConfig)
     return {
         transport,
         port: catchConfig(() => resolver.resolveInt('port', 'PORT', 1, 65535) ?? 3000, 3000),
@@ -256,6 +258,7 @@ function assembleServerOptions(params: {
         toolFilter,
         defaultProjectNumber,
         defaultWorkspaceId,
+        ...(defaultOrg !== undefined ? { defaultOrg } : {}),
         autoRebuildIndex: catchConfig(() => resolver.resolveBool('autoRebuildIndex', 'AUTO_REBUILD_INDEX') ?? false, false),
         autoUpgradeVectors: catchConfig(() => resolver.resolveBool('autoUpgradeVectors', 'AUTO_UPGRADE_VECTORS') ?? false, false),
         codemodeInternalFullAccess: catchConfig(() => resolver.resolveBool('codemodeInternalFullAccess', 'CODEMODE_INTERNAL_FULL_ACCESS') ?? false, false),

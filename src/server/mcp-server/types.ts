@@ -19,6 +19,7 @@ export interface ServerOptions {
     toolFilter?: string | undefined
     defaultProjectNumber?: number | undefined
     defaultWorkspaceId?: string | undefined
+    defaultOrg?: string | undefined
     autoRebuildIndex?: boolean | undefined
     autoUpgradeVectors?: boolean | undefined
     statelessHttp?: boolean | undefined
