@@ -12,6 +12,7 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { enforceAccessBoundary } from '../../auth/validation.js'
+import { RESOURCE_URI_ALIASES } from './uri-and-fencing.js'
 
 export { getBaseUri } from './shared.js'
 export type { ResourceContext, ResourceResult, InternalResourceDef } from './shared.js'
@@ -134,7 +135,7 @@ export async function readResource(
     mimeType?: string | undefined
     annotations?: { lastModified?: string | undefined } | undefined
 }> {
-    if (Buffer.byteLength(uri, 'utf8') > 8192) {
+    if (uri.length * 3 > 8192 && Buffer.byteLength(uri, 'utf8') > 8192) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Resource URI exceeds maximum length of 8192 bytes'
@@ -186,26 +187,6 @@ export async function readResource(
 
     enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
     throw new ResourceNotFoundError('Resource', uri)
-}
-
-/**
- * Common hallucinated resource URIs mapped to their canonical equivalents.
- * Agents frequently prefix paths with 'journal/' or 'entries/' when the
- * actual URIs are flat (e.g., 'memory://recent', not 'memory://journal/recent').
- */
-const RESOURCE_URI_ALIASES: Record<string, string> = {
-    'memory://journal/recent': 'memory://recent',
-    'memory://journal/briefing': 'memory://briefing',
-    'memory://journal/repo-map': 'memory://repo-map',
-    'memory://journal/graph': 'memory://graph',
-    'memory://journal/agent-id': 'memory://agent-context/default',
-    'memory://journal/agent-context': 'memory://agent-context/default',
-    'memory://entries/recent': 'memory://recent',
-    'memory://status': 'memory://health',
-    'memory://server': 'memory://health',
-    'memory://tools': 'memory://help',
-    'memory://agent-id': 'memory://agent-context/default',
-    'memory://agent-context': 'memory://agent-context/default',
 }
 
 /**
@@ -380,7 +361,7 @@ export function validateResourceSubscription(
     teamDb?: IDatabaseAdapter | null,
     briefingConfig?: BriefingConfig
 ): void {
-    if (Buffer.byteLength(uri, 'utf8') > 8192) {
+    if (uri.length * 3 > 8192 && Buffer.byteLength(uri, 'utf8') > 8192) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Resource URI exceeds maximum length of 8192 bytes'

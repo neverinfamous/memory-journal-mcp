@@ -1,7 +1,5 @@
 import {
     McpServer,
-    ProtocolError,
-    ProtocolErrorCode,
     type CallToolResult,
     type StandardSchemaWithJSON,
     type ToolAnnotations,
@@ -20,12 +18,9 @@ import {
 import { getSerializedPayloadJson, injectTokenEstimate } from '../../../observability/token-estimator.js'
 import type { NotificationSender } from '../../../utils/progress-utils.js'
 import { VERSION } from '../../../version.js'
-import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { createMcpSdkLogger, logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
-import { enforceAccessBoundary } from '../../../auth/validation.js'
-import { hasRawUriTraversalSegments } from '../../../audit/audit-line-parser.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 import {
     attachListToolsInterceptor,
@@ -143,7 +138,7 @@ function extractProgressToken(extra: unknown): string | number | undefined {
     const meta = mcpReq['_meta']
     if (!isRecord(meta)) return undefined
     const token = meta['progressToken']
-    if (typeof token === 'string') return token
+    if (typeof token === 'string') return token.length > 0 ? token : undefined
     return typeof token === 'number' && Number.isFinite(token) ? token : undefined
 }
 
@@ -177,7 +172,7 @@ function formatRegisteredToolResponse(
     const isSuccess = isRecord(result) && result['success'] === true
 
     if (isSuccess && !CODE_MODE_DELEGATING_TOOLS.has(tool.name)) {
-        // [INTENT] Any direct tool that declares `readOnlyHint: false` notifies subscribers;
+        // [INTENT] Any direct tool that declares `readOnlyHint: false` (or `team_*` with `readOnlyHint !== true`) notifies subscribers;
         // `mj_execute_code` and its SQL/exec fallback shims notify per mutating inner call inside `secure-dispatcher.ts`.
         const isMutation =
             readOnlyHintOf(tool) === false ||
@@ -317,7 +312,7 @@ function registerAllToolsOnServer(
     }
 }
 
-import { handleSubscribeRequest } from './resource-read-errors.js'
+import { handleSubscribeRequest, handleUnsubscribeRequest } from './resource-read-errors.js'
 
 function attachResourceAndSubscriptionHandlers(
     server: McpServer,
@@ -333,42 +328,9 @@ function attachResourceAndSubscriptionHandlers(
         handleSubscribeRequest(server, context, options, request.params.uri, extra)
     )
 
-    server.server.setRequestHandler('resources/unsubscribe', (request, extra) => {
-        if (request.params.uri.length * 3 > 8192 && Buffer.byteLength(request.params.uri, 'utf8') > 8192) {
-            throw new ProtocolError(
-                ProtocolErrorCode.InvalidParams,
-                'Resource URI exceeds maximum length of 8192 bytes'
-            )
-        }
-        enforceAccessBoundary(
-            request.params.uri,
-            'resource',
-            undefined,
-            context.runtime.auditLogger
-        )
-        if (hasRawUriTraversalSegments(request.params.uri)) {
-            throw new ProtocolError(
-                ProtocolErrorCode.InvalidParams,
-                'Invalid resource URI path segments'
-            )
-        }
-        const sessionId =
-            isRecord(extra) && typeof extra.sessionId === 'string'
-                ? extra.sessionId
-                : undefined
-        if (
-            (options.transport === 'http' ||
-                options.statelessHttp === true ||
-                isEffectiveNetworkTransport(context.runtime)) &&
-            (sessionId === undefined || sessionId === '')
-        ) {
-            return {}
-        }
-        const transportSessionId =
-            sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
-        globalSubscriptionManager.unsubscribe(request.params.uri, transportSessionId)
-        return {}
-    })
+    server.server.setRequestHandler('resources/unsubscribe', (request, extra) =>
+        handleUnsubscribeRequest(context, options, request.params.uri, extra)
+    )
 }
 
 export function createServerInstance(

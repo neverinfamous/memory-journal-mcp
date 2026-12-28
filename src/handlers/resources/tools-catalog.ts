@@ -1,8 +1,10 @@
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import {
     parseAllowedResourceQuery,
     type InternalResourceDef,
     type ResourceContext,
 } from './shared.js'
+import { formatHelpLoadErrorMessage } from './help.js'
 import type { getTools } from '../tools/index.js'
 import type { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
 import { TOOL_GROUPS } from '../../filtering/tool-constants.js'
@@ -42,17 +44,23 @@ function loadToolsCatalogDeps(): Promise<
 
 async function handleToolsCatalogResource(uri: string, context: ResourceContext): Promise<string> {
     parseAllowedResourceQuery(uri, EMPTY_CATALOG_QUERY_KEYS, 'memory://tools/available')
-    const [{ getTools }, { getRuntimeWrapperConfig }] = await loadToolsCatalogDeps()
+    let deps: [{ getTools: typeof getTools }, { getRuntimeWrapperConfig: typeof getRuntimeWrapperConfig }]
+    try {
+        deps = await loadToolsCatalogDeps()
+    } catch (err: unknown) {
+        throw new ProtocolError(ProtocolErrorCode.InternalError, formatHelpLoadErrorMessage(err))
+    }
+    const [{ getTools: getToolsFn }, { getRuntimeWrapperConfig: getRuntimeWrapperConfigFn }] = deps
     const { db, vectorManager, github, teamDb, filterConfig } = context
 
     // Pass null for filterConfig to get ALL tools regardless of active filter.
     // Exclude unregistered hallucination-trap dummy tools from the catalog.
-    const allTools = getTools(
+    const allTools = getToolsFn(
         db,
         null,
         vectorManager,
         github ?? undefined,
-        getRuntimeWrapperConfig(context.runtime),
+        getRuntimeWrapperConfigFn(context.runtime),
         teamDb,
         undefined
     ).filter((t) => CANONICAL_TOOL_NAMES.has(t.name))

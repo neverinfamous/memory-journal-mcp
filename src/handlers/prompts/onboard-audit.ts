@@ -145,7 +145,7 @@ Follow these steps sequentially to classify and onboard an audit kind into audit
    - **Merge** the new slug/prefixes with existing entries (\`update_project\` replaces whole fields; keep \`doc-audit\` unless the user intentionally drops it).
    - Apply via \`update_project\` (\`mj.admin.updateProject\`, requires admin scope).
    - Call \`get_audit_trust\` (\`mj.git.getAuditTrust\`) once to verify the updated trust breakdown, then report the result.
-6. **Repo-Local Starter Prompt**: Author or update the repository's starter prompt so completed runs call \`record_audit_run\` (\`mj.git.recordAuditRun\`) with the onboarded \`audit_kind\`, normalized \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome\`, and \`open_counts\`/\`fixed_counts\`.
+6. **Repo-Local Starter Prompt**: Author or update the repository's starter prompt so completed runs call \`record_audit_run\` (\`mj.git.recordAuditRun\`) with the onboarded \`audit_kind\`, normalized \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome\`, and \`open_counts\`/\`fixed_counts\` (plus optional \`model\` provenance).
 7. **External Audit Tools**: For external scanners/linters outside MCP, persist results via \`node dist/cli/commands/audit-trust.js --record-stdin-json\`.
 8. **New Built-in Domain Slugs**: Promoting a slug into the built-in domain set (${domainList}) is an **upstream maintainer PR only** in \`memory-journal-mcp\`.
 9. **Closed-Loop Self-Improvement (\`AP1\`–\`APn\`)**: Emit a brief portable **Proposals** table (or \`None needed\`) for \`onboard-audit\` or docs when schema/matcher friction surfaces. ${buildClosedLoopApplySentence({ proposalTags: '`AP*`', includeAuditRevision: false })}`

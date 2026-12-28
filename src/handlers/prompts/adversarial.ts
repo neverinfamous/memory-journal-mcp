@@ -31,7 +31,7 @@ const seoAudit = buildAuditPromptDefinition({
     body: ({ target, copilotInstruction, priorAuditSection }) => `# Adversarial SEO Audit
 ${buildSharedAuditPreamble(target, 'file or module')}
 
-1. Perform a **deep multi-pass SEO audit** (mark a partition permanently passed after 3 consecutive passes with \`0\` Critical/High/Moderate [\`3/3\`], max 5 passes total). For a large site, split parallel read-only subagents into route/section **partitions** using the host's read-only subagent tool.
+1. Perform a **deep multi-pass SEO audit** (mark a partition permanently passed after 3 consecutive passes with \`0\` open findings [\`3/3\`], max 5 passes total). For a large site, split parallel read-only subagents into route/section **partitions** using the host's read-only subagent tool.
    ${buildSubagentProtocolGuidance('seo', '   ')}
    - **Technical SEO & Crawlability/Indexability**: Meta tags, Open Graph/Twitter cards, canonicals, viewport, hreflang, \`robots.txt\`, XML sitemaps, HTTP status/redirect chains, and duplicate/thin routes.
    - **Semantic HTML & Accessibility (a11y)**: Landmark/heading hierarchy, ARIA roles/labels, alt text, keyboard focus order, and form labels.

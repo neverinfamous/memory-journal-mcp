@@ -635,6 +635,50 @@ describe('Registration Helpers', () => {
             expect(caught.code).toBe(ProtocolErrorCode.InvalidParams)
         })
 
+        it('rejects sessionless resources/unsubscribe on HTTP/network transports with InvalidRequest', async () => {
+            const runtime = new ServerRuntime()
+            runtime.networkTransport = true
+            const configManager = new ConfigManager({
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+            })
+            runtime.configManager = configManager
+            const context = {
+                db: {} as unknown as IDatabaseAdapter,
+                teamDb: null,
+                runtime,
+                vectorManager: undefined,
+                github: undefined,
+                configManager,
+                allowedIoRoots: [],
+            } as unknown as ServerContext
+            const server = createServerInstance(
+                context,
+                { transport: 'http', dbPath: ':memory:' },
+                [],
+                [],
+                [],
+                new Set(),
+                {} as ToolHandlerConfig
+            )
+            const handler = getRequestHandler(server, 'resources/unsubscribe')
+            let caught: unknown
+            try {
+                await handler(
+                    { method: 'resources/unsubscribe', params: { uri: 'memory://recent' } },
+                    {}
+                )
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.InvalidRequest)
+        })
+
         it('records resource error telemetry for unknown URIs without double-counting matched template errors', async () => {
             const db = new DatabaseAdapter(':memory:')
             await db.initialize()

@@ -52,7 +52,7 @@ export const POLYGLOT_SCAN_METHOD_1 = `     \`\`\`powershell
 
 /** Compact baseline contract shared with `performance` and `security` prompts so standalone runs have exact thresholds. */
 export const SHARED_BASELINE_SCAN_CONTRACT =
-    '(`SCAN_OK`: non-test `.ts/.tsx/.js/.jsx/.mjs/.cjs/.mts/.cts/.py/.ps1/.psm1/.psd1/.go/.rs` and `skills/**/*.md` >500 lines flagged, 451–500 `WATCH`; `COMPLEXITY_OK`: functions >80 lines or control-flow nesting >4 via a temporary scratch AST/lexer script outside the repo with `try/finally` cleanup per `memory://help/audit/{lang}`)'
+    '`SCAN_OK`: non-test `.ts/.tsx/.js/.jsx/.mjs/.cjs/.mts/.cts/.py/.ps1/.psm1/.psd1/.go/.rs` and `skills/**/*.md` >500 lines flagged, 451–500 `WATCH`; `COMPLEXITY_OK`: functions >80 lines or control-flow nesting >4 via a temporary scratch AST/lexer script outside the repo with `try/finally` cleanup per `memory://help/audit/{lang}`'
 
 /** Parent-owned deterministic comment & docstring baseline scanner contract for `adversarial-audit-comments`. */
 export const COMMENT_SCAN_CONTRACT = `Run a parent-owned comment baseline scan before auditing:

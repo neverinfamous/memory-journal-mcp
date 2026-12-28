@@ -188,4 +188,22 @@ describe('SubscriptionManager', () => {
         }
         expect(manager.subscribe('memory://entry/overflow', 'cap-sess-extra')).toBe(false)
     })
+
+    it('canonicalizes agent-id and agent-context aliases and rejects oversized URIs', async () => {
+        manager.registerServer(mockSessionId, mockMcpInstance)
+        expect(manager.subscribe('memory://agent-id', mockSessionId)).toBe(true)
+        expect(manager.subscribe('memory://agent-context', mockSessionId)).toBe(true)
+        expect(manager.subscribe('memory://journal/agent-id', mockSessionId)).toBe(true)
+        expect(manager.subscribe('memory://journal/agent-context', mockSessionId)).toBe(true)
+
+        await manager.notifyResourceUpdated('memory://agent-context/default')
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledWith({ uri: 'memory://agent-id' })
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledWith({ uri: 'memory://agent-context' })
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledWith({ uri: 'memory://journal/agent-id' })
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledWith({ uri: 'memory://journal/agent-context' })
+
+        const oversized = `memory://recent?q=${'a'.repeat(8192)}`
+        expect(manager.subscribe(oversized, mockSessionId)).toBe(false)
+        expect(manager['subscriptions'].has(oversized)).toBe(false)
+    })
 })

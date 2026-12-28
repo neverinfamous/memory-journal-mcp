@@ -1,4 +1,6 @@
 import { type McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
+import { enforceAccessBoundary } from '../../../auth/validation.js'
+import { hasRawUriTraversalSegments } from '../../../audit/audit-line-parser.js'
 import { validateResourceSubscription } from '../../../handlers/resources/index.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { InsufficientScopeError } from '../../../auth/errors.js'
@@ -101,6 +103,52 @@ export function handleSubscribeRequest(
         )
     }
     globalSubscriptionManager.registerServer(transportSessionId, server)
+    return {}
+}
+
+/** Validate and process a `resources/unsubscribe` request with stateful-session parity to `subscribe`. */
+export function handleUnsubscribeRequest(
+    context: ServerContext,
+    options: ServerOptions,
+    uri: string,
+    extra: unknown
+): Record<string, never> {
+    if (uri.length * 3 > 8192 && Buffer.byteLength(uri, 'utf8') > 8192) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Resource URI exceeds maximum length of 8192 bytes'
+        )
+    }
+    enforceAccessBoundary(
+        uri,
+        'resource',
+        undefined,
+        context.runtime.auditLogger
+    )
+    if (hasRawUriTraversalSegments(uri)) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Invalid resource URI path segments'
+        )
+    }
+    const sessionId =
+        isRecord(extra) && typeof extra['sessionId'] === 'string'
+            ? extra['sessionId']
+            : undefined
+    const isNetworkTransport =
+        options.transport === 'http' ||
+        options.statelessHttp === true ||
+        isEffectiveNetworkTransport(context.runtime)
+
+    if (isNetworkTransport && (sessionId === undefined || sessionId === '')) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidRequest,
+            'Resource subscriptions require an active stateful MCP session'
+        )
+    }
+    const transportSessionId =
+        sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
+    globalSubscriptionManager.unsubscribe(uri, transportSessionId)
     return {}
 }
 

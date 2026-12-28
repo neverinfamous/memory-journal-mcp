@@ -1,17 +1,10 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import { logger } from '../utils/logger.js'
-import { getBaseUri } from '../handlers/resources/uri-and-fencing.js'
+import { getBaseUri, RESOURCE_URI_ALIASES } from '../handlers/resources/uri-and-fencing.js'
 
-const CANONICAL_BASE_URI_ALIASES: ReadonlyMap<string, string> = new Map([
-    ['memory://journal/recent', 'memory://recent'],
-    ['memory://entries/recent', 'memory://recent'],
-    ['memory://journal/briefing', 'memory://briefing'],
-    ['memory://journal/graph', 'memory://graph'],
-    ['memory://journal/repo-map', 'memory://repo-map'],
-    ['memory://status', 'memory://health'],
-    ['memory://server', 'memory://health'],
-    ['memory://tools', 'memory://help'],
-])
+const CANONICAL_BASE_URI_ALIASES: ReadonlyMap<string, string> = new Map(
+    Object.entries(RESOURCE_URI_ALIASES)
+)
 
 const PREFIX_FAMILY_ROOTS: readonly string[] = [
     'memory://briefing',
@@ -130,11 +123,22 @@ export class SubscriptionManager {
         }
     }
 
+    private static readonly MAX_SUBSCRIPTION_URI_BYTES = 8192
+
     /**
      * Subscribe a session to a resource URI.
-     * Returns `false` when per-session or global subscription limits reject the request.
+     * Returns `false` when the URI exceeds the byte cap or per-session/global limits reject it.
      */
     public subscribe(uri: string, sessionId?: string): boolean {
+        if (
+            uri.length * 3 > SubscriptionManager.MAX_SUBSCRIPTION_URI_BYTES &&
+            Buffer.byteLength(uri, 'utf8') > SubscriptionManager.MAX_SUBSCRIPTION_URI_BYTES
+        ) {
+            logger.warning('SubscriptionManager rejected oversized resource URI', {
+                module: 'SubscriptionManager',
+            })
+            return false
+        }
         if (sessionId === undefined || sessionId === '') {
             sessionId = 'stdio' // Fallback for stdio transport (stateless HTTP rejects subscriptions)
         }

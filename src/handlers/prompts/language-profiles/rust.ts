@@ -71,7 +71,7 @@ const FULL_MARKDOWN = `# Rust Adversarial Audit Gates (\`code-quality\`, \`comme
 
 export const RUST_AUDIT_PROFILE: LanguageAuditProfile = {
     id: 'rust',
-    displayName: 'Rust (Edition 2024 / 1.85–1.100+)',
+    displayName: 'Rust (Edition 2024 / 1.85–1.101+)',
     manifests: '`Cargo.toml`, `Cargo.lock`',
     extensions: ['.rs'],
     helpUri: 'memory://help/audit/rust',
