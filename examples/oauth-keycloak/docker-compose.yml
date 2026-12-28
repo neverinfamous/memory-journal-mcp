@@ -73,10 +73,6 @@ services:
         '3000',
         '--server-host',
         '0.0.0.0',
-        '--oauth-enabled',
-        '--oauth-allow-plaintext-loopback',
-        '--metrics-export',
-        'prometheus',
       ]
     environment:
       - NODE_ENV=production

@@ -17,6 +17,7 @@ Portable configuration file examples for `memory-journal-mcp`.
    `./memory-journal.config.yaml` → `./memory-journal.config.yml` → `./memory-journal.config.json` →
    `~/.gemini/config/memory-journal.config.json` → `~/.gemini/config/memory-journal.config.yaml` →
    `~/.memory-journal/config.json`)
+   *(HTTP/stateless network transports skip implicit config-file auto-discovery unless `--config` or `MEMORY_JOURNAL_CONFIG` is passed explicitly.)*
 4. **Built-in defaults**
 
 Verify the resolved configuration (with secrets redacted) before launching in production:

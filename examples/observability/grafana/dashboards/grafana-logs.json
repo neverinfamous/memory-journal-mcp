@@ -46,10 +46,10 @@
           "limit": 100,
           "matchAny": false,
           "tags": [
-    "memory-journal-mcp",
-    "logs",
-    "loki"
-  ],
+            "memory-journal-mcp",
+            "logs",
+            "loki"
+          ],
           "type": "dashboard"
         },
         "type": "dashboard"
