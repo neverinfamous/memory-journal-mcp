@@ -384,11 +384,13 @@ describe('CLI Program & Commands', () => {
             const searchRes = JSON.parse(stdoutOutput.join('')) as { entries: { content: string }[] }
             expect(searchRes.entries.length).toBeGreaterThanOrEqual(1)
 
-            // Missing query triggers exit(1)
-            await expect(searchAction(undefined, { db: dbPath }, dummyCmd)).rejects.toThrow(
-                'PROCESS_EXIT_1'
-            )
+            // Missing query sets process.exitCode = 1 without immediate process.exit()
+            process.exitCode = undefined
+            await searchAction(undefined, { db: dbPath }, dummyCmd)
+            expect(process.exitCode).toBe(1)
+            process.exitCode = undefined
             expect(stderrOutput.join('')).toContain('Missing search query')
+            expect(stderrOutput.join('')).toContain('memory-journal-mcp search')
         })
 
         it('should run visualizeAction to stdout and to --out file', async () => {

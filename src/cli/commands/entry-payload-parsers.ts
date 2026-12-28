@@ -325,6 +325,7 @@ export function parseMetadataAnchors(
         if (typeof item !== 'object' || item === null || Array.isArray(item)) {
             throw new ValidationError('Invalid metadata.anchors entry: expected string or object.')
         }
+        assertNoForbiddenProtoKeys(item, 'metadata.anchors')
         const parsedRec = UNKNOWN_RECORD_SCHEMA.safeParse(item)
         if (!parsedRec.success) {
             throw new ValidationError('Invalid metadata.anchors entry: malformed anchor object.')

@@ -45,7 +45,7 @@ export function buildAuditConfigOption(
     }
 }
 
-function resolveRawWithWhitespaceEnvGuard(
+export function resolveRawWithWhitespaceEnvGuard(
     resolver: ConfigResolver,
     key: string,
     envKey: string

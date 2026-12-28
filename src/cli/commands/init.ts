@@ -53,6 +53,14 @@ export interface ExecuteInitContext {
     readonly env?: NodeJS.ProcessEnv | undefined
 }
 
+function removeTempFileBestEffort(tmpPath: string): void {
+    try {
+        fs.rmSync(tmpPath, { force: true })
+    } catch {
+        // [INTENT] Best-effort temp cleanup; preserve original write/rename error.
+    }
+}
+
 function writeAtomicRegularFileSync(
     targetPath: string,
     content: string,
@@ -83,11 +91,7 @@ function writeAtomicRegularFileSync(
         fs.renameSync(tmpPath, targetPath)
     } catch (err) {
         if (wroteTemp) {
-            try {
-                fs.rmSync(tmpPath, { force: true })
-            } catch {
-                // [INTENT] Best-effort temp cleanup; preserve original write/rename error.
-            }
+            removeTempFileBestEffort(tmpPath)
         }
         throw err
     }

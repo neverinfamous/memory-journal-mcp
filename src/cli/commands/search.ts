@@ -86,8 +86,9 @@ export async function searchAction(query: string | undefined, options: z.infer<t
     }
     const finalQuery = firstNonBlankQuery(query, options.query, options.term, options.keyword)
     if (finalQuery === undefined) {
-        process.stderr.write("🛠️ AUTONOMOUS HEALING: Missing search query. You must provide a query as a positional argument (e.g. `mj search \"query\"`) or via a flag (e.g. `mj search --query \"query\"`).\n");
-        process.exit(1);
+        process.stderr.write("🛠️ AUTONOMOUS HEALING: Missing search query. You must provide a query as a positional argument (e.g. `memory-journal-mcp search \"query\"`) or via a flag (e.g. `memory-journal-mcp search --query \"query\"`).\n")
+        process.exitCode = 1
+        return
     }
 
     let preResolved: ReturnType<typeof resolveCliServerOptions>

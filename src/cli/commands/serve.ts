@@ -75,10 +75,8 @@ export async function serveAction(options: z.infer<typeof serveSchema>, command:
         const { createServer } = await import('../../server/mcp-server/index.js')
         await createServer(serverOptions)
     } catch (error) {
-        logger.error('Failed to start server', {
-            module: 'CLI',
-            error: formatCliError(error),
-        })
+        // [INTENT] Bypass logger.setLevel() gating so severe levels (e.g. critical) cannot swallow fatal startup diagnostics.
+        process.stderr.write(`Failed to start server: ${formatCliError(error)}\n`)
         process.exit(1)
     }
 }

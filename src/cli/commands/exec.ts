@@ -98,13 +98,17 @@ async function prepareExecServerOptions(
         configErrors.forEach((err) => process.stderr.write(` - ${formatCliError(err)}\n`))
         process.exit(1)
     }
-    if (options.dumpConfig === true) {
-        await dumpConfigAndExit(dumpConfigPayload)
-        return null
-    }
     // Override config-sourced test databases for exec unless explicitly passed on the CLI
     if (options.testDb === undefined) serverOptions.testDbPath = undefined
     if (options.testTeamDb === undefined) serverOptions.testTeamDbPath = undefined
+    if (options.dumpConfig === true) {
+        dumpConfigPayload['defaultWorkspaceId'] = serverOptions.defaultWorkspaceId
+        dumpConfigPayload['defaultProjectNumber'] = serverOptions.defaultProjectNumber
+        dumpConfigPayload['testDbPath'] = serverOptions.testDbPath
+        dumpConfigPayload['testTeamDbPath'] = serverOptions.testTeamDbPath
+        await dumpConfigAndExit(dumpConfigPayload)
+        return null
+    }
     return { serverOptions, execWorkspaceId, explicitDefaultProject }
 }
 

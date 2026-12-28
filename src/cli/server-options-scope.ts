@@ -10,6 +10,7 @@ import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { activeProjectRegistry, pairStoredScope } from '../utils/write-scope.js'
 import type { ServerOptions } from '../server/mcp-server/types.js'
 import type { CatchConfig } from './server-options-groups.js'
+import { resolveRawWithWhitespaceEnvGuard } from './server-options-paths.js'
 import {
     resolveUnconflictedDefaultProject,
     resolveUnconflictedDefaultWorkspace,
@@ -266,7 +267,7 @@ export function resolveStartupProjectRegistry(
                 : (cliEnvRegistry ?? fileReg)
         }
         return validateProjectRegistryObject(
-            resolver.resolve('projectRegistry', 'PROJECT_REGISTRY'),
+            resolveRawWithWhitespaceEnvGuard(resolver, 'projectRegistry', 'PROJECT_REGISTRY'),
             { rejectBlank: rejectBlankProjectRegistry }
         )
     }, undefined)
