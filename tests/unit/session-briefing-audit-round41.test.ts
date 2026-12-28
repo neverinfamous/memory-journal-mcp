@@ -1,3 +1,4 @@
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { describe, expect, it } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
@@ -10,8 +11,13 @@ import { parseStdinAuditTrustRequest } from '../../src/cli/commands/audit-trust-
 import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
 import {
     DEFAULT_BRIEFING_CONFIG,
+    parseAllowedResourceQuery,
     type ResourceContext,
 } from '../../src/handlers/resources/shared.js'
+import {
+    handleReadResource,
+    tryHandleResourceUriFallback,
+} from '../../src/handlers/tools/core/dummy-healing/mcp-fallbacks.js'
 import { resolveBriefingScope } from '../../src/handlers/resources/core/briefing/scope-resolver.js'
 import { readLocalCheckAsync } from '../../src/handlers/resources/core/briefing/system-section-helpers.js'
 import { shouldRedactNetworkProjectPaths } from '../../src/handlers/tools/admin/project-registry-merge.js'
@@ -200,5 +206,39 @@ describe('session-briefing audit round 41 regressions', () => {
         } finally {
             fs.rmSync(dir, { recursive: true, force: true })
         }
+    })
+
+    it('parseAllowedResourceQuery rejects URI fragments with InvalidParams', () => {
+        let caught: unknown
+        try {
+            parseAllowedResourceQuery(
+                'memory://github/status#frag',
+                new Set<string>(),
+                'memory://github/status'
+            )
+        } catch (err) {
+            caught = err
+        }
+        expect(caught).toBeInstanceOf(ProtocolError)
+        expect((caught as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
+        expect((caught as ProtocolError).message).toMatch(/do not accept URI fragments/i)
+    })
+
+    it('sanitizes control characters and caps length on unsupported URI scheme fallback errors', async () => {
+        const badUri = `http://example.com/\u001b[31m${'x'.repeat(600)}`
+        const fallback = await tryHandleResourceUriFallback(badUri, {}, 'view_file')
+        expect(fallback.handled).toBe(true)
+        const fbRes = fallback.handled ? (fallback.result as { success: boolean; error: string }) : undefined
+        expect(fbRes?.success).toBe(false)
+        expect(fbRes?.error).not.toContain('\u001b')
+        expect(fbRes?.error).not.toContain('x'.repeat(129))
+
+        const readRes = (await handleReadResource({ uri: badUri }, 'read_resource')) as {
+            success: boolean
+            error: string
+        }
+        expect(readRes.success).toBe(false)
+        expect(readRes.error).not.toContain('\u001b')
+        expect(readRes.error).not.toContain('x'.repeat(129))
     })
 })

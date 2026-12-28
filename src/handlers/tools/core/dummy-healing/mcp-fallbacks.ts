@@ -16,6 +16,7 @@ import { getBackupTools } from '../../backup.js'
 import { getTeamTools } from '../../team/index.js'
 import { getCodeModeTools } from '../../codemode/index.js'
 import { getGitTools } from '../../git.js'
+import { sanitizeErrorEchoToken } from '../../../resources/fencing-helpers.js'
 import { sanitizeHealthStatusPaths } from '../../../resources/core/health.js'
 import { readResource, getResources } from '../../../resources/index.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
@@ -96,7 +97,7 @@ export async function tryHandleResourceUriFallback(
             handled: true,
             result: {
                 success: false,
-                error: `🛠️ AUTONOMOUS HEALING: Unsupported URI scheme in '${trimmed}'. Only 'memory://' resource URIs are supported.`,
+                error: `🛠️ AUTONOMOUS HEALING: Unsupported URI scheme in '${sanitizeErrorEchoToken(trimmed, 128)}'. Only 'memory://' resource URIs are supported.`,
                 code: 'VALIDATION_ERROR',
                 category: 'validation',
                 recoverable: true,
@@ -148,7 +149,7 @@ export async function handleReadResource(
     if (uri !== undefined && uri !== '' && uri.includes('://') && !/^memory:\/\//i.test(uri)) {
         return {
             success: false,
-            error: `🛠️ AUTONOMOUS HEALING: Unsupported URI scheme in '${uri}'. Only 'memory://' resource URIs are supported.`,
+            error: `🛠️ AUTONOMOUS HEALING: Unsupported URI scheme in '${sanitizeErrorEchoToken(uri, 128)}'. Only 'memory://' resource URIs are supported.`,
             code: 'VALIDATION_ERROR',
             category: 'validation',
             recoverable: true,
@@ -189,7 +190,7 @@ export async function handleReadResource(
         }
     }
 
-    const hint = uri !== undefined && uri !== '' ? ` Requested URI: ${uri}.` : ''
+    const hint = uri !== undefined && uri !== '' ? ` Requested URI: ${sanitizeErrorEchoToken(uri, 128)}.` : ''
     return {
         success: false,
         error: `🛠️ AUTONOMOUS HEALING: '${toolName}' is an MCP protocol resource method, not an MCP tool.${hint} Use native agent tool 'read_resource' / 'read_file', or query via 'mj_execute_code'.`,

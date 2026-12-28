@@ -373,7 +373,7 @@ const ALLOWED_PIN_SESSION_ONLY_KEYS = new Set(['pin_session'])
 
 /**
  * Strictly validate query parameter keys on a resource URI against an explicit allowlist,
- * rejecting unknown or duplicate keys with `ProtocolErrorCode.InvalidParams`.
+ * rejecting URI fragments (`#`), unknown keys, or duplicate keys with `ProtocolErrorCode.InvalidParams`.
  */
 export function parseAllowedResourceQuery(
     uri: string,
@@ -381,11 +381,15 @@ export function parseAllowedResourceQuery(
     resourceLabel: string,
     unknownKeyHint?: (key: string) => string
 ): URLSearchParams {
-    const hashIdx = uri.indexOf('#')
-    const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
-    const queryIdx = withoutHash.indexOf('?')
+    if (uri.includes('#')) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            `${resourceLabel} resources do not accept URI fragments.`
+        )
+    }
+    const queryIdx = uri.indexOf('?')
     if (queryIdx === -1) return new URLSearchParams()
-    const params = new URLSearchParams(withoutHash.slice(queryIdx + 1))
+    const params = new URLSearchParams(uri.slice(queryIdx + 1))
     const seenKeys = new Set<string>()
     for (const key of params.keys()) {
         if (!allowedKeys.has(key)) {
@@ -411,8 +415,9 @@ export function parseAllowedResourceQuery(
 }
 
 /**
- * Strictly parse `?pin_session=true|false` from a resource URI, rejecting unknown keys,
- * duplicates, or non-boolean values with `ProtocolErrorCode.InvalidParams`. Defaults to `true`.
+ * Strictly parse `?pin_session=true|false` from a resource URI, rejecting URI fragments (`#`),
+ * unknown keys, duplicates, or non-boolean values with `ProtocolErrorCode.InvalidParams`
+ * (via `parseAllowedResourceQuery`). Defaults to `true`.
  */
 export function parsePinSessionOption(
     uri: string,
