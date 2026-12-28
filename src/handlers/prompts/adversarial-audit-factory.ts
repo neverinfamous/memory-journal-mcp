@@ -195,7 +195,7 @@ export function buildClosedLoopApplySentence(options?: ClosedLoopApplyOptions): 
 }
 
 export function buildUnifiedCrossAxisSentence(): string {
-    return 'When fixes modify files, run one parallel changed-file pass before commit (`Critical`/`High`/`Moderate` only, no cascade): the other 3 Big Four axes for non-test code/script edits, plus intersecting `audit_profile` domains (excl. primary, `dynamic-test`, `fuzz-test`; esp. `doc-audit` on docs/skills/contracts).'
+    return 'When fixes modify files, run one parallel changed-file pass before commit (`Critical`/`High`/`Moderate`/`Low` defects, no cascade): the other 3 Big Four axes for non-test code/script edits, plus intersecting `audit_profile` domains (excl. primary, `dynamic-test`, `fuzz-test`; esp. `doc-audit` on docs/skills/contracts).'
 }
 
 export function buildAuditCommitAndRunStep(
