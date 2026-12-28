@@ -191,6 +191,7 @@ export const RELATIONSHIP_TYPE_SYNONYMS: Readonly<Record<string, string>> = {
     continues: 'evolves_from',
     evolves: 'evolves_from',
     supersedes: 'evolves_from',
+    follows: 'evolves_from',
     follows_up: 'evolves_from',
     documents: 'clarifies',
     explains: 'clarifies',
@@ -204,6 +205,9 @@ export const RELATIONSHIP_TYPE_SYNONYMS: Readonly<Record<string, string>> = {
 
 /** Normalize common relationship type synonyms (preserving `'caused_by'` / `'implemented_by'` so targeted guidance fires). */
 export function normalizeRelationshipTypeInput(raw: string): string {
+    if (Object.hasOwn(RELATIONSHIP_TYPE_SYNONYMS, raw)) {
+        return RELATIONSHIP_TYPE_SYNONYMS[raw] ?? raw
+    }
     const normalized = raw
         .trim()
         .replace(/([a-z])([A-Z])/g, '$1_$2')

@@ -94,7 +94,12 @@ export function standardizeStandardPrompts(ctx) {
     const assignedTools = (Object.hasOwn(ctx.reverseMap, file) ? ctx.reverseMap[file] : undefined) ?? [];
 
     let fixedContent = fixHallucinations(content);
-    if (file === 'test-tool-group-io-part2.md') {
+    if (file === 'test-tool-group-io-part1.md') {
+      fixedContent = fixedContent.replace(
+        'Ensure `export_markdown`, `import_markdown`, and `import_external` correctly reject',
+        'Ensure `export_markdown` correctly rejects'
+      );
+    } else if (file === 'test-tool-group-io-part2.md') {
       fixedContent = fixedContent.replace(/\| `export_entries` \| [^\n]+\n/g, '');
       fixedContent = fixedContent.replace(/^- \*\*(?:Silent Filter Bug check|Date Ignorance Bug)\*\*: [^\r\n]*\r?\n/gm, '');
       fixedContent = fixedContent.replace(

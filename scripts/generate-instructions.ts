@@ -71,7 +71,7 @@ for (const file of mdFiles) {
     const content = readFileSync(resolve(mdDir, file), 'utf-8')
     const escaped = escapeForTemplateLiteral(content)
 
-    const varName = `${key.toUpperCase()}_HELP`
+    const varName = `${key.replace(/-/g, '_').toUpperCase()}_HELP`
     const tsContent = `export const ${varName} = ${BT}${escaped}${BT};\n`
 
     outputs.push({ name: `${key}.ts`, content: tsContent })

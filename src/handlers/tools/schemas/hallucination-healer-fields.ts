@@ -188,6 +188,7 @@ const RELATION_KEY_MAP: Record<string, string> = {
     continues: 'evolves_from',
     evolves: 'evolves_from',
     supersedes: 'evolves_from',
+    follows: 'evolves_from',
     references: 'references',
     implements: 'implements',
     clarifies: 'clarifies',

@@ -1051,7 +1051,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | `test-server/code-map.md`                              | This file — agent-optimized codebase navigation                                                                                                      |
 | `test-server/test-preflight.md`                        | Pre-test verification checklist                                                                                                                      |
 | `test-server/standard/`                                | Deterministic Direct MCP test track (66 modular `test-*.md` files / 69 `.md` total incl. `coordinator-workflow.md`)                                  |
-| `test-server/codemode/`                                | Deterministic Code Mode (`mj_execute_code`) test track (52 modular `test-*.md` files / 57 `.md` total incl. `coordinator-workflow.md` + `part-{1,2,3}`) |
+| `test-server/codemode/`                                | Deterministic Code Mode (`mj_execute_code`) test track (50 modular `test-*.md` files / 55 `.md` total incl. `coordinator-workflow.md` + `part-{1,2,3}`) |
 | `test-server/usability/`                               | Organic fuzzing & anti-hallucination test track (68 `test-usability-*.md` files / 70 `.md` total incl. `coordinator-workflow.md`)                    |
 | `test-server/scripts/`                                 | Testing SSoT (`tool-map.json`, `prompt-template.md`, `standardize-prompts.mjs`, `validate-tools.mjs`, `check-counts.mjs`, `check-coverage.mjs`)       |
 | `tests/`                                               | Vitest unit/integration tests (20 subdirectories)                                                                                                    |

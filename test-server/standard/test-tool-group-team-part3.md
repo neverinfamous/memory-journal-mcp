@@ -42,9 +42,8 @@
 
 ### Specific Domain Checks
 
-- **Unavailable Team Vector (`team_semantic_search`)**: Calling `team_semantic_search(workspace_id: "test-ws")` without `project_number` fails closed with `VALIDATION_ERROR` (`Missing project_number...`), and `tags`/`exclude_tags` enforce `StrictTagNameSchema`; when `memory://health` reports `vectorIndex.available === true`, unavailable-vector `CONFIGURATION_ERROR` fallback (`"Team vector search not available"`) is verified via `tests/handlers/team-vector.test.ts`.
-- **Team Insights Zero-Row Shape (`team_get_cross_project_insights`)**: Calling `team_get_cross_project_insights(workspace_id: "test-ws", project_number: 999, min_entries: 9999, use_test_db: true)` returns `{ success: true, project_count: 0, total_entries: 0, projects: [], inactive_projects: [], inactiveThresholdDays: 7, time_distribution: [], message: "..." }`.
-- **Update Project Omission (`team_update_entry`)**: Calling `team_update_entry(workspace_id: "test-ws", entry_id: <id>, content: "...")` with `project_number` omitted updates the entry cleanly by falling back to `existing.projectNumber` (`999`), whereas omitting `workspace_id` is denied pre-transport by host `PreToolUse` (and validated in `tests/handlers/team-admin.test.ts`).
+- **Vector Stats Database-Wide Scope (`team_get_vector_index_stats`)**: Calling `team_get_vector_index_stats({ use_test_db: true })` succeeds with all parameters optional and reports `available`, `itemCount >= 0`, and `dimensions: 384`.
+- **Graph Visualization Limit Clamp (`team_visualize_relationships`)**: Calling `team_visualize_relationships(workspace_id: "test-ws", project_number: 999, limit: 501, use_test_db: true)` clamps `limit` to `500` rather than rejecting, while `depth: 0`/`6` and `limit: 0` fail closed with `VALIDATION_ERROR`.
 
 ## 2. Integrity & Boundary Testing
 

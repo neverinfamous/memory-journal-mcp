@@ -3,11 +3,13 @@
  */
 
 import { z } from 'zod'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { MAX_TAG_LENGTH, TAG_CONTROL_CHAR_RE } from '../../../types/entities.js'
 import {
     FROM_ENTRY_ID_RELATIONSHIP_ERROR,
     hasRelationshipSourceKey,
+    preprocessRelationshipItem as rawPreprocessRelationshipItem,
 } from './entry-constants.js'
 export {
     ENTRY_TYPES,
@@ -31,7 +33,6 @@ export {
     hasRelationshipSourceKey,
     relationshipTypeEnumError,
     pickRecordField,
-    preprocessRelationshipItem,
     KEY_ALIAS_MAP,
     CONTENT_ALIASES,
     PASSED_VALIDATION_ALIASES,
@@ -41,6 +42,12 @@ export {
     TECHNICAL_NOTE_ALIASES,
     BUG_FIX_ALIASES,
 } from './entry-constants.js'
+
+/** Normalize relationship items during default healing; return raw input untouched when `--no-agent-healing` is active. */
+export function preprocessRelationshipItem(item: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return item
+    return rawPreprocessRelationshipItem(item)
+}
 
 /** Reject relationship items that pass `from_entry_id`/`source_id` without `targetId` (create_entry is always the source). */
 export function rejectRelationshipSourceOnlyKey(item: unknown, ctx: z.RefinementCtx): void {

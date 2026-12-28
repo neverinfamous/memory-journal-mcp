@@ -357,13 +357,34 @@ function checkPlaceholderStubRows() {
 const STANDARD_TEST_WS_WRITE_CALL_RE =
     /\b(?:create_entry|batch_create_entries|team_create_entry|team_batch_create_entries|team_update_entry|team_delete_entry|team_restore_entry|team_list_deleted_entries|team_get_recent|team_list_tags|team_merge_tags|team_batch_update_entries|team_batch_delete_entries|team_search|team_search_by_date_range|team_link_entries|team_unlink_entries|link_entries|unlink_entries|record_search_feedback)\s*\(/g
 
+function findCommandColumnIndex(cells) {
+    for (let i = 0; i < cells.length; i++) {
+        const header = (cells[i] ?? '').trim().toLowerCase()
+        if (header === 'command' || header === 'command/action' || header === 'test case') {
+            return i
+        }
+    }
+    return 2
+}
+
 function checkStandardTestWsProjectNumber() {
     const violations = []
     for (const { file, content } of trackFiles.get('standard')) {
         if (file.includes('error-matrix') || file.includes('-errors-')) continue
         const lines = content.split(/\r?\n/)
+        let cmdColIdx = 2
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i]
+            const cells = line.startsWith('|') ? splitMarkdownTableRow(line) : null
+            if (cells !== null) {
+                const firstCell = (cells[0] ?? '').trim().toLowerCase()
+                if (firstCell === '#' || firstCell === 'test' || firstCell === 'tool') {
+                    cmdColIdx = findCommandColumnIndex(cells)
+                    continue
+                }
+            } else {
+                cmdColIdx = 2
+            }
             if (
                 line.startsWith('| Invalid ') ||
                 line.includes('missing project_number') ||
@@ -374,7 +395,7 @@ function checkStandardTestWsProjectNumber() {
             ) {
                 continue
             }
-            const colText = line.startsWith('|') ? (splitMarkdownTableRow(line)[2] ?? '') : line
+            const colText = cells !== null ? (cells[cmdColIdx] ?? '') : line
             for (const match of colText.matchAll(STANDARD_TEST_WS_WRITE_CALL_RE)) {
                 const openIdx = match.index + match[0].length - 1
                 const body = extractParenBody(colText, openIdx)
@@ -398,12 +419,26 @@ function checkStandardTestWsProjectNumber() {
     return true
 }
 
+function checkToolMapDuplicateFiles() {
+    const dupesByTool = Object.create(null)
+    for (const [tool, files] of Object.entries(toolMapData.toolMap)) {
+        const dupes = findDuplicates(files)
+        if (dupes.length > 0) dupesByTool[tool] = dupes
+    }
+    if (Object.keys(dupesByTool).length > 0) {
+        console.error('Duplicate prompt files in tool-map.json:', dupesByTool)
+        return false
+    }
+    return true
+}
+
 const githubKanbanParamsOk = checkGithubKanbanWorkspaceParamDrift()
 const successCriteriaOk = checkEmptySuccessCriteria()
 const codemodeTestWsProjectOk = checkCodemodeTestWsProjectNumber()
 const standardTestWsProjectOk = checkStandardTestWsProjectNumber()
 const placeholderStubRowsOk = checkPlaceholderStubRows()
 const domainChecksAndReqOk = checkEmptyDomainChecksAndReqParity(projectDir, trackFiles)
+const toolMapNoDupesOk = checkToolMapDuplicateFiles()
 
 console.log(`Live TOOL_GROUPS tools: ${liveTools.length}`)
 console.log(`Reference tools: ${ssotTools.length}`)
@@ -449,7 +484,8 @@ const hasFailure =
     coverageMismatch ||
     !standardWorkflowOk || !codemodeWorkflowOk || !usabilityWorkflowOk ||
     !githubKanbanParamsOk || !successCriteriaOk || !codemodeTestWsProjectOk ||
-    !standardTestWsProjectOk || !placeholderStubRowsOk || !domainChecksAndReqOk
+    !standardTestWsProjectOk || !placeholderStubRowsOk || !domainChecksAndReqOk ||
+    !toolMapNoDupesOk
 if (hasFailure) process.exit(1)
 
 console.log('Tool map matches tool-constants.ts and tool-reference.md.')

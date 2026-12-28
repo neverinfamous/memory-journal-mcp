@@ -231,10 +231,14 @@ export function createApiRootGetTrap(
             const built = getGroup(prop)
             if (built !== undefined) return built
         }
-        if (ctx.healingEnabled === false) return undefined
-        if (ctx.topLevelSet?.has(prop) === true && ctx.resolveLazyTopLevel !== undefined) {
+        if (
+            ctx.topLevelSet?.has(prop) === true &&
+            ctx.resolveLazyTopLevel !== undefined &&
+            (ctx.healingEnabled !== false || prop === 'reportProgress')
+        ) {
             return ctx.resolveLazyTopLevel(prop)
         }
+        if (ctx.healingEnabled === false) return undefined
         const staticHit = resolveStaticRootAlias(target, prop, getGroup, getVirtual, ctx.rootRef?.current ?? target)
         if (staticHit.hit) return staticHit.value
         if (FACTORY_METHOD_NAMES.has(prop)) return createFactoryFnProxy(ctx.rootRef?.current ?? ctx.api)
@@ -281,7 +285,7 @@ function buildRootProxyHandler(
             if (typeof prop === 'symbol') return Reflect.getOwnPropertyDescriptor(target, prop)
             if (!Object.isExtensible(target)) return Reflect.getOwnPropertyDescriptor(target, prop)
             if (!rootOwnKeysSet.has(prop)) return undefined
-            if (healingEnabled && topLevelSet.has(prop)) {
+            if (topLevelSet.has(prop) && (healingEnabled || prop === 'reportProgress')) {
                 return {
                     configurable: true,
                     enumerable: true,
@@ -330,8 +334,8 @@ export function wrapRootApiProxy(
     } else {
         concreteApiKeys = Array.from(new Set([...apiKeys, ...variant.concreteApiKeys]))
         const mutableOwnKeys = new Set<string>(concreteApiKeys)
-        if (healingEnabled) {
-            for (const topMethod of topLevelMethods) mutableOwnKeys.add(topMethod)
+        for (const topMethod of topLevelMethods) {
+            if (healingEnabled || topMethod === 'reportProgress') mutableOwnKeys.add(topMethod)
         }
         rootOwnKeysSet = mutableOwnKeys
         rootOwnKeys = Array.from(mutableOwnKeys)

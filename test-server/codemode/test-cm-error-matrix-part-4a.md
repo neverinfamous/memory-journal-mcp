@@ -45,6 +45,7 @@ const linkEmpty = await mj.team.teamLinkEntries({ workspace_id: "test-ws" })
 const unlinkEmpty = await mj.team.teamUnlinkEntries({ workspace_id: "test-ws" })
 const vizEmpty = await mj.team.teamVisualizeRelationships({ workspace_id: "test-ws" })
 const exportEmpty = await mj.team.teamExportEntries({ workspace_id: "test-ws" })
+// Note: `mj.team.teamBackup({})` creates an auto-named `.db` backup if Team DB is configured — delete created test backup files afterward.
 const backupEmpty = await mj.team.teamBackup({})
 const listBackupsEmpty = await mj.team.teamListBackups({})
 const semanticEmpty = await mj.team.teamSemanticSearch({ workspace_id: "test-ws" })
@@ -84,7 +85,9 @@ return {
   semanticEmptyError: semanticEmpty.success === false,
   vecStatsOk: vecStatsEmpty.success === false || typeof vecStatsEmpty.available === 'boolean',
   statsOk: statsEmpty.success === false || typeof statsEmpty.totalEntries === 'number',
-  insightsOk: insightsEmpty.success === false || Array.isArray(insightsEmpty.projects),
+  insightsOk:
+    insightsEmpty.success === false ||
+    (Array.isArray(insightsEmpty.projects) && typeof insightsEmpty.project_count === 'number'),
   crossTeamSearchTypeMismatchError: crossTeamSearchTypeMismatch.success === false,
   createNumContentError: createNumContent.success === false,
   updateStrIdError: updateStrId.success === false,

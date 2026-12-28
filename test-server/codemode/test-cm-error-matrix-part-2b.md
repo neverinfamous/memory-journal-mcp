@@ -30,6 +30,7 @@ Systematic verification of structured error handling across all `mj.*` API group
 
 ```javascript
 // Test code:
+// Note: `mj.backup.backupJournal({})` creates an auto-named `.db` backup — delete created test backup files afterward (or via `cleanupBackups`).
 const backupEmpty = await mj.backup.backupJournal({})
 const listEmpty = await mj.backup.listBackups({})
 const restoreEmpty = await mj.backup.restoreBackup({})

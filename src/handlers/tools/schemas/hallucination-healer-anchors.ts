@@ -113,6 +113,7 @@ function isCanonicalAnchorItem(itemObj: Record<string, unknown>): boolean {
     for (const k in itemObj) {
         if (!Object.hasOwn(itemObj, k)) continue
         if (
+            k === 'role' ||
             (k !== 'anchor_path' && ANCHOR_PATH_ALIAS_KEYS.has(k)) ||
             (k !== 'anchor_type' && ANCHOR_TYPE_ALIAS_KEYS.has(k)) ||
             ANCHOR_SYMBOL_ALIAS_KEYS.has(k)
@@ -165,6 +166,8 @@ function copyNormalizedAnchorFields(
             continue
         }
         if (k === 'status') continue
+        // [INVARIANT] Strip benign string `role` metadata without mapping `role: "modified"` to `status: "stale"`.
+        if (k === 'role' && typeof v === 'string') continue
         rebuilt[k] = v
     }
 }

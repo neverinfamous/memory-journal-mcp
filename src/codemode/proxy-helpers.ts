@@ -299,8 +299,8 @@ function buildRootProxyKeyVariant(
     const concreteApiKeys = Object.freeze(Array.from(new Set(baseKeys)))
     const concreteKeySet: ReadonlySet<string> = new Set(concreteApiKeys)
     const rootOwnKeysSet = new Set<string>(concreteApiKeys)
-    if (healingEnabled) {
-        for (const topMethod of topLevelMethods) rootOwnKeysSet.add(topMethod)
+    for (const topMethod of topLevelMethods) {
+        if (healingEnabled || topMethod === 'reportProgress') rootOwnKeysSet.add(topMethod)
     }
     const rootOwnKeys = Object.freeze(Array.from(rootOwnKeysSet))
     return { concreteApiKeys, concreteKeySet, rootOwnKeysSet, rootOwnKeys }

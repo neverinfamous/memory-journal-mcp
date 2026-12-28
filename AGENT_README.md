@@ -191,7 +191,7 @@ memory-journal-mcp/
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
 │   └── version.ts                           # Runtime package.json version loader
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
-│   ├── codemode/ (57 files)                 # Code Mode manual test prompts and coordinator workflow
+│   ├── codemode/ (55 files)                 # Code Mode manual test prompts and coordinator workflow
 │   ├── infrastructure/ (31 files)           # Docker Compose observability stack (:3002/:9091/:3102/:8082)
 │   ├── scripts/ (24 files)                  # Prompt standardization generator and tool-map.json
 │   ├── standard/ (69 files)                 # Direct MCP tool manual test prompts and coordinator workflow
@@ -219,7 +219,7 @@ memory-journal-mcp/
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (7 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (312 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
+│   ├── unit/ (313 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test
