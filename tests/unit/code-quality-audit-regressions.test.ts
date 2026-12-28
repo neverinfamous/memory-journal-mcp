@@ -33,9 +33,9 @@ describe('code-quality audit regressions', () => {
         const db = new Database(':memory:')
         try {
             db.exec(`
-                CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+                CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, usage_count INTEGER NOT NULL DEFAULT 0);
                 CREATE TABLE entry_tags (entry_id INTEGER NOT NULL, tag_id INTEGER NOT NULL);
-                INSERT INTO tags (id, name) VALUES (1, 'alpha');
+                INSERT INTO tags (id, name, usage_count) VALUES (1, 'alpha', 1);
                 INSERT INTO entry_tags (entry_id, tag_id) VALUES (7, 1);
             `)
             const mgr = new TagsManager({ getNativeDb: () => db } as unknown as ConstructorParameters<typeof TagsManager>[0])
@@ -170,8 +170,10 @@ describe('code-quality audit regressions', () => {
             coerceProjectNumberField: () => {},
             validateProjectScope: () => undefined,
         })
-        expect(res).toBeUndefined()
-        expect(params['workspace_id']).toBeUndefined()
+        expect('errorResult' in res).toBe(false)
+        if ('params' in res) {
+            expect(res.params['workspace_id']).toBeUndefined()
+        }
     })
 
     it('FH1: collectNestedContainerRecords returns a frozen empty array when no containers exist', () => {
