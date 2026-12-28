@@ -158,7 +158,10 @@ export function handleUnsubscribeRequest(
     return {}
 }
 
-/** Wrap `server.close` and `server.server.onclose` so non-HTTP `stdio` subscriptions release on close. */
+/**
+ * Wrap `server.close` and `server.server.onclose` so non-HTTP `stdio` subscriptions release on close.
+ * [INVARIANT] Uses `unregisterServerIfMatch('stdio', server)` so a closing stale stdio server never unregisters a replacement binding.
+ */
 export function attachStdioCloseCleanup(
     server: Parameters<typeof globalSubscriptionManager.registerServer>[1] & {
         close?: () => Promise<void>

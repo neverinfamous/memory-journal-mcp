@@ -120,6 +120,7 @@ function mapPrimitiveArg(methodName: string, arg: string | number | boolean): un
     return arg
 }
 
+// [INVARIANT] Preserves overpadded control flags verbatim, routes known flags via `preserveControlFlagAlias`, and spills conflicting non-flag keys to `positional_<key>` so strict Zod fails closed.
 function assignDefined(target: Record<string, unknown>, source: Record<string, unknown>): void {
     for (const [key, value] of Object.entries(source)) {
         if (value === undefined) continue

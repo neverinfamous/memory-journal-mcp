@@ -136,6 +136,7 @@ function sanitizeLoadedProjectRegistry(
     return frozen
 }
 
+// [BOUNDARY] Skips ambient host config reads under test runners and `RequestContext.networkTransport === true`; `sanitizeLoadedProjectRegistry` WeakMap-caches only deeply frozen inputs.
 export function loadProjectRegistryFromConfig(): Record<string, ProjectRegistryEntry> | undefined {
     if (isTestRunner() || getRequestContext()?.networkTransport === true) {
         return undefined

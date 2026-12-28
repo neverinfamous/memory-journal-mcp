@@ -376,6 +376,7 @@ function buildContextProxyHandler(
 
 /**
  * Builds the `mj.context` virtual namespace proxy and `getContext` RPC helper.
+ * [INVARIANT] `isAlreadyDeepFrozen = true` skips `deepFreezeContextClone` and only shallow-freezes the top-level record, so callers must pass already deep-frozen nested values.
  */
 export function createContextNamespaceProxy(
     contextObj?: Record<string, unknown>,

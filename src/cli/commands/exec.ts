@@ -28,6 +28,7 @@ interface PreparedExecConfig {
     explicitDefaultProject: boolean
 }
 
+// [SIDE-EFFECT] Mutates `serverOptions.defaultWorkspaceId` and clears `serverOptions.defaultProjectNumber` in place when `--workspace` switches away from the configured default workspace.
 function validateExecScope(
     options: ExecOptions,
     command: Command,

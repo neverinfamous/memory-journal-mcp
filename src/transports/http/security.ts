@@ -21,7 +21,7 @@ import {
 /**
  * Extract the client IP address from the request.
  * Note: req.ip correctly respects proxy boundaries because
- * `this.app.set('trust proxy', 'loopback')` is configured globally in the HTTP server
+ * `app.set('trust proxy', 'loopback')` is configured globally in `HttpTransport`'s constructor (`http-transport.ts`)
  * when `trustProxy` is enabled. This prevents client IP spoofing while supporting reverse proxies.
  * Falls back to req.socket.remoteAddress if req.ip is not available.
  */
@@ -237,8 +237,8 @@ function getCachedCorsPolicy(config: HttpTransportConfig): CachedCorsPolicy {
  * sanitizer expressions (object property lookup via `in`, `Set.has()`, etc.) —
  * `Array.some()` with a callback is NOT recognized as a sanitizer.
  *
- * Wildcard subdomain patterns (`*.example.com`) are not supported when
- * `corsAllowCredentials` is true. For credentialed CORS, list explicit origins.
+ * Wildcard subdomain patterns (`*.example.com`) are never supported (exact
+ * `origin in checkedWhitelist` or literal `'*'` only), regardless of `corsAllowCredentials`.
  */
 export function setCorsHeaders(req: Request, res: Response, config: HttpTransportConfig): boolean {
     const policy = getCachedCorsPolicy(config)

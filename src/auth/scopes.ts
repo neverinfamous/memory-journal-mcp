@@ -317,7 +317,7 @@ export function hasReadScope(scopes: string[]): boolean {
 
 /**
  * Get tool groups accessible with given scopes.
- * [AGENT-HINT] `SCOPES.TEAM` is added explicitly while `SCOPES.AUDIT` is omitted (audit tools live under `admin` via per-tool overrides).
+ * [AGENT-HINT] `SCOPES.TEAM` is added explicitly while `SCOPES.AUDIT` is omitted (there is no `audit` tool group; `search_audit_log` lives in `TOOL_GROUPS.admin` and is downgraded to `SCOPES.AUDIT` via `TOOL_SCOPE_OVERRIDES`).
  */
 export function getAccessibleToolGroups(scopes: string[]): ToolGroup[] {
     if (scopes.includes(SCOPES.FULL) || hasAdminScope(scopes)) {

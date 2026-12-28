@@ -100,6 +100,7 @@ function getRelationshipCounts(
     linkedCount: number
     relTypeRows: { relationship_type: string; count: number }[]
 } {
+    // [INVARIANT] Coupled to the unqualified column names emitted by `buildDateFilter` (also rewritten via `mDateFilter`).
     const peerWsClause = dateFilter.includes('workspace_id')
         ? ' AND p.workspace_id = m.workspace_id'
         : ''

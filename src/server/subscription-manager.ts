@@ -32,6 +32,7 @@ function findPrefixFamilyRoot(canonicalBase: string): string | undefined {
  * Manages MCP resource subscriptions globally for the server.
  * Tracks which transport sessions are subscribed to which resource URIs,
  * and maintains references to the McpServer instances to broadcast notifications.
+ * [INVARIANT] `baseUriToSubUris` and `prefixFamilyToSubUris` must stay synchronized with `subscriptions` across subscribe/unsubscribe/eviction; `notifyResourceUpdated` coalesces per microtask.
  */
 export class SubscriptionManager {
     private static readonly MAX_TRACKED_SESSIONS = 1000

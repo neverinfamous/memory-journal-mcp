@@ -118,6 +118,7 @@ export class MilestonesManager {
             return milestone
         } catch (error) {
             if (error instanceof Error && 'status' in error && error.status === 404) {
+                // [SIDE-EFFECT] Negative-caches 404 responses as null for CACHE_TTL_MS.
                 this.client.setCache(cacheKey, null)
                 return null
             }

@@ -139,6 +139,7 @@ function parseRecentActionsTargetRepo(uri: string): string | undefined {
     return rawTarget !== '' ? rawTarget : undefined
 }
 
+// [BOUNDARY] Explicit `targetRepo` fails closed (`InvalidParams`/`InternalError`, rejecting >255 chars, `*`, forbidden keys); omitted `targetRepo` degrades to DB (`source: 'database'`).
 export function getGraphResourceDefinitions(): InternalResourceDef[] {
     return [
         {

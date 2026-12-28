@@ -310,5 +310,6 @@ export function formatPrometheusMetrics(
         ...buildUserAndLatencyBlocks(metrics, metrics.getLatencySummary(), includeUsers),
     ]
 
-    return blocks.filter((b) => b.length > 0).join('\n') + (blocks.length > 0 ? '' : '\n')
+    const nonEmptyBlocks = blocks.filter((b) => b.length > 0)
+    return nonEmptyBlocks.length > 0 ? nonEmptyBlocks.join('\n') : '\n'
 }

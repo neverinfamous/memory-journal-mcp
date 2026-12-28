@@ -1,5 +1,5 @@
 /**
- * Script syntax healing and AST/regex normalization for Code Mode execution payloads.
+ * Script syntax healing and lexical/regex normalization for Code Mode execution payloads.
  */
 
 import { safeJsonForJs } from './safe-json-js.js'

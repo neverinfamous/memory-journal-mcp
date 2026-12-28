@@ -345,6 +345,7 @@ function resolveShimMjProp(
 
 /**
  * Builds the `shimMj` permissive proxy wrapping `mjApi`.
+ * [INVARIANT] `getOwnPropertyDescriptor` forces `configurable: true` to satisfy ES Proxy invariants over the empty target; `healingEnabled === false` bypasses shims directly to `mjApi`.
  */
 export function createShimMjProxy(options: CreateShimMjOptions): Record<string, unknown> {
     const { mjApi } = options

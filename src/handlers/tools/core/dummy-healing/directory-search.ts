@@ -119,6 +119,7 @@ function scanContentLines(
         if (results.length >= maxResults) break
         const line = lines[i]
         if (typeof line !== 'string') continue
+        // [BOUNDARY] Truncates regex-scanned lines to MAX_REGEX_LINE_LENGTH (4096) for ReDoS mitigation on minified files.
         const targetLine = isRegex && line.length > MAX_REGEX_LINE_LENGTH ? line.slice(0, MAX_REGEX_LINE_LENGTH) : line
         if (matcher.test(targetLine)) {
             results.push({ file: fullPath, line: i + 1, text: line.trimEnd() })

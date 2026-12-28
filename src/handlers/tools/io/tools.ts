@@ -170,6 +170,7 @@ async function executeExportEntries(
     return { format: 'json', entries, count: entries.length, truncated }
 }
 
+// [BOUNDARY] `export_markdown` enforces absolute paths on network transport and `allowedIoRoots` containment with no `process.cwd()` fallback.
 async function executeExportMarkdown(
     params: unknown,
     context: ToolContext

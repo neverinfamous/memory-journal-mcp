@@ -131,6 +131,7 @@ function reportToolErrorIssue(
  * @param handler   - The original tool handler function
  * @param accumulator - The MetricsAccumulator to record into
  * @returns A new async function with identical signature that records metrics
+ * [SIDE-EFFECT] Persists `logAgentIssue` errors with a 3-per-60s `RESOURCE_NOT_FOUND` throttle on `get_entry_by_id`/`team_get_entry_by_id`; `isSilentTeamProbeActive()` suppresses error metrics and `reportToolErrorIssue` only for returned `RESOURCE_NOT_FOUND` results (not thrown exceptions or other tool errors).
  */
 export function wrapWithMetrics(
     toolName: string,

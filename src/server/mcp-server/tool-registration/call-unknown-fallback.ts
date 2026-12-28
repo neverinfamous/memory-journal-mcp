@@ -145,7 +145,10 @@ function resolveBlockedShimResponse(
     )
 }
 
-/** Healing fallbacks and a structured TOOL_NOT_FOUND response for tools that are not registered. */
+/**
+ * Healing fallbacks and a structured TOOL_NOT_FOUND response for tools that are not registered.
+ * [BOUNDARY] `findBlockedSecondaryToolTarget` and `isAutonomousShimBlockedByFilter` must run before autonomous fallback dispatch; `logAgentIssue` is gated on `healingEnabled`.
+ */
 export async function handleUnknownTool(
     requestedTool: string,
     toolArgs: Record<string, unknown>,

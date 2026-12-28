@@ -101,6 +101,7 @@ function getAnchorStatsStmt(
     return stmt
 }
 
+// [INVARIANT] Cache key is `mode:bucketLen` ('c'|'s'|'w'); bind order matches `loadRelStatsChunk`, `CROSS JOIN` preserves peer scoping, and `bucketLen >= 8` materializes `SUP_NOISE_TAGS_CTE_SQL`.
 function getRelStatsChunkSql(
     marks: string,
     bucketLen: number,

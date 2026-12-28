@@ -1,3 +1,4 @@
+// [SIDE-EFFECT] `executeDeleteEntry` treats vector index cleanup failures after `db.deleteEntry` as non-fatal (surfaced via `warning`), and `validateDeletePreconditions` matches `expected_version` across canonical registry keys before failing with `CONCURRENCY_ERROR`.
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'

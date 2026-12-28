@@ -123,6 +123,7 @@ function resolveBatchDefaultScope(
     }
 }
 
+// [INVARIANT] `resolveBatchCreateItemScope` mutates `item['workspace_id']` (and `item['project_number']` if unset) whenever `workspace_id` is omitted even if `project_number` is provided; returns early on blank root `workspace_id` and swallows resolution errors so the handler fails closed.
 function resolveBatchCreateScope(
     toolArgs: Record<string, unknown>,
     entries: unknown[],

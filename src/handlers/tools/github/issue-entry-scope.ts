@@ -131,6 +131,7 @@ function resolveCandidateScope(
     return { candidateWs, candidateProj }
 }
 
+// [BOUNDARY] Canonicalizes foreign-owner `owner/repo` slugs, rejects explicit `'default'` without a positive `project_number`, and omits `entryProjectNumber` in `pairCallerWorkspace` when `callerWorkspace` lacks `inputProjectNumber`.
 export function resolveIssueEntryScope(
     context: ToolContext,
     resolvedRepo: string | undefined,

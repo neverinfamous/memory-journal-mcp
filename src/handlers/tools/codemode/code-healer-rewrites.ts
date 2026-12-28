@@ -1,6 +1,8 @@
 /**
  * Low-level string literal inspection, syntax validation, delimiter escaping, and
- * string-guarded module/context rewrite helpers for `code-healer.ts`.
+ * context rewrite helpers for `code-healer.ts` (module import/export rewrites are in
+ * `code-healer-module-rewrites.ts` and re-exported here).
+ * [INVARIANT] Uses a single-pass JS lexical span scanner (strings, templates, nested `${}`, regex literals, ASI) and a 256-entry LRU `vm.Script` cache (`VALID_JS_CACHE`: raw keys <=16 KiB, `sha256:` keys for 16-50 KiB, skipped >50 KiB).
  */
 
 import * as crypto from 'node:crypto'

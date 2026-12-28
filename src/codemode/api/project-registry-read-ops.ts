@@ -131,7 +131,7 @@ export function resolveRegistry(
             return sanitizeRegistryItemsForNetwork(parseProjectRegistry(live), configOpts)
         }
     }
-    // [BOUNDARY] Fail closed in network mode by suppressing implicit default disk config lookup when no config path is configured.
+    // [BOUNDARY] Fail closed in network mode by suppressing fallback to the startup `process.env['PROJECT_REGISTRY']` snapshot via `parseProjectRegistry()`.
     if (isNetworkRegistryMode(configOpts)) return undefined
     return parseProjectRegistry()
 }

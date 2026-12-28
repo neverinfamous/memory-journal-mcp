@@ -178,6 +178,7 @@ function parseYamlFrontmatterLines(fmLines: string[]): FrontmatterData {
  *
  * @param content Full markdown content
  * @returns Parsed frontmatter and remaining body text
+ * [BOUNDARY] Inputs >512 KiB, frontmatter >500 lines, or unclosed `---` fences fail soft to empty metadata; forbidden prototype keys are silently dropped.
  */
 export function parseYamlFrontmatter(content: string): YamlParseResult {
     const clean = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content

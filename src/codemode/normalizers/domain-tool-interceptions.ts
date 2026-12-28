@@ -1,6 +1,6 @@
 /**
  * Domain tool argument interceptions for Code Mode normalization.
- * [INTENT] Chains staleness/repo, GitHub/backup, analytics, config, and entry-lookup normalizers in order.
+ * [INTENT] Chains config, IO/vector/rebuild/list-deleted, analytics, staleness/repo, GitHub/backup, and misc/entry-lookup/audit/team normalizers in order.
  * [INVARIANT] Propagates the shared `alreadyCloned` copy-on-write flag so callers never mutate input records in place.
  */
 

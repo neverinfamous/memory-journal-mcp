@@ -75,6 +75,7 @@ function applyStructuredSynthesisFields(obj: Record<string, unknown>, isUpdate: 
     }
 
     if (isUpdate) {
+        // [INVARIANT] Promote `heading`/`subject` to `title` only when unset or equal (preserving conflicts) and return early if `content` is undefined so partial updates never synthesize content.
         for (const aliasKey of ['heading', 'subject'] as const) {
             const aliasVal = obj[aliasKey]
             if (aliasVal === undefined) continue

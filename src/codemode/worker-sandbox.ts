@@ -257,7 +257,7 @@ export class WorkerSandbox {
     }
 
     private dispatchWorkerMessage(params: WorkerDispatchParams): void {
-        // [INVARIANT] A DataCloneError (non-cloneable context/bindings) must release ports, timer and isBusy.
+        // [INVARIANT] A DataCloneError (non-cloneable context/metadata) must release ports, timer and isBusy.
         try {
             if (this.worker === null) throw new Error('Code mode worker is not available')
             const sendMethodList = params.methodListKey !== this.lastSentMethodListKey

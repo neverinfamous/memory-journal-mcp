@@ -301,7 +301,10 @@ export async function searchSimilarEntriesById(
     return resolveCandidates(dbAdapter, candidates, safeLimit, targetWs, projectNumber)
 }
 
-/** Batch-embed and upsert entries in bounded chunks without discarding successful chunks on partial failure. */
+/**
+ * Batch-embed and upsert entries in bounded chunks without discarding successful chunks on partial failure.
+ * [SIDE-EFFECT] Upserts all successful chunk embeddings before rethrowing the first rejection on partial failure (`searchSimilarEntriesById` also backfills missing/mismatched vectors into SQLite).
+ */
 export async function upsertEntryChunksSequentially(
     entries: readonly JournalEntry[],
     batchSize: number,

@@ -7,7 +7,7 @@
  * - Preserves block hierarchy (`- ` bullets) while stripping property lines
  * - Strips `[[page refs]]` to plain text
  * - Extracts `#tags` and `key:: value` inline properties
- * - Normalizes task markers (`TODO`, `DONE`)
+ * - Normalizes task markers (`TODO`, `LATER`, `NOW`, `DONE`)
  */
 
 import type { ConvertedFile } from './index.js'

@@ -79,6 +79,7 @@ function clampUnitScore(value: number | null, fallback: number): number {
     return Math.min(1.0, Math.max(0.0, value))
 }
 
+// [INVARIANT] Weights, clamping, validation penalty (-0.55), trust factor (0.65 + 1.15 * trust), anchor/supersession modifiers, and rounding order must match `buildImportanceSqlExpression()` in `importance-sql.ts`.
 export function computeImportanceBreakdownAndScore(params: {
     entryType: string | null
     impactScore: number | null

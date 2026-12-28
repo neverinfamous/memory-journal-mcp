@@ -3,8 +3,8 @@
  *
  * Resources with URI templates (parameterized):
  * projects/{number}/timeline, issues/{issue_number}/entries, prs/{pr_number}/entries,
- * prs/{pr_number}/timeline, kanban/{project_number}, commits/{project_number},
- * commits/{project_number}/by-issue, commits/{project_number}/by-pr
+ * prs/{pr_number}/timeline, kanban/{project_number}, kanban/{+repo}/{project_number},
+ * commits/{project_number}, commits/{project_number}/by-issue, commits/{project_number}/by-pr
  */
 
 import { ICON_GIT, ICON_GITHUB, ICON_ISSUE, ICON_PR } from '../../constants/icons.js'

@@ -228,6 +228,7 @@ export async function fetchProjectIdFromSources(
         'project ID'
     )
     if (typeof client.setCache === 'function') {
+        // [SIDE-EFFECT] Negative-caches unresolved project lookups (null) for CACHE_TTL_MS.
         client.setCache(projectIdCacheKey, resolvedId)
     }
     return resolvedId

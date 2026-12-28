@@ -76,6 +76,7 @@ function buildSharedAnchorScopeSql(
     const hasProj = projectNumber !== undefined
     return {
         invalidProject,
+        // [INVARIANT] Wildcard ('*') anchor queries still enforce same-workspace non-archived peers and self-loop exclusion.
         entryWs: scoped ? ' AND m.workspace_id = ?' : ' AND m.workspace_id = me.workspace_id',
         mineWs: scoped ? ' AND me.workspace_id = ?' : '',
         mineProj: hasProj ? ' AND me.project_number = ?' : '',

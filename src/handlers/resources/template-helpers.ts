@@ -1,5 +1,6 @@
 /**
  * Helpers shared by the project-scoped template resources (templates.ts).
+ * [BOUNDARY] `resolveCommitGithub` and matched registry entries suppress `process.cwd()` / host `context.github` fallbacks (and throw `InvalidParams` on ambiguous `project_number`); outside network transport, `resolveProjectScope` still falls back to `process.cwd()` when `projectNumber` is unregistered.
  */
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'

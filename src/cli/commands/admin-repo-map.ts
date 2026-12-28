@@ -167,6 +167,7 @@ function normalizeCliRepoAndWorkspaceOptions(options: RepoMapCliOptions): {
     return { repoArg, wsArg, requested }
 }
 
+// [INVARIANT] Precedence: `--repo` vs `--workspace` (conflicting targets fail closed), exact registry key before unique `#<num>` lookup, `'default'`/empty-registry CWD fallback, and `assertMatchingDefaultProject` conflict rejection.
 export function resolveCliRepoTarget(
     options: RepoMapCliOptions,
     serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']

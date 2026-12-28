@@ -25,9 +25,7 @@ import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 const ISSUE_COMMANDER_WORKFLOWS = new Set(['triage', 'milestone'])
 const PR_COMMANDER_WORKFLOWS = new Set(['summary', 'review', 'dependencies'])
 
-// [INVARIANT] Suppresses CWD fallbacks under network transport and suppresses wildcard ('*')
-// or unregistered 'default' sentinels so callers never inherit an unintended project ID.
-// [BOUNDARY] Fails closed to '{project_number}' on registry vs. defaultProjectNumber conflicts.
+// [BOUNDARY] Suppresses CWD fallbacks under network transport, wildcard ('*') or unregistered 'default' sentinels, and fails closed to '{project_number}' on registry conflicts.
 export function resolveFallbackProjectNumber(
     rawBriefingConfig?: BriefingConfig,
     runtime?: object | null

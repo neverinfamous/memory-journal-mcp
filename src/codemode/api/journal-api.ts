@@ -126,6 +126,7 @@ export class JournalApi {
         }
 
         if (this.healingEnabled) {
+            // [INVARIANT] Run cross-group and project/team aliases before method aliases so targets exist on each group object.
             this.wireCrossGroupAliases()
             this.wireProjectAndTeamAliases()
             this.wireMethodAliases()
