@@ -123,10 +123,10 @@ describe('Repo Map Anchor Aggregation (queryRepoMapAnchors)', () => {
         expect(summary.byPath.has('src/handlers/repo-map/deleted.ts')).toBe(false)
         expect(summary.byPath.has('src/handlers/repo-map/other-project.ts')).toBe(false)
 
-        // NaN limit falls back safely to bounded default rather than unbounded LIMIT NULL
+        // Non-finite limit fails closed with an empty summary rather than unbounded LIMIT NULL
         const nanSummary = db.getRepoMapAnchors('repo-alpha', 10, Number.NaN)
-        expect(nanSummary.distinctPaths).toBe(2)
-        expect(nanSummary.totalActive).toBe(3)
+        expect(nanSummary.distinctPaths).toBe(0)
+        expect(nanSummary.totalActive).toBe(0)
     })
 
     it('excludes invalidated/unresolvable anchors, archived entries, and fails closed on non-positive or non-integer projectNumber', () => {

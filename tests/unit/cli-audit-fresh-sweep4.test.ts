@@ -160,12 +160,12 @@ describe('CLI Audit Fresh Sweep 4 Regressions', () => {
                 stderrChunks.push(String(chunk))
                 return true
             })
-            vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
                 throw new Error(`EXIT:${String(code)}`)
             }) as never)
-            await expect(
-                exportJsonAction({ config: cfgPath, db: ':memory:' }, new Command('export-json'))
-            ).rejects.toThrow('EXIT:1')
+            await exportJsonAction({ config: cfgPath, db: ':memory:' }, new Command('export-json'))
+            expect(exitSpy).not.toHaveBeenCalled()
+            expect(process.exitCode).toBe(1)
             expect(stderrChunks.join('')).toMatch(/Explicit --dest is required/i)
         })
     })

@@ -108,13 +108,19 @@ describe('scripts/run-checks.ts', () => {
                 lintOk: false,
             })
 
+            const failClosedStatus = {
+                lintOk: false,
+                typecheckOk: false,
+                codeMapOk: false,
+                unassignedOk: false,
+            }
             const badFile = path.join(tmpDir, 'bad.json')
             fs.writeFileSync(badFile, '{not-json')
-            expect(loadHealthStatus(badFile)).toEqual(defaultStatus)
+            expect(loadHealthStatus(badFile)).toEqual(failClosedStatus)
 
             const arrayFile = path.join(tmpDir, 'arr.json')
             fs.writeFileSync(arrayFile, '[1, 2, 3]')
-            expect(loadHealthStatus(arrayFile)).toEqual(defaultStatus)
+            expect(loadHealthStatus(arrayFile)).toEqual(failClosedStatus)
         } finally {
             warnSpy.mockRestore()
             fs.rmSync(tmpDir, { recursive: true, force: true })

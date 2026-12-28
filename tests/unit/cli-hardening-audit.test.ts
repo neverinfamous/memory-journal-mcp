@@ -442,7 +442,10 @@ describe('CLI Hardening Audit Regression Tests', () => {
             expect(
                 resolveRegistryConfigPath(explicitPath, { MEMORY_JOURNAL_CONFIG: envConfigPath }, fakeHome)
             ).toBe(path.resolve(explicitPath))
-            expect(resolveRegistryConfigPath(undefined, { MEMORY_JOURNAL_CONFIG: '   ' }, fakeHome)).toBe(
+            expect(() =>
+                resolveRegistryConfigPath(undefined, { MEMORY_JOURNAL_CONFIG: '   ' }, fakeHome)
+            ).toThrow(ValidationError)
+            expect(resolveRegistryConfigPath(undefined, { MEMORY_JOURNAL_CONFIG: '' }, fakeHome)).toBe(
                 path.resolve(fakeHome, '.gemini', 'config', 'memory-journal.config.json')
             )
             expect(() => resolveRegistryConfigPath('   ', {}, fakeHome)).toThrow(ValidationError)

@@ -167,9 +167,10 @@ describe('Pass 29 Handler, Schema, CLI, Resource & Prompt Regressions', () => {
             expect(process.exitCode).toBe(1)
             expect(stdoutChunks.join('')).toContain('exceeds maximum allowed')
 
-            await expect(
-                importExternalAction({ dir: 'bad\0dir', format: 'obsidian' }, dummyCmd)
-            ).rejects.toThrow('PROCESS_EXIT')
+            process.exitCode = undefined
+            await importExternalAction({ dir: 'bad\0dir', format: 'obsidian' }, dummyCmd)
+            expect(exitSpy).not.toHaveBeenCalled()
+            expect(process.exitCode).toBe(1)
             expect(stderrChunks.join('')).toContain('null bytes')
         } finally {
             stdoutSpy.mockRestore()

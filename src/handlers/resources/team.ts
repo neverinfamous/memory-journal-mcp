@@ -6,10 +6,12 @@ import {
     ASSISTANT_FOCUSED,
 } from '../../utils/resource-annotations.js'
 import type {
+    BriefingConfig,
     InternalResourceDef,
     ResourceContext,
     ResourceResult,
 } from './shared.js'
+import type { JournalEntry } from '../../types/index.js'
 import {
     parseAllowedResourceQuery,
     resourceProjectNumber,
@@ -28,7 +30,6 @@ import {
     resolveEffectiveProjectRegistry,
     sanitizeScopeConfigForNetwork,
 } from '../../utils/workspace-resolver.js'
-import type { BriefingConfig } from './shared.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
 
 function fenceNumericRecordKeys(value: unknown): unknown {
@@ -44,22 +45,7 @@ function fenceNumericRecordKeys(value: unknown): unknown {
     return out
 }
 
-function enrichWithAuthor<T extends { id: number }>(
-    entries: T[],
-    context: ResourceContext
-): (T & { author: string | null })[] {
-    const teamDb = context.teamDb
-    if (!teamDb || entries.length === 0) return entries.map((e: T) => ({ ...e, author: null }))
-
-    const ids = entries.map((e) => e.id)
-    const authorMap = teamDb.getAuthorsForEntries(ids)
-
-    return entries.map((e: T) => ({
-        ...e,
-        author: authorMap.get(e.id) ?? null,
-    }))
-}
-
+/** Enforce `'viewer'` RBAC for team resource reads; fails closed to `'denied'` when `teamDefaultRole` is omitted. */
 export function enforceTeamResourceRbac(context: ResourceContext, wsId: string): void {
     const teamDb = context.teamDb
     if (teamDb?.isTeamRbacActive?.() !== true) return
@@ -119,7 +105,52 @@ export function enforceTeamSubscriptionRbacOrThrow(
 
 const EMPTY_TEAM_RESOURCE_QUERY_KEYS = new Set<string>()
 
+function fenceTeamRecentEntry(e: JournalEntry, rawAuthor: string | null): Record<string, unknown> {
+    return {
+        ...e,
+        entryType: fenceNonCanonicalRefOrKey(e.entryType),
+        ...(e.significanceType !== undefined && e.significanceType !== null
+            ? { significanceType: fenceNonCanonicalRefOrKey(e.significanceType) }
+            : {}),
+        ...(e.workspaceId !== undefined
+            ? { workspaceId: fenceNonCanonicalRefOrKey(e.workspaceId) }
+            : {}),
+        ...(e.validationStatus !== undefined && e.validationStatus !== null
+            ? { validationStatus: fenceNonCanonicalRefOrKey(e.validationStatus) }
+            : {}),
+        timestamp: fenceNonCanonicalRefOrKey(e.timestamp, true),
+        content: markUntrustedContent(e.content),
+        author: rawAuthor ? fenceNonCanonicalRefOrKey(sanitizeAuthor(rawAuthor), true) : null,
+        tags: Array.isArray(e.tags) ? e.tags.map((t) => fenceUntrustedInline(t)) : e.tags,
+        ...(e.autoContext !== undefined && e.autoContext !== null
+            ? { autoContext: markUntrustedContent(e.autoContext) }
+            : {}),
+        ...(e.workflowName !== undefined && e.workflowName !== null
+            ? { workflowName: fenceUntrustedInline(e.workflowName) }
+            : {}),
+        ...(e.workflowStatus !== undefined && e.workflowStatus !== null
+            ? { workflowStatus: fenceUntrustedInline(e.workflowStatus) }
+            : {}),
+        ...(e.prStatus !== undefined && e.prStatus !== null
+            ? { prStatus: fenceUntrustedInline(e.prStatus) }
+            : {}),
+        ...(e.projectOwner !== undefined && e.projectOwner !== null
+            ? { projectOwner: fenceUntrustedInline(e.projectOwner) }
+            : {}),
+        ...(e.issueUrl !== undefined && e.issueUrl !== null
+            ? { issueUrl: fenceUntrustedInline(e.issueUrl) }
+            : {}),
+        ...(e.prUrl !== undefined && e.prUrl !== null
+            ? { prUrl: fenceUntrustedInline(e.prUrl) }
+            : {}),
+        ...(e.sessionId !== undefined && e.sessionId !== null
+            ? { sessionId: fenceUntrustedInline(e.sessionId) }
+            : {}),
+    }
+}
+
 function handleTeamRecentResource(uri: string, context: ResourceContext): ResourceResult {
+    // [ORDERING] Reject unknown/duplicate query params before unconfigured-DB early returns.
     parseAllowedResourceQuery(uri, EMPTY_TEAM_RESOURCE_QUERY_KEYS, 'memory://team/recent')
     if (!context.teamDb) {
         throw new ProtocolError(
@@ -130,6 +161,7 @@ function handleTeamRecentResource(uri: string, context: ResourceContext): Resour
 
     const wsId = resourceWorkspace(context)
     const projectNumber = resourceProjectNumber(context, wsId)
+    // [INVARIANT] Run RBAC before projectNumber validation so unauthorized callers cannot probe scope configuration.
     enforceTeamResourceRbac(context, wsId)
     if (projectNumber === undefined) {
         throw new ProtocolError(
@@ -147,44 +179,14 @@ function handleTeamRecentResource(uri: string, context: ResourceContext): Resour
         projectNumber
     )
     const lastModified = entries[0]?.timestamp ?? new Date().toISOString()
-    const enriched = enrichWithAuthor(entries, context)
+    const authorMap =
+        entries.length > 0
+            ? context.teamDb.getAuthorsForEntries(entries.map((e) => e.id))
+            : new Map<number, string>()
 
     const responseData = {
-        entries: enriched.map((e) => ({
-            ...e,
-            entryType: fenceNonCanonicalRefOrKey(e.entryType),
-            ...(e.significanceType !== null
-                ? { significanceType: fenceNonCanonicalRefOrKey(e.significanceType) }
-                : {}),
-            content: markUntrustedContent(e.content),
-            author: e.author ? sanitizeAuthor(e.author) : null,
-            tags: Array.isArray(e.tags) ? e.tags.map((t) => fenceUntrustedInline(t)) : e.tags,
-            ...(e.autoContext !== undefined && e.autoContext !== null
-                ? { autoContext: markUntrustedContent(e.autoContext) }
-                : {}),
-            ...(e.workflowName !== undefined && e.workflowName !== null
-                ? { workflowName: fenceUntrustedInline(e.workflowName) }
-                : {}),
-            ...(e.workflowStatus !== undefined && e.workflowStatus !== null
-                ? { workflowStatus: fenceUntrustedInline(e.workflowStatus) }
-                : {}),
-            ...(e.prStatus !== undefined && e.prStatus !== null
-                ? { prStatus: fenceUntrustedInline(e.prStatus) }
-                : {}),
-            ...(e.projectOwner !== undefined && e.projectOwner !== null
-                ? { projectOwner: fenceUntrustedInline(e.projectOwner) }
-                : {}),
-            ...(e.issueUrl !== undefined && e.issueUrl !== null
-                ? { issueUrl: fenceUntrustedInline(e.issueUrl) }
-                : {}),
-            ...(e.prUrl !== undefined && e.prUrl !== null
-                ? { prUrl: fenceUntrustedInline(e.prUrl) }
-                : {}),
-            ...(e.sessionId !== undefined && e.sessionId !== null
-                ? { sessionId: fenceUntrustedInline(e.sessionId) }
-                : {}),
-        })),
-        count: enriched.length,
+        entries: entries.map((e) => fenceTeamRecentEntry(e, authorMap.get(e.id) ?? null)),
+        count: entries.length,
         source: 'team',
     }
     return {
@@ -194,6 +196,7 @@ function handleTeamRecentResource(uri: string, context: ResourceContext): Resour
 }
 
 function handleTeamStatisticsResource(uri: string, context: ResourceContext): ResourceResult {
+    // [ORDERING] Reject unknown/duplicate query params before unconfigured-DB early returns.
     parseAllowedResourceQuery(uri, EMPTY_TEAM_RESOURCE_QUERY_KEYS, 'memory://team/statistics')
     if (!context.teamDb) {
         throw new ProtocolError(
@@ -204,19 +207,25 @@ function handleTeamStatisticsResource(uri: string, context: ResourceContext): Re
 
     const wsId = resourceWorkspace(context)
     const projectNumber = resourceProjectNumber(context, wsId)
+    // [INVARIANT] Run RBAC before projectNumber validation; statistics requires projectNumber only on wildcard or multi-project registries.
     enforceTeamResourceRbac(context, wsId)
-    const resolvedRegistry = resolveEffectiveProjectRegistry(
-        context.briefingConfig?.projectRegistry,
-        context.runtime,
-        context.briefingConfig?.allowedIoRoots
-    )
-    const hasActiveRegistry =
-        resolvedRegistry !== undefined && Object.keys(resolvedRegistry).length > 0
-    if ((wsId === '*' || hasActiveRegistry) && projectNumber === undefined) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            'Missing project_number for team statistics resource read. Configure DEFAULT_PROJECT_NUMBER, register the workspace in projectRegistry, or read memory://agent-context/{repo} first.'
-        )
+    if (projectNumber === undefined) {
+        const hasActiveRegistry =
+            wsId === '*' ||
+            (() => {
+                const resolvedRegistry = resolveEffectiveProjectRegistry(
+                    context.briefingConfig?.projectRegistry,
+                    context.runtime,
+                    context.briefingConfig?.allowedIoRoots
+                )
+                return resolvedRegistry !== undefined && Object.keys(resolvedRegistry).length > 0
+            })()
+        if (hasActiveRegistry) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                'Missing project_number for team statistics resource read. Configure DEFAULT_PROJECT_NUMBER, register the workspace in projectRegistry, or read memory://agent-context/{repo} first.'
+            )
+        }
     }
     const stats = context.teamDb.getStatistics(
         'week',
@@ -243,7 +252,7 @@ function handleTeamStatisticsResource(uri: string, context: ResourceContext): Re
 
     const sanitizedAuthors = authors.map((a) => ({
         ...a,
-        author: sanitizeAuthor(a.author),
+        author: fenceNonCanonicalRefOrKey(sanitizeAuthor(a.author), true),
     }))
     const responseData = {
         configured: true,

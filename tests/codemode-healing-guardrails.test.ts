@@ -1005,7 +1005,9 @@ describe('Code Mode Anti-Hallucination & Healing Guardrails', () => {
 
             const rawScript2 = 'const data = JSON.parse(context || "{}");'
             const healed2 = healCodeModeScript(rawScript2)
-            expect(healed2).toContain('(typeof context === "string" ? JSON.parse(context) : context)')
+            expect(healed2).toContain(
+                '(typeof context === "string" && context !== "" ? JSON.parse(context) : context !== undefined && context !== null && typeof context === "object" ? context : JSON.parse(context || "{}"))'
+            )
 
             const rawScript3 = 'const payload = JSON.parse(context.data);'
             const healed3 = healCodeModeScript(rawScript3)

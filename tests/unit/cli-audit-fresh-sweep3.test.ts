@@ -235,9 +235,8 @@ describe('CLI Audit Fresh Sweep 3 Regressions', () => {
                 // io export-json
                 const capExp = captureExitAndStderr()
                 try {
-                    await expect(
-                        exportJsonAction({ config: cfgPath, db: dbPath, workspace: bad }, new Command())
-                    ).rejects.toThrow('PROCESS_EXIT:1')
+                    await exportJsonAction({ config: cfgPath, db: dbPath, workspace: bad }, new Command())
+                    expect(process.exitCode).toBe(1)
                     expect(capExp.stderr.join('')).toMatch(/JSON export failed:/i)
                 } finally {
                     capExp.restore()
@@ -246,12 +245,11 @@ describe('CLI Audit Fresh Sweep 3 Regressions', () => {
                 // io import-markdown
                 const capMd = captureExitAndStderr()
                 try {
-                    await expect(
-                        importMarkdownAction(
-                            { config: cfgPath, db: dbPath, dir: tmpDir, workspace: bad },
-                            new Command()
-                        )
-                    ).rejects.toThrow('PROCESS_EXIT:1')
+                    await importMarkdownAction(
+                        { config: cfgPath, db: dbPath, dir: tmpDir, workspace: bad },
+                        new Command()
+                    )
+                    expect(process.exitCode).toBe(1)
                     expect(capMd.stderr.join('')).toMatch(/Import markdown failed:/i)
                 } finally {
                     capMd.restore()
@@ -260,18 +258,17 @@ describe('CLI Audit Fresh Sweep 3 Regressions', () => {
                 // io import-external
                 const capExt = captureExitAndStderr()
                 try {
-                    await expect(
-                        importExternalAction(
-                            {
-                                config: cfgPath,
-                                db: dbPath,
-                                dir: tmpDir,
-                                format: 'generic',
-                                workspace: bad,
-                            },
-                            new Command()
-                        )
-                    ).rejects.toThrow('PROCESS_EXIT:1')
+                    await importExternalAction(
+                        {
+                            config: cfgPath,
+                            db: dbPath,
+                            dir: tmpDir,
+                            format: 'generic',
+                            workspace: bad,
+                        },
+                        new Command()
+                    )
+                    expect(process.exitCode).toBe(1)
                     expect(capExt.stderr.join('')).toMatch(/Import external failed:/i)
                 } finally {
                     capExt.restore()

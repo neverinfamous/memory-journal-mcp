@@ -130,10 +130,16 @@ describe('Pass 135 Performance Audit Remediations', () => {
         }
         expect(convertKeysToSnakeCase(cleanInput, 'create_entry')).toBe(cleanInput)
 
-        const rawReg = { alpha: { path: 'C:/tmp/alpha', project_number: 2 } }
+        const rawReg = Object.freeze({
+            alpha: Object.freeze({ path: 'C:/tmp/alpha', project_number: 2 }),
+        })
         const r1 = readProjectRegistryPayload(rawReg)
         const r2 = readProjectRegistryPayload(rawReg)
         expect(r1).toBe(r2)
+        const mutableReg = { alpha: { path: 'C:/tmp/alpha', project_number: 2 } }
+        expect(readProjectRegistryPayload(mutableReg)).not.toBe(
+            readProjectRegistryPayload(mutableReg)
+        )
 
         let initCalled = false
         await runAddSingleVectorEntry({
