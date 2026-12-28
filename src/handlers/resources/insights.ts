@@ -16,6 +16,7 @@ import {
     sliceUntrustedInline,
 } from './shared.js'
 import { sanitizeAuthor } from '../../utils/security-utils.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import { enforceTeamResourceRbac } from './team.js'
@@ -23,9 +24,51 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
 import { resolveCachedOrLiveDigest } from './core/briefing/insights-section.js'
 import { extractPreview } from './core/briefing/preview-helpers.js'
+import type { TeamCollaborationMatrixResult } from '../../database/core/vector-and-admin-interfaces.js'
 
 const DIGEST_PREVIEW_LIMIT = 200
 const EMPTY_INSIGHTS_QUERY_KEYS = new Set<string>()
+const sanitizeAndFenceAuthor = (author: string): string =>
+    fenceNonCanonicalRefOrKey(sanitizeAuthor(author), true)
+
+function sanitizeTeamCollaborationMatrix(
+    matrix: TeamCollaborationMatrixResult
+): TeamCollaborationMatrixResult {
+    const authorCache = new Map<string, string>()
+    const fenceCachedAuthor = (author: string): string => {
+        const cached = authorCache.get(author)
+        if (cached !== undefined) return cached
+        const fenced = sanitizeAndFenceAuthor(author)
+        authorCache.set(author, fenced)
+        return fenced
+    }
+    return {
+        ...matrix,
+        authorActivity: Array.isArray(matrix.authorActivity)
+            ? matrix.authorActivity.map((a) => ({
+                  ...a,
+                  ...(typeof a.author === 'string' ? { author: fenceCachedAuthor(a.author) } : {}),
+              }))
+            : [],
+        crossAuthorLinks: Array.isArray(matrix.crossAuthorLinks)
+            ? matrix.crossAuthorLinks.map((l) => ({
+                  ...l,
+                  ...(typeof l.fromAuthor === 'string'
+                      ? { fromAuthor: fenceCachedAuthor(l.fromAuthor) }
+                      : {}),
+                  ...(typeof l.toAuthor === 'string'
+                      ? { toAuthor: fenceCachedAuthor(l.toAuthor) }
+                      : {}),
+              }))
+            : [],
+        impactFactor: Array.isArray(matrix.impactFactor)
+            ? matrix.impactFactor.map((f) => ({
+                  ...f,
+                  ...(typeof f.author === 'string' ? { author: fenceCachedAuthor(f.author) } : {}),
+              }))
+            : [],
+    }
+}
 
 function sanitizeDigestSnapshot(snapshot: unknown): unknown {
     if (
@@ -103,7 +146,7 @@ export const digestInsightsResource: InternalResourceDef = {
     },
 }
 
-// [BOUNDARY] Runs `enforceTeamResourceRbac` before requiring `project_number` when `wsId === '*'` or a registry is active; sanitizes contributor authors via `sanitizeAuthor`.
+// [BOUNDARY] Runs `enforceTeamResourceRbac` before requiring `project_number` when `wsId === '*'` or a registry is active; sanitizes and fences contributor authors via `sanitizeAndFenceAuthor` (memoized per response).
 export const teamCollaborationResource: InternalResourceDef = {
     uri: 'memory://insights/team-collaboration',
     name: 'Team Collaboration Matrix',
@@ -150,36 +193,7 @@ export const teamCollaborationResource: InternalResourceDef = {
                 workspaceId: wsId,
                 ...(projectNumber !== undefined ? { projectNumber } : {}),
             })
-            const sanitizedMatrix = {
-                ...matrix,
-                authorActivity: Array.isArray(matrix.authorActivity)
-                    ? matrix.authorActivity.map((a) => ({
-                          ...a,
-                          ...(typeof a.author === 'string'
-                              ? { author: sanitizeAuthor(a.author) }
-                              : {}),
-                      }))
-                    : [],
-                crossAuthorLinks: Array.isArray(matrix.crossAuthorLinks)
-                    ? matrix.crossAuthorLinks.map((l) => ({
-                          ...l,
-                          ...(typeof l.fromAuthor === 'string'
-                              ? { fromAuthor: sanitizeAuthor(l.fromAuthor) }
-                              : {}),
-                          ...(typeof l.toAuthor === 'string'
-                              ? { toAuthor: sanitizeAuthor(l.toAuthor) }
-                              : {}),
-                      }))
-                    : [],
-                impactFactor: Array.isArray(matrix.impactFactor)
-                    ? matrix.impactFactor.map((f) => ({
-                          ...f,
-                          ...(typeof f.author === 'string'
-                              ? { author: sanitizeAuthor(f.author) }
-                              : {}),
-                      }))
-                    : [],
-            }
+            const sanitizedMatrix = sanitizeTeamCollaborationMatrix(matrix)
             const data = { success: true, matrix: sanitizedMatrix }
             return {
                 data: injectTokenEstimate(data),

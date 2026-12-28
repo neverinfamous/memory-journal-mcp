@@ -131,6 +131,12 @@ export function handleUnsubscribeRequest(
             'Invalid resource URI path segments'
         )
     }
+    if (uri !== uri.trim()) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Resource URI must not contain leading or trailing whitespace'
+        )
+    }
     const sessionId =
         isRecord(extra) && typeof extra['sessionId'] === 'string'
             ? extra['sessionId']

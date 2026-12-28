@@ -149,6 +149,13 @@ export async function readResource(
             'Invalid resource URI path segments'
         )
     }
+    if (uri !== uri.trim()) {
+        enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Resource URI must not contain leading or trailing whitespace'
+        )
+    }
     const { all: resources, exactMap, templates } = getAllResourceDefinitions(runtime)
     const safeBriefingConfig = sanitizeScopeConfigForNetwork(briefingConfig, runtime)
     const context = {
@@ -380,6 +387,13 @@ export function validateResourceSubscription(
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Invalid resource URI path segments'
+        )
+    }
+    if (uri !== uri.trim()) {
+        enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Resource URI must not contain leading or trailing whitespace'
         )
     }
     const { exactMap, templates } = getAllResourceDefinitions(runtime)
