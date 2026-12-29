@@ -68,9 +68,14 @@ async function loadCliEntryContentAndPayload(
     const { frontmatter, body } = parseFrontmatter(rawContent)
     let content = body
 
-    const title = options.title
-    if (title && !content.startsWith('# ')) {
-        content = `# ${title}\n\n${content}`
+    if (options.title !== undefined) {
+        const trimmedTitle = options.title.trim()
+        if (trimmedTitle === '') {
+            throw new ValidationError('--title cannot be blank.')
+        }
+        if (!content.startsWith('# ')) {
+            content = `# ${trimmedTitle}\n\n${content}`
+        }
     }
     validateCliEntryContent(content)
 

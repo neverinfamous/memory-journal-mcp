@@ -16,16 +16,20 @@ import {
     buildEntryPayload,
     parseContent,
     parseRelatedTo,
+    parseRelationships,
 } from '../../src/cli/commands/entry-payload.js'
 import {
     parseMetadataAnchors,
     parseRelationshipArray,
 } from '../../src/cli/commands/entry-payload-parsers.js'
 import {
+    applyCliEntryFlagAliases,
     resolveAutoContext,
     resolveEntryTypeAndTags,
     resolveScoresAndValidation,
 } from '../../src/cli/commands/entry-payload-helpers.js'
+import { ValidationError } from '../../src/types/errors.js'
+import { createEntryAction } from '../../src/cli/commands/entry.js'
 import { projectUpdateAction } from '../../src/cli/commands/project.js'
 import { updateEntryAction } from '../../src/cli/commands/entry-update-action.js'
 import * as cliInputReader from '../../src/cli/commands/cli-input-reader.js'
@@ -399,5 +403,165 @@ describe('CLI Audit Fresh Sweep Regressions', () => {
         } finally {
             fs.rmSync(tmpRoot, { recursive: true, force: true })
         }
+    })
+
+    it('B2-L1: applyCliEntryFlagAliases promotes --description before positional fallback without conflict', () => {
+        const opts: Record<string, unknown> = { description: 'Desc body' }
+        applyCliEntryFlagAliases(opts, ['trailing positional'])
+        expect(opts['content']).toBe('Desc body')
+        expect(() => applyCliEntryFlagAliases(opts)).not.toThrow()
+    })
+
+    it('B2-L2: blank --title/--summary fail closed before DB open and padded --title trims H1 prefix', async () => {
+        expect(() => applyCliEntryFlagAliases({ title: '   ', content: 'Body' })).toThrow(
+            ValidationError
+        )
+        expect(() => applyCliEntryFlagAliases({ summary: '', content: 'Body' })).toThrow(
+            ValidationError
+        )
+
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `mj-cli-title-${crypto.randomUUID()}-`))
+        try {
+            const dbPath = path.join(tmpRoot, 'test.db')
+            const seedDb = new DatabaseAdapter(dbPath)
+            try {
+                await seedDb.initialize()
+            } finally {
+                seedDb.close()
+            }
+
+            const initSpy = vi.spyOn(DatabaseAdapter.prototype, 'initialize')
+
+            const stderrChunks: string[] = []
+            vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+                stderrChunks.push(String(chunk))
+                return true
+            })
+            const stdoutChunks: string[] = []
+            vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+                stdoutChunks.push(String(chunk))
+                return true
+            })
+
+            const exitSpy = vi
+                .spyOn(process, 'exit')
+                .mockImplementation(((code?: number | string | null) => {
+                    throw new Error(`PROCESS_EXIT:${String(code)}`)
+                }) as never)
+
+            const cmdBlank = new Command()
+            cmdBlank.option('--db <path>')
+            cmdBlank.option('--workspace <id>')
+            cmdBlank.setOptionValueWithSource('db', dbPath, 'cli')
+            cmdBlank.setOptionValueWithSource('workspace', 'cli-test-ws', 'cli')
+            await expect(
+                createEntryAction(
+                    { db: dbPath, workspace: 'cli-test-ws', title: '   ', content: 'Body' },
+                    cmdBlank
+                )
+            ).rejects.toThrow('PROCESS_EXIT:1')
+            expect(exitSpy).toHaveBeenCalledWith(1)
+            expect(initSpy).not.toHaveBeenCalled()
+            expect(stderrChunks.join('')).toContain('--title cannot be blank')
+
+            initSpy.mockRestore()
+            exitSpy.mockClear()
+            stderrChunks.length = 0
+            const cmdPad = new Command()
+            cmdPad.option('--db <path>')
+            cmdPad.option('--workspace <id>')
+            cmdPad.option('--project <id>')
+            cmdPad.option('--json')
+            cmdPad.setOptionValueWithSource('db', dbPath, 'cli')
+            cmdPad.setOptionValueWithSource('workspace', 'cli-test-ws', 'cli')
+            cmdPad.setOptionValueWithSource('project', '999999', 'cli')
+            cmdPad.setOptionValueWithSource('json', true, 'cli')
+            await createEntryAction(
+                {
+                    db: dbPath,
+                    workspace: 'cli-test-ws',
+                    project: '999999',
+                    title: '  Trimmed Title  ',
+                    content: 'Body text',
+                    json: true,
+                },
+                cmdPad
+            )
+            expect(exitSpy).not.toHaveBeenCalled()
+            const out = JSON.parse(stdoutChunks.join('')) as { id?: number }
+            const checkDb = new DatabaseAdapter(dbPath)
+            await checkDb.initialize()
+            try {
+                const entry = checkDb.getEntryById(out.id ?? 0, 'cli-test-ws')
+                expect(entry?.content).toBe('# Trimmed Title\n\nBody text')
+            } finally {
+                checkDb.close()
+            }
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('B2-H1: conflicting inline and file flags fail closed for relationships and auto-context', async () => {
+        expect(() => parseRelationships('[]', 'rels.json')).toThrow(ValidationError)
+        expect(() => resolveAutoContext('{"a":1}', 'ctx.json', {})).toThrow(ValidationError)
+
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `mj-cli-conflict-${crypto.randomUUID()}-`))
+        try {
+            const dbPath = path.join(tmpRoot, 'test.db')
+            const ctxFile = path.join(tmpRoot, 'ctx.json')
+            fs.writeFileSync(ctxFile, JSON.stringify({ source: 'file' }))
+            const seedDb = new DatabaseAdapter(dbPath)
+            await seedDb.initialize()
+            let entryId: number
+            try {
+                entryId = seedDb.createEntry({
+                    content: 'Original',
+                    workspaceId: 'cli-test-ws',
+                }).id
+            } finally {
+                seedDb.close()
+            }
+
+            const readSpy = vi.spyOn(cliInputReader, 'readBoundedCliInputFile')
+            const stderrChunks: string[] = []
+            vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+                stderrChunks.push(String(chunk))
+                return true
+            })
+            const exitSpy = vi
+                .spyOn(process, 'exit')
+                .mockImplementation(((code?: number | string | null) => {
+                    throw new Error(`PROCESS_EXIT:${String(code)}`)
+                }) as never)
+            const cmd = new Command()
+            cmd.option('--db <path>')
+            cmd.option('--workspace <id>')
+            cmd.setOptionValueWithSource('db', dbPath, 'cli')
+            cmd.setOptionValueWithSource('workspace', 'cli-test-ws', 'cli')
+            await expect(
+                updateEntryAction(
+                    {
+                        id: String(entryId),
+                        expectedVersion: '1',
+                        db: dbPath,
+                        workspace: 'cli-test-ws',
+                        autoContext: '{"source":"inline"}',
+                        autoContextFile: ctxFile,
+                    },
+                    cmd
+                )
+            ).rejects.toThrow('PROCESS_EXIT:1')
+            expect(exitSpy).toHaveBeenCalledWith(1)
+            expect(stderrChunks.join('')).toContain('--auto-context and --auto-context-file')
+            expect(readSpy.mock.calls.filter((c) => c[1] === '--auto-context-file')).toHaveLength(0)
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('B2-H2: resolveScoresAndValidation resolves direct session alias without prior applyCliEntryFlagAliases', () => {
+        const result = resolveScoresAndValidation({ session: 'sess-123' }, {})
+        expect(result.sessionId).toBe('sess-123')
     })
 })

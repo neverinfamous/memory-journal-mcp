@@ -61,6 +61,11 @@ export function resolveAutoContext(
     autoContextFile: string | undefined,
     metadata: Record<string, unknown>
 ): string | undefined {
+    if (autoContext !== undefined && autoContextFile !== undefined) {
+        throw new ValidationError(
+            'Conflicting CLI options: cannot specify both --auto-context and --auto-context-file.'
+        )
+    }
     let autoContextStr = autoContext
     if (autoContextFile !== undefined) {
         try {
@@ -341,6 +346,7 @@ export function resolveScoresAndValidation(
     const sessionId = firstNonBlankString(
         options.sessionId,
         options.session_id,
+        options.session,
         metadata['session_id'],
         metadata['sessionId']
     )

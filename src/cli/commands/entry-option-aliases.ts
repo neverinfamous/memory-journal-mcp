@@ -293,6 +293,13 @@ export function applyCliEntryFlagAliases(
         options.file = options.contentFile
     }
     if (options.body !== undefined && options.content === undefined) options.content = options.body
+    if (
+        options.description !== undefined &&
+        options.content === undefined &&
+        options.file === undefined
+    ) {
+        options.content = options.description
+    }
     if (options.validation !== undefined && options.validationStatus === undefined) {
         options.validationStatus = options.validation
     }
@@ -318,14 +325,17 @@ export function applyCliEntryFlagAliases(
         options.relationships = options.rel
     }
 
-    applyPositionalContentFallback(options, restArgs)
-    if (
-        options.description !== undefined &&
-        options.content === undefined &&
-        options.file === undefined
-    ) {
-        options.content = options.description
+    for (const [key, flag] of [
+        ['title', '--title'],
+        ['summary', '--summary'],
+    ] as const) {
+        const val = options[key]
+        if (typeof val === 'string' && val.trim() === '') {
+            throw new ValidationError(`${flag} cannot be blank.`)
+        }
     }
+
+    applyPositionalContentFallback(options, restArgs)
     if (options.summary !== undefined && options.title === undefined) {
         options.title = options.summary
     }

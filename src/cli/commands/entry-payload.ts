@@ -73,7 +73,7 @@ export async function getDb(
 
 /**
  * [BOUNDARY] Gates interactive `@clack/prompts` input on TTY/CI/TERM.
- * [INVARIANT] Clones options before alias normalization so callers' option objects are never mutated.
+ * [INVARIANT] Clones options before alias normalization so normalization does not mutate callers' objects (interactive prompt fallback still assigns `options.title`).
  */
 export async function parseContent(options: HealedEntryOptions): Promise<string> {
     const normalizedOptions: HealedEntryOptions = { ...options }
@@ -180,6 +180,11 @@ export function parseRelationships(
     relationshipsStr: unknown,
     relFileStr: unknown
 ): { target_id: number; relation_type: RelationshipType }[] {
+    if (typeof relationshipsStr === 'string' && typeof relFileStr === 'string') {
+        throw new ValidationError(
+            'Conflicting CLI options: cannot specify both --relationships/--rel and --rel-file.'
+        )
+    }
     let str = relationshipsStr
     const source = typeof relFileStr === 'string' ? '--rel-file' : '--relationships'
     if (typeof relFileStr === 'string') {

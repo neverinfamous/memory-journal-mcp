@@ -45,6 +45,11 @@ function readPreValidatedUpdateInputs(options: HealedEntryOptions): PreReadUpdat
         preRead.parsedRelationships = parseRelationships(options.relationships, options.relFile)
     }
     if (typeof options.autoContextFile === 'string') {
+        if (options.autoContext !== undefined) {
+            throw new ValidationError(
+                'Conflicting CLI options: cannot specify both --auto-context and --auto-context-file.'
+            )
+        }
         try {
             preRead.autoContextFileContent = readBoundedCliInputFile(
                 options.autoContextFile,
@@ -70,8 +75,14 @@ function buildUpdatedEntryPayload(
 ): { content: string; payload: EntryPayload; metaSourceWs: string | undefined } {
     const { frontmatter, body } = parseFrontmatter(rawContent)
     let content = body
-    if (options.title && !content.startsWith('# ')) {
-        content = `# ${options.title}\n\n${content}`
+    if (options.title !== undefined) {
+        const trimmedTitle = options.title.trim()
+        if (trimmedTitle === '') {
+            throw new ValidationError('--title cannot be blank.')
+        }
+        if (!content.startsWith('# ')) {
+            content = `# ${trimmedTitle}\n\n${content}`
+        }
     }
     validateCliEntryContent(content)
     const metadata: Record<string, unknown> = {}
