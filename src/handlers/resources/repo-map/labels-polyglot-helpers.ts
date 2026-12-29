@@ -268,7 +268,10 @@ export function extractTomlSectionDescription(
         const eqIdx = trimmed.indexOf('=')
         if (eqIdx <= 0 || trimmed.slice(0, eqIdx).trim() !== 'description') continue
         const rawVal = extractQuotedTomlValue(trimmed.slice(eqIdx + 1).trim())
-        if (rawVal !== null) return sanitize(rawVal)
+        if (rawVal !== null) {
+            const cleaned = sanitize(rawVal)
+            if (cleaned !== null) return cleaned
+        }
     }
     return null
 }

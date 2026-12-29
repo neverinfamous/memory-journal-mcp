@@ -265,4 +265,17 @@ describe('repo-map polyglot Tier 2 file-header & manifest labels', () => {
             )
         })
     })
+
+    it('continues scanning later allowed TOML sections after an empty description', async () => {
+        await withTempRepo(async (root) => {
+            fs.writeFileSync(
+                path.join(root, 'pyproject.toml'),
+                '[project]\nname = "demo"\ndescription = ""\n\n[tool.poetry]\ndescription = "Later section summary"\n',
+                'utf8'
+            )
+            expect(await extractDeterministicFileLabelAsync(root, 'pyproject.toml')).toBe(
+                'Later section summary'
+            )
+        })
+    })
 })
