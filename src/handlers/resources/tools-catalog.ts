@@ -1,14 +1,11 @@
-import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import {
     parseAllowedResourceQuery,
     type InternalResourceDef,
     type ResourceContext,
 } from './shared.js'
-import { formatHelpLoadErrorMessage } from './help-tool-loader.js'
-import type { getTools } from '../tools/index.js'
-import type { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
+import { getAllToolDefinitionsAsync } from './help-tool-loader.js'
 import { TOOL_GROUPS } from '../../filtering/tool-constants.js'
-import { getAllToolNames, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
+import { isToolVisibleForFilter } from '../../filtering/tool-filter.js'
 import { ICON_TOOLS_CATALOG } from '../../constants/icons.js'
 import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../utils/resource-annotations.js'
 import { hasCodemodeFullAccess } from './core/instructions.js'
@@ -16,7 +13,6 @@ import { hasCodemodeFullAccess } from './core/instructions.js'
 const EMPTY_CATALOG_QUERY_KEYS = new Set<string>()
 const ACTIVE_FILTER_CONTROL_RE = /[\r\n\p{Cc}\u2028\u2029]+/gu
 
-const CANONICAL_TOOL_NAMES = new Set(getAllToolNames())
 const TOOL_GROUP_BY_NAME: ReadonlyMap<string, string> = (() => {
     const map = new Map<string, string>()
     for (const [groupName, names] of Object.entries(TOOL_GROUPS)) {
@@ -25,45 +21,10 @@ const TOOL_GROUP_BY_NAME: ReadonlyMap<string, string> = (() => {
     return map
 })()
 
-let cachedToolsCatalogDeps: Promise<
-    [{ getTools: typeof getTools }, { getRuntimeWrapperConfig: typeof getRuntimeWrapperConfig }]
-> | null = null
-
-function loadToolsCatalogDeps(): Promise<
-    [{ getTools: typeof getTools }, { getRuntimeWrapperConfig: typeof getRuntimeWrapperConfig }]
-> {
-    cachedToolsCatalogDeps ??= Promise.all([
-        import('../tools/index.js'),
-        import('../tools/tool-cache-helpers.js'),
-    ]).catch((err: unknown) => {
-        cachedToolsCatalogDeps = null
-        throw err
-    })
-    return cachedToolsCatalogDeps
-}
-
 async function handleToolsCatalogResource(uri: string, context: ResourceContext): Promise<string> {
     parseAllowedResourceQuery(uri, EMPTY_CATALOG_QUERY_KEYS, 'memory://tools/available')
-    let deps: [{ getTools: typeof getTools }, { getRuntimeWrapperConfig: typeof getRuntimeWrapperConfig }]
-    try {
-        deps = await loadToolsCatalogDeps()
-    } catch (err: unknown) {
-        throw new ProtocolError(ProtocolErrorCode.InternalError, formatHelpLoadErrorMessage(err))
-    }
-    const [{ getTools: getToolsFn }, { getRuntimeWrapperConfig: getRuntimeWrapperConfigFn }] = deps
-    const { db, vectorManager, github, teamDb, teamVectorManager, filterConfig } = context
-
-    // Pass null for filterConfig to get ALL tools regardless of active filter.
-    // Exclude unregistered hallucination-trap dummy tools from the catalog.
-    const allTools = getToolsFn(
-        db,
-        null,
-        vectorManager,
-        github ?? undefined,
-        getRuntimeWrapperConfigFn(context.runtime),
-        teamDb,
-        teamVectorManager
-    ).filter((t) => CANONICAL_TOOL_NAMES.has(t.name))
+    const allTools = await getAllToolDefinitionsAsync(context)
+    const { filterConfig } = context
 
     const activeFilterRaw = filterConfig?.raw ?? 'full'
     const codemodeFull =

@@ -36,13 +36,13 @@ import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { hasInvalidRepoPathSegments, isForbiddenProjectKey } from '../../utils/write-scope.js'
 import { fenceKanbanStatus } from '../tools/github/fencing-helpers.js'
 
-/** Max open issues to fetch for resource views (token efficiency) */
+/** Max open issues to include for resource views (token efficiency) */
 const RESOURCE_ISSUE_LIMIT = 5
-/** Max open PRs to fetch for resource views (token efficiency) */
+/** Max open PRs to include for resource views (token efficiency) */
 const RESOURCE_PR_LIMIT = 5
-/** Max workflow runs to fetch for CI status */
+/** Max workflow runs to include for CI status */
 const RESOURCE_WORKFLOW_LIMIT = 5
-/** Max open milestones to fetch for status summary */
+/** Max open milestones to include for status summary */
 const RESOURCE_STATUS_MILESTONE_LIMIT = 5
 /** Max open milestones to fetch for the milestones resource */
 const RESOURCE_MILESTONE_LIMIT = 20
@@ -93,7 +93,10 @@ function summarizeCiWorkflows(workflowRuns: GitHubWorkflowRun[]): {
                 latest?.name !== undefined && latest.name !== ''
                     ? fenceUntrustedInline(latest.name)
                     : 'Unknown',
-            conclusion: latest?.conclusion ?? null,
+            conclusion:
+                latest?.conclusion !== undefined && latest.conclusion !== null
+                    ? fenceNonCanonicalRefOrKey(latest.conclusion)
+                    : null,
             headSha:
                 latest?.headSha !== undefined && latest.headSha !== ''
                     ? fenceNonCanonicalRefOrKey(latest.headSha.slice(0, 7))

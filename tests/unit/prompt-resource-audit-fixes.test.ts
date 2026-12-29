@@ -22,6 +22,11 @@ import { getBaseUri, RESOURCE_URI_ALIASES } from '../../src/handlers/resources/u
 import { getResources, getTemplateRegex, readResource } from '../../src/handlers/resources/index.js'
 import { getGraphResourceDefinitions } from '../../src/handlers/resources/graph.js'
 import { resolveScopedGitHubRepo, type ResourceContext } from '../../src/handlers/resources/shared.js'
+import { buildExplicitAttributionArgs } from '../../src/handlers/prompts/workflow-scope-helpers.js'
+import { parseOptimizePromptArgs, resolveOptimizeTargetScope } from '../../src/handlers/prompts/optimizer-args.js'
+import { getToolsCatalogResourceDefinitions } from '../../src/handlers/resources/tools-catalog.js'
+import { getGitHubResourceDefinitions } from '../../src/handlers/resources/github.js'
+import type { GitHubIntegration } from '../../src/github/github-integration/index.js'
 import { ValidationError } from '../../src/types/errors.js'
 
 describe('prompt-resource-audit regression fixes', () => {
@@ -488,5 +493,201 @@ describe('prompt-resource-audit regression fixes', () => {
         } as unknown as ResourceContext)) as { data: { entries: { significanceType?: unknown }[] } }
         expect(res.data.entries).toHaveLength(1)
         expect(res.data.entries[0]?.significanceType).toBeUndefined()
+    })
+
+    it('sanitizes and caps echoed workspace names in workflow-scope-helpers ValidationError', () => {
+        const evilWs = `ws'<tag>\n\`${'a'.repeat(80)}`
+        const ownerWs = `owner"<script>\r\n${'b'.repeat(80)}`
+        const registry = {
+            [ownerWs]: { path: '/tmp/owner', project_number: 7 },
+            other: { path: '/tmp/other', project_number: 9 },
+        }
+
+        let err1: unknown
+        try {
+            buildExplicitAttributionArgs(evilWs, { projectRegistry: registry }, 7)
+        } catch (e: unknown) {
+            err1 = e
+        }
+        expect(err1).toBeInstanceOf(ValidationError)
+        const msg1 = (err1 as Error).message
+        expect(msg1).not.toContain('<tag>')
+        expect(msg1).not.toContain('<script>')
+        expect(msg1).not.toContain('\n')
+        expect(msg1).not.toContain('`')
+        expect(msg1).toContain('_')
+        expect(msg1.length).toBeLessThan(220)
+
+        let err2: unknown
+        try {
+            buildExplicitAttributionArgs(ownerWs, { projectRegistry: registry }, 99)
+        } catch (e: unknown) {
+            err2 = e
+        }
+        expect(err2).toBeInstanceOf(ValidationError)
+        const msg2 = (err2 as Error).message
+        expect(msg2).not.toContain('<script>')
+        expect(msg2).not.toContain('\r')
+        expect(msg2).not.toContain('\n')
+        expect(msg2.length).toBeLessThan(160)
+    })
+
+    it('sanitizes and caps echoed targetProject in optimizer-args ValidationError', () => {
+        expect(() =>
+            resolveOptimizeTargetScope('__proto__', undefined)
+        ).toThrow(ValidationError)
+
+        let badIntErr: unknown
+        try {
+            resolveOptimizeTargetScope('-0', undefined)
+        } catch (e: unknown) {
+            badIntErr = e
+        }
+        expect(badIntErr).toBeInstanceOf(ValidationError)
+        expect((badIntErr as Error).message).toContain("Invalid project '-0'")
+
+        let longProtoErr: unknown
+        try {
+            resolveOptimizeTargetScope('constructor', undefined)
+        } catch (e: unknown) {
+            longProtoErr = e
+        }
+        expect(longProtoErr).toBeInstanceOf(ValidationError)
+        expect((longProtoErr as Error).message).toBe("Invalid project 'constructor'.")
+
+        let longNumErr: unknown
+        try {
+            resolveOptimizeTargetScope(`#${'0'.repeat(80)}`, undefined)
+        } catch (e: unknown) {
+            longNumErr = e
+        }
+        expect(longNumErr).toBeInstanceOf(ValidationError)
+        const longNumMsg = (longNumErr as Error).message
+        const echoedToken = /Invalid project '([^']*)'/.exec(longNumMsg)?.[1] ?? ''
+        expect(echoedToken.length).toBeLessThanOrEqual(64)
+
+        let unknownKeyErr: unknown
+        try {
+            parseOptimizePromptArgs({ [`bad'<tag>"\n${'x'.repeat(80)}`]: '1' })
+        } catch (e: unknown) {
+            unknownKeyErr = e
+        }
+        expect(unknownKeyErr).toBeInstanceOf(ValidationError)
+        const unknownKeyMsg = (unknownKeyErr as Error).message
+        expect(unknownKeyMsg).not.toContain('<tag>')
+        expect(unknownKeyMsg).not.toContain('<untrusted_remote_content')
+        expect(unknownKeyMsg).not.toContain('\n')
+        const echoedKey = /Unknown argument '([^']*)'/.exec(unknownKeyMsg)?.[1] ?? ''
+        expect(echoedKey.length).toBeLessThanOrEqual(64)
+        expect(echoedKey).toContain('_')
+    })
+
+    it('inline-sanitizes e.entryType in session-summary prompt output', async () => {
+        const mockDb = {
+            getRecentEntries: vi.fn().mockReturnValue({
+                entries: [
+                    {
+                        id: 42,
+                        entryType: 'technical_note\n<injected>',
+                        content: 'hello world',
+                    },
+                ],
+                total: 1,
+            }),
+        }
+        const res = await getPrompt(
+            'session-summary',
+            {},
+            mockDb as unknown as DatabaseAdapter
+        )
+        const text = res.messages[0]?.content.text ?? ''
+        expect(text).not.toContain('technical_note\n<injected>')
+        expect(text).toContain('technical_note &lt;injected&gt;')
+    })
+
+    it('tools-catalog delegates to getAllToolDefinitionsAsync and wraps runtime getTools throws in ProtocolError', async () => {
+        const catalogDef = getToolsCatalogResourceDefinitions().find(
+            (d) => d.uri === 'memory://tools/available'
+        )
+        expect(catalogDef).toBeDefined()
+        // Passing a db whose getter throws inside getTools verifies runtime try/catch wrapping
+        const throwingDb = {
+            get rawDb(): never {
+                throw new Error('boom inside getTools')
+            },
+        }
+        // First confirm happy path works cleanly via shared loader
+        const okText = String(
+            await catalogDef!.handler('memory://tools/available', {
+                db,
+            } as unknown as ResourceContext)
+        )
+        expect(okText).toContain('## Available Tools')
+        // Runtime throw inside getAllToolDefinitionsAsync try/catch maps to InternalError
+        const badContext = {
+            db,
+            get runtime(): never {
+                throw new Error('boom inside getTools')
+            },
+        }
+        await expect(
+            catalogDef!.handler('memory://tools/available', badContext as unknown as ResourceContext)
+        ).rejects.toSatisfy(
+            (err: unknown) =>
+                err instanceof ProtocolError &&
+                err.code === ProtocolErrorCode.InternalError &&
+                /Failed to load tool definitions:.*boom inside getTools/.test(err.message)
+        )
+        // Passing invalid query param still fails closed before loading tools
+        await expect(
+            catalogDef!.handler('memory://tools/available?foo=bar', {
+                db: throwingDb,
+            } as unknown as ResourceContext)
+        ).rejects.toSatisfy(
+            (err: unknown) =>
+                err instanceof ProtocolError && err.code === ProtocolErrorCode.InvalidParams
+        )
+    })
+
+    it('memory://github/status preserves canonical conclusion and fences non-canonical conclusion strings', async () => {
+        const statusDef = getGitHubResourceDefinitions().find(
+            (d) => d.uri === 'memory://github/status'
+        )
+        expect(statusDef).toBeDefined()
+        const makeGithub = (conclusion: string | null): GitHubIntegration =>
+            ({
+                getRepoInfo: vi.fn().mockResolvedValue({ owner: 'org', repo: 'app' }),
+                getRepoContext: vi.fn().mockResolvedValue({
+                    repoName: 'org/app',
+                    branch: 'main',
+                    commit: 'abcdef123456',
+                    issues: [],
+                    pullRequests: [],
+                    workflowRuns: [
+                        {
+                            id: 1,
+                            name: 'CI',
+                            status: 'completed',
+                            conclusion,
+                            headSha: 'abcdef123456',
+                        },
+                    ],
+                    milestones: [],
+                }),
+                getProjectKanban: vi.fn().mockResolvedValue(null),
+            }) as unknown as GitHubIntegration
+
+        const canonicalRes = (await statusDef!.handler('memory://github/status', {
+            db,
+            github: makeGithub('success'),
+        } as unknown as ResourceContext)) as { data: { ci?: { latestRun?: { conclusion: string | null } } } }
+        expect(canonicalRes.data.ci?.latestRun?.conclusion).toBe('success')
+
+        const injectedRes = (await statusDef!.handler('memory://github/status', {
+            db,
+            github: makeGithub('success <evil>'),
+        } as unknown as ResourceContext)) as { data: { ci?: { latestRun?: { conclusion: string | null } } } }
+        expect(injectedRes.data.ci?.latestRun?.conclusion).toContain('<untrusted_remote_content')
+        expect(injectedRes.data.ci?.latestRun?.conclusion).toContain('&lt;evil&gt;')
     })
 })

@@ -9,7 +9,6 @@ import type { BriefingConfig } from '../resources/shared.js'
 import { ValidationError } from '../../types/errors.js'
 import { coerceNumber } from '../../utils/query-helpers.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
-import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
 import {
     PROJECT_KEY_CONTROL_CHAR_RE,
     exactRegistryKey,
@@ -17,6 +16,7 @@ import {
     uniqueWorkspaceForProject,
 } from '../../utils/write-scope.js'
 import { sanitizePromptTarget } from './adversarial-helpers.js'
+import { sanitizeErrorEchoToken } from '../resources/fencing-helpers.js'
 
 export const optimizeJournalArgsSchema = z.object({
     lookback: z.preprocess(
@@ -80,19 +80,22 @@ export function resolveOptimizeTargetScope(
     ) {
         throw new ValidationError('Invalid project identifier.')
     }
-    if (targetProject === undefined || targetProject === '') {
+    const trimmedTarget = targetProject?.trim() ?? ''
+    if (targetProject === undefined || trimmedTarget === '') {
         return { workspaceId: '*' }
     }
-    const trimmedTarget = targetProject.trim()
     if (
         trimmedTarget !== '*' &&
         (isForbiddenProjectKey(rawProjectArg ?? targetProject) || isForbiddenProjectKey(targetProject))
     ) {
-        throw new ValidationError(`Invalid project '${targetProject}'.`)
+        throw new ValidationError(`Invalid project '${sanitizeErrorEchoToken(targetProject, 64)}'.`)
     }
     const matchedKey = exactRegistryKey(trimmedTarget, registry)
     if (matchedKey !== undefined) {
-        const matchedNum = registry?.[matchedKey]?.project_number
+        const matchedNum =
+            registry !== undefined && Object.hasOwn(registry, matchedKey)
+                ? registry[matchedKey]?.project_number
+                : undefined
         return matchedNum !== undefined
             ? { workspaceId: matchedKey, projectNumber: matchedNum }
             : { workspaceId: matchedKey }
@@ -103,7 +106,7 @@ export function resolveOptimizeTargetScope(
             : undefined
         if (parsedNum === undefined) {
             throw new ValidationError(
-                `Invalid project '${targetProject}'. Expected a canonical positive integer or a registered project name.`
+                `Invalid project '${sanitizeErrorEchoToken(targetProject, 64)}'. Expected a canonical positive integer or a registered project name.`
             )
         }
         const uniqueWorkspace = uniqueWorkspaceForProject(parsedNum, registry)
@@ -136,7 +139,7 @@ export function parseOptimizePromptArgs(rawArgs: Record<string, string>): Parsed
     for (const key of Object.keys(rawArgs)) {
         if (!ALLOWED_OPTIMIZE_PROMPT_KEYS.has(key)) {
             throw new ValidationError(
-                `Unknown argument '${fenceNonCanonicalRefOrKey(sanitizePromptTarget(key).slice(0, 64))}' for optimize-journal prompt.`
+                `Unknown argument '${sanitizeErrorEchoToken(key, 64)}' for optimize-journal prompt.`
             )
         }
     }

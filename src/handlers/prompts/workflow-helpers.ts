@@ -17,6 +17,7 @@ import {
 import {
     WORKFLOW_WORKSPACE_ARGUMENTS,
     assertTeamWorkflowProjectScope,
+    buildAttributionArgsAndCliFlags,
     buildCliAttributionFlags,
     buildExplicitAttributionArgs,
     enforceWorkflowTeamPromptRbac,
@@ -79,13 +80,14 @@ export function generateSummaryPrompt(
             ? recent
                   .map(
                       (e) =>
-                          `- #${String(e.id)} (${e.entryType}) ${sanitizeUntrustedInlineInner(extractPreview(e.content, 80))}`
+                          `- #${String(e.id)} (${sanitizeUntrustedInlineInner(e.entryType)}) ${sanitizeUntrustedInlineInner(extractPreview(e.content, 80))}`
                   )
                   .join('\n')
             : '- No entries yet'
     const registryHint = getProjectRegistryHint(briefingConfig, runtime)
-    const attributionArgs = buildExplicitAttributionArgs(workspaceId, briefingConfig, effectiveProjectNumber, explicitDefaultRequested, runtime)
-    const cliFlags = buildCliAttributionFlags(workspaceId, briefingConfig, effectiveProjectNumber, explicitDefaultRequested, runtime)
+    const { attributionArgs, cliFlags } = buildAttributionArgsAndCliFlags(
+        workspaceId, briefingConfig, effectiveProjectNumber, explicitDefaultRequested, runtime
+    )
 
     return {
         messages: [
@@ -119,10 +121,7 @@ export function generateEntryPrompt(
         assertTeamWorkflowProjectScope(workspaceId, effectiveProjectNumber, explicitDefaultRequested, briefingConfig, runtime)
     }
     const registryHint = getProjectRegistryHint(briefingConfig, runtime)
-    const attributionArgs = buildExplicitAttributionArgs(
-        workspaceId, briefingConfig, effectiveProjectNumber, explicitDefaultRequested, runtime
-    )
-    const cliFlags = buildCliAttributionFlags(
+    const { attributionArgs, cliFlags } = buildAttributionArgsAndCliFlags(
         workspaceId, briefingConfig, effectiveProjectNumber, explicitDefaultRequested, runtime
     )
     return {
@@ -151,10 +150,7 @@ export function generateUpdateEntryPrompt(
     const targetDb = target === 'team' && teamDb ? teamDb : db
     const entryContext = fetchTargetEntryContext(targetDb, workspaceId, effectiveProjectNumber)
     const registryHint = getProjectRegistryHint(briefingConfig, runtime)
-    const attributionArgs = buildExplicitAttributionArgs(
-        workspaceId, briefingConfig, effectiveProjectNumber, explicitDefaultRequested, runtime
-    )
-    const cliFlags = buildCliAttributionFlags(
+    const { attributionArgs, cliFlags } = buildAttributionArgsAndCliFlags(
         workspaceId, briefingConfig, effectiveProjectNumber, explicitDefaultRequested, runtime
     )
     const updateApiCall = target === 'team' ? 'mj.team.teamUpdateEntry' : 'mj.admin.updateEntry'
