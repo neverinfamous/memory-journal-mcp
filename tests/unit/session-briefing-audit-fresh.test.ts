@@ -10,7 +10,10 @@ import {
 } from '../../src/utils/project-registry-guards.js'
 import { utf8ByteLength, truncateUtf8BytesSafe } from '../../src/utils/utf8-budget.js'
 import { extractRawPromptAuditScope } from '../../src/audit/audit-prompt-codemode-scope.js'
-import { getGraphResourceDefinitions } from '../../src/handlers/resources/graph.js'
+import {
+    getGraphNeighborhoodResourceDefinitions,
+    getGraphResourceDefinitions,
+} from '../../src/handlers/resources/graph.js'
 import { getStalenessResourceDefinitions } from '../../src/handlers/resources/staleness.js'
 import { formatCiDisplay } from '../../src/handlers/resources/core/briefing/user-message-sections.js'
 import { handlePrompt } from '../../src/handlers/tools/core/dummy-healing/mcp-prompt-fallbacks.js'
@@ -616,6 +619,77 @@ describe('session-briefing fresh audit regression suite', () => {
                 parseRawConfigFileWithContent(path.join(linkDir, 'config.json'), false)
             ).toThrow(/symlink|could not be parsed/i)
         } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('rejects trailing-slash memory://graph/ and memory://actions/recent/ while preserving memory://journal/graph', async () => {
+        const graphDef = getGraphNeighborhoodResourceDefinitions().find(
+            (r) => r.uri === 'memory://graph/{+repo}'
+        )
+        const actionsDef = getGraphResourceDefinitions().find(
+            (r) => r.uri === 'memory://actions/recent'
+        )
+        if (!graphDef || !actionsDef) throw new Error('Expected graph resource definitions')
+        const mockCtx = {
+            db: {
+                getActiveEntryCount: () => 0,
+                getWorkflowActionEntries: () => [],
+            },
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+        } as unknown as ResourceContext
+
+        expect(() => graphDef.handler('memory://graph/', mockCtx)).toThrow(ProtocolError)
+        expect(() => graphDef.handler('memory://journal/graph', mockCtx)).not.toThrow()
+        await expect(actionsDef.handler('memory://actions/recent/', mockCtx)).rejects.toThrow(
+            ProtocolError
+        )
+    })
+
+    it('ConfigManager.close detaches changed listeners so post-close updates do not fire stale callbacks', () => {
+        const mgr = new ConfigManager({
+            rawToolFilter: undefined,
+            toolFilterConfig: null,
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+        })
+        const listener = vi.fn()
+        mgr.on('changed', listener)
+        expect(mgr.listenerCount('changed')).toBe(1)
+
+        mgr.close()
+        expect(mgr.listenerCount('changed')).toBe(0)
+        mgr.updateConfig({ rawToolFilter: 'core' }, false)
+        expect(listener).not.toHaveBeenCalled()
+    })
+
+    it('list_projects flushes pending ConfigManager reload before merging live and disk registries', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-proj-read-flush-'))
+        const cfgPath = path.join(tmpRoot, 'config.json')
+        fs.writeFileSync(cfgPath, JSON.stringify({ projectRegistry: {} }), 'utf8')
+        const mgr = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+            },
+            cfgPath
+        )
+        const flushSpy = vi.spyOn(mgr, 'flushPendingReload')
+        const ctx = {
+            db: {},
+            config: {
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+                runtime: { configManager: mgr, networkTransport: false },
+            },
+        } as unknown as ToolContext
+        const listTool = getProjectTools(ctx).find((t) => t.name === 'list_projects')
+        if (!listTool) throw new Error('Expected list_projects tool definition')
+        try {
+            await listTool.handler({})
+            expect(flushSpy).toHaveBeenCalled()
+        } finally {
+            flushSpy.mockRestore()
+            mgr.close()
             fs.rmSync(tmpRoot, { recursive: true, force: true })
         }
     })

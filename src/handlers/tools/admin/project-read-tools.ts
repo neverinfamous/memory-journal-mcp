@@ -126,6 +126,10 @@ function resolveLiveRegistry(
     const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     const inMemoryRoots = isNetwork ? (context.config?.allowedIoRoots ?? []) : undefined
     const mgr = context.config?.runtime?.configManager
+    const isTestEnv = process.env['NODE_ENV'] === 'test' || process.env['VITEST'] === 'true'
+    const hasExplicitFile = hasExplicitRegistryConfigFile(context)
+    const canReadDisk = isNetwork ? hasExplicitFile : hasExplicitFile || !isTestEnv
+    if (canReadDisk && mgr instanceof ConfigManager) mgr.flushPendingReload()
     const rawLive =
         readManagerRegistry(mgr) ??
         readRegistryObject(context.config?.briefingConfig?.projectRegistry) ??
@@ -134,9 +138,6 @@ function resolveLiveRegistry(
         rawLive !== undefined && inMemoryRoots !== undefined
             ? filterValidDiskRegistry(rawLive, inMemoryRoots)
             : rawLive
-    const isTestEnv = process.env['NODE_ENV'] === 'test' || process.env['VITEST'] === 'true'
-    const hasExplicitFile = hasExplicitRegistryConfigFile(context)
-    const canReadDisk = isNetwork ? hasExplicitFile : hasExplicitFile || !isTestEnv
     if (live === undefined) {
         if (!canReadDisk) return {}
         const dedupedDisk = filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), undefined, isNetwork)

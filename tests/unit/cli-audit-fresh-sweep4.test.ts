@@ -234,4 +234,23 @@ describe('CLI Audit Fresh Sweep 4 Regressions', () => {
             )
         })
     })
+
+    it('persists empty PROJECT_REGISTRY in envUpdates when HTTP filtering drops all preValidatedProjectRegistry entries', () => {
+        const resolver = new ConfigResolver(new Command(), {}, undefined, { env: {} })
+        const envUpdates: Record<string, string> = {}
+        const result = resolveStartupProjectRegistry(
+            resolver,
+            (_fn, fallback) => fallback,
+            {
+                preValidatedProjectRegistry: {
+                    secret: { path: '/outside/allowed/repo', project_number: 1 },
+                },
+            },
+            envUpdates,
+            ['/srv/allowed']
+        )
+        expect(Object.keys(result.projectRegistry ?? {})).toHaveLength(0)
+        expect(Object.isFrozen(result.projectRegistry)).toBe(true)
+        expect(envUpdates['PROJECT_REGISTRY']).toBe('{}')
+    })
 })

@@ -230,7 +230,11 @@ export function resolveStartupProjectRegistry(
     if (buildOptions?.preValidatedProjectRegistry !== undefined) {
         const rawPre = buildOptions.preValidatedProjectRegistry
         const filteredPre = filterHttp(rawPre)
-        if (filteredPre !== undefined) envUpdates['PROJECT_REGISTRY'] = JSON.stringify(filteredPre)
+        if (filteredPre !== undefined) {
+            envUpdates['PROJECT_REGISTRY'] = JSON.stringify(filteredPre)
+        } else if (isHttp) {
+            envUpdates['PROJECT_REGISTRY'] = '{}'
+        }
         return {
             projectRegistry: filteredPre,
             cliEnvProjectRegistry: rawPre,
@@ -274,8 +278,8 @@ export function resolveStartupProjectRegistry(
     const projectRegistry = filterHttp(rawProjectRegistry)
     if (projectRegistry !== undefined) {
         envUpdates['PROJECT_REGISTRY'] = JSON.stringify(projectRegistry)
-    // [INVARIANT] Persist '{}' when HTTP filtering drops every entry so ambient env/config fallback cannot re-expose projects.
-    } else if (isHttp && rawProjectRegistry !== undefined) {
+    // [INVARIANT] Persist '{}' when HTTP filtering drops every entry or parsing fails so ambient env/config fallback cannot re-expose projects.
+    } else if (isHttp) {
         envUpdates['PROJECT_REGISTRY'] = '{}'
     }
     return {

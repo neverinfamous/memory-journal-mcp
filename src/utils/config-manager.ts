@@ -259,9 +259,10 @@ export class ConfigManager extends EventEmitter {
         }
         this.watcher?.close()
         this.watcher = undefined
+        this.removeAllListeners()
     }
 
-    /** Flush any pending debounced file-watcher reload immediately before a read-modify-write update. */
+    /** Flush any pending debounced file-watcher reload immediately before reading or updating config. */
     public flushPendingReload(): void {
         if (this.closed || this.debounceTimer === undefined) return
         clearTimeout(this.debounceTimer)

@@ -85,8 +85,14 @@ function fenceWorkflowActionEntry(
 /** memory://graph resources (static + dynamic repo template). */
 export function getGraphNeighborhoodResourceDefinitions(): InternalResourceDef[] {
     const handler = (uri: string, context: ResourceContext): ResourceResult => {
-        const match = /^memory:\/\/graph(?:\/(.+))?$/.exec(getBaseUri(uri))
-        const repo = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+        const match = /^memory:\/\/(?:journal\/)?graph(?:\/(.+))?$/.exec(getBaseUri(uri))
+        if (match === null) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                'Invalid repository name in memory://graph/{+repo}.'
+            )
+        }
+        const repo = match[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
         return { data: buildGraphNeighborhoodMarkdown(uri, context, repo) }
     }
     const base = {
@@ -120,8 +126,14 @@ const EMPTY_ACTIONS_QUERY_KEYS = new Set<string>()
 function parseRecentActionsTargetRepo(uri: string): string | undefined {
     parseAllowedResourceQuery(uri, EMPTY_ACTIONS_QUERY_KEYS, 'memory://actions/recent')
     const match = /^memory:\/\/actions\/recent(?:\/(.+))?$/.exec(getBaseUri(uri))
+    if (match === null) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Invalid repository name for memory://actions/recent/{+repo}.'
+        )
+    }
     const decodedActionRepo =
-        match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+        match[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
     if (decodedActionRepo !== undefined && decodedActionRepo.length > 255) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,

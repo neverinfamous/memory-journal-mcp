@@ -148,12 +148,19 @@ export async function searchSingleFileAsync(
     }
     let handle: fs.promises.FileHandle | undefined
     try {
+        const preStat = await fs.promises.lstat(filePath, { bigint: true })
+        if (preStat.isSymbolicLink() || !preStat.isFile()) return results
         handle = await fs.promises.open(
             filePath,
             fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
         )
-        const stat = await handle.stat()
-        if (stat.isFile() && stat.size <= 2 * 1024 * 1024) {
+        const stat = await handle.stat({ bigint: true })
+        if (
+            stat.isFile() &&
+            stat.dev === preStat.dev &&
+            stat.ino === preStat.ino &&
+            stat.size <= BigInt(2 * 1024 * 1024)
+        ) {
             const content = await handle.readFile('utf-8')
             scanContentLines(filePath, content, matcher, results, maxResults, isRegex)
         }
@@ -172,12 +179,19 @@ async function readAndScanFileAsync(
 ): Promise<void> {
     let handle: fs.promises.FileHandle | undefined
     try {
+        const preStat = await fs.promises.lstat(fullPath, { bigint: true })
+        if (preStat.isSymbolicLink() || !preStat.isFile()) return
         handle = await fs.promises.open(
             fullPath,
             fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
         )
-        const stat = await handle.stat()
-        if (stat.isFile() && stat.size <= 2 * 1024 * 1024) {
+        const stat = await handle.stat({ bigint: true })
+        if (
+            stat.isFile() &&
+            stat.dev === preStat.dev &&
+            stat.ino === preStat.ino &&
+            stat.size <= BigInt(2 * 1024 * 1024)
+        ) {
             const content = await handle.readFile('utf-8')
             scanContentLines(fullPath, content, matcher, results, maxResults, isRegex)
         }
@@ -215,6 +229,92 @@ async function flushFileScanBatch(
     }
 }
 
+interface DirectoryTraverseContext {
+    readonly rootRealPath: string
+    readonly matcher: RegExp
+    readonly fileMatcher: ((name: string) => boolean) | null
+    readonly results: GrepMatch[]
+    readonly maxResults: number
+    readonly isRegex: boolean
+    readonly state: { dirents: number; files: number }
+}
+
+function isContainedDirPath(rootRealPath: string, candidateRealPath: string): boolean {
+    const rel = path.relative(rootRealPath, candidateRealPath)
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+async function traverseDirectoryAsync(
+    currentDir: string,
+    depth: number,
+    ctx: DirectoryTraverseContext
+): Promise<void> {
+    if (
+        depth > MAX_SEARCH_DEPTH ||
+        ctx.results.length >= ctx.maxResults ||
+        ctx.state.dirents >= MAX_SEARCH_DIRENTS ||
+        ctx.state.files >= MAX_SEARCH_FILES
+    ) {
+        return
+    }
+    let dirHandle: fs.Dir
+    try {
+        const dirStat = await fs.promises.lstat(currentDir)
+        if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return
+        const realCurrent = await fs.promises.realpath(currentDir)
+        if (!isContainedDirPath(ctx.rootRealPath, realCurrent)) return
+        dirHandle = await fs.promises.opendir(realCurrent)
+    } catch (err) {
+        logger.debug('Skipping unreadable directory during search', {
+            module: 'DirectorySearch',
+            dir: currentDir,
+            error: err instanceof Error ? err.message : String(err),
+        })
+        return
+    }
+    const subdirs: string[] = []
+    const dirFiles: string[] = []
+    try {
+        for await (const entry of dirHandle) {
+            if (
+                ++ctx.state.dirents > MAX_SEARCH_DIRENTS ||
+                ctx.state.files >= MAX_SEARCH_FILES ||
+                ctx.results.length >= ctx.maxResults
+            ) {
+                break
+            }
+            if (entry.isSymbolicLink()) continue
+            const fullPath = path.join(currentDir, entry.name)
+            if (entry.isDirectory()) {
+                if (!IGNORED_DIRS.has(entry.name)) subdirs.push(fullPath)
+            } else if (entry.isFile() && (ctx.fileMatcher === null || ctx.fileMatcher(entry.name))) {
+                if (++ctx.state.files > MAX_SEARCH_FILES) break
+                dirFiles.push(fullPath)
+            }
+        }
+    } finally {
+        await dirHandle.close().catch(() => {
+            // Directory stream may already be closed after iteration.
+        })
+    }
+    for (let offset = 0; offset < dirFiles.length && ctx.results.length < ctx.maxResults; offset += 16) {
+        const batch = dirFiles.slice(offset, offset + 16)
+        // eslint-disable-next-line no-await-in-loop -- bounded concurrent I/O per chunk stops cleanly at maxResults
+        await flushFileScanBatch(batch, ctx.matcher, ctx.results, ctx.maxResults, ctx.isRegex)
+    }
+    await subdirs.reduce(async (prev, sub) => {
+        await prev
+        if (
+            ctx.results.length >= ctx.maxResults ||
+            ctx.state.dirents >= MAX_SEARCH_DIRENTS ||
+            ctx.state.files >= MAX_SEARCH_FILES
+        ) {
+            return
+        }
+        await traverseDirectoryAsync(sub, depth + 1, ctx)
+    }, Promise.resolve())
+}
+
 export async function searchDirectoryAsync(
     dir: string,
     query: string,
@@ -227,75 +327,29 @@ export async function searchDirectoryAsync(
         options.maxResults > 0
             ? options.maxResults
             : 500
-    const isRegex = options.isRegex === true
-    const matcher = buildMatcher(query, options)
-    const fileMatcher = compileFilePatternMatcher(options.filePattern)
-    const state = { dirents: 0, files: 0 }
-
-    async function traverse(currentDir: string, depth: number): Promise<void> {
-        if (
-            depth > MAX_SEARCH_DEPTH ||
-            results.length >= maxResults ||
-            state.dirents >= MAX_SEARCH_DIRENTS ||
-            state.files >= MAX_SEARCH_FILES
-        ) {
-            return
-        }
-        let dirHandle: fs.Dir
-        try {
-            dirHandle = await fs.promises.opendir(currentDir)
-        } catch (err) {
-            logger.debug('Skipping unreadable directory during search', {
-                module: 'DirectorySearch',
-                dir: currentDir,
-                error: err instanceof Error ? err.message : String(err),
-            })
-            return
-        }
-        const subdirs: string[] = []
-        const dirFiles: string[] = []
-        try {
-            for await (const entry of dirHandle) {
-                if (
-                    ++state.dirents > MAX_SEARCH_DIRENTS ||
-                    state.files >= MAX_SEARCH_FILES ||
-                    results.length >= maxResults
-                ) {
-                    break
-                }
-                if (entry.isSymbolicLink()) continue
-                const fullPath = path.join(currentDir, entry.name)
-                if (entry.isDirectory()) {
-                    if (!IGNORED_DIRS.has(entry.name)) subdirs.push(fullPath)
-                } else if (entry.isFile() && (fileMatcher === null || fileMatcher(entry.name))) {
-                    if (++state.files > MAX_SEARCH_FILES) break
-                    dirFiles.push(fullPath)
-                }
-            }
-        } finally {
-            await dirHandle.close().catch(() => {
-                // Directory stream may already be closed after iteration.
-            })
-        }
-        for (let offset = 0; offset < dirFiles.length && results.length < maxResults; offset += 16) {
-            const batch = dirFiles.slice(offset, offset + 16)
-            // eslint-disable-next-line no-await-in-loop -- bounded concurrent I/O per chunk stops cleanly at maxResults
-            await flushFileScanBatch(batch, matcher, results, maxResults, isRegex)
-        }
-        await subdirs.reduce(async (prev, sub) => {
-            await prev
-            if (
-                results.length >= maxResults ||
-                state.dirents >= MAX_SEARCH_DIRENTS ||
-                state.files >= MAX_SEARCH_FILES
-            ) {
-                return
-            }
-            await traverse(sub, depth + 1)
-        }, Promise.resolve())
+    let rootRealPath: string
+    try {
+        const rootStat = await fs.promises.lstat(dir)
+        if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return results
+        rootRealPath = await fs.promises.realpath(dir)
+    } catch (err) {
+        logger.debug('Skipping unreadable search root directory', {
+            module: 'DirectorySearch',
+            dir,
+            error: err instanceof Error ? err.message : String(err),
+        })
+        return results
     }
-
-    await traverse(dir, 0)
+    const ctx: DirectoryTraverseContext = {
+        rootRealPath,
+        matcher: buildMatcher(query, options),
+        fileMatcher: compileFilePatternMatcher(options.filePattern),
+        results,
+        maxResults,
+        isRegex: options.isRegex === true,
+        state: { dirents: 0, files: 0 },
+    }
+    await traverseDirectoryAsync(rootRealPath, 0, ctx)
     return results
 }
 
@@ -308,9 +362,16 @@ function readAndScanFileSync(
 ): void {
     let fd: number | undefined
     try {
+        const preStat = fs.lstatSync(fullPath, { bigint: true })
+        if (preStat.isSymbolicLink() || !preStat.isFile()) return
         fd = fs.openSync(fullPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
-        const stat = fs.fstatSync(fd)
-        if (stat.isFile() && stat.size <= 2 * 1024 * 1024) {
+        const stat = fs.fstatSync(fd, { bigint: true })
+        if (
+            stat.isFile() &&
+            stat.dev === preStat.dev &&
+            stat.ino === preStat.ino &&
+            stat.size <= BigInt(2 * 1024 * 1024)
+        ) {
             const content = fs.readFileSync(fd, 'utf-8')
             scanContentLines(fullPath, content, matcher, results, maxResults, isRegex)
         }
