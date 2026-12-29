@@ -394,5 +394,29 @@ describe('Resource Handlers', () => {
             expect(typeof agentIdRepo.data).toBe('string')
             expect(agentIdRepo.data).toContain('Project: db-mcp')
         })
+
+        it('should reject control-char-tainted default repo slugs in memory://agent-context/{+repo}', async () => {
+            await expect(readResource('memory://agent-context/default%0A', db)).rejects.toThrow(
+                /Control characters are not allowed/
+            )
+            await expect(readResource('memory://agent-context/%09default', db)).rejects.toThrow(
+                /Control characters are not allowed/
+            )
+            await expect(
+                readResource('memory://agent-context/default%E2%80%A8', db)
+            ).rejects.toThrow(/Control characters are not allowed/)
+            await expect(readResource('memory://agent-context/default\u2028', db)).rejects.toThrow(
+                /Invalid resource URI path segments/
+            )
+            await expect(readResource('memory://agent-context/*', db)).rejects.toThrow(
+                /Wildcard '\*' is not supported/
+            )
+            await expect(readResource('memory://agent-context/__proto__', db)).rejects.toThrow(
+                /Invalid repository name/
+            )
+            await expect(readResource('memory://agent-context/foo%2F..%2Fbar', db)).rejects.toThrow(
+                /Invalid resource URI path segments/
+            )
+        })
     })
 })

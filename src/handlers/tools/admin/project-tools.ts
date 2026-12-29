@@ -246,11 +246,18 @@ function buildUpdatedProjectEntry(
     matchersCheck: { matchers?: Record<string, string[]>; clear?: boolean }
 ): ProjectRegistryEntry {
     const baseEntry = (existing ?? { path: '' }) as ProjectRegistryEntry & { id?: number }
-    const { audit_matchers: existingMatchers, ...baseWithoutMatchers } = baseEntry
+    const { audit_matchers: existingMatchers, ...rawBase } = baseEntry
+    // Omit legacy `id` without `delete` (no V8 dictionary-mode transition) so renumbering never leaves a contradictory alias beside `project_number`.
+    const baseWithoutMatchers: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(rawBase)) {
+        if (key !== 'id' && key !== '__proto__' && key !== 'constructor' && key !== 'prototype') {
+            baseWithoutMatchers[key] = value
+        }
+    }
     const effectiveNum = coercedUpdateNum ?? resolveStoredProjectNumber(existing)
     return {
         ...baseWithoutMatchers,
-        ...(absolutePath !== undefined ? { path: absolutePath } : {}),
+        path: absolutePath ?? baseEntry.path,
         ...(effectiveNum !== undefined ? { project_number: effectiveNum } : {}),
         ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
         ...(matchersCheck.clear === true

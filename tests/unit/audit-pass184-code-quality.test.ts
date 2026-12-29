@@ -167,4 +167,87 @@ describe('Pass 184 Code-Quality Audit Regressions', () => {
         fs.writeFileSync(fileTarget, 'hello', 'utf8')
         await expect(isStillContainedDirectoryAsync(canonicalRoot, fileTarget)).resolves.toBe(false)
     })
+
+    it('briefing-audit A2b: update_project strips legacy id on renumber and get_project prefers project_number', async () => {
+        const repoDir = path.join(tempDir, 'legacy-repo')
+        fs.mkdirSync(repoDir, { recursive: true })
+        const legacyEntry = { path: repoDir, id: 5 }
+        const ctx: ToolContext = {
+            db: {} as ToolContext['db'],
+            config: {
+                allowedIoRoots: [tempDir],
+                projectRegistry: {
+                    'legacy-app': legacyEntry as unknown as {
+                        path: string
+                        project_number?: number
+                    },
+                },
+            },
+        }
+        const tools = getAdminTools(ctx)
+        const updateTool = tools.find((t) => t.name === 'update_project')
+        const getTool = tools.find((t) => t.name === 'get_project')
+        expect(updateTool).toBeDefined()
+        expect(getTool).toBeDefined()
+
+        const updRes = (await updateTool!.handler(
+            { name: 'legacy-app', project_number: 6 },
+            ctx
+        )) as Record<string, unknown>
+        expect(updRes['success']).toBe(true)
+
+        const updatedEntry = ctx.config!.projectRegistry!['legacy-app'] as Record<string, unknown>
+        expect(updatedEntry['project_number']).toBe(6)
+        expect('id' in updatedEntry).toBe(false)
+
+        const getAfterUpdate = (await getTool!.handler(
+            { name: 'legacy-app' },
+            ctx
+        )) as { success: boolean; project: Record<string, unknown> }
+        expect(getAfterUpdate.success).toBe(true)
+        expect(getAfterUpdate.project['id']).toBe(6)
+        expect(getAfterUpdate.project['project_number']).toBe(6)
+
+        // Direct legacy registry entry carrying both stale id and newer project_number
+        const staleDualCtx: ToolContext = {
+            db: {} as ToolContext['db'],
+            config: {
+                allowedIoRoots: [tempDir],
+                projectRegistry: {
+                    'dual-app': { path: repoDir, id: 5, project_number: 6 } as unknown as {
+                        path: string
+                        project_number?: number
+                    },
+                },
+            },
+        }
+        const dualGetTool = getAdminTools(staleDualCtx).find((t) => t.name === 'get_project')
+        expect(dualGetTool).toBeDefined()
+        const getDual = (await dualGetTool!.handler(
+            { name: 'dual-app' },
+            staleDualCtx
+        )) as { success: boolean; project: Record<string, unknown> }
+        expect(getDual.success).toBe(true)
+        expect(getDual.project['id']).toBe(6)
+        expect(getDual.project['project_number']).toBe(6)
+
+        // Registered entry without project_number or id omits both keys instead of emitting undefined
+        const noNumCtx: ToolContext = {
+            db: {} as ToolContext['db'],
+            config: {
+                allowedIoRoots: [tempDir],
+                projectRegistry: {
+                    'no-num-app': { path: repoDir },
+                },
+            },
+        }
+        const noNumGetTool = getAdminTools(noNumCtx).find((t) => t.name === 'get_project')
+        const getNoNum = (await noNumGetTool!.handler(
+            { name: 'no-num-app' },
+            noNumCtx
+        )) as { success: boolean; project: Record<string, unknown> }
+        expect(getNoNum.success).toBe(true)
+        expect('id' in getNoNum.project).toBe(false)
+        expect('project_number' in getNoNum.project).toBe(false)
+    })
 })

@@ -271,9 +271,8 @@ function executeGetProject(
     return {
         success: true,
         project: {
-            id: resolvedId,
-            project_number: resolvedId,
             ...match.projectInfo,
+            ...(resolvedId !== undefined ? { id: resolvedId, project_number: resolvedId } : {}),
             name: match.foundName,
         },
     }

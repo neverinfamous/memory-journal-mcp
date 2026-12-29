@@ -32,6 +32,33 @@ import {
 } from '../../utils/workspace-resolver.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
 
+const SAFE_LAST_MODIFIED_RE =
+    /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?|T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2})))$/
+
+function isSafeLastModifiedTimestamp(value: string): boolean {
+    if (value.length > 64) return false
+    const match = SAFE_LAST_MODIFIED_RE.exec(value)
+    if (match === null) return false
+    const year = Number(match[1])
+    const month = Number(match[2])
+    const day = Number(match[3])
+    const hour = Number(match[4] ?? match[7])
+    const minute = Number(match[5] ?? match[8])
+    const second = Number(match[6] ?? match[9])
+    if (month < 1 || month > 12 || day < 1 || day > 31) return false
+    if (hour > 23 || minute > 59 || second > 59) return false
+    const dt = new Date(Date.UTC(year, month - 1, day))
+    if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) {
+        return false
+    }
+    if (match[10] !== undefined) {
+        const tzHour = Number(match[11])
+        const tzMinute = Number(match[12])
+        if (tzHour > 23 || tzMinute > 59) return false
+    }
+    return true
+}
+
 function fenceNumericRecordKeys(value: unknown): unknown {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
         return value
@@ -178,7 +205,11 @@ function handleTeamRecentResource(uri: string, context: ResourceContext): Resour
         wsId,
         projectNumber
     )
-    const lastModified = entries[0]?.timestamp ?? new Date().toISOString()
+    const rawLastModified = entries[0]?.timestamp
+    const lastModified =
+        typeof rawLastModified === 'string' && isSafeLastModifiedTimestamp(rawLastModified)
+            ? rawLastModified
+            : new Date().toISOString()
     const authorMap =
         entries.length > 0
             ? context.teamDb.getAuthorsForEntries(entries.map((e) => e.id))

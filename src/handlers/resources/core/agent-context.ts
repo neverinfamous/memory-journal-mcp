@@ -48,6 +48,42 @@ function formatYamlIdentifier(value: string): string {
     return YAML_RESERVED_SCALAR_RE.test(value) ? JSON.stringify(value) : value
 }
 
+const AGENT_CONTEXT_URI_RE = /^memory:\/\/(?:agent-context|agent-id)(?:\/([\s\S]+))?$/
+
+function parseValidatedAgentContextRepo(uri: string): string | undefined {
+    const match = AGENT_CONTEXT_URI_RE.exec(getBaseUri(uri))
+    if (match === null) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Invalid repository name in memory://agent-context/{+repo}.'
+        )
+    }
+    const rawRepo = match[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (rawRepo !== undefined && rawRepo.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters for memory://agent-context/{+repo}.'
+        )
+    }
+    const trimmedRepo = rawRepo?.trim()
+    if (trimmedRepo === '*') {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            "Wildcard '*' is not supported for memory://agent-context/{+repo}. Specify a concrete repository name."
+        )
+    }
+    if (
+        rawRepo !== undefined &&
+        (isForbiddenProjectKey(rawRepo) || hasInvalidRepoPathSegments(rawRepo))
+    ) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Invalid repository name in memory://agent-context/{+repo}.'
+        )
+    }
+    return rawRepo
+}
+
 // [SIDE-EFFECT] Mutates server-global active session state via setActiveSessionProject when pinSession is true.
 function formatDefaultAgentContext(
     uri: string,
@@ -224,14 +260,7 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
         'memory://agent-context'
     )
 
-    const match = /^memory:\/\/(?:agent-context|agent-id)(?:\/(.+))?$/.exec(getBaseUri(uri))
-    const rawRepo = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
-    if (rawRepo !== undefined && rawRepo.length > 255) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            'Repository name exceeds maximum length of 255 characters for memory://agent-context/{+repo}.'
-        )
-    }
+    const rawRepo = parseValidatedAgentContextRepo(uri)
     const trimmedRepo = rawRepo?.trim()
     if (
         trimmedRepo?.toLowerCase() === 'default' &&
