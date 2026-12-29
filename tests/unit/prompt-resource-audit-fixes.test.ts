@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { getPrompt, getPrompts } from '../../src/handlers/prompts/index.js'
-import { CONCRETE_AUDIT_LANGUAGES, buildAuditLanguageSection, preprocessAuditLanguage, resolveConcreteAuditLanguage } from '../../src/handlers/prompts/language-profiles/index.js'
+import { AUDIT_LANGUAGES, CONCRETE_AUDIT_LANGUAGES, buildAuditLanguageSection, preprocessAuditLanguage, resolveConcreteAuditLanguage } from '../../src/handlers/prompts/language-profiles/index.js'
 import { getProjectRegistryHint } from '../../src/handlers/prompts/workflow-helpers.js'
 import {
     buildOptimizeStandardsAndScripts as buildStandardsFromReexport,
@@ -250,16 +250,19 @@ describe('prompt-resource-audit regression fixes', () => {
 
     it('keeps post-interpolation bullet lines <= 400 chars across remediated prompts', async () => {
         const cases: Array<[string, Record<string, string>]> = [
-            ['adversarial-audit-code-quality', { language: 'typescript' }],
-            ['adversarial-audit-performance', { language: 'typescript' }],
-            ['adversarial-audit-security', { language: 'typescript' }],
+            ...AUDIT_LANGUAGES.flatMap((language): Array<[string, Record<string, string>]> => [
+                ['adversarial-audit-code-quality', { language }],
+                ['adversarial-audit-comments', { language }],
+                ['adversarial-audit-performance', { language }],
+                ['adversarial-audit-security', { language }],
+                ['adversarial-plan-review', { language, depth: 'deep' }],
+            ]),
             ['adversarial-audit-seo', { copilot: 'false' }],
             ['adversarial-audit-seo', { copilot: 'true' }],
             ['adversarial-audit-skill', { copilot: 'false' }],
             ['adversarial-audit-skill', { copilot: 'true' }],
             ['adversarial-build-skill', { copilot: 'false' }],
             ['adversarial-build-skill', { copilot: 'true' }],
-            ['adversarial-plan-review', { language: 'typescript', depth: 'deep' }],
             ['optimize-journal', { mode: 'full', autoRun: 'true' }],
             ['maintain-code-map', {}],
             ['cms-rem-supervisor', {}],
@@ -270,7 +273,10 @@ describe('prompt-resource-audit regression fixes', () => {
             for (const line of text.split('\n')) {
                 const isBullet = /^\s*(?:>\s*)?(?:[-*]|\d+\.)\s+/.test(line)
                 if (isBullet) {
-                    expect(line.length, `${name} bullet too long (${String(line.length)}): ${line.slice(0, 80)}`).toBeLessThanOrEqual(400)
+                    expect(
+                        line.length,
+                        `${name} ${JSON.stringify(args)} bullet too long (${String(line.length)}): ${line.slice(0, 80)}`
+                    ).toBeLessThanOrEqual(400)
                 }
             }
         }
