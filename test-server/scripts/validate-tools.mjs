@@ -294,7 +294,7 @@ const TEST_WS_SCOPE_SKIP_FILES = new Set([
 ])
 
 const TEST_WS_WRITE_CALL_RE =
-    /\bmj\.(?:core\.createEntry|search\.recordSearchFeedback|relationships\.(?:linkEntries|unlinkEntries)|admin\.(?:batchCreateEntries|bulkCreate)|team\.(?:teamCreateEntry|teamBatchCreateEntries|teamBatchUpdateEntries|teamBatchDeleteEntries|batchCreate|batchUpdate|batchDelete|teamLinkEntries|teamUnlinkEntries|linkEntries|unlinkEntries|teamSearch|teamSearchByDateRange|teamGetRecent|teamListTags|teamListDeletedEntries))\s*\(/g
+    /\bmj\.(?:core\.createEntry|search\.recordSearchFeedback|relationships\.(?:linkEntries|unlinkEntries)|admin\.(?:batchCreateEntries|bulkCreate)|team\.(?:teamCreateEntry|teamBatchCreateEntries|teamBatchUpdateEntries|teamBatchDeleteEntries|batchCreate|batchUpdate|batchDelete|teamLinkEntries|teamUnlinkEntries|linkEntries|unlinkEntries|teamSearch|teamSearchByDateRange|teamGetRecent|teamListTags|teamMergeTags|teamListDeletedEntries|teamSemanticSearch|teamVisualizeRelationships|teamGetStatistics|teamGetCrossProjectInsights|teamGetCollaborationMatrix|teamExportEntries|teamExportMarkdown|teamImportMarkdown|teamImportExternal))\s*\(/g
 
 function checkCodemodeTestWsProjectNumber() {
     const violations = []
@@ -352,7 +352,7 @@ function checkPlaceholderStubRows() {
 }
 
 const STANDARD_TEST_WS_WRITE_CALL_RE =
-    /\b(?:create_entry|batch_create_entries|team_create_entry|team_batch_create_entries|team_update_entry|team_delete_entry|team_restore_entry|team_list_deleted_entries|team_get_recent|team_list_tags|team_merge_tags|team_batch_update_entries|team_batch_delete_entries|team_search|team_search_by_date_range|team_link_entries|team_unlink_entries|link_entries|unlink_entries|record_search_feedback)\s*\(/g
+    /\b(?:create_entry|batch_create_entries|team_create_entry|team_batch_create_entries|team_update_entry|team_delete_entry|team_restore_entry|team_list_deleted_entries|team_get_recent|team_list_tags|team_merge_tags|team_batch_update_entries|team_batch_delete_entries|team_search|team_search_by_date_range|team_semantic_search|team_visualize_relationships|team_get_statistics|team_get_cross_project_insights|team_get_collaboration_matrix|team_export_entries|team_export_markdown|team_import_markdown|team_import_external|team_link_entries|team_unlink_entries|link_entries|unlink_entries|record_search_feedback)\s*\(/g
 
 function findCommandColumnIndex(cells) {
     for (let i = 0; i < cells.length; i++) {

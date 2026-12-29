@@ -186,6 +186,8 @@ export function dispatchSynthesizedNestedEntry(
             success: false,
             error: 'Write operations are disabled in readonly mode',
             code: 'PERMISSION_DENIED',
+            category: 'authorization',
+            recoverable: false,
         }
     }
     if (effectiveDryRun) {
@@ -193,6 +195,8 @@ export function dispatchSynthesizedNestedEntry(
             success: false,
             error: 'dry_run is not supported for synthesized entry writes inside nested execute_code',
             code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: true,
         }
     }
     const nextPayload =

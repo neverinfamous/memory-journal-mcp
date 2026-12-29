@@ -349,7 +349,7 @@ async function executeSandboxedInvocation(options: {
                 userContext, isSandboxReadonly, isDryRun, useTestDb, sessionId,
                 requestedMaxResultSize, maxToolInputElements: context.config?.maxToolInputElements,
                 pinnedWorkspace, pinnedProject, sandboxProjectRegistry: projectRegistry,
-                healingEnabled: context.config?.agentHealing !== false,
+                healingEnabled: context.config?.agentHealing !== false && getRequestContext()?.agentHealing !== false,
                 projectRegistry: rawProjectRegistry,
                 forceBindRegistry: isNetwork,
                 rawParams,
@@ -388,7 +388,7 @@ async function executeCodeModeHandler(
                 ? isFilterEffectivelyReadOnly(filterConfig)
                 : false
         const effectiveReadonly = readonlyRequested || isGlobalReadonly
-        const healingEnabled = context.config?.agentHealing !== false
+        const healingEnabled = context.config?.agentHealing !== false && getRequestContext()?.agentHealing !== false
         const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
         const effectivePreRegistry = resolveEffectiveProjectRegistry(
             context.config?.projectRegistry,

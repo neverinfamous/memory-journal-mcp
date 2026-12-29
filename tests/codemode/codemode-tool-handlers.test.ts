@@ -328,5 +328,37 @@ describe('mj_execute_code Tool Handler', () => {
             expect(jsonStrRes.success).toBe(true)
             expect(jsonStrRes.result).toEqual([6, 8])
         })
+
+        it('should honor ALS requestContext.agentHealing = false when config.agentHealing is unset', async () => {
+            const { requestContextStorage } = await import('../../src/utils/request-context.js')
+            const { getOrCreateCodemodeBundle } = await import(
+                '../../src/handlers/tools/codemode/singleton-state.js'
+            )
+            const result = await requestContextStorage.run(
+                { agentHealing: false, accessLevel: 'admin' },
+                async () => {
+                    const bundle = getOrCreateCodemodeBundle(
+                        {
+                            db,
+                            vectorManager: null,
+                            github: null,
+                            config: {
+                                codemodeEnabled: true,
+                                codemodeInternalFullAccess: true,
+                            },
+                        },
+                        false
+                    )
+                    const execRes = (await callTool('mj_execute_code', { code: '' }, db)) as {
+                        success: boolean
+                        error?: string
+                    }
+                    return { bundleHealing: bundle.healingEnabled, execRes }
+                }
+            )
+
+            expect(result.bundleHealing).toBe(false)
+            expect(result.execRes.success).toBe(false)
+        })
     })
 })

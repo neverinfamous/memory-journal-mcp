@@ -221,7 +221,15 @@ export function createTagsProxy(
         ? (...args: unknown[]): Promise<unknown> => invokeRpc('core', 'list_tags', args)
         : (): Promise<unknown> =>
               wrapPromise(
-                  Promise.resolve(wrapResult({ success: false, code: 'CONFIGURATION_ERROR', error: 'list_tags is not enabled' })),
+                  Promise.resolve(
+                      wrapResult({
+                          success: false,
+                          code: 'CONFIGURATION_ERROR',
+                          category: 'configuration',
+                          recoverable: false,
+                          error: 'list_tags is not enabled',
+                      })
+                  ),
                   'list_tags'
               )
 
@@ -229,7 +237,15 @@ export function createTagsProxy(
         ? (...args: unknown[]): Promise<unknown> => invokeRpc('admin', 'merge_tags', args)
         : (): Promise<unknown> =>
               wrapPromise(
-                  Promise.resolve(wrapResult({ success: false, code: 'CONFIGURATION_ERROR', error: 'merge_tags is not enabled' })),
+                  Promise.resolve(
+                      wrapResult({
+                          success: false,
+                          code: 'CONFIGURATION_ERROR',
+                          category: 'configuration',
+                          recoverable: false,
+                          error: 'merge_tags is not enabled',
+                      })
+                  ),
                   'merge_tags'
               )
 
@@ -275,7 +291,15 @@ export function createSystemProxy(
         ? (...args: unknown[]): Promise<unknown> => invokeRpc('analytics', 'get_statistics', args)
         : (): Promise<unknown> =>
               wrapPromise(
-                  Promise.resolve(wrapResult({ success: false, code: 'CONFIGURATION_ERROR', error: 'get_statistics is not enabled' })),
+                  Promise.resolve(
+                      wrapResult({
+                          success: false,
+                          code: 'CONFIGURATION_ERROR',
+                          category: 'configuration',
+                          recoverable: false,
+                          error: 'get_statistics is not enabled',
+                      })
+                  ),
                   'get_statistics'
               )
 

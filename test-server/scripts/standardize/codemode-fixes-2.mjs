@@ -192,14 +192,11 @@ export function applyCodemodeFixes2(file, fixedContent) {
       'const pag1 = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 2 })',
       'const pag1 = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 2 })'
     );
-    fixedContent = fixedContent.replaceAll(
-      'mj.team.teamListDeletedEntries({\n  workspace_id: "test-ws",\n})',
-      'mj.team.teamListDeletedEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n})'
-    );
-    fixedContent = fixedContent.replaceAll(
-      'mj.team.teamListDeletedEntries({\r\n  workspace_id: "test-ws",\r\n})',
-      'mj.team.teamListDeletedEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n})'
-    );
+    fixedContent = fixedContent
+      .replaceAll('mj.team.teamListDeletedEntries({\n  workspace_id: "test-ws",\n})', 'mj.team.teamListDeletedEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n})')
+      .replaceAll('mj.team.teamListDeletedEntries({\r\n  workspace_id: "test-ws",\r\n})', 'mj.team.teamListDeletedEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n})')
+      .replace(/const merged = await mj\.team\.teamMergeTags\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/, 'const merged = await mj.team.teamMergeTags({\n  workspace_id: "test-ws",\n  project_number: 999,')
+      .replace('const afterTags = await mj.team.teamListTags({})', 'const afterTags = await mj.team.teamListTags({ workspace_id: "test-ws", project_number: 999 })');
   }
   if (file === 'test-cm-team-admin-part-2.md') {
     fixedContent = fixedContent.replace(
@@ -267,6 +264,10 @@ export function applyCodemodeFixes2(file, fixedContent) {
     fixedContent = fixedContent.replace(
       /await mj\.team\.teamSearchByDateRange\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/g,
       'await mj.team.teamSearchByDateRange({\n  workspace_id: "test-ws",\n  project_number: 999,'
+    );
+    fixedContent = fixedContent.replace(
+      'mj.team.teamMergeTags({ source_tag: "x", target_tag: "x", workspace_id: "test-ws" })',
+      'mj.team.teamMergeTags({ source_tag: "x", target_tag: "x", workspace_id: "test-ws", project_number: 999 })'
     );
   }
   if (file === 'test-cm-team-crud-part-1.md') {

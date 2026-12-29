@@ -76,7 +76,7 @@ export default defineConfig({
             exclude: [
                 'src/index.ts',
                 'src/**/index.ts',
-                'src/handlers/tools/core/fields-mixin.ts',
+                'src/handlers/tools/error-fields-mixin.ts',
                 'src/types/**',
                 'src/**/types.ts',
                 'src/database/core/interfaces.ts',

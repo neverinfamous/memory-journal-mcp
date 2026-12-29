@@ -15,6 +15,7 @@ import {
     parseAuditProfileArray,
 } from '../../../utils/project-registry-guards.js'
 import { createNullProtoRecord, isRecord } from '../../../utils/type-guards.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import {
     isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
@@ -304,7 +305,7 @@ export function getOrCreateCodemodeBundle(
             ? isFilterEffectivelyReadOnly(filterConfig)
             : false
     const isSandboxReadonly = Boolean(readonlyRequested) || isGlobalReadonly
-    const healingEnabled = context.config?.agentHealing !== false
+    const healingEnabled = context.config?.agentHealing !== false && getRequestContext()?.agentHealing !== false
     const rawFilter = filterConfig?.raw
     const key = `${fullAccess ? '1' : '0'}:${isSandboxReadonly ? '1' : '0'}:${healingEnabled ? '1' : '0'}:${rawFilter ?? ''}`
 

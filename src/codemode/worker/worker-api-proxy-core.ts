@@ -183,6 +183,8 @@ function computeGroupNamespaceProperty(
                     success: false,
                     error: 'Maintenance call is not available',
                     code: 'VALIDATION_ERROR',
+                    category: 'validation',
+                    recoverable: false,
                 })
         }
     }

@@ -762,4 +762,51 @@ describe('WorkerSandboxPool', () => {
             sandbox.dispose()
         }
     })
+
+    it('includes category and recoverable on worker proxy, nested-exec, and virtual namespace errors', async () => {
+        const sandbox = new WorkerSandbox()
+        try {
+            const res = await sandbox.execute(
+                `
+                const tagsErr = await mj.tags.list();
+                const sysErr = await mj.system.stats();
+                const maintErr = await mj.admin.maintenanceUnavailable();
+                const nestedEmpty = await mj.executeCode('');
+                return { tagsErr, sysErr, maintErr, nestedEmpty };
+                `,
+                {
+                    core: { create_entry: async () => ({ success: true }) },
+                    admin: { update_entry: async () => ({ success: true }) },
+                }
+            )
+            expect(res.success).toBe(true)
+            const out = res.result as Record<string, Record<string, unknown>>
+            expect(out['tagsErr']).toMatchObject({
+                success: false,
+                code: 'CONFIGURATION_ERROR',
+                category: 'configuration',
+                recoverable: false,
+            })
+            expect(out['sysErr']).toMatchObject({
+                success: false,
+                code: 'CONFIGURATION_ERROR',
+                category: 'configuration',
+                recoverable: false,
+            })
+            expect(out['maintErr']).toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: false,
+            })
+            expect(out['nestedEmpty']).toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: true,
+            })
+        } finally {
+            sandbox.dispose()
+        }
+    })
 })

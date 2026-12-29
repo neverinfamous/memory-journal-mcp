@@ -19,6 +19,9 @@ import {
     createJournalApi,
     createGroupApi,
 } from '../../src/codemode/api/index.js'
+import { GROUP_EXAMPLES } from '../../src/codemode/constants/examples-and-params.js'
+import { METHOD_ALIASES } from '../../src/codemode/constants/method-aliases.js'
+import { TOOL_GROUPS } from '../../src/filtering/tool-constants.js'
 import { buildApiProxy } from '../../src/codemode/worker-api-proxy.js'
 import { getAllowedMethodMetadata } from '../../src/codemode/worker-rpc-handler.js'
 import { ValidationError } from '../../src/types/errors.js'
@@ -553,5 +556,68 @@ describe('createGroupApi structured error propagation', () => {
             template_project_number: 5,
             link_repo: false,
         })
+    })
+})
+
+describe('METHOD_ALIASES and GROUP_EXAMPLES parity', () => {
+    function createFullToolSet(): ToolDefinition[] {
+        const tools: ToolDefinition[] = []
+        for (const [group, names] of Object.entries(TOOL_GROUPS)) {
+            if (group === 'codemode') continue
+            for (const name of names) {
+                tools.push(createMockTool(name, group))
+            }
+        }
+        return tools
+    }
+
+    it('wires core.readResource and aliases with structured validation error parity', async () => {
+        const fullApi = createJournalApi(createFullToolSet())
+        expect(typeof fullApi.core['readResource']).toBe('function')
+        expect(fullApi.core['read_resource']).toBe(fullApi.core['readResource'])
+        const res = await fullApi.core['readResource']!()
+        expect(res).toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: true,
+        })
+    })
+
+    it('resolves every METHOD_ALIASES target to a function on JournalApi', () => {
+        const fullApi = createJournalApi(createFullToolSet())
+        const unresolved: string[] = []
+        for (const [group, aliases] of Object.entries(METHOD_ALIASES)) {
+            const groupApi = (fullApi as unknown as Record<string, Record<string, unknown>>)[group]
+            if (!groupApi) {
+                unresolved.push(`${group}:<missing-group>`)
+                continue
+            }
+            for (const [aliasName, canonical] of Object.entries(aliases)) {
+                if (typeof groupApi[canonical] !== 'function') {
+                    unresolved.push(`${group}.${aliasName} -> ${canonical}`)
+                }
+            }
+        }
+        expect(unresolved).toEqual([])
+    })
+
+    it('resolves every GROUP_EXAMPLES mj.<group>.<method>() call to a wired function on JournalApi', () => {
+        const fullApi = createJournalApi(createFullToolSet())
+        const unresolved: string[] = []
+        const callRe = /\bmj\.([a-zA-Z0-9_]+)\.([a-zA-Z0-9_]+)\s*\(/g
+        for (const [group, examples] of Object.entries(GROUP_EXAMPLES)) {
+            for (const example of examples) {
+                for (const m of example.matchAll(callRe)) {
+                    const g = m[1]!
+                    const method = m[2]!
+                    const groupApi = (fullApi as unknown as Record<string, Record<string, unknown>>)[g]
+                    if (!groupApi || typeof groupApi[method] !== 'function') {
+                        unresolved.push(`${group}: mj.${g}.${method}()`)
+                    }
+                }
+            }
+        }
+        expect(unresolved).toEqual([])
     })
 })

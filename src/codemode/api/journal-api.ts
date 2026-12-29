@@ -205,14 +205,35 @@ export class JournalApi {
                 category: 'validation',
                 recoverable: false,
             })
+        const readResource = (): Promise<{
+            success: false
+            error: string
+            code: string
+            category: string
+            recoverable: boolean
+        }> =>
+            Promise.resolve({
+                success: false,
+                error: 'Code Mode cannot directly read MCP resources (e.g., memory://briefing) using readResource(). Use the appropriate mj.* tools to query data, or read the resource via standard MCP client requests outside of Code Mode.',
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: true,
+            })
         for (const [groupName, aliases] of Object.entries(METHOD_ALIASES)) {
             const groupApi = this.groupApiMap[groupName]
             if (!groupApi) continue
+            const aliasTargets = Object.values(aliases)
             if (
-                Object.values(aliases).includes('maintenanceUnavailable') &&
+                aliasTargets.includes('maintenanceUnavailable') &&
                 typeof groupApi['maintenanceUnavailable'] !== 'function'
             ) {
                 groupApi['maintenanceUnavailable'] = maintenanceUnavailable
+            }
+            if (
+                aliasTargets.includes('readResource') &&
+                typeof groupApi['readResource'] !== 'function'
+            ) {
+                groupApi['readResource'] = readResource
             }
             for (const [aliasName, canonicalMethod] of Object.entries(aliases)) {
                 if (typeof groupApi[aliasName] !== 'function' && typeof groupApi[canonicalMethod] === 'function') {

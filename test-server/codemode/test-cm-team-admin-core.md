@@ -80,10 +80,11 @@ const mergeSource = await mj.team.teamCreateEntry({
 })
 const merged = await mj.team.teamMergeTags({
   workspace_id: "test-ws",
+  project_number: 999,
   source_tag: 'cm4-team-old',
   target_tag: 'cm4-team-new',
 })
-const afterTags = await mj.team.teamListTags({})
+const afterTags = await mj.team.teamListTags({ workspace_id: "test-ws", project_number: 999 })
 const oldGone = !afterTags.tags?.some((t) => t.name === 'cm4-team-old')
 const newExists = afterTags.tags?.some((t) => t.name === 'cm4-team-new')
 
