@@ -174,6 +174,7 @@ const SANITIZED_SCOPE_CACHE = new WeakMap<
         expiresAt: number
         rootsKey: string | undefined
         reg: unknown
+        hasExplicitReg: boolean
         ws: string | undefined
         proj: number | undefined
         unchanged: boolean
@@ -203,8 +204,11 @@ export function sanitizeScopeConfigForNetwork(
     if (config === undefined || !isEffectiveNetworkTransport(runtime)) return config
     const effectiveRoots = config.allowedIoRoots ?? readRuntimeAllowedIoRoots(runtime)
     const rootsKey = effectiveRoots !== undefined ? effectiveRoots.join('\0') : undefined
+    const hasExplicitReg = config.projectRegistry !== undefined
+    const unfilteredRegistry =
+        config.projectRegistry ?? readFallbackLiveRegistry(runtime).registry
     const isCacheable =
-        config.projectRegistry === undefined || isRegistryDeeplyFrozen(config.projectRegistry)
+        unfilteredRegistry === undefined || isRegistryDeeplyFrozen(unfilteredRegistry)
     const now = Date.now()
     if (isCacheable) {
         const cached = SANITIZED_SCOPE_CACHE.get(config)
@@ -212,7 +216,8 @@ export function sanitizeScopeConfigForNetwork(
             cached !== undefined &&
             now < cached.expiresAt &&
             cached.rootsKey === rootsKey &&
-            cached.reg === config.projectRegistry &&
+            cached.reg === unfilteredRegistry &&
+            cached.hasExplicitReg === hasExplicitReg &&
             cached.ws === config.defaultWorkspaceId &&
             cached.proj === config.defaultProjectNumber
         ) {
@@ -227,25 +232,26 @@ export function sanitizeScopeConfigForNetwork(
         }
     }
     const effectiveRegistry = filterRegistryForNetworkTransport(
-        config.projectRegistry,
+        unfilteredRegistry,
         true,
         effectiveRoots
     )
     const stripped = stripRemovedNetworkDefaultScope(
-        config.projectRegistry,
+        unfilteredRegistry,
         effectiveRegistry,
         config.defaultWorkspaceId,
         config.defaultProjectNumber
     )
+    const outRegistry = hasExplicitReg ? effectiveRegistry : undefined
     const unchanged =
-        effectiveRegistry === config.projectRegistry &&
+        outRegistry === config.projectRegistry &&
         stripped.defaultWorkspaceId === config.defaultWorkspaceId &&
         stripped.defaultProjectNumber === config.defaultProjectNumber
     const out: NetworkSanitizableScope = unchanged
         ? config
         : {
               ...config,
-              projectRegistry: effectiveRegistry,
+              projectRegistry: outRegistry,
               defaultWorkspaceId: stripped.defaultWorkspaceId,
               defaultProjectNumber: stripped.defaultProjectNumber,
           }
@@ -253,11 +259,12 @@ export function sanitizeScopeConfigForNetwork(
         SANITIZED_SCOPE_CACHE.set(config, {
             expiresAt: now + SANITIZED_SCOPE_TTL_MS,
             rootsKey,
-            reg: config.projectRegistry,
+            reg: unfilteredRegistry,
+            hasExplicitReg,
             ws: config.defaultWorkspaceId,
             proj: config.defaultProjectNumber,
             unchanged,
-            projectRegistry: effectiveRegistry,
+            projectRegistry: outRegistry,
             defaultWorkspaceId: stripped.defaultWorkspaceId,
             defaultProjectNumber: stripped.defaultProjectNumber,
         })

@@ -27,6 +27,7 @@ import { extractPreview } from './core/briefing/preview-helpers.js'
 import type { TeamCollaborationMatrixResult } from '../../database/core/vector-and-admin-interfaces.js'
 
 const DIGEST_PREVIEW_LIMIT = 200
+const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 const EMPTY_INSIGHTS_QUERY_KEYS = new Set<string>()
 const sanitizeAndFenceAuthor = (author: string): string =>
     fenceNonCanonicalRefOrKey(sanitizeAuthor(author), true)
@@ -71,31 +72,56 @@ function sanitizeTeamCollaborationMatrix(
 }
 
 function sanitizeDigestSnapshot(snapshot: unknown): unknown {
-    if (
-        typeof snapshot !== 'object' ||
-        snapshot === null ||
-        Array.isArray(snapshot) ||
-        !('topImportanceEntries' in snapshot)
-    ) {
+    if (typeof snapshot !== 'object' || snapshot === null || Array.isArray(snapshot)) {
         return snapshot
     }
-    const rawTop: unknown = Reflect.get(snapshot, 'topImportanceEntries')
-    if (!Array.isArray(rawTop)) return snapshot
-    return {
-        ...snapshot,
-        topImportanceEntries: rawTop.map((item: unknown) => {
-            if (typeof item !== 'object' || item === null || Array.isArray(item)) return item
-            const preview: unknown = Reflect.get(item, 'preview')
-            if (typeof preview !== 'string') return item
-            return {
-                ...item,
-                preview: sliceUntrustedInline(
-                    extractPreview(preview, DIGEST_PREVIEW_LIMIT),
-                    DIGEST_PREVIEW_LIMIT + 1
-                ),
-            }
-        }),
+    let changed = false
+    const updates: Record<string, unknown> = {}
+
+    if (Object.hasOwn(snapshot, 'topImportanceEntries')) {
+        const rawTop: unknown = Reflect.get(snapshot, 'topImportanceEntries')
+        if (Array.isArray(rawTop)) {
+            changed = true
+            updates['topImportanceEntries'] = rawTop.map((item: unknown) => {
+                if (typeof item !== 'object' || item === null || Array.isArray(item)) return item
+                const preview: unknown = Reflect.get(item, 'preview')
+                if (typeof preview !== 'string') return item
+                return {
+                    ...item,
+                    preview: sliceUntrustedInline(
+                        extractPreview(preview, DIGEST_PREVIEW_LIMIT),
+                        DIGEST_PREVIEW_LIMIT + 1
+                    ),
+                }
+            })
+        }
     }
+
+    if (Object.hasOwn(snapshot, 'staleProjects')) {
+        const rawStale: unknown = Reflect.get(snapshot, 'staleProjects')
+        if (Array.isArray(rawStale)) {
+            changed = true
+            updates['staleProjects'] = rawStale.map((item: unknown) => {
+                if (typeof item !== 'object' || item === null || Array.isArray(item)) return item
+                const lastEntryDate: unknown = Reflect.get(item, 'lastEntryDate')
+                if (typeof lastEntryDate !== 'string') return item
+                return {
+                    ...item,
+                    lastEntryDate: fenceNonCanonicalRefOrKey(lastEntryDate, true),
+                }
+            })
+        }
+    }
+
+    if (Object.hasOwn(snapshot, 'computedAt')) {
+        const snapshotComputedAt: unknown = Reflect.get(snapshot, 'computedAt')
+        if (typeof snapshotComputedAt === 'string') {
+            changed = true
+            updates['computedAt'] = fenceNonCanonicalRefOrKey(snapshotComputedAt, true)
+        }
+    }
+
+    return changed ? { ...snapshot, ...updates } : snapshot
 }
 
 export const digestInsightsResource: InternalResourceDef = {
@@ -125,7 +151,7 @@ export const digestInsightsResource: InternalResourceDef = {
                           success: true,
                           snapshot: sanitizeDigestSnapshot(resolved.snapshot),
                           ...(resolved.computedAt !== undefined
-                              ? { computedAt: resolved.computedAt }
+                              ? { computedAt: fenceNonCanonicalRefOrKey(resolved.computedAt, true) }
                               : {}),
                           source: 'persisted',
                       }
@@ -133,7 +159,9 @@ export const digestInsightsResource: InternalResourceDef = {
                 data: injectTokenEstimate(payload),
                 annotations: {
                     lastModified:
-                        resolved.source === 'persisted' && resolved.computedAt !== undefined
+                        resolved.source === 'persisted' &&
+                        resolved.computedAt !== undefined &&
+                        ISO_TIMESTAMP_RE.test(resolved.computedAt)
                             ? resolved.computedAt
                             : lastModified,
                 },

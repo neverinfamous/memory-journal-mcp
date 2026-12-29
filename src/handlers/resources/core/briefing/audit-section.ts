@@ -119,6 +119,7 @@ function resolveConfiguredAuditSettings(
 ): {
     configuredProfile: readonly string[] | undefined
     auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
+    canonicalWorkspaceId: string
 } {
     const reg = resolveEffectiveProjectRegistry(
         registryOverride ?? config?.projectRegistry,
@@ -127,12 +128,25 @@ function resolveConfiguredAuditSettings(
             : undefined,
         config?.allowedIoRoots
     )
-    if (reg === undefined) return { configuredProfile: undefined, auditMatchers: undefined }
+    if (reg === undefined) {
+        return {
+            configuredProfile: undefined,
+            auditMatchers: undefined,
+            canonicalWorkspaceId: workspaceId,
+        }
+    }
     const canonical = findCanonicalRegistryKey(workspaceId, reg)
-    if (canonical === undefined) return { configuredProfile: undefined, auditMatchers: undefined }
+    if (canonical === undefined) {
+        return {
+            configuredProfile: undefined,
+            auditMatchers: undefined,
+            canonicalWorkspaceId: workspaceId,
+        }
+    }
     return {
         configuredProfile: reg[canonical]?.audit_profile,
         auditMatchers: reg[canonical]?.audit_matchers,
+        canonicalWorkspaceId: canonical,
     }
 }
 
@@ -319,14 +333,15 @@ export async function loadBriefingAuditAssuranceAsync(params: {
     const db = params.db
 
     try {
-        // [INVARIANT] When 0 audit runs exist, skip async FS/git probes after resolving configuredProfile for suppTotal.
-        const latestRunId = db.getLatestAuditRunId?.(ws) ?? null
-        const { configuredProfile, auditMatchers } = resolveConfiguredAuditSettings(
-            ws,
-            params.config,
-            params.registry,
-            params.networkTransport
-        )
+        // [INVARIANT] Resolve canonical registry key before querying audit_runs (binary equality on workspace_id); skip async FS/git probes when 0 runs exist.
+        const { configuredProfile, auditMatchers, canonicalWorkspaceId } =
+            resolveConfiguredAuditSettings(
+                ws,
+                params.config,
+                params.registry,
+                params.networkTransport
+            )
+        const latestRunId = db.getLatestAuditRunId?.(canonicalWorkspaceId) ?? null
         const effectiveProfile = resolveEffectiveAuditProfile(configuredProfile)
         if (latestRunId === null) {
             signalStarted()
@@ -342,7 +357,7 @@ export async function loadBriefingAuditAssuranceAsync(params: {
         }
         return await resolveCachedOrComputeAssuranceAsync({
             db,
-            ws,
+            ws: canonicalWorkspaceId,
             latestRunId,
             configuredProfile,
             effectiveProfile,

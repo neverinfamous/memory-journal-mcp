@@ -28,16 +28,17 @@ import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { logger } from '../../utils/logger.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { buildGraphNeighborhoodMarkdown } from './graph-neighborhood.js'
-import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
+import { fenceUntrustedInline, sanitizeDisplayIdentifier } from './fencing-helpers.js'
 import { hasInvalidRepoPathSegments, isForbiddenProjectKey } from '../../utils/write-scope.js'
 
 import type { JournalEntry } from '../../types/index.js'
 
 function fenceWorkflowActionEntry(
     e: JournalEntry
-): Omit<JournalEntry, 'entryType' | 'significanceType'> & {
+): Omit<JournalEntry, 'entryType' | 'significanceType' | 'validationStatus'> & {
     entryType: string
     significanceType: string | null
+    validationStatus?: string
 } {
     return {
         ...e,
@@ -45,8 +46,15 @@ function fenceWorkflowActionEntry(
         ...(e.significanceType !== undefined && e.significanceType !== null
             ? { significanceType: fenceNonCanonicalRefOrKey(e.significanceType) }
             : {}),
+        ...(e.workspaceId !== undefined
+            ? { workspaceId: fenceNonCanonicalRefOrKey(e.workspaceId) }
+            : {}),
+        ...(e.validationStatus !== undefined && e.validationStatus !== null
+            ? { validationStatus: fenceNonCanonicalRefOrKey(e.validationStatus) }
+            : {}),
+        timestamp: fenceNonCanonicalRefOrKey(e.timestamp, true),
         content: markUntrustedContent(e.content),
-        ...(Array.isArray(e.tags) ? { tags: e.tags.map((t) => markUntrustedContentInline(t)) } : {}),
+        ...(Array.isArray(e.tags) ? { tags: e.tags.map((t) => fenceUntrustedInline(t)) } : {}),
         ...(e.autoContext !== undefined && e.autoContext !== null
             ? { autoContext: markUntrustedContent(e.autoContext) }
             : {}),
@@ -164,7 +172,7 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
                             id: -1 * run.id,
                             entryType: 'tool_output',
                             content: `Workflow: ${markUntrustedContentInline(run.name)}\nStatus: ${markUntrustedContentInline(run.status)}\nConclusion: ${run.conclusion ? markUntrustedContentInline(run.conclusion) : 'pending'}\nBranch: ${markUntrustedContentInline(run.headBranch)}\nURL: ${markUntrustedContentInline(run.url)}`,
-                            timestamp: run.createdAt,
+                            timestamp: fenceNonCanonicalRefOrKey(run.createdAt, true),
                             isPersonal: false,
                             significanceType: null,
                             workflowRunId: run.id,
