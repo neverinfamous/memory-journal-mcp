@@ -5,7 +5,7 @@
  */
 
 import type { SqlRecordBindIndex } from './sql-placeholder-helpers.js'
-import { isSingleSqlStringLiteral } from './sql-literal-scope.js'
+import { isSingleSqlStringLiteral, unquoteSqlLiteral } from './sql-literal-scope.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 
 export const UNPARSEABLE = Symbol('unparseable')
@@ -46,9 +46,7 @@ export function parseLiteral(raw: string): unknown {
         return parsed
     }
     if (isSingleSqlStringLiteral(trimmed)) {
-        const inner = trimmed.slice(1, -1)
-        const doubled = trimmed.startsWith("'") ? inner.replace(/''/g, "'") : inner.replace(/""/g, '"')
-        return doubled.replace(/\\(['"\\])/g, '$1')
+        return unquoteSqlLiteral(trimmed)
     }
     return UNPARSEABLE
 }

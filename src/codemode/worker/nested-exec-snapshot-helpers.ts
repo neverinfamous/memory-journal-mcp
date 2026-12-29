@@ -206,7 +206,6 @@ function snapshotUntrustedValue(
             active.delete(val)
         }
     }
-    if (typeof val !== 'object' || val === null) return val
     return snapshotPlainRecord(val, depth, budget, active)
 }
 

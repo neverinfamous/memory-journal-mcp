@@ -137,7 +137,10 @@ function estimateErrorByteBounds(
         }
     }
     const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget, ERROR_HANDLED_KEYS)
-    if (expando.abort !== undefined) return expando.abort
+    if (expando.abort !== undefined) {
+        seen.delete(val)
+        return expando.abort
+    }
     seen.delete(val)
     return { lowerBytes: errLower + expando.lowerBytes, exactBytes: null }
 }
@@ -264,6 +267,7 @@ function estimateArrayOrObjectByteBounds(
             const v: unknown = Reflect.get(val, k)
             if (v === undefined) {
                 if (consumeElementBudget(elementBudget)) {
+                    seen.delete(val)
                     return { lowerBytes: 0, exactBytes: null, overElements: true }
                 }
                 continue

@@ -124,7 +124,7 @@ export const MarkAnchorsStaleSchema = z.preprocess(
                 .min(1)
                 .max(MAX_QUERY_LIMIT),
             workspace_id: StrictWorkspaceIdSchema.optional(),
-            project_number: StrictProjectNumberSchema.optional(),
+            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
         })
         .strict()
 )

@@ -10,7 +10,7 @@ import {
     PROJECT_KEY_CONTROL_CHAR_RE,
     sameWorkspaceScope,
 } from '../../../utils/workspace-registry-match.js'
-import { pairStoredScope } from '../../../utils/write-scope.js'
+import { isUntaintedBlankString, pairStoredScope } from '../../../utils/write-scope.js'
 import { lookupRegistryEntry } from './session-context.js'
 
 export interface BatchScopeHelpersContext {
@@ -35,10 +35,6 @@ export interface ParentBatchScope {
     parentWs: string | undefined
     parentProjectNumber: number | undefined
     overridesSessionScope: boolean
-}
-
-export function isUntaintedBlankString(raw: string): boolean {
-    return raw.length <= MAX_WORKSPACE_ID_LENGTH && !PROJECT_KEY_CONTROL_CHAR_RE.test(raw) && raw.trim() === ''
 }
 
 // [INVARIANT] Strip untainted blank source `workspace_id` only; fail closed on blank destination `target_workspace_id`.

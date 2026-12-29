@@ -72,7 +72,7 @@ function hasSearchEntriesFilter(input: SearchEntriesInput): boolean {
         input.pr_status !== undefined ||
         input.workflow_run_id !== undefined ||
         input.is_personal !== undefined ||
-        input.tags !== undefined ||
+        (input.tags !== undefined && input.tags.length > 0) ||
         (input.exclude_tags !== undefined && input.exclude_tags.length > 0) ||
         input.entry_type !== undefined ||
         input.start_date !== undefined ||

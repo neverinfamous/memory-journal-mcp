@@ -86,8 +86,8 @@ export function readBoundedCliInputFile(
         const dirStat = fs.lstatSync(cur, { throwIfNoEntry: false })
         const isDarwinRootAlias =
             process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
-        if (!isDarwinRootAlias && dirStat?.isSymbolicLink()) {
-            throw new ValidationError(`${flagName} ancestor directory cannot be a symlink: ${cur}`)
+        if (!isDarwinRootAlias && dirStat !== undefined && (dirStat.isSymbolicLink() || !dirStat.isDirectory())) {
+            throw new ValidationError(`${flagName} ancestor directory must be a non-symlink directory: ${cur}`)
         }
         const parent = path.dirname(cur)
         if (parent === cur) break

@@ -8,6 +8,7 @@
 import type { GitHubIntegration } from '../../../../github/github-integration/index.js'
 import type { BriefingConfig } from '../../shared.js'
 import { logger } from '../../../../utils/logger.js'
+import { sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 import type { ServerRuntime } from '../../../../utils/maintenance-lock.js'
 import {
     resolveBriefingRepo,
@@ -338,7 +339,9 @@ export async function buildGitHubSection(
         logger.warning('Failed to build GitHub briefing section', {
             module: 'BRIEFING',
             operation: 'github-section',
-            error,
+            error: sanitizeErrorMessageForResponse(
+                error instanceof Error ? error.message : String(error)
+            ),
         })
         return null
     } finally {

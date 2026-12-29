@@ -120,7 +120,7 @@ export const RunAutoPruneSchema = z
         prune_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0).max(36500)).optional(),
         hard_delete_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0).max(36500)).optional(),
         importance_threshold: z.preprocess(coerceNonNegativeDecimal, z.number().min(0).max(1)).optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
         project_number: z
             .preprocess((v) => {
                 if (typeof v !== 'string') return v

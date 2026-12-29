@@ -331,9 +331,14 @@ function resolveArrayMethodForwarding(
     }
 
     if (typeof prop === 'string' && MUTATOR_ARRAY_METHODS.has(prop)) {
-        throw new Error(
-            `🛠️ AUTONOMOUS HEALING: [VALIDATION_ERROR] CodeMode Proxy Error: Array mutator method '${prop}' is not allowed on API results. Modifying local arrays does not update the server state. You MUST use the appropriate API tool (e.g., mj.core.updateEntry, mj.admin.batchUpdateEntries) to persist changes.`
-        )
+        return {
+            matched: true,
+            value: () => {
+                throw new TypeError(
+                    `🛠️ AUTONOMOUS HEALING: [VALIDATION_ERROR] CodeMode Proxy Error: Array mutator method '${prop}' is not allowed on API results. Modifying local arrays does not update the server state. You MUST use the appropriate API tool (e.g., mj.core.updateEntry, mj.admin.batchUpdateEntries) to persist changes.`
+                )
+            },
+        }
     }
     return { matched: false }
 }

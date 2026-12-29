@@ -7,6 +7,7 @@ import type { ToolContext, ToolDefinition } from '../../../types/index.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { sameWorkspaceScope } from '../../../utils/workspace-registry-match.js'
 import {
+    isDefaultWorkspaceName,
     MAX_WORKSPACE_ID_LENGTH,
     pairStoredScope,
     PROJECT_KEY_CONTROL_CHAR_RE,
@@ -14,9 +15,7 @@ import {
 import { checkSchemaAcceptsKey } from './dispatch-schema-introspection.js'
 import { lookupRegistryEntry } from './session-context.js'
 
-function isDefaultWorkspace(value: unknown): boolean {
-    return typeof value === 'string' && value.trim().toLowerCase() === 'default'
-}
+const isDefaultWorkspace = isDefaultWorkspaceName
 
 function invalidTargetProjectResult(raw: unknown): { errorResult: Record<string, unknown> } {
     return {

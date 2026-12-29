@@ -101,9 +101,12 @@ function resolveRepoOrNameToScope(
     isRepoKey: boolean,
     reg: Record<string, ProjectRegistryEntry> | undefined
 ): { workspaceId?: string; projectNumber?: number } | 'invalid' {
-    const leaf = /[/\\]/.test(rawVal)
-        ? (rawVal.split(/[/\\]/).filter(Boolean).pop()?.trim() ?? rawVal)
-        : rawVal
+    let leaf = rawVal
+    if (/[/\\]/.test(rawVal)) {
+        const extracted = rawVal.split(/[/\\]/).filter(Boolean).pop()?.trim()
+        if (extracted === undefined || extracted === '') return 'invalid'
+        leaf = extracted
+    }
     const matchedKey =
         reg !== undefined
             ? (findCanonicalRegistryKey(rawVal, reg) ??

@@ -30,13 +30,19 @@ function verifyScopedEndpoints(
     endpointScope?: RelationshipEndpointScope
 ): void {
     const rawTargetWs = endpointScope?.targetWorkspaceId
-    if (rawTargetWs?.trim() === '*') {
-        throw new ValidationError(
-            "Wildcard target_workspace_id '*' is not supported for relationship mutations. Specify a concrete target_workspace_id."
-        )
+    if (rawTargetWs !== undefined) {
+        const trimmedTargetWs = rawTargetWs.trim()
+        if (trimmedTargetWs === '') {
+            throw new ValidationError('target_workspace_id cannot be blank.')
+        }
+        if (trimmedTargetWs === '*') {
+            throw new ValidationError(
+                "Wildcard target_workspace_id '*' is not supported for relationship mutations. Specify a concrete target_workspace_id."
+            )
+        }
     }
     const targetScopeId =
-        rawTargetWs !== undefined ? effectiveWorkspace(rawTargetWs) : undefined
+        rawTargetWs !== undefined ? effectiveWorkspace(rawTargetWs.trim()) : undefined
 
     const rows = db
         .prepare<unknown[], ScopedEndpointRow>(

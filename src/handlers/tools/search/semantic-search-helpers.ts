@@ -72,7 +72,10 @@ function validateSemanticSearchPreconditions(
     return undefined
 }
 
-function computeSemanticInternalLimit(input: SemanticSearchInput): number {
+function computeSemanticInternalLimit(input: SemanticSearchInput): {
+    internalLimit: number
+    hasPostFilters: boolean
+} {
     const hasFilters =
         input.is_personal !== undefined ||
         input.tags !== undefined ||
@@ -83,9 +86,17 @@ function computeSemanticInternalLimit(input: SemanticSearchInput): number {
         input.issue_number !== undefined ||
         input.pr_number !== undefined ||
         input.workflow_run_id !== undefined
-    if (hasFilters) return Math.min(Math.max(input.limit * 10, 100), 1000)
+    if (hasFilters) {
+        return {
+            internalLimit: Math.min(Math.max(input.limit * 10, 100), 1000),
+            hasPostFilters: true,
+        }
+    }
     // Use a modest oversample when only default non-archived exclusion is active.
-    return !input.include_archived ? Math.min(Math.max(input.limit * 3, 30), 300) : input.limit * 2
+    const internalLimit = !input.include_archived
+        ? Math.min(Math.max(input.limit * 3, 30), 300)
+        : input.limit * 2
+    return { internalLimit, hasPostFilters: !input.include_archived }
 }
 
 function buildPersonalSemanticSearch(
@@ -95,6 +106,7 @@ function buildPersonalSemanticSearch(
     wsId: string,
     projectNumber: number | undefined,
     internalLimit: number,
+    hasPostFilters: boolean,
     threshold: number,
     filterOptions: ISearchFilters
 ):
@@ -104,7 +116,6 @@ function buildPersonalSemanticSearch(
       }
     | { errorResponse: Record<string, unknown> } {
     if (input.entry_id === undefined) {
-        const hasPostFilters = internalLimit > input.limit * 2
         const hasTagFilters =
             (input.tags !== undefined && input.tags.length > 0) ||
             (input.exclude_tags !== undefined && input.exclude_tags.length > 0)
@@ -162,6 +173,7 @@ async function runSemanticSearchQueries(
     wsId: string,
     projectNumber: number | undefined,
     internalLimit: number,
+    hasPostFilters: boolean,
     filterOptions: ISearchFilters,
     includeTeam: boolean
 ): Promise<
@@ -184,6 +196,7 @@ async function runSemanticSearchQueries(
         wsId,
         projectNumber,
         internalLimit,
+        hasPostFilters,
         threshold,
         filterOptions
     )
@@ -415,7 +428,7 @@ export async function executeSemanticSearch(
             )
         }
 
-        const internalLimit = computeSemanticInternalLimit(input)
+        const { internalLimit, hasPostFilters } = computeSemanticInternalLimit(input)
         const filterOptions = buildSemanticFilterOptions(
             input,
             wsId,
@@ -430,6 +443,7 @@ export async function executeSemanticSearch(
             wsId,
             projectNumber,
             internalLimit,
+            hasPostFilters,
             filterOptions,
             includeTeam
         )

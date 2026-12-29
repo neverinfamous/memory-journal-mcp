@@ -230,9 +230,9 @@ async function createProjectInitEntry(
             tags: ['project-initialization', 'setup'],
             workspaceId: name,
             projectNumber: effectiveProjNum,
-            trustScore: 1.0,
+            trustScore: 0.25,
             impactScore: 0.5,
-            validationStatus: 'passed',
+            validationStatus: 'none',
         })
 
         db.flushSave()

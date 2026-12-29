@@ -171,6 +171,7 @@ interface NetworkSanitizableScope {
 const SANITIZED_SCOPE_CACHE = new WeakMap<
     object,
     {
+        cachedAt: number
         expiresAt: number
         rootsKey: string | undefined
         reg: unknown
@@ -214,6 +215,7 @@ export function sanitizeScopeConfigForNetwork(
         const cached = SANITIZED_SCOPE_CACHE.get(config)
         if (
             cached !== undefined &&
+            now >= cached.cachedAt &&
             now < cached.expiresAt &&
             cached.rootsKey === rootsKey &&
             cached.reg === unfilteredRegistry &&
@@ -257,6 +259,7 @@ export function sanitizeScopeConfigForNetwork(
           }
     if (isCacheable) {
         SANITIZED_SCOPE_CACHE.set(config, {
+            cachedAt: now,
             expiresAt: now + SANITIZED_SCOPE_TTL_MS,
             rootsKey,
             reg: unfilteredRegistry,

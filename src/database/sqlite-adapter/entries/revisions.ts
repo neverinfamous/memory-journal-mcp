@@ -24,6 +24,9 @@ export function getEntryRevisions(
     workspaceId?: string
 ): EntryRevision[] {
     const { db } = context
+    if (!Number.isSafeInteger(id) || id <= 0) {
+        return []
+    }
 
     const scopeId = effectiveWorkspace(workspaceId)
     const existsSql =

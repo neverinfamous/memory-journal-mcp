@@ -454,6 +454,7 @@ export const GitUnreleasedOptionsSchema = z
         rejectAliasesWhenHealingDisabled(d, ['max_count', 'limit', 'repo_name', 'workspaceId'], ctx)
     })
     .transform(({ max_count, limit, ...d }) => {
+        if (getRequestContext()?.agentHealing === false) return d
         const resolvedMaxCount = coerceRelaxed(d.maxCount ?? max_count ?? limit)
         const resolvedProject = coerceCanonicalProject(d.project_number)
         return {
@@ -481,6 +482,7 @@ export const GitAnalyzePatternsOptionsSchema = z
         rejectAliasesWhenHealingDisabled(d, ['max_count', 'limit', 'repo_name', 'workspaceId'], ctx)
     })
     .transform(({ max_count, limit, ...d }) => {
+        if (getRequestContext()?.agentHealing === false) return d
         const resolvedMaxCount = coerceRelaxed(d.maxCount ?? max_count ?? limit) ?? 50
         const resolvedProject = coerceCanonicalProject(d.project_number)
         return {
@@ -490,9 +492,7 @@ export const GitAnalyzePatternsOptionsSchema = z
         }
     })
 
-export const GitOutputSchema = z.object({
-    success: z.boolean().optional(),
-    commits: z.array(z.unknown()).optional(),
+export const GitOutputSchema = z.object({ success: z.boolean().optional(), commits: z.array(z.unknown()).optional(),
     changelog: z.unknown().optional(),
     uncommitted: z.unknown().optional(),
     error: z.string().optional(),

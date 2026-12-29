@@ -32,7 +32,7 @@ export function advanceQuotedChar(sql: string, i: number, quote: string): { next
     return { nextIndex: i, closed: false }
 }
 
-function unquoteSqlLiteral(raw: string): string {
+export function unquoteSqlLiteral(raw: string): string {
     if (raw.length < 2) return raw
     const quote = raw[0] ?? ''
     const inner = raw.slice(1, -1)

@@ -27,7 +27,12 @@ import { postProcessNormalizedKeys } from '../../src/codemode/api/key-normalizer
 import { resolveTopLevelScopeAliases } from '../../src/handlers/tools/codemode/session-alias-conflicts.js'
 import { validateProjectRegistryObject } from '../../src/cli/server-options-parsers.js'
 import { isRegistryDeeplyFrozen, mergeLiveAndDiskRegistry } from '../../src/utils/project-registry-guards.js'
-import { ConfigurationError } from '../../src/types/errors.js'
+import { ConfigurationError, ValidationError } from '../../src/types/errors.js'
+import { extractExecuteCodeAuditScope } from '../../src/audit/audit-codemode-scope.js'
+import { MAX_AUDIT_LINE_BYTES, serializeBoundedAuditEntry } from '../../src/audit/audit-entry-serializer.js'
+import { executeLinkEntriesMutation } from '../../src/database/sqlite-adapter/relationship-mutations.js'
+import { importMarkdownEntries } from '../../src/markdown/importer.js'
+import { wrapResult } from '../../src/codemode/worker-result-proxy.js'
 
 afterEach(() => {
     vi.useRealTimers()
@@ -317,5 +322,72 @@ describe('code-quality audit regressions', () => {
         const mixed = new ConfigurationError('failed', { field: 'dbPath', cause: root })
         expect(mixed.cause).toBe(root)
         expect(mixed.details).toEqual({ field: 'dbPath' })
+    })
+
+    it('A1: audit-codemode-scope rejects separator-only repo aliases', () => {
+        const res = extractExecuteCodeAuditScope({ repo: '///' })
+        expect(res.workspaceId).toBeUndefined()
+        expect(res.hasExplicitInvalidWs).toBe(true)
+    })
+
+    it('A1: serializeBoundedAuditEntry preserves sessionId, workspaceId, and projectNumber in last-resort fallback', () => {
+        const huge = 'x'.repeat(MAX_AUDIT_LINE_BYTES + 1024)
+        const json = serializeBoundedAuditEntry({
+            timestamp: '2026-12-29T00:00:00.000Z',
+            requestId: 'req-1',
+            sessionId: 'sess-1',
+            tool: 'create_entry',
+            category: 'write',
+            scope: 'write',
+            user: 'u'.repeat(MAX_AUDIT_LINE_BYTES + 10),
+            scopes: [],
+            durationMs: 12,
+            tokenEstimate: 34,
+            workspaceId: 'memory-journal-mcp',
+            projectNumber: 5,
+            success: true,
+            args: { big: huge },
+        })
+        const parsed = JSON.parse(json) as Record<string, unknown>
+        expect(parsed['sessionId']).toBe('sess-1')
+        expect(parsed['workspaceId']).toBe('memory-journal-mcp')
+        expect(parsed['projectNumber']).toBe(5)
+    })
+
+    it('B4: executeLinkEntriesMutation rejects blank targetWorkspaceId fail-closed', () => {
+        const db = new Database(':memory:')
+        try {
+            db.exec(`
+                CREATE TABLE memory_journal (id INTEGER PRIMARY KEY, workspace_id TEXT NOT NULL, project_number INTEGER, deleted_at TEXT);
+                CREATE TABLE relationships (id INTEGER PRIMARY KEY AUTOINCREMENT, from_entry_id INTEGER NOT NULL, to_entry_id INTEGER NOT NULL, relationship_type TEXT NOT NULL, description TEXT, created_at TEXT NOT NULL);
+                INSERT INTO memory_journal (id, workspace_id, project_number) VALUES (1, 'ws-a', 1), (2, 'default', 1);
+            `)
+            expect(() =>
+                executeLinkEntriesMutation(
+                    { db, flushSave: () => undefined } as unknown as Parameters<typeof executeLinkEntriesMutation>[0],
+                    1,
+                    2,
+                    'references',
+                    undefined,
+                    'ws-a',
+                    { targetWorkspaceId: '   ' }
+                )
+            ).toThrow(ValidationError)
+        } finally {
+            db.close()
+        }
+    })
+
+    it('B4: importMarkdownEntries rejects invalid limit before touching filesystem', async () => {
+        const missingDir = path.join(os.tmpdir(), `mj-nonexistent-${crypto.randomUUID()}`)
+        await expect(
+            importMarkdownEntries(missingDir, {} as never, { limit: -1 }, undefined, [os.tmpdir()])
+        ).rejects.toThrow(ValidationError)
+    })
+
+    it('C3: wrapResult returns a throwing function on get for array mutator methods on object wrappers', () => {
+        const wrapped = wrapResult({ entries: [{ id: 1 }] }) as Record<string, unknown>
+        expect(typeof wrapped['push']).toBe('function')
+        expect(() => (wrapped['push'] as () => unknown)()).toThrow(TypeError)
     })
 })

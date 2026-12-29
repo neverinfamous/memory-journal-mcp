@@ -185,7 +185,9 @@ export class RepositoryManager {
         } catch (error) {
             logger.error('Failed to get workflow runs', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorMessageForResponse(
+                    error instanceof Error ? error.message : String(error)
+                ),
             })
             throw error
         }

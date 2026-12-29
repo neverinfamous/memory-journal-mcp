@@ -7,6 +7,7 @@ import { ValidationError } from '../../../types/errors.js'
 import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import {
+    isDefaultWorkspaceName,
     isUntaintedBlankString,
     MAX_WORKSPACE_ID_LENGTH,
     pairStoredScope,
@@ -41,9 +42,7 @@ export interface DispatchParamContext {
     effectiveRegistry?: NonNullable<ToolContext['config']>['projectRegistry']
 }
 
-export function isDefaultWorkspaceName(value: unknown): boolean {
-    return typeof value === 'string' && value.trim().toLowerCase() === 'default'
-}
+export { isDefaultWorkspaceName }
 
 function invalidProjectNumberResult(raw: unknown): { errorResult: Record<string, unknown> } {
     return {

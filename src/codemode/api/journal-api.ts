@@ -191,11 +191,19 @@ export class JournalApi {
     }
 
     private wireMethodAliases(): void {
-        const maintenanceUnavailable = (): Promise<{ success: false; error: string; code: string }> =>
+        const maintenanceUnavailable = (): Promise<{
+            success: false
+            error: string
+            code: string
+            category: string
+            recoverable: boolean
+        }> =>
             Promise.resolve({
                 success: false,
                 error: 'Maintenance call is not available',
                 code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: false,
             })
         for (const [groupName, aliases] of Object.entries(METHOD_ALIASES)) {
             const groupApi = this.groupApiMap[groupName]

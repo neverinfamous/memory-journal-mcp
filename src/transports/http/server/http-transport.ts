@@ -400,6 +400,9 @@ export class HttpTransport {
             server.headersTimeout = HTTP_HEADERS_TIMEOUT_MS
 
             server.on('error', (err: Error) => {
+                if (this.httpServer === server && !server.listening) {
+                    this.httpServer = null
+                }
                 logger.error('HTTP server failed to bind', {
                     module: 'HTTP',
                     error: err.message,

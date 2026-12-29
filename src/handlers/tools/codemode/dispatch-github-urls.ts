@@ -5,7 +5,7 @@
 import type { ToolContext } from '../../../types/index.js'
 import { logger } from '../../../utils/logger.js'
 import { resolveGithubHost } from '../../../utils/github-helpers.js'
-import { activeProjectRegistry } from '../../../utils/write-scope.js'
+import { activeProjectRegistry, isDefaultWorkspaceName } from '../../../utils/write-scope.js'
 import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 import { cwdMatchesRegistryPath } from '../../../utils/workspace-registry-match.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
@@ -21,9 +21,7 @@ function isPathOutsideCwd(
     return !cwdMatchesRegistryPath(entry.path, process.cwd())
 }
 
-function isDefaultWs(value: unknown): boolean {
-    return typeof value === 'string' && value.trim().toLowerCase() === 'default'
-}
+const isDefaultWs = isDefaultWorkspaceName
 
 function matchesRepoSlug(candidate: string, owner: string, repo: string): boolean {
     const lower = candidate.toLowerCase()

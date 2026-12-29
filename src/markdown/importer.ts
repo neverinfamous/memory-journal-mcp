@@ -102,6 +102,9 @@ export async function importMarkdownEntries(
     allowedRoots: string[]
 ): Promise<ImportResult> {
     const { dry_run = false, limit = 100 } = options
+    if (!Number.isSafeInteger(limit) || limit < 0) {
+        throw new ValidationError(`Invalid import limit: ${String(limit)}. Must be a non-negative safe integer.`)
+    }
 
     await assertSafeDirectoryPathAsync(sourceDir, allowedRoots)
     const pinnedSourceDir = await fsPromises.realpath(sourceDir)
@@ -127,9 +130,6 @@ export async function importMarkdownEntries(
                 })
             })
         }
-    }
-    if (!Number.isSafeInteger(limit) || limit < 0) {
-        throw new ValidationError(`Invalid import limit: ${String(limit)}. Must be a non-negative safe integer.`)
     }
     const safeLimit = Math.min(limit, MAX_IMPORT_DIR_ENTRIES)
     allMdFiles.sort((a, b) => NUMERIC_FILENAME_COLLATOR.compare(a, b))

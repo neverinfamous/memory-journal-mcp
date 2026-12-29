@@ -321,7 +321,17 @@ function readAndScanFileSync(
             error: err instanceof Error ? err.message : String(err),
         })
     } finally {
-        if (fd !== undefined) fs.closeSync(fd)
+        if (fd !== undefined) {
+            try {
+                fs.closeSync(fd)
+            } catch (closeErr) {
+                logger.debug('Failed to close file descriptor during search', {
+                    module: 'DirectorySearch',
+                    file: fullPath,
+                    error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+                })
+            }
+        }
     }
 }
 

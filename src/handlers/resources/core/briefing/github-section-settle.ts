@@ -419,7 +419,9 @@ export async function fetchCopilotReviews(
         logger.debug('Failed to fetch Copilot reviews', {
             module: 'BRIEFING',
             operation: 'copilot-reviews',
-            error,
+            error: sanitizeErrorMessageForResponse(
+                error instanceof Error ? error.message : String(error)
+            ),
         })
         return { degraded: true }
     }

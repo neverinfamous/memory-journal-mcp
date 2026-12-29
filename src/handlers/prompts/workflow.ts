@@ -95,7 +95,7 @@ function sanitizeWorkflowRawWorkspaceArg(rawWsInput: string | undefined): string
         rawWorkspace !== '' &&
         isForbiddenProjectKey(rawWsInput)
     ) {
-        throw new ValidationError(`Invalid workspace_id '${rawWorkspace}'.`)
+        throw new ValidationError(`Invalid workspace_id '${sanitizeDisplayIdentifier(rawWorkspace, 64)}'.`)
     }
     return rawWorkspace
 }

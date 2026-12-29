@@ -25,6 +25,10 @@ import {
     type ProjectRegistry,
 } from './workspace-registry-match.js'
 
+export function isDefaultWorkspaceName(value: unknown): boolean {
+    return typeof value === 'string' && value.trim().toLowerCase() === 'default'
+}
+
 export {
     concreteWorkspace,
     exactRegistryKey,
@@ -52,6 +56,7 @@ const WRITE_SCOPE_FILTER_TTL_MS = 1000
 const WRITE_SCOPE_FILTER_CACHE = new WeakMap<
     object,
     {
+        cachedAt: number
         expiresAt: number
         rootsKey: string
         keptAll: boolean
@@ -69,7 +74,7 @@ function filterProjectRegistryEntries(
     const isFrozenInput = isRegistryDeeplyFrozen(registry)
     if (isFrozenInput) {
         const cached = WRITE_SCOPE_FILTER_CACHE.get(registry)
-        if (cached?.rootsKey === rootsKey && now < cached.expiresAt) {
+        if (cached?.rootsKey === rootsKey && now >= cached.cachedAt && now < cached.expiresAt) {
             if (cached.keptAll) return registry
             if (cached.frozenOut !== undefined) return cached.frozenOut
         }
@@ -77,6 +82,7 @@ function filterProjectRegistryEntries(
     const { keptAll, frozenOut } = computeFilteredRegistryEntries(registry, allowedIoRoots)
     if (isFrozenInput) {
         WRITE_SCOPE_FILTER_CACHE.set(registry, {
+            cachedAt: now,
             expiresAt: now + WRITE_SCOPE_FILTER_TTL_MS,
             rootsKey,
             keptAll,

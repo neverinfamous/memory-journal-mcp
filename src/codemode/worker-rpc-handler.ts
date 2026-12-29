@@ -245,7 +245,7 @@ export async function handleRpcRequest(
     hostBaselineFlags?: HostBaselineRpcFlags,
     rpcLifecycle?: RpcLifecycleHooks
 ): Promise<void> {
-    if (typeof req !== 'object' || req === null || typeof req.id !== 'number') return
+    if (typeof req !== 'object' || req === null || typeof req.id !== 'number' || !Number.isSafeInteger(req.id)) return
     const response: RpcResponse = { id: req.id }
     try {
         if (typeof req.group !== 'string' || typeof req.method !== 'string') {
@@ -297,7 +297,7 @@ export function createHostRpcMessageHandler(
 ): (msg: RpcRequest) => void {
     let inFlightCount = 0
     return (msg: RpcRequest): void => {
-        if (typeof msg !== 'object' || msg === null || typeof msg.id !== 'number') return
+        if (typeof msg !== 'object' || msg === null || typeof msg.id !== 'number' || !Number.isSafeInteger(msg.id)) return
         if (inFlightCount >= MAX_CONCURRENT_RPC_CALLS) {
             safePostRpcResponse(hostPort, {
                 id: msg.id,

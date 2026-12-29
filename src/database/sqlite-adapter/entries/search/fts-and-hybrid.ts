@@ -327,16 +327,21 @@ function runDirectStrategy(
         if (page !== null) return page
     }
     if (preSanitizedFts === '') return runLikePage(context, queryStr, options, position)
-    return executeSearchQuery({
-        context,
-        queryStr,
-        options,
-        useFts: true,
-        position,
-        strategy: 'fts',
-        preSanitizedFts,
-        ftsTable: 'fts_content',
-    })
+    try {
+        return executeSearchQuery({
+            context,
+            queryStr,
+            options,
+            useFts: true,
+            position,
+            strategy: 'fts',
+            preSanitizedFts,
+            ftsTable: 'fts_content',
+        })
+    } catch (err) {
+        if (!isFts5QueryError(err)) throw err
+        return runLikePage(context, queryStr, options, position)
+    }
 }
 
 /**

@@ -275,7 +275,6 @@ export function createEmptyFallback(): unknown {
         ...IMMUTABLE_PROXY_TRAPS,
         get(t, p): unknown {
             if (p in t) return t[p]
-            if (typeof p === 'symbol') return undefined
             return undefined
         },
     })

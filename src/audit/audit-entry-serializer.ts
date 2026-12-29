@@ -80,6 +80,7 @@ export function serializeBoundedAuditEntry(entry: AuditEntry): string {
     return JSON.stringify({
         timestamp: entry.timestamp.slice(0, 64),
         requestId: entry.requestId.slice(0, 128),
+        ...(entry.sessionId !== undefined ? { sessionId: capAuditString(entry.sessionId, 256) } : {}),
         tool: entry.tool.slice(0, 256),
         category: entry.category,
         scope: entry.scope.slice(0, 128),
@@ -87,6 +88,8 @@ export function serializeBoundedAuditEntry(entry: AuditEntry): string {
         scopes: [],
         durationMs: entry.durationMs,
         tokenEstimate: entry.tokenEstimate,
+        ...(entry.workspaceId !== undefined ? { workspaceId: capAuditString(entry.workspaceId, 255) } : {}),
+        ...(entry.projectNumber !== undefined ? { projectNumber: entry.projectNumber } : {}),
         success: entry.success,
         args: { _truncated: true, originalBytes: lineBytes },
     })
