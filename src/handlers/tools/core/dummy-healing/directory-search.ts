@@ -413,6 +413,20 @@ export function searchDirectory(
     const fileMatcher = compileFilePatternMatcher(options.filePattern)
     const state = { dirents: 0, files: 0 }
 
+    let rootRealPath: string
+    try {
+        const rootStat = fs.lstatSync(dir)
+        if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return results
+        rootRealPath = fs.realpathSync(dir)
+    } catch (err) {
+        logger.debug('Skipping unreadable search root directory', {
+            module: 'DirectorySearch',
+            dir,
+            error: err instanceof Error ? err.message : String(err),
+        })
+        return results
+    }
+
     function traverse(currentDir: string, depth: number): void {
         if (
             depth > MAX_SEARCH_DEPTH ||
@@ -424,7 +438,14 @@ export function searchDirectory(
         }
         let entries: fs.Dirent[]
         try {
-            entries = fs.readdirSync(currentDir, { withFileTypes: true })
+            let realCurrent = currentDir
+            if (depth > 0) {
+                const dirStat = fs.lstatSync(currentDir)
+                if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return
+                realCurrent = fs.realpathSync(currentDir)
+                if (!isContainedDirPath(rootRealPath, realCurrent)) return
+            }
+            entries = fs.readdirSync(realCurrent, { withFileTypes: true })
         } catch (err) {
             if (typeof err !== 'object' || err === null || !('code' in err) || err.code !== 'ENOENT') {
                 logger.debug('Skipping unreadable directory during search', {
@@ -454,6 +475,6 @@ export function searchDirectory(
         }
     }
 
-    traverse(dir, 0)
+    traverse(rootRealPath, 0)
     return results
 }

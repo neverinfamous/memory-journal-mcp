@@ -31,12 +31,14 @@ function invalidTargetProjectResult(raw: unknown): { errorResult: Record<string,
 
 export function coerceTargetProjectNumberField(
     paramsObj: Record<string, unknown>,
-    registry: NonNullable<ToolContext['config']>['projectRegistry']
+    registry: NonNullable<ToolContext['config']>['projectRegistry'],
+    agentHealingEnabled = true
 ): { targetProjectNumber?: number } | { errorResult: Record<string, unknown> } {
     const rawVal = paramsObj['target_project_number']
     if (rawVal === undefined) return {}
     if (rawVal === null) return invalidTargetProjectResult(rawVal)
     if (typeof rawVal === 'string') {
+        if (!agentHealingEnabled) return invalidTargetProjectResult(rawVal)
         const regEntry = lookupRegistryEntry(registry, rawVal)
         if (regEntry?.project_number !== undefined) {
             paramsObj['target_project_number'] = regEntry.project_number
@@ -102,7 +104,8 @@ export function applyTargetWorkspaceScope(
     workspaceId: string | undefined,
     supplied: number | undefined,
     sessionProjectId: number | string | undefined,
-    rpcPinnedProject = false
+    rpcPinnedProject = false,
+    agentHealingEnabled = true
 ): { hasCrossWorkspaceTarget: boolean } | { errorResult: Record<string, unknown> } {
     if (!TARGET_WORKSPACE_TOOLS.has(tool.name)) {
         return { hasCrossWorkspaceTarget: false }
@@ -115,7 +118,7 @@ export function applyTargetWorkspaceScope(
     // `link_entries` and `unlink_entries` keep `project_number` bound to source `workspace_id`
     // and pair `target_project_number` independently against `target_workspace_id`.
     if (tool.name === 'link_entries' || tool.name === 'unlink_entries') {
-        const coercedTargetProj = coerceTargetProjectNumberField(paramsObj, reg)
+        const coercedTargetProj = coerceTargetProjectNumberField(paramsObj, reg, agentHealingEnabled)
         if ('errorResult' in coercedTargetProj) return coercedTargetProj
         let effectiveTargetProj = coercedTargetProj.targetProjectNumber
         if (

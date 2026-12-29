@@ -41,6 +41,8 @@ const PROJECT_REGISTRY_HINT_KEYS = [
     'newName',
     'audit_profile',
     'auditProfile',
+    'audit_matchers',
+    'auditMatchers',
 ] as const
 
 function isNumericProjValue(val: unknown): boolean {

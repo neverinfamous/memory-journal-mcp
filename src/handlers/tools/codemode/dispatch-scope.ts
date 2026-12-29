@@ -186,7 +186,8 @@ function resolveRootScopePairing(
     paramsObj: Record<string, unknown>,
     reg: NonNullable<ToolContext['config']>['projectRegistry'],
     ctx: DispatchParamContext,
-    aliasDerivedWs: boolean
+    aliasDerivedWs: boolean,
+    agentHealingEnabled: boolean
 ): RootScopeFlags | { errorResult: Record<string, unknown> } {
     const { workspaceId, explicitWorkspace, projectId } = ctx
     const callerHasExplicitWs = paramsObj['workspace_id'] !== undefined && !aliasDerivedWs
@@ -225,7 +226,8 @@ function resolveRootScopePairing(
         workspaceId,
         supplied,
         projectId,
-        ctx.rpcPinnedProject === true
+        ctx.rpcPinnedProject === true,
+        agentHealingEnabled
     )
     if ('errorResult' in targetScopeRes) return targetScopeRes
     const { hasCrossWorkspaceTarget } = targetScopeRes
@@ -427,7 +429,7 @@ export async function normalizeDispatchParams(
         }
     }
 
-    const flags = resolveRootScopePairing(tool, paramsObj, reg, ctx, aliasDerivedWs)
+    const flags = resolveRootScopePairing(tool, paramsObj, reg, ctx, aliasDerivedWs, agentHealingEnabled)
     if ('errorResult' in flags) return flags
     const parentWorkspaceId = paramsObj['workspace_id']
     const batchPrep = prepareBatchDispatch(tool, paramsObj, reg, {
@@ -436,9 +438,7 @@ export async function normalizeDispatchParams(
         explicitWorkspace,
         ...(ctx.explicitProject !== undefined ? { explicitProject: ctx.explicitProject } : {}),
         ...(ctx.rpcPinnedProject !== undefined ? { rpcPinnedProject: ctx.rpcPinnedProject } : {}),
-        sessionId: ctx.sessionId,
-        sessionContext,
-        isDefaultWorkspaceName,
+        sessionId: ctx.sessionId, sessionContext, agentHealingEnabled, isDefaultWorkspaceName,
         coerceProjectNumberField: agentHealingEnabled
             ? coerceProjectNumberField
             : coerceProjectNumberFieldStrict,

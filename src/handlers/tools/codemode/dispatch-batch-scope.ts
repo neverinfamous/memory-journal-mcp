@@ -171,7 +171,10 @@ function applyBatchItemSessionDefaults(
     ) {
         nextItem['project_number'] = projectId
     }
-    const itemSessionVal = nextItem['session_id'] ?? nextItem['sessionId']
+    const allowAlias = ctx.agentHealingEnabled !== false
+    const itemSessionVal = allowAlias
+        ? (nextItem['session_id'] ?? nextItem['sessionId'])
+        : nextItem['session_id']
     const itemSessionMissingOrBlank =
         itemSessionVal === undefined ||
         (typeof itemSessionVal === 'string' && itemSessionVal.trim() === '')
@@ -182,7 +185,7 @@ function applyBatchItemSessionDefaults(
         itemSessionMissingOrBlank
     ) {
         nextItem['session_id'] = ctx.sessionId
-        if (nextItem['sessionId'] !== undefined) Reflect.deleteProperty(nextItem, 'sessionId')
+        if (allowAlias && nextItem['sessionId'] !== undefined) Reflect.deleteProperty(nextItem, 'sessionId')
     }
 }
 
@@ -333,8 +336,9 @@ export function prepareBatchDispatch(
 ):
     | { batchArrayKey?: 'entries' | 'updates'; batchCtx?: BatchScopeHelpersContext }
     | { errorResult: Record<string, unknown> } {
-    const batchArrayKey = resolveBatchItemsForBounds(tool.name, paramsObj, true)?.key
-    if (batchArrayKey === undefined) return {}
+    const promoteAlias = baseCtx.agentHealingEnabled !== false
+    const batchArrayKey = resolveBatchItemsForBounds(tool.name, paramsObj, promoteAlias)?.key
+    if (batchArrayKey === undefined || !Array.isArray(paramsObj[batchArrayKey])) return {}
     if (
         batchArrayKey === 'updates' &&
         paramsObj['project_number'] === undefined &&
@@ -347,7 +351,7 @@ export function prepareBatchDispatch(
     const rawEnvelopeSessionKey =
         trimmedStringField(paramsObj, 'session_id') !== undefined
             ? 'session_id'
-            : trimmedStringField(paramsObj, 'sessionId') !== undefined
+            : promoteAlias && trimmedStringField(paramsObj, 'sessionId') !== undefined
               ? 'sessionId'
               : undefined
     const rawEnvelopeSessionId =

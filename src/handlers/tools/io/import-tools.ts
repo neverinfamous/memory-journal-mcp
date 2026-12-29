@@ -29,6 +29,33 @@ type ExternalFileOutcome =
     | { filename: string; error: string }
     | { filename: string; parsed: ParsedFile }
 
+async function readBoundedHandleUtf8(
+    handle: Awaited<ReturnType<typeof FsPromises.open>>,
+    maxBytes: number,
+    initialSize: number
+): Promise<string> {
+    let buf = Buffer.allocUnsafe(Math.min(Math.max(initialSize, 0) + 1, maxBytes + 1))
+    let totalRead = 0
+    while (true) {
+        // eslint-disable-next-line no-await-in-loop -- bounded sequential chunk read up to maxBytes
+        const { bytesRead } = await handle.read(buf, totalRead, buf.length - totalRead, totalRead)
+        if (bytesRead === 0) return buf.subarray(0, totalRead).toString('utf-8')
+        const nextTotal = totalRead + bytesRead
+        if (nextTotal > maxBytes) {
+            throw new Error(
+                `File exceeds maximum size limit of ${String(maxBytes / (1024 * 1024))}MB (grew during read)`
+            )
+        }
+        if (nextTotal === buf.length) {
+            const grownLen = Math.min(buf.length * 2, maxBytes + 1)
+            const nextBuf = Buffer.allocUnsafe(grownLen)
+            buf.copy(nextBuf, 0, 0, nextTotal)
+            buf = nextBuf
+        }
+        totalRead = nextTotal
+    }
+}
+
 async function readSingleExternalFile(
     fs: typeof FsPromises,
     path: typeof PathModule,
@@ -41,17 +68,21 @@ async function readSingleExternalFile(
     try {
         const filepath = path.join(input.source_dir, filename)
         await assertSafeChildFileAsync(input.source_dir, filename, filepath)
-        handle = await fs.open(filepath, openFlags)
-        const stats = await handle.stat()
-        if (!stats.isFile()) {
+        const preStat = await fs.lstat(filepath, { bigint: true })
+        if (preStat.isSymbolicLink() || !preStat.isFile()) {
             throw new Error(`Refusing to import non-regular file: ${filename}`)
         }
-        if (stats.size > MAX_IMPORT_FILE_BYTES) {
+        handle = await fs.open(filepath, openFlags)
+        const stats = await handle.stat({ bigint: true })
+        if (!stats.isFile() || stats.dev !== preStat.dev || stats.ino !== preStat.ino) {
+            throw new Error(`Refusing to import file swapped during open: ${filename}`)
+        }
+        if (stats.size > BigInt(MAX_IMPORT_FILE_BYTES)) {
             throw new Error(
                 `File exceeds maximum size limit of ${String(MAX_IMPORT_FILE_BYTES / (1024 * 1024))}MB (${String(stats.size)} bytes)`
             )
         }
-        const content = await handle.readFile('utf-8')
+        const content = await readBoundedHandleUtf8(handle, MAX_IMPORT_FILE_BYTES, Number(stats.size))
         const converted = convertFile(content, filename, input.source_format, input.default_entry_type)
         if (!converted.body.trim()) return { filename, skipped: true }
         return { filename, parsed: { filename, body: converted.body, metadata: converted.metadata } }
@@ -138,7 +169,7 @@ async function readAndConvertExternalFiles(
     try {
         for await (const dirent of dir) {
             if (++scannedEntries > MAX_DIRECTORY_SCAN_ENTRIES) break
-            if (dirent.isFile() && dirent.name.endsWith('.md')) {
+            if (dirent.isFile() && dirent.name.toLowerCase().endsWith('.md')) {
                 allMdFiles.push(dirent.name)
                 if (allMdFiles.length >= MAX_DIRECTORY_SCAN_ENTRIES) break
             }
@@ -150,7 +181,7 @@ async function readAndConvertExternalFiles(
     }
     allMdFiles.sort(FILENAME_COLLATOR.compare)
     const mdFiles = allMdFiles.slice(0, input.limit)
-    const openFlags = constants.O_RDONLY | constants.O_NOFOLLOW
+    const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)
     return await readExternalFileChunks(
         fs,
         path,

@@ -66,7 +66,15 @@ export class LegacySSEServerTransport implements Transport {
                 error: err instanceof Error ? err.message : String(err),
             })
         } finally {
-            onclose?.()
+            try {
+                onclose?.()
+            } catch (err: unknown) {
+                logger.error('Legacy SSE onclose callback threw', {
+                    module: 'LegacySSE',
+                    sessionId: this.sessionId,
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            }
         }
         await Promise.resolve()
     }

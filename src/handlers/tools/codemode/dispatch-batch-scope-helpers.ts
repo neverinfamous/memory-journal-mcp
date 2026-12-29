@@ -23,6 +23,7 @@ export interface BatchScopeHelpersContext {
     toolName?: string | undefined
     sessionContext?: ToolContext | undefined
     deferWildcardCheck?: boolean | undefined
+    agentHealingEnabled?: boolean | undefined
     isDefaultWorkspaceName: (value: unknown) => boolean
     coerceProjectNumberField: (
         obj: Record<string, unknown>,
