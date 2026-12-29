@@ -101,6 +101,8 @@ export function createEntriesDomainProxy(target: Record<string, unknown>): unkno
                             success: false,
                             error: 'listDeletedEntries is not available',
                             code: 'VALIDATION_ERROR',
+                            category: 'validation',
+                            recoverable: false,
                         })
                 }
                 const methodOnCore = getGroupProp(target, 'core', p) ?? getGroupProp(target, 'search', p) ?? getGroupProp(target, 'admin', p)
@@ -141,6 +143,8 @@ export function createGetReadFindInterceptor(
                     : Promise.resolve({
                           success: false,
                           code: 'VALIDATION_ERROR',
+                          category: 'validation',
+                          recoverable: false,
                           error: 'Search function unavailable',
                       })
             }
@@ -164,6 +168,8 @@ const disabledProjectTool = (tool: string) => (): Promise<unknown> =>
                 success: false,
                 error: `Tool '${tool}' is not available in this sandbox.`,
                 code: 'TOOL_DISABLED',
+                category: 'authorization',
+                recoverable: false,
                 _healing_note: `🛠️ AUTONOMOUS HEALING: 'mj.projects.${tool}()' requires '${tool}' to be enabled in the active tool filter.`,
             })
         ),

@@ -5,6 +5,15 @@ import { z } from 'zod'
 import { normalizeDispatchParams } from '../../src/handlers/tools/codemode/dispatch-scope.js'
 import { createSecureDispatcher } from '../../src/handlers/tools/codemode/secure-dispatcher.js'
 import { deepCamelToSnake } from '../../src/server/mcp-server/tool-registration/call-arg-snake.js'
+import {
+    formatVmErrorResult,
+    validateAndWrapNestedCode,
+} from '../../src/codemode/worker/script-and-metadata-cache.js'
+import {
+    createContextProxy,
+    createMaintenanceUnavailableFn,
+} from '../../src/codemode/worker/namespace-shims.js'
+import { ExecuteCodeSchema, ExecuteCodeSchemaMcp } from '../../src/handlers/tools/codemode/schemas.js'
 import type { ToolContext, ToolDefinition } from '../../src/types/index.js'
 
 const makeTool = (
@@ -191,5 +200,77 @@ describe('dynamic-audit healing and alias conflict parity', () => {
             expect(dockerignore).toContain(entry)
         }
         expect(gitignore).toContain('!examples/configs/memory-journal.config.yaml')
+    })
+
+    it('gates syntax-error AUTONOMOUS HEALING in formatVmErrorResult behind healingEnabled !== false', () => {
+        const err = new SyntaxError('Unexpected token ;')
+        const startTime = performance.now()
+        const startCpu = process.cpuUsage()
+
+        const disabled = formatVmErrorResult(err, startTime, startCpu, undefined, false)
+        expect(disabled.success).toBe(false)
+        expect(disabled.error).not.toContain('AUTONOMOUS HEALING:')
+        expect(disabled.error).toContain('Unexpected token ;')
+
+        const enabled = formatVmErrorResult(err, startTime, startCpu, undefined, true)
+        expect(enabled.success).toBe(false)
+        expect(enabled.error).toContain('AUTONOMOUS HEALING:')
+    })
+
+    it('populates category and recoverable on validateAndWrapNestedCode error stubs', () => {
+        const securityErr = validateAndWrapNestedCode('require("node:fs")', false)
+        expect(securityErr.ok).toBe(false)
+        if (!securityErr.ok) {
+            expect(securityErr.errorResult['code']).toBe('SECURITY_VIOLATION')
+            expect(securityErr.errorResult['category']).toBe('validation')
+            expect(securityErr.errorResult['recoverable']).toBe(false)
+        }
+
+        const delimiterErr = validateAndWrapNestedCode('const x = 1)', false)
+        expect(delimiterErr.ok).toBe(false)
+        if (!delimiterErr.ok) {
+            expect(delimiterErr.errorResult['code']).toBe('SECURITY_VIOLATION')
+            expect(delimiterErr.errorResult['category']).toBe('validation')
+            expect(delimiterErr.errorResult['recoverable']).toBe(false)
+        }
+
+        const queryErr = validateAndWrapNestedCode('SELECT * FROM entries', true)
+        expect(queryErr.ok).toBe(false)
+        if (!queryErr.ok) {
+            expect(queryErr.errorResult['code']).toBe('VALIDATION_ERROR')
+            expect(queryErr.errorResult['category']).toBe('validation')
+            expect(queryErr.errorResult['recoverable']).toBe(true)
+        }
+    })
+
+    it('sanitizes context.get missing keys and sets category/recoverable on namespace shim stubs', async () => {
+        const getFn = createContextProxy({})['get'] as (key?: string) => Promise<unknown>
+        const noisyKey = `bad\u0000\u001bkey_${'x'.repeat(120)}`
+        const res = (await getFn(noisyKey)) as Record<string, unknown>
+        expect(res['success']).toBe(false)
+        expect(res['code']).toBe('RESOURCE_NOT_FOUND')
+        expect(res['category']).toBe('resource')
+        expect(res['recoverable']).toBe(false)
+        expect(String(res['error'])).not.toContain('\u0000')
+        expect(String(res['error'])).not.toContain('\u001b')
+        expect(String(res['error']).length).toBeLessThan(120)
+
+        const schemaRes = await createMaintenanceUnavailableFn('listTables')()
+        expect(schemaRes.category).toBe('validation')
+        expect(schemaRes.recoverable).toBe(false)
+
+        const maintRes = await createMaintenanceUnavailableFn('vacuum')()
+        expect(maintRes.category).toBe('validation')
+        expect(maintRes.recoverable).toBe(false)
+    })
+
+    it('enforces max(255) on ExecuteCodeSchema session_id and sessionId and ExecuteCodeSchemaMcp session_id', () => {
+        const ok = 's'.repeat(255)
+        const tooLong = 's'.repeat(256)
+        expect(ExecuteCodeSchema.safeParse({ code: 'return 1', session_id: ok, sessionId: ok }).success).toBe(true)
+        expect(ExecuteCodeSchema.safeParse({ code: 'return 1', session_id: tooLong }).success).toBe(false)
+        expect(ExecuteCodeSchema.safeParse({ code: 'return 1', sessionId: tooLong }).success).toBe(false)
+        expect(ExecuteCodeSchemaMcp.safeParse({ code: 'return 1', session_id: ok }).success).toBe(true)
+        expect(ExecuteCodeSchemaMcp.safeParse({ code: 'return 1', session_id: tooLong }).success).toBe(false)
     })
 })

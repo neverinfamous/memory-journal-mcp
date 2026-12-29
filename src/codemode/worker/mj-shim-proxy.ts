@@ -172,7 +172,13 @@ function resolveNodeAndSqlShims(
     if (typeof prop === 'string' && LIFECYCLE_PROPS.has(prop)) {
         return {
             matched: true,
-            value: () => ({ success: false, code: 'VALIDATION_ERROR', error: `${prop} is not executed in the sandbox` }),
+            value: () => ({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: false,
+                error: `${prop} is not executed in the sandbox`,
+            }),
         }
     }
     if (prop === 'execSync' || prop === 'spawnSync' || prop === 'execFileSync') {
@@ -214,11 +220,7 @@ function resolveCoreAndMetaShimProp(
             matched: true,
             value: (...args: unknown[]) => {
                 if (executeCodeFnRef.current !== undefined) return executeCodeFnRef.current(...args)
-                return Promise.resolve({
-                    success: false,
-                    error: 'Code execution is not available in this sandbox',
-                    code: 'CONFIGURATION_ERROR',
-                })
+                return Promise.resolve({ success: false, error: 'Code execution is not available in this sandbox', code: 'CONFIGURATION_ERROR', category: 'configuration', recoverable: false })
             },
         }
     }
@@ -253,7 +255,7 @@ function resolveCoreAndMetaShimProp(
             value: (...args: unknown[]): unknown =>
                 args[0] !== undefined && args[0] !== null
                     ? getUpdateMemoryFn()(...args)
-                    : Promise.resolve({ success: false, code: 'VALIDATION_ERROR', error: 'saveMemory requires a payload' }),
+                    : Promise.resolve({ success: false, code: 'VALIDATION_ERROR', category: 'validation', recoverable: true, error: 'saveMemory requires a payload' }),
         }
     }
     if ((prop === 'get' || prop === 'read' || prop === 'find' || prop === 'fetch') && 'core' in target && 'search' in target) {
@@ -296,6 +298,8 @@ function resolveDomainAndDbMappingProp(
                 success: false,
                 error: "Tool 'list_projects' is not available in this sandbox.",
                 code: 'TOOL_DISABLED',
+                category: 'authorization',
+                recoverable: false,
             })
     }
     if (prop === 'search' && 'search' in target) {

@@ -110,8 +110,8 @@ export const ExecuteCodeSchema = z.preprocess((val) => {
     repo_name: z.string().optional(),
     repoName: z.string().optional(),
     repository: z.string().optional(),
-    session_id: z.string().optional(),
-    sessionId: z.string().optional(),
+    session_id: z.string().max(255).optional(),
+    sessionId: z.string().max(255).optional(),
     dry_run: z.boolean().optional().default(false),
     dryRun: z.boolean().optional(),
     context: z.unknown().optional(),
@@ -183,6 +183,7 @@ export const ExecuteCodeSchemaMcp = z.object({
         .describe('Compatibility alias for repo.'),
     session_id: z
         .string()
+        .max(255)
         .optional()
         .describe('Optional session identifier to associate with sandbox entries and telemetry.'),
     dry_run: z

@@ -122,12 +122,13 @@ export function formatVmErrorResult(
             `🛠️ AUTONOMOUS HEALING: '${missingIdent}' is not a top-level global — it was passed inside the \`context\` parameter. Reference it as \`context.${missingIdent}\` (or destructure \`const { ${missingIdent} } = context\`).`
         )
     } else if (
-        message.includes('missing ) after argument list') ||
-        message.includes('is not a function') ||
-        message.includes('Invalid or unexpected token') ||
-        message.includes('Unexpected token') ||
-        message.includes('Unexpected identifier') ||
-        message.includes('Cannot use import statement')
+        healingEnabled !== false &&
+        (message.includes('missing ) after argument list') ||
+            message.includes('is not a function') ||
+            message.includes('Invalid or unexpected token') ||
+            message.includes('Unexpected token') ||
+            message.includes('Unexpected identifier') ||
+            message.includes('Cannot use import statement'))
     ) {
         message = boundErrorText(
             `🛠️ AUTONOMOUS HEALING: Syntax error in Code Mode execution (${message}). Code Mode requires valid JavaScript code (e.g., 'return await mj.core.getRecentEntries({ limit: 10 })' or 'return await mj.core.createEntry(...)'), not raw SQL statements or unquoted text.\n\n💡 Tip: When querying the journal, use Code Mode methods like 'return await mj.core.getRecentEntries({ limit: 10 })' or 'return await mj.search.searchEntries({ query: "..." })'. When passing long multi-line strings or markdown with embedded quotes/backticks, pass them safely via the \`context\` parameter and reference them as \`context.myParam\`.`
@@ -342,16 +343,37 @@ export function validateAndWrapNestedCode(
     })
     let outcome: NestedValidationResult
     if (!validation.valid) {
-        outcome = { ok: false, errorResult: { success: false, error: validation.errors.join('; '), code: 'SECURITY_VIOLATION' } }
+        outcome = {
+            ok: false,
+            errorResult: {
+                success: false,
+                error: validation.errors.join('; '),
+                code: 'SECURITY_VIOLATION',
+                category: 'validation',
+                recoverable: false,
+            },
+        }
     } else if (hasUnbalancedClosingDelimiter(validation.strippedCode ?? stripCommentsAndStrings(transformedCode))) {
         outcome = {
             ok: false,
-            errorResult: { success: false, error: 'Security validation failed: unbalanced closing delimiter', code: 'SECURITY_VIOLATION' },
+            errorResult: {
+                success: false,
+                error: 'Security validation failed: unbalanced closing delimiter',
+                code: 'SECURITY_VIOLATION',
+                category: 'validation',
+                recoverable: false,
+            },
         }
     } else if (isQueryOnlyArg && !/^(?:return\s+|await\s+mj\.)/.test(codeToExec.trim())) {
         outcome = {
             ok: false,
-            errorResult: { success: false, error: 'Nested executeCode query could not be executed as a read-only search.', code: 'VALIDATION_ERROR' },
+            errorResult: {
+                success: false,
+                error: 'Nested executeCode query could not be executed as a read-only search.',
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: true,
+            },
         }
     } else {
         outcome = { ok: true, wrapped: `"use strict";\n(async () => {\n${transformedCode}\n})()` }

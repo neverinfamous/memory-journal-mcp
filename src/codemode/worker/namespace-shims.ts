@@ -6,6 +6,7 @@
 import { toSnakeCaseKey } from '../../utils/snake-case-key.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { wrapResult } from '../worker-result-proxy.js'
+import { sanitizeValidationToken } from '../normalizers/shared-utils.js'
 import { JOURNAL_TABLES, getSchemaHelp, listJournalTables } from '../api/schema-help.js'
 import {
     deepFreezeContextClone,
@@ -35,12 +36,16 @@ export function createMaintenanceUnavailableFn(name: string): () => Promise<{
     success: false
     error: string
     code: string
+    category: 'validation'
+    recoverable: false
 }> {
     if (SCHEMA_OPS_NOT_RUN.has(name)) {
         return () =>
             Promise.resolve({
                 success: false,
                 code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: false,
                 error: `Schema operation '${name}' did not run`,
             })
     }
@@ -49,6 +54,8 @@ export function createMaintenanceUnavailableFn(name: string): () => Promise<{
             success: false,
             error: 'Maintenance call is not available',
             code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: false,
         })
 }
 
@@ -341,8 +348,10 @@ function createContextGetFn(
         return Promise.resolve(
             wrapResult({
                 success: false,
-                error: `Context key '${key}' was not found`,
+                error: `Context key '${sanitizeValidationToken(key)}' was not found`,
                 code: 'RESOURCE_NOT_FOUND',
+                category: 'resource',
+                recoverable: false,
             })
         )
     }

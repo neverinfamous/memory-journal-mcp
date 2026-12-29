@@ -161,6 +161,8 @@ export function createDbDomainProxy(
                     return () => ({
                         success: false,
                         code: 'VALIDATION_ERROR',
+                        category: 'validation',
+                        recoverable: false,
                         error: `${dbProp} is not executed in the sandbox`,
                     })
                 }

@@ -337,6 +337,8 @@ describe('Code Mode Worker Core & Project Registry Ops', () => {
             await expect((pragmaStmt['iterate'] as () => Promise<unknown>)()).resolves.toEqual({
                 success: false,
                 code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: true,
                 error: 'Statement could not be mapped to a journal method',
                 _healing_note: 'The SQL statement was not executed.',
             })

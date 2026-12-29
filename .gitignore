@@ -144,6 +144,7 @@ memory_journal.db-*
 .memory-journal-team.db
 .memory-journal-team.db-*
 backups/
+backups-*/
 mcp-audit.jsonl
 
 

@@ -136,12 +136,16 @@ describe('Code Mode Worker Proxies & Globals', () => {
         await expect(createMaintenanceUnavailableFn('listTables')()).resolves.toEqual({
             success: false,
             code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: false,
             error: "Schema operation 'listTables' did not run",
         })
         expect(isDbMaintenanceCall('describeTable')).toBe(true)
         await expect(createMaintenanceUnavailableFn('describeTable')()).resolves.toEqual({
             success: false,
             code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: false,
             error: "Schema operation 'describeTable' did not run",
         })
         const sHelp = (await schemaHelpFn()) as { group: string }
@@ -303,6 +307,8 @@ describe('Code Mode Worker Proxies & Globals', () => {
         await expect(listTables()).resolves.toEqual({
             success: false,
             code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: false,
             error: "Schema operation 'listTables' did not run",
         })
 

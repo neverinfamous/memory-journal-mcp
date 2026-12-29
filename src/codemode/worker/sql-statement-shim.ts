@@ -29,6 +29,8 @@ const unmappedResult = (note?: string): Promise<Record<string, unknown>> =>
     Promise.resolve({
         success: false,
         code: 'VALIDATION_ERROR',
+        category: 'validation',
+        recoverable: true,
         error: 'Statement could not be mapped to a journal method',
         ...(note !== undefined ? { _healing_note: note } : {}),
     })
