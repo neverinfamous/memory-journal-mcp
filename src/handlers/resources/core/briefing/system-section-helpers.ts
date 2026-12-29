@@ -27,7 +27,7 @@ const BADGE_NOISE_FETCH_BUFFER = 5
 const CHORE_BADGES_SUBJECT_RE = /^chore\(badges\):/i
 const CHORE_DOCS_BADGES_SUBJECT_RE = /^chore\(docs\):\s*(?:update|bump)\b.*\bbadges\b/i
 
-/** True for automated badge-refresh chores (`chore(badges): …` or `chore(docs): update … badges`) that crowd out signal in Recent. */
+/** True for automated badge-refresh chores (`chore(badges): …` or `chore(docs): update|bump … badges`) that crowd out signal in Recent. */
 export function isBadgeNoiseCommitSubject(subject: string): boolean {
     const trimmed = subject.trim()
     return CHORE_BADGES_SUBJECT_RE.test(trimmed) || CHORE_DOCS_BADGES_SUBJECT_RE.test(trimmed)
@@ -443,7 +443,14 @@ export async function resolveNetworkRootWithinAllowedRootsAsync(
     let realTarget: string
     try {
         realTarget = await fsPromises.realpath(repoRoot)
-    } catch {
+    } catch (error: unknown) {
+        if (!isMissingPathError(error)) {
+            logger.debug('Network repoRoot realpath failed (fail closed)', {
+                module: 'BRIEFING',
+                operation: 'resolve-network-root',
+                error: getErrnoCode(error) ?? 'UNKNOWN',
+            })
+        }
         return null
     }
     const settled = await Promise.allSettled(

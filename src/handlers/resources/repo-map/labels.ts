@@ -242,25 +242,31 @@ function findHtmlCommentEnd(
  * `-->` and HTML5 `--!>` comment closers (matching `FENCE_OR_COMMENT_RE`).
  * [BOUNDARY] An unterminated `<!--` drops everything after it, matching Markdown renderers.
  */
+const MAX_HTML_COMMENT_PASSES = 8
+
 export function stripHtmlComments(text: string): string {
     let current = text
-    while (current.includes('<!--')) {
+    let pass = 0
+    for (;;) {
+        let open = current.indexOf('<!--')
+        if (open === -1) return current
+        if (pass >= MAX_HTML_COMMENT_PASSES) return current.slice(0, open)
+        pass += 1
         let result = ''
         let cursor = 0
         for (;;) {
-            const open = current.indexOf('<!--', cursor)
-            if (open === -1) {
-                result += current.slice(cursor)
-                break
-            }
             result += current.slice(cursor, open)
             const close = findHtmlCommentEnd(current, open + 4)
             if (close === null) break
             cursor = close.index + close.length
+            open = current.indexOf('<!--', cursor)
+            if (open === -1) {
+                result += current.slice(cursor)
+                break
+            }
         }
         current = result
     }
-    return current
 }
 
 function trimTrailingHorizontalSpace(value: string): string {
@@ -307,7 +313,8 @@ function extractMarkdownTitle(head: string): string | null {
         }
         const match = MD_H1_LINE_RE.exec(rawLine)
         if (match?.[1] !== undefined) {
-            return sanitizeLabel(match[1])
+            const title = sanitizeLabel(match[1])
+            if (title !== null) return title
         }
     }
     return null

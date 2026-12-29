@@ -278,4 +278,43 @@ describe('repo-map polyglot Tier 2 file-header & manifest labels', () => {
             )
         })
     })
+
+    it('continues scanning after lines that sanitize to null in Python, PowerShell, and block headers', async () => {
+        await withTempRepo(async (root) => {
+            fs.mkdirSync(path.join(root, 'null-skip'), { recursive: true })
+            fs.writeFileSync(
+                path.join(root, 'null-skip', 'py-doc.py'),
+                '"""\n\u0007\u0007\nReal Python docstring summary\n"""\n',
+                'utf8'
+            )
+            fs.writeFileSync(
+                path.join(root, 'null-skip', 'ps-inline.ps1'),
+                '<#\n.SYNOPSIS \u0007\u0007\nReal PowerShell synopsis line\n#>\n',
+                'utf8'
+            )
+            fs.writeFileSync(
+                path.join(root, 'null-skip', 'ps-body.ps1'),
+                '<#\n.SYNOPSIS\n\u0007\u0007\nReal PowerShell body summary\n#>\n',
+                'utf8'
+            )
+            fs.writeFileSync(
+                path.join(root, 'null-skip', 'block.ts'),
+                '/**\n * \u0007\u0007\n * Real block summary line\n */\nexport const x = 1\n',
+                'utf8'
+            )
+
+            expect(await extractDeterministicFileLabelAsync(root, 'null-skip/py-doc.py')).toBe(
+                'Real Python docstring summary'
+            )
+            expect(await extractDeterministicFileLabelAsync(root, 'null-skip/ps-inline.ps1')).toBe(
+                'Real PowerShell synopsis line'
+            )
+            expect(await extractDeterministicFileLabelAsync(root, 'null-skip/ps-body.ps1')).toBe(
+                'Real PowerShell body summary'
+            )
+            expect(await extractDeterministicFileLabelAsync(root, 'null-skip/block.ts')).toBe(
+                'Real block summary line'
+            )
+        })
+    })
 })

@@ -134,6 +134,9 @@ describe('repo-map labels: Markdown title extraction strips HTML comments comple
             expect(await labelFor('empty-h1.md', '#   \nParagraph text\n# Real Heading\n')).toBe(
                 'Real Heading'
             )
+            expect(
+                await labelFor('sanitized-null-h1.md', '# \u0007\u0007\n# Valid Heading After Control H1\n')
+            ).toBe('Valid Heading After Control H1')
             expect(await labelFor('intent-stars.ts', `// [INTENT] ${'*'.repeat(900)}\n`)).toBe(
                 `${'*'.repeat(71)}…`
             )

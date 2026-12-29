@@ -81,7 +81,8 @@ export function firstBlockSummaryLine(blockBody: string, sanitize: SanitizeLabel
         const line = step.line.replace(BLOCK_LINE_PREFIX_RE, '').trim()
         if (!isMeaningfulProseLine(line)) continue
         const intent = extractIntentTag(line, sanitize)
-        return intent ?? sanitize(stripTrailingCommentClosers(line))
+        const candidate = intent ?? sanitize(stripTrailingCommentClosers(line))
+        if (candidate !== null) return candidate
     }
     return null
 }

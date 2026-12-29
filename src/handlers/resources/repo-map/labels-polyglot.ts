@@ -146,7 +146,9 @@ function extractPythonHeader(head: string, sanitize: SanitizeLabelFn): string | 
                 if (docStep === null) break
                 docCursor = docStep.nextCursor
                 const candidate = docStep.line.trim()
-                if (isMeaningfulProseLine(candidate)) return sanitize(candidate)
+                if (!isMeaningfulProseLine(candidate)) continue
+                const sanitized = sanitize(candidate)
+                if (sanitized !== null) return sanitized
             }
         }
         break
@@ -235,7 +237,10 @@ function extractPowerShellBlockSummary(blockBody: string, sanitize: SanitizeLabe
         if (line === '') continue
         if (PS_SYNOPSIS_RE.test(line)) {
             const inlineRest = line.replace(PS_SYNOPSIS_PREFIX_RE, '').trim()
-            if (isMeaningfulProseLine(inlineRest)) return sanitize(inlineRest)
+            if (isMeaningfulProseLine(inlineRest)) {
+                const sanitized = sanitize(inlineRest)
+                if (sanitized !== null) return sanitized
+            }
             inSynopsis = true
             continue
         }
@@ -243,7 +248,11 @@ function extractPowerShellBlockSummary(blockBody: string, sanitize: SanitizeLabe
             if (inSynopsis) break
             continue
         }
-        if (inSynopsis && isMeaningfulProseLine(line)) return sanitize(line)
+        if (inSynopsis && isMeaningfulProseLine(line)) {
+            const sanitized = sanitize(line)
+            if (sanitized !== null) return sanitized
+            continue
+        }
         if (fallbackLine === null && isMeaningfulProseLine(line)) {
             fallbackLine = sanitize(line)
         }
