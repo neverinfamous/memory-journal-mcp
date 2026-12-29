@@ -21,10 +21,12 @@ describe('Pass 184 Code-Quality Audit Regressions', () => {
         savedEnv['DB_ENCRYPTION_KEY'] = process.env['DB_ENCRYPTION_KEY']
         savedEnv['MJ_DB_ENCRYPTION_KEY'] = process.env['MJ_DB_ENCRYPTION_KEY']
         savedEnv['PROJECT_REGISTRY'] = process.env['PROJECT_REGISTRY']
+        savedEnv['MEMORY_JOURNAL_CONFIG'] = process.env['MEMORY_JOURNAL_CONFIG']
         savedEnv['DB_PATH'] = process.env['DB_PATH']
         process.env['DB_ENCRYPTION_KEY'] = ''
         process.env['MJ_DB_ENCRYPTION_KEY'] = ''
         process.env['PROJECT_REGISTRY'] = '{}'
+        process.env['MEMORY_JOURNAL_CONFIG'] = path.join(tempDir, 'memory-journal.config.json')
         delete process.env['DB_PATH']
     })
 
@@ -172,6 +174,11 @@ describe('Pass 184 Code-Quality Audit Regressions', () => {
         const repoDir = path.join(tempDir, 'legacy-repo')
         fs.mkdirSync(repoDir, { recursive: true })
         const legacyEntry = { path: repoDir, id: 5 }
+        fs.writeFileSync(
+            process.env['MEMORY_JOURNAL_CONFIG']!,
+            JSON.stringify({ projectRegistry: { 'legacy-app': legacyEntry } }),
+            'utf8'
+        )
         const ctx: ToolContext = {
             db: {} as ToolContext['db'],
             config: {
