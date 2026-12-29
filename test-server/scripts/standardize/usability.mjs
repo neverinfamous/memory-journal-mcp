@@ -162,9 +162,11 @@ export function standardizeUsabilityPrompts(ctx) {
       (file === 'test-usability-core-mutations.md' ||
         file === 'test-usability-admin-mutations-part2.md' ||
         file === 'test-usability-admin-batch-part1.md' ||
+        file === 'test-usability-admin-batch-part2.md' ||
         file === 'test-usability-team-mutations-part1.md' ||
         file === 'test-usability-team-mutations-part2.md' ||
-        file === 'test-usability-team-batch-part1.md') &&
+        file === 'test-usability-team-batch-part1.md' ||
+        file === 'test-usability-team-batch-part2.md') &&
       !updatedContent.includes('**Vector Auto-Index (`auto_index`)**')
     ) {
       updatedContent = updatedContent.replace(

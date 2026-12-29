@@ -137,6 +137,12 @@ function preprocessSortByOnly(val: unknown): unknown {
     if (!isRecord(val)) return val
     if (SDK_PREPROCESSED_ARGS.has(val)) return val
     const rawSortBy = val['sort_by']
+    const hasIncludeTeamSnake = Object.hasOwn(val, 'include_team')
+    const hasIncludeTeamCamel = Object.hasOwn(val, 'includeTeam')
+    const canStripIncludeTeam =
+        (hasIncludeTeamSnake || hasIncludeTeamCamel) &&
+        (!hasIncludeTeamSnake || val['include_team'] === false) &&
+        (!hasIncludeTeamCamel || val['includeTeam'] === false)
     const needsSortHeal =
         (rawSortBy !== undefined && rawSortBy !== 'timestamp' && rawSortBy !== 'importance') ||
         val['archived'] !== undefined ||
@@ -144,10 +150,16 @@ function preprocessSortByOnly(val: unknown): unknown {
         val['isArchived'] !== undefined ||
         val['includeArchived'] !== undefined ||
         (val['include_archived'] !== undefined && typeof val['include_archived'] !== 'boolean') ||
-        typeof val['cursor'] === 'string'
+        typeof val['cursor'] === 'string' ||
+        canStripIncludeTeam
     if (!needsSortHeal) return val
     const obj: Record<string, unknown> = { ...val }
     let modified = false
+    if (canStripIncludeTeam) {
+        if (hasIncludeTeamSnake) Reflect.deleteProperty(obj, 'include_team')
+        if (hasIncludeTeamCamel) Reflect.deleteProperty(obj, 'includeTeam')
+        modified = true
+    }
     if (healSortByField(obj)) modified = true
     if (healIncludeArchivedField(obj)) modified = true
     if (healCursorOffsetField(obj)) modified = true

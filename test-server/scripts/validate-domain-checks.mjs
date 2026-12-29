@@ -74,7 +74,12 @@ function checkCodemodeCoordinatorRanges(projectDir, codemodeEntries) {
             ok = false
         }
         const partText = readFileSync(join(projectDir, 'test-server/codemode', partFile), 'utf8')
-        const partFiles = new Set(partText.match(/\btest-[a-z0-9-]+\.md\b/g) ?? [])
+        const partFiles = new Set()
+        const queueItemRe = /^\d+\.\s+`(test-[a-z0-9-]+\.md)`/gm
+        let itemMatch
+        while ((itemMatch = queueItemRe.exec(partText)) !== null) {
+            partFiles.add(itemMatch[1])
+        }
         for (const f of partFiles) {
             if (seen.has(f)) duplicates.push(`${partFile}: ${f}`)
             else seen.add(f)

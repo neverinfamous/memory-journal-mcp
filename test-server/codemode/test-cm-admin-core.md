@@ -79,6 +79,9 @@ return {
 
 ### 27.5 Runtime Configuration
 
+> [!NOTE]
+> `mj.admin.updateConfiguration(...)` requires `--codemode-internal-full-access` inside `mj_execute_code`: expect `success === true` when enabled, and structured `PERMISSION_DENIED` referencing `update_configuration` when disabled.
+
 ```javascript
 // Test code:
 // Change config
@@ -93,10 +96,15 @@ const revertChange = await mj.admin.updateConfiguration({
   briefing_graph: true
 })
 
+const fullAccessBlocked =
+  configChange.code === "PERMISSION_DENIED" &&
+  revertChange.code === "PERMISSION_DENIED" &&
+  configChange.error?.includes("update_configuration") === true &&
+  revertChange.error?.includes("update_configuration") === true
 return {
-  configChangeSuccess: configChange.success,
-  configChangeKeys: configChange.updated?.includes("briefing_entries") && configChange.updated?.includes("briefing_graph"),
-  revertSuccess: revertChange.success
+  configChangeSuccess: configChange.success === true || fullAccessBlocked,
+  configChangeKeys: (configChange.updated?.includes("briefing_entries") && configChange.updated?.includes("briefing_graph")) || fullAccessBlocked,
+  revertSuccess: revertChange.success === true || fullAccessBlocked
 }
 ```
 
@@ -177,7 +185,7 @@ return {
 - `list_tags` returns tag list via Code Mode
 - `merge_tags` consolidates tags correctly — source removed, target exists
 - `merge_tags` returns structured errors for same-tag and nonexistent source
-- `updateConfiguration` correctly updates server configuration via Code Mode
+- `updateConfiguration` updates server configuration via Code Mode when `--codemode-internal-full-access` is enabled, or returns structured `PERMISSION_DENIED` otherwise
 - `markAnchorsStale` successfully marks anchors as stale/invalidated (returning 1-hop `impacted_entries` on `invalidated` transitions) or safely ignores missing entries
 - `runAutoPrune` executes dry-run successfully and returns stats
 - `optimizeDatabase` executes `dry_run: true` returning integrity/FK/WAL/freelist stats and rejects invalid `freelist_threshold` values

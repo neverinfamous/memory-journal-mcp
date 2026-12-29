@@ -38,6 +38,40 @@ function coerceRecentCursorToOffset(obj: Record<string, unknown>): void {
     }
 }
 
+function handleRecentIncludeTeam(
+    methodName: string,
+    raw: Record<string, unknown>,
+    alreadyCloned: boolean
+): { obj?: Record<string, unknown>; error?: Record<string, unknown> } {
+    const hasSnake = Object.hasOwn(raw, 'include_team')
+    const hasCamel = Object.hasOwn(raw, 'includeTeam')
+    if (!hasSnake && !hasCamel) return {}
+    if (hasSnake && hasCamel && raw['include_team'] !== raw['includeTeam']) {
+        return validationErr(
+            `🛠️ AUTONOMOUS HEALING: Conflicting 'include_team' and 'includeTeam' values passed to ${methodName}.`,
+            'Remove include_team/includeTeam; get_recent_entries is personal-only and team_get_recent is team-only.'
+        )
+    }
+    const includeTeamVal = hasSnake ? raw['include_team'] : raw['includeTeam']
+    const isTeamRecent = methodName === 'team_get_recent' || methodName === 'teamGetRecent'
+    if (isTeamRecent && includeTeamVal !== true) {
+        return validationErr(
+            '🛠️ AUTONOMOUS HEALING: team_get_recent only returns team journal entries and does not support that include_team value.',
+            'Use get_recent_entries for personal entries, or search_entries({ include_team: true }) to query both personal and team databases.'
+        )
+    }
+    if (!isTeamRecent && includeTeamVal !== false) {
+        return validationErr(
+            '🛠️ AUTONOMOUS HEALING: get_recent_entries only returns personal journal entries and does not support include_team.',
+            'Use team_get_recent for team entries, or search_entries({ include_team: true }) to query both personal and team databases.'
+        )
+    }
+    const obj = alreadyCloned ? raw : { ...raw }
+    if (hasSnake) Reflect.deleteProperty(obj, 'include_team')
+    if (hasCamel) Reflect.deleteProperty(obj, 'includeTeam')
+    return { obj }
+}
+
 export function applyEntryLinkRecentTagInterceptions(
     methodName: string,
     args: unknown[],
@@ -75,8 +109,12 @@ export function applyEntryLinkRecentTagInterceptions(
                 'To filter by entry_type or tags, use search_entries (or team_search) instead.'
             )
         }
+        const teamRes = handleRecentIncludeTeam(methodName, raw, alreadyCloned)
+        if (teamRes.error !== undefined) return { error: teamRes.error }
+        let obj = teamRes.obj
+        if (obj !== undefined) args[0] = obj
         if (hasAnyKey(raw, ['include_archived', 'includeArchived', 'is_archived', 'isArchived', 'archived', 'cursor', 'keep'])) {
-            const obj = alreadyCloned ? raw : { ...raw }
+            obj ??= alreadyCloned ? raw : { ...raw }
             args[0] = obj
             healIncludeArchivedField(obj)
             coerceRecentCursorToOffset(obj)

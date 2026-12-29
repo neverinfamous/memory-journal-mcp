@@ -67,6 +67,9 @@ import {
     type InFlightRpcEntry,
 } from '../../src/codemode/worker-sandbox-helpers.js'
 import { handleRpcRequest } from '../../src/codemode/worker-rpc-handler.js'
+import { applyEntryLinkRecentTagInterceptions } from '../../src/codemode/normalizers/link-recent-tag-interceptions.js'
+import { GetRecentEntriesSchema } from '../../src/handlers/tools/core/read-schemas.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
 
 describe('Dynamic Audit Remediation (2026-11-26)', () => {
     it('B-L1: normalizes continues/evolves synonyms and rejects from_entry_id with directional guidance', () => {
@@ -1087,6 +1090,67 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
                 'end:2',
             ])
             expect(posted).toHaveLength(4)
+        })
+
+        it('dynamic-audit (2026-12-28): heals recent include_team no-ops and rejects mismatched flags with guidance', () => {
+            const personalNoOp = { limit: 5, include_team: false }
+            const personalRes = applyEntryLinkRecentTagInterceptions('getRecentEntries', [personalNoOp])
+            expect(personalRes.error).toBeUndefined()
+            expect(personalRes.args?.[0]).toEqual({ limit: 5 })
+            expect(Object.hasOwn(personalNoOp, 'include_team')).toBe(true)
+
+            const personalTrue = applyEntryLinkRecentTagInterceptions('getRecentEntries', [
+                { limit: 5, include_team: true },
+            ])
+            expect(personalTrue.error?.['code']).toBe('VALIDATION_ERROR')
+            expect(String(personalTrue.error?.['error'])).toContain('🛠️ AUTONOMOUS HEALING:')
+            expect(String(personalTrue.error?.['suggestion'])).toContain('team_get_recent')
+            expect(String(personalTrue.error?.['suggestion'])).toContain('search_entries')
+
+            const teamNoOp = { limit: 5, include_team: true }
+            const teamRes = applyEntryLinkRecentTagInterceptions('teamGetRecent', [teamNoOp])
+            expect(teamRes.error).toBeUndefined()
+            expect(teamRes.args?.[0]).toEqual({ limit: 5 })
+            expect(Object.hasOwn(teamNoOp, 'include_team')).toBe(true)
+
+            const teamFalse = applyEntryLinkRecentTagInterceptions('teamGetRecent', [
+                { limit: 5, include_team: false },
+            ])
+            expect(teamFalse.error?.['code']).toBe('VALIDATION_ERROR')
+            expect(String(teamFalse.error?.['suggestion'])).toContain('get_recent_entries')
+
+            const conflict = applyEntryLinkRecentTagInterceptions('getRecentEntries', [
+                { limit: 5, include_team: false, includeTeam: true },
+            ])
+            expect(conflict.error?.['code']).toBe('VALIDATION_ERROR')
+
+            for (const badVal of ['true', 1]) {
+                expect(
+                    applyEntryLinkRecentTagInterceptions('getRecentEntries', [{ limit: 5, include_team: badVal }]).error?.['code']
+                ).toBe('VALIDATION_ERROR')
+                expect(
+                    applyEntryLinkRecentTagInterceptions('teamGetRecent', [{ limit: 5, include_team: badVal }]).error?.['code']
+                ).toBe('VALIDATION_ERROR')
+                expect(GetRecentEntriesSchema.safeParse({ limit: 5, include_team: badVal }).success).toBe(false)
+            }
+
+            const parsedDirect = GetRecentEntriesSchema.parse({ limit: 5, include_team: false })
+            expect(parsedDirect.limit).toBe(5)
+            expect(Object.hasOwn(parsedDirect, 'include_team')).toBe(false)
+
+            const parsedDirectCamel = GetRecentEntriesSchema.parse({ limit: 5, includeTeam: false })
+            expect(parsedDirectCamel.limit).toBe(5)
+            expect(Object.hasOwn(parsedDirectCamel, 'includeTeam')).toBe(false)
+
+            expect(GetRecentEntriesSchema.safeParse({ limit: 5, include_team: true }).success).toBe(false)
+            expect(
+                GetRecentEntriesSchema.safeParse({ limit: 5, include_team: false, includeTeam: true }).success
+            ).toBe(false)
+
+            const strictResult = requestContextStorage.run({ agentHealing: false }, () =>
+                GetRecentEntriesSchema.safeParse({ limit: 5, include_team: false })
+            )
+            expect(strictResult.success).toBe(false)
         })
     })
 })

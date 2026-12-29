@@ -168,11 +168,11 @@ export function applyStandardFixes2(file, fixedContent) {
       '',
       '## Step 2: Dynamic Configuration Update & Validation',
       '',
-      '1. Call `update_configuration` directly with `{ use_test_db: true, briefing_graph: false, tool_filter: "full,-admin", briefing_entries: 5 }`.',
+      '1. Call `update_configuration` directly with `{ use_test_db: true, briefing_graph: false, briefing_insights: false, tool_filter: "full,-admin", briefing_entries: 5 }`.',
       '',
       '**Expected Result**:',
       '- `success: true`',
-      '- `updated` contains `tool_filter`, `briefing_entries`, and `briefing_graph`.',
+      '- `updated` contains `tool_filter`, `briefing_entries`, `briefing_graph`, and `briefing_insights`.',
       '- The server emits `notifications/resources/updated` for `memory://briefing` and `notifications/tools/list_changed` / `notifications/resources/list_changed`.',
       '',
       '2. Validate strict Zod & boundary rejections on `update_configuration`:',
@@ -198,7 +198,7 @@ export function applyStandardFixes2(file, fixedContent) {
       '',
       '## Step 5: Restore Baseline Configuration',
       '',
-      '1. Restore the live server back to baseline by calling `update_configuration({ use_test_db: true, briefing_graph: true, tool_filter: "full", briefing_entries: 10 })`.',
+      '1. Restore the live server back to baseline by calling `update_configuration({ use_test_db: true, briefing_graph: true, briefing_insights: true, tool_filter: "full", briefing_entries: 10 })`.',
       '2. Read `memory://health` (`toolFilter.filterString === "full"`, `enabledCount: 117`) and `memory://briefing` (10 entries, graph pivots active), and call `list_projects({ use_test_db: true })` to confirm `-admin` tools are re-enabled.',
       '',
       '---',
@@ -207,11 +207,11 @@ export function applyStandardFixes2(file, fixedContent) {
       '',
       '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
       '',
-      '- `update_configuration` applies `tool_filter`, `briefing_entries`, and `briefing_graph` dynamically and rejects invalid/out-of-range inputs with `VALIDATION_ERROR`',
+      '- `update_configuration` applies `tool_filter`, `briefing_entries`, `briefing_graph`, and `briefing_insights` dynamically and rejects invalid/out-of-range inputs with `VALIDATION_ERROR`',
       '- `memory://briefing` reflects `briefing_entries: 5` and legacy `Graph` row when `briefing_graph: false`',
       '- `memory://health` confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 99`) and excluded admin tools fail with `TOOL_DISABLED`',
       '- Disk persistence and file-watcher hot-reload verified safely (via isolated temp `--config` or `tests/unit/config-and-project-tools.test.ts` + `tests/e2e/config-parsing.spec.ts`, without touching host config files)',
-      '- Baseline configuration (`tool_filter: "full"`, `briefing_graph: true`, `briefing_entries: 10`) restored and verified via `memory://health` (`enabledCount: 117`)'
+      '- Baseline configuration (`tool_filter: "full"`, `briefing_graph: true`, `briefing_insights: true`, `briefing_entries: 10`) restored and verified via `memory://health` (`enabledCount: 117`)'
     ].join('\n');
     fixedContent = fixedContent.replace(/## Verification Requirements[\s\S]*$/, body);
   }

@@ -163,6 +163,20 @@ export function applyCodemodeFixes1(file, fixedContent) {
         /const c2 = await mj\.admin\.config\(\{ briefing_entries: 4 \}\)/g,
         'const c2 = await mj.admin.config({ briefing_entries: 10 })'
       );
+    const fullAccessNote = '> [!NOTE]\n> `mj.admin.config(...)` aliases to `update_configuration`, which requires `--codemode-internal-full-access` inside `mj_execute_code`: expect `success === true` when enabled, and structured `PERMISSION_DENIED` referencing `update_configuration` when disabled.';
+    const configAliasLine = "  configAlias: (c1.success === true && c2.success === true) || (c1.code === 'PERMISSION_DENIED' && c2.code === 'PERMISSION_DENIED' && c1.error?.includes('update_configuration') === true && c2.error?.includes('update_configuration') === true),";
+    if (!fixedContent.includes('--codemode-internal-full-access')) {
+      fixedContent = fixedContent.replace(
+        '### 31.2 Method Aliases & read_query Wrapper\n\n```javascript',
+        `### 31.2 Method Aliases & read_query Wrapper\n\n${fullAccessNote}\n\n\`\`\`javascript`
+      );
+    } else {
+      fixedContent = fixedContent.replace(
+        /> \[!NOTE\]\n> `mj\.admin\.config\(\.\.\.\)` aliases to `update_configuration`[^\n]*/,
+        fullAccessNote
+      );
+    }
+    fixedContent = fixedContent.replace(/ {2}configAlias:[^\n]+/, configAliasLine);
   }
   if (file === 'test-cm-hallucination-smoothing-part-2.md') {
     fixedContent = fixedContent.replace(

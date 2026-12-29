@@ -84,6 +84,9 @@ return {
 
 ### 31.2 Method Aliases & read_query Wrapper
 
+> [!NOTE]
+> `mj.admin.config(...)` aliases to `update_configuration`, which requires `--codemode-internal-full-access` inside `mj_execute_code`: expect `success === true` when enabled, and structured `PERMISSION_DENIED` referencing `update_configuration` when disabled.
+
 ```javascript
 // Test code:
 
@@ -110,7 +113,7 @@ const readQ2 = await mj.search.read_query({ workspace_id: "test-ws", query: 'His
 await mj.admin.deleteEntry({ entry_id: entry.id, permanent: true })
 
 return {
-  configAlias: c1.success && c2.success,
+  configAlias: (c1.success === true && c2.success === true) || (c1.code === 'PERMISSION_DENIED' && c2.code === 'PERMISSION_DENIED' && c1.error?.includes('update_configuration') === true && c2.error?.includes('update_configuration') === true),
   historyAlias: history.history?.length > 0,
   teamRoleAlias: role.success,
   teamAliasesAlias: aliases.success,

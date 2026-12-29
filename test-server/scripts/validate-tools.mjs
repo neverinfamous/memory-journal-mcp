@@ -253,15 +253,9 @@ const standardWorkflowOk = checkWorkflowParity(
     'test-server/standard',
     'standard'
 )
-const codemodeWorkflowOk = checkWorkflowParity(
-    [
-        'test-server/codemode/coordinator-workflow-part-1.md',
-        'test-server/codemode/coordinator-workflow-part-2.md',
-        'test-server/codemode/coordinator-workflow-part-3.md',
-    ],
-    'test-server/codemode',
-    'codemode'
-)
+const codemodeWorkflowParts = [...readFileSync(join(projectDir, 'test-server/codemode/coordinator-workflow.md'), 'utf8').matchAll(/^-\s+\[Part\s+\d+:[^(]*\(\d+-\d+\)\]\((coordinator-workflow-part-\d+\.md)\)/gm)].map((m) => `test-server/codemode/${m[1]}`)
+if (codemodeWorkflowParts.length === 0) console.error('No part links found in test-server/codemode/coordinator-workflow.md')
+const codemodeWorkflowOk = codemodeWorkflowParts.length > 0 && checkWorkflowParity(codemodeWorkflowParts, 'test-server/codemode', 'codemode')
 const usabilityWorkflowOk = checkWorkflowParity(
     ['test-server/usability/coordinator-workflow.md'],
     'test-server/usability',
