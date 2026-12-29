@@ -28,10 +28,21 @@ function matchesSensitiveFlagName(flagName: string): boolean {
 
 /** Returns true when `token` is a standalone sensitive CLI flag whose next element is a secret value. */
 export function isSensitiveCliFlagToken(token: unknown): boolean {
-    return typeof token === 'string' && !token.includes('=') && matchesSensitiveFlagName(token)
+    return (
+        typeof token === 'string' &&
+        token.length > 0 &&
+        token.length <= MAX_CLI_FLAG_NAME_LENGTH &&
+        !token.includes('=') &&
+        matchesSensitiveFlagName(token)
+    )
 }
 
-/** Scrubs an array of audit args, redacting adjacent values after sensitive CLI flags and multiline `=` values. */
+/**
+ * Scrubs an array of audit args: redacts all inline `flag=value` strings (single-line and multiline)
+ * whose name matches a sensitive CLI flag, preserves `redactNext` across consecutive standalone
+ * sensitive flags (resetting on inline `flag=value`, non-flag values, or getter throws), and
+ * appends `...[+N more]` when truncated at `maxItems`.
+ */
 export function scrubCliArgArray(
     items: readonly unknown[],
     maxItems: number,
@@ -49,20 +60,30 @@ export function scrubCliArgArray(
             redactNext = false
             continue
         }
+        const eqIdx = typeof el === 'string' ? el.indexOf('=') : -1
+        if (
+            typeof el === 'string' &&
+            eqIdx !== -1 &&
+            eqIdx <= MAX_CLI_FLAG_NAME_LENGTH &&
+            matchesSensitiveFlagName(el.slice(0, eqIdx))
+        ) {
+            out.push(`${el.slice(0, eqIdx + 1)}[REDACTED]`)
+            redactNext = false
+            continue
+        }
+        const isStandaloneSensitiveFlag =
+            typeof el === 'string' && eqIdx === -1 && matchesSensitiveFlagName(el)
         if (redactNext) {
+            if (isStandaloneSensitiveFlag) {
+                out.push(scrubItem(el))
+                continue
+            }
             out.push('[REDACTED]')
             redactNext = false
             continue
         }
-        if (typeof el === 'string') {
-            const eqIdx = el.indexOf('=')
-            if (eqIdx !== -1 && matchesSensitiveFlagName(el.slice(0, eqIdx))) {
-                out.push(`${el.slice(0, eqIdx + 1)}[REDACTED]`)
-                continue
-            }
-        }
         out.push(scrubItem(el))
-        redactNext = isSensitiveCliFlagToken(el)
+        redactNext = isStandaloneSensitiveFlag
     }
     if (items.length > maxItems) {
         out.push(`...[+${String(items.length - maxItems)} more]`)
@@ -317,13 +338,17 @@ export function estimateOperationResultTokens(result: unknown, name: string): nu
             if (fastTokens !== undefined) return fastTokens
             return estimatePayloadTokens(result)
         } catch (serializeError) {
+            let errorMessage: string
+            try {
+                errorMessage =
+                    serializeError instanceof Error ? serializeError.message : String(serializeError)
+            } catch {
+                errorMessage = '[Unserializable error]'
+            }
             logger.debug('Token estimate skipped: result is not serializable', {
                 module: 'Audit',
                 tool: scrubBoundedLogString(name, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
-                error: scrubBoundedLogString(
-                    serializeError instanceof Error ? serializeError.message : String(serializeError),
-                    sanitizeErrorForLogging
-                ),
+                error: scrubBoundedLogString(errorMessage, sanitizeErrorForLogging),
             })
             return undefined
         }
