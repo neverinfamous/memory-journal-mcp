@@ -229,6 +229,14 @@ const OPTIONAL_QUERY_SEARCH_FIELDS = [
     'validation_status',
     'include_highlights',
     'include_neighbors',
+    'issue_number',
+    'pr_number',
+    'pr_status',
+    'workflow_run_id',
+    'include_facets',
+    'fts_weight',
+    'semantic_weight',
+    'exact_match',
 ] as const
 
 const QUERY_SEARCH_CAMEL_ALIASES: readonly (readonly [string, string])[] = [
@@ -255,6 +263,14 @@ const QUERY_SEARCH_CAMEL_ALIASES: readonly (readonly [string, string])[] = [
     ['validationStatus', 'validation_status'],
     ['includeHighlights', 'include_highlights'],
     ['includeNeighbors', 'include_neighbors'],
+    ['issueNumber', 'issue_number'],
+    ['prNumber', 'pr_number'],
+    ['prStatus', 'pr_status'],
+    ['workflowRunId', 'workflow_run_id'],
+    ['includeFacets', 'include_facets'],
+    ['ftsWeight', 'fts_weight'],
+    ['semanticWeight', 'semantic_weight'],
+    ['exactMatch', 'exact_match'],
 ]
 
 /** Forwards supported `searchEntries` filters and explicit `limit` onto a synthesized query payload. */

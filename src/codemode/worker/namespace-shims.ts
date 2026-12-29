@@ -3,6 +3,7 @@
  * delegating tool wrappers, and `context` proxy fallbacks.
  */
 
+import { toSnakeCaseKey } from '../../utils/snake-case-key.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { wrapResult } from '../worker-result-proxy.js'
 import { JOURNAL_TABLES, getSchemaHelp, listJournalTables } from '../api/schema-help.js'
@@ -332,7 +333,7 @@ function createContextGetFn(
         if (typeof key !== 'string') {
             return Promise.resolve(wrapResult(target))
         }
-        const snakeKey = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
+        const snakeKey = toSnakeCaseKey(key)
         if (Object.hasOwn(target, key)) return Promise.resolve(wrapResult(target[key]))
         if (snakeKey !== key && Object.hasOwn(target, snakeKey)) {
             return Promise.resolve(wrapResult(target[snakeKey]))
@@ -382,7 +383,7 @@ function resolveContextProxyProp(
     }
     // [INVARIANT]: Outer MCP parameter normalization converts camelCase keys inside `context`
     // into snake_case; fall back transparently so `context.myKey` resolves `target.my_key`.
-    const snakeProp = prop.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
+    const snakeProp = toSnakeCaseKey(prop)
     if (snakeProp !== prop && Object.hasOwn(target, snakeProp)) {
         return target[snakeProp]
     }

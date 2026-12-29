@@ -2,6 +2,7 @@
  * Root `mj.*` Proxy `get` trap helpers.
  */
 
+import { toSnakeCaseKey } from '../../utils/snake-case-key.js'
 import { METHOD_ALIASES } from '../api-constants.js'
 import {
     API_GROUP_METHODS,
@@ -102,16 +103,14 @@ function resolveStaticRootAlias(
 
 function resolveDynamicMethodAlias(ctx: ApiRootTrapContext, prop: string): unknown {
     const isExplicitTeamProp = prop.startsWith('team_') || /^team[A-Z]/.test(prop)
-    const snakeKey = /[A-Z]/.test(prop)
-        ? prop.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
-        : prop
+    const snakeKey = toSnakeCaseKey(prop)
 
     for (const [g, groupAliases] of Object.entries(METHOD_ALIASES)) {
         if (g === 'team' && !isExplicitTeamProp) continue
         if (groupAliases !== undefined && Object.hasOwn(groupAliases, prop)) {
             const canonicalCamel = groupAliases[prop]
             if (canonicalCamel === undefined) continue
-            const canonicalSnake = canonicalCamel.replace(/[A-Z]/g, (l) => `_${l.toLowerCase()}`)
+            const canonicalSnake = toSnakeCaseKey(canonicalCamel)
             if (Object.hasOwn(ctx.methods, g) && ctx.methods[g]?.includes(canonicalSnake) === true) {
                 return ctx.createMethodProxyFn(g, canonicalSnake)
             }
@@ -178,9 +177,7 @@ export function resolveFallbackSchema(
             return groupSchemas[resolvedKey]
         }
     }
-    const snakeKey = /[A-Z]/.test(resolvedKey)
-        ? resolvedKey.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
-        : resolvedKey
+    const snakeKey = toSnakeCaseKey(resolvedKey)
     if (
         groupSchemas !== undefined &&
         Object.hasOwn(groupSchemas, snakeKey) &&

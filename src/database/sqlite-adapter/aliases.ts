@@ -146,7 +146,7 @@ export class AliasManager {
             if (clauses.length > 0) {
                 query += ` WHERE ${clauses.join(' AND ')}`
             }
-            query += ` ORDER BY canonical_author ASC, alias ASC`
+            query += ` ORDER BY canonical_author ASC, alias ASC, id ASC`
 
             const nativeDb = this.db.getNativeDb?.()
             if (nativeDb !== undefined) {

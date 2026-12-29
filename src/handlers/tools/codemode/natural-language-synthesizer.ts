@@ -83,15 +83,15 @@ export function parseProjectNumberField(
     primary: Record<string, unknown>,
     secondary: Record<string, unknown>
 ): number | string | undefined {
-    const raw =
-        firstNonBlankAlias(primary, secondary, [
-            'project_number',
-            'projectNumber',
-            'project_id',
-            'projectId',
-            'project_name',
-            'projectName',
-        ]) ?? firstNonBlankAlias(primary, secondary, ['project'])
+    const raw = firstNonBlankAlias(primary, secondary, [
+        'project_number',
+        'projectNumber',
+        'project_id',
+        'projectId',
+        'project_name',
+        'projectName',
+        'project',
+    ])
     if (typeof raw === 'number') {
         if (Number.isSafeInteger(raw) && raw > 0) return raw
         return Number.isFinite(raw) ? raw : String(raw)
@@ -206,10 +206,7 @@ export function parsePositiveEntryId(
     entryObj: Record<string, unknown>,
     rawObj: Record<string, unknown>
 ): number | string | undefined {
-    const rawEntryId =
-        firstNonBlankAlias(entryObj, rawObj, ['entry_id']) ??
-        firstNonBlankAlias(entryObj, rawObj, ['entryId']) ??
-        firstNonBlankAlias(entryObj, rawObj, ['id'])
+    const rawEntryId = firstNonBlankAlias(entryObj, rawObj, ['entry_id', 'entryId', 'id'])
     if (rawEntryId === undefined) {
         for (const src of [entryObj, rawObj]) {
             for (const k of ['entry_id', 'entryId', 'id'] as const) {
@@ -260,12 +257,12 @@ function buildSynthesizedEntryPayload(
     )
     const sessVal = getNonEmptyString(entryObj, rawObj, ['session_id', 'sessionId'])
     const trustVal = normalizeUnitScore(
-        entryObj['trust'] ?? rawObj['trust'] ?? entryObj['trust_score'] ?? rawObj['trust_score'] ??
-        entryObj['trustScore'] ?? rawObj['trustScore'] ?? entryObj['confidence'] ?? rawObj['confidence']
+        entryObj['trust'] ?? entryObj['trust_score'] ?? entryObj['trustScore'] ?? entryObj['confidence'] ??
+        rawObj['trust'] ?? rawObj['trust_score'] ?? rawObj['trustScore'] ?? rawObj['confidence']
     )
     const impactVal = normalizeUnitScore(
-        entryObj['impact'] ?? rawObj['impact'] ?? entryObj['impact_score'] ?? rawObj['impact_score'] ??
-        entryObj['impactScore'] ?? rawObj['impactScore']
+        entryObj['impact'] ?? entryObj['impact_score'] ?? entryObj['impactScore'] ??
+        rawObj['impact'] ?? rawObj['impact_score'] ?? rawObj['impactScore']
     )
     const valStatus = normalizeValidation(getNonEmptyString(entryObj, rawObj, ['validation_status', 'validation', 'validationStatus']))
     const targetWsVal = getNonEmptyString(entryObj, rawObj, ['target_workspace_id', 'targetWorkspaceId'])
@@ -274,6 +271,12 @@ function buildSynthesizedEntryPayload(
     for (const k of ['component', 'changes', 'pr_link', 'pr_url', 'issue_link', 'issue_url', 'details', 'notes', 'learned_context', 'group_name']) {
         if (entryObj[k] !== undefined) extraContext[k] = entryObj[k]
         else if (rawObj[k] !== undefined) extraContext[k] = rawObj[k]
+    }
+    if (extraContext['learned_context'] === undefined && learnedVal !== undefined) {
+        extraContext['learned_context'] = learnedVal
+    }
+    if (extraContext['group_name'] === undefined && groupNameVal !== undefined) {
+        extraContext['group_name'] = groupNameVal
     }
     const rawAutoContext =
         entryObj['auto_context'] !== undefined
@@ -374,7 +377,18 @@ export function synthesizeNaturalLanguageOrEntryPayload(executionCode: string, i
 
     const entryKeys = isFlatCall ? ENTRY_KEYS : NESTED_ENTRY_KEYS
     const hasEntryFields = entryKeys.some((k) => entryObj[k] !== undefined || (!isFlatCall && rawObj[k] !== undefined))
-    const learnedVal = getNonEmptyString(entryObj, rawObj, ['learned_context', 'learnedContext', 'lesson', 'insight', 'knowledge', 'rule'])
+    const learnedVal = getNonEmptyString(entryObj, rawObj, [
+        'learned_context',
+        'learnedContext',
+        'lesson',
+        'insight',
+        'knowledge',
+        'rule',
+        'learning',
+        'takeaway',
+        'finding',
+        'discovery',
+    ])
     if (
         hasStructuredDiscriminator(entryObj) ||
         hasStructuredDiscriminator(rawObj) ||

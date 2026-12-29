@@ -13,6 +13,8 @@ export function getNonEmptyString(
     for (const k of keys) {
         const pv = primary[k]
         if (typeof pv === 'string' && pv.trim().length > 0) return pv
+    }
+    for (const k of keys) {
         const sv = secondary[k]
         if (typeof sv === 'string' && sv.trim().length > 0) return sv
     }

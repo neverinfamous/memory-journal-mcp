@@ -83,7 +83,7 @@ export class JournalApi {
         this.registryOpsConfig = registryOpsConfig
         this.hasDispatcher = dispatcher !== undefined
         this.healingEnabled = healingEnabled
-        this.toolsKey = `${healingEnabled ? '1' : '0'}:${computeToolsCacheKey(tools)}`
+        this.toolsKey = `${healingEnabled ? '1' : '0'}:${this.hasDispatcher ? '1' : '0'}:${computeToolsCacheKey(tools)}`
         this.toolsByGroup = new Map()
         for (const tool of tools) {
             if (tool.group === 'codemode') continue
@@ -305,7 +305,7 @@ export function getCachedSandboxSchemas(
     tools: ToolDefinition[],
     healingEnabled = true
 ): Record<string, Record<string, string>> {
-    const key = `${healingEnabled ? '1' : '0'}:${computeToolsCacheKey(tools)}`
+    const key = `${healingEnabled ? '1' : '0'}:0:${computeToolsCacheKey(tools)}`
     const cached = SANDBOX_SCHEMAS_CACHE.get(key)
     if (cached !== undefined) {
         SANDBOX_SCHEMAS_CACHE.delete(key)

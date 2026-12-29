@@ -23,7 +23,10 @@ type JoseNamespace = typeof JoseModule
 let joseModulePromise: Promise<JoseNamespace> | null = null
 
 async function loadJose(): Promise<JoseNamespace> {
-    joseModulePromise ??= import('jose')
+    joseModulePromise ??= import('jose').catch((err: unknown) => {
+        joseModulePromise = null
+        throw err
+    })
     return joseModulePromise
 }
 
