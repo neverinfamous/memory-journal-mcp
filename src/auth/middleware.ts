@@ -299,8 +299,8 @@ export function requireToolScope(toolName: string): RequestHandler {
             return
         }
 
-        // Use scope hierarchy for tool access check
         const requiredScope = getRequiredScope(toolName)
+        // Use scope hierarchy for tool access check
         const hasAccess = checkScope(authReq.auth.scopes, requiredScope)
 
         if (!hasAccess) {

@@ -221,6 +221,7 @@ export class EntriesManager {
                 excludeTags,
             })
         }
+        // [INVARIANT] Coerce `sortBy === 'blended'` (requires FTS rank) to `'importance'` when `isPersonal === undefined`.
         const recentSortBy: SortBy = sortBy === 'blended' ? 'importance' : (sortBy ?? 'timestamp')
         return getRecentEntriesQuery(
             this.sharedContext,

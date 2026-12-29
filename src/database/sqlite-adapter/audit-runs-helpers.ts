@@ -33,6 +33,7 @@ export function normalizeOptionalAuditModel(raw: string | null | undefined): str
     return trimmed
 }
 
+/** [BOUNDARY] `prefixes` must be pre-normalized (forward slashes, no trailing `/`); `scopePaths` are normalized internally. */
 export function rowCoversAllPrefixes(scopePaths: readonly string[], prefixes: readonly string[]): boolean {
     let hasWildcard = false
     const normalized: string[] = []

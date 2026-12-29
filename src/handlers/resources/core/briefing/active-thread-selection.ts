@@ -38,6 +38,7 @@ function isProvenanceParenSegment(rawSegment: string, workspaceLower: string): b
         .trim()
     if (cleaned === '') return false
     if (PROVENANCE_SEGMENT_SET.has(cleaned)) return true
+    // [INVARIANT] Operates on pre-masked tokens from `maskDedupDigitsAndHex` (digits/SHAs collapsed to `#`); do not add raw literals.
     if (cleaned === '#-#-#-audit-pass#') return true
     return workspaceLower !== '' && workspaceLower !== 'default' && cleaned === workspaceLower
 }

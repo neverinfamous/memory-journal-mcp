@@ -8,6 +8,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const REPO_ROOT = join(__dirname, '..');
 
+// [SIDE-EFFECT] Parsed `.env` entries overwrite existing `process.env` keys; `DD_API_KEY/u` is appended to `WSLENV` for WSL2 propagation.
 const secretsEnvPath = process.env.SECRETS_ENV_PATH || join(REPO_ROOT, '.env');
 if (fs.existsSync(secretsEnvPath)) {
     const envConfig = fs.readFileSync(secretsEnvPath, 'utf-8');

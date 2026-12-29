@@ -146,7 +146,7 @@ export async function callToolAndParse(
     const content = response.content as Array<{ type: string; text?: string }>
     expect(content.length).toBeGreaterThan(0)
 
-    // MCP SDK may support unknown fields or ignore them. Check if attached natively:
+    // Prefer structuredContent when populated by the server; otherwise parse JSON from the first text block.
     let payload: Record<string, unknown>
     if ('structuredContent' in response && response.structuredContent) {
         payload = response.structuredContent as Record<string, unknown>

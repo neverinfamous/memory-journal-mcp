@@ -232,6 +232,7 @@ export async function initConfigAndStartupJobs(params: {
     return { configManager, effectiveOptions }
 }
 
+// [BOUNDARY] Fails closed (throws) on HTTP transport without explicit ALLOWED_IO_ROOTS; stdio defaults to [] (no FS access) with a warning.
 export function resolveFinalAllowedIoRoots(options: ServerOptions): string[] {
     let finalAllowedIoRoots = options.allowedIoRoots
     if (!finalAllowedIoRoots) {

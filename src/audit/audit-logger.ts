@@ -142,8 +142,8 @@ export class AuditLogger {
     }
 
     /**
-     * Flush the buffer to disk.
-     * Safe to call concurrently — serialises via `this.flushQueue` Promise chain.
+     * Flush the buffer to disk (serialised via `this.flushQueue`).
+     * [INVARIANT] Rotates before buffer swap; ENOENT resets dir/size caches; failures are captured in `this.flushError` (surfaced only by `close()`) and lines are re-prepended with a 5,000-entry drop cap.
      */
     async flush(): Promise<void> {
         if (this.flushTimer !== null) {
@@ -225,6 +225,7 @@ export class AuditLogger {
 
     /**
      * Gracefully close the logger — flush remaining entries and stop the timer.
+     * [SIDE-EFFECT] Consumes and rethrows any recorded `this.flushError` after `flush()`.
      */
     async close(): Promise<void> {
         this.closed = true

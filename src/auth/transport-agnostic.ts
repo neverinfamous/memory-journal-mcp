@@ -113,7 +113,7 @@ export async function validateAuth(
 
 /**
  * Format an OAuth error for HTTP response.
- * Transport-agnostic — returns status and body without Express dependency.
+ * [BOUNDARY] Transport-agnostic (no Express dependency); masks `error.message` for `httpStatus >= 500` and non-OAuth errors so internal details never leak.
  */
 export function formatOAuthError(error: unknown): {
     status: number

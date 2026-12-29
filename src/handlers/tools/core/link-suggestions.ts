@@ -251,7 +251,7 @@ async function appendSemanticLinkSuggestions(params: {
 }
 
 /**
- * Compute deterministic heuristic relationship candidates synchronously (same-session -> shared file anchors).
+ * [INVARIANT] Priority: same-session -> shared-anchor (deduped via seenIds seeded with entryId; shared-anchor skipped only on explicit `hasAnchors === false`).
  */
 export function computeDeterministicSuggestedLinks(params: {
     db: IDatabaseAdapter

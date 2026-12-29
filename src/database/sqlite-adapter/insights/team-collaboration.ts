@@ -104,7 +104,7 @@ interface CollabScope {
     projectNumber: number | undefined
 }
 
-/** [INTENT] Build `AND alias.workspace_id = ? AND alias.project_number = ?` fragments for a scope. */
+/** [INVARIANT] Non-positive or non-safe-integer `projectNumber` emits `AND 1 = 0` to fail closed rather than broadening query scope. */
 function scopeClause(alias: string, scope: CollabScope): { sql: string; params: unknown[] } {
     let sql = ''
     const params: unknown[] = []

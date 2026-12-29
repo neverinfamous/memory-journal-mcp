@@ -21,6 +21,7 @@ export interface SyncBriefingCache {
     expiresAt?: number
 }
 
+// [INVARIANT] Network transports expire cached briefing config after NETWORK_BRIEFING_CACHE_TTL_MS (1s); unfrozen projectRegistry always bypasses cache.
 export function syncBriefingConfigIfNeeded(
     context: ServerContext,
     options: ServerOptions,

@@ -99,6 +99,7 @@ function synthesizeContextEntryCall(
         : oversizedContextFailure()
 }
 
+// [BOUNDARY] Runs resolveNestedControlFlags fail-closed before dispatch; raw inputs and synthesized JS are capped at 50 KiB.
 export function recoverFromContextField(
     ctxVal: unknown,
     outerParams?: Record<string, unknown>,

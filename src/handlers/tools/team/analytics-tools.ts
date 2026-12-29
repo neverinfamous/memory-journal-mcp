@@ -42,6 +42,7 @@ function executeTeamGetStatistics(
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
     const alignedProject =
         resolveTeamProjectNumber(context, wsId, project_number, workspace_id) ?? undefined
+    // [BOUNDARY] Enforce project_number isolation whenever workspace_id is '*' or a registry is active to prevent cross-tenant stats reads.
     if ((wsId === '*' || hasActiveRegistry) && alignedProject === undefined) {
         return missingTeamProjectNumberError(
             'Missing project_number. Cross-tenant statistics without project_number are not allowed.'
@@ -98,6 +99,7 @@ function executeTeamGetCrossProjectInsights(
     const alignedProject =
         resolveTeamProjectNumber(context, wsId, input.project_number, input.workspace_id) ??
         undefined
+    // [BOUNDARY] Enforce project_number isolation whenever workspace_id is '*' or a registry is active to prevent cross-tenant cross-project insight reads.
     if ((wsId === '*' || hasActiveRegistry) && alignedProject === undefined) {
         return missingTeamProjectNumberError(
             'Missing project_number. Cross-tenant cross-project insights without project_number are not allowed.'

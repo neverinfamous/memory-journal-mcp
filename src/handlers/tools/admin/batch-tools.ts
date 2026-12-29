@@ -304,7 +304,7 @@ export function getBatchTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'batch_delete_entries',
             title: 'Batch Delete Entries',
-            description: 'Delete multiple existing journal entries in a single transaction. Max 50 per batch.',
+            description: 'Delete multiple existing journal entries (single transaction when scoped; sequential per workspace when unscoped). Max 50 per batch.',
             group: 'admin',
             inputSchema: BatchDeleteEntriesSchemaMcp,
             outputSchema: BatchDeleteEntriesOutputSchema,

@@ -411,7 +411,7 @@ async function executeInterceptedToolCall(
         if (limitErr !== undefined) return limitErr
 
         // [INVARIANT] Enforce pre-heal blocks before `healIncomingToolCallParams`, then re-check
-        // `enforceBlockedRegisteredTool` if healing rewrote `params.name` to prevent filter/RBAC bypass.
+        // `enforceBlockedRegisteredTool` if healing rewrote `params.name` or `isArgumentSensitiveBlockedTool(preHealName)` is true to prevent filter/RBAC bypass.
         const preHealName = params?.name
         const preHealAlias = healingEnabled ? resolveToolNameAlias(preHealName) : undefined
         const preBlocked = enforcePreHealToolBlocks(

@@ -203,6 +203,7 @@ export function expandFuzzyQuery(query: string, vocabulary: string[], autoCorrec
         
         if (matches.length > 0) {
             const bestMatch = matches[0]
+            // [INVARIANT] Auto-correct only distance-1 matches; distance-2 matches are surfaced as suggestions only.
             if (bestMatch && autoCorrect && bestMatch.distance <= 1) {
                 newTokens.push(bestMatch.match)
                 queryCorrected = true

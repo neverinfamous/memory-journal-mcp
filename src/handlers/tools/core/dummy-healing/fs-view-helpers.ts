@@ -65,7 +65,7 @@ const FILE_TOO_LARGE_ERROR = {
 const MAX_VIEW_FILE_BYTES = 2 * 1024 * 1024
 
 /**
- * Read a bounded regular file for dummy-healing `view_file` fallbacks.
+ * [BOUNDARY] Enforces `stat.isFile()`, dual size cap (`stat.size` + `readAllBytesBounded` + 1 against TOCTOU growth), and unconditional handle close.
  */
 export async function readSafeViewFile(
     resolved: string,

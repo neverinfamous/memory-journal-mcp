@@ -161,6 +161,7 @@ function parseUpdate(cleanSql: string, args: unknown[]): ParsedSql {
     if (!bindRes.ok || !parseUpdateSetLiterals(cleanSql, setFields)) return UNMAPPED
 
     const payload: Record<string, unknown> = { ...setFields }
+    // [INVARIANT] Move `SET workspace_id = ...` to `target_workspace_id` so destination moves never collide with source `WHERE workspace_id`.
     if (typeof payload['workspace_id'] === 'string' && payload['workspace_id'] !== '') {
         payload['target_workspace_id'] ??= payload['workspace_id']
         Reflect.deleteProperty(payload, 'workspace_id')

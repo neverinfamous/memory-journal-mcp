@@ -318,7 +318,7 @@ export class ConfigResolver {
     }
 
     /**
-     * Helper to resolve a required numeric value
+     * Resolve a required safe integer configuration value with optional inclusive min/max bounds.
      */
     public resolveIntRequired(
         cliKey: string,
@@ -358,7 +358,9 @@ export class ConfigResolver {
     }
 
     /**
-     * Helper to resolve an optional numeric value (supports floats)
+     * Helper to resolve an optional numeric value (supports floats).
+     * [INVARIANT] Explicit blank CLI flags or config-file strings throw `ConfigurationError`
+     * instead of silently falling back to defaults.
      */
     public resolveNumber(
         cliKey: string,

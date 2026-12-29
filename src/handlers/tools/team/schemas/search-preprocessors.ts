@@ -152,7 +152,7 @@ function normalizeAliasGroup(
     target[canonicalKey] = firstVal
 }
 
-/** Preprocessor for TeamLinkEntriesSchema & TeamLinkEntriesSchemaMcp: normalizes aliases while preserving conflicting or unknown keys for .strict(). */
+/** Preprocessor for TeamLinkEntriesSchema & TeamLinkEntriesSchemaMcp (`.loose()` passes conflicting/unknown keys through so downstream strict handler parsing fails closed). */
 export function preprocessTeamLinkEntries(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val

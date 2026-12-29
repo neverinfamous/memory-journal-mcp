@@ -62,7 +62,7 @@ export function isEntryLiveForVectorUpsert(
 
 /**
  * Filter a batch of computed vectors against concurrent tombstones and live SQLite rows
- * using PK-only `getActiveEntryIds` when available (falling back to `getEntriesByIds`/`getEntryById`).
+ * [BOUNDARY] The final unfiltered `return remaining` fallback exists solely for minimal mock adapters lacking live-entry lookup methods.
  */
 export function filterLiveVectorsForUpsert(
     dbAdapter: IDatabaseAdapter,

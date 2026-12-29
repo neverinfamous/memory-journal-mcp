@@ -81,6 +81,7 @@ interface ResourceRegistrationMeta {
     _meta?: Record<string, unknown>
 }
 
+// [INTENT] Maps cacheScope 'none' -> ttlMs: 0 and 'global' -> 'public' (else 'private') for MCP cacheHint while preserving raw annotation fields in _meta.
 function buildResourceRegistrationMeta(
     resDef: ResourceDefinition,
     mimeType: string

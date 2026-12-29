@@ -279,7 +279,7 @@ const READONLY_REGISTRATION_EXEMPT = new Set<string>(ALWAYS_ENABLED_TOOLS)
 const READONLY_FILTER_OPS = { applyInclude, applyExclude }
 
 /**
- * True when the active filter enforces read-only mode (via `readonly` or `-write`
+ * True when the active filter enforces read-only mode (via `readonly`, `+readonly`, or `-write`
  * without a subsequent `-readonly`, `+write`, or `write` override).
  */
 export function isReadonlyMetaActive(raw: string | undefined): boolean {

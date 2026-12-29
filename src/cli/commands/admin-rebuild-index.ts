@@ -15,6 +15,7 @@ import { formatCliError, writeCliResult } from './cli-output.js'
 
 type CliAdminServerOptions = Awaited<ReturnType<typeof getDb>>['serverOptions']
 
+// [INVARIANT] `--all-workspaces` forbids concrete `--workspace` and `--default-project`; scope validation runs before opening SQLite.
 function resolveCliRebuildScope(
     options: z.infer<typeof adminRebuildIndexOptionsSchema>,
     serverOptions: CliAdminServerOptions

@@ -69,6 +69,7 @@ function executeTeamAddMember(
     const input = TeamAddMemberSchema.parse(params)
     const caller = getCallerIdentity()
 
+    // [INVARIANT] Check author aliases across '*' before adding a member so aliases cannot shadow RBAC membership entries.
     if (typeof teamDb.listAuthorAliases === 'function') {
         const aliases = teamDb.listAuthorAliases(undefined, '*')
         const conflictingAlias = aliases.find(

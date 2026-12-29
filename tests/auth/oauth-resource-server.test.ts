@@ -144,17 +144,22 @@ describe('OAuthResourceServer', () => {
     })
 
     describe('isScopeSupported', () => {
-        it('should return true for base scopes', () => {
+        it('should return true only for valid base scopes configured in scopesSupported', () => {
             const server = new OAuthResourceServer(config)
             expect(server.isScopeSupported('read')).toBe(true)
             expect(server.isScopeSupported('write')).toBe(true)
             expect(server.isScopeSupported('admin')).toBe(true)
-            expect(server.isScopeSupported('full')).toBe(true)
+            expect(server.isScopeSupported('full')).toBe(false)
         })
 
-        it('should return false for unsupported scopes', () => {
-            const server = new OAuthResourceServer(config)
+        it('should return false for unsupported or non-base scopes', () => {
+            const server = new OAuthResourceServer({
+                ...config,
+                scopesSupported: ['read', 'custom_scope'],
+            })
             expect(server.isScopeSupported('unknown')).toBe(false)
+            expect(server.isScopeSupported('custom_scope')).toBe(false)
+            expect(server.isScopeSupported('write')).toBe(false)
         })
     })
 

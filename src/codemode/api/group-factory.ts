@@ -139,7 +139,7 @@ function invokeGroupToolMethod(
  * @param dispatcher - Optional dispatch gate; when provided, calls go
  *   through the injected secure dispatcher gate (`secure-dispatcher.ts`) rather
  *   than `tool.handler()` for full middleware enforcement.
- * @param healingEnabled - Whether agent-healing method aliases and error hints are enabled.
+ * @param healingEnabled - Whether agent-healing parameter normalization (`normalizeParams`) and `METHOD_ALIASES` are enabled.
  */
 export function createGroupApi(
     groupName: string,

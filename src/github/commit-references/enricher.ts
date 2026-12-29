@@ -141,6 +141,7 @@ export async function enrichCommits(
     commitHashes: string[],
     github?: GitHubIntegration
 ): Promise<EnrichedCommit[]> {
+    // [INVARIANT] `--no-optional-locks` and `core.fsmonitor=false` keep read-only enrichment probes from taking `.git/index.lock` or running repo hooks.
     // simple-git sets windowsHide: true internally; spawnOptions only accepts uid/gid.
     const gitOptions: Partial<SimpleGitOptions> = {
         baseDir: workingDir,

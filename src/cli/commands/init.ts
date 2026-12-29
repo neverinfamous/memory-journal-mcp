@@ -61,6 +61,7 @@ function removeTempFileBestEffort(tmpPath: string): void {
     }
 }
 
+// [SIDE-EFFECT] Re-validates target safety before creating the O_EXCL temp file and before renameSync; preserves POSIX mode and cleans up temp on error.
 function writeAtomicRegularFileSync(
     targetPath: string,
     content: string,

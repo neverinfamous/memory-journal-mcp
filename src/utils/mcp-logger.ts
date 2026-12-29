@@ -286,7 +286,7 @@ export class McpLogger {
         return formatted
     }
 
-    /** Send log message via MCP protocol (when connected) and write to stderr. */
+    /** [SIDE-EFFECT] Writes sanitized output to stderr (never stdout), best-effort dispatches `notifications/message`, and scrubs secrets/ANSI/newlines. */
     log(level: McpLogLevel, loggerName: string, data: LogData): void {
         if (!this.shouldLog(level)) return
 

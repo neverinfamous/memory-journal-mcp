@@ -149,6 +149,7 @@ export const GetConsolidationPlanOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
+// [BOUNDARY] Nonce-fences all DB-derived strings before egress; `nonPrimaryTypes.byType` uses a null-prototype map summing counts if keys collapse.
 function fenceConsolidationPlan(plan: ConsolidationPlanResult): ConsolidationPlanResult {
     const fencedByType = createNullProtoRecord<number>()
     for (const [entryType, count] of Object.entries(plan.nonPrimaryTypes.byType)) {

@@ -66,6 +66,7 @@ async function indexUpdatedTeamBatchEntries(
     })
 }
 
+// [SIDE-EFFECT] Calls `triggerTeamNotifications(context)` before throwing `AggregateError` on partial failure so subscribers observe committed updates.
 async function executeTeamBatchUpdate(
     context: ToolContext,
     teamDb: TeamDbInstance,

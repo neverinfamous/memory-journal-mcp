@@ -27,7 +27,7 @@ export interface ServerConfig {
     /** Default workspace ID for isolating journal entries */
     defaultWorkspaceId?: string
 
-    /** Project registry mapping dynamic repo IDs to local paths and kanban boards */
+    /** Project registry mapping dynamic repo IDs to local paths, optional project numbers, and audit profiles/matchers */
     projectRegistry?: Record<string, ProjectRegistryEntry>
 
     /** Enable semantic search */

@@ -75,7 +75,6 @@ export function applyGitInterceptions(
             remapGitParamAliases(methodName, obj)
         }
 
-        // Hallucinated history flags interception for get_commit_history
         if (
             (methodName === 'get_commit_history' || methodName === 'getCommitHistory') &&
             (obj['range'] !== undefined ||

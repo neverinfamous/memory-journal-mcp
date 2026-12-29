@@ -24,6 +24,7 @@ function readBoundedRegularConfigFile(filePath: string, maxBytes = 5 * 1024 * 10
     return fs.readFileSync(filePath, 'utf-8')
 }
 
+// [BOUNDARY] Resolution precedence: MEMORY_JOURNAL_DB_PATH > DB_PATH > config dbPath (relative to config dir) > ./data/mj-production.db > global default database path.
 function getDatabasePath(): string {
     const rawPrimary = process.env['MEMORY_JOURNAL_DB_PATH']?.trim()
     const rawLegacy = process.env['DB_PATH']?.trim()
@@ -106,6 +107,8 @@ function sanitizeScriptError(err: unknown, secret?: string): string {
     return stripScriptControlChars(safe)
 }
 
+// [BOUNDARY] Rejects missing/symlink/non-regular DB files, validates hex keys, and sets trusted_schema = OFF.
+// [SIDE-EFFECT] Closes the handle and calls process.exit(1) on failure with redacted key diagnostics.
 function openReadonlyDatabase(dbPath: string, rawKey: string | undefined): Database.Database {
     let db: Database.Database | undefined
     try {

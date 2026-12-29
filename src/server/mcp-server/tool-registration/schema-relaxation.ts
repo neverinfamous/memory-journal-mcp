@@ -58,6 +58,7 @@ function relaxInputSchemaRecursive(schema: unknown, depth: number): unknown {
         return relaxZodObjectWithShapeFallback(schema)
     }
     if (schema instanceof z.ZodPipe) {
+        // [INVARIANT] When a ZodPipe terminates in ZodTransform, relax only the input side so transform outputs stay intact.
         if (isTransformOutputPipe(schema.out, depth + 1)) {
             return relaxInputSchemaRecursive(schema.in, depth + 1)
         }

@@ -402,6 +402,7 @@ export class VectorSearchManager {
 
     private enqueueMutation<T>(fn: () => Promise<T>): Promise<T> {
         if (this.disposed) return Promise.reject(new Error(DISPOSED_MANAGER_ERROR))
+        // [INVARIANT] Increment synchronously before any await (relied on by markRemoved); pendingRemovedIds flushes only when both counters hit 0.
         this.pendingMutationCount++
         const run = async (): Promise<T> => {
             try {

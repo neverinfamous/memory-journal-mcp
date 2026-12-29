@@ -308,6 +308,7 @@ export class WorkerSandbox {
                     : {}),
                 ...(sendProjectRegistry ? { projectRegistry: params.projectRegistry } : {}),
             }
+            // [INVARIANT] Explicit `undefined` property (vs omitted key) signals `resolveWorkerMetadata` to clear warm-worker cached schemas.
             if (sendSchemas && params.schemas === undefined && this.lastSentSchemas !== undefined) {
                 payload.schemaList = undefined
             }

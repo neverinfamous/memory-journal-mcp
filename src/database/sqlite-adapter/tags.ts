@@ -192,6 +192,7 @@ export class TagsManager {
         if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
             return null
         }
+        // [INVARIANT] Cache only true so legacy DBs without deleted_at re-probe pragma_table_info after in-place migration.
         let hasDeletedAt = hasDeletedAtCache.get(this.db)
         if (hasDeletedAt === undefined) {
             hasDeletedAt =

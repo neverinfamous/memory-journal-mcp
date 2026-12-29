@@ -167,6 +167,7 @@ function coerceGitCountValue(val: unknown): unknown {
     return val
 }
 
+// [INVARIANT] Short-circuits when agentHealing === false; fails closed on conflicting aliases before deletion; returns raw unchanged if unmodified.
 function normalizeGitHistoryOrSearchInput(raw: unknown): unknown {
     if (!isRecord(raw)) return raw
     if (getRequestContext()?.agentHealing === false) return raw

@@ -175,6 +175,7 @@ async function executeTeamCreateEntry(
         (input.relationships !== undefined && input.relationships.length > 0) ||
         input.auto_link === true
     ) {
+        // [INVARIANT] Check team_link_entries tool-filter permission before writing so filtered-out linking fails fast without partial creation.
         assertCanonicalFallbackToolAllowed('team_link_entries', 'team', context, false)
     }
     const { wsId, projectNumber, author } = scope

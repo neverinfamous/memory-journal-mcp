@@ -32,7 +32,8 @@ export const VersionedEnvelopeSchema = z
 export type VersionedEnvelope = z.infer<typeof VersionedEnvelopeSchema>
 
 /**
- * Union schema for all valid AutoContext payloads
+ * Union schema for known structured AutoContext payloads.
+ * (`parseAutoContext` falls back to `FreeformRecordSchema` for any plain JSON object when this union misses.)
  */
 export const AutoContextSchema = z.union([
     VersionedEnvelopeSchema,
@@ -42,7 +43,7 @@ export const AutoContextSchema = z.union([
 const FreeformRecordSchema = z.record(z.string(), z.unknown())
 
 /**
- * Helper to safely parse and validate autoContext JSON.
+ * Helper to safely parse and validate autoContext JSON (falls back to any plain JSON object when `AutoContextSchema` misses).
  * Returns the parsed object, or null if invalid/omitted.
  */
 export function parseAutoContext(

@@ -292,6 +292,7 @@ export function resolveWorkerMetadata(msg: WorkerExecuteMetadataMsg): {
     if ('methodList' in msg && msg.methodList !== undefined) {
         cachedMethodList = freezeMethodList(msg.methodList)
     }
+    // [INVARIANT] Check property presence (`in msg`) so explicit `undefined` clears warm-worker caches while omitted keys retain prior metadata.
     if ('schemaList' in msg) {
         cachedSchemaList = freezeSchemaList(msg.schemaList)
     }

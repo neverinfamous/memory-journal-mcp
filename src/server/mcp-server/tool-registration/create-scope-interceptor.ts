@@ -123,7 +123,7 @@ function resolveBatchDefaultScope(
     }
 }
 
-// [INVARIANT] Returns early on blank root `workspace_id`; otherwise delegates to `resolveBatchCreateItemScope`, which mutates `item['workspace_id']` (and `item['project_number']` if unset) whenever `workspace_id` is omitted even if `project_number` is provided, swallowing resolution errors so the handler fails closed.
+// [INVARIANT] Handles blank root `workspace_id` early return, `'*'` wildcard stamping (`applyWildcardRootToBatch`), mismatched root `(workspace_id, project_number)` early return, and cached `resolveBatchDefaultScope` for entries omitting both fields before falling back to `resolveBatchCreateItemScope` (swallowing resolution errors so the handler fails closed).
 function resolveBatchCreateScope(
     toolArgs: Record<string, unknown>,
     entries: unknown[],

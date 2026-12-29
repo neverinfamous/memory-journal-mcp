@@ -143,18 +143,10 @@ export class OAuthResourceServer {
     }
 
     /**
-     * Check if a scope is supported by this resource server.
+     * Check if a scope is both a valid base scope and included in `config.scopesSupported`.
      */
     isScopeSupported(scope: string): boolean {
-        if (isValidScope(scope)) {
-            return true
-        }
-
-        if (this.config.scopesSupported.includes(scope)) {
-            return true
-        }
-
-        return false
+        return isValidScope(scope) && this.config.scopesSupported.includes(scope)
     }
 
     /**

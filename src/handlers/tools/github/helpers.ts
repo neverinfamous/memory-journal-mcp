@@ -181,7 +181,7 @@ export async function resolveOwner(
     const { parsedOwner, effectiveRepo, scopeRes, github: toolGithub, usedRegistryGithub } =
         resolvedScope
 
-    // [BOUNDARY]: Under networkTransport === true, suppress CWD git probing unless usedRegistryGithub resolved a configured path.
+    // [BOUNDARY] Under isEffectiveNetworkTransport(...), suppress CWD git probing unless usedRegistryGithub resolved a configured path.
     const suppressLocalRepoInfo =
         isEffectiveNetworkTransport(context.config?.runtime) && !usedRegistryGithub
     const repoInfo = suppressLocalRepoInfo
@@ -289,7 +289,7 @@ export async function resolveOwnerRepo(
     if ('error' in resolvedScope) return resolvedScope
     const { parsedOwner, effectiveRepo, scopeRes, github: toolGithub, usedRegistryGithub } = resolvedScope
 
-    // [BOUNDARY]: Under networkTransport === true, suppress CWD git probing unless usedRegistryGithub resolved a configured path.
+    // [BOUNDARY] Under isEffectiveNetworkTransport(...), suppress CWD git probing unless usedRegistryGithub resolved a configured path.
     const suppressLocalRepoInfo =
         isEffectiveNetworkTransport(context.config?.runtime) && !usedRegistryGithub
     const repoInfo = suppressLocalRepoInfo

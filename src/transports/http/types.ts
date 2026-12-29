@@ -120,8 +120,8 @@ export interface HttpTransportConfig {
     metricsExport?: 'prometheus' | undefined
 
     /**
-     * Optional resolver returning default request-context bindings (`agentHealing`,
-     * `projectRegistry`) so HTTP requests populate scope without re-entering ALS downstream.
+     * Optional resolver returning default request-context bindings (`agentHealing`, `hasProjectRegistry`,
+     * `projectRegistry`, `networkTransport`) so HTTP requests populate scope without re-entering ALS downstream.
      */
     getDefaultRequestContext?:
         | (() => Pick<

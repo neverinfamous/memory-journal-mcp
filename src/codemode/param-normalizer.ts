@@ -10,6 +10,7 @@ import { applyDomainToolInterceptions } from './normalizers/domain-tool-intercep
 
 export { isRecord }
 
+// [INVARIANT] Stage order is git -> generic -> domain -> entry/search; `cloned` prevents mutating caller args or re-cloning.
 export function applyArgInterceptions(
     methodName: string,
     args: unknown[],

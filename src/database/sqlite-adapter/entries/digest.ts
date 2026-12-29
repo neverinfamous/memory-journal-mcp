@@ -277,8 +277,6 @@ export function computeDigest(db: Database, workspaceId = 'default'): DigestSnap
     }
 }
 
-// Snapshot Persistence (operates directly on Database for DatabaseAdapter wiring)
-
 /**
  * Encode the workspace into the snapshot_type key so one workspace's snapshots are never
  * served to another. An omitted workspace keeps the plain legacy key. Explicit `default`

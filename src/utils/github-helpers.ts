@@ -46,8 +46,8 @@ async function resolveIssueUrlFromRepoPath(
  *
  * If `existingUrl` is already provided, returns it unchanged.
  * If `issueNumber` is provided, looks up the corresponding repository via
- * project registry mappings or falls back to the globally cached repo info
- * when the call does not target `'default'`, `'*'`, or a different workspace path.
+ * project registry mappings or (on stdio only, when both `projectNumber` and `workspaceId`
+ * are omitted) falls back to the globally cached repo info.
  *
  * @returns The resolved issue URL, or undefined if not resolvable
  */

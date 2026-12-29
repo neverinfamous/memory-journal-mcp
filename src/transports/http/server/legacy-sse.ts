@@ -71,6 +71,7 @@ export class LegacySSEServerTransport implements Transport {
         await Promise.resolve()
     }
 
+    // [SIDE-EFFECT] Waits on drain/close/error under backpressure and calls close() synchronously on write throw.
     send(message: JSONRPCMessage): Promise<void> {
         const res = this.res
         if (!res || res.writableEnded || res.destroyed) {
@@ -123,6 +124,7 @@ export class LegacySSEServerTransport implements Transport {
 
     /**
      * Handles the initial GET request to establish the SSE stream.
+     * [SIDE-EFFECT] Sets `res.setTimeout(0)`, attaches dual req/res teardown listeners, and starts an `.unref()`'d keep-alive interval.
      */
     handleSseRequest(req: Request, res: Response): void {
         if (this.res !== null) {

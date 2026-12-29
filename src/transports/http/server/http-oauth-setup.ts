@@ -14,8 +14,8 @@ import { ConfigurationError } from '../../../types/errors.js'
 import { AuthorizationServerDiscovery } from '../../../auth/authorization-server-discovery.js'
 
 /**
- * Resolve jwks_uri via RFC 8414 discovery, falling back to the conventional path only
- * on HTTP 404 (or explicit plaintext loopback).
+ * [BOUNDARY] Resolve jwks_uri via RFC 8414 discovery, falling back to the conventional path only
+ * on HTTP 404 (or explicit plaintext loopback); `ConfigurationError` and non-404 errors rethrow.
  */
 export async function discoverJwksUri(
     issuer: string,
@@ -61,8 +61,8 @@ export async function discoverJwksUri(
 }
 
 /**
- * Validate OAuth configuration and install OAuth or static bearer-token authentication.
- * Returns `true` when OAuth 2.1 middleware was installed (so error middleware can mount after routes).
+ * [INVARIANT] Validate OAuth config and mount metadata handler before `createOAuthMiddleware`;
+ * returns `true` when OAuth 2.1 middleware was installed (so `oauthErrorHandler` mounts after routes).
  */
 export async function installHttpAuthentication(
     app: Express,

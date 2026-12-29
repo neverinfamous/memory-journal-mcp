@@ -56,6 +56,7 @@ async function executeTeamBackup(
         success: true,
         message: 'Team database backup created successfully',
         filename: result.filename,
+        // [BOUNDARY] Mask absolute filesystem paths to basenames to avoid disclosing host directories.
         path: path.basename(result.path),
         sizeBytes: result.sizeBytes,
         ...(input.project_number !== undefined || input.workspace_id !== undefined

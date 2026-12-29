@@ -91,6 +91,7 @@ export class NativeConnectionManager implements IDatabaseConnection {
 
     private async performInitialize(): Promise<void> {
         if (this.initialized) return
+        // [INVARIANT] Snapshot initEpoch so close()/closeDbBeforeRestore() invalidates in-flight async init continuations.
         const epoch = this.initEpoch
 
         const dir = path.dirname(this.dbPath)

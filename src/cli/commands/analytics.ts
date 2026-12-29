@@ -94,6 +94,7 @@ export async function analyticsInsightsAction(options: z.infer<typeof analyticsS
     let failed = false
     try {
         const { workspaceId, projectNumber } = resolveCliReadScope(db, serverOptions, options)
+        // [INVARIANT] Cross-workspace signals are enabled only for personal unscoped wildcard (`'*'`, no project) queries.
         const includeCrossWorkspaceSignals =
             options.team !== true && workspaceId === '*' && projectNumber === undefined
         const result = db.getCrossProjectInsights({

@@ -136,8 +136,7 @@ try {
         source.close()
     }
 
-    // SQLite3 Multiple Ciphers uses PRAGMA rekey for in-place encryption
-    // Stage into an exclusively created temp file with 0600 mode and swap atomically only after verification.
+    // Stage plaintext into an exclusively created 0600 temp file, run PRAGMA rekey on the copy, and swap atomically only after verification.
     copyPlaintextSecurely(inPath, tmpPath, inStat)
 
     const db = new Database(tmpPath)

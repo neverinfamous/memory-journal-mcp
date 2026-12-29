@@ -67,6 +67,7 @@ function targetExists(
   return false;
 }
 
+/** [INVARIANT] Enforces libRoot containment, resolves .js imports to .ts candidates, and skips disk probes when stagedPaths is supplied. */
 export function validateVendorLibraries(
   cwd: string, libsToSync: string[], manifest: VendorManifestLike, declared: ReadonlySet<string>,
   stagedTsSources?: ReadonlyMap<string, string>, stagedPaths?: ReadonlySet<string>,

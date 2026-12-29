@@ -173,6 +173,7 @@ export async function tryRealpathAsync(targetPath: string): Promise<string | und
     }
 }
 
+// [BOUNDARY] Companion `<repo>.wiki` fallback runs only on main-repo ENOENT, re-validates containment/symlinks, and swaps the commit counter when found.
 export async function resolveAnchorExistenceWithWikiFallback(
     resolvedRoot: string,
     fullPath: string,

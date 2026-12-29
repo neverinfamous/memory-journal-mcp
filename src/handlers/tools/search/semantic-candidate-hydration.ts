@@ -83,8 +83,8 @@ function hydrateCandidateChunk(
 }
 
 /**
- * Search candidates and hydrate matching entries in progressive chunks when `vectorManager.searchCandidates`
- * is available; returns `null` when running against a mock lacking `searchCandidates`.
+ * [INVARIANT] Search candidates and hydrate matching entries in progressive chunks (`2x` -> `max(2x, 64)`);
+ * returns `null` (not `[]`) when `vectorManager.searchCandidates` is absent so callers fall back.
  */
 export async function progressiveSearchVectorResults(
     params: ProgressiveHydrationParams

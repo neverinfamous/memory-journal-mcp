@@ -134,6 +134,7 @@ function handlePrEntriesResource(uri: string, context: ResourceContext): unknown
     })
 }
 
+// [BOUNDARY] GitHub failures degrade to `prMetadata: null` (debug-logged) so offline timelines still succeed; remote metadata fields are inline-fenced.
 async function fetchPrMetadataForTimeline(
     context: ResourceContext,
     prNumber: number

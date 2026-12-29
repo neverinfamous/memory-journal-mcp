@@ -193,6 +193,7 @@ export class ConfigurationError extends MemoryJournalMcpError {
             cause ??
             (details !== undefined && details['cause'] instanceof Error ? details['cause'] : undefined)
         let sanitizedDetails: Record<string, unknown> | undefined = details
+        // [INVARIANT] Promote Error `details.cause` to `Error.cause` and strip `cause` + prototype-pollution keys before serialization.
         if (details !== undefined && Object.hasOwn(details, 'cause')) {
             const rest = createNullProtoRecord()
             let hasKeys = false

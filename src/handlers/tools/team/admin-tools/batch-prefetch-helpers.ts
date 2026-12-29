@@ -27,7 +27,7 @@ export function prefetchTeamEntriesMap(
     return null
 }
 
-/** Enforce concrete workspace isolation against a row prefetched under wildcard scope (`'*'`). */
+/** [BOUNDARY] Enforce concrete workspace isolation on wildcard (`'*'`) prefetches (`workspaceId === undefined` allowed for legacy/mock rows). */
 export function validateTeamEntryWorkspaceScope(
     rawExisting: JournalEntry | null | undefined,
     wsId: string

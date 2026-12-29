@@ -80,6 +80,7 @@ function resolveBearerDefaultScopes(): readonly string[] {
     return cachedParsedScopes
 }
 
+// [INVARIANT] SHA-256 digests both tokens before timingSafeEqual so variable lengths never leak or throw.
 function isValidBearerTokenDigest(
     authHeader: string | undefined,
     expectedDigest: Buffer | null

@@ -117,6 +117,7 @@ export function collectAutoContext(target: Record<string, unknown>): Record<stri
     return autoContext
 }
 
+// [INVARIANT] `isUpdate` enables null clearing only for project_number/session_id/significance_type/auto_context; hasUseTestDbFlag fails closed on conflicts.
 export function copyOptionalEntryFields(
     target: Record<string, unknown>,
     entryParams: Record<string, unknown>,
