@@ -1,4 +1,5 @@
 import { QueryError } from '../../types/errors.js'
+import { logger } from '../../utils/logger.js'
 import { isMissingTableError } from './schema-errors.js'
 import { getSingleRow, runImmediateWriteTx } from './row-helpers.js'
 import type { IDatabaseConnection, TeamMember, TeamRole } from '../core/interfaces.js'
@@ -29,7 +30,11 @@ export class MembersManager {
         try {
             const dv: unknown = nativeDb.pragma('data_version', { simple: true })
             return typeof dv === 'number' && Number.isSafeInteger(dv) ? dv : null
-        } catch {
+        } catch (error: unknown) {
+            logger.debug('PRAGMA data_version unavailable; falling back to uncached RBAC check', {
+                module: 'MembersManager',
+                error: error instanceof Error ? error.message : String(error),
+            })
             return null
         }
     }

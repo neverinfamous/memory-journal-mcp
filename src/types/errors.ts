@@ -7,6 +7,7 @@
 
 import type { ErrorCategory, ErrorResponse } from './error-types.js'
 import { matchSuggestion, GENERIC_CODES } from '../utils/errors/suggestions.js'
+import { createNullProtoRecord, PROTOTYPE_POLLUTION_KEYS } from '../utils/type-guards.js'
 
 interface ErrorOptions {
     /** Actionable suggestion for resolving the error */
@@ -187,12 +188,28 @@ export class ResourceNotFoundError extends MemoryJournalMcpError {
  * Server or service configuration error
  */
 export class ConfigurationError extends MemoryJournalMcpError {
-    constructor(message: string, details?: Record<string, unknown>) {
+    constructor(message: string, details?: Record<string, unknown>, cause?: unknown) {
+        const rawCause =
+            cause ??
+            (details !== undefined && details['cause'] instanceof Error ? details['cause'] : undefined)
+        let sanitizedDetails: Record<string, unknown> | undefined = details
+        if (details !== undefined && Object.hasOwn(details, 'cause')) {
+            const rest = createNullProtoRecord()
+            let hasKeys = false
+            for (const key of Object.keys(details)) {
+                if (key !== 'cause' && !PROTOTYPE_POLLUTION_KEYS.has(key)) {
+                    rest[key] = details[key]
+                    hasKeys = true
+                }
+            }
+            sanitizedDetails = hasKeys ? rest : undefined
+        }
         super(message, 'CONFIGURATION_ERROR', 'configuration', {
             suggestion: 'Check server configuration and environment variables',
             hasExplicitSuggestion: false,
             recoverable: false,
-            details,
+            ...(sanitizedDetails !== undefined ? { details: sanitizedDetails } : {}),
+            ...(rawCause !== undefined ? { cause: rawCause } : {}),
         })
         this.name = 'ConfigurationError'
     }

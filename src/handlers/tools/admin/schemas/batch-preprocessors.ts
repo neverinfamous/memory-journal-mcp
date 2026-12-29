@@ -87,46 +87,6 @@ function normalizeRootBatchAliases(obj: Record<string, unknown>): void {
     }
 }
 
-export function inheritRootBatchScope(
-    itemObj: Record<string, unknown>,
-    rootObj: Record<string, unknown>,
-    inheritProject: boolean,
-    inheritWorkspaceOnItemProject = false
-): void {
-    const rootWs = firstDefinedEntry(rootObj, WORKSPACE_ALIAS_KEYS)
-    const rootProj = firstDefinedEntry(rootObj, PROJECT_ALIAS_KEYS)
-    const itemWs = firstDefinedEntry(itemObj, WORKSPACE_ALIAS_KEYS)
-    const itemTargetWs = firstDefinedEntry(itemObj, ['target_workspace_id', 'targetWorkspaceId'])
-    const itemProj = firstDefinedEntry(itemObj, PROJECT_ALIAS_KEYS)
-    const differsFromRoot = (entry: { value: unknown } | undefined): boolean =>
-        entry !== undefined &&
-        (rootWs === undefined ||
-            (typeof entry.value === 'string' && typeof rootWs.value === 'string'
-                ? entry.value.trim().toLowerCase() !== rootWs.value.trim().toLowerCase()
-                : entry.value !== rootWs.value))
-    const hasConcreteTargetWs =
-        itemTargetWs !== undefined &&
-        (typeof itemTargetWs.value !== 'string' || itemTargetWs.value.trim() !== '')
-    const itemIsDefaultWs =
-        itemWs !== undefined &&
-        typeof itemWs.value === 'string' &&
-        itemWs.value.trim().toLowerCase() === 'default'
-    const namesOtherWorkspace =
-        differsFromRoot(itemWs) || (hasConcreteTargetWs && differsFromRoot(itemTargetWs))
-    if (
-        inheritProject &&
-        itemProj === undefined &&
-        rootProj !== undefined &&
-        !namesOtherWorkspace &&
-        !itemIsDefaultWs
-    ) {
-        itemObj[rootProj.key] = rootProj.value
-    }
-    if (itemWs === undefined && (inheritWorkspaceOnItemProject || itemProj === undefined) && rootWs !== undefined) {
-        itemObj[rootWs.key] = rootWs.value
-    }
-}
-
 function hasRootBatchAliases(obj: Record<string, unknown>): boolean {
     for (const k of ROOT_WORKSPACE_PROMOTE_KEYS) {
         if (typeof obj[k] === 'string' && obj[k].trim() !== '') return true

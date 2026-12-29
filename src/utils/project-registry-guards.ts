@@ -124,7 +124,7 @@ export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
         if (!Object.hasOwn(liveRegistry, key) || REGISTRY_PROTO_KEYS.has(key)) continue
         const val = liveRegistry[key]
         if (val === undefined) continue
-        merged[key] = val
+        merged[key] = deepFreezeProjectRegistryEntry(val)
         seenLowerKeys.add(key.trim().toLowerCase())
         const num = resolveMergedEntryNumber(val)
         if (num !== undefined) seenProjectNumbers.add(num)
@@ -138,12 +138,31 @@ export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
         if (seenLowerKeys.has(normKey)) continue
         const num = resolveMergedEntryNumber(val)
         if (num !== undefined && seenProjectNumbers.has(num)) continue
-        merged[key] = val
+        merged[key] = deepFreezeProjectRegistryEntry(val)
         seenLowerKeys.add(normKey)
         if (num !== undefined) seenProjectNumbers.add(num)
     }
 
-    return merged
+    return Object.freeze(merged)
+}
+
+/** Assert raw parsed PROJECT_REGISTRY and nested audit_matchers contain no forbidden keys before Zod strips own __proto__. */
+export function assertNoForbiddenRawRegistryKeys(safeParsed: unknown): void {
+    if (safeParsed === null || typeof safeParsed !== 'object' || Array.isArray(safeParsed)) return
+    for (const rawKey of Object.keys(safeParsed)) {
+        if (isForbiddenProjectKey(rawKey)) {
+            throw new Error(`Invalid project registry key: '${rawKey}'`)
+        }
+        const rawEntry: unknown = Reflect.get(safeParsed, rawKey)
+        if (rawEntry === null || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue
+        const rawMatchers: unknown = Reflect.get(rawEntry, 'audit_matchers')
+        if (rawMatchers === null || typeof rawMatchers !== 'object' || Array.isArray(rawMatchers)) continue
+        for (const matcherKey of Object.keys(rawMatchers)) {
+            if (isForbiddenProjectKey(matcherKey)) {
+                throw new Error(`Invalid audit_matchers key: '${matcherKey}'`)
+            }
+        }
+    }
 }
 
 const NETWORK_REGISTRY_FILTER_TTL_MS = 1000

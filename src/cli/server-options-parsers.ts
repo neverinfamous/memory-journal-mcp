@@ -15,6 +15,8 @@ import {
     MAX_AUDIT_MATCHER_PREFIXES,
     MAX_AUDIT_PROFILE_ITEMS,
     PROJECT_KEY_CONTROL_CHAR_RE,
+    assertNoForbiddenRawRegistryKeys,
+    deepFreezeProjectRegistryEntry,
     isForbiddenProjectKey,
     isValidProjectPath,
     parseAuditMatchersRecord,
@@ -132,24 +134,6 @@ function resolveValidatedProjectPath(key: string, entryPath: string): string {
     return resolvedPath
 }
 
-function assertNoForbiddenRawRegistryKeys(safeParsed: unknown): void {
-    if (safeParsed === null || typeof safeParsed !== 'object' || Array.isArray(safeParsed)) return
-    for (const rawKey of Object.keys(safeParsed)) {
-        if (isForbiddenProjectKey(rawKey)) {
-            throw new Error(`Invalid project registry key: '${rawKey}'`)
-        }
-        const rawEntry: unknown = Reflect.get(safeParsed, rawKey)
-        if (rawEntry === null || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue
-        const rawMatchers: unknown = Reflect.get(rawEntry, 'audit_matchers')
-        if (rawMatchers === null || typeof rawMatchers !== 'object' || Array.isArray(rawMatchers)) continue
-        for (const matcherKey of Object.keys(rawMatchers)) {
-            if (isForbiddenProjectKey(matcherKey)) {
-                throw new Error(`Invalid audit_matchers key: '${matcherKey}'`)
-            }
-        }
-    }
-}
-
 /** Validate and normalise a project registry object without mutating process.env. */
 export function validateProjectRegistryObject(
     raw: unknown,
@@ -183,7 +167,6 @@ export function validateProjectRegistryObject(
             seenLowerKeys.set(lowerKey, key)
             const entry = validated[key]
             if (entry === undefined) continue
-            out[key] = entry
             if (entry.audit_profile !== undefined) {
                 const normalizedProfile = parseAuditProfileArray(entry.audit_profile)
                 if (normalizedProfile === undefined) {
@@ -213,7 +196,7 @@ export function validateProjectRegistryObject(
                 seenProjectNumbers.set(entry.project_number, key)
             }
             if (entry.path) entry.path = resolveValidatedProjectPath(key, entry.path)
-            Object.freeze(entry)
+            out[key] = deepFreezeProjectRegistryEntry(entry)
         }
         return Object.freeze(out)
     } catch (e: unknown) {

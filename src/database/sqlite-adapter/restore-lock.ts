@@ -124,7 +124,6 @@ function parseLockContent(lockContent: string): {
 function isHoldingPidStale(
     holdingPid: number,
     lockDir: string,
-    _runtime: unknown,
     observedNonce?: string
 ): boolean {
     // [INVARIANT] A live holder keeps the lock even when the timestamp is old.
@@ -234,7 +233,7 @@ function parseLockRecord(
     }
 }
 
-function isLockStale(lockDir: string, lockFile: string, runtime: unknown): LockStaleCheck {
+function isLockStale(lockDir: string, lockFile: string): LockStaleCheck {
     try {
         const dirStat = fs.lstatSync(lockDir)
         if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
@@ -246,7 +245,7 @@ function isLockStale(lockDir: string, lockFile: string, runtime: unknown): LockS
         if (observed?.holdingPid === undefined || Number.isNaN(observed.holdingPid)) {
             return { stale: false, observed }
         }
-        return { stale: isHoldingPidStale(observed.holdingPid, lockDir, runtime, observed.nonce), observed }
+        return { stale: isHoldingPidStale(observed.holdingPid, lockDir, observed.nonce), observed }
     } catch (readErr: unknown) {
         // Only treat a missing lock.json as orphaned after a creation grace window so a contender
         // between mkdirSync(lockDir) and writeLockFile(lockFile) is never falsely reclaimed.
@@ -271,21 +270,19 @@ function throwContendedLockError(lockDir: string, cause?: unknown): never {
 function isMovedLockRecordStillLive(
     lockDir: string,
     staleDir: string,
-    movedObserved: LockRecord | null,
-    runtime: unknown
+    movedObserved: LockRecord | null
 ): boolean {
     if (movedObserved === null) return !isOrphanedLockDir(staleDir)
     if (movedObserved.holdingPid === undefined || Number.isNaN(movedObserved.holdingPid)) {
         return true
     }
-    return !isHoldingPidStale(movedObserved.holdingPid, lockDir, runtime, movedObserved.nonce)
+    return !isHoldingPidStale(movedObserved.holdingPid, lockDir, movedObserved.nonce)
 }
 
 /** Remove a stale lock directory via atomic rename, re-checking staleness before any fallback cleanup. */
 function clearStaleLock(
     lockDir: string,
     lockFile: string,
-    runtime: unknown,
     expected: LockRecord | null
 ): void {
     logger.warning('Found stale database restore lock (dead PID), atomically renaming', {
@@ -303,8 +300,7 @@ function clearStaleLock(
                 movedStillLive = isMovedLockRecordStillLive(
                     lockDir,
                     staleDir,
-                    movedRes.record,
-                    runtime
+                    movedRes.record
                 )
             } catch {
                 movedStillLive = true
@@ -335,7 +331,7 @@ function clearStaleLock(
         ) {
             throw renameErr
         }
-        const recheck = isLockStale(lockDir, lockFile, runtime)
+        const recheck = isLockStale(lockDir, lockFile)
         if (!recheck.stale || lockRecordChanged(expected, recheck.observed)) {
             throwContendedLockError(lockDir, renameErr)
         }
@@ -360,14 +356,13 @@ function reclaimAndRetryLockDir(
     lockDir: string,
     lockFile: string,
     nonce: string,
-    runtime: unknown,
     lockError: unknown
 ): void {
-    const staleCheck = isLockStale(lockDir, lockFile, runtime)
+    const staleCheck = isLockStale(lockDir, lockFile)
     if (!staleCheck.stale) {
         throwContendedLockError(lockDir, lockError)
     }
-    clearStaleLock(lockDir, lockFile, runtime, staleCheck.observed)
+    clearStaleLock(lockDir, lockFile, staleCheck.observed)
     // [INVARIANT] Retry with a non-recursive mkdir so a concurrent reclaimer loses with EEXIST
     // instead of both processes believing they own the lock.
     try {
@@ -382,7 +377,7 @@ function reclaimAndRetryLockDir(
 }
 
 /** Acquire the OS lock directory for restore, reclaiming it if the existing lock is stale. */
-export function acquireRestoreLock(lockDir: string, lockFile: string, runtime: unknown): string {
+export function acquireRestoreLock(lockDir: string, lockFile: string, _deprecatedRuntime?: unknown): string {
     const nonce = randomUUID()
     fs.mkdirSync(path.dirname(lockDir), { recursive: true, mode: 0o700 })
     try {
@@ -392,7 +387,7 @@ export function acquireRestoreLock(lockDir: string, lockFile: string, runtime: u
         if (!hasErrorCode(lockError, 'EEXIST')) {
             throw lockError
         }
-        reclaimAndRetryLockDir(lockDir, lockFile, nonce, runtime, lockError)
+        reclaimAndRetryLockDir(lockDir, lockFile, nonce, lockError)
     }
     return nonce
 }

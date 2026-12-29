@@ -304,7 +304,7 @@ export class BackupManager {
 
     async restoreFromFile(
         filename: string,
-        runtime?: unknown
+        _runtime?: unknown
     ): Promise<{
         restoredFrom: string
         previousEntryCount: number
@@ -322,7 +322,7 @@ export class BackupManager {
 
         const lockDir = `${this.ctx.getDbPath()}.lock.d`
         const lockFile = path.join(lockDir, 'lock.json')
-        const lockToken = acquireRestoreLock(lockDir, lockFile, runtime)
+        const lockToken = acquireRestoreLock(lockDir, lockFile)
 
         const stagedTempPath = `${this.ctx.getDbPath()}.restore_tmp_${randomUUID()}`
         try {

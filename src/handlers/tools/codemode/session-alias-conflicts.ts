@@ -372,7 +372,12 @@ export function resolveTopLevelScopeAliases(
         const resolvedNum =
             resolveLookupProjectNum(effectiveRegistry, nameRes.value) ??
             parseCanonicalPositiveInt(nameRes.value.trim())
-        if (numDefined[0] !== undefined && resolvedNum !== undefined) {
+        if (numDefined[0] !== undefined) {
+            if (resolvedNum === undefined) {
+                return conflictError(
+                    `Project alias '${nameRes.value}' cannot be resolved alongside project_number '${numDefined[0].norm}'.`
+                )
+            }
             const firstNum = parseCanonicalPositiveInt(numDefined[0].norm)
             if (firstNum !== undefined && firstNum !== resolvedNum) {
                 return conflictError(

@@ -219,6 +219,27 @@ export function extractPackageJsonDescription(
     return null
 }
 
+function extractQuotedTomlValue(rhs: string): string | null {
+    const quote = rhs[0]
+    if ((quote !== '"' && quote !== "'") || rhs.startsWith('"""') || rhs.startsWith("'''")) {
+        return null
+    }
+    let endIdx = 1
+    while (endIdx < rhs.length) {
+        const ch = rhs[endIdx]
+        if (quote === '"' && ch === '\\') {
+            endIdx += 2
+            continue
+        }
+        if (ch === quote) {
+            const rawVal = rhs.slice(1, endIdx)
+            return quote === '"' ? unescapeBasicString(rawVal) : rawVal
+        }
+        endIdx += 1
+    }
+    return null
+}
+
 export function extractTomlSectionDescription(
     head: string,
     allowedSections: ReadonlySet<string>,
@@ -246,23 +267,8 @@ export function extractTomlSectionDescription(
         if (!inAllowedSection) continue
         const eqIdx = trimmed.indexOf('=')
         if (eqIdx <= 0 || trimmed.slice(0, eqIdx).trim() !== 'description') continue
-        const rhs = trimmed.slice(eqIdx + 1).trim()
-        const quote = rhs[0]
-        if ((quote === '"' || quote === "'") && !rhs.startsWith('"""') && !rhs.startsWith("'''")) {
-            let endIdx = 1
-            while (endIdx < rhs.length) {
-                const ch = rhs[endIdx]
-                if (quote === '"' && ch === '\\') {
-                    endIdx += 2
-                    continue
-                }
-                if (ch === quote) {
-                    const rawVal = rhs.slice(1, endIdx)
-                    return sanitize(quote === '"' ? unescapeBasicString(rawVal) : rawVal)
-                }
-                endIdx += 1
-            }
-        }
+        const rawVal = extractQuotedTomlValue(trimmed.slice(eqIdx + 1).trim())
+        if (rawVal !== null) return sanitize(rawVal)
     }
     return null
 }

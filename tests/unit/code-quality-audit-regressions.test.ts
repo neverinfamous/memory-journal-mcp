@@ -23,6 +23,11 @@ import type { ToolContext, ToolDefinition } from '../../src/types/index.js'
 import { z } from 'zod'
 import { enrichEntryRecord } from '../../src/codemode/api/cross-group-aliases.js'
 import { resolveUpdateScope } from '../../src/handlers/tools/admin/update-scope-helpers.js'
+import { postProcessNormalizedKeys } from '../../src/codemode/api/key-normalizer-postprocess.js'
+import { resolveTopLevelScopeAliases } from '../../src/handlers/tools/codemode/session-alias-conflicts.js'
+import { validateProjectRegistryObject } from '../../src/cli/server-options-parsers.js'
+import { isRegistryDeeplyFrozen, mergeLiveAndDiskRegistry } from '../../src/utils/project-registry-guards.js'
+import { ConfigurationError } from '../../src/types/errors.js'
 
 afterEach(() => {
     vi.useRealTimers()
@@ -223,5 +228,94 @@ describe('code-quality audit regressions', () => {
             expect(res.errorResponse['success']).toBe(false)
             expect(res.errorResponse['code']).toBe('RESOURCE_NOT_FOUND')
         }
+    })
+
+    it('M1: postProcessNormalizedKeys skips session-summary injection on update_entry and consolidation summaries', () => {
+        const updatePayload: Record<string, unknown> = {
+            entry_id: 12,
+            content: '## Accomplished\n- Done\n## Unfinished / Blocked\n- None',
+        }
+        postProcessNormalizedKeys(updatePayload, 'update_entry')
+        expect(updatePayload['tags']).toBeUndefined()
+        expect(updatePayload['entry_type']).toBeUndefined()
+
+        const taggedUpdate: Record<string, unknown> = {
+            entry_id: 12,
+            tags: ['session-summary'],
+            content: '## Notes\n- Kept intact',
+        }
+        postProcessNormalizedKeys(taggedUpdate, 'update_entry')
+        expect(taggedUpdate['content']).toBe('## Notes\n- Kept intact')
+
+        const consolidation: Record<string, unknown> = {
+            tags: ['semantic-summary', 'cms-02-nrem-consolidation'],
+            entry_type: 'technical_note',
+            content: '## Accomplished\n- A\n## Unfinished / Blocked\n- B',
+        }
+        postProcessNormalizedKeys(consolidation, 'create_entry')
+        expect(consolidation['tags']).toEqual(['semantic-summary', 'cms-02-nrem-consolidation'])
+        expect(consolidation['entry_type']).toBe('technical_note')
+        expect(consolidation['content']).toBe('## Accomplished\n- A\n## Unfinished / Blocked\n- B')
+    })
+
+    it('M2: resolveTopLevelScopeAliases fails closed on unresolvable or path-only alias paired with project_number', () => {
+        const reg = {
+            'path-only-repo': { path: path.resolve(os.tmpdir(), 'path-only-repo') },
+            'real-repo': { path: path.resolve(os.tmpdir(), 'real-repo'), project_number: 5 },
+        }
+        const unregistered = resolveTopLevelScopeAliases(
+            { code: 'return 1', project_number: 5, project_name: 'missing-repo' },
+            reg
+        )
+        expect('errorResponse' in unregistered).toBe(true)
+
+        const pathOnly = resolveTopLevelScopeAliases(
+            { code: 'return 1', project_number: 5, project: 'path-only-repo' },
+            reg
+        )
+        expect('errorResponse' in pathOnly).toBe(true)
+    })
+
+    it('M3+L4: validateProjectRegistryObject and mergeLiveAndDiskRegistry return deeply frozen registries', () => {
+        const tmpDir = path.join(os.tmpdir(), `mj-cq-freeze-${crypto.randomUUID()}`)
+        const otherDir = path.join(os.tmpdir(), `mj-cq-freeze-other-${crypto.randomUUID()}`)
+        fs.mkdirSync(tmpDir, { recursive: true })
+        fs.mkdirSync(otherDir, { recursive: true })
+        try {
+            const validated = validateProjectRegistryObject({
+                demo: {
+                    path: tmpDir,
+                    project_number: 5,
+                    audit_profile: ['doc-audit'],
+                    audit_matchers: { 'doc-audit': ['docs/'] },
+                },
+            })
+            expect(validated).toBeDefined()
+            expect(isRegistryDeeplyFrozen(validated)).toBe(true)
+
+            const merged = mergeLiveAndDiskRegistry(validated!, {
+                other: {
+                    path: otherDir,
+                    project_number: 6,
+                    audit_profile: ['cli-audit'],
+                    audit_matchers: { 'cli-audit': ['src/cli/'] },
+                },
+            })
+            expect(isRegistryDeeplyFrozen(merged)).toBe(true)
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+            fs.rmSync(otherDir, { recursive: true, force: true })
+        }
+    })
+
+    it('L1: ConfigurationError promotes cause to Error.cause and strips it from details', () => {
+        const root = new Error('disk boom')
+        const onlyCause = new ConfigurationError('failed', { cause: root })
+        expect(onlyCause.cause).toBe(root)
+        expect(onlyCause.details).toBeUndefined()
+
+        const mixed = new ConfigurationError('failed', { field: 'dbPath', cause: root })
+        expect(mixed.cause).toBe(root)
+        expect(mixed.details).toEqual({ field: 'dbPath' })
     })
 })

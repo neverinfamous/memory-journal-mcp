@@ -224,8 +224,32 @@ function normalizeRelationshipsCow(raw: unknown[]): unknown[] {
     return out ?? raw
 }
 
-function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
-    if ('content' in result && typeof result['content'] === 'string') {
+const SESSION_SUMMARY_UPDATE_METHODS = new Set([
+    'update_entry', 'updateentry', 'team_update_entry', 'teamupdateentry',
+])
+const CONSOLIDATION_SUMMARY_TAGS = new Set([
+    'semantic-summary', 'cms-02-nrem-consolidation',
+])
+
+function healSessionAndCommitMetadata(
+    result: Record<string, unknown>,
+    methodLower?: string
+): void {
+    let tagsArray: unknown[] | undefined = Array.isArray(result['tags']) ? result['tags'] : undefined
+    let isConsolidation = false
+    if (tagsArray !== undefined) {
+        for (const t of tagsArray) {
+            if (typeof t === 'string' && CONSOLIDATION_SUMMARY_TAGS.has(t)) {
+                isConsolidation = true
+                break
+            }
+        }
+    }
+    const isUpdate =
+        'entry_id' in result ||
+        (methodLower !== undefined && SESSION_SUMMARY_UPDATE_METHODS.has(methodLower))
+
+    if (!isConsolidation && !isUpdate && 'content' in result && typeof result['content'] === 'string') {
         const c = result['content']
         if (
             c.includes('#') &&
@@ -233,27 +257,25 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
             SESSION_UNFINISHED_RE.test(c)
         ) {
             if (result['entry_type'] === undefined) result['entry_type'] = 'retrospective'
-            let tags = result['tags']
-            if (!Array.isArray(tags)) {
-                tags = tags !== undefined && tags !== null ? [tags] : []
-                result['tags'] = tags
+            if (tagsArray === undefined) {
+                const rawTags = result['tags']
+                tagsArray = rawTags !== undefined && rawTags !== null ? [rawTags] : []
+                result['tags'] = tagsArray
             }
-            if (Array.isArray(tags)) {
-                const tagArr: unknown[] = tags
-                if (!tagArr.includes('session-summary')) {
-                    result['tags'] = [...tagArr, 'session-summary']
-                }
+            if (!tagsArray.includes('session-summary')) {
+                tagsArray = [...tagsArray, 'session-summary']
+                result['tags'] = tagsArray
             }
         }
     }
 
     if (
-        'tags' in result &&
-        Array.isArray(result['tags']) &&
-        result['tags'].includes('session-summary') &&
+        !isConsolidation &&
+        tagsArray?.includes('session-summary') === true &&
         'content' in result &&
         typeof result['content'] === 'string' &&
-        result['content'].trim() !== ''
+        result['content'].trim() !== '' &&
+        (!isUpdate || SESSION_ACCOMPLISHED_RE.test(result['content']))
     ) {
         result['content'] = healSessionSummaryContent(result['content'], {
             normalizeSynonyms: false,
@@ -262,9 +284,7 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
     }
 
     if (
-        'tags' in result &&
-        Array.isArray(result['tags']) &&
-        result['tags'].includes('commit-narrative') &&
+        tagsArray?.includes('commit-narrative') === true &&
         result['auto_context'] === undefined &&
         'content' in result &&
         typeof result['content'] === 'string'
@@ -403,5 +423,5 @@ export function postProcessNormalizedKeys(result: Record<string, unknown>, metho
     if (methodLower === undefined || !SKIP_BATCH_SCOPE_PROPAGATION_METHODS.has(methodLower)) {
         propagateBatchProjectNumber(result)
     }
-    healSessionAndCommitMetadata(result)
+    healSessionAndCommitMetadata(result, methodLower)
 }
