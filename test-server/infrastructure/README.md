@@ -19,7 +19,7 @@ This directory contains the satellite monitoring stack for `memory-journal-mcp`,
    - **Grafana**: [http://localhost:3002](http://localhost:3002) (`grafana/grafana:13.4.1`, login: `admin` / `admin`)
    - **Prometheus**: [http://localhost:9091](http://localhost:9091) (`prom/prometheus:v3.17.0`)
    - **Loki**: [http://localhost:3102](http://localhost:3102) (`grafana/loki:3.7.11`)
-   - **Dozzle**: [http://localhost:8082](http://localhost:8082) (`amir20/dozzle:v11.6.5`, persistent `mj-dozzle-data:/data` volume)
+   - **Dozzle**: [http://localhost:8082](http://localhost:8082) (`amir20/dozzle:v11.6.7`, persistent `mj-dozzle-data:/data` volume)
 
 ## How It Works
 
