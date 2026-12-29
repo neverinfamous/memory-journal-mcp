@@ -425,7 +425,7 @@ export async function initAction(options: InitCommandOptions, command: Command):
         if (result.warnings !== undefined) {
             for (const warn of result.warnings) {
                 process.stderr.write(
-                    `Warning: ${stripAnsiAndControlChars(warn, { preserveNewlines: false })}\n`
+                    `Warning: ${stripAnsiAndControlChars(formatCliError(warn), { preserveNewlines: false })}\n`
                 )
             }
         }

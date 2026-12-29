@@ -14,6 +14,7 @@ import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-re
 import { discoverDefaultConfigPath } from '../../src/cli/commands/audit-trust-env.js'
 import { resolveRegistryConfigPath } from '../../src/utils/registry-config-file.js'
 import { searchAction } from '../../src/cli/commands/search.js'
+import { initAction } from '../../src/cli/commands/init.js'
 import { analyticsStatsAction, analyticsInsightsAction } from '../../src/cli/commands/analytics.js'
 import { visualizeAction } from '../../src/cli/commands/visualize.js'
 import { exportJsonAction, exportMarkdownAction, importMarkdownAction } from '../../src/cli/commands/io.js'
@@ -488,5 +489,90 @@ describe('CLI Audit Hardening Regressions', () => {
                 { defaultWorkspaceId: '*' } as unknown as Parameters<typeof resolveImportWriteScope>[1]
             )
         ).toThrow(/wildcard|\*/i)
+    })
+
+    it('CLI audit: searchAction rejects explicit blank or conflicting query flags before opening DB', async () => {
+        const dir = makeTempDir()
+        const dbPath = path.join(dir, 'should-not-exist.db')
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+            stderrChunks.push(String(chunk))
+            return true
+        })
+        const cmd = new Command('search')
+
+        const cases: Array<[string | undefined, Record<string, unknown>, RegExp]> = [
+            ['', { db: dbPath }, /query cannot be blank/i],
+            [undefined, { query: '   ', db: dbPath }, /--query cannot be blank/i],
+            [undefined, { term: '', db: dbPath }, /--term cannot be blank/i],
+            [undefined, { keyword: '  ', db: dbPath }, /--keyword cannot be blank/i],
+            ['foo', { query: 'bar', db: dbPath }, /Conflicting search query values.*query.*--query/i],
+            [undefined, { query: 'foo', term: 'bar', db: dbPath }, /Conflicting search query values.*--query.*--term/i],
+        ]
+
+        for (const [pos, opts, pattern] of cases) {
+            stderrChunks.length = 0
+            process.exitCode = undefined
+            await searchAction(pos, opts as never, cmd)
+            expect(process.exitCode).toBe(1)
+            expect(fs.existsSync(dbPath)).toBe(false)
+            expect(stderrChunks.join('')).toContain('Search failed:')
+            expect(stderrChunks.join('')).toMatch(pattern)
+        }
+    })
+
+    it('CLI audit: searchAction accepts matching trimmed query aliases without conflict', async () => {
+        const dir = makeTempDir()
+        const dbPath = path.join(dir, 'matching-query.db')
+        const stdoutChunks: string[] = []
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+            stdoutChunks.push(String(chunk))
+            return true
+        })
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+            stderrChunks.push(String(chunk))
+            return true
+        })
+        const cmd = new Command('search')
+        process.exitCode = undefined
+        await searchAction(
+            'alpha',
+            { query: ' alpha ', term: 'alpha', db: dbPath, workspace: 'cli-test-ws', json: true } as never,
+            cmd
+        )
+        expect(process.exitCode).toBeUndefined()
+        expect(stderrChunks.join('')).toBe('')
+        expect(JSON.parse(stdoutChunks.join(''))).toEqual({ entries: [], matchStrategy: 'fts' })
+    })
+
+    it('CLI audit: initAction redacts inline secrets in legacy-entry warnings on stderr', async () => {
+        const dir = makeTempDir()
+        const fakeSecret = 'ghp_1234567890abcdef1234567890abcdef1234'
+        const configPath = path.join(dir, `mcp-${fakeSecret}.json`)
+        fs.writeFileSync(
+            configPath,
+            JSON.stringify({ mcpServers: { 'memory-journal': { command: 'npx', args: [] } } }),
+            'utf-8'
+        )
+        const stdoutChunks: string[] = []
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+            stdoutChunks.push(String(chunk))
+            return true
+        })
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+            stderrChunks.push(String(chunk))
+            return true
+        })
+        const cmd = new Command('init')
+        await initAction(
+            { agent: 'generic', configPath, dryRun: true, json: true } as never,
+            cmd
+        )
+        const stderr = stderrChunks.join('')
+        expect(stderr).toContain('Warning:')
+        expect(stderr).not.toContain(fakeSecret)
+        expect(stderr).toContain('REDACTED')
     })
 })
