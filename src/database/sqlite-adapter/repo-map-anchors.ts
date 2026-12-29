@@ -48,16 +48,18 @@ const ANCHOR_TRAILING_DOT_SPACE_RE = /[. ]$/
 const ANCHOR_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
 
 function trimPosixSlashes(value: string): string {
-    const withoutDotSlash = value.startsWith('./') ? value.slice(2) : value
     let start = 0
-    while (start < withoutDotSlash.length && withoutDotSlash.charCodeAt(start) === 0x2f) {
+    while (value.startsWith('./', start)) {
+        start += 2
+    }
+    while (start < value.length && value.charCodeAt(start) === 0x2f) {
         start += 1
     }
-    let end = withoutDotSlash.length
-    while (end > start && withoutDotSlash.charCodeAt(end - 1) === 0x2f) {
+    let end = value.length
+    while (end > start && value.charCodeAt(end - 1) === 0x2f) {
         end -= 1
     }
-    return withoutDotSlash.slice(start, end)
+    return value.slice(start, end)
 }
 
 /**

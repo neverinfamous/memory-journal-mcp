@@ -24,6 +24,7 @@ describe('Repo Map Anchor Aggregation (queryRepoMapAnchors)', () => {
 
     it('normalizes Windows slashes, leading ./, :line ranges, and #symbol suffixes while rejecting traversal, UNC, drives, ADS, and Win32 devices', () => {
         expect(normalizeAnchorFilePath('./src\\handlers\\repo.ts#buildMap')).toBe('src/handlers/repo.ts')
+        expect(normalizeAnchorFilePath('././src/handlers/repo.ts')).toBe('src/handlers/repo.ts')
         expect(normalizeAnchorFilePath('src/handlers/repo.ts:L10-L20')).toBe('src/handlers/repo.ts')
         expect(normalizeAnchorFilePath('src/handlers/repo.ts:42')).toBe('src/handlers/repo.ts')
         expect(normalizeAnchorFilePath('/src/index.ts/')).toBe('src/index.ts')
