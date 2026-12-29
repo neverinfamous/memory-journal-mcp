@@ -14,6 +14,8 @@ import {
 } from '../src/handlers/tools/audit-trust-paths.js'
 import { parseCanonicalPositiveInt } from '../src/utils/safe-positive-int.js'
 import { isRecord } from '../src/utils/type-guards.js'
+import { parseCanonicalUtcIso } from '../src/database/sqlite-adapter/audit-runs.js'
+import { normalizeSqliteUtcTimestamp } from '../src/handlers/tools/git-staleness-noise.js'
 
 export interface CliOptions {
     apply: boolean
@@ -42,6 +44,14 @@ const COMMIT_SHA_TOKEN_RE = /\b([0-9a-f]{7,40})\b/i
 const HEX_SHA_7_40_RE = /^[0-9a-f]{7,40}$/i
 const COMMIT_PREFIX_SHA_RE = /(?:commit|head|sha)[:\s]+`?([0-9a-f]{7,40})`?/i
 export const HEX_SHA_40_RE = /^[0-9a-f]{40}$/
+
+/**
+ * [INVARIANT] Normalizes bare SQLite UTC timestamps (`YYYY-MM-DD HH:MM:SS`) to explicit
+ * ISO-8601 UTC and validates via `parseCanonicalUtcIso` so dry-run output matches `--apply`.
+ */
+export function normalizeBackfillAuditedAt(raw: string): string | null {
+    return parseCanonicalUtcIso(normalizeSqliteUtcTimestamp(raw.trim()))
+}
 
 export function parseCliArgs(rawArgv: readonly string[]): CliOptions {
     const parsed = parseArgs({

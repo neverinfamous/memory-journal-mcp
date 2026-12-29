@@ -240,18 +240,21 @@ const MAX_CAT_FILE_STDOUT_BYTES = 4 * 1024 * 1024
 function parseCatFileTreeCheckOutput(
     chunks: readonly Buffer[],
     shas: readonly string[],
-    queries: readonly { sha: string; path: string }[]
+    paths: readonly string[]
 ): Map<string, Set<string>> | null {
     const lines = Buffer.concat(chunks).toString('utf-8').split(/\r?\n/)
     if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-    if (lines.length !== queries.length) return null
+    if (lines.length !== shas.length * paths.length) return null
     const result = new Map<string, Set<string>>()
-    for (const sha of shas) result.set(sha, new Set<string>())
-    for (let i = 0; i < queries.length; i++) {
-        const q = queries[i]
-        const out = lines[i]?.trim()
-        if (q !== undefined && out !== undefined && CAT_FILE_VALID_TYPES.has(out)) {
-            result.get(q.sha)?.add(q.path)
+    let idx = 0
+    for (const sha of shas) {
+        const hitSet = new Set<string>()
+        result.set(sha, hitSet)
+        for (const p of paths) {
+            const out = lines[idx++]?.trim()
+            if (out !== undefined && CAT_FILE_VALID_TYPES.has(out)) {
+                hitSet.add(p)
+            }
         }
     }
     return result
@@ -260,6 +263,8 @@ function parseCatFileTreeCheckOutput(
 /**
  * [INVARIANT] Batch-probe `(sha, path)` membership in a single `git cat-file --batch-check`
  * subprocess so narrow `queryPaths` probes avoid `O(distinctShas)` full-tree `ls-tree` spawns.
+ * Whitespace or NUL paths return `null` to fall back to `ls-tree -z` because `cat-file --batch-check`
+ * (without `-Z`) splits stdin lines on ASCII whitespace even when `%(rest)` is omitted.
  */
 export function checkGitTreeEntriesBatchAsync(
     cwd: string,
@@ -273,12 +278,12 @@ export function checkGitTreeEntriesBatchAsync(
         if (!HEX_SHA_40_RE.test(sha)) return Promise.resolve(null)
     }
     for (const p of paths) {
-        if (/[\r\n\0]/.test(p)) return Promise.resolve(null)
+        if (/[\s\0]/.test(p)) return Promise.resolve(null)
     }
-    const queries: { sha: string; path: string }[] = []
+    const stdinLines: string[] = []
     for (const sha of shas) {
         for (const p of paths) {
-            queries.push({ sha, path: p })
+            stdinLines.push(`${sha}:${p}\n`)
         }
     }
     const env =
@@ -328,12 +333,12 @@ export function checkGitTreeEntriesBatchAsync(
             finish(null)
         })
         child.on('close', (code) => {
-            finish(code === 0 ? parseCatFileTreeCheckOutput(chunks, shas, queries) : null)
+            finish(code === 0 ? parseCatFileTreeCheckOutput(chunks, shas, paths) : null)
         })
         child.stdin.on('error', () => {
             child.kill()
             finish(null)
         })
-        child.stdin.end(queries.map((q) => `${q.sha}:${q.path}\n`).join(''), 'utf-8')
+        child.stdin.end(stdinLines.join(''), 'utf-8')
     })
 }

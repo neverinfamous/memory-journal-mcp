@@ -56,7 +56,7 @@ const CUSTOM_FULL_SCOPE_CANDIDATES_SQL = `SELECT ${AUDIT_RUN_COLUMNS} FROM audit
 const ISO_UTC_OR_OFFSET_RE =
     /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2}))?$/
 
-function parseCanonicalUtcIso(raw: string): string | null {
+export function parseCanonicalUtcIso(raw: string): string | null {
     const match = ISO_UTC_OR_OFFSET_RE.exec(raw)
     if (match === null) return null
     const y = Number(match[1])

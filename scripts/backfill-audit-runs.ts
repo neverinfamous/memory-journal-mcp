@@ -33,6 +33,7 @@ import {
     HEX_SHA_40_RE,
     extractCandidateSha,
     mapTagToAuditKind,
+    normalizeBackfillAuditedAt,
     parseCliArgs,
 } from './backfill-audit-runs-helpers.js'
 
@@ -221,12 +222,15 @@ async function resolveUniqueCommitShasAsync(
     return resolved
 }
 
+const PASS_3_OF_3_RE = /\b3\/3\b/
+
 interface PendingBackfillEntry {
     entry: ReturnType<DatabaseAdapter['searchByDateRange']>['entries'][number]
     ws: string
     mappedKinds: string[]
     rawSha: string
     key: string
+    auditedAt: string
 }
 
 function collectPendingBackfillEntries(
@@ -262,6 +266,11 @@ function collectPendingBackfillEntries(
             skipped.push({ entryId: entry.id, reason: 'Already recorded (entry_id)' })
             continue
         }
+        const auditedAt = normalizeBackfillAuditedAt(entry.timestamp)
+        if (auditedAt === null) {
+            skipped.push({ entryId: entry.id, reason: 'Unparseable entry timestamp' })
+            continue
+        }
         const rawSha = extractCandidateSha(entry.autoContext ?? null, entry.content)
         if (rawSha === null) {
             skipped.push({ entryId: entry.id, reason: 'No commit SHA found in auto_context or content' })
@@ -269,7 +278,7 @@ function collectPendingBackfillEntries(
         }
         const key = `${repoRoot}\0${rawSha.toLowerCase()}`
         if (!uniqueShaPairs.has(key)) uniqueShaPairs.set(key, { key, repoRoot, rawSha })
-        pending.push({ entry, ws, mappedKinds, rawSha, key })
+        pending.push({ entry, ws, mappedKinds, rawSha, key, auditedAt })
     }
     return { pending, uniqueShaPairs, skipped }
 }
@@ -287,11 +296,10 @@ async function collectCandidates(
         workspaceId: options.workspaceId ?? '*',
     })
     const getExisting = createExistingWorkspaceLookup(adapter)
-    const validRepoRoots = new Map<string, string>(repoPaths)
 
     const { pending, uniqueShaPairs, skipped } = collectPendingBackfillEntries(
         entries,
-        validRepoRoots,
+        repoPaths,
         getExisting
     )
     const candidates: CandidateBackfillRun[] = []
@@ -302,6 +310,7 @@ async function collectCandidates(
             skipped.push({ entryId: item.entry.id, reason: `Unresolvable commit SHA '${item.rawSha}'` })
             continue
         }
+        const passCount = PASS_3_OF_3_RE.test(item.entry.content) ? 3 : 2
         const existing = getExisting(item.ws)
         for (const auditKind of item.mappedKinds) {
             const lowerSha = verifiedSha.toLowerCase()
@@ -325,9 +334,9 @@ async function collectCandidates(
                 tier: inferAndValidateTier(auditKind, undefined),
                 scopePaths: ['*'],
                 headSha: verifiedSha,
-                passCount: /\b3\/3\b/.test(item.entry.content) ? 3 : 2,
+                passCount,
                 outcome: 'converged',
-                auditedAt: item.entry.timestamp,
+                auditedAt: item.auditedAt,
             })
         }
     }

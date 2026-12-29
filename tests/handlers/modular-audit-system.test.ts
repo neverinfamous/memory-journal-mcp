@@ -23,6 +23,7 @@ import {
     isDomainRelevantTouch,
 } from '../../src/handlers/tools/audit-trust-domain-matchers.js'
 import { inferAndValidateTier } from '../../src/handlers/tools/audit-trust-paths.js'
+import { checkGitTreeEntriesBatchAsync } from '../../src/handlers/tools/audit-trust-git-helpers.js'
 import { parseStructuralDiskRegistry } from '../../src/utils/config-manager-layers.js'
 import { areProjectRegistriesEqual } from '../../src/utils/config-manager-types.js'
 import { parseAuditMatchersRecord } from '../../src/utils/project-registry-guards.js'
@@ -476,5 +477,18 @@ describe('Modular Audit System (Migration 038, model provenance, audit_matchers,
         ).toBe(false)
         expect(isCriticalRunSuperseded({ scopePaths: [] }, [{ scopePaths: ['README.md'] }])).toBe(false)
         expect(isCriticalRunSuperseded({ scopePaths: [] }, [{ scopePaths: ['*'] }])).toBe(true)
+    })
+
+    it('checkGitTreeEntriesBatchAsync returns null on whitespace paths to fall back to ls-tree -z', async () => {
+        const sha = 'a'.repeat(40)
+        await expect(
+            checkGitTreeEntriesBatchAsync(tempDir, [sha], ['docs/my file.md'])
+        ).resolves.toBeNull()
+        await expect(
+            checkGitTreeEntriesBatchAsync(tempDir, [sha], ['docs/my\tfile.md'])
+        ).resolves.toBeNull()
+        await expect(
+            checkGitTreeEntriesBatchAsync(tempDir, [sha], ['docs/ok.md', 'docs/has space.md'])
+        ).resolves.toBeNull()
     })
 })

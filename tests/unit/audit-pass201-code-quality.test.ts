@@ -13,6 +13,7 @@ import {
     buildPrefetchedCommitCounter,
     resolveSafeStalenessAnchorFile,
 } from '../../src/handlers/tools/git-staleness-prefetch.js'
+import { normalizeBackfillAuditedAt } from '../../scripts/backfill-audit-runs-helpers.js'
 
 const tempDirs: string[] = []
 
@@ -115,6 +116,14 @@ describe('Pass 201 code-quality audit regressions (H1, M1, M2)', () => {
         const parsedScoped = JSON.parse(rawScoped) as { candidateCount: number }
         expect(parsedScoped.candidateCount).toBe(1)
     }, 60_000)
+
+    it('normalizeBackfillAuditedAt normalizes bare SQLite UTC timestamps and rejects invalid dates', () => {
+        expect(normalizeBackfillAuditedAt('2026-03-15 14:22:10')).toBe('2026-03-15T14:22:10.000Z')
+        expect(normalizeBackfillAuditedAt('2026-03-15 14:22:10.123')).toBe('2026-03-15T14:22:10.123Z')
+        expect(normalizeBackfillAuditedAt('2026-03-15T14:22:10.000Z')).toBe('2026-03-15T14:22:10.000Z')
+        expect(normalizeBackfillAuditedAt('not-a-date')).toBeNull()
+        expect(normalizeBackfillAuditedAt('2026-02-30T00:00:00Z')).toBeNull()
+    })
 
     it('M1: resolveSafeStalenessAnchorFile normalizes unnormalized relative and absolute paths for prefetch lookup', () => {
         const repoRoot = makeTempDir('mj-p201-staleness-')
