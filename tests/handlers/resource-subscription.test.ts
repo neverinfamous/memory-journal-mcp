@@ -204,6 +204,17 @@ describe('validateResourceSubscription', () => {
 
             expect(manager.subscribe(paddedUri, 'session-1')).toBe(false)
         }
+
+        let fragErr: unknown
+        try {
+            handleUnsubscribeRequest(context, options, 'memory://briefing#frag', {})
+        } catch (err: unknown) {
+            fragErr = err
+        }
+        expect(fragErr).toBeInstanceOf(ProtocolError)
+        expect((fragErr as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
+        expect((fragErr as ProtocolError).message).toMatch(/fragments/i)
+
         await manager.notifyResourceUpdated('memory://recent')
         expect(sendResourceUpdated).not.toHaveBeenCalled()
     })

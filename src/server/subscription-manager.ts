@@ -128,7 +128,7 @@ export class SubscriptionManager {
 
     /**
      * Subscribe a session to a resource URI.
-     * Returns `false` when the URI exceeds the byte cap, contains leading/trailing whitespace (`uri !== uri.trim()`), or per-session/global limits reject it.
+     * Returns `false` when the URI exceeds the byte cap, contains leading/trailing whitespace (`uri !== uri.trim()`), contains a `#fragment`, or per-session/global limits reject it.
      */
     public subscribe(uri: string, sessionId?: string): boolean {
         if (
@@ -142,6 +142,12 @@ export class SubscriptionManager {
         }
         if (uri !== uri.trim()) {
             logger.warning('SubscriptionManager rejected whitespace-padded resource URI', {
+                module: 'SubscriptionManager',
+            })
+            return false
+        }
+        if (uri.includes('#')) {
+            logger.warning('SubscriptionManager rejected fragment-containing resource URI', {
                 module: 'SubscriptionManager',
             })
             return false

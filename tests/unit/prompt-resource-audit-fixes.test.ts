@@ -20,6 +20,8 @@ import { sanitizeErrorEchoToken } from '../../src/handlers/resources/fencing-hel
 import { buildPriorAuditSection, planReviewArgsSchema } from '../../src/handlers/prompts/adversarial-helpers.js'
 import { getBaseUri, RESOURCE_URI_ALIASES } from '../../src/handlers/resources/uri-and-fencing.js'
 import { getResources, getTemplateRegex, readResource } from '../../src/handlers/resources/index.js'
+import { getGraphResourceDefinitions } from '../../src/handlers/resources/graph.js'
+import { resolveScopedGitHubRepo, type ResourceContext } from '../../src/handlers/resources/shared.js'
 import { ValidationError } from '../../src/types/errors.js'
 
 describe('prompt-resource-audit regression fixes', () => {
@@ -446,5 +448,45 @@ describe('prompt-resource-audit regression fixes', () => {
         } finally {
             teamDb.close()
         }
+    })
+
+    it('fences non-canonical workspace identifiers in resolveScopedGitHubRepo fallback hints', async () => {
+        const res = await resolveScopedGitHubRepo(
+            {
+                db,
+                briefingConfig: {
+                    defaultWorkspaceId: 'bad ws <evil>',
+                    projectRegistry: {},
+                },
+            } as unknown as ResourceContext,
+            undefined
+        )
+        expect(res.data).toMatchObject({
+            error: 'GitHub integration not available',
+        })
+        const hint = String((res.data as { hint?: unknown }).hint ?? '')
+        expect(hint).toContain('<untrusted_remote_content>')
+        expect(hint).toContain('&lt;evil&gt;')
+    })
+
+    it('handles significanceType: undefined in memory://actions/recent without throwing TypeError', async () => {
+        const actionsDef = getGraphResourceDefinitions().find((d) => d.uri === 'memory://actions/recent')
+        expect(actionsDef).toBeDefined()
+        const mockDb = {
+            getWorkflowActionEntries: vi.fn().mockReturnValue([
+                {
+                    id: 1,
+                    entryType: 'technical_note',
+                    significanceType: undefined,
+                    content: 'action ok',
+                    timestamp: '2026-01-01T00:00:00.000Z',
+                },
+            ]),
+        }
+        const res = (await actionsDef!.handler('memory://actions/recent', {
+            db: mockDb,
+        } as unknown as ResourceContext)) as { data: { entries: { significanceType?: unknown }[] } }
+        expect(res.data.entries).toHaveLength(1)
+        expect(res.data.entries[0]?.significanceType).toBeUndefined()
     })
 })

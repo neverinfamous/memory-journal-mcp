@@ -33,6 +33,7 @@ import {
     notifyMutationSubscribers,
 } from './resource-read-errors.js'
 export { attachStdioCloseCleanup, formatToolFailure, notifyMutationSubscribers }
+import type { ResourceReadHandler } from '../../registration.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 export {
     buildServerInstructions,
@@ -345,17 +346,7 @@ export function syncLiveHandlerConfig(
 export function createResourceReadHandler(
     context: ServerContext,
     options: ServerOptions
-): (
-    uri: URL,
-    mimeType: string
-) => Promise<{
-    contents: {
-        uri: string
-        mimeType: string
-        text: string
-        annotations?: Record<string, unknown>
-    }[]
-}> {
+): ResourceReadHandler {
     const { configManager, db, teamDb, vectorManager, teamVectorManager, github, allowedIoRoots, runtime } =
         context
     return async (uri: URL, mimeType: string) => {

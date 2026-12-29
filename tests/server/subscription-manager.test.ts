@@ -205,5 +205,7 @@ describe('SubscriptionManager', () => {
         const oversized = `memory://recent?q=${'a'.repeat(8192)}`
         expect(manager.subscribe(oversized, mockSessionId)).toBe(false)
         expect(manager['subscriptions'].has(oversized)).toBe(false)
+
+        expect(manager.subscribe('memory://briefing#frag', mockSessionId)).toBe(false)
     })
 })

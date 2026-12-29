@@ -188,5 +188,44 @@ describe('Staleness Resources', () => {
                 '<untrusted_remote_content>note&lt;evil&gt;</untrusted_remote_content>': 1,
             })
         })
+
+        it('fences non-canonical timestamp values across both staleness resources while preserving canonical ISO timestamps', () => {
+            const canonicalIso = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+            const evilTimestamp = '2026-01-01 <script>alert(1)</script>'
+            const mockDb = {
+                searchEntries: vi.fn().mockImplementation((_q: string, opts: { workspaceId?: string }) => ({
+                    entries:
+                        opts.workspaceId === 'repo-canonical'
+                            ? [{ id: 1, timestamp: canonicalIso, entryType: 'technical_note', content: 'ok' }]
+                            : [{ id: 2, timestamp: evilTimestamp, entryType: 'technical_note', content: 'ok' }],
+                })),
+                getSearchFacets: vi.fn().mockReturnValue({
+                    tags: [],
+                    entryTypes: [],
+                }),
+                searchByDateRange: vi.fn().mockReturnValue({ entries: [] }),
+            }
+            const context = {
+                db: mockDb,
+                briefingConfig: {
+                    projectRegistry: {
+                        'repo-canonical': { path: '/tmp/repo-canonical', project_number: 10 },
+                        'repo-evil-ts': { path: '/tmp/repo-evil-ts', project_number: 11 },
+                    },
+                },
+            } as unknown as ResourceContext
+            const definitions = getStalenessResourceDefinitions()
+            const overviewHandler = definitions.find(d => d.uri === 'memory://staleness')!.handler
+            const projectHandler = definitions.find(d => d.uri === 'memory://staleness/{project_number}')!.handler
+
+            const overview = overviewHandler('memory://staleness', context) as any
+            expect(overview.data.projects.active[0].last_entry_date).toBe(canonicalIso)
+            expect(overview.data.projects.inactive[0].last_entry_date).toContain('<untrusted_remote_content>')
+            expect(overview.data.projects.inactive[0].last_entry_date).toContain('&lt;script&gt;')
+
+            const detail = projectHandler('memory://staleness/11', context) as any
+            expect(detail.data.last_5_entries[0].timestamp).toContain('<untrusted_remote_content>')
+            expect(detail.data.last_5_entries[0].timestamp).toContain('&lt;script&gt;')
+        })
     })
 })

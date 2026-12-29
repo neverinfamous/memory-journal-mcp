@@ -180,7 +180,10 @@ function handleStalenessOverviewResource(uri: string, context: ResourceContext):
             list.push({
                 name: fenceNonCanonicalRefOrKey(name),
                 project_number: entry.project_number,
-                last_entry_date: latestEntry?.timestamp ?? null,
+                last_entry_date:
+                    latestEntry?.timestamp !== undefined
+                        ? fenceNonCanonicalRefOrKey(latestEntry.timestamp, true)
+                        : null,
                 last_entry_id: latestEntry?.id ?? null,
                 last_entry_type:
                     latestEntry?.entryType !== undefined
@@ -307,7 +310,7 @@ function buildProjectStalenessPayload(
             status,
             last_5_entries: searchResult.entries.map((e) => ({
                 id: e.id,
-                timestamp: e.timestamp,
+                timestamp: fenceNonCanonicalRefOrKey(e.timestamp, true),
                 type: fenceNonCanonicalRefOrKey(e.entryType),
                 preview: sliceUntrustedInline(extractPreview(e.content, 100), 101),
             })),

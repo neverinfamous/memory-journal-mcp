@@ -137,6 +137,12 @@ export function handleUnsubscribeRequest(
             'Resource URI must not contain leading or trailing whitespace'
         )
     }
+    if (uri.includes('#')) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Resource URI must not contain fragments'
+        )
+    }
     const sessionId =
         isRecord(extra) && typeof extra['sessionId'] === 'string'
             ? extra['sessionId']

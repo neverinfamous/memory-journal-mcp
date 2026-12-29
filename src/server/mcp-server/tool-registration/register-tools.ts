@@ -333,6 +333,41 @@ function attachResourceAndSubscriptionHandlers(
     )
 }
 
+function attachServerInterceptorsAndCleanup(
+    server: McpServer,
+    context: ServerContext,
+    options: ServerOptions,
+    prompts: PromptDefinition[],
+    allTools: ToolRegistration[],
+    allToolNames: Set<string>,
+    customToolHandlerConfig: ToolHandlerConfig,
+    readOnlyHints: ReadonlyMap<string, boolean | undefined>
+): void {
+    // [INVARIANT] Attach interceptors after registration so SDK `_requestHandlers` entries exist.
+    const requestHandlers = getRequestHandlers(server.server)
+    attachListToolsInterceptor(
+        requestHandlers,
+        context.configManager,
+        allToolNames,
+        readOnlyHints,
+        context.runtime.auditLogger
+    )
+    attachReadScopeListInterceptors(requestHandlers, context.runtime.auditLogger)
+    attachCallToolInterceptor(
+        requestHandlers,
+        context,
+        options,
+        prompts,
+        allTools,
+        allToolNames,
+        customToolHandlerConfig,
+        readOnlyHints
+    )
+    if (options.transport !== 'http' && options.statelessHttp !== true) {
+        attachStdioCloseCleanup(server)
+    }
+}
+
 export function createServerInstance(
     context: ServerContext,
     options: ServerOptions,
@@ -396,19 +431,15 @@ export function createServerInstance(
         )
     registerPrompts(server, prompts, db, teamDb ?? undefined, runtime, context.github, resolveLiveBriefingConfig)
 
-    // [INVARIANT] Attach interceptors after registration so SDK `_requestHandlers` entries exist.
-    const requestHandlers = getRequestHandlers(server.server)
-    attachListToolsInterceptor(
-        requestHandlers,
-        configManager,
+    attachServerInterceptorsAndCleanup(
+        server,
+        context,
+        options,
+        prompts,
+        allTools,
         allToolNames,
-        readOnlyHints,
-        context.runtime.auditLogger
+        customToolHandlerConfig,
+        readOnlyHints
     )
-    attachReadScopeListInterceptors(requestHandlers, context.runtime.auditLogger)
-    attachCallToolInterceptor(requestHandlers, context, options, prompts, allTools, allToolNames, customToolHandlerConfig, readOnlyHints)
-    if (options.transport !== 'http' && options.statelessHttp !== true) {
-        attachStdioCloseCleanup(server)
-    }
     return server
 }

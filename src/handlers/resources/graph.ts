@@ -42,7 +42,7 @@ function fenceWorkflowActionEntry(
     return {
         ...e,
         entryType: fenceNonCanonicalRefOrKey(e.entryType),
-        ...(e.significanceType !== null
+        ...(e.significanceType !== undefined && e.significanceType !== null
             ? { significanceType: fenceNonCanonicalRefOrKey(e.significanceType) }
             : {}),
         content: markUntrustedContent(e.content),

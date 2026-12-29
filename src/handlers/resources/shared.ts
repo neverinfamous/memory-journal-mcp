@@ -8,6 +8,7 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { ValidationError } from '../../types/errors.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 export {
     safeDecodeUriSegment,
     fenceUntrustedInline,
@@ -104,7 +105,7 @@ export async function resolveScopedGitHubRepo(
         return {
             data: withResourceTokenMeta({
                 error: 'GitHub integration not available',
-                hint: `Workspace '${effectiveTarget}' does not have a registered repository path.`,
+                hint: `Workspace '${fenceNonCanonicalRefOrKey(effectiveTarget)}' does not have a registered repository path.`,
             }),
             annotations: { lastModified },
         }
@@ -116,7 +117,7 @@ export async function resolveScopedGitHubRepo(
         return {
             data: withResourceTokenMeta({
                 error: 'GitHub integration not available',
-                hint: `Workspace '${ws}' does not have a registered repository path.`,
+                hint: `Workspace '${fenceNonCanonicalRefOrKey(ws)}' does not have a registered repository path.`,
             }),
             annotations: { lastModified },
         }
