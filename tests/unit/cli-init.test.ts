@@ -258,6 +258,22 @@ describe('CLI Onboarding (`memory-journal-mcp init`) & Structural TOML Merger', 
         expect(mergedMultilineArr.status).toBe('updated')
         expect(mergedMultilineArr.content).toContain('"other-mcp-server"')
         expect(mergedMultilineArr.content).toContain('[mcp_servers.memory-journal-mcp]')
+
+        // Illegal backslash-newline escape inside a single-line basic string fails closed
+        expect(() =>
+            mergeCodexTomlConfig('title = "broken\\\n[mcp_servers.memory-journal-mcp]\n', {
+                entry: { command: 'npx' },
+                force: false,
+            })
+        ).toThrow(ConfigurationError)
+
+        // 6+ consecutive closing quotes in a multiline string fail closed
+        expect(() =>
+            mergeCodexTomlConfig('desc = """hello""""""\n', {
+                entry: { command: 'npx' },
+                force: false,
+            })
+        ).toThrow(ConfigurationError)
     })
 
     it('rejects symlinks, Win32 reserved devices, invalid scopes, and pre-validates --register-project atomically', () => {

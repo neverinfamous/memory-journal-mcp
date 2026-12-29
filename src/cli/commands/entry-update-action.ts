@@ -151,7 +151,19 @@ async function enforceCliUpdateTeamPermissions(
     }
 }
 
+function assertNoSelfReferentialEntryLinks(entryId: number, payload: EntryPayload): void {
+    if (
+        payload.relatedIds.includes(entryId) ||
+        payload.relationships.some((rel) => rel.target_id === entryId)
+    ) {
+        throw new ValidationError(
+            `Self-referential relationship rejected: entry #${String(entryId)} cannot link to itself.`
+        )
+    }
+}
+
 async function preValidateAndOpenUpdateDb(
+    entryId: number,
     options: HealedEntryOptions,
     command: Parameters<typeof getDb>[1],
     trimmedTargetWs: string | undefined,
@@ -167,7 +179,7 @@ async function preValidateAndOpenUpdateDb(
     const preParsedContent = hasExplicitContent ? await parseContent(options) : undefined
     const preReadInputs = readPreValidatedUpdateInputs(options)
     // Validate supplied payload/metadata/relationship/auto-context/type/significance/session-id flags before opening DB.
-    buildUpdatedEntryPayload(
+    const { payload } = buildUpdatedEntryPayload(
         options,
         preResolved.serverOptions,
         preParsedContent ?? 'placeholder',
@@ -175,6 +187,7 @@ async function preValidateAndOpenUpdateDb(
         rawWorkspaceOpt,
         preReadInputs
     )
+    assertNoSelfReferentialEntryLinks(entryId, payload)
     const opened = await getDb(options, command, { throwOnExit: true, preResolved })
     return { db: opened.db, config: opened.config, preParsedContent, preReadInputs }
 }
@@ -191,7 +204,13 @@ export async function updateEntryAction(...args: unknown[]): Promise<void> {
             return
         }
         const { entryId, version, rawWorkspaceOpt, trimmedTargetWs } = validateCliUpdateArgsAndTarget(options)
-        const opened = await preValidateAndOpenUpdateDb(options, command, trimmedTargetWs, rawWorkspaceOpt)
+        const opened = await preValidateAndOpenUpdateDb(
+            entryId,
+            options,
+            command,
+            trimmedTargetWs,
+            rawWorkspaceOpt
+        )
         db = opened.db
         const config = opened.config
 
@@ -212,6 +231,7 @@ export async function updateEntryAction(...args: unknown[]): Promise<void> {
             existingEntry.workspaceId,
             opened.preReadInputs
         )
+        assertNoSelfReferentialEntryLinks(entryId, payload)
         const updates = await prepareCliEntryUpdate({
             entryId,
             version,

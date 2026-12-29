@@ -199,6 +199,9 @@ function scanStringLiteral(source: string, startIdx: number, quote: '"' | "'"): 
                 idx += source[idx + 1] === '\r' && source[idx + 2] === '\n' ? 3 : 2
                 continue
             }
+            if (!isMultiline && (idx + 1 >= source.length || source[idx + 1] === '\n' || source[idx + 1] === '\r')) {
+                throw new ConfigurationError('Malformed TOML: unclosed single-line string literal.')
+            }
             idx += 2
             continue
         }
@@ -206,6 +209,9 @@ function scanStringLiteral(source: string, startIdx: number, quote: '"' | "'"): 
             if (ch === quote && source[idx + 1] === quote && source[idx + 2] === quote) {
                 let closeEnd = idx + 3
                 while (closeEnd - idx < 5 && source[closeEnd] === quote) closeEnd++
+                if (source[closeEnd] === quote) {
+                    throw new ConfigurationError('Malformed TOML: too many consecutive quotes in multiline string.')
+                }
                 return closeEnd
             }
         } else if (ch === quote) {

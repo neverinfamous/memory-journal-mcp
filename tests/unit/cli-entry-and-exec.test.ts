@@ -309,6 +309,69 @@ describe('CLI Entry & Exec Commands', () => {
             expect(stderrOutput.join('')).toContain('not found or version mismatch')
         })
 
+        it('should reject self-referential --related-to and --relationships before mutating entry version in updateEntryAction', async () => {
+            stdoutOutput = []
+            await createEntryAction(
+                'Entry for self-link guard test',
+                {
+                    db: dbPath,
+                    workspace: 'memory-journal-mcp',
+                    project: 5,
+                    json: true,
+                },
+                dummyCmd
+            )
+            const created = JSON.parse(stdoutOutput.join('')) as { id: number; version: number }
+
+            stderrOutput = []
+            await expect(
+                updateEntryAction(
+                    {
+                        db: dbPath,
+                        id: created.id,
+                        expectedVersion: created.version,
+                        content: 'Should not persist self-link via relatedTo',
+                        workspace: 'memory-journal-mcp',
+                        project: 5,
+                        relatedTo: String(created.id),
+                        json: true,
+                    },
+                    dummyCmd
+                )
+            ).rejects.toThrow('PROCESS_EXIT_1')
+            expect(stderrOutput.join('')).toContain('Self-referential relationship rejected')
+
+            stderrOutput = []
+            await expect(
+                updateEntryAction(
+                    {
+                        db: dbPath,
+                        id: created.id,
+                        expectedVersion: created.version,
+                        content: 'Should not persist self-link via relationships',
+                        workspace: 'memory-journal-mcp',
+                        project: 5,
+                        relationships: JSON.stringify([
+                            { target_id: created.id, relation_type: 'references' },
+                        ]),
+                        json: true,
+                    },
+                    dummyCmd
+                )
+            ).rejects.toThrow('PROCESS_EXIT_1')
+            expect(stderrOutput.join('')).toContain('Self-referential relationship rejected')
+
+            const db = new DatabaseAdapter(dbPath)
+            await db.initialize()
+            try {
+                const fetched = db.getEntryById(created.id, 'memory-journal-mcp')
+                expect(fetched?.version).toBe(created.version)
+                expect(fetched?.content).toBe('Entry for self-link guard test')
+            } finally {
+                db.close()
+            }
+        })
+
         it('should reject --workspace * and mismatched --project without --workspace in updateEntryAction', async () => {
             stdoutOutput = []
             await createEntryAction(
