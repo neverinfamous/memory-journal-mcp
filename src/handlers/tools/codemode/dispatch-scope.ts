@@ -15,6 +15,7 @@ import {
 } from '../../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { sameWorkspaceScope } from '../../../utils/workspace-registry-match.js'
 import { lookupRegistryEntry } from './session-context.js'
 import {
@@ -92,32 +93,39 @@ function coerceProjectNumberField(
     return undefined
 }
 
-function normalizeWorkspaceStringField(paramsObj: Record<string, unknown>): void {
-    for (const aliasKey of ['workspaceId', 'workspace'] as const) {
-        const aliasVal = paramsObj[aliasKey]
-        if (aliasVal === undefined) continue
-        const curWs = paramsObj['workspace_id']
-        const curBlank = isUntaintedBlankString(curWs)
-        const aliasBlank = isUntaintedBlankString(aliasVal)
-        const aliasTainted =
-            typeof aliasVal === 'string' &&
-            (aliasVal.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(aliasVal))
-        const aliasValidType =
-            typeof aliasVal === 'string' || (typeof aliasVal === 'number' && Number.isFinite(aliasVal))
-        if ((curWs === undefined || (curBlank && !aliasBlank)) && aliasValidType && !aliasTainted) {
-            paramsObj['workspace_id'] =
-                typeof aliasVal === 'number' ? String(aliasVal) : aliasVal
-            Reflect.deleteProperty(paramsObj, aliasKey)
-        } else if (
-            (curBlank && aliasBlank) ||
-            (aliasValidType && !aliasTainted && sameScopeFieldValue('workspace_id', curWs, aliasVal))
-        ) {
-            Reflect.deleteProperty(paramsObj, aliasKey)
+function normalizeWorkspaceStringField(
+    paramsObj: Record<string, unknown>,
+    agentHealingEnabled: boolean
+): void {
+    if (agentHealingEnabled) {
+        for (const aliasKey of ['workspaceId', 'workspace'] as const) {
+            const aliasVal = paramsObj[aliasKey]
+            if (aliasVal === undefined) continue
+            const curWs = paramsObj['workspace_id']
+            const curBlank = isUntaintedBlankString(curWs)
+            const aliasBlank = isUntaintedBlankString(aliasVal)
+            const aliasTainted =
+                typeof aliasVal === 'string' &&
+                (aliasVal.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(aliasVal))
+            const aliasValidType =
+                typeof aliasVal === 'string' || (typeof aliasVal === 'number' && Number.isFinite(aliasVal))
+            if ((curWs === undefined || (curBlank && !aliasBlank)) && aliasValidType && !aliasTainted) {
+                paramsObj['workspace_id'] =
+                    typeof aliasVal === 'number' ? String(aliasVal) : aliasVal
+                Reflect.deleteProperty(paramsObj, aliasKey)
+            } else if (
+                (curBlank && aliasBlank) ||
+                (aliasValidType && !aliasTainted && sameScopeFieldValue('workspace_id', curWs, aliasVal))
+            ) {
+                Reflect.deleteProperty(paramsObj, aliasKey)
+            }
+        }
+        if (typeof paramsObj['workspace_id'] === 'number' && Number.isFinite(paramsObj['workspace_id'])) {
+            paramsObj['workspace_id'] = String(paramsObj['workspace_id'])
+            return
         }
     }
-    if (typeof paramsObj['workspace_id'] === 'number' && Number.isFinite(paramsObj['workspace_id'])) {
-        paramsObj['workspace_id'] = String(paramsObj['workspace_id'])
-    } else if (
+    if (
         typeof paramsObj['workspace_id'] === 'string' &&
         paramsObj['workspace_id'].length <= MAX_WORKSPACE_ID_LENGTH &&
         !PROJECT_KEY_CONTROL_CHAR_RE.test(paramsObj['workspace_id'])
@@ -375,21 +383,20 @@ export async function normalizeDispatchParams(
     | { errorResult: Record<string, unknown> }
 > {
     const { sessionContext, projectId, workspaceId, explicitWorkspace } = ctx
-    const finalParams = deepCamelToSnake(toolParams, 0, (key) => checkSchemaAcceptsKey(tool.inputSchema, key))
+    const agentHealingEnabled =
+        sessionContext.config?.agentHealing !== false && getRequestContext()?.agentHealing !== false
+    const finalParams = agentHealingEnabled
+        ? deepCamelToSnake(toolParams, 0, (key) => checkSchemaAcceptsKey(tool.inputSchema, key))
+        : toolParams
     if (!isRecord(finalParams)) return { params: finalParams }
 
     const cfg = sessionContext.config
-    const reg =
-        ctx.effectiveRegistry ?? resolveEffectiveProjectRegistry(cfg?.projectRegistry, cfg?.runtime, cfg?.allowedIoRoots)
-    const isFreshFromNormalizer = consumeFreshNormalizedRecord(toolParams)
-    const paramsObj =
-        finalParams === toolParams && !isFreshFromNormalizer ? { ...finalParams } : finalParams
+    const reg = ctx.effectiveRegistry ?? resolveEffectiveProjectRegistry(cfg?.projectRegistry, cfg?.runtime, cfg?.allowedIoRoots)
+    const paramsObj = finalParams === toolParams && !consumeFreshNormalizedRecord(toolParams) ? { ...finalParams } : finalParams
     const aliasDerivedWs = paramsObj['_alias_derived_workspace'] === true
-    if (Object.hasOwn(paramsObj, '_alias_derived_workspace')) {
-        delete paramsObj['_alias_derived_workspace']
-    }
+    if (Object.hasOwn(paramsObj, '_alias_derived_workspace')) delete paramsObj['_alias_derived_workspace']
 
-    normalizeWorkspaceStringField(paramsObj)
+    normalizeWorkspaceStringField(paramsObj, agentHealingEnabled)
     const requirePositiveInt = tool.annotations?.readOnlyHint !== true
     const topProjError = coerceProjectNumberField(paramsObj, reg, requirePositiveInt)
     if (topProjError !== undefined) return topProjError

@@ -122,7 +122,7 @@ function checkCodemodeCoordinatorRanges(projectDir, codemodeEntries) {
  * match on-disk codemode test files (via `checkCodemodeCoordinatorRanges`).
  * Accepts an optional preloaded `trackFiles` map (`track -> [{ file, content }]`) to avoid redundant disk reads.
  */
-export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolMap) {
+export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolMap, toolToGroup) {
     const emptyChecks = []
     const loadedByTrack = Object.create(null)
     for (const track of ['standard', 'codemode']) {
@@ -146,6 +146,7 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
     const scopeOk = checkOutOfScopeDomainChecks(loadedByTrack['standard'], toolMap)
     const reqText = readFileSync(join(projectDir, 'test-server/standard/tool-group-requirements.md'), 'utf8')
     const listed = new Set()
+    const declaredGroupsByFile = Object.create(null)
     for (const line of reqText.split(/\r?\n/)) {
         const range = line.match(/^\|\s*`(test-[a-z0-9-]+-part)(\d+)\.md`\s*\.\.\s*`part(\d+)\.md`/)
         if (range) {
@@ -155,11 +156,25 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
                 console.error(`Invalid range in tool-group-requirements.md: ${line.trim()}`)
                 return false
             }
-            for (let i = start; i <= end; i++) listed.add(`${range[1]}${i}.md`)
+            const cols = line.split('|')
+            const reqGroups = new Set()
+            for (const gm of (cols[2] ?? '').matchAll(/`([a-z0-9_-]+)`/g)) reqGroups.add(gm[1])
+            for (let i = start; i <= end; i++) {
+                const name = `${range[1]}${i}.md`
+                listed.add(name)
+                declaredGroupsByFile[name] = reqGroups
+            }
             continue
         }
         const single = line.match(/^\|\s*`(test-[a-z0-9-]+\.md)`/)
-        if (single) listed.add(single[1])
+        if (single) {
+            const name = single[1]
+            listed.add(name)
+            const cols = line.split('|')
+            const reqGroups = new Set()
+            for (const gm of (cols[2] ?? '').matchAll(/`([a-z0-9_-]+)`/g)) reqGroups.add(gm[1])
+            declaredGroupsByFile[name] = reqGroups
+        }
     }
     const disk = new Set(loadedByTrack['standard'].map((e) => e.file))
     const missingInReq = [...disk].filter((f) => !listed.has(f)).sort()
@@ -167,12 +182,40 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
     if (missingInReq.length > 0 || extraInReq.length > 0) {
         console.error('tool-group-requirements.md drift:', { missingInReq, extraInReq })
     }
+    const groupCoverageMismatches = []
+    if (toolToGroup && toolMap) {
+        const fileToRequiredGroups = Object.create(null)
+        for (const [tool, files] of Object.entries(toolMap)) {
+            const group = toolToGroup.get(tool)
+            if (!group) continue
+            for (const file of files) {
+                if (!disk.has(file)) continue
+                if (fileToRequiredGroups[file] === undefined) fileToRequiredGroups[file] = new Set()
+                fileToRequiredGroups[file].add(group)
+            }
+        }
+        for (const [file, required] of Object.entries(fileToRequiredGroups)) {
+            const declared = declaredGroupsByFile[file]
+            if (!declared || declared.has('full')) continue
+            const missing = [...required].filter((g) => !declared.has(g)).sort()
+            if (missing.length > 0) {
+                groupCoverageMismatches.push(`${file}: missing [${missing.join(', ')}]`)
+            }
+        }
+        if (groupCoverageMismatches.length > 0) {
+            console.error(
+                'tool-group-requirements.md missing Required Tool Groups:',
+                groupCoverageMismatches
+            )
+        }
+    }
     const coordOk = checkCodemodeCoordinatorRanges(projectDir, loadedByTrack['codemode'])
     return (
         emptyChecks.length === 0 &&
         scopeOk &&
         missingInReq.length === 0 &&
         extraInReq.length === 0 &&
+        groupCoverageMismatches.length === 0 &&
         coordOk
     )
 }

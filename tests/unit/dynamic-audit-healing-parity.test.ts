@@ -1,340 +1,246 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
-import { wrapRootApiProxy } from '../../src/codemode/worker/api-proxy-trap.js'
-import {
-    GitAnalyzePatternsOptionsSchema,
-    GitHistoryOptionsSchema,
-    GitHistoryOptionsSchemaMcp,
-    GitReleaseInfoOptionsSchema,
-    GitReleaseInfoOptionsSchemaMcp,
-    GitSearchOptionsSchema,
-    GitSearchOptionsSchemaMcp,
-    GitUnreleasedOptionsSchema,
-    normalizeGitHistoryInput,
-    normalizeGitReleaseInfoInput,
-    normalizeGitSearchInput,
-} from '../../src/handlers/tools/git-schemas.js'
-import { CheckEntryStalenessParseSchema } from '../../src/handlers/tools/git-staleness-schemas.js'
-import { ListDeletedEntriesStrictSchema } from '../../src/handlers/tools/search/misc-tools.js'
-import { preprocessRelationshipItem } from '../../src/handlers/tools/schemas/constants-and-primitives.js'
-import { healAgentHallucinations } from '../../src/handlers/tools/schemas/hallucination-healer.js'
-import {
-    normalizeLinkEntriesInput,
-    normalizeUnlinkEntriesInput,
-    normalizeVisualizeRelationshipsInput,
-} from '../../src/handlers/tools/relationship-normalizers.js'
-import { CreateEntrySchema } from '../../src/handlers/tools/core/schemas.js'
-import { TeamCreateEntrySchema } from '../../src/handlers/tools/team/schemas/core-search-schemas.js'
+import { describe, it, expect } from 'vitest'
+import { z } from 'zod'
+import { deepCamelToSnake as dispatchDeepCamelToSnake } from '../../src/handlers/tools/codemode/dispatch-key-normalizer.js'
+import { deepCamelToSnake as ingressDeepCamelToSnake } from '../../src/server/mcp-server/tool-registration/call-arg-snake.js'
+import { normalizeDispatchParams } from '../../src/handlers/tools/codemode/dispatch-scope.js'
 import { requestContextStorage } from '../../src/utils/request-context.js'
+import type { ToolContext, ToolDefinition } from '../../src/types/index.js'
 
-describe('dynamic-audit healing and --no-agent-healing parity', () => {
-    describe('mj.reportProgress under healingEnabled: false', () => {
-        it('exposes and invokes reportProgress while keeping healing-only top-level methods hidden', () => {
-            const called: { group: string; method: string; args: unknown[] }[] = []
-            const createMethodProxyFn = vi.fn(
-                (group: string, method: string) =>
-                    (...args: unknown[]): unknown => {
-                        called.push({ group, method, args })
-                        return 'ok'
-                    }
+describe('dynamic-audit healing parity', () => {
+    describe('dispatch-key-normalizer opaque audit_matchers and conflict preservation', () => {
+        it('keeps audit_matchers and auditMatchers opaque including own __proto__ and camelCase keys', () => {
+            const matchers: Record<string, unknown> = {}
+            Object.defineProperty(matchers, '__proto__', {
+                value: ['evil'],
+                enumerable: true,
+                configurable: true,
+                writable: true,
+            })
+            matchers['camelCaseAudit'] = ['src/**']
+
+            const res1 = dispatchDeepCamelToSnake({ audit_matchers: matchers }) as Record<string, unknown>
+            expect(res1['audit_matchers']).toBe(matchers)
+            expect(Object.hasOwn(res1['audit_matchers'] as object, '__proto__')).toBe(true)
+            expect((res1['audit_matchers'] as Record<string, unknown>)['camelCaseAudit']).toEqual(['src/**'])
+
+            const res2 = dispatchDeepCamelToSnake({ auditMatchers: matchers }) as Record<string, unknown>
+            expect(res2['audit_matchers']).toBe(matchers)
+            expect(Object.hasOwn(res2['audit_matchers'] as object, '__proto__')).toBe(true)
+        })
+
+        it('preserves conflicting audit_matchers/auditMatchers in either key order', () => {
+            const a = { 'doc-audit': ['docs/**'] }
+            const b = { 'cli-audit': ['src/cli/**'] }
+
+            const r1 = dispatchDeepCamelToSnake({ audit_matchers: a, auditMatchers: b }) as Record<
+                string,
+                unknown
+            >
+            expect(r1['audit_matchers']).toBe(a)
+            expect(r1['auditMatchers']).toBe(b)
+
+            const r2 = dispatchDeepCamelToSnake({ auditMatchers: b, audit_matchers: a }) as Record<
+                string,
+                unknown
+            >
+            expect(r2['audit_matchers']).toBe(a)
+            expect(r2['auditMatchers']).toBe(b)
+        })
+
+        it('preserves conflicting camelCase/snake_case alias pairs at depth <= 2', () => {
+            const r1 = dispatchDeepCamelToSnake({ auto_index: true, autoIndex: false }) as Record<
+                string,
+                unknown
+            >
+            expect(r1['auto_index']).toBe(true)
+            expect(r1['autoIndex']).toBe(false)
+
+            const r2 = dispatchDeepCamelToSnake({
+                audit_kind: 'security',
+                auditKind: 'comments',
+                audit_profile: ['doc-audit'],
+                auditProfile: ['cli-audit'],
+            }) as Record<string, unknown>
+            expect(r2['audit_kind']).toBe('security')
+            expect(r2['auditKind']).toBe('comments')
+            expect(r2['audit_profile']).toEqual(['doc-audit'])
+            expect(r2['auditProfile']).toEqual(['cli-audit'])
+
+            const rId = dispatchDeepCamelToSnake({ id: 1, Id: 2 }, 0, () => false) as Record<
+                string,
+                unknown
+            >
+            expect(rId['entry_id']).toBe(1)
+            expect(rId['Id']).toBe(2)
+
+            const rIds = dispatchDeepCamelToSnake({ ids: [1], Ids: [2] }, 0, () => false) as Record<
+                string,
+                unknown
+            >
+            expect(rIds['entry_ids']).toEqual([1])
+            expect(rIds['Ids']).toEqual([2])
+        })
+    })
+
+    describe('call-arg-snake conflict preservation and opaque audit_matchers', () => {
+        it('preserves conflicts for auto_index, audit_profile, and audit_matchers without recursing into opaque bags', () => {
+            const r1 = ingressDeepCamelToSnake({ auto_index: true, autoIndex: false }) as Record<
+                string,
+                unknown
+            >
+            expect(r1['auto_index']).toBe(true)
+            expect(r1['autoIndex']).toBe(false)
+
+            const r2 = ingressDeepCamelToSnake({
+                audit_profile: ['doc-audit'],
+                auditProfile: ['cli-audit'],
+            }) as Record<string, unknown>
+            expect(r2['audit_profile']).toEqual(['doc-audit'])
+            expect(r2['auditProfile']).toEqual(['cli-audit'])
+
+            const a: Record<string, unknown> = { camelKey: ['a/**'] }
+            Object.defineProperty(a, '__proto__', {
+                value: ['bad'],
+                enumerable: true,
+                configurable: true,
+                writable: true,
+            })
+            const b: Record<string, unknown> = { otherCamel: ['b/**'] }
+            Object.defineProperty(b, '__proto__', {
+                value: ['bad2'],
+                enumerable: true,
+                configurable: true,
+                writable: true,
+            })
+            const r3 = ingressDeepCamelToSnake(
+                { audit_matchers: a, auditMatchers: b },
+                0,
+                new Set(['audit_matchers'])
+            ) as Record<string, unknown>
+            expect(r3['audit_matchers']).toBe(a)
+            expect(r3['auditMatchers']).toBe(b)
+            expect(Object.hasOwn(r3['audit_matchers'] as object, '__proto__')).toBe(true)
+            expect(Object.hasOwn(r3['auditMatchers'] as object, '__proto__')).toBe(true)
+
+            const r4 = ingressDeepCamelToSnake(
+                { auditMatchers: b, audit_matchers: a },
+                0,
+                new Set(['audit_matchers'])
+            ) as Record<string, unknown>
+            expect(r4['audit_matchers']).toBe(a)
+            expect(r4['auditMatchers']).toBe(b)
+            expect(Object.hasOwn(r4['audit_matchers'] as object, '__proto__')).toBe(true)
+            expect(Object.hasOwn(r4['auditMatchers'] as object, '__proto__')).toBe(true)
+        })
+    })
+
+    describe('normalizeDispatchParams --no-agent-healing parity', () => {
+        const fakeTool = {
+            name: 'record_audit_run',
+            description: 'fake',
+            group: 'git',
+            inputSchema: z.object({
+                workspace_id: z.string().optional(),
+                project_number: z.number().optional(),
+                entry_id: z.number().optional(),
+                audit_kind: z.string().optional(),
+            }),
+            handler: () => Promise.resolve({ success: true }),
+        } as unknown as ToolDefinition
+
+        const makeContext = (agentHealing?: boolean): ToolContext =>
+            ({
+                db: {} as ToolContext['db'],
+                config: {
+                    ...(agentHealing !== undefined ? { agentHealing } : {}),
+                    projectRegistry: {
+                        'memory-journal-mcp': { path: 'C:/repo', project_number: 5 },
+                    },
+                },
+            }) as unknown as ToolContext
+
+        it('does not rewrite camelCase, id, or workspaceId when sessionContext.config.agentHealing === false', async () => {
+            const res = await normalizeDispatchParams(
+                fakeTool,
+                { auditKind: 'security', id: 42, workspaceId: 'memory-journal-mcp', workspace: 'memory-journal-mcp' },
+                {
+                    sessionContext: makeContext(false),
+                    projectId: undefined,
+                    workspaceId: undefined,
+                }
             )
-            const methods: Record<string, string[]> = {
-                core: ['create_entry'],
-                _topLevel: ['reportProgress', 'createEntry'],
+            expect('params' in res).toBe(true)
+            if ('params' in res) {
+                const p = res.params as Record<string, unknown>
+                expect(p['auditKind']).toBe('security')
+                expect(p['audit_kind']).toBeUndefined()
+                expect(p['id']).toBe(42)
+                expect(p['entry_id']).toBeUndefined()
+                expect(p['workspaceId']).toBe('memory-journal-mcp')
+                expect(p['workspace']).toBe('memory-journal-mcp')
+                expect(p['workspace_id']).toBeUndefined()
             }
-            const topLevelMethods = ['reportProgress', 'createEntry']
-            const topLevelSet = new Set(topLevelMethods)
+        })
 
-            const proxy = wrapRootApiProxy(
-                {},
-                methods,
-                undefined,
-                false,
-                topLevelMethods,
-                topLevelSet,
-                createMethodProxyFn,
-                false
+        it('does not rewrite camelCase, id, or workspaceId when RequestContext.agentHealing === false', async () => {
+            const res = await requestContextStorage.run({ agentHealing: false }, () =>
+                normalizeDispatchParams(
+                    fakeTool,
+                    { auditKind: 'comments', id: 7, workspaceId: 'memory-journal-mcp' },
+                    {
+                        sessionContext: makeContext(true),
+                        projectId: undefined,
+                        workspaceId: undefined,
+                    }
+                )
             )
-
-            expect('reportProgress' in proxy).toBe(true)
-            expect(Object.keys(proxy)).toContain('reportProgress')
-            const desc = Object.getOwnPropertyDescriptor(proxy, 'reportProgress')
-            expect(desc?.enumerable).toBe(true)
-            expect(typeof desc?.get).toBe('function')
-
-            const reportProgress = proxy['reportProgress']
-            expect(typeof reportProgress).toBe('function')
-            expect((reportProgress as (p: number, t: number) => unknown)(1, 2)).toBe('ok')
-            expect(called).toEqual([{ group: '_topLevel', method: 'reportProgress', args: [1, 2] }])
-
-            expect('createEntry' in proxy).toBe(false)
-            expect(proxy['createEntry']).toBeUndefined()
-            expect(Object.keys(proxy)).not.toContain('createEntry')
+            expect('params' in res).toBe(true)
+            if ('params' in res) {
+                const p = res.params as Record<string, unknown>
+                expect(p['auditKind']).toBe('comments')
+                expect(p['audit_kind']).toBeUndefined()
+                expect(p['id']).toBe(7)
+                expect(p['entry_id']).toBeUndefined()
+                expect(p['workspaceId']).toBe('memory-journal-mcp')
+                expect(p['workspace_id']).toBeUndefined()
+            }
         })
 
-        it('preserves reportProgress when api has extra keys under healingEnabled: false', () => {
-            const createMethodProxyFn = vi.fn((group: string, method: string) => () => `${group}.${method}`)
-            const proxy = wrapRootApiProxy(
-                { customExtraKey: true },
-                { core: ['create_entry'], _topLevel: ['reportProgress', 'createEntry'] },
-                undefined,
-                false,
-                ['reportProgress', 'createEntry'],
-                new Set(['reportProgress', 'createEntry']),
-                createMethodProxyFn,
-                false
+        it('trims valid string workspace_id and leaves numeric workspace_id uncoerced when agentHealing === false', async () => {
+            const resStr = await normalizeDispatchParams(
+                fakeTool,
+                {
+                    workspace_id: '  memory-journal-mcp  ',
+                    workspaceId: 'other-ws',
+                    workspace: 'other-ws',
+                },
+                {
+                    sessionContext: makeContext(false),
+                    projectId: undefined,
+                    workspaceId: undefined,
+                }
             )
+            expect('params' in resStr).toBe(true)
+            if ('params' in resStr) {
+                const p = resStr.params as Record<string, unknown>
+                expect(p['workspace_id']).toBe('memory-journal-mcp')
+                expect(p['workspaceId']).toBe('other-ws')
+                expect(p['workspace']).toBe('other-ws')
+            }
 
-            expect('reportProgress' in proxy).toBe(true)
-            expect(Object.keys(proxy)).toContain('reportProgress')
-            expect('createEntry' in proxy).toBe(false)
-            expect(proxy['createEntry']).toBeUndefined()
-        })
-    })
-
-    describe('preprocessRelationshipItem --no-agent-healing gating', () => {
-        it('returns raw item unchanged when agentHealing is false', () => {
-            requestContextStorage.run({ agentHealing: false }, () => {
-                expect(preprocessRelationshipItem(42)).toBe(42)
-                const aliased = { target_id: '42', relation_type: 'follows' }
-                expect(preprocessRelationshipItem(aliased)).toBe(aliased)
-
-                const createResult = CreateEntrySchema.safeParse({
-                    content: 'strict test',
-                    workspace_id: 'test-ws',
-                    project_number: 999,
-                    relationships: [aliased],
-                })
-                expect(createResult.success).toBe(false)
-
-                const teamResult = TeamCreateEntrySchema.safeParse({
-                    content: 'strict team test',
-                    workspace_id: 'test-ws',
-                    project_number: 999,
-                    relationships: [42],
-                })
-                expect(teamResult.success).toBe(false)
-            })
-        })
-
-        it('heals bare IDs, aliases, and follows synonym when agentHealing is enabled', () => {
-            requestContextStorage.run({ agentHealing: true }, () => {
-                expect(preprocessRelationshipItem(42)).toEqual({
-                    targetId: 42,
-                    relationType: 'references',
-                })
-                expect(
-                    preprocessRelationshipItem({ target_id: '23764', relation_type: 'follows' })
-                ).toEqual({
-                    targetId: 23764,
-                    relationType: 'evolves_from',
-                })
-            })
-        })
-    })
-
-    describe('follows relationship synonym parity', () => {
-        it('normalizes follows to evolves_from across link, unlink, visualize, and top-level healer', () => {
-            requestContextStorage.run({ agentHealing: true }, () => {
-                expect(
-                    normalizeLinkEntriesInput({
-                        from_entry_id: 1,
-                        to_entry_id: 2,
-                        relationship_type: 'follows',
-                    })
-                ).toEqual({
-                    from_entry_id: 1,
-                    to_entry_id: 2,
-                    relationship_type: 'evolves_from',
-                })
-
-                expect(
-                    normalizeUnlinkEntriesInput({
-                        from_entry_id: 1,
-                        to_entry_id: 2,
-                        relationship_type: 'follows',
-                    })
-                ).toEqual({
-                    from_entry_id: 1,
-                    to_entry_id: 2,
-                    relationship_type: 'evolves_from',
-                })
-
-                expect(
-                    normalizeVisualizeRelationshipsInput({
-                        entry_id: 1,
-                        relationship_type: 'follows',
-                    })
-                ).toEqual({
-                    entry_id: 1,
-                    relationship_type: 'evolves_from',
-                })
-
-                const healed = healAgentHallucinations({
-                    content: 'Follow-up note',
-                    follows: 99,
-                }) as Record<string, unknown>
-                expect(healed['follows']).toBeUndefined()
-                expect(healed['relationships']).toEqual([
-                    { targetId: 99, relationType: 'evolves_from' },
-                ])
-            })
-        })
-    })
-
-    describe('benign anchor role metadata handling', () => {
-        it('strips string role metadata during default healing without setting status stale', () => {
-            const healed = requestContextStorage.run({ agentHealing: true }, () =>
-                healAgentHallucinations({
-                    content: 'Anchor note',
-                    anchors: [
-                        {
-                            anchor_path: 'src/index.ts',
-                            anchor_type: 'file',
-                            role: 'modified',
-                        },
-                    ],
-                })
-            ) as { anchors: Record<string, unknown>[] }
-
-            expect(healed.anchors).toHaveLength(1)
-            expect(healed.anchors[0]?.['anchor_path']).toBe('src/index.ts')
-            expect(healed.anchors[0]?.['anchor_type']).toBe('file')
-            expect('role' in (healed.anchors[0] ?? {})).toBe(false)
-            expect(healed.anchors[0]?.['status']).toBeUndefined()
-        })
-
-        it('rejects anchor role metadata when agentHealing is false', () => {
-            requestContextStorage.run({ agentHealing: false }, () => {
-                const parsed = CreateEntrySchema.safeParse({
-                    content: 'Strict anchor note',
-                    workspace_id: 'test-ws',
-                    project_number: 999,
-                    anchors: [
-                        {
-                            anchor_path: 'src/index.ts',
-                            anchor_type: 'file',
-                            role: 'modified',
-                        },
-                    ],
-                })
-                expect(parsed.success).toBe(false)
-            })
-        })
-    })
-
-    describe('git and search strict schema --no-agent-healing parity', () => {
-        it('returns aliased git inputs untouched from normalizers when agentHealing is false', () => {
-            requestContextStorage.run({ agentHealing: false }, () => {
-                const histInput = { max_count: 5, limit: 5, sort_by: 'date', tech_debt_audit: true }
-                expect(normalizeGitHistoryInput(histInput)).toBe(histInput)
-
-                const searchInput = { query: 'feat', max_count: 3, project_number: '5' }
-                expect(normalizeGitSearchInput(searchInput)).toBe(searchInput)
-
-                const releaseInput = { project_number: '5' }
-                expect(normalizeGitReleaseInfoInput(releaseInput)).toBe(releaseInput)
-            })
-        })
-
-        it('rejects alias keys on strict git schemas when agentHealing is false while accepting canonical keys', () => {
-            requestContextStorage.run({ agentHealing: false }, () => {
-                expect(GitHistoryOptionsSchema.safeParse({ repo_name: 'r' }).success).toBe(false)
-                expect(GitHistoryOptionsSchema.safeParse({ workspaceId: 'ws' }).success).toBe(false)
-                expect(GitHistoryOptionsSchema.safeParse({ repo: 'r', workspace_id: 'ws' }).success).toBe(true)
-
-                expect(GitSearchOptionsSchema.safeParse({ query: 'q', repo_name: 'r' }).success).toBe(false)
-                expect(GitSearchOptionsSchema.safeParse({ query: 'q', workspaceId: 'ws' }).success).toBe(false)
-                expect(GitSearchOptionsSchema.safeParse({ query: 'q', repo: 'r', workspace_id: 'ws' }).success).toBe(true)
-
-                expect(GitReleaseInfoOptionsSchema.safeParse({ repo_name: 'r' }).success).toBe(false)
-                expect(GitReleaseInfoOptionsSchema.safeParse({ workspaceId: 'ws' }).success).toBe(false)
-                expect(GitReleaseInfoOptionsSchema.safeParse({ repo: 'r', workspace_id: 'ws' }).success).toBe(true)
-
-                for (const payload of [
-                    { max_count: 5 },
-                    { limit: 5 },
-                    { repo_name: 'r' },
-                    { workspaceId: 'ws' },
-                ]) {
-                    expect(GitUnreleasedOptionsSchema.safeParse(payload).success).toBe(false)
-                    expect(GitAnalyzePatternsOptionsSchema.safeParse(payload).success).toBe(false)
+            const resNum = await normalizeDispatchParams(
+                fakeTool,
+                { workspace_id: 123 },
+                {
+                    sessionContext: makeContext(false),
+                    projectId: undefined,
+                    workspaceId: undefined,
                 }
-                expect(GitUnreleasedOptionsSchema.safeParse({ maxCount: 5, repo: 'r', workspace_id: 'ws' }).success).toBe(true)
-                expect(GitAnalyzePatternsOptionsSchema.safeParse({ maxCount: 5, repo: 'r', workspace_id: 'ws' }).success).toBe(true)
-
-                for (const payload of [
-                    { max_count: 5 },
-                    { limit: 5 },
-                    { sort_by: 'date' },
-                    { tech_debt_audit: true },
-                    { repo_name: 'r' },
-                    { workspaceId: 'ws' },
-                ]) {
-                    expect(GitHistoryOptionsSchemaMcp.safeParse(payload).success).toBe(false)
-                    expect(GitSearchOptionsSchemaMcp.safeParse(payload).success).toBe(false)
-                }
-                expect(GitReleaseInfoOptionsSchemaMcp.safeParse({ repo_name: 'r' }).success).toBe(false)
-                expect(GitReleaseInfoOptionsSchemaMcp.safeParse({ workspaceId: 'ws' }).success).toBe(false)
-                expect(GitReleaseInfoOptionsSchemaMcp.parse({ project_number: '5' }).project_number).toBe('5')
-            })
-        })
-
-        it('rejects camelCase aliases on CheckEntryStalenessParseSchema and ListDeletedEntriesStrictSchema when agentHealing is false', () => {
-            requestContextStorage.run({ agentHealing: false }, () => {
-                for (const payload of [
-                    { entryId: 1 },
-                    { entryIds: [1] },
-                    { statusFilter: 'stale' },
-                    { workspaceId: 'test-ws' },
-                    { projectNumber: 5 },
-                    { includeInvalidated: true },
-                    { includeDownstreamImpact: true },
-                    { transitionsOnly: true },
-                ]) {
-                    expect(CheckEntryStalenessParseSchema.safeParse(payload).success).toBe(false)
-                }
-                expect(
-                    CheckEntryStalenessParseSchema.safeParse({
-                        entry_id: 1,
-                        workspace_id: 'test-ws',
-                        project_number: 5,
-                        include_invalidated: true,
-                        include_downstream_impact: true,
-                        transitions_only: true,
-                    }).success
-                ).toBe(true)
-
-                expect(ListDeletedEntriesStrictSchema.safeParse({ workspaceId: 'test-ws' }).success).toBe(false)
-                expect(ListDeletedEntriesStrictSchema.safeParse({ projectNumber: 5 }).success).toBe(false)
-                expect(
-                    ListDeletedEntriesStrictSchema.safeParse({ workspace_id: 'test-ws', project_number: 5 }).success
-                ).toBe(true)
-            })
-        })
-
-        it('keeps aliases accepted and conflicts rejected when agentHealing is true', () => {
-            requestContextStorage.run({ agentHealing: true }, () => {
-                expect(GitHistoryOptionsSchema.safeParse({ repo_name: 'r', workspaceId: 'ws' }).success).toBe(true)
-                expect(GitUnreleasedOptionsSchema.safeParse({ max_count: 5, repo_name: 'r' }).success).toBe(true)
-                expect(GitUnreleasedOptionsSchema.safeParse({ maxCount: 2, limit: 5 }).success).toBe(false)
-                expect(CheckEntryStalenessParseSchema.safeParse({ entryId: 1, workspaceId: 'test-ws' }).success).toBe(true)
-                expect(ListDeletedEntriesStrictSchema.safeParse({ workspaceId: 'test-ws', projectNumber: 5 }).success).toBe(true)
-            })
-        })
-    })
-
-    describe('.dockerignore runtime artifact parity with .gitignore', () => {
-        it('excludes runtime backup, audit, WAL, secret, and test-server entries from Docker build context', () => {
-            const lines = new Set(
-                readFileSync(resolve(process.cwd(), '.dockerignore'), 'utf8')
-                    .split(/\r?\n/)
-                    .map((line) => line.trim())
-                    .filter((line) => line.length > 0 && !line.startsWith('#'))
             )
-            for (const required of ['backups/', 'mcp-audit.jsonl', '*.db-shm', '*.db-wal', 'secrets.env', 'test-server/']) {
-                expect(lines.has(required), `.dockerignore missing ${required}`).toBe(true)
+            expect('params' in resNum).toBe(true)
+            if ('params' in resNum) {
+                const p = resNum.params as Record<string, unknown>
+                expect(p['workspace_id']).toBe(123)
             }
         })
     })

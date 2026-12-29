@@ -24,9 +24,12 @@ const groupBlockClean = groupBlockMatch[1]
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/[^\r\n]*/g, '')
 const liveTools = []
-for (const groupMatch of groupBlockClean.matchAll(/\w+:\s*\[([\s\S]*?)\]/g)) {
-    for (const toolMatch of groupMatch[1].matchAll(/'([a-z0-9_-]+)'/g)) {
+const toolToGroup = new Map()
+for (const groupMatch of groupBlockClean.matchAll(/(\w+):\s*\[([\s\S]*?)\]/g)) {
+    const groupName = groupMatch[1]
+    for (const toolMatch of groupMatch[2].matchAll(/'([a-z0-9_-]+)'/g)) {
         liveTools.push(toolMatch[1])
+        toolToGroup.set(toolMatch[1], groupName)
     }
 }
 
@@ -434,7 +437,8 @@ const placeholderStubRowsOk = checkPlaceholderStubRows()
 const domainChecksAndReqOk = checkEmptyDomainChecksAndReqParity(
     projectDir,
     trackFiles,
-    toolMapData.toolMap
+    toolMapData.toolMap,
+    toolToGroup
 )
 const toolMapNoDupesOk = checkToolMapDuplicateFiles()
 

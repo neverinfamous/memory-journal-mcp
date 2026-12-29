@@ -2,38 +2,11 @@
  * Recursive camelCase -> snake_case parameter normalization for Code Mode dispatch.
  */
 
-import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
+import { shouldPreserveConflictingCamelAlias } from '../../../codemode/api/key-normalizer-link-keys.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
-import { toSnakeCaseKey, UPDATE_CONFIG_CONFLICT_SNAKE_KEYS } from '../../../codemode/api/key-normalizer.js'
+import { toSnakeCaseKey } from '../../../codemode/api/key-normalizer.js'
 import { preserveControlFlagAlias } from '../../../codemode/api/key-normalizer-postprocess.js'
 import { classifyControlFlagAlias } from '../../../utils/use-test-db-key.js'
-
-function isConflictingRootScopeAlias(
-    depth: number,
-    snakeKey: string,
-    canonicalVal: unknown,
-    aliasVal: unknown
-): boolean {
-    if (depth > 2 || aliasVal === undefined) return false
-    const scopeKind =
-        snakeKey === 'project_id'
-            ? 'project_number'
-            : snakeKey === 'workspace'
-              ? 'workspace_id'
-              : snakeKey
-    if (
-        scopeKind === 'workspace_id' ||
-        scopeKind === 'project_number' ||
-        scopeKind === 'target_workspace_id' ||
-        scopeKind === 'target_project_number'
-    ) {
-        return !sameScopeFieldValue(scopeKind, canonicalVal, aliasVal)
-    }
-    if (UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)) {
-        return !Object.is(canonicalVal, aliasVal)
-    }
-    return false
-}
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -51,7 +24,23 @@ const CANONICAL_SNAKE_SCOPE_KEYS = new Set([
     'toEntryId',
 ])
 
-const OPAQUE_VALUE_KEYS = new Set(['context', 'prompt', 'auto_context', 'autoContext'])
+const OPAQUE_VALUE_KEYS = new Set([
+    'context',
+    'prompt',
+    'auto_context',
+    'autoContext',
+    'audit_matchers',
+    'auditMatchers',
+])
+
+function sameShallowArrayOrValue(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+        if (!Object.is(a[i], b[i])) return false
+    }
+    return true
+}
 
 function hasDefinedKey(obj: Record<string, unknown>, keys: readonly string[]): boolean {
     return keys.some((key) => Object.hasOwn(obj, key) && obj[key] !== undefined)
@@ -209,10 +198,22 @@ function handleDispatchSpecialKey(
 ): boolean {
     if (OPAQUE_VALUE_KEYS.has(k)) {
         const opaqueKey = toSnakeCaseKey(k)
+        const hasObjCanonical = Object.hasOwn(obj, opaqueKey) && obj[opaqueKey] !== undefined
+        const hasNewCanonical = Object.hasOwn(newObj, opaqueKey) && newObj[opaqueKey] !== undefined
+        if (
+            k !== opaqueKey &&
+            depth <= 2 &&
+            v !== undefined &&
+            ((hasObjCanonical && !Object.is(obj[opaqueKey], v)) ||
+                (hasNewCanonical && !Object.is(newObj[opaqueKey], v)))
+        ) {
+            if (!FORBIDDEN_KEYS.has(k)) newObj[k] = v
+            return true
+        }
         const shouldWrite =
             k === opaqueKey
                 ? v !== undefined || !Object.hasOwn(newObj, opaqueKey)
-                : !Object.hasOwn(obj, opaqueKey) || obj[opaqueKey] === undefined
+                : !hasObjCanonical && !hasNewCanonical
         if (!FORBIDDEN_KEYS.has(opaqueKey) && shouldWrite) newObj[opaqueKey] = v
         return true
     }
@@ -239,35 +240,63 @@ function preserveDispatchConflictingAlias(
     k: string,
     snakeKey: string,
     v: unknown,
-    depth: number
+    depth: number,
+    recurse: (val: unknown) => unknown
 ): boolean {
     if (k === snakeKey) return false
-    if (Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
-        if (isConflictingRootScopeAlias(depth, snakeKey, obj[snakeKey], v)) newObj[k] = v
+    if (depth <= 2) {
+        const decision = shouldPreserveConflictingCamelAlias(k, snakeKey, v, obj, newObj)
+        if (decision === 'keep-camel') {
+            newObj[k] = recurse(v)
+            return true
+        }
+        return decision === 'skip-camel'
+    }
+    return Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined
+}
+
+function handleIdAliasKey(
+    obj: Record<string, unknown>,
+    newObj: Record<string, unknown>,
+    k: string,
+    snakeKey: string,
+    v: unknown,
+    canAlias: (alias: string) => boolean,
+    recurse: (val: unknown) => unknown
+): boolean {
+    if (snakeKey === 'id' && !hasDefinedKey(obj, ['entry_id', 'entryId']) && canAlias('id')) {
+        if (v === undefined && Object.hasOwn(newObj, 'entry_id') && newObj['entry_id'] !== undefined) {
+            return true
+        }
+        const nextVal = recurse(v)
+        if (
+            v !== undefined &&
+            Object.hasOwn(newObj, 'entry_id') &&
+            newObj['entry_id'] !== undefined &&
+            !Object.is(newObj['entry_id'], nextVal)
+        ) {
+            newObj[k] = nextVal
+            return true
+        }
+        newObj['entry_id'] = nextVal
         return true
     }
-    const targetSlot =
-        snakeKey === 'project_id'
-            ? 'project_number'
-            : snakeKey === 'workspace'
-              ? 'workspace_id'
-              : snakeKey
-    const existingCanonical =
-        Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined
-            ? newObj[snakeKey]
-            : Object.hasOwn(newObj, targetSlot) && newObj[targetSlot] !== undefined
-              ? newObj[targetSlot]
-              : undefined
-    if (
-        depth <= 2 &&
-        (targetSlot === 'workspace_id' ||
-            targetSlot === 'project_number' ||
-            targetSlot === 'target_workspace_id' ||
-            targetSlot === 'target_project_number' ||
-            UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)) &&
-        existingCanonical !== undefined
-    ) {
-        if (isConflictingRootScopeAlias(depth, snakeKey, existingCanonical, v)) newObj[k] = v
+    if (snakeKey === 'ids' && !hasDefinedKey(obj, ['entry_ids', 'entryIds']) && canAlias('ids')) {
+        if (v === undefined && Object.hasOwn(newObj, 'entry_ids') && newObj['entry_ids'] !== undefined) {
+            return true
+        }
+        const vSnake = recurse(v)
+        const nextIds = Array.isArray(vSnake) ? vSnake : [vSnake]
+        if (
+            v !== undefined &&
+            Object.hasOwn(newObj, 'entry_ids') &&
+            newObj['entry_ids'] !== undefined &&
+            !sameShallowArrayOrValue(newObj['entry_ids'], nextIds)
+        ) {
+            newObj[k] = nextIds
+            return true
+        }
+        newObj['entry_ids'] = nextIds
         return true
     }
     return false
@@ -323,22 +352,8 @@ export function deepCamelToSnake(
         if (handleDispatchSpecialKey(obj, newObj, k, v, depth, acceptsKey, recurse)) continue
         const snakeKey = toSnakeCaseKey(k)
         if (FORBIDDEN_KEYS.has(snakeKey)) continue
-        if (snakeKey === 'id' && !hasDefinedKey(obj, ['entry_id', 'entryId']) && canAlias('id')) {
-            if (v === undefined && Object.hasOwn(newObj, 'entry_id') && newObj['entry_id'] !== undefined) {
-                continue
-            }
-            newObj['entry_id'] = recurse(v)
-            continue
-        }
-        if (snakeKey === 'ids' && !hasDefinedKey(obj, ['entry_ids', 'entryIds']) && canAlias('ids')) {
-            if (v === undefined && Object.hasOwn(newObj, 'entry_ids') && newObj['entry_ids'] !== undefined) {
-                continue
-            }
-            const vSnake = recurse(v)
-            newObj['entry_ids'] = Array.isArray(vSnake) ? vSnake : [vSnake]
-            continue
-        }
-        if (preserveDispatchConflictingAlias(obj, newObj, k, snakeKey, v, depth)) continue
+        if (handleIdAliasKey(obj, newObj, k, snakeKey, v, canAlias, recurse)) continue
+        if (preserveDispatchConflictingAlias(obj, newObj, k, snakeKey, v, depth, recurse)) continue
         if (v === undefined && Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined) {
             continue
         }

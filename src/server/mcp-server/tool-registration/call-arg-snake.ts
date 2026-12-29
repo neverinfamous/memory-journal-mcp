@@ -168,6 +168,9 @@ const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new
     ['fixed_counts', ['fixed_counts', 'fixedCounts']],
     ['model_id', ['model_id', 'modelId']],
     ['audited_at', ['audited_at', 'auditedAt']],
+    ['auto_index', ['auto_index', 'autoIndex']],
+    ['audit_profile', ['audit_profile', 'auditProfile']],
+    ['audit_matchers', ['audit_matchers', 'auditMatchers']],
 ])
 
 function preserveCamelSnakeAliasConflict(
@@ -177,7 +180,8 @@ function preserveCamelSnakeAliasConflict(
     snakeKey: string,
     v: unknown,
     depth: number,
-    conflictIndex: AliasConflictIndex
+    conflictIndex: AliasConflictIndex,
+    isOpaque: boolean
 ): boolean {
     if (v === undefined) return false
     const slot = ALIAS_CONFLICT_SLOTS.get(snakeKey)
@@ -186,7 +190,7 @@ function preserveCamelSnakeAliasConflict(
     const hasConflict = conflictIndex.slotValues.get(snakeKey)?.conflict === true
     if (!hasConflict) return false
     const hasDefinedPrimary = Object.hasOwn(obj, primary) && obj[primary] !== undefined
-    const normalizedVal = deepCamelToSnake(v, depth + 1)
+    const normalizedVal = isOpaque ? v : deepCamelToSnake(v, depth + 1)
     if (k === primary) {
         newObj[primary] = normalizedVal
     } else if (!hasDefinedPrimary && newObj[primary] === undefined) {
@@ -213,6 +217,19 @@ function cloneCleanPrefix(
     return out
 }
 
+function deepCamelToSnakeArray(arr: unknown[], depth: number): unknown[] {
+    let outArr: unknown[] | undefined
+    for (let i = 0; i < arr.length; i++) {
+        const item: unknown = arr[i]
+        const next = deepCamelToSnake(item, depth + 1)
+        if (next !== item) {
+            outArr ??= arr.slice()
+            outArr[i] = next
+        }
+    }
+    return outArr ?? arr
+}
+
 /**
  * [INVARIANT] Recursively normalize camelCase/PascalCase keys to snake_case while honoring
  * explicit `snake_case` precedence, undefined collisions, opaque bags, raw+snake `FORBIDDEN_KEYS`
@@ -224,18 +241,7 @@ export function deepCamelToSnake(
     opaqueTopLevelKeys?: ReadonlySet<string>
 ): unknown {
     if (depth > 12) return obj
-    if (Array.isArray(obj)) {
-        let outArr: unknown[] | undefined
-        for (let i = 0; i < obj.length; i++) {
-            const item: unknown = obj[i]
-            const next = deepCamelToSnake(item, depth + 1)
-            if (next !== item) {
-                outArr ??= obj.slice()
-                outArr[i] = next
-            }
-        }
-        return outArr ?? obj
-    }
+    if (Array.isArray(obj)) return deepCamelToSnakeArray(obj, depth)
     if (!isPlainRecord(obj)) return obj
 
     let newObj: Record<string, unknown> | undefined
@@ -260,10 +266,15 @@ export function deepCamelToSnake(
             newObj ??= cloneCleanPrefix(obj, k)
             continue
         }
+        const isOpaque =
+            OPAQUE_ANY_DEPTH_KEYS.has(snakeKey) ||
+            (depth === 0 && opaqueTopLevelKeys?.has(snakeKey) === true)
         if (depth <= 2 && k !== snakeKey && ALIAS_CONFLICT_SLOTS.has(snakeKey)) {
             newObj ??= cloneCleanPrefix(obj, k)
             conflictIndex ??= buildAliasConflictIndex(obj)
-            if (preserveCamelSnakeAliasConflict(obj, newObj, k, snakeKey, v, depth, conflictIndex)) continue
+            if (preserveCamelSnakeAliasConflict(obj, newObj, k, snakeKey, v, depth, conflictIndex, isOpaque)) {
+                continue
+            }
         }
         if (k !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
             newObj ??= cloneCleanPrefix(obj, k)
@@ -285,9 +296,6 @@ export function deepCamelToSnake(
             newObj ??= cloneCleanPrefix(obj, k)
             continue
         }
-        const isOpaque =
-            OPAQUE_ANY_DEPTH_KEYS.has(snakeKey) ||
-            (depth === 0 && opaqueTopLevelKeys?.has(snakeKey) === true)
         const nextVal = isOpaque ? v : deepCamelToSnake(v, depth + 1)
         if (k !== snakeKey || nextVal !== v) {
             newObj ??= cloneCleanPrefix(obj, k)
