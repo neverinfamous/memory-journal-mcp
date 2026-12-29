@@ -51,6 +51,7 @@ describe('Registration Helpers', () => {
                     github: undefined,
                     teamDb: null,
                     runtime,
+                    allowedIoRoots: [],
                     configManager: {
                         getConfig: () => ({
                             toolFilterConfig: {
@@ -90,6 +91,7 @@ describe('Registration Helpers', () => {
                     github: undefined,
                     teamDb: null,
                     runtime,
+                    allowedIoRoots: [],
                     configManager: {
                         getConfig: () => ({
                             toolFilterConfig: {

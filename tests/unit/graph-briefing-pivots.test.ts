@@ -492,32 +492,32 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         expect(String(unresolved.data)).toContain('list_projects')
     })
 
-    it('ignores query-like substrings inside #fragments and quotes @-prefixed YAML workspaces', async () => {
-        // Fragment-before-query should NOT be treated as ?days=90 on memory://graph
-        const graphFrag = await readResource(
-            'memory://graph/test-ws#section?days=90',
-            db,
-            undefined,
-            undefined,
-            undefined,
-            teamDb,
-            briefingConfig,
-            runtime
-        )
-        expect(String(graphFrag.data)).toContain('last 14d')
+    it('rejects #fragments on graph/agent-context URIs and quotes @-prefixed YAML workspaces', async () => {
+        await expect(
+            readResource(
+                'memory://graph/test-ws#section?days=90',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                teamDb,
+                briefingConfig,
+                runtime
+            )
+        ).rejects.toThrow(/do not accept URI fragments/)
 
-        // Fragment-before-query should NOT be treated as ?session_id= on memory://agent-context
-        const ctxFrag = await readResource(
-            'memory://agent-context/test-ws#frag?session_id=sess-ignored',
-            db,
-            undefined,
-            undefined,
-            undefined,
-            teamDb,
-            briefingConfig,
-            runtime
-        )
-        expect(String(ctxFrag.data)).not.toContain('Session Entries:')
+        await expect(
+            readResource(
+                'memory://agent-context/test-ws#frag?session_id=sess-ignored',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                teamDb,
+                briefingConfig,
+                runtime
+            )
+        ).rejects.toThrow(/do not accept URI fragments/)
 
         // Scoped @org/pkg workspace must produce valid parseable YAML
         const scopedConfig: BriefingConfig = {

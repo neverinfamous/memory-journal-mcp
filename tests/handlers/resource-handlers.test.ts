@@ -358,10 +358,10 @@ describe('Resource Handlers', () => {
             expect(typeof graphRes.data).toBe('string')
         })
 
-        it('should handle resource URI with hash fragment', async () => {
-            const result = await readResource('memory://recent#section', db)
-            const data = result.data as { entries: unknown[]; count: number }
-            expect(data.entries).toBeDefined()
+        it('should reject resource URI with hash fragment', async () => {
+            await expect(readResource('memory://recent#section', db)).rejects.toThrow(
+                /do not accept URI fragments/
+            )
         })
 
         it('should handle template URI with query parameters', async () => {

@@ -233,7 +233,7 @@ describe('Pass 40 Adversarial Code-Quality Audit — Handlers, I/O, Prompts & Te
         expect(Object.getPrototypeOf(fenced.trailersObj)).toBeNull()
     })
 
-    it('M11: SubscriptionManager delivers query/fragment subscriptions when base URI updates', async () => {
+    it('M11: SubscriptionManager delivers query subscriptions when base URI updates and rejects fragments', async () => {
         const mgr = new SubscriptionManager()
         const mcp = new McpServer({ name: 'test-server', version: '1.0.0' })
         const sendSpy = vi
@@ -241,12 +241,13 @@ describe('Pass 40 Adversarial Code-Quality Audit — Handlers, I/O, Prompts & Te
             .mockResolvedValue(undefined)
 
         mgr.registerServer('s1', mcp)
-        mgr.subscribe('memory://briefing?workspace=alpha#top', 's1')
+        expect(mgr.subscribe('memory://briefing?workspace=alpha#top', 's1')).toBe(false)
+        expect(mgr.subscribe('memory://briefing?workspace=alpha', 's1')).toBe(true)
         await mgr.notifyResourceUpdated('memory://briefing')
 
         expect(sendSpy).toHaveBeenCalledTimes(1)
         expect(sendSpy).toHaveBeenCalledWith({
-            uri: 'memory://briefing?workspace=alpha#top',
+            uri: 'memory://briefing?workspace=alpha',
         })
     })
 

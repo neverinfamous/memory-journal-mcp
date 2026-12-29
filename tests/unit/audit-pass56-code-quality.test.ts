@@ -171,6 +171,7 @@ describe('Pass 56 Code Quality Audit Regressions', () => {
                 github: undefined,
                 teamDb: null,
                 runtime,
+                allowedIoRoots: [],
                 configManager: {
                     getConfig: () => ({
                         toolFilterConfig: {

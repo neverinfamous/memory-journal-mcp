@@ -350,8 +350,21 @@ describe('Pass 23 Scope Isolation & Code Quality Regressions', () => {
                     projectNumber: 1,
                 })
 
+                await expect(
+                    readResource(
+                        'memory://agent-context/default?pin_session=false#bar',
+                        db,
+                        undefined,
+                        null,
+                        null,
+                        undefined,
+                        briefingConfig,
+                        new ServerRuntime()
+                    )
+                ).rejects.toThrow(/do not accept URI fragments/)
+
                 const agentCtx = await readResource(
-                    'memory://agent-context/default?pin_session=false#bar',
+                    'memory://agent-context/default?pin_session=false',
                     db,
                     undefined,
                     null,

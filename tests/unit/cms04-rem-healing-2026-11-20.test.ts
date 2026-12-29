@@ -212,12 +212,28 @@ describe('CMS-04 REM Healing (2026-11-20)', () => {
             })
             expect(unassigned.projectNumber).toBeNull()
 
-            const moveUnassigned = (await callTool(
+            // Wildcard '*' with explicit project_number rejects unassigned (null) entries fail-closed
+            const wildcardWithProject = (await callTool(
                 'update_entry',
                 {
                     entry_id: unassigned.id,
                     workspace_id: '*',
                     project_number: 5,
+                    target_workspace_id: 'memory-journal-mcp',
+                },
+                db,
+                undefined,
+                undefined,
+                cfg
+            )) as Record<string, unknown>
+            expect(wildcardWithProject['success']).toBe(false)
+
+            // Wildcard '*' omitting project_number resolves destination project_number from registry
+            const moveUnassigned = (await callTool(
+                'update_entry',
+                {
+                    entry_id: unassigned.id,
+                    workspace_id: '*',
                     target_workspace_id: 'memory-journal-mcp',
                 },
                 db,

@@ -960,7 +960,7 @@ describe('Graph & Briefing Integration (Pass 13-15)', () => {
         setActiveSessionProject('tenanta', 5, isoRt)
         const activeIso = resolveActiveBriefingConfig(
             { ...briefingConfig, defaultWorkspaceId: 'TenantA', defaultProjectNumber: undefined, projectRegistry: undefined },
-            undefined,
+            [],
             isoRt
         )
         expect(activeIso.defaultWorkspaceId).toBe('TenantA')

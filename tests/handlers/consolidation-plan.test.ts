@@ -139,7 +139,7 @@ describe('get_consolidation_plan, optimize_database auditLedgerHealth & list_aud
             workspaceId: 'repo-a',
             projectNumber: 5,
             auditKind: 'rogue-audit-slug',
-            tier: 'domain',
+            tier: 'supplementary',
             scopePaths: ['src/index.ts'],
             headSha: 'bbbb2222',
             passCount: 1,

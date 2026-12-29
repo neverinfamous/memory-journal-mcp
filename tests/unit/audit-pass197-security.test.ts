@@ -45,7 +45,16 @@ describe('audit-pass197-security', () => {
             'memory://briefing/canonical-ws',
             undefined
         )
-        expect(scope.workspaceId).toBe('canonical-ws')
+        expect(scope.workspaceId).toBe('real-ws')
+
+        const fallbackScope = resolveToolCallAuditScope(
+            'read_resource',
+            {},
+            true,
+            'memory://briefing/canonical-ws',
+            undefined
+        )
+        expect(fallbackScope.workspaceId).toBe('canonical-ws')
     })
 
     it('M2: binds test-infra Compose UI ports to 127.0.0.1 and mounts host configs read-only', () => {

@@ -125,13 +125,29 @@ describe('Pass 72 Audit — Move Scope, Metadata Alias Precedence, Code Mode & H
             expect(validUnreg['success']).toBe(true)
             expect(db.getEntryById(unreg.id, 'scratch-ws')?.projectNumber).toBe(77)
 
-            const matchingMove = (await callTool(
+            // Wildcard '*' with explicit project_number rejects null-project entries fail-closed
+            const wildcardMismatch = (await callTool(
                 'update_entry',
                 {
                     entry_id: unassigned.id,
                     workspace_id: '*',
                     target_workspace_id: 'memory-journal-mcp',
                     project_number: 5,
+                },
+                db,
+                undefined,
+                undefined,
+                cfg
+            )) as Record<string, unknown>
+            expect(wildcardMismatch['success']).toBe(false)
+
+            // Wildcard '*' omitting project_number resolves destination project_number from registry
+            const matchingMove = (await callTool(
+                'update_entry',
+                {
+                    entry_id: unassigned.id,
+                    workspace_id: '*',
+                    target_workspace_id: 'memory-journal-mcp',
                 },
                 db,
                 undefined,
