@@ -1,5 +1,5 @@
 /**
- * Briefing Resource — Barrel
+ * Briefing Resource — Entrypoint & Composition
  * [INVARIANT] Resolves scope pre-fan-out, suppresses link hints when read-only, and passes dirty paths only when git status is healthy.
  *
  * Composes the sub-modules (GitHub, context, user message) into

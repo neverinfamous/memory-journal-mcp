@@ -1,11 +1,11 @@
 /**
  * memory-journal-mcp — Code Mode Auto-Return Transform
  *
- * Transforms user code so the last expression statement is implicitly
+ * [INTENT] Transforms user code so the last expression statement is implicitly
  * returned from the async IIFE wrapper.  Mimics Node REPL / Chrome
  * DevTools semantics where bare expressions surface their value.
  *
- * The transform is intentionally heuristic (string-based, not AST)
+ * [INVARIANT] The transform is intentionally heuristic (string-based, not AST)
  * because the code runs in a sandboxed `vm.Script` that already
  * handles syntax errors.  Edge-case misfires are safe — they either
  * produce a benign `return` of the last expression or leave the code

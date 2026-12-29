@@ -342,7 +342,7 @@ export function parseExpectedVersionValue(raw: unknown): unknown {
     return raw
 }
 
-/** Forward delete (`permanent`, `expected_version`) and read-by-id (`include_relationships`, `source`) flags. */
+/** Forward delete (`permanent`, `expected_version`) and read-by-id (`include_relationships`, `compact`, `max_content_chars`, `source`) flags. */
 export function assignScopedOpExtraFields(
     fnPath: string,
     params: Record<string, unknown>,

@@ -1,7 +1,7 @@
 /**
  * Memory Journal MCP Server - Resource Handlers
  *
- * Barrel file composing resource definitions from sub-modules.
+ * Composes and dispatches resource definitions from sub-modules.
  * Exports all MCP resources with annotations following the MCP spec.
  */
 

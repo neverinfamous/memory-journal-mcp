@@ -1,6 +1,6 @@
 /**
  * Expression-continuation lookahead for concise-arrow ASI pruning.
- * Worker-thread safe (zero npm imports).
+ * [BOUNDARY] Worker-thread safe (zero npm imports).
  */
 
 import { isJsLineTerminator, skipLineOrBlockComment } from './security-stripper-escapes.js'

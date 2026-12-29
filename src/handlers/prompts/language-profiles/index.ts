@@ -50,7 +50,7 @@ export function resolveEffectiveAuditLanguage(
 
 /**
  * Render the modular language guidance section for an adversarial audit or plan-review prompt.
- * - `auto`: compact Step 0 manifest-detection table pointing to `memory://help/audit/{lang}` + host skills.
+ * - `auto`: compact manifest-detection map pointing to `memory://help/audit/{lang}` + host skills.
  * - `polyglot`: multi-language loading directive for mixed-language repositories.
  * - Concrete language: inlines that language's targeted audit overlay + `memory://help/audit/{lang}` link.
  */

@@ -138,7 +138,7 @@ async function handleAuthRequest(
     const authReq: AuthRequest = req
     authReq.requestId = crypto.randomUUID()
 
-    // [BOUNDARY]: Non-GET/HEAD requests never bypass auth on publicPaths (prevents unauthenticated mutations on wildcard prefixes).
+    // [BOUNDARY] Non-GET/HEAD requests never bypass auth on publicPaths (prevents unauthenticated mutations on wildcard prefixes).
     if ((req.method === 'GET' || req.method === 'HEAD') && isPublicPath(req.path, publicPaths)) {
         if (logger.isLevelEnabled('debug')) {
             logger.debug(`Public path accessed: ${req.path}`, {

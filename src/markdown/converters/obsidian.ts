@@ -65,7 +65,7 @@ export function convertObsidian(
         }
     }
 
-    // 2. Process Body Text (ignoring fenced code blocks so snippets/hashes are preserved)
+    // Process body text (ignoring fenced code blocks so snippets/hashes are preserved)
     const processedBody = transformOutsideCodeFences(body, (segment) => {
         if (segment.includes('#')) {
             const inlineTagMatches = segment.matchAll(OBSIDIAN_INLINE_TAG_RE)

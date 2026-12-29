@@ -145,7 +145,7 @@ function applyBatchItemSessionDefaults(
     const itemTargetWs = trimmedStringField(nextItem, 'target_workspace_id')
     const itemCrossWsMove = isCrossWorkspaceBatchItemMove(itemTargetWs, callerItemWs, parentScope, ctx, reg)
 
-    // [INVARIANT]: Session workspace/project must not bleed onto items when parentScope.overridesSessionScope,
+    // [INVARIANT] Session workspace/project must not bleed onto items when parentScope.overridesSessionScope,
     // itemCrossWsMove, foreign repo, or explicit 'default' applies.
     if (
         !hasItemWs &&

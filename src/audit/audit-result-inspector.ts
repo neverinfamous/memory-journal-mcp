@@ -1,5 +1,5 @@
 /**
- * [INTENT]: Tool result inspection, error/sandbox-metrics sanitization, and error-envelope
+ * [INTENT] Tool result inspection, error/sandbox-metrics sanitization, and error-envelope
  * token estimation helpers for audit entries.
  */
 
