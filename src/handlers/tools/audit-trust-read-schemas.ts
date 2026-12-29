@@ -1,7 +1,7 @@
 /**
  * [INTENT] Read-side (`get_audit_trust`, `list_audit_runs`) dual schemas and alias promotion helpers.
  * [BOUNDARY] `normalizeAuditReadAliases` gates alias promotion on `getRequestContext()?.agentHealing !== false`
- * (leaving aliases unpromoted under `--no-agent-healing`) and preserves conflicting keys so strict Zod fails closed.
+ * (leaving aliases unpromoted under `--no-agent-healing`) and throws ValidationError on conflicting values.
  */
 import { z } from 'zod'
 import { ValidationError } from '../../types/errors.js'

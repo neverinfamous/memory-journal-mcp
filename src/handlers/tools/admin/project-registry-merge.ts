@@ -217,19 +217,19 @@ export function shouldRedactNetworkProjectPaths(
     return !hasScope(granted, SCOPES.ADMIN) && !hasScope(granted, SCOPES.FULL)
 }
 
-/** Redact non-empty `path` fields to `'<registered>'` for non-admin network-transport callers. */
+/** Clone registry entries into extensible egress copies, redacting non-empty `path` fields to `'<registered>'` for non-admin network-transport callers. */
 export function sanitizeRegistryPathsForEgress<T extends ProjectRegistryEntry>(
     registry: Record<string, T>,
     runtime?: { networkTransport?: boolean | undefined } | null
 ): Record<string, T> {
-    if (!shouldRedactNetworkProjectPaths(runtime)) return registry
+    const redact = shouldRedactNetworkProjectPaths(runtime)
     const sanitized = createNullProtoRecord<T>()
     for (const key in registry) {
         if (!Object.hasOwn(registry, key) || PROTOTYPE_POLLUTION_KEYS.has(key)) continue
         const val = registry[key]
         if (val === undefined) continue
         sanitized[key] =
-            val.path.trim() !== '' ? { ...val, path: '<registered>' } : { ...val }
+            redact && val.path.trim() !== '' ? { ...val, path: '<registered>' } : { ...val }
     }
     return sanitized
 }

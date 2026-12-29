@@ -167,7 +167,11 @@ function injectProjectNamesRecursive(
               ? record['project_number']
               : undefined
 
-    if (pNum !== undefined && typeof record['projectName'] === 'undefined') {
+    if (
+        pNum !== undefined &&
+        typeof record['projectName'] === 'undefined' &&
+        Object.isExtensible(record)
+    ) {
         const projectName = reverseMap.get(pNum)
         if (projectName !== undefined) {
             record['projectName'] = projectName

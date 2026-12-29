@@ -169,12 +169,13 @@ function getPrecomputedCriticalState(
     snapshot: GitAncestrySnapshot,
     index?: AncestryIndex
 ): PrecomputedCriticalState {
-    let bySnap = CRITICAL_STATE_CACHE.get(candidates)
-    if (bySnap === undefined) {
+    const canCache = Object.isFrozen(candidates)
+    let bySnap = canCache ? CRITICAL_STATE_CACHE.get(candidates) : undefined
+    if (canCache && bySnap === undefined) {
         bySnap = new WeakMap()
         CRITICAL_STATE_CACHE.set(candidates, bySnap)
     }
-    const cached = bySnap.get(snapshot)
+    const cached = bySnap?.get(snapshot)
     if (cached !== undefined) return cached
 
     const clearCandidates: PrecomputedCriticalState['clearCandidates'] = []
@@ -197,7 +198,7 @@ function getPrecomputedCriticalState(
             })
         }
     }
-    // [INTENT] Drop critical candidates already superseded by a wildcard `['*']` clear run on-branch.
+    // [INTENT] Drop critical candidates already superseded by a wildcard `['*']` clear run (on-branch, or newer off-branch when `critIdx < 0 && clearIdx < 0 && cj < ci`).
     const critCandidates = rawCrit.filter(
         ({ ci, critIdx }) =>
             !clearCandidates.some(
@@ -210,7 +211,9 @@ function getPrecomputedCriticalState(
         clearCandidates,
         critCandidates,
     }
-    bySnap.set(snapshot, state)
+    if (bySnap !== undefined) {
+        bySnap.set(snapshot, state)
+    }
     return state
 }
 
@@ -226,6 +229,7 @@ export function findActiveCriticalCandidateForFile(
     pendingModifiedSet: ReadonlySet<string>,
     index?: AncestryIndex
 ): { ci: number; run: AuditRunRecord } | undefined {
+    if (candidates.length === 0) return undefined
     const state = getPrecomputedCriticalState(candidates, snapshot, index)
     if (!state.hasCritical) return undefined
     for (const { ci, critIdx, run: critRun } of state.critCandidates) {

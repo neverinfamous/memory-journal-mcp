@@ -15,6 +15,9 @@ import {
     updateConfigurationSchema,
 } from '../../src/handlers/tools/admin/update_configuration.js'
 import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
+import { sanitizeRegistryPathsForEgress } from '../../src/handlers/tools/admin/project-registry-merge.js'
+import { injectProjectNames } from '../../src/handlers/tools/arg-interceptions.js'
+import { mergeLiveAndDiskRegistry } from '../../src/utils/project-registry-guards.js'
 import { getLifecycleTools } from '../../src/handlers/tools/admin/lifecycle-tools.js'
 import { getMiscTools } from '../../src/handlers/tools/admin/misc-tools.js'
 import {
@@ -1322,6 +1325,36 @@ describe('ConfigManager & Configuration Tools', () => {
             } finally {
                 db.close()
             }
+        })
+
+        it('clones frozen mergeLiveAndDiskRegistry entries on egress and skips frozen objects in injectProjectNames', () => {
+            const frozenMerged = mergeLiveAndDiskRegistry(
+                { foo: { path: path.join(tmpDir, 'foo'), project_number: 5 } },
+                { bar: { path: path.join(tmpDir, 'bar'), project_number: 9 } }
+            )
+            expect(Object.isFrozen(frozenMerged)).toBe(true)
+            expect(Object.isFrozen(frozenMerged['foo'])).toBe(true)
+
+            const egress = sanitizeRegistryPathsForEgress(frozenMerged, { networkTransport: false })
+            expect(Object.isExtensible(egress)).toBe(true)
+            expect(Object.isExtensible(egress['foo'])).toBe(true)
+            expect(egress['foo']?.path).toBe(path.join(tmpDir, 'foo'))
+
+            const result: Record<string, unknown> = {
+                success: true,
+                projects: egress,
+            }
+            expect(() => injectProjectNames(result, frozenMerged)).not.toThrow()
+            expect((egress['foo'] as Record<string, unknown>)['projectName']).toBe('foo')
+            expect((egress['bar'] as Record<string, unknown>)['projectName']).toBe('bar')
+            expect((frozenMerged['foo'] as Record<string, unknown>)['projectName']).toBeUndefined()
+
+            const frozenPayload: Record<string, unknown> = {
+                success: true,
+                item: Object.freeze({ project_number: 5 }),
+            }
+            expect(() => injectProjectNames(frozenPayload, frozenMerged)).not.toThrow()
+            expect((frozenPayload['item'] as Record<string, unknown>)['projectName']).toBeUndefined()
         })
     })
 })

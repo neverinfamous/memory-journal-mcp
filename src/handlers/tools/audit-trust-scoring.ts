@@ -170,7 +170,7 @@ export function evaluateDbOnlyAuditTrust(
 
 function scoreSingleFile(
     filePath: string,
-    byKind: ReadonlyMap<string, AuditRunRecord[]>,
+    byKind: ReadonlyMap<string, readonly AuditRunRecord[]>,
     precomputedCoreByKind: ReadonlyMap<string, readonly PrecomputedCoreCandidate[]>,
     suppScores: readonly PrecomputedSuppScore[],
     validExistenceRuns: readonly ValidExistenceRun[],
@@ -243,7 +243,7 @@ function scoreSingleFile(
 }
 
 function hasEmptyTreeActiveCritical(
-    byKind: ReadonlyMap<string, AuditRunRecord[]>,
+    byKind: ReadonlyMap<string, readonly AuditRunRecord[]>,
     suppScores: readonly PrecomputedSuppScore[],
     snapshot: GitAncestrySnapshot,
     index: AncestryIndex
@@ -259,7 +259,7 @@ function hasEmptyTreeActiveCritical(
 function accumulateFileAuditScores(params: {
     targetFiles: readonly string[]
     runs: readonly AuditRunRecord[]
-    byKind: ReadonlyMap<string, AuditRunRecord[]>
+    byKind: ReadonlyMap<string, readonly AuditRunRecord[]>
     suppScores: readonly PrecomputedSuppScore[]
     snapshot: GitAncestrySnapshot
     pendingSet: ReadonlySet<string>

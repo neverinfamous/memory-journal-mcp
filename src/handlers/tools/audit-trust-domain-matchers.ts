@@ -78,12 +78,17 @@ export function computeOutcomeWeight(run: Pick<AuditRunRecord, 'outcome' | 'pass
     return { outcomeWeight: 0, criticalBlocker: false }
 }
 
-export function groupRunsByKind(runs: readonly AuditRunRecord[]): Map<string, AuditRunRecord[]> {
+export function groupRunsByKind(
+    runs: readonly AuditRunRecord[]
+): Map<string, readonly AuditRunRecord[]> {
     const byKind = new Map<string, AuditRunRecord[]>()
     for (const r of runs) {
         const list = byKind.get(r.auditKind)
         if (list !== undefined) list.push(r)
         else byKind.set(r.auditKind, [r])
+    }
+    for (const list of byKind.values()) {
+        Object.freeze(list)
     }
     return byKind
 }
@@ -169,6 +174,7 @@ export function scoreSuppSlotsForFile(
     let critical = false
     let matchedCoveringRun = false
     for (const s of suppScores) {
+        if (s.runs.length === 0) continue
         const stats = suppStats.get(s.slug)
         const activeCrit = findActiveCriticalCandidateForFile(
             s.runs,
@@ -288,9 +294,11 @@ function evaluateSupplementaryRun(
     }
 }
 
+const EMPTY_AUDIT_RUNS: readonly AuditRunRecord[] = Object.freeze([])
+
 export function precomputeSupplementaryScores(
     profile: readonly string[],
-    byKind: ReadonlyMap<string, AuditRunRecord[]>,
+    byKind: ReadonlyMap<string, readonly AuditRunRecord[]>,
     snapshot: GitAncestrySnapshot,
     pendingModifiedPaths: readonly string[],
     index: AncestryIndex,
@@ -300,7 +308,7 @@ export function precomputeSupplementaryScores(
     const weightAlloc = precomputedAlloc ?? resolveAuditWeightAllocation(profile)
     return profile.map((slug) => {
         const slugWeight = weightAlloc.weightForProfileSlug(slug)
-        const rawCandidates = byKind.get(slug) ?? []
+        const rawCandidates = byKind.get(slug) ?? EMPTY_AUDIT_RUNS
         let maxWildcardRunIdx = 0
         let wildcardValidCount = 0
         const runIndices = rawCandidates.map((run) => {

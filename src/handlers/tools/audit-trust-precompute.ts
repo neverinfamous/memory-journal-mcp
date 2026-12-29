@@ -32,7 +32,7 @@ export interface ValidExistenceRun {
 
 export function precomputeCoreAndExistenceRuns(
     runs: readonly AuditRunRecord[],
-    byKind: ReadonlyMap<string, AuditRunRecord[]>,
+    byKind: ReadonlyMap<string, readonly AuditRunRecord[]>,
     snapshot: GitAncestrySnapshot,
     index: AncestryIndex
 ): {

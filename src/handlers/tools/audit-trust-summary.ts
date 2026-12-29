@@ -103,7 +103,7 @@ function round4(val: number): number {
 
 export function buildDbOnlyAuditTrustSummary(params: {
     profile: string[]
-    byKind: ReadonlyMap<string, AuditRunRecord[]>
+    byKind: ReadonlyMap<string, readonly AuditRunRecord[]>
     baselineScore: number
     coreEachWeight: number
     suppTotalWeight: number
@@ -376,7 +376,7 @@ function summarizeSupplementarySlot(
 // dilute per-kind scores, and any active critical blocker selects `primaryCritRun` and zeroes `earned_score`.
 export function buildByAuditKindSummary(params: {
     targetFiles: readonly string[]
-    byKind: ReadonlyMap<string, AuditRunRecord[]>
+    byKind: ReadonlyMap<string, readonly AuditRunRecord[]>
     suppScores: readonly PrecomputedSuppScore[]
     snapshot: GitAncestrySnapshot
     pendingSet: ReadonlySet<string>
