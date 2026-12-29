@@ -78,26 +78,37 @@ export function validateCliUpdateArgsAndTarget(
         }
     }
     const rawWorkspaceOpt = options.workspaceId ?? options.workspace ?? options.workspace_id
-    const rawTargetWsOpt = options.targetWorkspace ?? options.target_workspace
-    const trimmedTargetWs = rawTargetWsOpt?.trim()
-    if (rawTargetWsOpt !== undefined) {
-        if (trimmedTargetWs === undefined || trimmedTargetWs === '') {
+    for (const targetCandidate of [options.targetWorkspace, options.target_workspace]) {
+        if (typeof targetCandidate !== 'string') continue
+        const trimmedCandidate = targetCandidate.trim()
+        if (trimmedCandidate === '') {
             throw new ValidationError('target_workspace cannot be blank.', {
-                targetWorkspace: rawTargetWsOpt,
+                targetWorkspace: targetCandidate,
             })
         }
-        if (trimmedTargetWs === '*') {
+        if (trimmedCandidate === '*') {
             throw new ValidationError(
                 "target_workspace '*' cannot be used to update an entry. Pass a concrete workspace.",
                 { targetWorkspace: '*' }
             )
         }
-        if (isForbiddenProjectKey(rawTargetWsOpt)) {
+        if (isForbiddenProjectKey(targetCandidate)) {
             throw new ValidationError('Invalid target_workspace identifier.', {
-                targetWorkspace: rawTargetWsOpt,
+                targetWorkspace: targetCandidate,
             })
         }
     }
+    if (
+        options.targetWorkspace !== undefined &&
+        options.target_workspace !== undefined &&
+        options.targetWorkspace.trim() !== options.target_workspace.trim()
+    ) {
+        throw new ValidationError(
+            'Conflicting CLI options for target_workspace: --target-workspace and target_workspace have different values. Provide only one or matching values.'
+        )
+    }
+    const rawTargetWsOpt = options.targetWorkspace ?? options.target_workspace
+    const trimmedTargetWs = rawTargetWsOpt?.trim()
 
     return { entryId, version, rawWorkspaceOpt, trimmedTargetWs }
 }

@@ -355,11 +355,11 @@ export async function createEntryAction(...args: unknown[]): Promise<void> {
     let options: HealedEntryOptions
     try {
         options = extractHealedEntryOptions(rawOptions)
+        applyCliEntryFlagAliases(options, restArgs)
     } catch (e) {
         const exitCode = handleCliEntryError(e, 'create')
         process.exit(exitCode)
     }
-    applyCliEntryFlagAliases(options, restArgs)
     const exitCode = await runCreateEntry(options, command)
     if (exitCode !== undefined) process.exit(exitCode)
 }

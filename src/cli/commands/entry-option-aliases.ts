@@ -63,11 +63,217 @@ export function extractHealedEntryOptions(raw: unknown): HealedEntryOptions {
     return out
 }
 
-/** Normalize CLI entry flag aliases (workspace, content, validation, significance, trust/impact, session, relationship) and positional content. */
+const PROJECT_PREFIX_RE = /^p/i
+const CANONICAL_DECIMAL_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/
+
+type AliasNormalizer = 'trimmed' | 'lower' | 'project' | 'number'
+type AliasEntry = readonly [keyof HealedEntryOptions, string]
+
+interface AliasGroup {
+    readonly name: string
+    readonly normalizer: AliasNormalizer
+    readonly entries: readonly AliasEntry[]
+}
+
+const CLI_ALIAS_GROUPS: readonly AliasGroup[] = [
+    {
+        name: 'workspace',
+        normalizer: 'trimmed',
+        entries: [
+            ['workspaceId', '--workspace-id'],
+            ['workspace_id', '--workspace_id'],
+            ['workspace', '--workspace'],
+        ],
+    },
+    {
+        name: 'project',
+        normalizer: 'project',
+        entries: [
+            ['projectNumber', '--project-number'],
+            ['project_number', '--project_number'],
+            ['project', '--project'],
+        ],
+    },
+    {
+        name: 'file',
+        normalizer: 'trimmed',
+        entries: [
+            ['file', '--file'],
+            ['contentFile', '--content-file'],
+        ],
+    },
+    {
+        name: 'content',
+        normalizer: 'trimmed',
+        entries: [
+            ['content', '--content'],
+            ['body', '--body'],
+            ['description', '--description'],
+        ],
+    },
+    {
+        name: 'title',
+        normalizer: 'trimmed',
+        entries: [
+            ['title', '--title'],
+            ['summary', '--summary'],
+        ],
+    },
+    {
+        name: 'type',
+        normalizer: 'trimmed',
+        entries: [
+            ['type', '--type'],
+            ['category', '--category'],
+        ],
+    },
+    {
+        name: 'tags',
+        normalizer: 'trimmed',
+        entries: [
+            ['tags', '--tags'],
+            ['tag', '--tag'],
+        ],
+    },
+    {
+        name: 'significance',
+        normalizer: 'lower',
+        entries: [
+            ['significanceType', '--significance-type'],
+            ['significance_type', '--significance_type'],
+            ['significance', '--significance'],
+        ],
+    },
+    {
+        name: 'trust',
+        normalizer: 'number',
+        entries: [
+            ['trustScore', '--trust-score'],
+            ['trust_score', '--trust_score'],
+            ['trust', '--trust'],
+            ['confidence', '--confidence'],
+        ],
+    },
+    {
+        name: 'impact',
+        normalizer: 'number',
+        entries: [
+            ['impactScore', '--impact-score'],
+            ['impact_score', '--impact_score'],
+            ['impact', '--impact'],
+        ],
+    },
+    {
+        name: 'validation',
+        normalizer: 'lower',
+        entries: [
+            ['validationStatus', '--validation-status'],
+            ['validation_status', '--validation_status'],
+            ['validation', '--validation'],
+        ],
+    },
+    {
+        name: 'session',
+        normalizer: 'trimmed',
+        entries: [
+            ['sessionId', '--session-id'],
+            ['session_id', '--session_id'],
+            ['session', '--session'],
+        ],
+    },
+    {
+        name: 'relationships',
+        normalizer: 'trimmed',
+        entries: [
+            ['relationships', '--relationships'],
+            ['rel', '--rel'],
+        ],
+    },
+]
+
+function normalizeAliasValue(value: unknown, normalizer: AliasNormalizer): string {
+    if (normalizer === 'number') {
+        if (typeof value === 'number' && Number.isFinite(value)) {
+            return String(Object.is(value, -0) ? 0 : value)
+        }
+        if (typeof value === 'string') {
+            const trimmed = value.trim()
+            if (CANONICAL_DECIMAL_RE.test(trimmed)) {
+                const parsed = Number(trimmed)
+                if (Number.isFinite(parsed)) {
+                    return String(Object.is(parsed, -0) ? 0 : parsed)
+                }
+            }
+            return trimmed
+        }
+        return String(value)
+    }
+    const raw = typeof value === 'string' ? value.trim() : String(value)
+    if (normalizer === 'lower') return raw.toLowerCase()
+    if (normalizer === 'project') return raw.replace(PROJECT_PREFIX_RE, '')
+    return raw
+}
+
+/** Reject blank paired aliases or conflicting values across any CLI entry flag alias group. */
+export function assertNoConflictingCliAliases(options: HealedEntryOptions): void {
+    for (const group of CLI_ALIAS_GROUPS) {
+        const defined: { flag: string; value: unknown }[] = []
+        for (const [key, flag] of group.entries) {
+            const value = options[key]
+            if (value !== undefined) {
+                defined.push({ flag, value })
+            }
+        }
+        const [first, second] = defined
+        if (first === undefined || second === undefined) continue
+        for (const entry of defined) {
+            if (typeof entry.value === 'string' && entry.value.trim() === '') {
+                const other = entry === first ? second : first
+                throw new ValidationError(
+                    `Conflicting CLI options for ${group.name}: ${entry.flag} cannot be blank when paired with ${other.flag}.`
+                )
+            }
+        }
+        const baseline = normalizeAliasValue(first.value, group.normalizer)
+        for (const candidate of defined.slice(1)) {
+            if (normalizeAliasValue(candidate.value, group.normalizer) !== baseline) {
+                throw new ValidationError(
+                    `Conflicting CLI options for ${group.name}: ${first.flag} and ${candidate.flag} have different values. Provide only one or matching values.`
+                )
+            }
+        }
+    }
+}
+
+function applyPositionalContentFallback(
+    options: HealedEntryOptions,
+    restArgs: unknown[]
+): void {
+    if (options.content !== undefined || options.file !== undefined || restArgs.length === 0) {
+        return
+    }
+    const rawParts: unknown[] = []
+    for (const arg of restArgs) {
+        if (Array.isArray(arg)) {
+            for (const item of arg) rawParts.push(item)
+        } else {
+            rawParts.push(arg)
+        }
+    }
+    const positionalParts = rawParts.filter(
+        (arg): arg is string => typeof arg === 'string' && arg.trim() !== ''
+    )
+    if (positionalParts.length > 0) {
+        options.content = positionalParts.join(' ')
+    }
+}
+
+/** Fail closed on conflicting paired aliases, then normalize CLI entry flag aliases (workspace, tags, file, content, title, validation, significance, trust/impact, session, relationships) and positional content. */
 export function applyCliEntryFlagAliases(
     options: HealedEntryOptions,
     restArgs: unknown[] = []
 ): void {
+    assertNoConflictingCliAliases(options)
     if (
         options.workspace_id !== undefined &&
         options.workspaceId === undefined &&
@@ -112,22 +318,7 @@ export function applyCliEntryFlagAliases(
         options.relationships = options.rel
     }
 
-    if (options.content === undefined && options.file === undefined && restArgs.length > 0) {
-        const rawParts: unknown[] = []
-        for (const arg of restArgs) {
-            if (Array.isArray(arg)) {
-                for (const item of arg) rawParts.push(item)
-            } else {
-                rawParts.push(arg)
-            }
-        }
-        const positionalParts = rawParts.filter(
-            (arg): arg is string => typeof arg === 'string' && arg.trim() !== ''
-        )
-        if (positionalParts.length > 0) {
-            options.content = positionalParts.join(' ')
-        }
-    }
+    applyPositionalContentFallback(options, restArgs)
     if (
         options.description !== undefined &&
         options.content === undefined &&

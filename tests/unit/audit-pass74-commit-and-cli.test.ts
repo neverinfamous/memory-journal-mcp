@@ -28,6 +28,7 @@ vi.mock('node:child_process', async () => {
 })
 
 import { normalizeCliArgv } from '../../src/cli/program.js'
+import { ValidationError } from '../../src/types/errors.js'
 import { applyCliEntryFlagAliases } from '../../src/cli/commands/entry-payload-helpers.js'
 import { prefetchBatchCommitFiles, resolveEntryAnchors } from '../../src/handlers/tools/core/entry-anchors.js'
 import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
@@ -128,10 +129,26 @@ describe('audit pass74 negative anchor caching, default-command argv normalizati
         expect(normCallPos).toBeGreaterThan(commitRegPos)
     })
 
-    it('B-L3: applyCliEntryFlagAliases prefers workspace_id ahead of workspace', () => {
-        const opts = { workspace: 'ws-a', workspace_id: 'ws-b' }
-        applyCliEntryFlagAliases(opts)
-        expect(opts.workspaceId).toBe('ws-b')
+    it('B-L3: applyCliEntryFlagAliases rejects conflicting workspace_id/workspace and accepts matching or standalone workspace_id', () => {
+        expect(() => applyCliEntryFlagAliases({ workspace: 'ws-a', workspace_id: 'ws-b' })).toThrow(
+            ValidationError
+        )
+        expect(() => applyCliEntryFlagAliases({ workspace: 'ws-a', workspace_id: 'ws-b' })).toThrow(
+            /Conflicting CLI options for workspace/
+        )
+        const matching = { workspace: 'ws-b', workspace_id: 'ws-b' } as {
+            workspace: string
+            workspace_id: string
+            workspaceId?: string
+        }
+        applyCliEntryFlagAliases(matching)
+        expect(matching.workspaceId).toBe('ws-b')
+        const standalone = { workspace_id: 'ws-b' } as {
+            workspace_id: string
+            workspaceId?: string
+        }
+        applyCliEntryFlagAliases(standalone)
+        expect(standalone.workspaceId).toBe('ws-b')
     })
 
     it('AP1-AP2: exports pass74 revision and portable guardrails', async () => {
