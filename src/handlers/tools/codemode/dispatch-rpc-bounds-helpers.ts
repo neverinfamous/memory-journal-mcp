@@ -1,5 +1,6 @@
 /**
  * Helper predicates and bounds checks for Code Mode nested RPC scope enforcement.
+ * [BOUNDARY] Fails closed on nested `executeCode` calls (blocked DB-wide/config tools, `crossWorkspaceOnly`, `assertSafeDirectoryPath` directory bounds, CWD checks, and `MAX_COLLECTED_CONTAINERS = 64`).
  */
 
 import type { ToolContext } from '../../../types/index.js'

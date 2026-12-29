@@ -1,6 +1,7 @@
 /**
  * Lexical escape, comment, regex, and string literal scanning helpers for `security-stripper.ts`.
- * Worker-thread safe (zero npm imports).
+ * [BOUNDARY] Worker-thread safe (zero npm imports).
+ * [INVARIANT] Decodes `\u`/`\x`/octal escapes and NFKC-normalizes `<= 64`-char literals before matching `SENSITIVE_STRING_CONTENT` (65-char cap) so obfuscated prototype keys cannot bypass the stripper.
  */
 
 const SENSITIVE_STRING_CONTENT = /^(?:constructor|__proto__|prototype)$/i

@@ -1,7 +1,8 @@
 /**
  * Delimiter, contextual keyword, ASI, and wrapper-balance state tracking for
  * `security-stripper.ts`, `auto-return.ts`, and `code-healer-rewrites.ts`.
- * Worker-thread safe (zero npm imports).
+ * [BOUNDARY] Worker-thread safe (zero npm imports).
+ * [INVARIANT] Regex-vs-division and ASI state transitions must remain accurate so comments, strings, and regexes cannot mis-lex and bypass stripping.
  */
 
 import {

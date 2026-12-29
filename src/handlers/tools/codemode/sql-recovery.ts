@@ -1,5 +1,6 @@
 /**
  * SQL recovery helpers for Code Mode execution payloads (prepared-statement helpers live in `sql-prepared-recovery.ts`).
+ * [BOUNDARY] Fails closed on multi-statement SQL, unsupported clauses/predicates, aggregates, and non-ID `UPDATE`/`DELETE`; interpolates literals via `safeJsonForJs`.
  */
 
 import {

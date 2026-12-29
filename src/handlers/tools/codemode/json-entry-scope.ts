@@ -1,5 +1,7 @@
 /**
  * Scope inheritance and project/workspace normalization helpers for Code Mode JSON payload recovery.
+ * [BOUNDARY] Fails closed on invalid control flags (`> 64`-char or conflicting values) and guards cross-workspace/`'default'` scope inheritance.
+ * [INVARIANT] Preserves conflicting `include_relationships` alias keys so strict Zod validation fails closed downstream.
  */
 
 import {

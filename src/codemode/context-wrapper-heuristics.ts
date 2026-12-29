@@ -1,6 +1,7 @@
 /**
  * Zero-dependency O(1)/bounded wrapper and JSON container heuristics.
- * Worker-thread safe.
+ * [BOUNDARY] Worker-thread safe (zero dependencies).
+ * [INVARIANT] 512-char head slice, 16-bracket depth, and 256-char whitespace caps bound scan cost on JSON containers while avoiding false positives on plain Markdown prose (`isQuotedStringWrapperRemainder` scans unbraced `content:`/`text:` quoted prefixes to the closing quote or end of `trimmed`).
  */
 
 const WRAPPER_KEY_TOKENS = [

@@ -1,6 +1,7 @@
 /**
  * Single-pass lexical comment, regex, and string literal stripper for Code Mode
- * security validation and recovery heuristics. Worker-thread safe (no npm imports).
+ * security validation and recovery heuristics.
+ * [BOUNDARY] Worker-thread safe (zero npm imports).
  */
 
 import {
@@ -324,6 +325,7 @@ function advanceNonLiteralToken(
  * Single-pass lexical scanner that strips JS comments and string literal contents
  * in a single left-to-right pass while preserving `${...}` interpolations,
  * sensitive prototype property strings, and regex literal boundaries.
+ * [INVARIANT] `${...}` interpolations and sensitive prototype property strings must remain intact so downstream `blockedPatterns` cannot be bypassed.
  */
 export function stripCommentsAndStrings(code: string): string {
     const len = code.length

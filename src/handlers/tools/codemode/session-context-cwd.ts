@@ -1,5 +1,6 @@
 /**
  * Cached CWD-to-registry project-number resolution for Code Mode session context.
+ * [INVARIANT] Gates `SORTED_REGISTRY_ENTRIES_CACHE` behind `isRegistryDeeplyFrozen` and sorts entries by descending path length (longest-prefix match).
  */
 
 import type { ToolContext } from '../../../types/index.js'

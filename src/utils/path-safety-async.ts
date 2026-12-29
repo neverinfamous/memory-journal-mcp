@@ -1,6 +1,7 @@
 /**
  * Asynchronous path-containment and symlink guards for async I/O handlers.
  * Mirrors the synchronous guarantees in `path-safety.ts` without blocking the event loop.
+ * [BOUNDARY] Enforces dangling-symlink ancestor rejection (`resolveRealTargetPathAsync`), dual raw/percent-decoded/Windows-trimmed `allowedRoots` containment (`assertSafeDirectoryPathAsync`), and child-symlink rejection (`assertSafeChildFileAsync`).
  */
 
 import * as fsPromises from 'node:fs/promises'

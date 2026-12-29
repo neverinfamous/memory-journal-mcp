@@ -1,5 +1,6 @@
 /**
  * GitHub URL scope verification and issue/PR auto-population for Code Mode dispatch.
+ * [BOUNDARY] Respects `isEffectiveNetworkTransport` CWD suppression and verifies registry-path/slug ownership before populating `issue_url`/`pr_url`.
  */
 
 import type { ToolContext } from '../../../types/index.js'

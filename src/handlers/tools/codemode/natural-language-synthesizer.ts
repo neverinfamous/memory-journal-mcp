@@ -1,5 +1,7 @@
 /**
  * Natural-language / flat entry payload synthesis for Code Mode.
+ * [BOUNDARY] Bails out on valid JS, SQL without explicit content/body, structured discriminators, and `source` DB selector keys.
+ * [INVARIANT] Interpolates synthesized payload values exclusively via `safeJsonForJs`.
  */
 
 import type { z } from 'zod'

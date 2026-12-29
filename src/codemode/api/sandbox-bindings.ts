@@ -181,6 +181,12 @@ const MAX_CODEMODE_PROGRESS_MESSAGE_CHARS = 500
 const PROGRESS_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/gu
 const codemodeProgressCounts = new WeakMap<ProgressContext, number>()
 
+/**
+ * [BOUNDARY] Enforces a per-request flood cap (`MAX_CODEMODE_PROGRESS_REPORTS = 100`) and
+ * finite non-negative numeric bounds on sandbox progress notifications.
+ * [INVARIANT] Replaces control characters (`PROGRESS_CONTROL_CHAR_RE`) with spaces and truncates messages
+ * to `MAX_CODEMODE_PROGRESS_MESSAGE_CHARS` before scanning so oversized strings are not regex-copied in full.
+ */
 export function createReportProgressBinding(
     progressCtx?: ProgressContext | (() => ProgressContext | undefined)
 ): (progress: unknown, total?: unknown, message?: unknown) => Promise<void> {
@@ -190,7 +196,7 @@ export function createReportProgressBinding(
             typeof total === 'number' && Number.isFinite(total) && total >= 0 ? total : undefined
         const safeMessage =
             typeof message === 'string'
-                ? message.replace(PROGRESS_CONTROL_CHAR_RE, ' ').slice(0, MAX_CODEMODE_PROGRESS_MESSAGE_CHARS)
+                ? message.slice(0, MAX_CODEMODE_PROGRESS_MESSAGE_CHARS).replace(PROGRESS_CONTROL_CHAR_RE, ' ')
                 : undefined
         const resolvedProgress =
             (typeof progressCtx === 'function' ? progressCtx() : progressCtx) ??
@@ -203,6 +209,10 @@ export function createReportProgressBinding(
     }
 }
 
+/**
+ * [AGENT-HINT] Top-level non-canonical namespaces exposed here must stay synchronized with
+ * `NON_CANONICAL_HELP_GROUPS` in `proxy-helpers.ts`.
+ */
 export function buildSandboxBindingsMap(
     api: SandboxBindingsSource,
     progressCtx?: ProgressContext | (() => ProgressContext | undefined)
