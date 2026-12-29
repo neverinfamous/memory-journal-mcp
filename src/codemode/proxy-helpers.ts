@@ -215,7 +215,7 @@ export const API_GROUP_METHODS = Symbol('apiGroupMethods')
  * [INVARIANT] Non-canonical virtual/alias/interceptor keys in `methods` that remain
  * RPC-authorized for direct access (`mj.export`, `mj.gitApi`, `mj.memory`, `mj.entries`,
  * `mj.Agent`) but must be excluded from `mj.help()` and unknown-group hints.
- * Keep synchronized with non-canonical object properties in `sandbox-bindings.ts`.
+ * Keep synchronized with non-canonical object properties in `api/sandbox-bindings.ts`.
  */
 export const NON_CANONICAL_HELP_GROUPS: ReadonlySet<string> = new Set([
     '_topLevel',

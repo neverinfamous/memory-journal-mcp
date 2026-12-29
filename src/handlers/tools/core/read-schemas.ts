@@ -1,3 +1,7 @@
+/**
+ * [BOUNDARY] Pairs strict handler schemas with relaxed `*SchemaMcp` equivalents for core read/search tools.
+ * [INVARIANT] `preprocessGetEntryById` promotes `uri` to `entry_id` and deletes `uri`; `preprocessSortByOnly` strips `include_team`/`includeTeam` only when explicitly `false`; preprocessors short-circuit on `agentHealing === false` or `SDK_PREPROCESSED_ARGS`.
+ */
 import { z } from 'zod'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { isRecord } from '../../../utils/type-guards.js'

@@ -111,6 +111,9 @@ function writeVisualizeOutput(
     process.stdout.write(mermaid + '\n')
 }
 
+/**
+ * [INVARIANT] Validates flags, `--out` path safety, and query scope before opening SQLite via `getDb(...)` (skipped when `options.dumpConfig === true`).
+ */
 export async function visualizeAction(
     options: z.infer<typeof visualizeSchema>,
     command: Command

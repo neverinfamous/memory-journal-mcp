@@ -1,3 +1,7 @@
+/**
+ * [BOUNDARY] CLI export/import commands validate scope and paths before opening SQLite (skipped only for `--dump-config`).
+ * [INVARIANT] Rejects wildcard `'*'` on single-file/directory exports and import writes, requires explicit `--dest` on `:memory:`, and disposes dynamic `VectorSearchManager` instances.
+ */
 import type { Command } from 'commander'
 import { type z } from 'zod'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
@@ -45,6 +49,9 @@ function fetchAllWorkspaceEntries(
     return entries
 }
 
+/**
+ * [INVARIANT] Validates single-file/directory export scope and rejects wildcard `'*'` before opening SQLite.
+ */
 function resolvePreDbExportScope(
     options: z.infer<typeof exportJsonSchema> | z.infer<typeof exportMarkdownSchema>,
     command: Command,

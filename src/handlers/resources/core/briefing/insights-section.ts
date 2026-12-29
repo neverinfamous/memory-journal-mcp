@@ -101,7 +101,7 @@ function resolvePersistedDigest(
 }
 
 /**
- * Resolve and cache the latest live digest snapshot for `dbObj` + `effectiveWorkspace` (60s TTL),
+ * Resolve and cache the latest live digest snapshot for (`context.db`, `lane`, `dbPath`, `effectiveWorkspace`) (60s TTL),
  * or return the persisted DB snapshot when live compute is unavailable.
  */
 export function resolveCachedOrLiveDigest(

@@ -21,7 +21,7 @@ import {
 } from './connection-pragmas.js'
 import { runImmediateWriteTx } from './row-helpers.js'
 
-/** Detects SQL mutation statements (and non-read-only PRAGMAs). */
+/** Detects DML/DDL and non-allowlisted PRAGMAs (allowlisted mode/checkpoint PRAGMAs rely on `!stmt.reader`). */
 const IS_MUTATION_RE =
     /^\s*(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|PRAGMA\s+(?!\s|table_info|foreign_key_list|foreign_key_check|index_info|index_list|journal_mode|synchronous|temp_store|integrity_check|quick_check|table_list|wal_checkpoint))./i
 

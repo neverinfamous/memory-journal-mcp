@@ -56,7 +56,7 @@ export function rethrowScrubbedProtocolError(error: ProtocolError): never {
 }
 
 /**
- * Map domain/validation resource-read and subscription exceptions to scrubbed JSON-RPC ProtocolError codes.
+ * Map domain/validation resource-read and subscription exceptions to scrubbed JSON-RPC ProtocolError codes (rethrowing auth/config errors unwrapped).
  */
 export function mapResourceReadError(error: unknown): never {
     if (error instanceof ProtocolError) {

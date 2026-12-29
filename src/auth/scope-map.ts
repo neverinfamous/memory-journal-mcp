@@ -31,7 +31,7 @@ export const DUMMY_FS_TOOL_SET = new Set<string>([
 /**
  * Map from tool name to required minimum scope.
  * Built by inverting TOOL_GROUPS (group → tools[]) and
- * TOOL_GROUP_SCOPES (group → scope).
+ * TOOL_GROUP_SCOPES (group → scope), then applying TOOL_SCOPE_OVERRIDES.
  */
 const toolScopeMap = new Map<string, StandardScope>()
 

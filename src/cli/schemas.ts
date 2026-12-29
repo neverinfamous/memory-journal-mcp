@@ -1,3 +1,7 @@
+/**
+ * [INTENT] Fail-closed `.strict()` Zod command schemas and canonical numeric/flag coercers for CLI actions.
+ * [INVARIANT] Coercers reject non-canonical decimals, `-0`, and unsafe integers; `safeCoerceDefaultProject` parses `p`-prefixed IDs to positive integers; `safeCoerceValidationStatus` maps synonyms; `strictMaxToolInputElementsSchema` accepts `"infinity"`.
+ */
 import { z } from 'zod'
 
 const safeCoerceCanonicalDecimal = (val: unknown): unknown => {

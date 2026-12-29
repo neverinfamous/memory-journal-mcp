@@ -241,7 +241,7 @@ export async function loadPipelineWithRetry(
     const initialAllowRemote = transformersModule.env['allowRemoteModels']
     let succeeded = false
     try {
-        // [INVARIANT] Transient EPERM/EBUSY/EACCES retries briefly enable allowRemoteModels to repair partial caches, then re-lock once cached.
+        // [INVARIANT] On retry when cachedLocally is false and not cached on disk, allowRemoteModels stays true to repair partial caches; cachedLocally=true re-locks before pipeline().
         if (attempt > 1 && (cachedLocally || (await isModelCachedOnDiskAsync(cacheDir, modelName)))) {
             transformersModule.env['allowRemoteModels'] = false
         }

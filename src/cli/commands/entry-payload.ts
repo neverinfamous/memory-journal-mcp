@@ -71,6 +71,10 @@ export async function getDb(
     return { db, config: serverOptions }
 }
 
+/**
+ * [BOUNDARY] Gates interactive `@clack/prompts` input on TTY/CI/TERM.
+ * [INVARIANT] Clones options before alias normalization so callers' option objects are never mutated.
+ */
 export async function parseContent(options: HealedEntryOptions): Promise<string> {
     const normalizedOptions: HealedEntryOptions = { ...options }
     applyCliEntryFlagAliases(normalizedOptions)
@@ -205,6 +209,7 @@ export function parseRelationships(
     return parseRelationshipArray(parsed, source)
 }
 
+/** [BOUNDARY] Rejects forbidden prototype keys (`__proto__`, `constructor`, `prototype`) in parsed JSON metadata. */
 export function parseMetadata(metadataFile: unknown): Record<string, unknown> {
     if (typeof metadataFile !== 'string') return createNullProtoRecord()
     let parsed: unknown

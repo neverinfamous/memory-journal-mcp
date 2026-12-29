@@ -19,7 +19,7 @@ function normalizeMethodKey(name: string): string {
     return name.replace(/_/g, '').toLowerCase()
 }
 
-/** Normalized (lowercase, underscore-stripped) set of every canonical `readOnlyHint: false` MCP tool. */
+/** Normalized (lowercase, underscore-stripped) set of every canonical `readOnlyHint: false` MCP tool plus mutating wrapper/alias names. */
 const CANONICAL_MUTATING_METHODS: ReadonlySet<string> = new Set([
     'createentry', 'createentryminimal', 'markanchorsstale', 'updateconfiguration',
     'updateentry', 'deleteentry', 'restoreentry', 'mergetags', 'runautoprune',

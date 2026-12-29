@@ -248,7 +248,7 @@ export function resolveCandidates(
 }
 
 /**
- * Execute similarity lookup for an existing entry ID, backfilling its vector if absent.
+ * Execute similarity lookup for an existing entry ID, backfilling missing or dimension-mismatched vectors into SQLite.
  */
 export async function searchSimilarEntriesById(
     dbAdapter: IDatabaseAdapter,
@@ -303,7 +303,7 @@ export async function searchSimilarEntriesById(
 
 /**
  * Batch-embed and upsert entries in bounded chunks without discarding successful chunks on partial failure.
- * [SIDE-EFFECT] Upserts all successful chunk embeddings before rethrowing the first rejection on partial failure (`searchSimilarEntriesById` also backfills missing/mismatched vectors into SQLite).
+ * [SIDE-EFFECT] Upserts all successful chunk embeddings before rethrowing the first rejection on partial failure.
  */
 export async function upsertEntryChunksSequentially(
     entries: readonly JournalEntry[],

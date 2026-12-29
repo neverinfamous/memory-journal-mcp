@@ -317,7 +317,7 @@ function scheduleEagerVectorInits(
 export function createVectorManagers(inputs: VectorManagerInputs): VectorManagers {
     const { options, primaryDb, testDb, primaryTeamDb, testTeamDb, maintenanceManager } = inputs
 
-    // Constructors are lazy; background eager init/auto-rebuild starts below unless VECTOR_EAGER_INIT=false
+    // Constructors are lazy; VECTOR_EAGER_INIT=false skips eager init (options.autoRebuildIndex still runs unconditionally)
     const primaryVectorManager = new VectorSearchManager(primaryDb, { modelName: options.embeddingModel })
     const testVectorManager = testDb
         ? new VectorSearchManager(testDb, { modelName: options.embeddingModel })

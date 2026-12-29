@@ -94,7 +94,7 @@ const READONLY_DIRECT_HINT_TOOLS = new Set<string>([
 /**
  * Resolve a single tool hint accurately across mixed presets (`starter`, `essential`, `readonly`,
  * `codemode`, `full`): prefers direct tool name when that specific tool is enabled and visible,
- * otherwise `mj.*` when Code Mode (`mj_execute_code`) is enabled (or `''` when a mutating tool is
+ * otherwise `mj.*` when Code Mode (`mj_execute_code`) is enabled and `codemodeFullAccess` is true (or `''` when a mutating tool is
  * blocked by an active partial-readonly filter such as `readonly,+create_entry`).
  */
 export function resolveToolHintName(

@@ -13,7 +13,7 @@ export const DEFAULT_MAX_TOOL_INPUT_ELEMENTS = 25_000
 
 /**
  * Resolves the configured `maxToolInputElements` option into the value passed to `McpServer`.
- * - `undefined` -> `DEFAULT_MAX_TOOL_INPUT_ELEMENTS` (25,000)
+ * - `undefined`, `NaN`, or negative number -> `DEFAULT_MAX_TOOL_INPUT_ELEMENTS` (25,000)
  * - `0` or `Infinity` -> `Infinity` (disables the element limit check)
  * - positive number -> passed through as-is
  */

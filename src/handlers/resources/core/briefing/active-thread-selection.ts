@@ -110,7 +110,7 @@ export function normalizeActiveThreadDedupKey(content: string, workspaceId?: str
 /**
  * Pick up to `ACTIVE_THREAD_LIMIT` active threads, preferring hubs neither shown in
  * `Latest:`/`Summary:` nor superseded (`evolves_from` / `resolved`) by a shown entry, and
- * collapsing hubs whose normalized pre-clip previews match (`shownPreviewSeeds` suppresses
+ * collapsing hubs whose normalized pre-clip previews match after clipping to `THREAD_PREVIEW_LENGTH` (60 chars; `shownPreviewSeeds` suppresses
  * non-shown fallback candidates only; `seenActivePreviews` deduplicates across all tiers).
  */
 export function selectActiveThreads(

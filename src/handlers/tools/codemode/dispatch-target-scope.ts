@@ -112,7 +112,7 @@ export function applyTargetWorkspaceScope(
     if ('errorResult' in normalizedWs) return normalizedWs
     const { callerTargetWs } = normalizedWs
 
-    // [INVARIANT] Only `update_entry` binds top-level `project_number` to `target_workspace_id`.
+    // [INVARIANT] Only `update_entry` pairs explicit `project_number` with `target_workspace_id` (skipping auto-inject on wildcard '*' moves or pinned sessions).
     // `link_entries` and `unlink_entries` keep `project_number` bound to source `workspace_id`
     // and pair `target_project_number` independently against `target_workspace_id`.
     if (tool.name === 'link_entries' || tool.name === 'unlink_entries') {

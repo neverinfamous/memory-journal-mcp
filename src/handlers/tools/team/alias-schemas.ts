@@ -21,6 +21,9 @@ function aliasStringValuesMatch(a: unknown, b: unknown): boolean {
     return false
 }
 
+/**
+ * [INVARIANT] Preserves conflicting alias keys so downstream `.strict()` Zod validation fails closed; `author` passes `deleteExplicitUndefined = true` on add/list/consolidate.
+ */
 function applyAuthorAliasGroup(
     obj: Record<string, unknown>,
     aliasKeys: readonly string[],

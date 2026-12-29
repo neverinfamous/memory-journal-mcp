@@ -275,7 +275,7 @@ export class TokenValidator {
      * Extract and normalize token claims
      */
     private extractClaims(payload: JoseModule.JWTPayload, jose: JoseNamespace): TokenClaims {
-        // Get scopes from 'scope' claim (space-delimited) or 'scopes' claim (array)
+        // Get scopes from 'scope' claim (space-delimited or array) or 'scopes' claim (array)
         let scopes: string[] = []
 
         if (typeof payload['scope'] === 'string') {

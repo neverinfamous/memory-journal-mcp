@@ -1,3 +1,6 @@
+/**
+ * [INVARIANT] `MIGRATIONS` must stay strictly ascending by `version` with shipped entries immutable; `migration-manager.ts` derives `LATEST_MIGRATION_VERSION` from `MIGRATIONS.at(-1)?.version`.
+ */
 import { Migration001Init } from './001-init.js'
 import { Migration002AddSignificanceAndContext } from './002-add-significance-and-context.js'
 import { Migration003AddDeletedAndArchived } from './003-add-deleted-and-archived.js'
