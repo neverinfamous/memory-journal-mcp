@@ -16,6 +16,7 @@ function isSchemaOptional(schema: unknown, seen?: WeakSet<object>): boolean {
         return false
     }
     if (schema instanceof z.ZodLazy) {
+        // [INVARIANT] Track active ancestors (add on enter, delete in finally) to break cycles without hiding shared DAG branches.
         const activeSeen = seen ?? new WeakSet()
         if (activeSeen.has(schema)) return false
         activeSeen.add(schema)

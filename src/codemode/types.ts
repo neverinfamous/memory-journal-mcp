@@ -103,6 +103,7 @@ export const DEFAULT_SECURITY_CONFIG: SecurityConfig = {
     maxCodeLength: 50 * 1024,
     maxExecutionsPerMinute: 60,
     maxResultSize: 100 * 1024, // 100KB — context window protection (configurable via CODE_MODE_MAX_RESULT_SIZE)
+    // [INVARIANT] Keep DEFAULT_BLOCKED_FAST_RE in src/codemode/security.ts in sync with every pattern added here.
     blockedPatterns: [
         /\brequire\s*\(/,
         /\bimport\s*\(/,

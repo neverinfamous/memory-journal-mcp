@@ -1,3 +1,7 @@
+/**
+ * [BOUNDARY] Strict/relaxed schema pairs for git tools.
+ * [INVARIANT] Alias normalization respects `rejectAliasesWhenHealingDisabled` when `--no-agent-healing` is active.
+ */
 import { z } from 'zod'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { relaxedNumber, StrictProjectNumberSchema } from './schemas/constants-and-primitives.js'

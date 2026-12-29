@@ -1,5 +1,6 @@
 /**
  * Entry Staleness Check Schemas & Alias Conflict Guard (`check_entry_staleness`)
+ * [BOUNDARY] Enforces mutually exclusive `entry_id`/`entry_ids`/`status_filter` and rejects conflicting aliases.
  */
 
 import { z } from 'zod'

@@ -1,3 +1,7 @@
+/**
+ * [INTENT] Read-only CLI check for journal entries missing workspace/project scoping.
+ * [BOUNDARY] Rejects symlinks via `lstatSync` before opening SQLite readonly; sets `trusted_schema = OFF`.
+ */
 import fs from 'node:fs'
 import Database from 'better-sqlite3'
 import { resolve } from 'node:path'

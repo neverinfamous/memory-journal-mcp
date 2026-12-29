@@ -144,7 +144,7 @@ function getEntriesByCompositeEntityColumn(
     const wsFilter = scopeId !== '*' ? ' AND workspace_id = ?' : ''
     if (scopeId !== '*') params.push(scopeId)
     params.push(limit)
-    // Unary `+` on unscoped (`'*'`) queries keeps SQLite on the entity index instead of flipping to `idx_memory_journal_recent`.
+    // [INVARIANT] Unary `+` on unscoped (`'*'`) queries keeps SQLite on the entity index instead of flipping to `idx_memory_journal_recent`.
     const sql =
         scopeId === '*'
             ? `WITH top_ids AS MATERIALIZED (

@@ -1,5 +1,6 @@
 /**
  * GitHub Kanban Tool Handler Helpers
+ * [BOUNDARY] Enforces `rejectWildcardWorkspaceWrite`, strict Zod bounds (`item_limit` 0..100), and Kanban/handle egress fencing.
  */
 
 import { z } from 'zod'

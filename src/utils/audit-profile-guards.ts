@@ -1,3 +1,7 @@
+/**
+ * [BOUNDARY] Validates and normalizes `audit_profile` and `audit_matchers` registry entries,
+ * failing closed (`undefined`) on prototype keys, Big Four core slugs, wildcards, or traversal paths.
+ */
 import {
     BIG_FOUR_CORE_AUDIT_SET,
     normalizeAuditRepoPath,

@@ -38,7 +38,8 @@ export function collectIndexWorkspaces(
 
 /**
  * Vector-index the entries touched by a batch operation, reporting progress.
- * Uses batch `addEntries` when available and falls back per-entry on failure.
+ * [INVARIANT] The batch `addEntries` fast path requires concrete non-`*` workspaces for every target entry;
+ * on any failure it falls back to sequential per-entry `autoIndexEntry` calls for exact error attribution.
  */
 export async function indexBatchEntries(
     params: BatchIndexParams

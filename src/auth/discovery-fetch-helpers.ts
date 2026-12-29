@@ -80,8 +80,8 @@ function readMetadataResponseBody(
 }
 
 /**
- * Fetches RFC 8414 metadata over DNS-pinned HTTPS with a 1MB body cap and
- * both socket-idle and total wall-clock deadline timeouts.
+ * [BOUNDARY] Fetches RFC 8414 metadata over DNS-pinned HTTPS with a 1MB body cap
+ * and both socket-idle and total wall-clock deadline timeouts.
  */
 export function fetchDiscoveryMetadata(
     metadataUrl: string,

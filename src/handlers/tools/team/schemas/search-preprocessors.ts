@@ -140,6 +140,7 @@ function normalizeAliasGroup(
             firstVal = transformed
             hasFirst = true
         } else if (!Object.is(transformed, firstVal)) {
+            // [INVARIANT] Leave conflicting aliases intact so downstream `.strict()` validation fails closed.
             return
         }
     }

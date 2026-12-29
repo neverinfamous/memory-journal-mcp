@@ -1,5 +1,6 @@
 /**
  * GitHub Project Creation Tool Handler Helper
+ * [BOUNDARY] Enforces `rejectWildcardWorkspaceWrite`, strict Zod parsing, and egress fencing on project metadata.
  */
 
 import { z } from 'zod'
