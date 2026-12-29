@@ -296,6 +296,30 @@ function serializeAuditTrustEvaluation(
     }
 }
 
+async function tryBuildGitSnapshotAsync(
+    gitCwd: string,
+    workspaceId: string,
+    runs: Parameters<typeof buildGitAncestrySnapshotAsync>[1],
+    queryPaths: readonly string[] | undefined
+): Promise<Awaited<ReturnType<typeof buildGitAncestrySnapshotAsync>> | null> {
+    try {
+        return await buildGitAncestrySnapshotAsync(
+            gitCwd,
+            runs,
+            undefined,
+            queryPaths,
+            path.dirname(gitCwd)
+        )
+    } catch (err: unknown) {
+        logger.debug('Falling back to db_only audit trust after Git snapshot error', {
+            module: 'AuditTrust',
+            workspaceId,
+            error: err instanceof Error ? err.message : String(err),
+        })
+        return null
+    }
+}
+
 async function executeGetAuditTrust(
     params: unknown,
     context: ToolContext
@@ -321,25 +345,10 @@ async function executeGetAuditTrust(
             regEntry,
             context
         )
-        let snapshot: Awaited<ReturnType<typeof buildGitAncestrySnapshotAsync>> | null = null
-        if (gitCwd !== null) {
-            try {
-                snapshot = await buildGitAncestrySnapshotAsync(
-                    gitCwd,
-                    runs,
-                    undefined,
-                    queryPaths,
-                    path.dirname(gitCwd)
-                )
-            } catch (err: unknown) {
-                logger.debug('Falling back to db_only audit trust after Git snapshot error', {
-                    module: 'AuditTrust',
-                    workspaceId,
-                    error: err instanceof Error ? err.message : String(err),
-                })
-                snapshot = null
-            }
-        }
+        const snapshot =
+            gitCwd !== null
+                ? await tryBuildGitSnapshotAsync(gitCwd, workspaceId, runs, queryPaths)
+                : null
         const evaluation =
             snapshot !== null
                 ? evaluateGitAuditTrust({

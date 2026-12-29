@@ -384,7 +384,13 @@ export function resolveAuditCliDbAndRegistry(
         !hasExplicitConfig &&
         typeof env['MEMORY_JOURNAL_CONFIG'] === 'string' &&
         env['MEMORY_JOURNAL_CONFIG'].trim() !== ''
-    if (hasExplicitConfig && (!isSafeCliPath(configPath) || configPath.trim() === '')) {
+    if (
+        hasExplicitConfig &&
+        (configPath.length > MAX_CLI_PATH_LENGTH ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(configPath) ||
+            !isSafeCliPath(configPath) ||
+            configPath.trim() === '')
+    ) {
         throw new ValidationError('Unsafe config path rejected.')
     }
     const resolvedConfigFile = hasExplicitConfig

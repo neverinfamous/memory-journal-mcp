@@ -37,6 +37,18 @@ import {
     parseCliArgs,
 } from './backfill-audit-runs-helpers.js'
 
+function isNonSymlinkDirectorySync(resolved: string): boolean {
+    try {
+        const repoStat = fs.lstatSync(resolved, { throwIfNoEntry: false })
+        return repoStat !== undefined && !repoStat.isSymbolicLink() && repoStat.isDirectory()
+    } catch (err: unknown) {
+        console.warn(
+            `Warning: unable to inspect project path '${resolved}': ${err instanceof Error ? err.message : String(err)}`
+        )
+        return false
+    }
+}
+
 function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoPaths: Map<string, string> } { // [INVARIANT] dbPath: explicitConfig > DB_PATH > default config > defaultDbPath; skips symlink/invalid registry paths.
     const cfgFile = explicitConfig ?? resolveRegistryConfigPath()
     if (!isSafeCliPath(cfgFile) || hasSymlinkAncestorSync(cfgFile)) throw new Error(`Unsafe config path: ${cfgFile}`)
@@ -76,16 +88,7 @@ function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoP
             if (p === '' || !isSafeCliPath(rawPath)) continue
             const resolved = path.resolve(path.dirname(cfgFile), p)
             if (!isValidProjectPath(resolved) || hasSymlinkAncestorSync(resolved, ancestorCache)) continue
-            let repoStat: fs.Stats | undefined
-            try {
-                repoStat = fs.lstatSync(resolved, { throwIfNoEntry: false })
-            } catch (err: unknown) {
-                console.warn(
-                    `Warning: unable to inspect project path '${resolved}': ${err instanceof Error ? err.message : String(err)}`
-                )
-                continue
-            }
-            if (repoStat !== undefined && !repoStat.isSymbolicLink() && repoStat.isDirectory()) {
+            if (isNonSymlinkDirectorySync(resolved)) {
                 repoPaths.set(ws, resolved)
             }
         }

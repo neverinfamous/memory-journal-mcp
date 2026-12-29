@@ -169,6 +169,7 @@ const NETWORK_REGISTRY_FILTER_TTL_MS = 1000
 const networkRegistryFilterCache = new WeakMap<
     object,
     {
+        cachedAt: number
         expiresAt: number
         rootsKey: string
         keptAll: boolean
@@ -262,7 +263,7 @@ export function filterRegistryForNetworkTransport(
     const isFrozenInput = isRegistryDeeplyFrozen(registry)
     if (isFrozenInput) {
         const cached = networkRegistryFilterCache.get(registry)
-        if (cached?.rootsKey === rootsKey && now < cached.expiresAt) {
+        if (cached?.rootsKey === rootsKey && now >= cached.cachedAt && now < cached.expiresAt) {
             if (cached.keptAll) {
                 return registry
             }
@@ -274,6 +275,7 @@ export function filterRegistryForNetworkTransport(
     const { keptAll, frozenOut } = computeFilteredRegistryEntries(registry, allowedIoRoots)
     if (isFrozenInput) {
         networkRegistryFilterCache.set(registry, {
+            cachedAt: now,
             expiresAt: now + NETWORK_REGISTRY_FILTER_TTL_MS,
             rootsKey,
             keptAll,

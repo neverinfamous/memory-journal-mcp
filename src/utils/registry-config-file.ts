@@ -287,6 +287,38 @@ function assertSafeRegistryWriteTarget(resolved: string): void {
     }
 }
 
+function refreshRegistryFileCacheAfterRename(
+    resolved: string,
+    config: Record<string, unknown>
+): void {
+    try {
+        const stat = fs.lstatSync(resolved, { bigint: true })
+        if (!stat.isSymbolicLink() && stat.isFile()) {
+            setRegistryFileCacheEntry(resolved, {
+                mtimeMs: Math.trunc(Number(stat.mtimeMs)),
+                size: Number(stat.size),
+                ino: stat.ino,
+                dev: stat.dev,
+                checkedAtMs: Date.now(),
+                // [INVARIANT] structuredClone normalizes nested null-proto maps to plain objects (matching JSON.parse); consumers guard prototype keys.
+                parsed: deepFreezeRecord(structuredClone(config)),
+            })
+        }
+    } catch (refreshErr) {
+        logger.debug('Post-rename registry cache refresh skipped; cache remains invalidated', {
+            error: refreshErr instanceof Error ? refreshErr.message : String(refreshErr),
+        })
+    }
+}
+
+function cleanupTempFile(tmpPath: string): void {
+    try {
+        fs.rmSync(tmpPath, { force: true })
+    } catch {
+        // [SIDE-EFFECT] Best-effort temp cleanup; rethrow original write error below.
+    }
+}
+
 /**
  * Atomically persist a JSON or YAML registry config file via temp file + rename.
  */
@@ -321,32 +353,9 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
         // [BOUNDARY] Re-verify ancestor directories and target leaf immediately before rename to narrow TOCTOU symlink-swap windows.
         assertSafeRegistryWriteTarget(resolved)
         fs.renameSync(tmpPath, resolved)
-        try {
-            const stat = fs.lstatSync(resolved, { bigint: true })
-            if (!stat.isSymbolicLink() && stat.isFile()) {
-                setRegistryFileCacheEntry(resolved, {
-                    mtimeMs: Math.trunc(Number(stat.mtimeMs)),
-                    size: Number(stat.size),
-                    ino: stat.ino,
-                    dev: stat.dev,
-                    checkedAtMs: Date.now(),
-                    // [INVARIANT] structuredClone normalizes nested null-proto maps to plain objects (matching JSON.parse); consumers guard prototype keys.
-                    parsed: deepFreezeRecord(structuredClone(config)),
-                })
-            }
-        } catch (refreshErr) {
-            logger.debug('Post-rename registry cache refresh skipped; cache remains invalidated', {
-                error: refreshErr instanceof Error ? refreshErr.message : String(refreshErr),
-            })
-        }
+        refreshRegistryFileCacheAfterRename(resolved, config)
     } catch (writeErr) {
-        if (wroteTemp) {
-            try {
-                fs.rmSync(tmpPath, { force: true })
-            } catch {
-                // [SIDE-EFFECT] Best-effort temp cleanup; rethrow original write error below.
-            }
-        }
+        if (wroteTemp) cleanupTempFile(tmpPath)
         throw writeErr
     }
 }

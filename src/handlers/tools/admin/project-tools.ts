@@ -194,7 +194,8 @@ function handleRegisterProject(
         diskRegistry: regs.visibleDiskRegistry,
         mergedRegistry: regs.visibleMerged,
     })
-    const removedNums = [regs.visibleMerged[cleanName]?.project_number, projectRef.project_number]
+    const existingEntry = regs.visibleMerged[cleanName]
+    const removedNums = [resolveStoredProjectNumber(existingEntry), projectRef.project_number]
     const nextVisibleDisk = omitRegistryEntries(regs.visibleDiskRegistry, [cleanName], removedNums)
     nextVisibleDisk[cleanName] = projectRef
     const nextDiskRegistry = regs.isNetwork
@@ -221,6 +222,22 @@ function handleRegisterProject(
     }
 }
 
+function resolveStoredProjectNumber(entry: ProjectRegistryEntry | undefined): number | undefined {
+    if (entry === undefined) return undefined
+    if (
+        typeof entry.project_number === 'number' &&
+        Number.isSafeInteger(entry.project_number) &&
+        entry.project_number > 0
+    ) {
+        return entry.project_number
+    }
+    const rawId: unknown = Reflect.get(entry, 'id')
+    if (typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId > 0) {
+        return rawId
+    }
+    return undefined
+}
+
 function buildUpdatedProjectEntry(
     existing: ProjectRegistryEntry | undefined,
     absolutePath: string | undefined,
@@ -229,12 +246,8 @@ function buildUpdatedProjectEntry(
     matchersCheck: { matchers?: Record<string, string[]>; clear?: boolean }
 ): ProjectRegistryEntry {
     const baseEntry = (existing ?? { path: '' }) as ProjectRegistryEntry & { id?: number }
-    const {
-        audit_matchers: existingMatchers,
-        id: legacyId,
-        ...baseWithoutMatchers
-    } = baseEntry
-    const effectiveNum = coercedUpdateNum ?? baseWithoutMatchers.project_number ?? legacyId
+    const { audit_matchers: existingMatchers, ...baseWithoutMatchers } = baseEntry
+    const effectiveNum = coercedUpdateNum ?? resolveStoredProjectNumber(existing)
     return {
         ...baseWithoutMatchers,
         ...(absolutePath !== undefined ? { path: absolutePath } : {}),
@@ -319,7 +332,8 @@ function handleUpdateProject(
         checkHiddenNetworkConflict(targetName, coercedUpdateNum, regs.hiddenDiskRegistry, regs.isNetwork)
     if (hiddenErr !== undefined) return hiddenErr
 
-    const previousProjNum = regs.visibleMerged[resolvedName]?.project_number
+    const existingForUpdate = regs.visibleMerged[resolvedName]
+    const previousProjNum = resolveStoredProjectNumber(existingForUpdate)
     const project = buildUpdatedProjectEntry(
         regs.visibleMerged[resolvedName],
         parsed.absolute_path,
@@ -354,7 +368,8 @@ function handleDeleteProject(params: unknown, context: ToolContext): Record<stri
         return projectNotFoundError(parsed.name)
     }
 
-    const previousProjNum = regs.visibleMerged[resolvedName]?.project_number
+    const existingForDelete = regs.visibleMerged[resolvedName]
+    const previousProjNum = resolveStoredProjectNumber(existingForDelete)
     const nextVisibleDisk = omitRegistryEntries(
         regs.visibleDiskRegistry,
         [resolvedName],
