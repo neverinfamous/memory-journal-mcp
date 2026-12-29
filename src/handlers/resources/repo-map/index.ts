@@ -323,12 +323,20 @@ export async function buildRepoMapResourceMarkdown(
     })
 }
 
+const REPO_MAP_URI_RE = /^memory:\/\/(?:journal\/)?repo-map(?:\/([\s\S]+))?$/
+
 /** `memory://repo-map` resources (static + dynamic repo template). */
 export function getRepoMapResourceDefinitions(): InternalResourceDef[] {
     const handler = async (uri: string, context: ResourceContext): Promise<ResourceResult> => {
         const base = getBaseUri(uri)
-        const match = /^memory:\/\/(?:journal\/)?repo-map(?:\/(.+))?$/.exec(base)
-        const repo = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+        const match = REPO_MAP_URI_RE.exec(base)
+        if (match === null) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                'Invalid repository name in memory://repo-map/{+repo}.'
+            )
+        }
+        const repo = match[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
         const markdown = await buildRepoMapResourceMarkdown(uri, context, repo)
         return {
             data: markdown,

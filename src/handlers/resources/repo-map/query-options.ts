@@ -39,7 +39,8 @@ function parseStrictIntParam(
 ): number {
     const raw = params.get(key)
     if (raw === null) return fallback
-    const parsed = parseCanonicalPositiveInt(raw)
+    const trimmed = raw.trim()
+    const parsed = /^[1-9]\d*$/.test(trimmed) ? parseCanonicalPositiveInt(trimmed) : undefined
     if (parsed === undefined || parsed < min || parsed > max) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,

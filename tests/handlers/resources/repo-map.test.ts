@@ -42,6 +42,7 @@ import {
 } from '../../../src/handlers/resources/repo-map/file-reader.js'
 import {
     clearRepoMapCache,
+    getRepoMapResourceDefinitions,
     parseRepoMapQueryOptions,
 } from '../../../src/handlers/resources/repo-map/index.js'
 import { parseRepoMapQueryOptions as parseRepoMapQueryOptionsDirect } from '../../../src/handlers/resources/repo-map/query-options.js'
@@ -2049,5 +2050,37 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         expect(detectCodeMapSummaryAsync).toBe(detectCodeMapSummaryAsyncDirect)
         expect(readSmallRegularFileAsync).toBe(readSmallRegularFileAsyncDirect)
         expect(resolveSafeSubpathAsync).toBe(resolveSafeSubpathAsyncDirect)
+    })
+
+    it('rejects trailing-slash and line-separator repo-map URIs instead of falling back', async () => {
+        const dynamicDef = getRepoMapResourceDefinitions()[1]
+        if (dynamicDef === undefined) {
+            throw new Error('Expected dynamic repo-map resource definition')
+        }
+        const ctx = { db, resourceCount: 1 }
+
+        await expect(readResource('memory://repo-map/', db)).rejects.toMatchObject({
+            code: 'RESOURCE_NOT_FOUND',
+        })
+        await expect(dynamicDef.handler('memory://repo-map/', ctx)).rejects.toMatchObject({
+            code: -32602,
+            message: expect.stringMatching(/Invalid repository name/i),
+        })
+        await expect(dynamicDef.handler('memory://journal/repo-map/', ctx)).rejects.toMatchObject({
+            code: -32602,
+            message: expect.stringMatching(/Invalid repository name/i),
+        })
+        await expect(dynamicDef.handler('memory://repo-map/foo\u2028bar', ctx)).rejects.toMatchObject({
+            code: -32602,
+        })
+    })
+
+    it('rejects hash-prefixed depth and max_entries query parameters', () => {
+        expect(() => parseRepoMapQueryOptions('memory://repo-map?depth=%232')).toThrow(
+            /Invalid 'depth' query parameter/i
+        )
+        expect(() => parseRepoMapQueryOptions('memory://repo-map?max_entries=%2350')).toThrow(
+            /Invalid 'max_entries' query parameter/i
+        )
     })
 })
