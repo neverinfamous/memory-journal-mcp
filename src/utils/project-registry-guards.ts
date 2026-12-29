@@ -66,7 +66,10 @@ export function findSlugEquivalentKeyConflict(
  * (excluding any keys in `ignoreKeys`).
  */
 export function findProjectNumberConflict(
-    registry: Record<string, { path?: string | undefined; project_number?: number | undefined } | undefined>,
+    registry: Record<
+        string,
+        { path?: string | undefined; project_number?: number | undefined; id?: number | undefined } | undefined
+    >,
     projectNumber: number,
     ignoreKeys: readonly string[] = []
 ): string | undefined {
@@ -74,7 +77,7 @@ export function findProjectNumberConflict(
     for (const [key, entry] of Object.entries(registry)) {
         if (entry === undefined) continue
         if (ignored.has(key.trim().toLowerCase())) continue
-        if (entry.project_number === projectNumber) {
+        if (resolveMergedEntryNumber(entry) === projectNumber) {
             return key
         }
     }
@@ -101,7 +104,10 @@ export function hasHiddenProjectNumberConflict(
 
 const REGISTRY_PROTO_KEYS = PROTOTYPE_POLLUTION_KEYS
 
-function resolveMergedEntryNumber(entry: ProjectRegistryEntry & { id?: number }): number | undefined {
+function resolveMergedEntryNumber(entry: {
+    project_number?: number | undefined
+    id?: number | undefined
+}): number | undefined {
     if (typeof entry.project_number === 'number') return entry.project_number
     return typeof entry.id === 'number' ? entry.id : undefined
 }

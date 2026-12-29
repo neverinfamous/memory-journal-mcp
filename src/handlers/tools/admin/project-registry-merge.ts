@@ -15,7 +15,6 @@ import {
     readFileDefaultWorkspaceEntry,
 } from '../../../utils/config-manager-helpers.js'
 import {
-    findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,
     findSlugEquivalentKeyConflict,
     hasHiddenProjectNumberConflict,
@@ -47,7 +46,7 @@ import {
 } from './project-read-tools.js'
 import type { UpdateProjectSchemaMcp } from './schemas.js'
 
-/** Rewrites/clears config/briefing defaults (including `workspace` / `defaultProject` aliases) that pointed at a renamed/deleted project. */
+/** Rewrites/clears config/briefing defaults (including `workspace` / `defaultProject` aliases) for a renamed, renumbered (`null` clears), or deleted project. */
 export function applyDefaultsChange(
     target: { defaultWorkspaceId?: string | undefined; defaultProjectNumber?: number | undefined },
     change: RegistryKeyChange | undefined
@@ -57,7 +56,7 @@ export function applyDefaultsChange(
     const rawWs = readFileDefaultWorkspaceEntry(rec).value
     const effectiveWs = typeof rawWs === 'string' ? rawWs : undefined
     const effectiveProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(rec).value)
-    const matchesWs = effectiveWs?.trim().toLowerCase() === change.from.toLowerCase()
+    const matchesWs = effectiveWs?.trim().toLowerCase().replace(/_/g, '-') === change.from.trim().toLowerCase().replace(/_/g, '-')
     const matchesProj =
         change.previousProjectNumber !== undefined && effectiveProj === change.previousProjectNumber
     if (!matchesWs && !matchesProj) return false
@@ -89,20 +88,24 @@ function resolveEntryNumber(entry: ProjectRegistryEntry & { id?: number }): numb
     return typeof entry.id === 'number' ? entry.id : undefined
 }
 
-/** Omit entries matching any key in `keysToRemove` (case-insensitively) or any defined `project_number` in `numbersToRemove`. */
+/** Omit entries matching `keysToRemove` (slug/case-insensitive unless `exactKeys` is true) or `numbersToRemove`. */
 export function omitRegistryEntries<T extends ProjectRegistryEntry>(
     registry: Record<string, T>,
     keysToRemove: readonly string[],
-    numbersToRemove: readonly (number | undefined)[] = []
+    numbersToRemove: readonly (number | undefined)[] = [],
+    exactKeys = false
 ): Record<string, T> {
-    const lowerKeys = new Set(keysToRemove.map((k) => k.trim().toLowerCase()))
+    const exactSet = exactKeys ? new Set(keysToRemove) : undefined
+    const lowerKeys = exactKeys ? undefined : new Set(keysToRemove.map((k) => k.trim().toLowerCase()))
+    const slugKeys = exactKeys ? undefined : new Set(keysToRemove.map((k) => k.trim().toLowerCase().replace(/_/g, '-')))
     const numberSet = new Set(
         numbersToRemove.filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n))
     )
     const next = createNullProtoRecord<T>()
     for (const key in registry) {
         if (!Object.hasOwn(registry, key) || PROTOTYPE_POLLUTION_KEYS.has(key)) continue
-        if (lowerKeys.has(key.trim().toLowerCase())) continue
+        const normKey = key.trim().toLowerCase()
+        if (exactSet ? exactSet.has(key) : lowerKeys?.has(normKey) || slugKeys?.has(normKey.replace(/_/g, '-'))) continue
         const val = registry[key]
         if (val === undefined) continue
         const entryNum = resolveEntryNumber(val)
@@ -112,7 +115,7 @@ export function omitRegistryEntries<T extends ProjectRegistryEntry>(
     return next
 }
 
-/** Case-insensitively omit `keyToRemove` from a `projectRegistry` map. */
+/** Omit `keyToRemove` from a `projectRegistry` map, matching case-insensitively and slug-equivalently (`_` → `-`). */
 export function omitRegistryKey<T extends ProjectRegistryEntry>(
     registry: Record<string, T>,
     keyToRemove: string
@@ -129,13 +132,15 @@ export function filterValidDiskRegistry<T extends ProjectRegistryEntry & { id?: 
     if (rawRegistry === undefined) return undefined
     const out = createNullProtoRecord<T>()
     const seenLowerKeys = new Set<string>()
+    const seenSlugKeys = new Set<string>()
     const seenProjectNumbers = new Set<number>()
     for (const key in rawRegistry) {
         if (!Object.hasOwn(rawRegistry, key) || PROTOTYPE_POLLUTION_KEYS.has(key)) continue
         const trimmedKey = key.trim()
         if (trimmedKey === '' || isForbiddenProjectKey(key)) continue
         const lowerKey = trimmedKey.toLowerCase()
-        if (seenLowerKeys.has(lowerKey)) continue
+        const slugKey = lowerKey.replace(/_/g, '-')
+        if (seenLowerKeys.has(lowerKey) || seenSlugKeys.has(slugKey)) continue
         const val = rawRegistry[key]
         if (val === undefined) continue
         if (
@@ -152,6 +157,7 @@ export function filterValidDiskRegistry<T extends ProjectRegistryEntry & { id?: 
         if (!skipPathCheck && val.path !== '' && !isValidProjectPath(val.path, allowedRoots)) continue
         out[key] = val
         seenLowerKeys.add(lowerKey)
+        seenSlugKeys.add(slugKey)
         if (entryNum !== undefined) seenProjectNumbers.add(entryNum)
     }
     return out
@@ -241,7 +247,7 @@ export function syncActiveSessionAfterRegistryChange(
 ): void {
     if (change === undefined) return
     const activeSession = getActiveSessionProject(runtime)
-    const sessionMatchesWs = activeSession.workspaceId?.toLowerCase() === change.from.toLowerCase()
+    const sessionMatchesWs = activeSession.workspaceId?.trim().toLowerCase().replace(/_/g, '-') === change.from.trim().toLowerCase().replace(/_/g, '-')
     const sessionMatchesProj =
         activeSession.workspaceId === undefined &&
         change.previousProjectNumber !== undefined &&
@@ -297,7 +303,7 @@ function validateUpdateRenameTarget(
                 ),
             }
         }
-        const renameConflict = findCaseInsensitiveKeyConflict(
+        const renameConflict = findSlugEquivalentKeyConflict(
             conflictRegistry,
             targetName,
             resolvedName
@@ -378,7 +384,7 @@ export function validateUpdateProjectInputs(
         : { targetName: targetRes.targetName, resolvedName }
 }
 
-/** Mirror live `ConfigManager` default scope back onto `ToolHandlerConfig` and active session after external disk sync. */
+/** Mirror live `ConfigManager` default scope back onto `ToolHandlerConfig` and active session after registry mutations or external disk sync. */
 export function syncContextScopeFromConfigManager(
     targetConfig: NonNullable<ToolContext['config']>,
     manager: unknown
@@ -395,8 +401,7 @@ export function syncContextScopeFromConfigManager(
     }
     const activeSession = getActiveSessionProject(targetConfig.runtime)
     if (syncedBc.defaultWorkspaceId === undefined && syncedBc.defaultProjectNumber === undefined) {
-        const matchedPrevWs =
-            prevWs !== undefined && activeSession.workspaceId?.toLowerCase() === prevWs.toLowerCase()
+        const matchedPrevWs = prevWs !== undefined && activeSession.workspaceId?.trim().toLowerCase().replace(/_/g, '-') === prevWs.trim().toLowerCase().replace(/_/g, '-')
         const matchedPrevProj =
             activeSession.workspaceId === undefined && prevProj !== undefined && activeSession.projectNumber === prevProj
         if (matchedPrevWs || matchedPrevProj) {
@@ -406,7 +411,7 @@ export function syncContextScopeFromConfigManager(
     }
     if (
         syncedBc.defaultWorkspaceId !== undefined &&
-        activeSession.workspaceId?.toLowerCase() === syncedBc.defaultWorkspaceId.toLowerCase() &&
+        activeSession.workspaceId?.trim().toLowerCase().replace(/_/g, '-') === syncedBc.defaultWorkspaceId.trim().toLowerCase().replace(/_/g, '-') &&
         activeSession.projectNumber !== (syncedBc.defaultProjectNumber ?? null)
     ) {
         setActiveSessionProject(

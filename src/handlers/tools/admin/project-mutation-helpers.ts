@@ -5,8 +5,8 @@
  */
 import type { ProjectRegistryEntry, ToolContext } from '../../../types/index.js'
 import {
-    findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,
+    findSlugEquivalentKeyConflict,
 } from '../../../utils/project-registry-guards.js'
 import { findForbiddenRawAuditMatcherKey } from './schemas.js'
 import {
@@ -44,7 +44,11 @@ export function buildRegisteredProjectMutation(params: {
           ? diskRegistry[cleanName]
           : undefined
     const existingTyped = existing as (ProjectRegistryEntry & { id?: number }) | undefined
-    const previousProjNum = existingTyped?.project_number ?? existingTyped?.id
+    const rawProjNum = existingTyped?.project_number ?? existingTyped?.id
+    const previousProjNum =
+        typeof rawProjNum === 'number' && Number.isSafeInteger(rawProjNum) && rawProjNum > 0
+            ? rawProjNum
+            : undefined
     const keyChange: RegistryKeyChange | undefined =
         existing !== undefined && coercedNum !== undefined && coercedNum !== previousProjNum
             ? {
@@ -56,10 +60,12 @@ export function buildRegisteredProjectMutation(params: {
                   projectNumber: coercedNum,
               }
             : undefined
-    const existingBase: ProjectRegistryEntry & { id?: number } = {
-        ...(existingTyped ?? { path: absolutePath }),
+    const existingBase: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(existingTyped ?? { path: absolutePath })) {
+        if (key !== 'id' && key !== '__proto__' && key !== 'constructor' && key !== 'prototype') {
+            existingBase[key] = value
+        }
     }
-    delete existingBase.id
     const effectiveNum = coercedNum ?? previousProjNum
     const projectRef: ProjectRegistryEntry = {
         ...existingBase,
@@ -91,7 +97,7 @@ export function checkRegisterProjectConflicts(
     isNetwork: boolean,
     context: ToolContext
 ): Record<string, unknown> | undefined {
-    const keyConflict = findCaseInsensitiveKeyConflict(visibleMerged, cleanName, cleanName)
+    const keyConflict = findSlugEquivalentKeyConflict(visibleMerged, cleanName, cleanName)
     if (keyConflict !== undefined) {
         return projectConflictError(
             `Project '${keyConflict}' already exists (conflicts with '${cleanName}').`

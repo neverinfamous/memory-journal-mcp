@@ -126,14 +126,14 @@ function resolveMutatingProjectRegistries(context: ToolContext): {
         : diskRegistry
     const hiddenDiskRegistry: RegistryMap =
         isNetwork && rawDiskReg !== undefined
-            ? omitRegistryEntries(rawDiskReg, Object.keys(visibleDiskRegistry))
+            ? omitRegistryEntries(rawDiskReg, Object.keys(visibleDiskRegistry), [], true)
             : {}
     const rawLiveRegistry = readLiveProjectRegistry(context)
     const visibleLiveRegistry: RegistryMap = isNetwork
         ? (filterValidDiskRegistry(rawLiveRegistry, context.config?.allowedIoRoots ?? []) ?? {})
         : rawLiveRegistry
     const hiddenLiveRegistry: RegistryMap = isNetwork
-        ? omitRegistryEntries(rawLiveRegistry, Object.keys(visibleLiveRegistry))
+        ? omitRegistryEntries(rawLiveRegistry, Object.keys(visibleLiveRegistry), [], true)
         : {}
     return {
         diskConfig,

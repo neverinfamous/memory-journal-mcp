@@ -53,7 +53,11 @@ function loadConfigAndRegistry(explicitConfig?: string): { dbPath: string; repoP
     const cfgFile = explicitConfig ?? resolveRegistryConfigPath()
     if (!isSafeCliPath(cfgFile) || hasSymlinkAncestorSync(cfgFile)) throw new Error(`Unsafe config path: ${cfgFile}`)
     const cfgObj = readCachedConfigObject(cfgFile)
-    if (explicitConfig !== undefined && cfgObj === undefined) throw new Error(`Config file not found: ${cfgFile}`) // [INVARIANT] ENOENT returns undefined
+    const hasExplicitEnvConfig =
+        explicitConfig === undefined && (process.env['MEMORY_JOURNAL_CONFIG']?.trim() ?? '') !== ''
+    if ((explicitConfig !== undefined || hasExplicitEnvConfig) && cfgObj === undefined) {
+        throw new Error(`Config file not found: ${cfgFile}`) // [INVARIANT] ENOENT returns undefined
+    }
     const readSafeOptionalDbPath = (val: unknown, label: string): string | undefined => {
         if (typeof val !== 'string') return undefined
         if (val.length > 4096 || PROJECT_KEY_CONTROL_CHAR_RE.test(val)) {
