@@ -210,7 +210,7 @@ ${CMS_SUPERVISOR_PHASE_B_AND_C}
    - \`entry_type: 'maintenance'\`
    - \`significance_type: 'milestone'\`
    - \`tags: ['cms', 'cms-04-rem-supervisor', 'meta-learning', 'maintenance']\`
-   - \`trust_score\` grounded in live \`mj.git.getAuditTrust({})\` (never hardcoded \`1.0\`), \`impact_score: 0.6\`, \`validation_status: 'passed'\`
+   - \`trust_score\` grounded in live \`mj.git.getAuditTrust({ workspace_id: 'memory-journal-mcp' })\` (never hardcoded \`1.0\`), \`impact_score: 0.6\`, \`validation_status: 'passed'\`
    - Link via \`relationships: [{ targetId: <prior_cms04_id>, relationType: 'evolves_from' }, { targetId: <latest_cms02_id>, relationType: 'references' }]\` (or top-level \`evolves_from\` and \`references\` fields).
 `
 }

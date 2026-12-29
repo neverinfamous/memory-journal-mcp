@@ -97,6 +97,40 @@ function extractPromptStringArgs(providedArgs: unknown): Record<string, string> 
     return args
 }
 
+function mapPromptReadError(error: unknown): never {
+    if (error instanceof ProtocolError) {
+        rethrowScrubbedProtocolError(error)
+    }
+    if (
+        error instanceof InsufficientScopeError ||
+        error instanceof PermissionError ||
+        error instanceof AuthorizationError ||
+        error instanceof ConfigurationError
+    ) {
+        throw error
+    }
+    if (error instanceof ValidationError || error instanceof ResourceNotFoundError) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            sanitizeErrorForLogging(error.message).replace(
+                HOST_FILESYSTEM_PATH_RE,
+                '<sanitized_path>'
+            )
+        )
+    }
+    if (error instanceof z.ZodError) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            sanitizeErrorForLogging(formatZodError(error)).replace(
+                HOST_FILESYSTEM_PATH_RE,
+                '<sanitized_path>'
+            )
+        )
+    }
+    const formatted = formatHandlerError(error)
+    throw new ProtocolError(ProtocolErrorCode.InternalError, formatted.error)
+}
+
 async function executePromptDefinition(
     promptDef: PromptDefinition,
     providedArgs: unknown,
@@ -121,37 +155,7 @@ async function executePromptDefinition(
             runtime
         )
     } catch (error) {
-        if (error instanceof ProtocolError) {
-            rethrowScrubbedProtocolError(error)
-        }
-        if (
-            error instanceof InsufficientScopeError ||
-            error instanceof PermissionError ||
-            error instanceof AuthorizationError ||
-            error instanceof ConfigurationError
-        ) {
-            throw error
-        }
-        if (error instanceof ValidationError || error instanceof ResourceNotFoundError) {
-            throw new ProtocolError(
-                ProtocolErrorCode.InvalidParams,
-                sanitizeErrorForLogging(error.message).replace(
-                    HOST_FILESYSTEM_PATH_RE,
-                    '<sanitized_path>'
-                )
-            )
-        }
-        if (error instanceof z.ZodError) {
-            throw new ProtocolError(
-                ProtocolErrorCode.InvalidParams,
-                sanitizeErrorForLogging(formatZodError(error)).replace(
-                    HOST_FILESYSTEM_PATH_RE,
-                    '<sanitized_path>'
-                )
-            )
-        }
-        const formatted = formatHandlerError(error)
-        throw new ProtocolError(ProtocolErrorCode.InternalError, formatted.error)
+        mapPromptReadError(error)
     }
     return {
         messages: promptResult.messages.map((m) => ({
@@ -294,6 +298,10 @@ export function registerPrompts(
         } else {
             enforceAccessBoundary('prompts/get', 'protocol', undefined, runtime?.auditLogger)
         }
-        return await originalHandler(request, extra)
+        try {
+            return await originalHandler(request, extra)
+        } catch (error) {
+            mapPromptReadError(error)
+        }
     })
 }

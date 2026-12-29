@@ -17,7 +17,10 @@ import {
 } from '../../utils/write-scope.js'
 import { ValidationError } from '../../types/errors.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
-import { sanitizeDisplayIdentifier } from '../resources/fencing-helpers.js'
+import {
+    sanitizeDisplayIdentifier,
+    sanitizeErrorEchoToken,
+} from '../resources/fencing-helpers.js'
 import {
     findCanonicalRegistryKey,
     resolveEffectiveProjectRegistry,
@@ -71,7 +74,7 @@ function validateWorkflowRegistryProject(
     }
     if (projectOwners.length > 1) {
         throw new ValidationError(
-            `project_number ${String(numericProject)} is shared by multiple workspaces (${projectOwners.join(', ')}); pass workspace_id explicitly.`
+            `project_number ${String(numericProject)} is shared by multiple workspaces (${projectOwners.map((owner) => sanitizeErrorEchoToken(owner, 64)).join(', ')}); pass workspace_id explicitly.`
         )
     }
 }

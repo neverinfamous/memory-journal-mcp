@@ -330,7 +330,7 @@ describe('Prompt Handlers', () => {
             expect(supText).toContain('intentional duplicate/test deletions')
             expect(supText).toContain('Filter by `tags` via `searchEntries')
             expect(supText).toContain('DIRTY-TREE CONDITIONAL SINGLE-PASS VALIDATION GATE')
-            expect(supText).toContain('mj.git.getAuditTrust({})')
+            expect(supText).toContain("mj.git.getAuditTrust({ workspace_id: 'memory-journal-mcp' })")
             expect(supText).not.toContain('trust_score: 1.0')
         })
 

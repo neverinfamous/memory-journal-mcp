@@ -31,12 +31,16 @@ export const optimizeJournalArgsSchema = z.object({
             !PROJECT_KEY_CONTROL_CHAR_RE.test(val)
                 ? val.trim()
                 : val,
-        z.string().optional()
+        z
+            .string()
+            .max(255)
+            .refine((val) => !PROJECT_KEY_CONTROL_CHAR_RE.test(val), 'Invalid project identifier.')
+            .optional()
     ),
     autoRun: z.preprocess(
         (val) => {
             if (typeof val === 'boolean') return val
-            if (typeof val !== 'string') return val
+            if (typeof val !== 'string' || val.length > 10_000) return val
             const trimmed = val.trim().toLowerCase()
             if (trimmed === '') return undefined
             if (trimmed === 'true' || trimmed === '1' || trimmed === 'yes') return true
@@ -47,7 +51,7 @@ export const optimizeJournalArgsSchema = z.object({
     ),
     mode: z.preprocess(
         (val) => {
-            if (typeof val !== 'string') return val
+            if (typeof val !== 'string' || val.length > 10_000) return val
             const trimmed = val.trim().toLowerCase()
             return trimmed === '' ? undefined : trimmed
         },
@@ -55,7 +59,7 @@ export const optimizeJournalArgsSchema = z.object({
     ),
     targetDimension: z.preprocess(
         (val) => {
-            if (typeof val !== 'string') return val
+            if (typeof val !== 'string' || val.length > 10_000) return val
             const trimmed = val.trim().toLowerCase()
             return trimmed === '' ? undefined : trimmed
         },

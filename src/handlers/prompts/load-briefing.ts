@@ -171,7 +171,12 @@ function resolveActiveBriefingLabel(
         ...(runtime !== undefined ? { runtime } : {}),
     }
     const resolvedWs = resourceWorkspace(scopeCtx)
-    if (resolvedWs !== '' && (resolvedWs !== 'default' || Object.hasOwn(registry, resolvedWs))) {
+    if (
+        resolvedWs !== '' &&
+        resolvedWs !== '*' &&
+        (resolvedWs.toLowerCase() !== 'default' ||
+            findCanonicalRegistryKey('default', registry) !== undefined)
+    ) {
         const projNum =
             (Object.hasOwn(registry, resolvedWs)
                 ? getProjectNumber(registry[resolvedWs])

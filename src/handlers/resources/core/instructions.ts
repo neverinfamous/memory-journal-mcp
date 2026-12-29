@@ -16,6 +16,7 @@ import type { ToolGroup } from '../../../types/index.js'
 import { getPrompts } from '../../prompts/index.js'
 import { ICON_BRIEFING } from '../../../constants/icons.js'
 import { logger } from '../../../utils/logger.js'
+import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
@@ -57,7 +58,7 @@ async function filterReadonlyTools(
     } catch (err: unknown) {
         logger.warning('Failed to load tool definitions for readonly instructions filter', {
             module: 'InstructionsResource',
-            error: err instanceof Error ? err.message : String(err),
+            error: sanitizeErrorForLogging(err instanceof Error ? err.message : String(err)),
         })
         throw new ProtocolError(
             ProtocolErrorCode.InternalError,
