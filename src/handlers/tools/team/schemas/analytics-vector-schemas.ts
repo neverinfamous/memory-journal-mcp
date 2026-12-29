@@ -191,7 +191,8 @@ export const TeamSemanticSearchSchemaMcp = z.preprocess(
             .string()
             .optional()
             .describe('Filter results by originating agent session_id'),
-    })
+    // [INVARIANT] Preserve unknown/conflicting alias keys so strict handler parsing fails closed.
+    }).loose()
 )
 
 /** team_add_to_vector_index — strict */

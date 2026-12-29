@@ -324,7 +324,7 @@ async function executeAnalyzeCommitPatterns(
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
         const parsedMcp = GitAnalyzePatternsOptionsSchema.parse(params ?? {})
-        const max = MaxPatternCommitsSchema.parse(parsedMcp.maxCount)
+        const max = MaxPatternCommitsSchema.parse(parsedMcp.maxCount ?? 50)
         const projectNumber = OptionalStrictProjectNumberSchema.parse(parsedMcp.project_number)
         const input = { ...parsedMcp, maxCount: max, project_number: projectNumber }
         const cwd = await resolveGitWorkingDirAsync(input, context.config)

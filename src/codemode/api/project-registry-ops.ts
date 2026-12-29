@@ -4,9 +4,7 @@
 
 import { isRecord, safeString } from '../normalizers/shared-utils.js'
 import { writeProjectRegistryFile } from '../../utils/registry-config-file.js'
-import { MAX_CLI_PATH_LENGTH } from '../../utils/config-file-safety.js'
 import {
-    PROJECT_KEY_CONTROL_CHAR_RE,
     isForbiddenProjectKey,
     isValidProjectPath,
 } from '../../utils/project-registry-guards.js'
@@ -197,9 +195,7 @@ export function createRegisterProjectFn(
 
 function isInvalidOptionalUpdatePath(rawPath: string | undefined, effectiveRoots: string[] | undefined): boolean {
     if (rawPath === undefined || rawPath === '') return false
-    if (rawPath.trim() === '') {
-        return rawPath.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(rawPath)
-    }
+    if (rawPath.trim() === '') return true
     return !isValidProjectPath(rawPath, effectiveRoots)
 }
 

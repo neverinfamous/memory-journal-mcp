@@ -307,7 +307,13 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
         process.stderr.write(`Import markdown failed: ${formatCliError(e)}\n`)
         exitCode = 1
     } finally {
-        await vectorManager?.dispose().catch(() => undefined)
+        if (vectorManager !== undefined) {
+            try {
+                await vectorManager.dispose()
+            } catch (err: unknown) {
+                process.stderr.write(`Import teardown warning (vectorManager.dispose): ${formatCliError(err)}\n`)
+            }
+        }
         db.close()
     }
     if (exitCode !== 0) {
@@ -364,7 +370,13 @@ export async function importExternalAction(options: z.infer<typeof importExterna
         process.stderr.write(`Import external failed: ${formatCliError(e)}\n`)
         exitCode = 1
     } finally {
-        await vectorManager?.dispose().catch(() => undefined)
+        if (vectorManager !== undefined) {
+            try {
+                await vectorManager.dispose()
+            } catch (err: unknown) {
+                process.stderr.write(`Import teardown warning (vectorManager.dispose): ${formatCliError(err)}\n`)
+            }
+        }
         db.close()
     }
     if (exitCode !== 0) {

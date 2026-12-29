@@ -145,7 +145,10 @@ function executeTeamGetCrossProjectInsights(
         success: true,
         project_count: insights.projects.length,
         total_entries: totalEntries,
-        ...(limitedProjects.length < insights.projects.length ? { truncated: true } : {}),
+        ...(limitedProjects.length < insights.projects.length ||
+        limitedInactive.length < insights.inactiveProjects.length
+            ? { truncated: true }
+            : {}),
         projects: limitedProjects,
         inactive_projects: limitedInactive,
         inactiveThresholdDays: INACTIVE_THRESHOLD_DAYS,

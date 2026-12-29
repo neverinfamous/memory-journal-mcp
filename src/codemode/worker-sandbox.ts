@@ -236,7 +236,7 @@ export class WorkerSandbox {
         }
     }
 
-    private terminateTimedOutExecution(timedOutId: number): void {
+    private terminateTimedOutExecution(timedOutId: number, effectiveTimeoutMs: number): void {
         const worker = this.worker
         // [INVARIANT] Detach the dying worker immediately so a queued RESULT/exit from the timed-out
         // execution cannot clear isBusy and expose a terminating worker to the next pooled execute().
@@ -244,7 +244,11 @@ export class WorkerSandbox {
         this.resetSentMetadata()
         if (this.currentExecution !== null && this.executionId === timedOutId) {
             this.handleWorkerDeath(
-                formatTimedOutExecutionError(this.currentExecution.inFlightRpcs, performance.now()),
+                formatTimedOutExecutionError(
+                    this.currentExecution.inFlightRpcs,
+                    performance.now(),
+                    effectiveTimeoutMs
+                ),
                 undefined,
                 true
             )
@@ -443,7 +447,7 @@ export class WorkerSandbox {
                 workerPort = ch.port2
                 const timedOutId = this.executionId
                 timeoutHandle = setTimeout(() => {
-                    this.terminateTimedOutExecution(timedOutId)
+                    this.terminateTimedOutExecution(timedOutId, effectiveTimeout)
                 }, effectiveTimeout)
                 timeoutHandle.unref()
 

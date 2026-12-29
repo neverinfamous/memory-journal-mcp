@@ -190,7 +190,8 @@ function buildKanbanSummary(
     if (kanbanResult.status === 'fulfilled' && kanbanResult.value) {
         const summary = createNullProtoRecord<number>()
         for (const col of kanbanResult.value.columns) {
-            summary[fenceKanbanStatus(col.status)] = col.items.length
+            const key = fenceKanbanStatus(col.status)
+            summary[key] = (summary[key] ?? 0) + col.items.length
         }
         return summary
     }

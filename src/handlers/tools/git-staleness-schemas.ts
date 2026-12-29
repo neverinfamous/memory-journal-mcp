@@ -122,7 +122,7 @@ export const CheckEntryStalenessParseSchema = z
         status_filter: z.enum(['pending', 'stale', 'all']).optional(),
         statusFilter: z.enum(['pending', 'stale', 'all']).optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
-        workspaceId: strictNonBlankString('workspaceId', 255).optional(),
+        workspaceId: StrictWorkspaceIdSchema.optional(),
         project_number: coercedPositiveInt.optional(),
         projectNumber: coercedPositiveInt.optional(),
         session_id: strictNonBlankString('session_id', 255).optional(),

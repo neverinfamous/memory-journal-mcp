@@ -83,7 +83,8 @@ export const TeamLinkEntriesSchemaMcp = z.preprocess(
             .string()
             .optional()
             .describe('Optional agent session ID accepted for schema/interceptor parity (does not isolate operations)'),
-    })
+    // [INVARIANT] Preserve unknown/conflicting alias keys so strict handler parsing fails closed.
+    }).loose()
 )
 
 /** team_unlink_entries — strict */
@@ -135,7 +136,8 @@ export const TeamUnlinkEntriesSchemaMcp = z.preprocess(
             .string()
             .optional()
             .describe('Optional agent session ID accepted for schema/interceptor parity (does not isolate operations)'),
-    })
+    // [INVARIANT] Preserve unknown/conflicting alias keys so strict handler parsing fails closed.
+    }).loose()
 )
 
 /** team_visualize_relationships — strict */

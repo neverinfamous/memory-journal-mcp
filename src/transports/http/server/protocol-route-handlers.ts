@@ -165,12 +165,6 @@ export function createStatelessHandlerWithLifecycle(state: McpRouteState): {
     }
 }
 
-export function createStatelessHandler(
-    state: McpRouteState
-): ReturnType<typeof toNodeHandler> {
-    return createStatelessHandlerWithLifecycle(state).handler
-}
-
 /** Starts the idle-session sweeper; returns the (unref'd) timer. */
 export function startSessionSweeper(state: McpRouteState): NodeJS.Timeout {
     const sweepTimer = setInterval(() => {

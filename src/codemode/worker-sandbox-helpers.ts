@@ -61,12 +61,14 @@ export interface RpcLifecycleHooks {
 const MAX_REPORTED_IN_FLIGHT_RPCS = 3
 
 /**
- * Format a 30s Code Mode timeout error with the oldest active allowlisted RPC calls (if any).
+ * Format a Code Mode timeout error with the oldest active allowlisted RPC calls (if any).
+ * Falls back to `30_000` ms when `timeoutMs` is omitted, non-finite, or `<= 0`.
  * [BOUNDARY] Labels come strictly from allowlisted, callable `group.method` RPC dispatches.
  */
 export function formatTimedOutExecutionError(
     inFlightRpcs: ReadonlyMap<number, InFlightRpcEntry> | undefined,
-    nowMs: number
+    nowMs: number,
+    timeoutMs = 30_000
 ): string {
     let activeClause = 'No active RPC was in flight (script CPU/wait timeout).'
     if (inFlightRpcs !== undefined && inFlightRpcs.size > 0) {
@@ -80,8 +82,13 @@ export function formatTimedOutExecutionError(
         const suffix = overflow > 0 ? ` (+${String(overflow)} more)` : ''
         activeClause = `Active RPC: ${shown.join(', ')}${suffix}.`
     }
+    const safeTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 30_000
+    const timeoutLabel =
+        safeTimeoutMs < 1000
+            ? `${String(Math.round(safeTimeoutMs))}ms`
+            : `${(safeTimeoutMs / 1000).toFixed(1).replace(/\.0$/, '')}s`
     return sanitizeErrorForLogging(
-        `Code execution timed out (30s cap). ${activeClause} Single high-latency calls (e.g. cold-cache mj.git.getAuditTrust or git ancestry scans) or large multi-repo loops can exceed 30s — split independent calls across separate mj_execute_code invocations, or batch multi-repo loops with Promise.all in chunks of <= 16.`
+        `Code execution timed out (${timeoutLabel} cap). ${activeClause} Single high-latency calls (e.g. cold-cache mj.git.getAuditTrust or git ancestry scans) or large multi-repo loops can exceed ${timeoutLabel} — split independent calls across separate mj_execute_code invocations, or batch multi-repo loops with Promise.all in chunks of <= 16.`
     )
 }
 

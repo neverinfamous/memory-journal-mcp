@@ -350,20 +350,23 @@ function executeVisualizeRelationships(params: unknown, context: ToolContext): R
         ...(projectNumber !== undefined ? { projectNumber } : {}),
         ...(input.cross_workspace_only === true ? { crossWorkspaceOnly: true } : {}),
     })
+    const format = input.format
     if (results.nodes.length === 0) {
         return {
             entry_count: 0,
             relationship_count: 0,
             root_entry: input.entry_id ?? null,
             depth: input.depth,
-            mermaid:
-                '```mermaid\ngraph TD\n  NoData["No entries found with relationships matching your criteria"]\n```',
+            ...(format !== 'edges'
+                ? {
+                      mermaid:
+                          '```mermaid\ngraph TD\n  NoData["No entries found with relationships matching your criteria"]\n```',
+                  }
+                : {}),
             message: 'No entries found with relationships matching your criteria',
-            nodes: [],
-            edges: [],
+            ...(format !== 'mermaid' ? { nodes: [], edges: [] } : {}),
         }
     }
-    const format = input.format
     const nodes =
         format === 'mermaid'
             ? []

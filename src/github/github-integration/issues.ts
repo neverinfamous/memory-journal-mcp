@@ -43,6 +43,7 @@ export class IssuesManager {
         if (!this.client.octokit) {
             throw new Error('GitHub API not available')
         }
+        if (Number.isFinite(limit) && limit <= 0) return []
 
         const cappedLimit = clampPositiveLimit(limit, 20, 100)
         const cacheKey = `issues:${owner}:${repo}:${state}`

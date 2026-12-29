@@ -131,7 +131,8 @@ export function parseCommitReferences(message: string): CommitReference[] {
         const number = Number.parseInt(message.slice(numStart, numEnd), 10)
         if (!Number.isSafeInteger(number) || number <= 0) continue
 
-        const ownerRepo = parseLeadingOwnerRepo(message, i)
+        // [INVARIANT] Only `#<n>` (ASCII 35) accepts a leading `owner/repo` prefix; `GH-<n>` does not.
+        const ownerRepo = ch === 35 ? parseLeadingOwnerRepo(message, i) : undefined
         if (ownerRepo === undefined && i > 0 && isWordChar(message.charCodeAt(i - 1))) {
             continue
         }

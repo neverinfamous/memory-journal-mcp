@@ -41,10 +41,14 @@ export function splitIntoEmbeddingChunks(text: string): string[] {
     let start = 0
     while (start < text.length && chunks.length < MAX_CHUNKS_PER_ENTRY) {
         const targetEnd = Math.min(start + CHUNK_SIZE_CHARS, text.length)
-        const end =
-            chunks.length === MAX_CHUNKS_PER_ENTRY - 1
-                ? Math.min(start + CHUNK_SIZE_CHARS, text.length)
-                : findBoundarySplitIndex(text, start, targetEnd)
+        let end: number
+        if (chunks.length === MAX_CHUNKS_PER_ENTRY - 1) {
+            // [INVARIANT] Back off before a trailing UTF-16 high surrogate (0xd800..0xdbff) so the final chunk never splits a surrogate pair or becomes zero-length.
+            const lastCode = targetEnd < text.length ? text.charCodeAt(targetEnd - 1) : 0
+            end = lastCode >= 0xd800 && lastCode <= 0xdbff && targetEnd - 1 > start ? targetEnd - 1 : targetEnd
+        } else {
+            end = findBoundarySplitIndex(text, start, targetEnd)
+        }
         const slice = text.slice(start, end).trim()
         if (slice.length > 0) chunks.push(slice)
         if (end >= text.length) break

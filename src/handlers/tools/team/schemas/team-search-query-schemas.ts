@@ -82,7 +82,8 @@ export const TeamSearchSchemaMcp = z.preprocess(
         max_content_chars: relaxedNumber().optional().describe('Maximum content characters per entry (50-50000)'),
         max_content_bytes: relaxedNumber().optional().describe('Code-point-safe maximum UTF-8 content bytes per entry (50-150000)'),
         include_neighbors: z.boolean().optional().describe('Attach up to 5 project-scoped 1-hop causal neighbors per entry (default: false)'),
-    })
+    // [INVARIANT] Preserve unknown/conflicting alias keys so strict handler parsing fails closed.
+    }).loose()
 )
 
 /** team_search_by_date_range — strict */

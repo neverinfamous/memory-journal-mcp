@@ -146,6 +146,7 @@ export class RepositoryManager {
             logger.debug('GitHub API not available - no token', { module: 'GitHub' })
             throw new Error('GitHub API not available')
         }
+        if (Number.isFinite(limit) && limit <= 0) return []
 
         const cappedLimit = clampPositiveLimit(limit, 10, 100)
         const cacheKey = `workflows:${owner}:${repo}`

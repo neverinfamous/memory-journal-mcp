@@ -191,7 +191,7 @@ async function cleanupExecResources(context: ServerContext): Promise<boolean> {
     runStep('configManager.close', () => {
         context.configManager.close()
     })
-    const asyncTeardown: Promise<void>[] = [flushAgentIssues().catch(() => undefined)]
+    const asyncTeardown: Promise<void>[] = [runAsyncStep('flushAgentIssues', flushAgentIssues)]
     if (context.runtime.auditLogger) {
         const auditLogger = context.runtime.auditLogger
         asyncTeardown.push(runAsyncStep('auditLogger.close', () => auditLogger.close()))

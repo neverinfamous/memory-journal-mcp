@@ -8,6 +8,7 @@
  */
 
 import { createNullProtoRecord } from '../../utils/type-guards.js'
+import { toSnakeCaseKey } from '../../utils/snake-case-key.js'
 import { wrapResult } from '../worker-result-proxy.js'
 import { METHOD_ALIASES } from '../constants/method-aliases.js'
 import {
@@ -152,7 +153,7 @@ function computeGroupNamespaceProperty(
     if (key in target) return Reflect.get(target, key) as unknown
 
     if (/[A-Z]/.test(key)) {
-        const snakeKey = key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+        const snakeKey = toSnakeCaseKey(key)
         if (snakeKey in target) return Reflect.get(target, snakeKey) as unknown
     }
 
@@ -161,7 +162,7 @@ function computeGroupNamespaceProperty(
     const aliasTarget = aliases !== undefined && Object.hasOwn(aliases, key) ? aliases[key] : undefined
     if (aliasTarget !== undefined) {
         const canonicalCamel = aliasTarget
-        const canonicalSnake = canonicalCamel.replace(/[A-Z]/g, (l) => `_${l.toLowerCase()}`)
+        const canonicalSnake = toSnakeCaseKey(canonicalCamel)
         if (canonicalSnake in target) return Reflect.get(target, canonicalSnake) as unknown
         if (canonicalCamel in target) return Reflect.get(target, canonicalCamel) as unknown
         resolvedKey = canonicalCamel
@@ -187,9 +188,7 @@ function computeGroupNamespaceProperty(
     }
     if (resolvedKey === 'then') return undefined
 
-    const snakeKey = /[A-Z]/.test(resolvedKey)
-        ? resolvedKey.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
-        : resolvedKey
+    const snakeKey = /[A-Z]/.test(resolvedKey) ? toSnakeCaseKey(resolvedKey) : resolvedKey
     if (group === 'team') {
         const teamMethods = methods['team'] ?? []
         const teamSnakeKey = snakeKey.startsWith('team_') ? snakeKey : `team_${snakeKey}`
