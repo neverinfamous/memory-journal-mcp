@@ -15,7 +15,10 @@ import {
     extractEntryToResourceRewriteTarget,
     extractMemoryUriFromFileViewArgs,
 } from '../../../audit/audit-filter-helpers.js'
-import { PROMPT_NAME_ARG_KEYS } from '../../../audit/audit-prompt-codemode-scope.js'
+import {
+    PROMPT_NAME_ARG_KEYS,
+    isPromptDispatchToolName,
+} from '../../../audit/audit-prompt-codemode-scope.js'
 import { getBaseUri } from '../../../handlers/resources/shared.js'
 import {
     getSerializedPayloadJson,
@@ -305,13 +308,18 @@ export function resolvePromptOrResourceAccessTargets(
     prompts: PromptDefinition[],
     healingEnabled = true
 ): FallbackAccessTarget[] | undefined {
-    if (matchingPrompt !== undefined) {
+    const resolvedPrompt =
+        matchingPrompt ??
+        (isPromptDispatchToolName(requestedTool)
+            ? findMatchingPromptDefinition(requestedTool, prompts)
+            : undefined)
+    if (resolvedPrompt !== undefined) {
         return [
             {
-                targetName: matchingPrompt.name,
+                targetName: resolvedPrompt.name,
                 targetType: 'prompt',
-                ...(matchingPrompt.capabilities !== undefined
-                    ? { capabilities: matchingPrompt.capabilities }
+                ...(resolvedPrompt.capabilities !== undefined
+                    ? { capabilities: resolvedPrompt.capabilities }
                     : {}),
             },
         ]

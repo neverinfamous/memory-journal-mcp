@@ -715,4 +715,53 @@ describe('Pure 3-Layer ConfigState Reducer Matrix (300-case / 10-invariant oracl
         const guard = toGuardRegistry({ legacy: { path: sandboxA, id: 42 } })
         expect(guard['legacy']?.project_number).toBe(42)
     })
+
+    it('A2a-L1: selective mutatedFields opt-out clears persist flags for disk-sourced briefing, toolFilter, and codemode fields', () => {
+        const init = createInitialConfigState(
+            baseDynamic({
+                rawToolFilter: 'starter',
+                codemodeInternalFullAccess: false,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, entryCount: 4, commitCount: 3 },
+            }),
+            {
+                briefingEntries: 4,
+                briefingCommits: 3,
+                toolFilter: 'starter',
+                codemodeInternalFullAccess: false,
+            }
+        )
+        const plan = planRuntimeUpdate(
+            init,
+            {
+                rawToolFilter: 'codemode',
+                codemodeInternalFullAccess: true,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    entryCount: 10,
+                    commitCount: 9,
+                },
+            },
+            true,
+            {
+                mutatedFields: {
+                    briefingKeys: ['entryCount'],
+                    rawToolFilter: false,
+                    codemodeInternalFullAccess: false,
+                },
+            }
+        )
+        expect(plan.persistProvenance.briefingKeys.has('entryCount')).toBe(true)
+        expect(plan.persistProvenance.briefingKeys.has('commitCount')).toBe(false)
+        expect(plan.persistProvenance.toolFilter).toBe(false)
+        expect(plan.persistProvenance.codemode).toBe(false)
+        expect(plan.optimisticPersistedState.disk.briefingValues.get('entryCount')).toBe(10)
+        expect(plan.optimisticPersistedState.disk.briefingValues.get('commitCount')).toBe(3)
+        expect(plan.optimisticPersistedState.disk.toolFilter).toBe('starter')
+        expect(plan.optimisticPersistedState.disk.codemodeInternalFullAccess).toBe(false)
+        const eff = deriveEffectiveConfig(plan.optimisticPersistedState).dynamicConfig
+        expect(eff.briefingConfig.entryCount).toBe(10)
+        expect(eff.briefingConfig.commitCount).toBe(9)
+        expect(eff.rawToolFilter).toBe('codemode')
+        expect(eff.codemodeInternalFullAccess).toBe(true)
+    })
 })

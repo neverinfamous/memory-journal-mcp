@@ -106,6 +106,7 @@ function planBriefingUpdates(
                 optimisticActive[target] = { kind: 'disk' }
                 persistKeys.add(target)
             } else {
+                persistKeys.delete(target)
                 optimisticActive[target] = { kind: 'runtime', value: nextVal }
             }
         }
@@ -216,6 +217,7 @@ function planToolFilterAndCodemode(
             optimisticDiskToolFilter = hasNonEmpty ? nextFilter : undefined
             optimisticToolFilter = hasNonEmpty ? { kind: 'disk' } : { kind: 'runtime', value: nextFilter }
         } else {
+            persistToolFilter = false
             optimisticToolFilter = fallbackToolFilter
         }
     }
@@ -231,6 +233,7 @@ function planToolFilterAndCodemode(
             optimisticDiskCodemode = nextCm
             optimisticCodemode = { kind: 'disk' }
         } else {
+            persistCodemode = false
             optimisticCodemode = fallbackCodemode
         }
     }

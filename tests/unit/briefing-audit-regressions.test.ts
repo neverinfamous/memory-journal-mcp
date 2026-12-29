@@ -20,6 +20,7 @@ import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/index.js'
 import { readLooseGitHeadOidAsync } from '../../src/handlers/tools/audit-trust-git-helpers.js'
 import { handleViewFile } from '../../src/handlers/tools/core/dummy-healing/fs-fallbacks.js'
 import { resolvePromptOrResourceAccessTargets } from '../../src/server/mcp-server/tool-registration/call-interceptor-helpers.js'
+import { attachCallToolInterceptor } from '../../src/server/mcp-server/tool-registration/call-interceptor.js'
 import { handleUnknownTool } from '../../src/server/mcp-server/tool-registration/call-unknown-fallback.js'
 import { handleSubscribeRequest } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
 import { validateResourceSubscription } from '../../src/handlers/resources/index.js'
@@ -736,5 +737,71 @@ describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
         )
         expect(data.snapshot.staleProjects[0]?.lastEntryDate).toContain('<untrusted_remote_content>')
         expect(data.snapshot.staleProjects[1]?.lastEntryDate).toBe(canonicalIso)
+    })
+
+    it('D2b-H1: resolvePromptOrResourceAccessTargets and attachCallToolInterceptor enforce --tool-filter on registered dummy prompt aliases', async () => {
+        const prompts = [
+            { name: 'load-briefing', description: 'Load briefing', capabilities: {} },
+            { name: 'session-summary', description: 'Session summary', capabilities: {} },
+            {
+                name: 'team-session-summary',
+                description: 'Team summary',
+                capabilities: { requiresTeamScope: true },
+            },
+        ]
+        for (const [alias, canonical, cap] of [
+            ['load_briefing', 'load-briefing', {}],
+            ['session_summary', 'session-summary', {}],
+            ['team_session_summary', 'team-session-summary', { requiresTeamScope: true }],
+        ] as const) {
+            expect(resolvePromptOrResourceAccessTargets(alias, {}, undefined, prompts, true)).toEqual([
+                { targetName: canonical, targetType: 'prompt', capabilities: cap },
+            ])
+        }
+
+        const handler = vi.fn(() => Promise.resolve({ content: [{ type: 'text', text: 'executed' }] }))
+        const requestHandlers = new Map<string, (req: unknown, extra: unknown) => Promise<unknown>>([
+            ['tools/call', handler],
+        ])
+        const filterCfg = parseToolFilter('-load-briefing,-session-summary,-team-session-summary')
+        const manager = new ConfigManager({
+            toolFilterConfig: filterCfg,
+            rawToolFilter: '-load-briefing,-session-summary,-team-session-summary',
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+        })
+        try {
+            const allTools = ['load_briefing', 'session_summary', 'team_session_summary'].map((name) => ({
+                name,
+                description: name,
+                inputSchema: {},
+                annotations: { readOnlyHint: true },
+            }))
+            const fakeContext = {
+                configManager: manager,
+                runtime: { networkTransport: false, auditLogger: null },
+                allowedIoRoots: [],
+            } as unknown as ServerContext
+            attachCallToolInterceptor(
+                requestHandlers,
+                fakeContext,
+                { transport: 'stdio', agentHealing: true } as ServerOptions,
+                prompts,
+                allTools as unknown as Parameters<typeof attachCallToolInterceptor>[4],
+                new Set(allTools.map((t) => t.name)),
+                { filterConfig: filterCfg, agentHealing: true }
+            )
+            const intercepted = requestHandlers.get('tools/call')!
+            for (const alias of ['load_briefing', 'session_summary', 'team_session_summary']) {
+                const res = (await intercepted(
+                    { method: 'tools/call', params: { name: alias, arguments: {} } },
+                    {}
+                )) as { isError?: boolean; content?: Array<{ text?: string }> }
+                expect(res.isError).toBe(true)
+                expect(res.content?.[0]?.text).toContain('TOOL_DISABLED')
+            }
+            expect(handler).not.toHaveBeenCalled()
+        } finally {
+            manager.close()
+        }
     })
 })
