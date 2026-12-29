@@ -4,6 +4,7 @@
  */
 
 import * as path from 'node:path'
+import { PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 
 export interface RegistryPathEntry {
     path?: string | undefined
@@ -68,7 +69,7 @@ export function findBestMatchingPathEntry(
     let bestMatchLength = -1
     let bestMatch: ResolvedPathContext | undefined = undefined
     for (const key in registry) {
-        if (!Object.hasOwn(registry, key)) continue
+        if (!Object.hasOwn(registry, key) || PROTOTYPE_POLLUTION_KEYS.has(key)) continue
         const entry = registry[key]
         if (entry === undefined) continue
         const entryPath = entry.path

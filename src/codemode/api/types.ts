@@ -84,11 +84,11 @@ export function partitionDiskRegistryForNetwork(
             if (PROTO_KEYS.has(key)) continue
             cleanRegistry[key] = val
         }
-        return { visibleRegistry: cleanRegistry, hiddenRegistry: {} }
+        return { visibleRegistry: cleanRegistry, hiddenRegistry: createNullProtoRecord() }
     }
     const roots = allowedIoRoots !== undefined ? [...allowedIoRoots] : []
-    const visibleRegistry: Record<string, unknown> = {}
-    const hiddenRegistry: Record<string, unknown> = {}
+    const visibleRegistry = createNullProtoRecord()
+    const hiddenRegistry = createNullProtoRecord()
     for (const [key, val] of Object.entries(rawRegistry)) {
         if (PROTO_KEYS.has(key)) continue
         const rawPath = isRecord(val) && typeof val['path'] === 'string' ? val['path'] : ''

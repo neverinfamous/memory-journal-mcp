@@ -242,11 +242,15 @@ function buildUpdatedProjectEntry(
     existing: ProjectRegistryEntry | undefined,
     absolutePath: string | undefined,
     coercedUpdateNum: number | undefined,
-    auditProfile: string[] | undefined,
+    profileCheck: { profile?: string[]; clear?: boolean },
     matchersCheck: { matchers?: Record<string, string[]>; clear?: boolean }
 ): ProjectRegistryEntry {
     const baseEntry = (existing ?? { path: '' }) as ProjectRegistryEntry & { id?: number }
-    const { audit_matchers: existingMatchers, ...rawBase } = baseEntry
+    const {
+        audit_profile: existingProfile,
+        audit_matchers: existingMatchers,
+        ...rawBase
+    } = baseEntry
     // Omit legacy `id` without `delete` (no V8 dictionary-mode transition) so renumbering never leaves a contradictory alias beside `project_number`.
     const baseWithoutMatchers: Record<string, unknown> = {}
     for (const [key, value] of Object.entries(rawBase)) {
@@ -259,7 +263,13 @@ function buildUpdatedProjectEntry(
         ...baseWithoutMatchers,
         path: absolutePath ?? baseEntry.path,
         ...(effectiveNum !== undefined ? { project_number: effectiveNum } : {}),
-        ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
+        ...(profileCheck.clear === true
+            ? {}
+            : profileCheck.profile !== undefined
+              ? { audit_profile: profileCheck.profile }
+              : existingProfile !== undefined
+                ? { audit_profile: existingProfile }
+                : {}),
         ...(matchersCheck.clear === true
             ? {}
             : matchersCheck.matchers !== undefined
@@ -345,7 +355,7 @@ function handleUpdateProject(
         regs.visibleMerged[resolvedName],
         parsed.absolute_path,
         coercedUpdateNum,
-        profileCheck.profile,
+        profileCheck,
         matchersCheck
     )
     persistUpdatedProject(regs, targetName, resolvedName, previousProjNum, coercedUpdateNum, project, context)

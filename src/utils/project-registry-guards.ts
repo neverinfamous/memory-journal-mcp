@@ -108,9 +108,9 @@ function resolveMergedEntryNumber(entry: ProjectRegistryEntry & { id?: number })
 
 /**
  * [INVARIANT] Merge `liveRegistry` (Layer 1/2 CLI/env + live mutations) with `diskRegistry`
- * (Layer 3 `config.json`) so higher-precedence `liveRegistry` entries win on case-folded key
- * or `project_number` collisions instead of letting stale disk entries overwrite live paths or
- * create duplicate `project_number` invariants.
+ * (Layer 3 `config.json`) so higher-precedence `liveRegistry` entries win on case-folded,
+ * slug-normalized (`_` → `-`), or `project_number` collisions instead of letting stale disk
+ * entries overwrite live paths or create duplicate `project_number` invariants.
  */
 export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
     liveRegistry: Record<string, T>,
@@ -118,6 +118,7 @@ export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
 ): Record<string, T> {
     const merged = createNullProtoRecord<T>()
     const seenLowerKeys = new Set<string>()
+    const seenSlugKeys = new Set<string>()
     const seenProjectNumbers = new Set<number>()
 
     for (const key in liveRegistry) {
@@ -126,6 +127,7 @@ export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
         if (val === undefined) continue
         merged[key] = deepFreezeProjectRegistryEntry(val)
         seenLowerKeys.add(key.trim().toLowerCase())
+        seenSlugKeys.add(normalizeRegistrySlugKey(key))
         const num = resolveMergedEntryNumber(val)
         if (num !== undefined) seenProjectNumbers.add(num)
     }
@@ -135,11 +137,13 @@ export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
         const val = diskRegistry[key]
         if (val === undefined) continue
         const normKey = key.trim().toLowerCase()
-        if (seenLowerKeys.has(normKey)) continue
+        const slugKey = normalizeRegistrySlugKey(key)
+        if (seenLowerKeys.has(normKey) || seenSlugKeys.has(slugKey)) continue
         const num = resolveMergedEntryNumber(val)
         if (num !== undefined && seenProjectNumbers.has(num)) continue
         merged[key] = deepFreezeProjectRegistryEntry(val)
         seenLowerKeys.add(normKey)
+        seenSlugKeys.add(slugKey)
         if (num !== undefined) seenProjectNumbers.add(num)
     }
 
@@ -155,6 +159,7 @@ export function assertNoForbiddenRawRegistryKeys(safeParsed: unknown): void {
         }
         const rawEntry: unknown = Reflect.get(safeParsed, rawKey)
         if (rawEntry === null || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue
+        if (!Object.hasOwn(rawEntry, 'audit_matchers')) continue
         const rawMatchers: unknown = Reflect.get(rawEntry, 'audit_matchers')
         if (rawMatchers === null || typeof rawMatchers !== 'object' || Array.isArray(rawMatchers)) continue
         for (const matcherKey of Object.keys(rawMatchers)) {

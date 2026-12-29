@@ -78,9 +78,10 @@ export const UpdateProjectSchemaMcp = z
         audit_profile: z
             .array(z.string().max(64))
             .max(32)
+            .nullable()
             .optional()
             .describe(
-                'Optional supplementary/domain audit slugs (1..32 lowercase slugs matching /^[a-z][a-z0-9-]{1,63}$/). When omitted, existing audit_profile is preserved.'
+                'Optional supplementary/domain audit slugs (1..32 lowercase slugs matching /^[a-z][a-z0-9-]{1,63}$/). Omit to preserve existing audit_profile; pass null to clear back to default.'
             ),
         audit_matchers: AuditMatchersSchemaMcp.nullable()
             .optional()

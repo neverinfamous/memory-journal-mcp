@@ -9,11 +9,8 @@ import {
 import { AUDIT_PROFILE_SLUG_RE } from '../../utils/audit-profile-guards.js'
 import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import {
-    BIG_FOUR_CORE_AUDIT_SET,
-    KNOWN_DOMAIN_AUDIT_SET,
-} from '../../handlers/tools/audit-trust-weights.js'
-import {
     assertMonotonicOutcomeCounts,
+    inferAndValidateTier,
     normalizeScopePathsList,
 } from '../../handlers/tools/audit-trust-paths.js'
 import {
@@ -155,16 +152,7 @@ export class AuditRunsManager {
         if (!VALID_AUDIT_TIERS.has(input.tier)) {
             throw new ValidationError('tier must be one of core, supplementary, or domain.')
         }
-        const expectedTier = BIG_FOUR_CORE_AUDIT_SET.has(trimmedAuditKind)
-            ? 'core'
-            : KNOWN_DOMAIN_AUDIT_SET.has(trimmedAuditKind)
-              ? 'domain'
-              : 'supplementary'
-        if (input.tier !== expectedTier) {
-            throw new ValidationError(
-                `tier "${input.tier}" does not match expected tier "${expectedTier}" for audit_kind "${trimmedAuditKind}".`
-            )
-        }
+        inferAndValidateTier(trimmedAuditKind, input.tier)
         if (!VALID_AUDIT_OUTCOMES.has(input.outcome)) {
             throw new ValidationError(
                 'outcome must be one of converged, passed, or findings_open.'

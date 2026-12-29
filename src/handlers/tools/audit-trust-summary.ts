@@ -118,7 +118,7 @@ export function buildDbOnlyAuditTrustSummary(params: {
 
     const populateRow = (
         kind: string,
-        tier: 'core' | 'supplementary' | 'domain',
+        defaultTier: 'core' | 'supplementary' | 'domain',
         weight: number,
         candidates: readonly AuditRunRecord[]
     ): void => {
@@ -127,7 +127,7 @@ export function buildDbOnlyAuditTrustSummary(params: {
         // [INVARIANT] `latest_model` stays raw on internal AuditKindEvaluation; callers egress-fence via `serializeByAuditKindMap`.
         byAuditKind[kind] = {
             audit_kind: kind,
-            tier,
+            tier: latest?.tier ?? defaultTier,
             weight: round4(weight),
             matched_run_id: latest?.id ?? null,
             head_sha: latest?.headSha ?? null,
@@ -151,7 +151,7 @@ export function buildDbOnlyAuditTrustSummary(params: {
     for (const slug of profile) {
         const cands = byKind.get(slug) ?? []
         const slugWeight = weightForSlug !== undefined ? weightForSlug(slug) : defaultSuppWeight
-        populateRow(slug, cands[0]?.tier ?? defaultTierForSlug(slug), slugWeight, cands)
+        populateRow(slug, defaultTierForSlug(slug), slugWeight, cands)
     }
     return {
         mode: 'db_only',

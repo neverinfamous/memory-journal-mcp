@@ -26,7 +26,12 @@ import { resolveUpdateScope } from '../../src/handlers/tools/admin/update-scope-
 import { postProcessNormalizedKeys } from '../../src/codemode/api/key-normalizer-postprocess.js'
 import { resolveTopLevelScopeAliases } from '../../src/handlers/tools/codemode/session-alias-conflicts.js'
 import { validateProjectRegistryObject } from '../../src/cli/server-options-parsers.js'
-import { isRegistryDeeplyFrozen, mergeLiveAndDiskRegistry } from '../../src/utils/project-registry-guards.js'
+import {
+    assertNoForbiddenRawRegistryKeys,
+    isRegistryDeeplyFrozen,
+    mergeLiveAndDiskRegistry,
+} from '../../src/utils/project-registry-guards.js'
+import { findBestMatchingPathEntry } from '../../src/utils/workspace-registry-paths.js'
 import { ConfigurationError, ValidationError } from '../../src/types/errors.js'
 import { extractExecuteCodeAuditScope } from '../../src/audit/audit-codemode-scope.js'
 import { MAX_AUDIT_LINE_BYTES, serializeBoundedAuditEntry } from '../../src/audit/audit-entry-serializer.js'
@@ -389,5 +394,26 @@ describe('code-quality audit regressions', () => {
         const wrapped = wrapResult({ entries: [{ id: 1 }] }) as Record<string, unknown>
         expect(typeof wrapped['push']).toBe('function')
         expect(() => (wrapped['push'] as () => unknown)()).toThrow(TypeError)
+    })
+
+    it('audit-trust hardening: deduplicates _ vs - slugs, ignores inherited audit_matchers, and skips proto keys', () => {
+        const merged = mergeLiveAndDiskRegistry(
+            { 'my-app': { path: '/live/my-app', project_number: 10 } },
+            { my_app: { path: '/disk/my_app', project_number: 11 } }
+        )
+        expect(Object.keys(merged)).toEqual(['my-app'])
+        expect(merged['my-app']?.path).toBe('/live/my-app')
+
+        const proto = { audit_matchers: Object.defineProperty({}, '__proto__', { value: ['src'], enumerable: true }) }
+        const entryWithInheritedMatchers = Object.create(proto) as Record<string, unknown>
+        entryWithInheritedMatchers['path'] = '/tmp/inherited'
+        expect(() => assertNoForbiddenRawRegistryKeys({ safe: entryWithInheritedMatchers })).not.toThrow()
+
+        const regWithProtoKey = Object.create(null) as Record<string, { path?: string; project_number?: number }>
+        Object.defineProperty(regWithProtoKey, '__proto__', {
+            value: { path: '/tmp', project_number: 999 },
+            enumerable: true,
+        })
+        expect(findBestMatchingPathEntry('/tmp/sub', regWithProtoKey)).toBeUndefined()
     })
 })

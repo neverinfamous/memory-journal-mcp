@@ -84,9 +84,10 @@ export function projectConflictError(error: string): Record<string, unknown> {
 }
 
 export function validateOptionalAuditProfile(
-    raw: readonly string[] | undefined
-): { profile?: string[]; error?: Record<string, unknown> } {
+    raw: readonly string[] | null | undefined
+): { profile?: string[]; clear?: boolean; error?: Record<string, unknown> } {
     if (raw === undefined) return {}
+    if (raw === null) return { clear: true }
     const parsed = parseAuditProfileArray(raw)
     if (parsed === undefined) {
         return {

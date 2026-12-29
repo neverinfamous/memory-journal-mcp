@@ -363,6 +363,20 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
             })) as { success: boolean; code?: string }
             expect(badProfileRes.success).toBe(false)
             expect(badProfileRes.code).toBe('VALIDATION_ERROR')
+
+            // Passing null clears audit_profile back to default
+            const clearRes = (await updateTool.handler({
+                name: 'sample-repo',
+                audit_profile: null,
+            })) as { success: boolean; project?: { audit_profile?: string[] } }
+            expect(clearRes.success).toBe(true)
+            expect(clearRes.project?.audit_profile).toBeUndefined()
+            const getCleared = (await getTool.handler({ name: 'sample-repo' })) as {
+                success: boolean
+                project?: { audit_profile?: string[] }
+            }
+            expect(getCleared.success).toBe(true)
+            expect(getCleared.project?.audit_profile).toBeUndefined()
         } finally {
             if (prevCfgEnv === undefined) {
                 Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
@@ -552,5 +566,57 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
                 })
             ).toThrow(ValidationError)
         }
+    })
+
+    it('aligns adapter tier validation with inferAndValidateTier for custom domain and supplementary slugs', () => {
+        const customDomain = db.recordAuditRun({
+            workspaceId: 'memory-journal-mcp',
+            projectNumber: 5,
+            auditKind: 'custom-domain-audit',
+            tier: 'domain',
+            scopePaths: ['src/a.ts'],
+            headSha: 'a'.repeat(40),
+            passCount: 1,
+            outcome: 'passed',
+        })
+        expect(customDomain.tier).toBe('domain')
+
+        const builtinAsSupp = db.recordAuditRun({
+            workspaceId: 'memory-journal-mcp',
+            projectNumber: 5,
+            auditKind: 'doc-audit',
+            tier: 'supplementary',
+            scopePaths: ['README.md'],
+            headSha: 'b'.repeat(40),
+            passCount: 1,
+            outcome: 'passed',
+        })
+        expect(builtinAsSupp.tier).toBe('supplementary')
+
+        expect(() =>
+            db.recordAuditRun({
+                workspaceId: 'memory-journal-mcp',
+                projectNumber: 5,
+                auditKind: 'security',
+                tier: 'domain',
+                scopePaths: ['src/a.ts'],
+                headSha: 'c'.repeat(40),
+                passCount: 1,
+                outcome: 'passed',
+            })
+        ).toThrow(ValidationError)
+
+        expect(() =>
+            db.recordAuditRun({
+                workspaceId: 'memory-journal-mcp',
+                projectNumber: 5,
+                auditKind: 'custom-domain-audit',
+                tier: 'core',
+                scopePaths: ['src/a.ts'],
+                headSha: 'c'.repeat(40),
+                passCount: 1,
+                outcome: 'passed',
+            })
+        ).toThrow(ValidationError)
     })
 })

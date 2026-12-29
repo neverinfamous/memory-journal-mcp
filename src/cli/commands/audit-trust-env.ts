@@ -23,7 +23,7 @@ import {
     parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../../utils/project-registry-guards.js'
-import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
+import { createNullProtoRecord, getErrnoCode, isRecord } from '../../utils/type-guards.js'
 import { readCachedConfigObject } from '../../utils/registry-config-file.js'
 import { defaultDbPath } from '../default-paths.js'
 import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
@@ -234,7 +234,16 @@ export function discoverDefaultConfigPath(cwd: string, env: NodeJS.ProcessEnv = 
         path.join(home, '.memory-journal', 'config.json'),
     ]
     for (const cand of candidates) {
-        const stat = fs.lstatSync(cand, { throwIfNoEntry: false })
+        let stat: fs.Stats | undefined
+        try {
+            stat = fs.lstatSync(cand, { throwIfNoEntry: false })
+        } catch (err: unknown) {
+            const code = getErrnoCode(err)
+            if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES') {
+                continue
+            }
+            throw err
+        }
         if (stat !== undefined && !stat.isSymbolicLink() && stat.isFile()) return cand
     }
     return path.resolve(home, '.gemini', 'config', 'memory-journal.config.json')
