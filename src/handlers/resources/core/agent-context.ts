@@ -48,7 +48,7 @@ function formatYamlIdentifier(value: string): string {
     return YAML_RESERVED_SCALAR_RE.test(value) ? JSON.stringify(value) : value
 }
 
-const AGENT_CONTEXT_URI_RE = /^memory:\/\/(?:agent-context|agent-id)(?:\/([\s\S]+))?$/
+const AGENT_CONTEXT_URI_RE = /^memory:\/\/(?:journal\/)?(?:agent-context|agent-id)(?:\/([\s\S]+))?$/
 
 function parseValidatedAgentContextRepo(uri: string): string | undefined {
     const match = AGENT_CONTEXT_URI_RE.exec(getBaseUri(uri))

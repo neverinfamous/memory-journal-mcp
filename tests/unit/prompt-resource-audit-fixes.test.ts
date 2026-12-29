@@ -690,4 +690,29 @@ describe('prompt-resource-audit regression fixes', () => {
         expect(injectedRes.data.ci?.latestRun?.conclusion).toContain('<untrusted_remote_content')
         expect(injectedRes.data.ci?.latestRun?.conclusion).toContain('&lt;evil&gt;')
     })
+
+    it('H1: memory://journal/agent-context and memory://journal/agent-id aliases succeed and still reject wildcard/traversal suffixes', async () => {
+        for (const uri of [
+            'memory://journal/agent-context',
+            'memory://journal/agent-id',
+            'memory://journal/agent-context?pin_session=false&session_id=test-alias-sess',
+            'memory://journal/agent-id?pin_session=false&session_id=test-alias-sess',
+        ]) {
+            const res = await readResource(uri, db)
+            expect(String(res.data)).toContain('Workspace ID: default')
+        }
+
+        await expect(readResource('memory://agent-context/*', db)).rejects.toThrow(
+            ProtocolError
+        )
+        await expect(readResource('memory://agent-id/../secret', db)).rejects.toThrow(
+            ProtocolError
+        )
+        await expect(readResource('memory://journal/agent-context/*', db)).rejects.toThrow(
+            'Resource not found'
+        )
+        await expect(readResource('memory://journal/agent-id/../secret', db)).rejects.toThrow(
+            'Invalid resource URI path segments'
+        )
+    })
 })
