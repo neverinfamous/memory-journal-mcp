@@ -11,6 +11,7 @@ import {
 import { applyCodemodeFixes1 } from './codemode-fixes-1.mjs';
 import { applyCodemodeFixes2 } from './codemode-fixes-2.mjs';
 import { applyCodemodeFixes3 } from './codemode-fixes-3.mjs';
+import { applyCodemodeFixes4 } from './codemode-fixes-4.mjs';
 
 const codemodeHallucinationFixes = {
   'mj.admin.bulkCreate': 'mj.admin.batchCreateEntries',
@@ -106,7 +107,7 @@ export function standardizeCodemodePrompts(ctx) {
       fixedContent = fixedContent.replace(/project_number: pNum/g, 'name: pNum');
     }
 
-    // [INVARIANT] Normalize CRLF to LF strictly around applyCodemodeFixes1..3 so LF regexes match, then restore original EOL.
+    // [INVARIANT] Normalize CRLF to LF strictly around applyCodemodeFixes1..4 so LF regexes match, then restore original EOL.
     const hadCrlf = content.includes('\r\n');
     if (hadCrlf) {
       fixedContent = fixedContent.replace(/\r\n/g, '\n');
@@ -114,6 +115,7 @@ export function standardizeCodemodePrompts(ctx) {
     fixedContent = applyCodemodeFixes1(file, fixedContent);
     fixedContent = applyCodemodeFixes2(file, fixedContent);
     fixedContent = applyCodemodeFixes3(file, fixedContent);
+    fixedContent = applyCodemodeFixes4(file, fixedContent);
     if (hadCrlf) {
       fixedContent = fixedContent.replace(/\n/g, '\r\n');
     }

@@ -23,6 +23,9 @@
 
 ## Phase 14.5: Team Member Management & RBAC
 
+> [!NOTE]
+> If `team_list_members` returns `count: 0`, first-admin RBAC bootstrap is active: `team_add_member` rejects non-`admin` first members with `QUERY_FAILED`. Verify that guard or bootstrap your active `TEAM_AUTHOR` / OAuth caller identity with `role: "admin"` first before adding `test_viewer` (`role: "viewer"`). Clean up temporary non-admin test members afterward (`team_remove_member` intentionally blocks removing your own caller identity with `VALIDATION_ERROR`).
+
 | Test | Command/Action | Expected Result |
 |---|---|---|
 | Add Member | `team_add_member(author: "test_viewer", role: "viewer")` | `success: true`, returns member details including `role: "viewer"` |

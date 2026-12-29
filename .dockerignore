@@ -123,6 +123,11 @@ test-server/
 secrets.env
 auth.json
 github_auth.json
+mcp-docker-config.json
+mcp_config*.json
+memory-journal.config.json
+memory-journal.config.yaml
+memory-journal.config.yml
 .mcpregistry_*
 
 # -----------------------------------------------------------------------------

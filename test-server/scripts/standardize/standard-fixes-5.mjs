@@ -389,5 +389,11 @@ export function applyStandardFixes5(file, fixedContent) {
     ].join('\n');
     fixedContent = fixedContent.replace(/## 1\. Zod Boundary & Type Mismatch Matrix[\s\S]*$/, corePart2Body);
   }
+  if (file === 'test-team-rbac.md' && !fixedContent.includes('first-admin RBAC bootstrap')) {
+    fixedContent = fixedContent.replace(
+      /## Phase 14\.5: Team Member Management & RBAC\r?\n/,
+      '## Phase 14.5: Team Member Management & RBAC\n\n> [!NOTE]\n> If `team_list_members` returns `count: 0`, first-admin RBAC bootstrap is active: `team_add_member` rejects non-`admin` first members with `QUERY_FAILED`. Verify that guard or bootstrap your active `TEAM_AUTHOR` / OAuth caller identity with `role: "admin"` first before adding `test_viewer` (`role: "viewer"`). Clean up temporary non-admin test members afterward (`team_remove_member` intentionally blocks removing your own caller identity with `VALIDATION_ERROR`).\n'
+    );
+  }
   return fixedContent;
 }

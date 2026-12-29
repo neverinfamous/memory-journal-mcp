@@ -500,6 +500,7 @@ src/
     │   ├── git-workdir.ts                # Working-tree uncommitted status & path containment helpers
     │   ├── git-workdir-async.ts          # Async working-tree path containment & repository resolution helpers
     │   ├── git-schemas.ts                # Git History Zod input/output schemas
+    │   ├── git-schema-helpers.ts         # Git schema validation, coercion & normalization helpers
     │   ├── core/                         # Core tool group
     │   │   ├── index.ts                  # Barrel
     │   │   ├── schemas.ts                # Core mutation Zod input/output schemas (re-exports read-schemas.ts)
@@ -727,7 +728,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | `arg-interceptions.ts` / `batch-indexing.ts` / `write-workspace.ts` | Argument alias interceptions, shared batch vector indexing, and canonical write workspace/project resolution |
 | `error-fields-mixin.ts`                     | Re-export stub → `utils/errors/error-response-fields.ts` (canonical SSoT)                                                                     |
 | `../version.ts`                             | Version SSoT — reads `package.json`, exports `VERSION`                                                                                        |
-| `git-staleness.ts` / `git-schemas.ts` / `git-staleness-schemas.ts` | Anchor staleness resolution & evaluation helpers + Git History & staleness Zod schemas |
+| `git-staleness.ts` / `git-schemas.ts` / `git-schema-helpers.ts` / `git-staleness-schemas.ts` | Anchor staleness resolution & evaluation helpers + Git History & staleness Zod schemas and helpers |
 | `analytics-schemas.ts`                      | Analytics (`get_statistics`, `get_cross_project_insights`) dual Zod input/output schemas |
 | `relationship-linking.ts` / `relationship-mermaid.ts` / `relationship-normalizers.ts` / `relationship-schemas.ts` / `relationship-unlink-schemas.ts` | Relationship auto-linking, shared Mermaid diagram/subgraph builder, alias normalizers, and Relationships/Unlink Zod schemas |
 | `core/create-entry-helpers.ts` / `core/dummy-healing/` | Entry payload/vector/team-share helpers + hallucinated tool/fs fallback redirections                                               |

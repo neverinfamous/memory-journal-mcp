@@ -41,6 +41,7 @@ export interface DispatchParamContext {
     deferSideEffects?: boolean | undefined
     defaultOrg?: string | undefined
     effectiveRegistry?: NonNullable<ToolContext['config']>['projectRegistry']
+    agentHealingEnabled?: boolean | undefined
 }
 
 export { isDefaultWorkspaceName }
@@ -60,11 +61,13 @@ function invalidProjectNumberResult(raw: unknown): { errorResult: Record<string,
 function coerceProjectNumberField(
     obj: Record<string, unknown>,
     registry: NonNullable<ToolContext['config']>['projectRegistry'],
-    requirePositiveInt = false
+    requirePositiveInt = false,
+    agentHealingEnabled = true
 ): { errorResult: Record<string, unknown> } | undefined {
     const rawVal = obj['project_number']
     if (rawVal === undefined || rawVal === null) return undefined
     if (typeof rawVal === 'string') {
+        if (!agentHealingEnabled) return invalidProjectNumberResult(rawVal)
         const regEntry = lookupRegistryEntry(registry, rawVal)
         if (regEntry?.project_number !== undefined) {
             obj['project_number'] = regEntry.project_number
@@ -91,6 +94,14 @@ function coerceProjectNumberField(
         return invalidProjectNumberResult(val)
     }
     return undefined
+}
+
+function coerceProjectNumberFieldStrict(
+    obj: Record<string, unknown>,
+    registry: NonNullable<ToolContext['config']>['projectRegistry'],
+    requirePositiveInt = false
+): { errorResult: Record<string, unknown> } | undefined {
+    return coerceProjectNumberField(obj, registry, requirePositiveInt, false)
 }
 
 function normalizeWorkspaceStringField(
@@ -137,6 +148,8 @@ function normalizeWorkspaceStringField(
 interface RootScopeFlags {
     callerPassedProjectOnly: boolean
     hasCrossWorkspaceTarget: boolean
+    repoReg: ReturnType<typeof lookupRegistryEntry>
+    repoTargetsForeignProject: boolean
 }
 
 const SESSION_INHERITANCE_EXCLUDED_TOOLS = new Set([
@@ -183,7 +196,12 @@ function resolveRootScopePairing(
         SESSION_INHERITANCE_EXCLUDED_TOOLS.has(tool.name) &&
         (!callerHasExplicitWs || paramsObj['project_number'] === undefined)
     ) {
-        return { callerPassedProjectOnly: false, hasCrossWorkspaceTarget: false }
+        return {
+            callerPassedProjectOnly: false,
+            hasCrossWorkspaceTarget: false,
+            repoReg: undefined,
+            repoTargetsForeignProject: false,
+        }
     }
 
     if (
@@ -212,7 +230,7 @@ function resolveRootScopePairing(
     if ('errorResult' in targetScopeRes) return targetScopeRes
     const { hasCrossWorkspaceTarget } = targetScopeRes
 
-    const { repoTargetsForeignProject } = resolveForeignRepoHint(paramsObj, ctx, reg)
+    const { repoReg, repoTargetsForeignProject } = resolveForeignRepoHint(paramsObj, ctx, reg)
     if (
         !callerHasExplicitWs &&
         callerPassedProjectOnly &&
@@ -240,7 +258,7 @@ function resolveRootScopePairing(
         }
     }
 
-    return { callerPassedProjectOnly, hasCrossWorkspaceTarget }
+    return { callerPassedProjectOnly, hasCrossWorkspaceTarget, repoReg, repoTargetsForeignProject }
 }
 
 function repoMatchesSessionWs(
@@ -316,11 +334,7 @@ function applyRootSessionInheritance(
     const { projectId, workspaceId, explicitWorkspace } = ctx
     const callerWorkspaceId =
         typeof paramsObj['workspace_id'] === 'string' ? paramsObj['workspace_id'] : undefined
-    const { repoReg, repoTargetsForeignProject } = resolveForeignRepoHint(
-        paramsObj,
-        ctx,
-        reg
-    )
+    const { repoReg, repoTargetsForeignProject } = flags
     if (
         repoTargetsForeignProject &&
         paramsObj['project_number'] === undefined &&
@@ -384,7 +398,8 @@ export async function normalizeDispatchParams(
 > {
     const { sessionContext, projectId, workspaceId, explicitWorkspace } = ctx
     const agentHealingEnabled =
-        sessionContext.config?.agentHealing !== false && getRequestContext()?.agentHealing !== false
+        ctx.agentHealingEnabled ??
+        (sessionContext.config?.agentHealing !== false && getRequestContext()?.agentHealing !== false)
     const finalParams = agentHealingEnabled
         ? deepCamelToSnake(toolParams, 0, (key) => checkSchemaAcceptsKey(tool.inputSchema, key))
         : toolParams
@@ -398,7 +413,7 @@ export async function normalizeDispatchParams(
 
     normalizeWorkspaceStringField(paramsObj, agentHealingEnabled)
     const requirePositiveInt = tool.annotations?.readOnlyHint !== true
-    const topProjError = coerceProjectNumberField(paramsObj, reg, requirePositiveInt)
+    const topProjError = coerceProjectNumberField(paramsObj, reg, requirePositiveInt, agentHealingEnabled)
     if (topProjError !== undefined) return topProjError
     if (typeof paramsObj['target_workspace_id'] === 'string' && paramsObj['target_workspace_id'].trim() === '*') {
         return {
@@ -424,7 +439,9 @@ export async function normalizeDispatchParams(
         sessionId: ctx.sessionId,
         sessionContext,
         isDefaultWorkspaceName,
-        coerceProjectNumberField,
+        coerceProjectNumberField: agentHealingEnabled
+            ? coerceProjectNumberField
+            : coerceProjectNumberFieldStrict,
     })
     if ('errorResult' in batchPrep) return batchPrep
     if (batchPrep.batchArrayKey === undefined) {

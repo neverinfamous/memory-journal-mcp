@@ -29,23 +29,30 @@ function sameSlotValue(a: unknown, b: unknown): boolean {
 
 interface AliasConflictIndex {
     readonly slotValues: Map<string, { first: unknown; conflict: boolean }>
-    readonly flagValues: Map<string, { first: unknown; conflict: boolean }>
+    readonly flagValues: Map<string, { first: unknown; conflict: boolean; count: number }>
+    readonly hasOverpaddedFlag: boolean
 }
 
 function buildAliasConflictIndex(obj: Record<string, unknown>): AliasConflictIndex {
     const slotValues = new Map<string, { first: unknown; conflict: boolean }>()
-    const flagValues = new Map<string, { first: unknown; conflict: boolean }>()
+    const flagValues = new Map<string, { first: unknown; conflict: boolean; count: number }>()
+    let hasOverpaddedFlag = false
     for (const rk in obj) {
         if (!Object.hasOwn(obj, rk)) continue
         const rv = obj[rk]
         if (rv === undefined) continue
         const flagInfo = classifyControlFlagAlias(rk)
-        if (flagInfo !== 'none' && flagInfo !== 'overpadded') {
+        if (flagInfo === 'overpadded') {
+            hasOverpaddedFlag = true
+        } else if (flagInfo !== 'none') {
             const entry = flagValues.get(flagInfo.kind)
             if (entry === undefined) {
-                flagValues.set(flagInfo.kind, { first: rv, conflict: typeof rv !== 'boolean' })
-            } else if (typeof rv !== 'boolean' || typeof entry.first !== 'boolean' || entry.first !== rv) {
-                entry.conflict = true
+                flagValues.set(flagInfo.kind, { first: rv, conflict: typeof rv !== 'boolean', count: 1 })
+            } else {
+                entry.count += 1
+                if (typeof rv !== 'boolean' || typeof entry.first !== 'boolean' || entry.first !== rv) {
+                    entry.conflict = true
+                }
             }
         }
         const snake = toSnakeCaseKey(rk)
@@ -58,37 +65,20 @@ function buildAliasConflictIndex(obj: Record<string, unknown>): AliasConflictInd
             }
         }
     }
-    return { slotValues, flagValues }
-}
-
-function hasOtherControlFlagAlias(
-    obj: Record<string, unknown>,
-    currentKey: string,
-    kind: 'readonly' | 'dryrun' | 'usetestdb'
-): boolean {
-    for (const rk in obj) {
-        if (rk === currentKey || !Object.hasOwn(obj, rk) || obj[rk] === undefined) continue
-        const info = classifyControlFlagAlias(rk)
-        if (info !== 'none' && (info === 'overpadded' || info.kind === kind)) {
-            return true
-        }
-    }
-    return false
+    return { slotValues, flagValues, hasOverpaddedFlag }
 }
 
 function isCanonicalControlFlag(
-    obj: Record<string, unknown>,
     k: string,
     v: unknown,
-    flagInfo: ReturnType<typeof classifyControlFlagAlias>
+    flagInfo: ReturnType<typeof classifyControlFlagAlias>,
+    conflictIndex: AliasConflictIndex
 ): boolean {
-    return (
-        flagInfo !== 'none' &&
-        flagInfo !== 'overpadded' &&
-        k === flagInfo.canonical &&
-        typeof v === 'boolean' &&
-        !hasOtherControlFlagAlias(obj, k, flagInfo.kind)
-    )
+    if (flagInfo === 'none' || flagInfo === 'overpadded' || k !== flagInfo.canonical || typeof v !== 'boolean') {
+        return false
+    }
+    if (conflictIndex.hasOverpaddedFlag) return false
+    return (conflictIndex.flagValues.get(flagInfo.kind)?.count ?? 0) <= 1
 }
 
 function handleControlFlagKey(
@@ -169,6 +159,12 @@ const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new
     ['model_id', ['model_id', 'modelId']],
     ['audited_at', ['audited_at', 'auditedAt']],
     ['auto_index', ['auto_index', 'autoIndex']],
+    ['auto_version', ['auto_version', 'autoVersion']],
+    ['include_archived', ['include_archived', 'includeArchived']],
+    ['include_relationships', ['include_relationships', 'includeRelationships']],
+    ['from_entry_id', ['from_entry_id', 'fromEntryId']],
+    ['to_entry_id', ['to_entry_id', 'toEntryId']],
+    ['relationship_type', ['relationship_type', 'relationshipType']],
     ['audit_profile', ['audit_profile', 'auditProfile']],
     ['audit_matchers', ['audit_matchers', 'auditMatchers']],
 ])
@@ -255,9 +251,9 @@ export function deepCamelToSnake(
         }
         if (depth <= 2) {
             const flagInfo = classifyControlFlagAlias(k)
-            if (flagInfo !== 'none' && !isCanonicalControlFlag(obj, k, v, flagInfo)) {
+            if (flagInfo !== 'none') conflictIndex ??= buildAliasConflictIndex(obj)
+            if (flagInfo !== 'none' && conflictIndex !== undefined && !isCanonicalControlFlag(k, v, flagInfo, conflictIndex)) {
                 newObj ??= cloneCleanPrefix(obj, k)
-                conflictIndex ??= buildAliasConflictIndex(obj)
                 if (handleControlFlagKey(newObj, k, v, conflictIndex, flagInfo)) continue
             }
         }

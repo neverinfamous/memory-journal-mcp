@@ -1,5 +1,5 @@
 /**
- * Secure dispatcher and project/GitHub context resolution for Code Mode tool execution.
+ * Secure dispatcher for Code Mode tool execution (access/maintenance/RBAC guards, auto-versioning, and post-call hooks).
  */
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
@@ -165,13 +165,13 @@ function sameEphemeralSessionProject(
 }
 
 function runInAdjustedRequestContext(
+    existingReqCtx: ReturnType<typeof getRequestContext>,
     callUseTestDb: boolean,
     rpcOverrides: ReturnType<typeof getRpcExecutionOverrides>,
     effectiveUseSessionIdInCtx: string | undefined,
     codemodeSessionProject: { workspaceId?: string; projectNumber?: number } | undefined,
     executeWithScope: () => Promise<unknown>
 ): Promise<unknown> {
-    const existingReqCtx = getRequestContext()
     const effectiveUseTestDb = callUseTestDb || rpcOverrides?.useTestDb === true || existingReqCtx?.useTestDb === true
     const needTestDbCtx = effectiveUseTestDb && existingReqCtx?.useTestDb !== true
     const needSessCtx =
@@ -269,12 +269,10 @@ async function executeDispatcherCall(
     const testDbRes = extractTestDbOverride(toolParams)
     if ('errorResult' in testDbRes) return testDbRes.errorResult
     const { cleanToolParams, callUseTestDb } = testDbRes
+    const existingReqCtx = getRequestContext()
+    const agentHealingEnabled = sessionContext.config?.agentHealing !== false && existingReqCtx?.agentHealing !== false
     const rpcOverrides = getRpcExecutionOverrides()
-    const reg = resolveEffectiveProjectRegistry(
-        sessionContext.config?.projectRegistry,
-        sessionContext.config?.runtime,
-        sessionContext.config?.allowedIoRoots
-    )
+    const reg = resolveEffectiveProjectRegistry(sessionContext.config?.projectRegistry, sessionContext.config?.runtime, sessionContext.config?.allowedIoRoots)
     const scopeRes = resolveEffectiveRpcScope({ workspaceId, projectId, explicitWorkspace, sessionId }, rpcOverrides, reg)
     if ('errorResult' in scopeRes) return scopeRes.errorResult
 
@@ -285,7 +283,7 @@ async function executeDispatcherCall(
         if (ENTRY_CREATOR_TOOLS.has(tool.name) && isRecord(cleanToolParams)) {
             try {
                 if (tool.group === 'team') enforceTeamToolRbac(sessionContext, tool, cleanToolParams)
-                enrichEntryParamsAndBatch(cleanToolParams, () => reg)
+                if (agentHealingEnabled) enrichEntryParamsAndBatch(cleanToolParams, () => reg)
             } catch (err: unknown) {
                 return formatHandlerError(err)
             }
@@ -300,10 +298,10 @@ async function executeDispatcherCall(
             ...(scopeRes.effectiveSessionId !== undefined ? { sessionId: scopeRes.effectiveSessionId } : {}),
             ...(rpcOverrides?.projectNumber !== undefined ? { rpcPinnedProject: true } : {}),
             ...(sessionContext.config?.defaultOrg !== undefined ? { defaultOrg: sessionContext.config.defaultOrg } : {}),
-            // [INVARIANT] Defer DB probes/side effects to `postRbacCheck()` so they execute only
-            // after `validateRpcOverrideBounds` and `enforceTeamToolRbac` authorize the caller.
+            // [INVARIANT] Defer DB probes/side effects to `postRbacCheck()` until after RPC bounds & team RBAC authorize the caller.
             deferSideEffects: true,
             effectiveRegistry: reg,
+            agentHealingEnabled,
         })
         if ('errorResult' in normalized) return normalized.errorResult
         const boundsErr = validateRpcOverrideBounds(tool, normalized.params, rpcOverrides, reg)
@@ -337,6 +335,7 @@ async function executeDispatcherCall(
         rpcOverrides
     )
     return runInAdjustedRequestContext(
+        existingReqCtx,
         callUseTestDb,
         rpcOverrides,
         scopeRes.effectiveUseSessionIdInCtx,

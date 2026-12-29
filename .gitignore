@@ -160,6 +160,11 @@ docker-run.sh
 
 # Local development configs and scripts
 mcp-docker-config.json
+mcp_config*.json
+memory-journal.config.json
+memory-journal.config.yaml
+memory-journal.config.yml
+!examples/configs/memory-journal.config.yaml
 setup-desktop-commander-auth.sh
 *auth*.sh
 *setup*.sh
