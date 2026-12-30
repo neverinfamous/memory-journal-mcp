@@ -9,7 +9,7 @@ import {
     InvalidSignatureError,
     AUTH_ERROR_CODES,
 } from './errors.js'
-import { isPrivateOrLoopbackAddress } from '../utils/network-safety.js'
+import { isLoopbackHost, isPrivateOrLoopbackAddress } from '../utils/network-safety.js'
 
 export const DEFAULT_SUPPORTED_ALGORITHMS: readonly string[] = Object.freeze([
     'RS256',
@@ -34,10 +34,6 @@ export interface ValidatedTokenValidatorConfig {
     jwksCacheTtl: number
     algorithms: string[]
     allowPlaintextLoopback: boolean
-}
-
-function isLoopbackHost(host: string): boolean {
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
 }
 
 /**

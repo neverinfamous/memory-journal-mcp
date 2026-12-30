@@ -68,7 +68,7 @@ export const TeamCreateEntrySchema = z.preprocess(
             entry_type: z.enum(ENTRY_TYPES).optional().default('personal_reflection'),
             tags: z.array(StrictTagNameSchema).max(100).optional().default([]),
             significance_type: z.enum(SIGNIFICANCE_TYPES).optional(),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+            project_number: StrictProjectNumberSchema,
             workspace_id: StrictWorkspaceIdSchema.optional(),
             project_owner: z.string().max(255).optional(),
             issue_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
@@ -295,7 +295,7 @@ export const TeamGetRecentSchema = z.preprocess(
             limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(10),
             cursor: z.string().max(500).optional().describe('Cursor for pagination'),
             offset: z.preprocess(coerceIntString, z.number().int().min(0)).optional().default(0),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+            project_number: StrictProjectNumberSchema,
             workspace_id: StrictWorkspaceIdSchema.optional(),
             sort_by: z.enum(['timestamp', 'importance', 'blended']).optional().default('timestamp').describe(SORT_BY_DESC),
             include_archived: z.boolean().optional().default(false),
@@ -325,7 +325,7 @@ export const TeamListDeletedEntriesSchema = z
     .object({
         limit: z.preprocess(coerceIntString, z.number().int().min(1).max(MAX_QUERY_LIMIT)).optional().default(50),
         offset: z.preprocess(coerceIntString, z.number().int().min(0)).optional().default(0),
-        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+        project_number: StrictProjectNumberSchema,
         workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
@@ -363,7 +363,7 @@ export const TeamGetEntryByIdSchema = z.preprocess(
         .object({
             entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
             include_relationships: z.boolean().optional().default(true),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+            project_number: StrictProjectNumberSchema,
             session_id: z.string().max(255).optional(),
             workspace_id: StrictWorkspaceIdSchema.optional(),
         })

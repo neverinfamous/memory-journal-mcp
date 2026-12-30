@@ -11,6 +11,7 @@ import { rebuildIndex } from '../../src/vector/vector-search-manager/rebuild.js'
 import type { VectorSearchManager } from '../../src/vector/vector-search-manager/index.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
 import { rewriteModuleImportsAndExports } from '../../src/handlers/tools/codemode/code-healer-module-rewrites.js'
+import { replaceOutsideNonCode } from '../../src/handlers/tools/codemode/code-healer-rewrite-helpers.js'
 import { assertToolFilterAllowsCall } from '../../src/handlers/tools/dummy-filter-helpers.js'
 import { DatabaseAdapterFactory } from '../../src/database/adapter-factory.js'
 import {
@@ -147,5 +148,11 @@ describe('code-quality audit fresh 2026-12-30 regressions', () => {
         expect(healingDisabled).toBeDefined()
         expect(healingDisabled?.['success']).toBe(false)
         expect(healingDisabled?.['code']).toBe('TOOL_DISABLED')
+    })
+
+    it('replaceOutsideNonCode handles regexes with named capture groups', () => {
+        const src = "const s = 'foo'; // foo\nconst x = foo;"
+        const replaced = replaceOutsideNonCode(src, /(?<id>\bfoo\b)/g, (_match, id) => `REPLACED_${id}`)
+        expect(replaced).toBe("const s = 'foo'; // foo\nconst x = REPLACED_foo;")
     })
 })

@@ -31,7 +31,7 @@ export {
 export const TeamGetStatisticsSchema = z
     .object({
         group_by: z.enum(['day', 'week', 'month']).optional().default('week'),
-        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+        project_number: StrictProjectNumberSchema,
         workspace_id: StrictWorkspaceIdSchema.optional().describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
@@ -136,7 +136,7 @@ export const TeamSemanticSearchSchema = z.preprocess(
                 .optional()
                 .default(true)
                 .describe('Include hint when no results found (default: true)'),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+            project_number: StrictProjectNumberSchema,
             workspace_id: StrictWorkspaceIdSchema.optional(),
             issue_number: z
                 .preprocess(coerceIntString, z.number().int().positive())
@@ -199,7 +199,7 @@ export const TeamSemanticSearchSchemaMcp = z.preprocess(
 export const TeamAddToVectorIndexSchema = z
     .object({
         entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
-        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+        project_number: StrictProjectNumberSchema,
         workspace_id: StrictWorkspaceIdSchema.optional(),
         session_id: z.string().max(255).optional(),
     })
@@ -313,7 +313,7 @@ export const TeamCrossProjectInsightsSchema = z
             .optional()
             .default(100)
             .describe('Max projects to return'),
-        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+        project_number: StrictProjectNumberSchema,
         workspace_id: StrictWorkspaceIdSchema.optional().describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),

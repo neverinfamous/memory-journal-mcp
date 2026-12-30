@@ -96,14 +96,17 @@ export function replaceOutsideNonCode(
     return src.replace(regex, (...args: unknown[]) => {
         const match = typeof args[0] === 'string' ? args[0] : ''
         const lastArg = args.at(-1)
-        const secondLastArg = args.at(-2)
-        const fullStr = typeof lastArg === 'string' ? lastArg : src
-        const offset = typeof secondLastArg === 'number' ? secondLastArg : 0
+        const hasGroupsObj = typeof lastArg === 'object' && lastArg !== null
+        const fullStrArg = hasGroupsObj ? args.at(-2) : lastArg
+        const offsetArg = hasGroupsObj ? args.at(-3) : args.at(-2)
+        const trailingMetaCount = hasGroupsObj ? 3 : 2
+        const fullStr = typeof fullStrArg === 'string' ? fullStrArg : src
+        const offset = typeof offsetArg === 'number' ? offsetArg : 0
         spans ??=
             typeof prebuiltSpans === 'function' ? prebuiltSpans() : buildNonCodeSpans(fullStr)
         if (isOffsetInNonCodeSpan(spans, offset)) return match
-        if (args.length <= 3) return replacer(match)
-        const captures = args.slice(1, -2).map((v) => (typeof v === 'string' ? v : ''))
+        if (args.length <= trailingMetaCount + 1) return replacer(match)
+        const captures = args.slice(1, -trailingMetaCount).map((v) => (typeof v === 'string' ? v : ''))
         return replacer(match, ...captures)
     })
 }

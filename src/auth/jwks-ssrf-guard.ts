@@ -5,7 +5,7 @@
 import { isIP, type LookupFunction } from 'node:net'
 import { promises as dns } from 'node:dns'
 import { ConfigurationError } from '../types/errors.js'
-import { isPrivateOrLoopbackAddress } from '../utils/network-safety.js'
+import { isLoopbackHost, isPrivateOrLoopbackAddress } from '../utils/network-safety.js'
 import { isRecord } from '../utils/type-guards.js'
 
 export interface ResolvedPublicAddress {
@@ -120,12 +120,7 @@ export async function assertSafeJwksUri(
         )
     }
     const jwksHostname = jwksParsed.hostname.toLowerCase()
-    const isExplicitLoopback =
-        jwksHostname === 'localhost' ||
-        jwksHostname === '127.0.0.1' ||
-        jwksHostname === '::1' ||
-        jwksHostname === '[::1]'
-    if (isExplicitLoopback) return undefined
+    if (isLoopbackHost(jwksHostname)) return undefined
 
     return resolveSafePublicDnsAddresses(jwksHostname, 'JWKS')
 }
