@@ -52,4 +52,6 @@ Verify via `mj_execute_code` (remembering that accessing collection properties s
 
 ## Success Criteria
 
+> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
+
 - All 9 git tools function correctly via `mj.git.*` inside `mj_execute_code`.

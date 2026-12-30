@@ -3,8 +3,8 @@
  * - test-git.md, test-cm-api-discovery.md, test-cm-team-vector-errors-part-2.md
  * - test-cm-crud-part-1a.md (`auto_index`), test-cm-crud-part-1b.md (`auto_index`), test-cm-payload-optimization-part-2.md (`max_content_bytes`)
  * - check_entry_staleness: transitions_only, summary, alias-conflict check
- * - get_consolidation_plan: anchorBacklog assertions
- * - update_project: empty audit_matchers: {} VALIDATION_ERROR check
+ * - test-cm-admin-core.md: get_consolidation_plan anchorBacklog assertions, updateConfiguration (--codemode-internal-full-access / PERMISSION_DENIED) check
+ * - test-cm-admin-projects.md: update_project empty audit_matchers: {} VALIDATION_ERROR check
  * - test-cm-relationships.md: cross-workspace relationships & boundary guards (section 24.5)
  */
 export function applyCodemodeFixes3(file, fixedContent) {
@@ -74,6 +74,12 @@ export function applyCodemodeFixes3(file, fixedContent) {
       fixedContent = fixedContent.replace(
         'and `limit > 50`;',
         '`limit > 50`, and conflicting `transitions_only`/`transitionsOnly` aliases;'
+      );
+    }
+    if (!fixedContent.includes('> **Important:** Copy these success criteria into your internal task artifact')) {
+      fixedContent = fixedContent.replace(
+        /^## Success Criteria(\r?\n)\1/m,
+        '## Success Criteria$1$1> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.$1$1'
       );
     }
   }
