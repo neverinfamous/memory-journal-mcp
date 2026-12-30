@@ -18,13 +18,17 @@ export function normalizeCacheRoot(root: string): string {
     return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
+function isExpired(expiresAt: number, now: number): boolean {
+    return now > expiresAt || expiresAt - now > CACHE_TTL_MS
+}
+
 export function getCached<T>(
     map: Map<string, TtlCacheEntry<T>>,
     key: string
 ): { hit: true; value: T } | { hit: false } {
     const entry = map.get(key)
     if (!entry) return { hit: false }
-    if (Date.now() > entry.expiresAt) {
+    if (isExpired(entry.expiresAt, Date.now())) {
         map.delete(key)
         return { hit: false }
     }
@@ -39,7 +43,7 @@ export function setCached<T>(map: Map<string, TtlCacheEntry<T>>, key: string, va
     map.delete(key)
     if (map.size >= CACHE_MAX_ENTRIES) {
         for (const [k, v] of map) {
-            if (now > v.expiresAt) map.delete(k)
+            if (isExpired(v.expiresAt, now)) map.delete(k)
         }
         while (map.size >= CACHE_MAX_ENTRIES) {
             const oldest = map.keys().next()

@@ -1,5 +1,5 @@
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -21,7 +21,17 @@ import {
 } from '../../src/handlers/tools/core/dummy-healing/mcp-fallbacks.js'
 import { selectLatestBriefingEntries } from '../../src/handlers/resources/core/briefing/context-section.js'
 import { resolveBriefingScope } from '../../src/handlers/resources/core/briefing/scope-resolver.js'
+import { resolveCachedOrLiveDigest } from '../../src/handlers/resources/core/briefing/insights-section.js'
+import {
+    getCached,
+    setCached,
+    type TtlCacheEntry,
+} from '../../src/handlers/resources/core/briefing/system-section-parsers.js'
 import { readLocalCheckAsync } from '../../src/handlers/resources/core/briefing/system-section-helpers.js'
+import { collectStaleVectorUpgradeNotice } from '../../src/handlers/resources/core/briefing/vector-notice.js'
+import { instructionsResource } from '../../src/handlers/resources/core/instructions.js'
+import { rulesResource } from '../../src/handlers/resources/core/utilities.js'
+import { skillsResource } from '../../src/handlers/resources/core/utilities-skills.js'
 import { buildRepoMapResourceMarkdown } from '../../src/handlers/resources/repo-map/index.js'
 import { shouldRedactNetworkProjectPaths } from '../../src/handlers/tools/admin/project-registry-merge.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
@@ -328,5 +338,212 @@ describe('session-briefing audit round 41 regressions', () => {
         }
         expect(caught).toBeInstanceOf(ProtocolError)
         expect((caught as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
+    })
+
+    it('ConfigManager.updateConfig validates against planned state without stale removed or hidden entries', () => {
+        const mgr = new ConfigManager({
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+            rawToolFilter: undefined,
+            codemodeInternalFullAccess: false,
+            configFilePath: undefined,
+        })
+        try {
+            mgr.updateConfig({
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    projectRegistry: {
+                        alpha: { path: path.resolve(os.tmpdir(), 'mj-r41-alpha'), project_number: 5 },
+                    },
+                },
+            })
+            expect(() =>
+                mgr.updateConfig({
+                    briefingConfig: {
+                        ...DEFAULT_BRIEFING_CONFIG,
+                        projectRegistry: {
+                            beta: { path: path.resolve(os.tmpdir(), 'mj-r41-beta'), project_number: 9 },
+                        },
+                        defaultWorkspaceId: 'gamma',
+                        defaultProjectNumber: 5,
+                    },
+                })
+            ).not.toThrow()
+        } finally {
+            mgr.close()
+        }
+
+        const sandbox = path.resolve(os.tmpdir(), 'mj-r41-sandbox')
+        const outside = path.resolve(os.tmpdir(), 'mj-r41-outside')
+        const netDir = createTempDir('mj-r41-net-')
+        const netCfgPath = path.join(netDir, 'config.json')
+        fs.writeFileSync(
+            netCfgPath,
+            JSON.stringify({
+                projectRegistry: {
+                    host: { path: outside, project_number: 5 },
+                    app: { path: path.join(sandbox, 'app'), project_number: 10 },
+                },
+            }),
+            'utf8'
+        )
+        const netMgr = new ConfigManager(
+            {
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    allowedIoRoots: [sandbox],
+                    projectRegistry: {
+                        app: { path: path.join(sandbox, 'app'), project_number: 10 },
+                    },
+                },
+                rawToolFilter: undefined,
+                codemodeInternalFullAccess: false,
+                configFilePath: netCfgPath,
+            },
+            netCfgPath,
+            {
+                registryAllowedRoots: [sandbox],
+            }
+        )
+        try {
+            expect(() =>
+                netMgr.updateConfig({
+                    briefingConfig: {
+                        ...DEFAULT_BRIEFING_CONFIG,
+                        defaultWorkspaceId: 'host',
+                        defaultProjectNumber: 10,
+                    },
+                })
+            ).not.toThrow()
+        } finally {
+            netMgr.close()
+            fs.rmSync(netDir, { recursive: true, force: true })
+        }
+    })
+
+    it('ConfigManager.persistToFile keeps armed debounceTimer when disk persist fails', () => {
+        const dir = createTempDir('mj-r41-persist-')
+        const cfgPath = path.join(dir, 'config.json')
+        fs.writeFileSync(cfgPath, JSON.stringify({ briefingCommits: 5 }), 'utf8')
+        const mgr = new ConfigManager(
+            {
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+                rawToolFilter: undefined,
+                codemodeInternalFullAccess: false,
+                configFilePath: cfgPath,
+            },
+            cfgPath
+        )
+        try {
+            const fakeTimer = setTimeout(() => undefined, 60_000)
+            fakeTimer.unref()
+            const internal = mgr as unknown as {
+                debounceTimer?: ReturnType<typeof setTimeout>
+                persistToFile: (...args: unknown[]) => string | undefined
+            }
+            internal.debounceTimer = fakeTimer
+            // Point configFilePath at a directory so persistDynamicConfigToFile fails cleanly.
+            ;(mgr as unknown as { configFilePath: string }).configFilePath = dir
+            const err = internal.persistToFile(mgr.getConfig(), {})
+            expect(err).toBeDefined()
+            expect(internal.debounceTimer).toBe(fakeTimer)
+            clearTimeout(fakeTimer)
+            internal.debounceTimer = undefined
+        } finally {
+            mgr.close()
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
+    it('cross-request TTL caches expire on backwards wall-clock skew', async () => {
+        const base = 1_700_000_000_000
+        const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(base)
+        const dir = createTempDir('mj-r41-ttl-')
+        try {
+            const cache = new Map<string, TtlCacheEntry<string>>()
+            setCached(cache, 'k', 'v')
+            nowSpy.mockReturnValue(base - 1_000)
+            expect(getCached(cache, 'k')).toEqual({ hit: false })
+
+            const computeDigest = vi
+                .fn()
+                .mockReturnValueOnce({ entryCount: 1, relationshipCount: 0, periodDays: 7 })
+                .mockReturnValueOnce({ entryCount: 2, relationshipCount: 0, periodDays: 7 })
+            const digestCtx = {
+                db: { computeDigest, getDbPath: () => ':memory:' },
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, defaultWorkspaceId: 'ws-ttl' },
+                runtime: { networkTransport: false },
+            } as unknown as ResourceContext
+            nowSpy.mockReturnValue(base)
+            expect(resolveCachedOrLiveDigest(digestCtx, 'ws-ttl')?.snapshot.entryCount).toBe(1)
+            nowSpy.mockReturnValue(base - 1_000)
+            expect(resolveCachedOrLiveDigest(digestCtx, 'ws-ttl')?.snapshot.entryCount).toBe(2)
+
+            const getStats = vi
+                .fn()
+                .mockReturnValueOnce({ formatVersionStale: true, rebuildInProgress: false, itemCount: 10 })
+                .mockReturnValueOnce({ formatVersionStale: true, rebuildInProgress: false, itemCount: 42 })
+            const vm = { isFormatVersionStale: () => true, getStats }
+            const vecCtx = {
+                db: { getDbPath: () => ':memory:' },
+                vectorManager: vm,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+            } as unknown as ResourceContext
+            nowSpy.mockReturnValue(base)
+            expect(collectStaleVectorUpgradeNotice(vecCtx, DEFAULT_BRIEFING_CONFIG, 'ws-ttl')?.itemCount).toBe(10)
+            nowSpy.mockReturnValue(base - 1_000)
+            expect(collectStaleVectorUpgradeNotice(vecCtx, DEFAULT_BRIEFING_CONFIG, 'ws-ttl')?.itemCount).toBe(42)
+
+            const rulesFile = path.join(dir, 'rules.md')
+            fs.writeFileSync(rulesFile, 'v1', 'utf8')
+            const rulesCtx = {
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, rulesFilePath: rulesFile },
+                runtime: { networkTransport: false },
+            } as unknown as ResourceContext
+            nowSpy.mockReturnValue(base)
+            expect((await rulesResource.handler('memory://rules', rulesCtx)).data).toBe('v1')
+            nowSpy.mockReturnValue(base - 1_000)
+            fs.writeFileSync(rulesFile, 'v2-changed', 'utf8')
+            expect((await rulesResource.handler('memory://rules', rulesCtx)).data).toBe('v2-changed')
+
+            const skillsDir = path.join(dir, 'skills')
+            const skillFolder = path.join(skillsDir, 'demo-skill')
+            fs.mkdirSync(skillFolder, { recursive: true })
+            fs.writeFileSync(path.join(skillFolder, 'SKILL.md'), '---\nname: demo-skill\n---\nfirst', 'utf8')
+            const skillsCtx = {
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, skillsDirPath: skillsDir },
+                runtime: { networkTransport: false },
+            } as unknown as ResourceContext
+            nowSpy.mockReturnValue(base)
+            const firstSkills = await skillsResource.handler('memory://skills', skillsCtx)
+            expect(JSON.stringify(firstSkills.data)).toContain('first')
+            nowSpy.mockReturnValue(base - 1_000)
+            fs.writeFileSync(path.join(skillFolder, 'SKILL.md'), '---\nname: demo-skill\n---\nsecond', 'utf8')
+            const secondSkills = await skillsResource.handler('memory://skills', skillsCtx)
+            expect(JSON.stringify(secondSkills.data)).toContain('second')
+        } finally {
+            nowSpy.mockRestore()
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
+    it('instructionsResource sanitizes briefingConfig on network transport', async () => {
+        const allowed = path.resolve(os.tmpdir(), 'mj-r41-inst-allowed')
+        const outside = path.resolve(os.tmpdir(), 'mj-r41-inst-outside')
+        const ctx = {
+            briefingConfig: {
+                ...DEFAULT_BRIEFING_CONFIG,
+                allowedIoRoots: [allowed],
+                defaultWorkspaceId: 'outside',
+                defaultProjectNumber: 9,
+                projectRegistry: {
+                    allowed: { path: path.join(allowed, 'a'), project_number: 1 },
+                    outside: { path: outside, project_number: 9 },
+                },
+            },
+            runtime: { networkTransport: true, toolFilter: 'codemode' },
+        } as unknown as ResourceContext
+        const res = await instructionsResource.handler('memory://instructions', ctx)
+        expect(typeof res.data).toBe('string')
+        expect(res.data).not.toContain('outside')
     })
 })

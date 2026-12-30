@@ -42,7 +42,9 @@ function setCachedSkillsEntry(key: string, entry: CachedSkillEntry): void {
     cachedSkillsMap.delete(key)
     if (cachedSkillsMap.size >= SKILLS_CACHE_MAX) {
         for (const [k, v] of cachedSkillsMap) {
-            if (now - v.timestamp >= SKILLS_CACHE_TTL_MS) cachedSkillsMap.delete(k)
+            if (now < v.timestamp || now - v.timestamp >= SKILLS_CACHE_TTL_MS) {
+                cachedSkillsMap.delete(k)
+            }
         }
         while (cachedSkillsMap.size >= SKILLS_CACHE_MAX) {
             const oldestKey = cachedSkillsMap.keys().next().value
@@ -274,10 +276,14 @@ async function handleSkillsResource(
     try {
         const currentDirs = `${userSkillsDir ?? ''}\0${shippedSkillsDir ?? ''}`
         const cached = cachedSkillsMap.get(currentDirs)
-        if (cached && Date.now() - cached.timestamp < SKILLS_CACHE_TTL_MS) {
+        const now = Date.now()
+        if (cached !== undefined) {
+            if (now >= cached.timestamp && now - cached.timestamp < SKILLS_CACHE_TTL_MS) {
+                cachedSkillsMap.delete(currentDirs)
+                cachedSkillsMap.set(currentDirs, cached)
+                return buildSkillsPayloadResult(cached.skills)
+            }
             cachedSkillsMap.delete(currentDirs)
-            cachedSkillsMap.set(currentDirs, cached)
-            return buildSkillsPayloadResult(cached.skills)
         }
         const skillMap = new Map<
             string,

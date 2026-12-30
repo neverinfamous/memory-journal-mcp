@@ -17,6 +17,7 @@ import { getPrompts } from '../../prompts/index.js'
 import { ICON_BRIEFING } from '../../../constants/icons.js'
 import { logger } from '../../../utils/logger.js'
 import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
+import { sanitizeScopeConfigForNetwork } from '../../../utils/workspace-resolver.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
@@ -175,7 +176,7 @@ async function handleInstructionsResource(
         prompts,
         undefined,
         finalEnabledGroups,
-        context.briefingConfig
+        sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime)
     )
     return { data: instructions }
 }

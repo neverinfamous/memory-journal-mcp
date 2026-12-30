@@ -211,7 +211,9 @@ function setCachedRuleEntry(rulesPath: string, entry: CachedRuleEntry): void {
     cachedRulesMap.delete(rulesPath)
     if (cachedRulesMap.size >= RULES_CACHE_MAX) {
         for (const [k, v] of cachedRulesMap) {
-            if (now - v.timestamp >= RULES_CACHE_TTL_MS) cachedRulesMap.delete(k)
+            if (now < v.timestamp || now - v.timestamp >= RULES_CACHE_TTL_MS) {
+                cachedRulesMap.delete(k)
+            }
         }
         while (cachedRulesMap.size >= RULES_CACHE_MAX) {
             const oldestKey = cachedRulesMap.keys().next().value
@@ -224,7 +226,8 @@ function setCachedRuleEntry(rulesPath: string, entry: CachedRuleEntry): void {
 
 async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> {
     const cached = cachedRulesMap.get(rulesPath)
-    if (cached && Date.now() - cached.timestamp < RULES_CACHE_TTL_MS) {
+    const now = Date.now()
+    if (cached !== undefined && now >= cached.timestamp && now - cached.timestamp < RULES_CACHE_TTL_MS) {
         const stat = await fs.promises.lstat(rulesPath).catch(() => null)
         if (
             stat?.isFile() === true &&
@@ -238,6 +241,8 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
                 annotations: { lastModified: cached.lastModified },
             }
         }
+    } else if (cached !== undefined) {
+        cachedRulesMap.delete(rulesPath)
     }
 
     const file = await fs.promises.open(rulesPath, READ_NOFOLLOW_FLAGS)

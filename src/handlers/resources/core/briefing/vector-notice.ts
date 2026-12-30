@@ -49,7 +49,7 @@ function recordStaleCount(
     if (inner.has(cacheKey)) inner.delete(cacheKey)
     if (inner.size >= VECTOR_NOTICE_MAX_ENTRIES) {
         for (const [key, entry] of inner) {
-            if (now - entry.at >= VECTOR_NOTICE_TTL_MS) inner.delete(key)
+            if (now < entry.at || now - entry.at >= VECTOR_NOTICE_TTL_MS) inner.delete(key)
         }
         while (inner.size >= VECTOR_NOTICE_MAX_ENTRIES) {
             const oldest = inner.keys().next().value
@@ -77,8 +77,11 @@ function readStaleCount(
             return 0
         }
         const cached = hasProbe ? staleCountCache.get(vm)?.get(cacheKey) : undefined
-        if (cached !== undefined && now - cached.at < VECTOR_NOTICE_TTL_MS) {
-            return cached.count
+        if (cached !== undefined) {
+            if (now >= cached.at && now - cached.at < VECTOR_NOTICE_TTL_MS) {
+                return cached.count
+            }
+            staleCountCache.get(vm)?.delete(cacheKey)
         }
         const stats = vm.getStats()
         const count =

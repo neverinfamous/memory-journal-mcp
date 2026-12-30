@@ -59,7 +59,7 @@ function writeLiveDigestCache(
     wsMap.delete(effectiveWorkspace)
     if (wsMap.size >= MAX_DIGEST_CACHE_WORKSPACES) {
         for (const [k, v] of wsMap) {
-            if (now >= v.expiresAt) wsMap.delete(k)
+            if (now >= v.expiresAt || v.expiresAt - now > LIVE_DIGEST_TTL_MS) wsMap.delete(k)
         }
         while (wsMap.size >= MAX_DIGEST_CACHE_WORKSPACES) {
             const oldest = wsMap.keys().next().value
@@ -131,7 +131,7 @@ export function resolveCachedOrLiveDigest(
     const cachedDigest = byWs?.get(wsCacheKey)
     const now = Date.now()
     if (cachedDigest !== undefined) {
-        if (now < cachedDigest.expiresAt) {
+        if (now < cachedDigest.expiresAt && cachedDigest.expiresAt - now <= LIVE_DIGEST_TTL_MS) {
             // [INTENT] Refresh insertion order for true LRU eviction.
             byWs?.delete(wsCacheKey)
             byWs?.set(wsCacheKey, cachedDigest)

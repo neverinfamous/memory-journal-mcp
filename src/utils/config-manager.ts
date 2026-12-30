@@ -7,11 +7,7 @@ import * as fs from 'node:fs'
 import { EventEmitter } from 'node:events'
 import type { ProjectRegistryEntry } from '../types/index.js'
 import { logger } from './logger.js'
-import {
-    filterRegistryForNetworkTransport,
-    mergeLiveAndDiskRegistry,
-    stripRemovedNetworkDefaultScope,
-} from './project-registry-guards.js'
+import { stripRemovedNetworkDefaultScope } from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import {
     createInitialConfigState,
@@ -183,28 +179,19 @@ export class ConfigManager extends EventEmitter {
         persist = false,
         options?: UpdateConfigOptions
     ): string | undefined {
-        // [INVARIANT] Run pre-mutation pairStoredScope validation before planRuntimeUpdate/persistToFile so conflicts fail closed.
+        const plan = planRuntimeUpdate(this.state, newConfig, persist, options)
+        // [INVARIANT] Run pre-mutation pairStoredScope validation against the planned candidate state so conflicts fail closed.
+        let candidateSnapshot: DerivedConfigSnapshot | undefined
         if ('briefingConfig' in newConfig && newConfig.briefingConfig !== undefined) {
-            const roots = this.state.cliEnv.registryAllowedRoots
-            const isNetwork = roots !== undefined
+            const isNetwork = this.state.cliEnv.registryAllowedRoots !== undefined
             const bc = newConfig.briefingConfig
-            const explicitRegistry = 'projectRegistry' in bc ? bc.projectRegistry : undefined
-            const candidateReg =
-                explicitRegistry !== undefined
-                    ? this.currentSnapshot.visibleProjectRegistry !== undefined
-                        ? mergeLiveAndDiskRegistry(
-                              explicitRegistry,
-                              this.currentSnapshot.visibleProjectRegistry
-                          )
-                        : explicitRegistry
-                    : this.currentSnapshot.visibleProjectRegistry
-            const filteredReg = isNetwork
-                ? filterRegistryForNetworkTransport(candidateReg, true, roots)
-                : candidateReg
+            candidateSnapshot = deriveEffectiveConfig(plan.fallbackInMemoryState, {
+                suppressScopeWarning: true,
+            })
             const stripped = isNetwork
                 ? stripRemovedNetworkDefaultScope(
-                      candidateReg,
-                      filteredReg,
+                      candidateSnapshot.unfilteredMergedRegistry,
+                      candidateSnapshot.visibleProjectRegistry,
                       bc.defaultWorkspaceId,
                       bc.defaultProjectNumber
                   )
@@ -215,11 +202,10 @@ export class ConfigManager extends EventEmitter {
             pairStoredScope(
                 stripped.defaultWorkspaceId,
                 stripped.defaultProjectNumber,
-                activeProjectRegistry(filteredReg, isNetwork)
+                activeProjectRegistry(candidateSnapshot.visibleProjectRegistry, isNetwork)
             )
         }
         if (!persist) this.lastPersistedContent = undefined
-        const plan = planRuntimeUpdate(this.state, newConfig, persist, options)
 
         if (persist && this.configFilePath) {
             const optimisticDerived = deriveEffectiveConfig(plan.optimisticPersistedState)
@@ -232,7 +218,7 @@ export class ConfigManager extends EventEmitter {
                 }
             )
             if (persistError !== undefined) {
-                const nextSnapshot = deriveEffectiveConfig(plan.fallbackInMemoryState)
+                const nextSnapshot = candidateSnapshot ?? deriveEffectiveConfig(plan.fallbackInMemoryState)
                 this.state = plan.fallbackInMemoryState
                 this.currentSnapshot = nextSnapshot
                 this.emit('changed', this.currentSnapshot.dynamicConfig)
@@ -250,7 +236,7 @@ export class ConfigManager extends EventEmitter {
             return undefined
         }
 
-        const nextSnapshot = deriveEffectiveConfig(plan.fallbackInMemoryState)
+        const nextSnapshot = candidateSnapshot ?? deriveEffectiveConfig(plan.fallbackInMemoryState)
         this.state = plan.fallbackInMemoryState
         this.currentSnapshot = nextSnapshot
         this.emit('changed', this.currentSnapshot.dynamicConfig)
@@ -298,10 +284,6 @@ export class ConfigManager extends EventEmitter {
         onProtectedNetworkScope?: (info: ProtectedNetworkDiskScopeInfo) => void
     ): string | undefined {
         if (!this.configFilePath) return undefined
-        if (this.debounceTimer !== undefined) {
-            clearTimeout(this.debounceTimer)
-            this.debounceTimer = undefined
-        }
         try {
             this.lastPersistedContent = persistDynamicConfigToFile(
                 this.configFilePath,
@@ -317,6 +299,11 @@ export class ConfigManager extends EventEmitter {
                 onProtectedNetworkScope,
                 this.state.cliEnv.unfilteredProjectRegistry
             )
+            // [SIDE-EFFECT] Clear any superseded reload timer only after persist succeeds so failures keep it armed.
+            if (this.debounceTimer !== undefined) {
+                clearTimeout(this.debounceTimer)
+                this.debounceTimer = undefined
+            }
             // [SIDE-EFFECT] rename replaces the inode, so re-arm the watcher on the new file.
             this.rewatchAfterRename()
         } catch (e: unknown) {
