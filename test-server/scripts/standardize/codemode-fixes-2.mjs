@@ -212,8 +212,27 @@ export function applyCodemodeFixes2(file, fixedContent) {
       'const matrix = await mj.team.teamGetCollaborationMatrix({\n  workspace_id: "test-ws",\n  project_number: 999,\n})'
     );
     fixedContent = fixedContent.replace(
-      /- `team_export_entries\(workspace_id: "test-ws"\)` exports JSON and markdown with filters\r?\n- `team_backup` creates named and auto-named backups/,
-      "- `team_export_entries(workspace_id: \"test-ws\")` exports JSON and markdown with filters\n- `team_export_markdown`, `team_import_markdown`, and `team_import_external` complete markdown round-trips within `ALLOWED_IO_ROOTS` for caller-owned workspaces\n- `team_backup` creates named and auto-named backups"
+      'Test team administration (update, delete, merge tags), analytics, relationships, export, and backup through Code Mode.',
+      'Test team IO/export, backup, and collaboration matrix analytics through Code Mode.'
+    );
+    fixedContent = fixedContent.replace(
+      /\*\*Scope:\*\* 1 tool \(`mj_execute_code`\), Phase 28\.4–28\.9 — ~12 test cases covering team admin, analytics, relationships, IO, and backup via Code Mode\./,
+      '**Scope:** 1 tool (`mj_execute_code`), Phase 28.7–28.9 — ~6 test cases covering team IO, backup, and collaboration matrix analytics via Code Mode.'
+    );
+    fixedContent = fixedContent.replace(
+      /## Success Criteria\r?\n\r?\n> \*\*Important:\*\* Copy these success criteria into your internal task artifact and track your progress there\. Do not check off items in this file\.\r?\n\r?\n[\s\S]*?(?=\r?\n#{1,3}\s|$)/,
+      [
+        '## Success Criteria',
+        '',
+        '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
+        '',
+        '- `team_export_entries(workspace_id: "test-ws")` exports JSON and markdown with filters',
+        '- `team_export_markdown`, `team_import_markdown`, and `team_import_external` complete markdown round-trips within `ALLOWED_IO_ROOTS` for caller-owned workspaces',
+        '- `team_backup` creates named and auto-named backups',
+        '- `team_list_backups` returns backup metadata',
+        '- `team_get_collaboration_matrix` correctly streams analytics through Code Mode bindings',
+        '',
+      ].join('\n')
     );
   }
   if (file === 'test-cm-team-aliases.md') {
@@ -245,6 +264,14 @@ export function applyCodemodeFixes2(file, fixedContent) {
     );
     fixedContent = fixedContent.replace(
       /- `mj\.team\.teamGetMember` rejects nonexistent usernames by throwing an error\./,
+      '- `mj.team.teamGetMember` rejects nonexistent usernames with a structured error (`success: false`).'
+    );
+    fixedContent = fixedContent.replace(
+      /\r?\n- `mj\.team\.teamUnlinkEntries` enforces directed-edge author ownership \([^\r\n]+\)/,
+      ''
+    );
+    fixedContent = fixedContent.replace(
+      '- `mj.team.teamGetMember` rejects nonexistent usernames with a structured error (`success: false`)..',
       '- `mj.team.teamGetMember` rejects nonexistent usernames with a structured error (`success: false`).'
     );
   }

@@ -1,8 +1,8 @@
 # Re-Test memory-journal-mcp — Code Mode: Team Admin & Collaboration
 
-Test team administration (update, delete, merge tags), analytics, relationships, export, and backup through Code Mode.
+Test team IO/export, backup, and collaboration matrix analytics through Code Mode.
 
-**Scope:** 1 tool (`mj_execute_code`), Phase 28.4–28.9 — ~12 test cases covering team admin, analytics, relationships, IO, and backup via Code Mode.
+**Scope:** 1 tool (`mj_execute_code`), Phase 28.7–28.9 — ~6 test cases covering team IO, backup, and collaboration matrix analytics via Code Mode.
 
 **Prerequisites:**
 
@@ -179,18 +179,8 @@ return {
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- `team_update_entry(workspace_id: "test-ws")` updates content, tags, and type
-- `team_update_entry(workspace_id: "test-ws")` correctly rejects stale versions via optimistic locking (`VERSION_CONFLICT`)
-- `team_delete_entry(workspace_id: "test-ws")` soft-deletes team entries
-- `team_merge_tags(workspace_id: "test-ws")` consolidates tags — source removed, entries re-tagged
-- `team_get_statistics` returns `totalEntries`, `entriesByType`, `authors`
-- `team_link_entries(workspace_id: "test-ws")` creates relationships with duplicate detection
-- `team_visualize_relationships(workspace_id: "test-ws")` returns Mermaid diagram with node/edge counts
 - `team_export_entries(workspace_id: "test-ws")` exports JSON and markdown with filters
 - `team_export_markdown`, `team_import_markdown`, and `team_import_external` complete markdown round-trips within `ALLOWED_IO_ROOTS` for caller-owned workspaces
 - `team_backup` creates named and auto-named backups
 - `team_list_backups` returns backup metadata
 - `team_get_collaboration_matrix` correctly streams analytics through Code Mode bindings
-- Team batch operations execute successfully via Code Mode and fallback aliases resolve correctly
-- Team soft-delete recovery (`team_restore_entry`, `team_list_deleted_entries`) is functional via Code Mode scripts
-- Keyset cursor pagination and archiving filters (`isArchived`) are supported on team entries via Code Mode scripts

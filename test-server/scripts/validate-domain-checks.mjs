@@ -39,6 +39,51 @@ function checkOutOfScopeDomainChecks(standardEntries, toolMap) {
     return true
 }
 
+const ALIAS_ONLY_TOOL_MAP_ALLOWLIST = new Set([
+    'team_list_author_aliases:test-cm-hallucination-smoothing-part-1.md',
+    'team_update_member_role:test-cm-hallucination-smoothing-part-1.md',
+])
+
+const REGEX_META_RE = /[.*+?^${}()|[\]\\]/g
+
+function escapeRegExp(value) {
+    return value.replace(REGEX_META_RE, '\\$&')
+}
+
+// [INVARIANT] Prevents substring-matched phantom tool-map.json entries in codemode/standard suites.
+function checkToolMapWordBoundaryParity(loadedByTrack, toolMap) {
+    if (!toolMap) return true
+    const contentByFile = Object.create(null)
+    for (const track of ['codemode', 'standard']) {
+        for (const { file, content } of loadedByTrack[track] ?? []) {
+            contentByFile[file] = content
+        }
+    }
+    const phantomMappings = []
+    for (const [tool, files] of Object.entries(toolMap)) {
+        const camel = tool.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase())
+        const escapedTool = escapeRegExp(tool)
+        const escapedCamel = escapeRegExp(camel)
+        const re = new RegExp(`(?<![a-zA-Z0-9_])(?:${escapedTool}|${escapedCamel})(?![a-zA-Z0-9_])`)
+        for (const file of files) {
+            if (file.startsWith('test-usability-')) continue
+            if (ALIAS_ONLY_TOOL_MAP_ALLOWLIST.has(`${tool}:${file}`)) continue
+            const content = contentByFile[file]
+            if (content !== undefined && !re.test(content)) {
+                phantomMappings.push(`${tool} -> ${file}`)
+            }
+        }
+    }
+    if (phantomMappings.length > 0) {
+        console.error(
+            'Phantom tool-map.json mappings (tool not referenced on word boundary):',
+            phantomMappings
+        )
+        return false
+    }
+    return true
+}
+
 function checkCodemodeCoordinatorRanges(projectDir, codemodeEntries) {
     const coordPath = join(projectDir, 'test-server/codemode/coordinator-workflow.md')
     const coordText = readFileSync(coordPath, 'utf8')
@@ -131,7 +176,9 @@ function checkCodemodeCoordinatorRanges(projectDir, codemodeEntries) {
  * that when `toolToGroup` and `toolMap` are provided each file's declared Required Tool Groups
  * cover all groups for its assigned tools (unless `full`), and that
  * `test-server/codemode/coordinator-workflow.md` part ranges are contiguous and
- * match on-disk codemode test files (via `checkCodemodeCoordinatorRanges`).
+ * match on-disk codemode test files (via `checkCodemodeCoordinatorRanges`), and that
+ * every non-allowlisted `toolMap` codemode/standard mapping (`ALIAS_ONLY_TOOL_MAP_ALLOWLIST`)
+ * references the tool on a word boundary (via `checkToolMapWordBoundaryParity`).
  * Accepts an optional preloaded `trackFiles` map (`track -> [{ file, content }]`) to avoid redundant disk reads.
  */
 export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolMap, toolToGroup) {
@@ -228,6 +275,7 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
         }
     }
     const coordOk = checkCodemodeCoordinatorRanges(projectDir, loadedByTrack['codemode'])
+    const wordBoundaryOk = checkToolMapWordBoundaryParity(loadedByTrack, toolMap)
     return (
         emptyChecks.length === 0 &&
         scopeOk &&
@@ -235,7 +283,8 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
         missingInReq.length === 0 &&
         extraInReq.length === 0 &&
         groupCoverageMismatches.length === 0 &&
-        coordOk
+        coordOk &&
+        wordBoundaryOk
     )
 }
 

@@ -220,7 +220,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | `team_update_entry` | Update a team entry (content, type, tags, `anchors` replacement with vector re-indexing, optional `auto_index` default `true` — pass `false` to skip vector re-indexing on tag/metadata-only edits, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup and is immutable). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
 | `team_delete_entry` | Soft-delete a team entry (marks as deleted, preservable).                                                                                                 |
 | `team_restore_entry`| Restore a soft-deleted team entry. Requires TEAM_DB_PATH.                                                                                                 |
-| `team_merge_tags`   | Merge a source tag into a target tag in the team database.                                                                                                |
+| `team_merge_tags`   | Merge a source tag into a target tag in the team database. Admins only.                                                                                   |
 | `team_batch_create_entries` | Create multiple team journal entries at once (Max 50 per batch; supports optional top-level and per-item `auto_index` default `true` — pass `false` to skip vector indexing). Ideal for data imports or bulk processing. |
 | `team_batch_update_entries` | Update multiple existing team journal entries in a single transaction (Max 50 per batch; supports per-item `anchors` replacement with vector re-indexing and optional per-item `auto_index` override default `true`). Pass `expected_version` per entry for optimistic locking. |
 | `team_batch_delete_entries` | Delete multiple existing team journal entries in a single transaction (Max 50 per batch).                                                                                    |
@@ -246,7 +246,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | Tool                   | Description                                                                                     |
 | ---------------------- | ----------------------------------------------------------------------------------------------- |
 | `team_export_entries`  | Export team entries in JSON or Markdown format with optional date range, type, and tag filters. |
-| `team_export_markdown` | Export team journal to a structured directory of Markdown files.                                |
+| `team_export_markdown` | Export team journal to a structured directory of Markdown files. Admins only.                   |
 | `team_import_markdown` | Import team entries from a structured directory of Markdown files.                              |
 | `team_import_external` | Import knowledge management exports (Notion, Obsidian, Logseq) into the team journal.           |
 
@@ -254,8 +254,8 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 
 | Tool                | Description                                            |
 | ------------------- | ------------------------------------------------------ |
-| `team_backup`       | Create a timestamped backup of the team database.      |
-| `team_list_backups` | List all available backup files for the team database. |
+| `team_backup`       | Create a timestamped backup of the team database. Admins only. |
+| `team_list_backups` | List all available backup files for the team database. Admins only. |
 
 ### Vector
 
@@ -263,7 +263,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `team_semantic_search`        | Perform semantic/vector search on team entries using AI embeddings. Requires TEAM_DB_PATH.                |
 | `team_get_vector_index_stats` | Get statistics about the team vector search index (item count, model, dimensions, `formatVersionStale`, `rebuildInProgress`, `rebuildProgress`). Requires TEAM_DB_PATH. |
-| `team_rebuild_vector_index`   | Rebuild the team semantic search vector index from all existing team entries (accepts `workspace_id: '*'` and `background: true` for single-flight async host rebuilds). Requires TEAM_DB_PATH. |
+| `team_rebuild_vector_index`   | Rebuild the team semantic search vector index from all existing team entries (accepts `workspace_id: '*'` and `background: true` for single-flight async host rebuilds). Requires TEAM_DB_PATH. Admins only. |
 | `team_add_to_vector_index`    | Add a specific team entry to the semantic search vector index. Requires TEAM_DB_PATH.                     |
 
 
