@@ -262,17 +262,14 @@ addWorkspaceScopeOptions(sessionCmd)
 addAgentInstructions(sessionCmd,
     `
 🤖 AI AGENT INSTRUCTIONS:
-- This is a convenience alias. It behaves exactly like the 'search' command, but prepends 'session ' to your query if arguments are provided, or defaults to 'session summary'.`
+- This is a convenience alias. It behaves like the 'search' command, prepending 'session ' whenever positional arguments or \`-q\`/\`--query\`/\`--term\`/\`--keyword\` terms are provided (defaulting to 'session summary' when neither is set).`
 )
-sessionCmd.action(withValidation(() => import('./schemas.js').then((m) => m.searchOptionsSchema), async (args: string[], options: ReturnType<typeof cliSchemas.searchOptionsSchema.parse>, command: Command) => {
-    const { query: optQuery, term, keyword, ...rest } = options;
-    const extra = [optQuery, term, keyword].find((v) => v !== undefined && v.trim() !== '')?.trim();
-    const cleanedArgs = args.map((a) => a.trim()).filter((a) => a !== '');
-    const terms = [...cleanedArgs, ...(extra !== undefined ? [extra] : [])];
-    const query = terms.length > 0 ? "session " + terms.join(" ") : "session summary";
-    const { searchAction } = await import('./commands/search.js');
-    await searchAction(query, rest, command);
-}))
+sessionCmd.action(
+    withValidation(
+        () => import('./schemas.js').then((m) => m.searchOptionsSchema),
+        lazyAction(async () => (await import('./commands/search.js')).sessionAction)
+    )
+)
 
 // [INVARIANT] normalizeCliArgv must run after subcommand registration; the commit action closure reads the reassigned normalizedArgv to forward raw flags verbatim.
 let normalizedArgv: string[] = process.argv

@@ -10,6 +10,8 @@ import { buildServerOptions } from '../../src/cli/server-options-builder.js'
 import { parseMetadataAnchors } from '../../src/cli/commands/entry-payload-parsers.js'
 import { serveAction } from '../../src/cli/commands/serve.js'
 import { execAction } from '../../src/cli/commands/exec.js'
+import { sessionAction } from '../../src/cli/commands/search.js'
+import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 
 const mockState = vi.hoisted(() => ({
     createServerError: null as Error | null,
@@ -140,5 +142,185 @@ describe('CLI Audit Fresh Sweep 7 Regressions', () => {
     it('parseMetadataAnchors rejects own __proto__ keys before Zod z.record parsing', () => {
         const raw = JSON.parse('[{"__proto__":{"polluted":true},"anchor_path":"src/a.ts"}]') as unknown
         expect(() => parseMetadataAnchors(raw)).toThrow(/__proto__|forbidden/i)
+    })
+})
+
+describe('sessionAction fail-closed query validation', () => {
+    it('defaults empty args and flags to searching "session summary"', async () => {
+        const tmpDir = makeTempDir('cli-session-default')
+        const dbPath = path.join(tmpDir, 'journal.db')
+        const db = new DatabaseAdapter(dbPath)
+        await db.initialize()
+        try {
+            db.createEntry({ content: 'session summary for milestone release', workspaceId: 'test-ws' })
+            db.createEntry({ content: 'session auth refactor notes', workspaceId: 'test-ws' })
+        } finally {
+            db.close()
+        }
+
+        const stdoutChunks: string[] = []
+        vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+            stdoutChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+            return true
+        })
+
+        const cmd = new Command('session')
+        const configPath = path.join(tmpDir, 'config.json')
+        fs.writeFileSync(configPath, '{}', 'utf-8')
+        cmd.setOptionValueWithSource('config', configPath, 'cli')
+        cmd.setOptionValueWithSource('db', dbPath, 'cli')
+        await sessionAction([], { config: configPath, db: dbPath, workspace: 'test-ws', json: true }, cmd)
+
+        expect(process.exitCode).toBeUndefined()
+        const payload = JSON.parse(stdoutChunks.join('')) as { entries: { content: string }[] }
+        expect(payload.entries.length).toBe(1)
+        expect(payload.entries[0]?.content).toContain('session summary')
+    })
+
+    it('combines positional args and --query into "session <args> <query>"', async () => {
+        const tmpDir = makeTempDir('cli-session-combined')
+        const dbPath = path.join(tmpDir, 'journal.db')
+        const db = new DatabaseAdapter(dbPath)
+        await db.initialize()
+        try {
+            db.createEntry({ content: 'session summary for milestone release', workspaceId: 'test-ws' })
+            db.createEntry({ content: 'session auth refactor notes', workspaceId: 'test-ws' })
+        } finally {
+            db.close()
+        }
+
+        const stdoutChunks: string[] = []
+        vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+            stdoutChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+            return true
+        })
+
+        const cmd = new Command('session')
+        const configPath = path.join(tmpDir, 'config.json')
+        fs.writeFileSync(configPath, '{}', 'utf-8')
+        cmd.setOptionValueWithSource('config', configPath, 'cli')
+        cmd.setOptionValueWithSource('db', dbPath, 'cli')
+        await sessionAction(['auth'], { config: configPath, db: dbPath, workspace: 'test-ws', query: 'refactor', json: true }, cmd)
+
+        expect(process.exitCode).toBeUndefined()
+        const payload = JSON.parse(stdoutChunks.join('')) as { entries: { content: string }[] }
+        expect(payload.entries.length).toBe(1)
+        expect(payload.entries[0]?.content).toContain('auth refactor')
+    })
+
+    it('allows matching duplicate query alias flags without conflict', async () => {
+        const tmpDir = makeTempDir('cli-session-dup-alias')
+        const dbPath = path.join(tmpDir, 'journal.db')
+        const db = new DatabaseAdapter(dbPath)
+        await db.initialize()
+        try {
+            db.createEntry({ content: 'session summary for milestone release', workspaceId: 'test-ws' })
+            db.createEntry({ content: 'session auth refactor notes', workspaceId: 'test-ws' })
+        } finally {
+            db.close()
+        }
+
+        const stdoutChunks: string[] = []
+        vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+            stdoutChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+            return true
+        })
+
+        const cmd = new Command('session')
+        const configPath = path.join(tmpDir, 'config.json')
+        fs.writeFileSync(configPath, '{}', 'utf-8')
+        cmd.setOptionValueWithSource('config', configPath, 'cli')
+        cmd.setOptionValueWithSource('db', dbPath, 'cli')
+        await sessionAction([], { config: configPath, db: dbPath, workspace: 'test-ws', query: 'auth', term: 'auth', json: true }, cmd)
+
+        expect(process.exitCode).toBeUndefined()
+        const payload = JSON.parse(stdoutChunks.join('')) as { entries: { content: string }[] }
+        expect(payload.entries.length).toBe(1)
+        expect(payload.entries[0]?.content).toContain('auth refactor')
+    })
+
+    it.each([
+        ['--query ""', [], { query: '' }],
+        ['--term "   "', [], { term: '   ' }],
+        ['--keyword ""', [], { keyword: '' }],
+        ['blank positional [""]', [''], {}],
+        ['mixed positional ["auth", "  "]', ['auth', '  '], {}],
+    ] as const)('rejects %s fail-closed before opening SQLite', async (_label, args, extraOpts) => {
+        const tmpDir = makeTempDir('cli-session-blank')
+        const dbPath = path.join(tmpDir, 'should-not-open.db')
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
+            stderrChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+            return true
+        })
+
+        const cmd = new Command('session')
+        cmd.setOptionValueWithSource('db', dbPath, 'cli')
+        await sessionAction([...args], { db: dbPath, ...extraOpts }, cmd)
+
+        expect(process.exitCode).toBe(1)
+        expect(stderrChunks.join('')).toContain('Search failed:')
+        expect(stderrChunks.join('')).toContain('cannot be blank')
+        expect(fs.existsSync(dbPath)).toBe(false)
+    })
+
+    it('rejects conflicting query alias flags fail-closed before opening SQLite', async () => {
+        const tmpDir = makeTempDir('cli-session-conflict')
+        const dbPath = path.join(tmpDir, 'should-not-open.db')
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
+            stderrChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+            return true
+        })
+
+        const cmd = new Command('session')
+        cmd.setOptionValueWithSource('db', dbPath, 'cli')
+        await sessionAction([], { db: dbPath, query: 'foo', term: 'bar' }, cmd)
+
+        expect(process.exitCode).toBe(1)
+        expect(stderrChunks.join('')).toContain('Search failed:')
+        expect(stderrChunks.join('')).toContain('Conflicting search query values')
+        expect(fs.existsSync(dbPath)).toBe(false)
+    })
+
+    it('rejects blank --workspace fail-closed before opening SQLite', async () => {
+        const tmpDir = makeTempDir('cli-session-blank-ws')
+        const dbPath = path.join(tmpDir, 'should-not-open.db')
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
+            stderrChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+            return true
+        })
+
+        const cmd = new Command('session')
+        cmd.setOptionValueWithSource('db', dbPath, 'cli')
+        await sessionAction([], { db: dbPath, workspace: '   ' }, cmd)
+
+        expect(process.exitCode).toBe(1)
+        expect(stderrChunks.join('')).toContain('Search failed:')
+        expect(fs.existsSync(dbPath)).toBe(false)
+    })
+
+    it('delegates --dump-config with blank --query before query validation', async () => {
+        const stdoutChunks: string[] = []
+        vi.spyOn(process.stdout, 'write').mockImplementation(
+            (chunk: string | Uint8Array, encodingOrCb?: BufferEncoding | ((err?: Error | null) => void), cb?: (err?: Error | null) => void) => {
+                stdoutChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+                if (typeof encodingOrCb === 'function') encodingOrCb()
+                else if (typeof cb === 'function') cb()
+                return true
+            }
+        )
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code?: string | number | null) => {
+            throw new Error(`PROCESS_EXIT_${String(code)}`)
+        })
+
+        const cmd = new Command('session')
+        cmd.setOptionValueWithSource('dumpConfig', true, 'cli')
+        await expect(
+            sessionAction([], { query: '', dumpConfig: true }, cmd)
+        ).rejects.toThrow('PROCESS_EXIT_0')
+        expect(exitSpy).toHaveBeenCalledWith(0)
+        expect(JSON.parse(stdoutChunks.join(''))).toBeTypeOf('object')
     })
 })

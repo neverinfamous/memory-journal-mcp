@@ -18,7 +18,6 @@ function preValidateSearchScope(
     options: z.infer<typeof searchSchema>,
     command: Command
 ): ReturnType<typeof resolveCliServerOptions> {
-    assertValidRawCliWorkspaceFlag(options.workspace)
     const preResolved = resolveCliServerOptions(options, command)
     const trimmedWs = options.workspace?.trim()
     resolveCliQueryScope(
@@ -141,4 +140,45 @@ export async function searchAction(query: string | undefined, options: z.infer<t
     if (failed) {
         process.exitCode = 1
     }
+}
+
+function resolveSessionSearchQuery(
+    args: readonly string[],
+    options: z.infer<typeof searchSchema>
+): string {
+    const cleanedArgs: string[] = []
+    for (const arg of args) {
+        const trimmed = arg.trim()
+        if (trimmed === '') {
+            throw new ValidationError('Search query argument cannot be blank.')
+        }
+        cleanedArgs.push(trimmed)
+    }
+    const flagQuery = resolveSearchQuery(undefined, options)
+    const terms = [...cleanedArgs, ...(flagQuery !== undefined ? [flagQuery] : [])]
+    return terms.length > 0 ? `session ${terms.join(' ')}` : 'session summary'
+}
+
+export async function sessionAction(
+    args: string[],
+    options: z.infer<typeof searchSchema>,
+    command: Command
+): Promise<void> {
+    if (options.dumpConfig === true) {
+        await searchAction(undefined, options, command)
+        return
+    }
+    let finalQuery: string
+    try {
+        finalQuery = resolveSessionSearchQuery(args, options)
+    } catch (e) {
+        process.stderr.write(`Search failed: ${formatCliError(e)}\n`)
+        process.exitCode = 1
+        return
+    }
+    // [INVARIANT] Omit alias flags without `delete` (avoids dictionary-mode transition) so searchAction does not conflict the synthesized positional query against the original flag.
+    const rest = Object.fromEntries(
+        Object.entries(options).filter(([k]) => k !== 'query' && k !== 'term' && k !== 'keyword')
+    ) as z.infer<typeof searchSchema>
+    await searchAction(finalQuery, rest, command)
 }
