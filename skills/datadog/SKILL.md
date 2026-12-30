@@ -110,8 +110,8 @@ The `memory-journal-mcp` project repository ships a ready-made Datadog setup (th
 | `mem_limit` | `1536m` | A full-stack agent (APM + Process + eBPF + Logs + 5+ checks) approaches 1 GB under spikes |
 | `pid: host` | Required | Accurate host/container process collection |
 | `cgroupns_mode: host` | `cgroup: host` or Daemon config | Docker Compose v5+ rejects `cgroupns_mode` in Compose YAML; use `cgroup: host` in Compose YAML or set `"default-cgroupns-mode": "host"` in `/etc/docker/daemon.json` |
-| `DD_EXTRA_PERFORMANCE_METRICS` | `false` | Avoids unneeded profiling metric ingestion cost |
 
+- **Deprecated/Invalid Env Vars**: Do not set `DD_EXTRA_PERFORMANCE_METRICS` (Datadog Agent 7.x logs it as an unknown environment variable).
 - **Distroless & Slim Healthchecks**: `grafana/loki` 3.6+ is distroless (`healthcheck: { disable: true }` plus an external check); slim `grafana/alloy` lacks `wget`/`curl` (use `grep -q ':PORT_HEX' /proc/net/tcp /proc/net/tcp6 || exit 1`; Go services often bind IPv6 dual-stack).
 - **WSL2 Inotify Log Tailing**: Linux `inotify` does not fire when native Windows processes write over a 9P bind mount, which stalls the Agent log tailer. Restart the agent container to force a rescan, or run the writer natively inside WSL2.
 
