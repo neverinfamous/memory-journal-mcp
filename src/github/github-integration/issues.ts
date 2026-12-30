@@ -1,4 +1,5 @@
 import { logger } from '../../utils/logger.js'
+import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { isRecord } from '../../utils/type-guards.js'
 import type { GitHubClient } from './client.js'
 import type { GitHubIssue } from '../../types/index.js'
@@ -105,7 +106,7 @@ export class IssuesManager {
         } catch (error) {
             logger.error('Failed to get issues', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
             })
             throw error
         }
@@ -162,7 +163,7 @@ export class IssuesManager {
             logger.error('Failed to get issue details', {
                 module: 'GitHub',
                 entityId: issueNumber,
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
             })
             throw error
         }
@@ -219,7 +220,7 @@ export class IssuesManager {
             logger.error('Failed to get issue/PR summary', {
                 module: 'GitHub',
                 entityId: issueNumber,
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
             })
             throw error
         }
@@ -272,7 +273,7 @@ export class IssuesManager {
             logger.error('Failed to get issue comments', {
                 module: 'GitHub',
                 entityId: issueNumber,
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
             })
             throw error
         }
@@ -318,7 +319,7 @@ export class IssuesManager {
         } catch (error) {
             logger.error('Failed to create issue', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
                 context: { title, owner, repo },
             })
             throw error
@@ -374,7 +375,7 @@ export class IssuesManager {
             logger.error('Failed to close issue', {
                 module: 'GitHub',
                 entityId: issueNumber,
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
             })
             throw error
         } finally {

@@ -1,4 +1,4 @@
-import { resolveActiveBriefingConfig, syncLiveHandlerConfig } from './register-tools-helpers.js'
+import { syncBriefingConfigIfNeeded, type SyncBriefingCache } from './register-tools-sync.js'
 import {
     exceedsMaxToolInputElements,
     formatTokenEstimatedError,
@@ -47,41 +47,6 @@ import type { RequestHandlerMap } from './list-interceptor.js'
 
 // [SIDE-EFFECT] Module-init registration avoids a circular import between interceptor and generic-field-aliases.
 setFallbackProjectRegistryLoader(loadProjectRegistryFromConfig)
-
-interface SyncedCallConfigState {
-    rawConfig: ReturnType<ServerContext['configManager']['getConfig']>
-    liveBriefing: ReturnType<typeof resolveActiveBriefingConfig>
-    isNetwork: boolean
-}
-
-function resolveAndSyncLiveBriefing(
-    context: ServerContext,
-    options: ServerOptions,
-    customToolHandlerConfig: ToolHandlerConfig,
-    syncedState?: SyncedCallConfigState
-): ReturnType<typeof resolveActiveBriefingConfig> {
-    const liveConfig = context.configManager.getConfig()
-    const isNetwork =
-        options.transport === 'http' ||
-        options.statelessHttp === true ||
-        isEffectiveNetworkTransport(context.runtime)
-    const canReuseSynced =
-        syncedState?.rawConfig === liveConfig &&
-        syncedState.isNetwork === isNetwork &&
-        customToolHandlerConfig.briefingConfig === syncedState.liveBriefing
-    const liveBriefing = canReuseSynced
-        ? syncedState.liveBriefing
-        : resolveActiveBriefingConfig(liveConfig.briefingConfig, context.allowedIoRoots, undefined, isNetwork)
-    if (!canReuseSynced) {
-        syncLiveHandlerConfig(customToolHandlerConfig, liveConfig, options, liveBriefing)
-        if (syncedState !== undefined) {
-            syncedState.rawConfig = liveConfig
-            syncedState.liveBriefing = liveBriefing
-            syncedState.isNetwork = isNetwork
-        }
-    }
-    return liveBriefing
-}
 
 function checkCallElementLimit(
     argsVal: unknown,
@@ -368,7 +333,7 @@ function healAndRecheckRegisteredToolCall(
     healingEnabled: boolean,
     isNetwork: boolean,
     options: ServerOptions,
-    liveBriefing: ReturnType<typeof resolveAndSyncLiveBriefing>,
+    liveBriefing: ReturnType<typeof syncBriefingConfigIfNeeded>,
     prompts: PromptDefinition[],
     allTools: ToolRegistration[],
     allToolNames: Set<string>,
@@ -396,12 +361,12 @@ async function executeInterceptedToolCall(
     allTools: ToolRegistration[],
     allToolNames: Set<string>,
     customToolHandlerConfig: ToolHandlerConfig,
-    syncedState?: SyncedCallConfigState,
+    syncCache: SyncBriefingCache,
     readOnlyHints?: ReadonlyMap<string, boolean | undefined>
 ): Promise<unknown> {
     try {
         const params = hasToolCallRequestShape(request) ? request.params : undefined
-        const liveBriefing = resolveAndSyncLiveBriefing(context, options, customToolHandlerConfig, syncedState)
+        const liveBriefing = syncBriefingConfigIfNeeded(context, options, customToolHandlerConfig, syncCache)
         const healingEnabled =
             options.agentHealing !== false && customToolHandlerConfig.agentHealing !== false
 
@@ -468,26 +433,13 @@ export function attachCallToolInterceptor(
 ): void {
     const originalHandler = requestHandlers?.get('tools/call')
     if (originalHandler === undefined || requestHandlers === undefined) return
-    const initialConfig = context.configManager.getConfig()
-    const initialIsNetwork =
-        options.transport === 'http' ||
-        options.statelessHttp === true ||
-        isEffectiveNetworkTransport(context.runtime)
-    const syncedState: SyncedCallConfigState = {
-        rawConfig: initialConfig,
-        isNetwork: initialIsNetwork,
-        liveBriefing: resolveActiveBriefingConfig(
-            initialConfig.briefingConfig,
-            context.allowedIoRoots,
-            undefined,
-            initialIsNetwork
-        ),
-    }
+    const syncCache: SyncBriefingCache = {}
+    syncBriefingConfigIfNeeded(context, options, customToolHandlerConfig, syncCache)
 
     requestHandlers.set('tools/call', (request: unknown, extra: unknown) =>
         executeInterceptedToolCall(
             request, extra, originalHandler, context, options, prompts,
-            allTools, allToolNames, customToolHandlerConfig, syncedState, readOnlyHints
+            allTools, allToolNames, customToolHandlerConfig, syncCache, readOnlyHints
         )
     )
 }

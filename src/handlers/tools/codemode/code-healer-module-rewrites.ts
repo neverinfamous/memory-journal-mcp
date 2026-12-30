@@ -12,11 +12,8 @@ import {
 function mapModuleBindingReplacement(varName: string, modName: string, commentTag: string): string {
     const v = varName.trim()
     const mod = modName.toLowerCase().replace(/^node:/, '')
-    if (v === 'mj') return `/* auto-healed ${commentTag} */`
-    let targetVar = v
-    if (v.startsWith('* as ')) {
-        targetVar = v.replace(/^\*\s+as\s+/, '')
-    }
+    const targetVar = v.replace(/^\*\s+as\s+/, '')
+    if (targetVar === 'mj') return `/* auto-healed ${commentTag} */`
     if (mod === 'fs' || targetVar === 'fs' || targetVar === '__safeFs') {
         const fsVal = `(typeof mj !== 'undefined' ? (mj.fs || mj) : undefined)`
         return targetVar === '__safeFs'

@@ -318,26 +318,17 @@ export function applyCreateWorkspaceScope(
     const needsConfigClone =
         customToolHandlerConfig.briefingConfig !== liveBriefing ||
         customToolHandlerConfig.runtime !== runtime ||
-        (liveBriefing.projectRegistry !== undefined &&
-            customToolHandlerConfig.projectRegistry !== liveBriefing.projectRegistry) ||
-        (liveBriefing.defaultProjectNumber !== undefined &&
-            customToolHandlerConfig.defaultProjectNumber !== liveBriefing.defaultProjectNumber) ||
-        (liveBriefing.defaultWorkspaceId !== undefined &&
-            customToolHandlerConfig.defaultWorkspaceId !== liveBriefing.defaultWorkspaceId)
+        customToolHandlerConfig.projectRegistry !== liveBriefing.projectRegistry ||
+        customToolHandlerConfig.defaultProjectNumber !== liveBriefing.defaultProjectNumber ||
+        customToolHandlerConfig.defaultWorkspaceId !== liveBriefing.defaultWorkspaceId
     const resolverConfig = needsConfigClone
         ? {
               ...customToolHandlerConfig,
               briefingConfig: liveBriefing,
               runtime,
-              ...(liveBriefing.projectRegistry !== undefined
-                  ? { projectRegistry: liveBriefing.projectRegistry }
-                  : {}),
-              ...(liveBriefing.defaultProjectNumber !== undefined
-                  ? { defaultProjectNumber: liveBriefing.defaultProjectNumber }
-                  : {}),
-              ...(liveBriefing.defaultWorkspaceId !== undefined
-                  ? { defaultWorkspaceId: liveBriefing.defaultWorkspaceId }
-                  : {}),
+              projectRegistry: liveBriefing.projectRegistry,
+              defaultProjectNumber: liveBriefing.defaultProjectNumber,
+              defaultWorkspaceId: liveBriefing.defaultWorkspaceId,
           }
         : customToolHandlerConfig
     resolveMcpCreateWorkspaceScope(reqParams.name, reqParams.arguments, resolverConfig)

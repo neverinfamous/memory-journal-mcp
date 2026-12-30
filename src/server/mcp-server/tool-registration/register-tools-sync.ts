@@ -16,7 +16,7 @@ const NETWORK_BRIEFING_CACHE_TTL_MS = 1000
 export interface SyncBriefingCache {
     rawConfig?: unknown
     rootsKey?: string
-    resolvedBriefing?: unknown
+    resolvedBriefing?: ReturnType<typeof resolveActiveBriefingConfig>
     isNetwork?: boolean
     expiresAt?: number
 }
@@ -27,7 +27,7 @@ export function syncBriefingConfigIfNeeded(
     options: ServerOptions,
     customToolHandlerConfig: ToolHandlerConfig,
     syncCache: SyncBriefingCache
-): void {
+): ReturnType<typeof resolveActiveBriefingConfig> {
     const { configManager, allowedIoRoots } = context
     const currentConfig = configManager.getConfig()
     const isNetwork =
@@ -45,6 +45,7 @@ export function syncBriefingConfigIfNeeded(
             now >= syncCache.expiresAt ||
             syncCache.expiresAt - now > NETWORK_BRIEFING_CACHE_TTL_MS)
     if (
+        syncCache.resolvedBriefing === undefined ||
         syncCache.rawConfig !== currentConfig ||
         syncCache.rootsKey !== rootsKey ||
         customToolHandlerConfig.briefingConfig !== syncCache.resolvedBriefing ||
@@ -64,5 +65,7 @@ export function syncBriefingConfigIfNeeded(
         syncCache.resolvedBriefing = nextBriefing
         syncCache.isNetwork = isNetwork
         syncCache.expiresAt = isNetwork ? now + NETWORK_BRIEFING_CACHE_TTL_MS : Number.POSITIVE_INFINITY
+        return nextBriefing
     }
+    return syncCache.resolvedBriefing
 }

@@ -198,7 +198,11 @@ function checkMetricsRateLimit(
 ): { allowed: boolean; retryAfterSec: number } {
     const now = Date.now();
     const existing = limiter.buckets.get(ip);
-    if (existing !== undefined && now < existing.resetAt) {
+    if (
+        existing !== undefined &&
+        now < existing.resetAt &&
+        existing.resetAt - now <= METRICS_RATE_WINDOW_MS
+    ) {
         if (existing.count >= METRICS_RATE_MAX_REQUESTS) {
             return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)) };
         }
@@ -209,10 +213,15 @@ function checkMetricsRateLimit(
         limiter.buckets.delete(ip);
     }
     if (limiter.buckets.size >= METRICS_RATE_MAX_KEYS) {
-        if (now >= limiter.nextSweepAt) {
+        if (
+            now >= limiter.nextSweepAt ||
+            limiter.nextSweepAt - now > METRICS_RATE_SWEEP_INTERVAL_MS
+        ) {
             limiter.nextSweepAt = now + METRICS_RATE_SWEEP_INTERVAL_MS;
             for (const [k, v] of limiter.buckets) {
-                if (now >= v.resetAt) limiter.buckets.delete(k);
+                if (now >= v.resetAt || v.resetAt - now > METRICS_RATE_WINDOW_MS) {
+                    limiter.buckets.delete(k);
+                }
             }
         }
         if (limiter.buckets.size >= METRICS_RATE_MAX_KEYS) {

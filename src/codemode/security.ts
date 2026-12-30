@@ -158,7 +158,7 @@ export class CodeModeSecurityManager {
         const windowMs = RATE_LIMIT_WINDOW_MS
         const entry = this.rateLimits.get(clientId)
 
-        if (!entry || now > entry.resetTime) {
+        if (!entry || now > entry.resetTime || entry.resetTime - now > windowMs) {
             if (entry) {
                 this.rateLimits.delete(clientId)
             } else if (this.rateLimits.size >= MAX_CODEMODE_RATE_LIMIT_ENTRIES) {
@@ -196,7 +196,7 @@ export class CodeModeSecurityManager {
     cleanupRateLimits(): void {
         const now = Date.now()
         for (const [clientId, entry] of this.rateLimits) {
-            if (now > entry.resetTime) {
+            if (now > entry.resetTime || entry.resetTime - now > RATE_LIMIT_WINDOW_MS) {
                 this.rateLimits.delete(clientId)
             }
         }

@@ -87,7 +87,11 @@ async function getShippedSkillsDirAsync(): Promise<string | undefined> {
         }
         cachedShippedSkillsDir = null
         return undefined
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('Failed to resolve shipped skills directory', {
+            module: 'UtilitiesResource',
+            error: err instanceof Error ? err.message : String(err),
+        })
         cachedShippedSkillsDir = null
         return undefined
     }

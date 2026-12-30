@@ -60,20 +60,44 @@ async function resolveRealTargetPathAsync(targetInput: string): Promise<string> 
     return remainder ? pathMod.join(existingRealPath, remainder) : existingRealPath
 }
 
+const READ_BOUNDED_CHUNK_BYTES = 65_536
+
 export async function readAllBytesBounded(
     handle: Pick<fsPromises.FileHandle, 'read'>,
-    maxBytes: number
+    maxBytes: number,
+    sizeHint?: number
 ): Promise<Buffer> {
     if (maxBytes <= 0) return Buffer.alloc(0)
-    const buf = Buffer.allocUnsafe(maxBytes)
-    let offset = 0
-    while (offset < maxBytes) {
-        // eslint-disable-next-line no-await-in-loop -- Sequential bounded chunk read into single buffer
-        const { bytesRead } = await handle.read(buf, offset, maxBytes - offset, offset)
-        if (bytesRead === 0) break
-        offset += bytesRead
+    const initialSize =
+        sizeHint !== undefined && Number.isFinite(sizeHint) && sizeHint > 0
+            ? Math.min(maxBytes, Math.trunc(sizeHint))
+            : Math.min(maxBytes, READ_BOUNDED_CHUNK_BYTES)
+    const firstBuf = Buffer.allocUnsafe(initialSize)
+    let firstOffset = 0
+    while (firstOffset < initialSize) {
+        // eslint-disable-next-line no-await-in-loop -- Sequential bounded read into initial buffer
+        const { bytesRead } = await handle.read(
+            firstBuf,
+            firstOffset,
+            initialSize - firstOffset,
+            firstOffset
+        )
+        if (bytesRead === 0) return firstBuf.subarray(0, firstOffset)
+        firstOffset += bytesRead
     }
-    return buf.subarray(0, offset)
+    if (firstOffset >= maxBytes) return firstBuf
+    const chunks: Buffer[] = [firstBuf]
+    let totalBytes = firstOffset
+    while (totalBytes < maxBytes) {
+        const chunkLen = Math.min(READ_BOUNDED_CHUNK_BYTES, maxBytes - totalBytes)
+        const chunk = Buffer.allocUnsafe(chunkLen)
+        // eslint-disable-next-line no-await-in-loop -- Sequential bounded chunk read for concurrent growth
+        const { bytesRead } = await handle.read(chunk, 0, chunkLen, totalBytes)
+        if (bytesRead === 0) break
+        chunks.push(bytesRead === chunkLen ? chunk : chunk.subarray(0, bytesRead))
+        totalBytes += bytesRead
+    }
+    return chunks.length === 1 ? firstBuf : Buffer.concat(chunks, totalBytes)
 }
 
 async function resolveAllowedRootsAsync(rawRoots: string[]): Promise<readonly string[]> {

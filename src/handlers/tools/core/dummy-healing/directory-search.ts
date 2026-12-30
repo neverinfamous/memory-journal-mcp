@@ -6,7 +6,10 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { ValidationError } from '../../../../types/errors.js'
 import { logger } from '../../../../utils/logger.js'
+import { readAllBytesBounded } from '../../../../utils/path-safety-async.js'
 import { isSafeUserRegex, MAX_USER_REGEX_LENGTH } from './regex-safety.js'
+
+const MAX_GREP_FILE_BYTES = 2 * 1024 * 1024
 
 export { isSafeUserRegex }
 
@@ -159,9 +162,15 @@ export async function searchSingleFileAsync(
             stat.isFile() &&
             stat.dev === preStat.dev &&
             stat.ino === preStat.ino &&
-            stat.size <= BigInt(2 * 1024 * 1024)
+            stat.size <= BigInt(MAX_GREP_FILE_BYTES)
         ) {
-            const content = await handle.readFile('utf-8')
+            const buf = await readAllBytesBounded(
+                handle,
+                MAX_GREP_FILE_BYTES + 1,
+                Number(stat.size) + 1
+            )
+            if (buf.length > MAX_GREP_FILE_BYTES) return results
+            const content = buf.toString('utf8')
             scanContentLines(filePath, content, matcher, results, maxResults, isRegex)
         }
     } finally {
@@ -190,9 +199,15 @@ async function readAndScanFileAsync(
             stat.isFile() &&
             stat.dev === preStat.dev &&
             stat.ino === preStat.ino &&
-            stat.size <= BigInt(2 * 1024 * 1024)
+            stat.size <= BigInt(MAX_GREP_FILE_BYTES)
         ) {
-            const content = await handle.readFile('utf-8')
+            const buf = await readAllBytesBounded(
+                handle,
+                MAX_GREP_FILE_BYTES + 1,
+                Number(stat.size) + 1
+            )
+            if (buf.length > MAX_GREP_FILE_BYTES) return
+            const content = buf.toString('utf8')
             scanContentLines(fullPath, content, matcher, results, maxResults, isRegex)
         }
     } catch (err) {
@@ -241,7 +256,7 @@ interface DirectoryTraverseContext {
 
 function isContainedDirPath(rootRealPath: string, candidateRealPath: string): boolean {
     const rel = path.relative(rootRealPath, candidateRealPath)
-    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+    return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel))
 }
 
 async function traverseDirectoryAsync(

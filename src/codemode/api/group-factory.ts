@@ -50,6 +50,32 @@ export function toolNameToMethodName(toolName: string, groupName: string): strin
     return name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())
 }
 
+function normalizeGroupMethodArgs(
+    methodName: string,
+    args: unknown[],
+    healingEnabled: boolean
+): { ok: true; params: unknown } | { ok: false; error: Record<string, unknown> } {
+    if (
+        !healingEnabled &&
+        (args.length > 1 || (args.length === 1 && args[0] !== undefined && !isRecord(args[0])))
+    ) {
+        return {
+            ok: false,
+            error: {
+                success: false,
+                error: `${methodName} expects a single options object when agent healing is disabled.`,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: true,
+            },
+        }
+    }
+    return {
+        ok: true,
+        params: healingEnabled ? (normalizeParams(methodName, args) ?? {}) : (args[0] ?? {}),
+    }
+}
+
 function invokeGroupToolMethod(
     tool: ToolDefinition,
     methodName: string,
@@ -78,9 +104,9 @@ function invokeGroupToolMethod(
                 }
                 rpcValidatedMax ??= DEFAULT_MAX_TOOL_INPUT_ELEMENTS
             }
-            const normalizedParams = healingEnabled
-                ? (normalizeParams(methodName, args) ?? {})
-                : (isRecord(args[0]) ? args[0] : {})
+            const normalized = normalizeGroupMethodArgs(methodName, args, healingEnabled)
+            if (!normalized.ok) return normalized.error
+            const normalizedParams = normalized.params
             if (
                 rpcValidatedMax !== undefined &&
                 !(alreadyMarked && normalizedParams === args[0]) &&

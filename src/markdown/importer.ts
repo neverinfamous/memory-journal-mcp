@@ -406,10 +406,10 @@ export async function processImportBatch(
     }
 
     const vectorQueue: ImportedVectorItem[] = []
-    const prefetchedById = prefetchImportedEntriesById(db, files)
-    const batchAuthorCache = createImportBatchAuthorCache(db, files, options)
 
     db.executeInTransaction(() => {
+        const prefetchedById = prefetchImportedEntriesById(db, files)
+        const batchAuthorCache = createImportBatchAuthorCache(db, files, options)
         if (dry_run) {
             runDryRunImportValidation(files, db, options, prefetchedById, batchAuthorCache, result)
             return

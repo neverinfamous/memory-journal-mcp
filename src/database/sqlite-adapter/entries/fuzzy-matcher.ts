@@ -176,7 +176,9 @@ export function findFuzzyMatches(token: string, vocabulary: string[], maxDistanc
         }
     }
 
-    return matches.sort((a, b) => a.distance - b.distance)
+    return matches.sort(
+        (a, b) => a.distance - b.distance || (a.match < b.match ? -1 : a.match > b.match ? 1 : 0)
+    )
 }
 
 /**

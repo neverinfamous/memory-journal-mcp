@@ -220,6 +220,8 @@ function formatMcpErrorResponse(err: MemoryJournalMcpError): ErrorResponse {
         if (matched?.suggestion !== undefined) {
             response.suggestion = matched.suggestion
         }
+    } else if (response.suggestion !== undefined) {
+        response.suggestion = sanitizeErrorMessageForResponse(response.suggestion)
     }
     return response
 }

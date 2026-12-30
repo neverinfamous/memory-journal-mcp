@@ -12,7 +12,7 @@ import {
     readFileDefaultWorkspaceEntry,
 } from '../../utils/config-manager-helpers.js'
 import {
-    findCaseInsensitiveKeyConflict,
+    findSlugEquivalentKeyConflict,
     findProjectNumberConflict,
     isForbiddenProjectKey,
     isValidProjectPath,
@@ -400,8 +400,10 @@ export function planProjectRegistration(params: {
             : undefined
     const registry = extractStoredProjectRegistry(validatedExisting)
 
-    const existingKey = findCaseInsensitiveKeyConflict(registry, trimmedName)
+    const existingKey = findSlugEquivalentKeyConflict(registry, trimmedName)
     if (existingKey !== undefined) {
+        const isCaseInsensitiveSameKey =
+            existingKey.trim().toLowerCase() === trimmedName.toLowerCase()
         const existingEntry = registry[existingKey]
         const samePath =
             existingEntry !== undefined &&
@@ -409,7 +411,7 @@ export function planProjectRegistration(params: {
         const sameProj =
             params.projectNumber === undefined ||
             existingEntry?.project_number === params.projectNumber
-        if (existingEntry !== undefined && samePath && sameProj) {
+        if (isCaseInsensitiveSameKey && existingEntry !== undefined && samePath && sameProj) {
             return {
                 status: 'already_registered',
                 name: existingKey,
@@ -419,7 +421,9 @@ export function planProjectRegistration(params: {
             }
         }
         throw new ConfigurationError(
-            `Project '${existingKey}' is already registered in ${configPath} with conflicting path or project_number.`
+            isCaseInsensitiveSameKey
+                ? `Project '${existingKey}' is already registered in ${configPath} with conflicting path or project_number.`
+                : `Project '${existingKey}' conflicts with '${trimmedName}' in ${configPath}.`
         )
     }
 
@@ -436,10 +440,10 @@ export function planProjectRegistration(params: {
         path: resolvedPath,
         ...(params.projectNumber !== undefined ? { project_number: params.projectNumber } : {}),
     }
-    const validatedNextEntry = validateProjectRegistryObject({ [trimmedName]: nextEntry })
     const nextRegistry: Record<string, StoredProjectEntry> = { ...registry, [trimmedName]: nextEntry }
+    const validatedNextRegistry = validateProjectRegistryObject(nextRegistry)
     const nextConfig: Record<string, unknown> = { ...config, projectRegistry: nextRegistry }
-    assertValidCliProjectedFileScope(nextConfig, { ...validatedExisting, ...validatedNextEntry })
+    assertValidCliProjectedFileScope(nextConfig, validatedNextRegistry)
 
     return {
         status: 'registered',

@@ -207,10 +207,15 @@ export class TokenValidator {
      * [INVARIANT] `preloadedJwksResponse` is single-use and cleared on first consumption (body cannot be read twice).
      */
     private getJwks(jose: JoseNamespace): JoseModule.JWTVerifyGetKey {
-        if (this.jwks && Date.now() < this.jwksExpiry) {
+        const now = Date.now()
+        const ttlMs = this.jwksCacheTtl * 1000
+        if (this.jwks && now < this.jwksExpiry && this.jwksExpiry - now <= ttlMs) {
             return this.jwks
         }
-        if (this.preloadedJwksResponse !== null && Date.now() >= this.preloadedJwksExpiry) {
+        if (
+            this.preloadedJwksResponse !== null &&
+            (now >= this.preloadedJwksExpiry || this.preloadedJwksExpiry - now > ttlMs)
+        ) {
             this.preloadedJwksResponse = null
             this.preloadedJwksExpiry = 0
         }
@@ -227,7 +232,11 @@ export class TokenValidator {
             const jwksFetch: typeof fetch = async (input, init) => {
                 const cached = this.preloadedJwksResponse
                 if (cached !== null) {
-                    if (Date.now() >= this.preloadedJwksExpiry) {
+                    const fetchNow = Date.now()
+                    if (
+                        fetchNow >= this.preloadedJwksExpiry ||
+                        this.preloadedJwksExpiry - fetchNow > ttlMs
+                    ) {
                         this.preloadedJwksResponse = null
                         this.preloadedJwksExpiry = 0
                     } else {
