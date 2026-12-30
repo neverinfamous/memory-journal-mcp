@@ -82,7 +82,7 @@ export async function fetchGitRecencyAsync(
         }
     }
     try {
-        // [INVARIANT] Neutralize diff.orderFile/quotepath/renames so parseGitRecencyOutput receives unescaped paths newest-commit-first.
+        // [INVARIANT] Neutralize diff.orderFile/quotepath/renames/abbrev so parseGitRecencyOutput receives unescaped paths and >=7-char SHAs newest-commit-first.
         const { stdout } = await execFileAsync(
             'git',
             [
@@ -93,6 +93,8 @@ export async function fetchGitRecencyAsync(
                 'diff.orderFile=/dev/null',
                 '-c',
                 'core.quotepath=false',
+                '-c',
+                'core.abbrev=7',
                 'log',
                 '--relative',
                 '--no-color',

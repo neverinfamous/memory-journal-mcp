@@ -1961,6 +1961,12 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             expect(validRecency.gitAvailable).toBe(true)
             expect(validRecency.byFile.size).toBeGreaterThanOrEqual(1)
 
+            // Local core.abbrev < 7 must still produce >=7-char SHAs via -c core.abbrev=7.
+            runFastGit(parentRepo, ['config', 'core.abbrev', '4'])
+            const abbrevRecency = await gitRecencyModule.fetchGitRecencyAsync(parentRepo)
+            expect(abbrevRecency.gitAvailable).toBe(true)
+            expect(abbrevRecency.byFile.size).toBeGreaterThanOrEqual(1)
+
             // Static source contract check: both git-files.ts and git-recency.ts disable core.fsmonitor.
             const gitFilesSrc = fs.readFileSync(
                 path.resolve(process.cwd(), 'src/handlers/resources/repo-map/git-files.ts'),
@@ -1973,6 +1979,7 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             expect(gitFilesSrc).toContain("'core.fsmonitor=false'")
             expect(gitFilesSrc).toContain("'--literal-pathspecs'")
             expect(gitRecencySrc).toContain("'core.fsmonitor=false'")
+            expect(gitRecencySrc).toContain("'core.abbrev=7'")
         } finally {
             fs.rmSync(base, { recursive: true, force: true })
         }

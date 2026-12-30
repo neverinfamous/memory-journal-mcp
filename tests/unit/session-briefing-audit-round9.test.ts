@@ -42,7 +42,11 @@ function countFilesRecursive(dir: string): number {
 describe('Session Briefing Audit Round 9 — Doc & Code-Map Parity', () => {
     it('P2-3: test-server/code-map.md Directory Tree covers every non-vendor/non-migration src/ file', () => {
         const codeMap = fs.readFileSync(path.join(REPO_ROOT, 'test-server/code-map.md'), 'utf8')
-        const treeSection = codeMap.split('## Handler')[0] ?? codeMap
+        const treeHeading = '## Directory Tree'
+        const treeStart = codeMap.indexOf(treeHeading)
+        const afterTree = treeStart === -1 ? '' : codeMap.slice(treeStart + treeHeading.length)
+        const nextH2 = afterTree.search(/\r?\n## /)
+        const treeSection = nextH2 === -1 ? afterTree : afterTree.slice(0, nextH2)
         const files = collectNonVendorSrcFiles(path.join(REPO_ROOT, 'src'))
         const missing = files.filter((f) => !treeSection.includes(path.basename(f)))
         expect(missing).toEqual([])
