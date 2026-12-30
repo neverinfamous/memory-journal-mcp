@@ -127,7 +127,7 @@ function makeNestedError(
         success: false,
         error,
         code,
-        category: code === 'SECURITY_VIOLATION' ? 'security' : 'validation',
+        category: 'validation',
         recoverable: code === 'VALIDATION_ERROR',
     }
 }

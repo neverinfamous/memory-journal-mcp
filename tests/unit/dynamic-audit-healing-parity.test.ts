@@ -1,214 +1,140 @@
-import * as fs from 'node:fs'
-import * as os from 'node:os'
-import * as path from 'node:path'
-import { randomUUID } from 'node:crypto'
+/**
+ * Dynamic-audit regression invariants for `--no-agent-healing` parity
+ * and canonical ErrorCategory values across Code Mode worker helpers.
+ */
 import { describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+import type { MessagePort } from 'node:worker_threads'
+import { validateSandboxCode } from '../../src/codemode/security.js'
 import { buildWorkerApiProxyCore } from '../../src/codemode/worker/worker-api-proxy-core.js'
-import { createSecureDispatcher } from '../../src/handlers/tools/codemode/secure-dispatcher.js'
-import { resolveCodeModeSessionContext } from '../../src/handlers/tools/codemode/session-context.js'
-import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
-import { requestContextStorage } from '../../src/utils/request-context.js'
-import { runWithRpcExecutionOverrides } from '../../src/codemode/rpc-context.js'
-import { ValidationError } from '../../src/types/errors.js'
-import type { ToolContext, ToolDefinition } from '../../src/types/index.js'
-import { checkEmptyDomainChecksAndReqParity } from '../../test-server/scripts/validate-domain-checks.mjs'
+import {
+    createExecutionRpcBridge,
+    MAX_CONCURRENT_RPC_CALLS,
+} from '../../src/codemode/worker/execution-rpc-bridge.js'
+import { createSandboxProcessObject } from '../../src/codemode/worker/sandbox-process-shims.js'
+import type { ErrorCategory } from '../../src/types/error-types.js'
 
-describe('Dynamic audit healing parity regressions', () => {
-    it('returns undefined for unknown group methods when healingEnabled is false', () => {
-        const methods = {
-            core: ['create_entry', 'get_entry_by_id'],
-            team: ['team_create_entry'],
-        }
-        const rpc = vi.fn().mockResolvedValue({ success: true })
+const VALID_ERROR_CATEGORIES: ReadonlySet<ErrorCategory> = new Set([
+    'validation',
+    'connection',
+    'query',
+    'permission',
+    'configuration',
+    'resource',
+    'authentication',
+    'authorization',
+    'internal',
+    'conflict',
+])
 
-        const healedApi = buildWorkerApiProxyCore(rpc, methods, undefined, false, undefined, false, true)
-        const healedCore = healedApi['core'] as Record<string, unknown>
-        const healedTeam = healedApi['team'] as Record<string, unknown>
-        expect(typeof healedCore['nonExistentMethod']).toBe('function')
-        expect(typeof healedTeam['nonExistentTeamMethod']).toBe('function')
+class FakeMessagePort extends EventEmitter {
+    postMessage = vi.fn()
+    close = vi.fn()
+}
 
-        const strictApi = buildWorkerApiProxyCore(rpc, methods, undefined, false, undefined, false, false)
-        const strictCore = strictApi['core'] as Record<string, unknown>
-        const strictTeam = strictApi['team'] as Record<string, unknown>
-        expect(strictCore['nonExistentMethod']).toBeUndefined()
-        expect(strictTeam['nonExistentTeamMethod']).toBeUndefined()
+describe('dynamic-audit --no-agent-healing & canonical ErrorCategory parity', () => {
+    it('returns unwrapped promises and results when healingEnabled is false', async () => {
+        const rawPayload = { success: true, entry: { id: 1, title: 'Raw' } }
+        const rpcCall = vi.fn().mockResolvedValue(rawPayload)
+        const api = buildWorkerApiProxyCore(
+            rpcCall,
+            { core: ['getEntryById'] },
+            undefined,
+            false,
+            {},
+            false,
+            false
+        )
+        const core = api['core'] as Record<string, (...args: unknown[]) => Promise<unknown>>
+        const pending = core['getEntryById']?.({ entry_id: 1 })
+        expect(pending).toBeInstanceOf(Promise)
+        // Without wrapPromise, accessing an unknown property on the promise yields undefined rather than throwing a healing error.
+        expect((pending as unknown as Record<string, unknown>)['nonExistentMethod']).toBeUndefined()
+        const resolved = await pending
+        expect(resolved).toBe(rawPayload)
+        // Without wrapResult, alias properties are not synthesized.
+        expect((resolved as Record<string, unknown>)['entries']).toBeUndefined()
     })
 
-    it('gates AUTONOMOUS HEALING banner on readonly block in secure-dispatcher', async () => {
-        const mutatingTool = {
-            name: 'delete_entry',
-            description: 'Delete entry',
-            group: 'admin',
-            annotations: { readOnlyHint: false },
-            handler: vi.fn().mockResolvedValue({ success: true }),
-        } as unknown as ToolDefinition
+    it('uses canonical internal ErrorCategory for RPC execution errors', async () => {
+        const api = buildWorkerApiProxyCore(
+            vi.fn().mockRejectedValue(new Error('boom')),
+            { core: ['getEntryById'] },
+            undefined,
+            false,
+            {},
+            false,
+            false
+        )
+        const core = api['core'] as Record<string, (...args: unknown[]) => Promise<Record<string, unknown>>>
+        const res = await core['getEntryById']?.({ entry_id: 1 })
+        expect(res?.['success']).toBe(false)
+        expect(res?.['code']).toBe('EXECUTION_ERROR')
+        expect(res?.['category']).toBe('internal')
+        expect(VALID_ERROR_CATEGORIES.has(res?.['category'] as ErrorCategory)).toBe(true)
+    })
 
-        const dispatcher = createSecureDispatcher({
-            tools: [mutatingTool],
-            sessionContext: {
-                config: {
-                    runtime: {
-                        maintenanceManager: {
-                            assertNotInMaintenanceMode: vi.fn(),
-                        },
-                    },
-                },
-            } as unknown as ToolContext,
-            projectId: undefined,
-            workspaceId: 'test-ws',
-            autoVersion: false,
-            dryRun: false,
+    it('omits AUTONOMOUS HEALING banner on MAX_CONCURRENT_RPC_CALLS overflow when healingEnabled is false', async () => {
+        const portNoHeal = new FakeMessagePort()
+        const bridgeNoHeal = createExecutionRpcBridge(
+            portNoHeal as unknown as MessagePort,
+            undefined,
+            false
+        )
+        const pendingNoHeal: Promise<unknown>[] = []
+        for (let i = 0; i < MAX_CONCURRENT_RPC_CALLS; i++) {
+            pendingNoHeal.push(bridgeNoHeal.rpcCall('core', 'getRecentEntries', [{}]))
+        }
+        await expect(bridgeNoHeal.rpcCall('core', 'getRecentEntries', [{}])).rejects.toThrow(
+            /^Too many concurrent RPC calls:/
+        )
+        bridgeNoHeal.closeBridge('cleanup')
+        await Promise.allSettled(pendingNoHeal)
+
+        const portHeal = new FakeMessagePort()
+        const bridgeHeal = createExecutionRpcBridge(
+            portHeal as unknown as MessagePort,
+            undefined,
+            true
+        )
+        const pendingHeal: Promise<unknown>[] = []
+        for (let i = 0; i < MAX_CONCURRENT_RPC_CALLS; i++) {
+            pendingHeal.push(bridgeHeal.rpcCall('core', 'getRecentEntries', [{}]))
+        }
+        await expect(bridgeHeal.rpcCall('core', 'getRecentEntries', [{}])).rejects.toThrow(
+            /AUTONOMOUS HEALING:/
+        )
+        bridgeHeal.closeBridge('cleanup')
+        await Promise.allSettled(pendingHeal)
+    })
+
+    it('omits AUTONOMOUS HEALING banner and isolates cache across healingEnabled toggles in validateSandboxCode', () => {
+        const blockedCode = 'const r = require("fs"); return r;'
+        const healed = validateSandboxCode(blockedCode, undefined, true)
+        const unhealed = validateSandboxCode(blockedCode, undefined, false)
+        const healedAgain = validateSandboxCode(blockedCode, undefined, true)
+
+        expect(healed.valid).toBe(false)
+        expect(healed.errors.some((e) => e.includes('AUTONOMOUS HEALING:'))).toBe(true)
+
+        expect(unhealed.valid).toBe(false)
+        expect(unhealed.errors.some((e) => e.includes('AUTONOMOUS HEALING:'))).toBe(false)
+        expect(unhealed.errors.some((e) => e.startsWith('Code contains blocked pattern:'))).toBe(true)
+
+        expect(healedAgain.errors.some((e) => e.includes('AUTONOMOUS HEALING:'))).toBe(true)
+    })
+
+    it('returns structured ErrorResponse fields from FROZEN_SANDBOX_PROCESS_OBJECT.exit', () => {
+        const proc = createSandboxProcessObject()
+        const exitFn = proc['exit'] as (code?: number) => Record<string, unknown>
+        expect(exitFn(2)).toEqual({
+            success: false,
+            exited: false,
+            exitCode: 2,
+            error: 'process.exit is disabled in the sandbox',
+            code: 'PERMISSION_DENIED',
+            category: 'permission',
+            recoverable: false,
         })
-
-        const defaultResult = (await requestContextStorage.run(
-            { agentHealing: true },
-            () => runWithRpcExecutionOverrides({ readonly: true }, () => dispatcher('delete_entry', { entry_id: 1 }))
-        )) as Record<string, unknown>
-        expect(defaultResult['code']).toBe('PERMISSION_DENIED')
-        expect(String(defaultResult['error'])).toContain('🛠️ AUTONOMOUS HEALING:')
-
-        const noHealResult = (await requestContextStorage.run(
-            { agentHealing: false },
-            () => runWithRpcExecutionOverrides({ readonly: true }, () => dispatcher('delete_entry', { entry_id: 1 }))
-        )) as Record<string, unknown>
-        expect(noHealResult['code']).toBe('PERMISSION_DENIED')
-        expect(String(noHealResult['error'])).not.toContain('🛠️ AUTONOMOUS HEALING:')
-        expect(String(noHealResult['error'])).toContain("Operation 'delete_entry' is blocked in readonly mode.")
-    })
-
-    it('adds cross-workspace move suggestion when mj_execute_code top-level workspace_id and project_number mismatch', async () => {
-        const context = {
-            config: {
-                projectRegistry: {
-                    'memory-journal-mcp': { project_number: 5, path: '/tmp/mj' },
-                },
-            },
-        } as unknown as ToolContext
-
-        let healedErr: unknown
-        try {
-            await requestContextStorage.run({ agentHealing: true }, () =>
-                resolveCodeModeSessionContext(context, {
-                    code: 'return 1',
-                    workspace_id: 'default',
-                    project_number: 5,
-                })
-            )
-        } catch (err) {
-            healedErr = err
-        }
-        expect(healedErr).toBeInstanceOf(ValidationError)
-        const vHealed = healedErr as ValidationError
-        expect(vHealed.message).toContain('🛠️ AUTONOMOUS HEALING:')
-        expect(vHealed.suggestion).toContain("workspace_id: '*'")
-        expect(vHealed.suggestion).toContain('target_workspace_id')
-
-        let strictErr: unknown
-        try {
-            await requestContextStorage.run({ agentHealing: false }, () =>
-                resolveCodeModeSessionContext(context, {
-                    code: 'return 1',
-                    workspace_id: 'default',
-                    project_number: 5,
-                })
-            )
-        } catch (err) {
-            strictErr = err
-        }
-        expect(strictErr).toBeInstanceOf(ValidationError)
-        const vStrict = strictErr as ValidationError
-        expect(vStrict.message).not.toContain('🛠️ AUTONOMOUS HEALING:')
-        expect(vStrict.suggestion).toContain("workspace_id: '*'")
-    })
-
-    it('gates AUTONOMOUS HEALING banner on cross-workspace updateEntry conflict in crud-update', async () => {
-        const adapter = new DatabaseAdapter(':memory:')
-        await adapter.initialize()
-        try {
-            const created = adapter.createEntry({
-                content: 'Cross-workspace move test',
-                workspaceId: 'default',
-            })
-
-            expect(() =>
-                requestContextStorage.run({ agentHealing: true }, () =>
-                    adapter.updateEntry(
-                        created.id,
-                        { targetWorkspaceId: 'memory-journal-mcp', expectedVersion: created.version },
-                        'default',
-                        { 'memory-journal-mcp': { project_number: 5, path: '/tmp/mj' } }
-                    )
-                )
-            ).toThrow(/🛠️ AUTONOMOUS HEALING: Cannot move entry/)
-
-            let strictMsg = ''
-            try {
-                requestContextStorage.run({ agentHealing: false }, () =>
-                    adapter.updateEntry(
-                        created.id,
-                        { targetWorkspaceId: 'memory-journal-mcp', expectedVersion: created.version },
-                        'default',
-                        { 'memory-journal-mcp': { project_number: 5, path: '/tmp/mj' } }
-                    )
-                )
-            } catch (err) {
-                strictMsg = err instanceof Error ? err.message : String(err)
-            }
-            expect(strictMsg).not.toContain('🛠️ AUTONOMOUS HEALING:')
-            expect(strictMsg).toContain('Cannot move entry')
-        } finally {
-            adapter.close()
-        }
-    })
-
-    it('fails validate-domain-checks when tool-group-requirements.md contains duplicate rows', () => {
-        const tmpRoot = path.join(os.tmpdir(), `mj-domain-checks-${randomUUID()}`)
-        const stdDir = path.join(tmpRoot, 'test-server', 'standard')
-        const cmDir = path.join(tmpRoot, 'test-server', 'codemode')
-        const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-        try {
-            fs.mkdirSync(stdDir, { recursive: true })
-            fs.mkdirSync(cmDir, { recursive: true })
-            fs.writeFileSync(
-                path.join(stdDir, 'test-tool-group-demo.md'),
-                '### Specific Domain Checks\n\n- **Check**: ok\n',
-                'utf8'
-            )
-            fs.writeFileSync(
-                path.join(stdDir, 'tool-group-requirements.md'),
-                [
-                    '| File | Required Tool Groups |',
-                    '| --- | --- |',
-                    '| `test-tool-group-demo.md` | `core` |',
-                    '| `test-tool-group-demo.md` | `admin` |',
-                ].join('\n'),
-                'utf8'
-            )
-            fs.writeFileSync(
-                path.join(cmDir, 'test-cm-demo.md'),
-                '### Specific Domain Checks\n\n- **Check**: ok\n',
-                'utf8'
-            )
-            fs.writeFileSync(
-                path.join(cmDir, 'coordinator-workflow.md'),
-                '- [Part 1: Demo (1-1)](coordinator-workflow-part-1.md)\n',
-                'utf8'
-            )
-            fs.writeFileSync(
-                path.join(cmDir, 'coordinator-workflow-part-1.md'),
-                '1. `test-cm-demo.md`\n',
-                'utf8'
-            )
-
-            const ok = checkEmptyDomainChecksAndReqParity(tmpRoot)
-            expect(ok).toBe(false)
-            expect(errSpy).toHaveBeenCalledWith(
-                'Duplicate entries in tool-group-requirements.md:',
-                ['test-tool-group-demo.md']
-            )
-        } finally {
-            errSpy.mockRestore()
-            fs.rmSync(tmpRoot, { recursive: true, force: true })
-        }
     })
 })

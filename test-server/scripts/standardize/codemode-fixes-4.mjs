@@ -20,6 +20,22 @@ export function applyCodemodeFixes4(file, fixedContent) {
       'mj.team.teamMergeTags({ source_tag: "x", target_tag: "x", workspace_id: "test-ws" })',
       'mj.team.teamMergeTags({ source_tag: "x", target_tag: "x", workspace_id: "test-ws", project_number: 999 })'
     );
+    fixedContent = fixedContent.replace(
+      'mj.team.teamGetEntryById({ workspace_id: "test-ws", entry_id: 999999 })',
+      'mj.team.teamGetEntryById({ workspace_id: "test-ws", project_number: 999, entry_id: 999999 })'
+    );
+    fixedContent = fixedContent.replace(
+      'mj.team.teamUpdateEntry({ workspace_id: "test-ws", entry_id: 999999, content: "x" })',
+      'mj.team.teamUpdateEntry({ workspace_id: "test-ws", project_number: 999, entry_id: 999999, content: "x" })'
+    );
+    fixedContent = fixedContent.replace(
+      'mj.team.teamDeleteEntry({ workspace_id: "test-ws", entry_id: 999999 })',
+      'mj.team.teamDeleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: 999999 })'
+    );
+    fixedContent = fixedContent.replace(
+      'mj.team.teamSearchByDateRange({ workspace_id: "test-ws", start_date: "Jan 1", end_date: "Jan 31" })',
+      'mj.team.teamSearchByDateRange({ workspace_id: "test-ws", project_number: 999, start_date: "Jan 1", end_date: "Jan 31" })'
+    );
   }
   if (file === 'test-cm-team-crud-part-1.md') {
     fixedContent = fixedContent
@@ -45,7 +61,15 @@ export function applyCodemodeFixes4(file, fixedContent) {
       )
       .replace(
         "const crossTeam = await mj.search.crossTeamSearch({ query: 'CM4 team' })",
-        "const crossTeam = await mj.search.crossTeamSearch({ query: 'CM4 team', max_content_bytes: 200 })\nconst crossTeamLow = await mj.search.crossTeamSearch({ query: 'CM4 team', max_content_bytes: 10 })\nconst crossTeamHigh = await mj.search.crossTeamSearch({ query: 'CM4 team', max_content_bytes: 150001 })"
+        "const crossTeam = await mj.search.crossTeamSearch({ workspace_id: \"test-ws\", project_number: 999, query: 'CM4 team', max_content_bytes: 200 })\nconst crossTeamLow = await mj.search.crossTeamSearch({ workspace_id: \"test-ws\", project_number: 999, query: 'CM4 team', max_content_bytes: 10 })\nconst crossTeamHigh = await mj.search.crossTeamSearch({ workspace_id: \"test-ws\", project_number: 999, query: 'CM4 team', max_content_bytes: 150001 })"
+      )
+      .replace(
+        /await mj\.search\.crossTeamSearch\(\{ (?!workspace_id:)/g,
+        'await mj.search.crossTeamSearch({ workspace_id: "test-ws", project_number: 999, '
+      )
+      .replace(
+        /await mj\.team\.teamGetEntryById\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/g,
+        'await mj.team.teamGetEntryById({\n  workspace_id: "test-ws",\n  project_number: 999,'
       );
     if (!fixedContent.includes('crossTeamLowRejected')) {
       fixedContent = fixedContent
@@ -154,11 +178,27 @@ export function applyCodemodeFixes4(file, fixedContent) {
       "const created = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM3 search archiving pagination test' })"
     );
   }
+  if (file === 'test-cm-team-admin-core.md') {
+    fixedContent = fixedContent
+      .replace(
+        /await mj\.team\.teamGetEntryById\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/g,
+        'await mj.team.teamGetEntryById({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        "update2.error?.includes('VERSION_CONFLICT')",
+        "(update2.code === 'VERSION_CONFLICT' || update2.error?.includes('Version conflict'))"
+      );
+  }
   if (file === 'test-cm-crud-part-1b.md') {
-    fixedContent = fixedContent.replace(
-      /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws", {1,2}content: 'CM3 update test' \}\)/,
-      "const created = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM3 update test' })"
-    );
+    fixedContent = fixedContent
+      .replace(
+        /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws", {1,2}content: 'CM3 update test' \}\)/,
+        "const created = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM3 update test' })"
+      )
+      .replace(
+        '- `create_entry` rejects invalid `type` and `significance_type` with structured errors',
+        '- `create_entry` auto-heals invalid `entry_type` and `significance_type` under default `agentHealing` (and rejects with `VALIDATION_ERROR` under `--no-agent-healing`)'
+      );
   }
   if (file === 'test-cm-crud-part-2a.md') {
     fixedContent = fixedContent.replace(
@@ -175,6 +215,10 @@ export function applyCodemodeFixes4(file, fixedContent) {
       .replace(
         /mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: "CM3 explicit context",/,
         'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "CM3 explicit context",'
+      )
+      .replace(
+        '- `create_entry` rejects invalid `type` and `significance_type` with structured errors',
+        '- `create_entry` auto-heals invalid `entry_type` and `significance_type` under default `agentHealing` (and rejects with `VALIDATION_ERROR` under `--no-agent-healing`)'
       );
   }
   if (file === 'test-cm-crud-advanced-part-1b.md') {
@@ -186,7 +230,21 @@ export function applyCodemodeFixes4(file, fixedContent) {
       .replace(
         /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws", {1,2}content: 'CM3 locking test' \}\)/,
         "const created = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM3 locking test' })"
+      )
+      .replace(
+        "update2.error?.includes('VERSION_CONFLICT')",
+        "(update2.code === 'VERSION_CONFLICT' || update2.error?.includes('Version conflict'))"
+      )
+      .replace(
+        '- `create_entry` rejects invalid `type` and `significance_type` with structured errors',
+        '- `create_entry` auto-heals invalid `entry_type` and `significance_type` under default `agentHealing` (and rejects with `VALIDATION_ERROR` under `--no-agent-healing`)'
       );
+  }
+  if (file === 'test-cm-crud-advanced-part-2.md') {
+    fixedContent = fixedContent.replace(
+      '- `create_entry` rejects invalid `type` and `significance_type` with structured errors',
+      '- `create_entry` auto-heals invalid `entry_type` and `significance_type` under default `agentHealing` (and rejects with `VALIDATION_ERROR` under `--no-agent-healing`)'
+    );
   }
   if (file === 'test-cm-workflows.md') {
     fixedContent = fixedContent

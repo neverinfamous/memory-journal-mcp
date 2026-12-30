@@ -33,12 +33,18 @@ const VALIDATE_CODE_CACHE = new Map<string, ValidationResult>()
 
 /**
  * Timer-free code validation against Code Mode security policies (allocates no rate-limit timers; caches default-config results in a bounded LRU map).
+ * @param healingEnabled - When `true` (default), prefixes blocked-pattern errors with `🛠️ AUTONOMOUS HEALING: `.
  */
 export function validateSandboxCode(
     code: string,
-    config?: SecurityConfig
+    config?: SecurityConfig,
+    healingEnabled = true
 ): ValidationResult {
     const resolvedConfig = config ?? CACHED_DEFAULT_SECURITY_CONFIG
+    const formatErrors = (rawErrors: readonly string[]): string[] =>
+        healingEnabled
+            ? rawErrors.map((e) => (e.startsWith('Code contains blocked pattern:') ? `🛠️ AUTONOMOUS HEALING: ${e}` : e))
+            : [...rawErrors]
     const useCache =
         (config === undefined ||
             (resolvedConfig.maxCodeLength === DEFAULT_MAX_CODE_LENGTH &&
@@ -51,7 +57,7 @@ export function validateSandboxCode(
             VALIDATE_CODE_CACHE.set(code, cached)
             return {
                 valid: cached.valid,
-                errors: [...cached.errors],
+                errors: formatErrors(cached.errors),
                 ...(cached.strippedCode !== undefined ? { strippedCode: cached.strippedCode } : {}),
             }
         }
@@ -91,28 +97,27 @@ export function validateSandboxCode(
                 } else if (pattern.source.includes('process')) {
                     hint = ' Process access is disabled in sandboxed Code Mode.'
                 }
-                errors.push(`🛠️ AUTONOMOUS HEALING: Code contains blocked pattern: ${pattern.source}.${hint}`)
+                errors.push(`Code contains blocked pattern: ${pattern.source}.${hint}`)
             }
         }
     }
 
-    const result: ValidationResult = {
-        valid: errors.length === 0,
-        errors,
-        strippedCode,
-    }
     if (useCache) {
         if (VALIDATE_CODE_CACHE.size >= MAX_VALIDATE_CODE_CACHE) {
             const oldestKey = VALIDATE_CODE_CACHE.keys().next().value
             if (oldestKey !== undefined) VALIDATE_CODE_CACHE.delete(oldestKey)
         }
         VALIDATE_CODE_CACHE.set(code, {
-            valid: result.valid,
-            errors: [...result.errors],
+            valid: errors.length === 0,
+            errors: [...errors],
             strippedCode,
         })
     }
-    return result
+    return {
+        valid: errors.length === 0,
+        errors: formatErrors(errors),
+        strippedCode,
+    }
 }
 
 const MAX_CODEMODE_RATE_LIMIT_ENTRIES = 10_000
@@ -144,9 +149,10 @@ export class CodeModeSecurityManager {
     /**
      * Validate code against all security policies.
      * Returns a ValidationResult with any violations found.
+     * @param healingEnabled - When `true` (default), prefixes blocked-pattern errors with `🛠️ AUTONOMOUS HEALING: `.
      */
-    validateCode(code: string): ValidationResult {
-        return validateSandboxCode(code, this.config)
+    validateCode(code: string, healingEnabled = true): ValidationResult {
+        return validateSandboxCode(code, this.config, healingEnabled)
     }
 
     /**

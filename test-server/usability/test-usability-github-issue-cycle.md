@@ -13,6 +13,7 @@ Use the following tools in this test pass:
 **Instructions:**
 
 - Pass `use_test_db: true` on every live tool call so `mj-production.db` remains untouched.
+- Bind isolated test scope with `workspace_id: "test-ws"` and `project_number: 999` on every tool call (never use `workspace_id: 'default'` or production project numbers).
 - Expect uncoercible/invalid inputs to return a structured `VALIDATION_ERROR` (`{ success: false, error, code, category, suggestion, recoverable }`) rather than unhandled exceptions.
 - Do not perfectly structure your initial calls. Act intuitively as an agent.
 - Try natural, ambiguous scripting (e.g., guessing property names, forgetting `await`, assuming incorrect return types like arrays instead of objects).
@@ -20,7 +21,7 @@ Use the following tools in this test pass:
 - Try to execute MCP Prompts as if they were tools to verify that the server heals this.
 - For mutation/destructive tools, call them without expected constraints (like omitting `expected_version`) to test optimistic concurrency and explicit traps.
 - Do not try to bypass the sandbox, simply test the API surface.
-- **Workspace & Project Binding**: When testing entry-creation tools, ensure you query `memory://agent-context/{+repo}` or pass `project_number` / `workspace_id` explicitly. Creating entries under `workspace_id: 'default'` is strictly prohibited.
+- **Workspace & Project Binding**: Pass `workspace_id: "test-ws"` and `project_number: 999` explicitly on every tool call. Creating entries under `workspace_id: 'default'` or production project numbers is strictly prohibited.
 - Note any errors, exceptions, or unexpected behavior.
 
 ## 2. Heal Phase
@@ -32,7 +33,6 @@ If you encounter any failures, data corruption, or lack of actionable error mess
 3. Locate the appropriate file in the codebase (e.g., schemas in `src/handlers/tools/schemas/` or `src/handlers/tools/[group]/schemas/`, proxies in `src/codemode/worker-api-proxy.ts`, or dispatch logic).
 4. Apply the permanent fix. Ensure that both strict validation schemas and MCP relaxed schemas are appropriately hardened.
 
-> **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.
 
 ## 3. Local Verification & Commit
 

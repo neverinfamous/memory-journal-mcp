@@ -341,7 +341,7 @@ function formatRpcExecutionError(err: unknown): Record<string, unknown> {
         success: false,
         error: err instanceof Error ? err.message : String(err),
         code: isValidation ? 'VALIDATION_ERROR' : 'EXECUTION_ERROR',
-        category: isValidation ? 'validation' : 'execution',
+        category: isValidation ? 'validation' : 'internal',
         recoverable: true,
     }
 }
@@ -433,7 +433,10 @@ export function buildWorkerApiProxyCore(
         rpcCall(group, method, args).catch(formatRpcExecutionError)
     const invokeRpc = (g: string, m: string, args: unknown[]): Promise<unknown> => {
         try {
-            if (!healingEnabled || interceptRpcArgs === undefined) {
+            if (!healingEnabled) {
+                return safeRpcCall(g, m, args)
+            }
+            if (interceptRpcArgs === undefined) {
                 return wrapPromise(safeRpcCall(g, m, args).then(wrapResult), m)
             }
             const canonicalMethod = METHOD_ALIASES[g]?.[m] ?? m
@@ -443,7 +446,10 @@ export function buildWorkerApiProxyCore(
             }
             return wrapPromise(safeRpcCall(g, m, intercept.args).then(wrapResult), m)
         } catch (err: unknown) {
-            return wrapPromise(Promise.resolve(wrapResult(formatRpcExecutionError(err))), m)
+            const formatted = formatRpcExecutionError(err)
+            return healingEnabled
+                ? wrapPromise(Promise.resolve(wrapResult(formatted)), m)
+                : Promise.resolve(formatted)
         }
     }
     const createMethodProxyFn = createMethodProxyFactory(schemas, invokeRpc)

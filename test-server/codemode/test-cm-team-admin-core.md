@@ -56,6 +56,7 @@ const badAutoIndex = await mj.team.teamUpdateEntry({
 })
 const verify = await mj.team.teamGetEntryById({
   workspace_id: "test-ws",
+  project_number: 999,
   entry_id: id,
 })
 if (!verify.success) return { success: false, error: verify.error }
@@ -68,7 +69,7 @@ const update2 = await mj.team.teamUpdateEntry({
   expected_version: v1 - 1, // deliberately stale (it incremented on previous update)
   content: 'CM4 locking update 2'
 })
-if (!update2.success && update2.error?.includes('VERSION_CONFLICT')) {
+if (!update2.success && (update2.code === 'VERSION_CONFLICT' || update2.error?.includes('Version conflict'))) {
   conflictCaught = true
 }
 // Merge tags
@@ -122,6 +123,7 @@ const archived = await mj.team.teamUpdateEntry({
 })
 const verifyArchived = await mj.team.teamGetEntryById({
   workspace_id: "test-ws",
+  project_number: 999,
   entry_id: toDelete.entry.id,
 })
 const isArchived = verifyArchived.entry?.isArchived === true

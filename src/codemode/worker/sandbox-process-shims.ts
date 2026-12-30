@@ -262,6 +262,9 @@ const FROZEN_SANDBOX_PROCESS_OBJECT: Record<string, unknown> = Object.freeze({
         exited: false,
         exitCode: code ?? 0,
         error: 'process.exit is disabled in the sandbox',
+        code: 'PERMISSION_DENIED',
+        category: 'permission',
+        recoverable: false,
     })),
     env: Object.freeze({}),
 })

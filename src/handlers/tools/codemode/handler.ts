@@ -405,7 +405,7 @@ async function executeCodeModeHandler(
         const finalIsDryRun = isDryRun || payloadRes.nestedFlags?.dryRun === true
         const finalUseTestDb = useTestDb || payloadRes.nestedFlags?.useTestDb === true
 
-        const validation = securityManager.validateCode(executionCode)
+        const validation = securityManager.validateCode(executionCode, healingEnabled)
         if (!validation.valid) return buildSecurityErrorResult(`Security validation failed: ${validation.errors.join(', ')}`)
 
         const sessionRes = await resolveCodeModeSessionContext(context, input)

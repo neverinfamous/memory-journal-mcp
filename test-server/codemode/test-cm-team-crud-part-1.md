@@ -81,24 +81,27 @@ const forcedFts = await mj.team.teamSearch({
 })
 const noArgs = await mj.team.teamSearch({ workspace_id: "test-ws", project_number: 999 })
 
-const crossTeam = await mj.search.crossTeamSearch({ query: 'CM4 team', max_content_bytes: 200 })
-const crossTeamLow = await mj.search.crossTeamSearch({ query: 'CM4 team', max_content_bytes: 10 })
-const crossTeamHigh = await mj.search.crossTeamSearch({ query: 'CM4 team', max_content_bytes: 150001 })
-const crossTeamSpecific = await mj.search.crossTeamSearch({ query: 'CM4 team', team_dbs: ['primary'] })
+const crossTeam = await mj.search.crossTeamSearch({ workspace_id: "test-ws", project_number: 999, query: 'CM4 team', max_content_bytes: 200 })
+const crossTeamLow = await mj.search.crossTeamSearch({ workspace_id: "test-ws", project_number: 999, query: 'CM4 team', max_content_bytes: 10 })
+const crossTeamHigh = await mj.search.crossTeamSearch({ workspace_id: "test-ws", project_number: 999, query: 'CM4 team', max_content_bytes: 150001 })
+const crossTeamSpecific = await mj.search.crossTeamSearch({ workspace_id: "test-ws", project_number: 999, query: 'CM4 team', team_dbs: ['primary'] })
 
 
 // New: get by ID, list tags
 const detail = await mj.team.teamGetEntryById({
   workspace_id: "test-ws",
+  project_number: 999,
   entry_id: created.entry.id,
 })
 const detailNoRels = await mj.team.teamGetEntryById({
   workspace_id: "test-ws",
+  project_number: 999,
   entry_id: created.entry.id,
   include_relationships: false,
 })
 const detailWithSession = await mj.team.teamGetEntryById({
   workspace_id: "test-ws",
+  project_number: 999,
   entry_id: created.entry.id,
   session_id: 'cm4-session-check',
 })

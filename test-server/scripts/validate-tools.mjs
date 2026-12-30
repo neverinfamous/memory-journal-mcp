@@ -6,6 +6,7 @@ import { checkEmptyDomainChecksAndReqParity } from './validate-domain-checks.mjs
 import {
     checkCodemodeTestWsProjectNumber,
     checkStandardTestWsProjectNumber,
+    checkUsabilityTestScopeAndHygiene,
 } from './validate-tools-scope.mjs'
 import { CODEMODE_NON_PREFIX_FILES } from './standardize/helpers.mjs'
 
@@ -328,6 +329,7 @@ const githubKanbanParamsOk = checkGithubKanbanWorkspaceParamDrift()
 const successCriteriaOk = checkEmptySuccessCriteria()
 const codemodeTestWsProjectOk = checkCodemodeTestWsProjectNumber(trackFiles, extractParenBody)
 const standardTestWsProjectOk = checkStandardTestWsProjectNumber(trackFiles, extractParenBody)
+const usabilityScopeAndHygieneOk = checkUsabilityTestScopeAndHygiene(projectDir, trackFiles)
 const placeholderStubRowsOk = checkPlaceholderStubRows()
 const domainChecksAndReqOk = checkEmptyDomainChecksAndReqParity(
     projectDir,
@@ -381,7 +383,7 @@ const hasFailure =
     coverageMismatch ||
     !standardWorkflowOk || !codemodeWorkflowOk || !usabilityWorkflowOk ||
     !githubKanbanParamsOk || !successCriteriaOk || !codemodeTestWsProjectOk ||
-    !standardTestWsProjectOk || !placeholderStubRowsOk || !domainChecksAndReqOk ||
+    !standardTestWsProjectOk || !usabilityScopeAndHygieneOk || !placeholderStubRowsOk || !domainChecksAndReqOk ||
     !toolMapNoDupesOk
 if (hasFailure) process.exit(1)
 

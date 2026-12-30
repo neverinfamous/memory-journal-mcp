@@ -13,6 +13,7 @@ Use the following tools in this test pass:
 **Instructions:**
 
 - Pass `use_test_db: true` on every live tool call so `mj-production.db` remains untouched.
+- Bind isolated test scope with `workspace_id: "test-ws"` and `project_number: 999` on every tool call (never use `workspace_id: 'default'` or production project numbers).
 - Expect uncoercible/invalid inputs to return a structured `VALIDATION_ERROR` (`{ success: false, error, code, category, suggestion, recoverable }`) rather than unhandled exceptions.
 - Do not perfectly structure your initial calls. Act intuitively as an agent.
 - Try natural, ambiguous scripting (e.g., guessing property names, forgetting `await`, assuming incorrect return types like arrays instead of objects).
@@ -31,7 +32,6 @@ If you encounter any failures, data corruption, or lack of actionable error mess
 3. Locate the appropriate file in the codebase (e.g., schemas in `src/handlers/tools/schemas/` or `src/handlers/tools/[group]/schemas/`, proxies in `src/codemode/worker-api-proxy.ts`, or dispatch logic).
 4. Apply the permanent fix. Ensure that both strict validation schemas and MCP relaxed schemas are appropriately hardened.
 
-> **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.
 
 ## 3. Local Verification & Commit
 

@@ -14,6 +14,7 @@ Use the following tools in this test pass:
 
 - Expect uncoercible/invalid inputs to return a structured `VALIDATION_ERROR` (`{ success: false, error, code, category, suggestion, recoverable }`) rather than unhandled exceptions.
 - Pass `use_test_db: true` on every live tool call so `mj-production.db` remains untouched.
+- Bind isolated test scope with `workspace_id: "test-ws"` and `project_number: 999` on every tool call (never use `workspace_id: 'default'` or production project numbers).
 - Do not perfectly structure your initial calls. Act intuitively as an agent.
 - Explicitly test alias mappings and case drift: camelCase/alias keys (`auditKind`, `headSha`, `passCount`, `scopePaths`, `openCounts`, `fixedCounts`, `entryId`, `workspaceId`, `projectNumber`, `model_id`/`modelId`, `auditedAt`, `medium` → `moderate`) on direct MCP calls, plus `scope`, `repo`, `repo_name`, and lowercase/underscore `audit_kind` normalization (which are healed on default direct MCP calls too via `staleness-repo-interceptions.ts` / `audit-trust-schemas.ts`), while short aliases (`kind`, `sha`, `commit`, `passes`) — or all healed aliases when `--no-agent-healing` is active — are expected to be rejected on direct MCP `.strict()` calls.
 - Probe monotonic outcome violations (`outcome: "converged"` with `pass_count: 1` or open findings; `outcome: "findings_open"` with zero open findings), cross-workspace/deleted `entry_id` references, `model` control-char/`>128`-char rejections, `get_audit_trust` `scope_paths` vs `paths`, and unsafe `scope_paths`/`paths` (`..`, UNC, ADS `:`, leading `/`).
@@ -30,7 +31,6 @@ If you encounter any failures, data corruption, or lack of actionable error mess
 3. Locate the appropriate file in the codebase (e.g., schemas in `src/handlers/tools/audit-trust-schemas.ts`, proxies in `src/codemode/`, or dispatch logic).
 4. Apply the permanent fix. Ensure that both strict validation schemas and MCP relaxed schemas are appropriately hardened.
 
-> **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.
 
 ## 3. Local Verification & Commit
 

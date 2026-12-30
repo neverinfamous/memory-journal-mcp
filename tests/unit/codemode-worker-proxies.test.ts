@@ -360,6 +360,9 @@ describe('Code Mode Worker Proxies & Globals', () => {
             exited: false,
             exitCode: 0,
             error: 'process.exit is disabled in the sandbox',
+            code: 'PERMISSION_DENIED',
+            category: 'permission',
+            recoverable: false,
         })
     })
 

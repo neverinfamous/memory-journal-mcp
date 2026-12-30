@@ -110,16 +110,28 @@ export function standardizeUsabilityPrompts(ctx) {
           '- Pass `use_test_db: true` on every live tool call so `mj-production.db` remains untouched.'
         );
       }
+      if (!updatedContent.includes('Bind isolated test scope with `workspace_id: "test-ws"` and `project_number: 999`')) {
+        additions.push(
+          '- Bind isolated test scope with `workspace_id: "test-ws"` and `project_number: 999` on every tool call (never use `workspace_id: \'default\'` or production project numbers).'
+        );
+      }
       if (!updatedContent.includes('VALIDATION_ERROR')) {
         additions.push(
           '- Expect uncoercible/invalid inputs to return a structured `VALIDATION_ERROR` (`{ success: false, error, code, category, suggestion, recoverable }`) rather than unhandled exceptions.'
         );
       }
       if (additions.length > 0) {
-        updatedContent = updatedContent.replace(
-          /\*\*Instructions:\*\*(\r?\n\r?\n)/,
-          `**Instructions:**$1${additions.join(eol)}${eol}`
-        );
+        if (updatedContent.includes('- Pass `use_test_db: true` on every live tool call so `mj-production.db` remains untouched.')) {
+          updatedContent = updatedContent.replace(
+            '- Pass `use_test_db: true` on every live tool call so `mj-production.db` remains untouched.',
+            `- Pass \`use_test_db: true\` on every live tool call so \`mj-production.db\` remains untouched.${eol}${additions.join(eol)}`
+          );
+        } else {
+          updatedContent = updatedContent.replace(
+            /\*\*Instructions:\*\*(\r?\n\r?\n)/,
+            `**Instructions:**$1${additions.join(eol)}${eol}`
+          );
+        }
       }
     }
     if (!file.startsWith('test-usability-github-')) {
@@ -134,6 +146,10 @@ export function standardizeUsabilityPrompts(ctx) {
         `> [!IMPORTANT]${eol}> **GitHub UI Cleanup Reminder:** Whenever \`create_github_project\` creates a disposable GitHub test project during fuzzing, record its \`title\`, \`#projectNumber\`, and \`url\`, and explicitly remind the user in your final report to delete the test project(s) in the GitHub UI.${eol}${eol}**Instructions:**`
       );
     }
+    updatedContent = updatedContent.replace(
+      /- \*\*Workspace & Project Binding\*\*: When testing entry-creation tools, ensure you query `memory:\/\/agent-context\/\{\+repo\}` or pass `project_number` \/ `workspace_id` explicitly\. Creating entries under `workspace_id: 'default'` is strictly prohibited\./g,
+      '- **Workspace & Project Binding**: Pass `workspace_id: "test-ws"` and `project_number: 999` explicitly on every tool call. Creating entries under `workspace_id: \'default\'` or production project numbers is strictly prohibited.'
+    );
     if (
       (file === 'test-usability-team-mutations-part1.md' ||
         file === 'test-usability-admin-batch-part1.md' ||
@@ -145,7 +161,7 @@ export function standardizeUsabilityPrompts(ctx) {
     ) {
       updatedContent = updatedContent.replace(
         '- Note any errors, exceptions, or unexpected behavior.',
-        `- **Workspace & Project Binding**: When testing entry-creation tools, ensure you query \`memory://agent-context/{+repo}\` or pass \`project_number\` / \`workspace_id\` explicitly. Creating entries under \`workspace_id: 'default'\` is strictly prohibited.${eol}- Note any errors, exceptions, or unexpected behavior.`
+        `- **Workspace & Project Binding**: Pass \`workspace_id: "test-ws"\` and \`project_number: 999\` explicitly on every tool call. Creating entries under \`workspace_id: 'default'\` or production project numbers is strictly prohibited.${eol}- Note any errors, exceptions, or unexpected behavior.`
       );
     }
     if (

@@ -368,7 +368,8 @@ function unwrapRpcPayloadArgs(payload: Omit<RpcRequest, 'id'>): Omit<RpcRequest,
 
 export function createExecutionRpcBridge(
     port: MessagePort,
-    executionLifecycle?: ExecutionLifecycleState
+    executionLifecycle?: ExecutionLifecycleState,
+    healingEnabled = true
 ): ExecutionRpcBridge {
     let closed = false
     let rpcIdCounter = 0
@@ -404,9 +405,10 @@ export function createExecutionRpcBridge(
                 return
             }
             if (pendingRpcRequests.size >= MAX_CONCURRENT_RPC_CALLS) {
+                const prefix = healingEnabled ? '🛠️ AUTONOMOUS HEALING: ' : ''
                 reject(
                     new Error(
-                        `🛠️ AUTONOMOUS HEALING: Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests. Chunk Promise.all batches to <= 16 concurrent mj.* calls (or iterate sequentially).`
+                        `${prefix}Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests. Chunk Promise.all batches to <= 16 concurrent mj.* calls (or iterate sequentially).`
                     )
                 )
                 return

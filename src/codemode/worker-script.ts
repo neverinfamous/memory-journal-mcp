@@ -361,7 +361,7 @@ async function handleExecuteMessage(msg: ExecuteWorkerMessage): Promise<void> {
         postCloseActivity: false,
         childCleanups: new Set<() => void>(),
     }
-    const bridge = createExecutionRpcBridge(newRpcPort, executionLifecycle)
+    const bridge = createExecutionRpcBridge(newRpcPort, executionLifecycle, msg.healingEnabled !== false)
     activeExecutionId = id
     resultSent = false
     activeAbortCleanup = (reason: string): void => {

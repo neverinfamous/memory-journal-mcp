@@ -28,7 +28,6 @@ Test core CRUD operations through the Code Mode mj.* API bridge (Advanced cases)
 
 ### 20.16 Sandbox Wrapper Pattern & Auto-Injection
 
-> **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.
 
 ```javascript
 // Test code:
@@ -174,7 +173,7 @@ After testing, remove test entries created during Phase 20 using `mj_execute_cod
 
 - `create_entry` persists all optional fields (PR, workflow, project) via Code Mode
 - `create_entry` with `share_with_team: true` creates entry with `sharedWithTeam` and `author`
-- `create_entry` rejects invalid `type` and `significance_type` with structured errors
+- `create_entry` auto-heals invalid `entry_type` and `significance_type` under default `agentHealing` (and rejects with `VALIDATION_ERROR` under `--no-agent-healing`)
 - `create_entry` rejects empty content with structured error
 - `create_entry` with `project_owner` persists the field
 - `create_entry` with `auto_context: false` creates entry without auto-generated context
