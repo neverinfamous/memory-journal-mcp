@@ -50,13 +50,15 @@ function escapeRegExp(value) {
     return value.replace(REGEX_META_RE, '\\$&')
 }
 
-// [INVARIANT] Prevents substring-matched phantom tool-map.json entries in codemode/standard suites.
+const PREREQUISITES_BLOCK_RE = /\*\*Prerequisites:\*\*[\s\S]*?(?=\r?\n---)/
+
+// [INVARIANT] Prevents substring-matched phantom tool-map.json entries in codemode/standard suites (excludes **Prerequisites:** boilerplate).
 function checkToolMapWordBoundaryParity(loadedByTrack, toolMap) {
     if (!toolMap) return true
     const contentByFile = Object.create(null)
     for (const track of ['codemode', 'standard']) {
         for (const { file, content } of loadedByTrack[track] ?? []) {
-            contentByFile[file] = content
+            contentByFile[file] = content.replace(PREREQUISITES_BLOCK_RE, '')
         }
     }
     const phantomMappings = []
@@ -178,7 +180,7 @@ function checkCodemodeCoordinatorRanges(projectDir, codemodeEntries) {
  * `test-server/codemode/coordinator-workflow.md` part ranges are contiguous and
  * match on-disk codemode test files (via `checkCodemodeCoordinatorRanges`), and that
  * every non-allowlisted `toolMap` codemode/standard mapping (`ALIAS_ONLY_TOOL_MAP_ALLOWLIST`)
- * references the tool on a word boundary (via `checkToolMapWordBoundaryParity`).
+ * references the tool on a word boundary outside its `**Prerequisites:**` boilerplate (via `checkToolMapWordBoundaryParity`).
  * Accepts an optional preloaded `trackFiles` map (`track -> [{ file, content }]`) to avoid redundant disk reads.
  */
 export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolMap, toolToGroup) {

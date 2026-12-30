@@ -428,7 +428,7 @@ function resolveSessionWorkspaceAndProjectPair(
         return { projectId, numericProjectId, workspaceId, explicitProject }
     } catch (err) {
         if (err instanceof ValidationError) {
-            const msg = getRequestContext()?.agentHealing !== false && !err.message.startsWith('🛠️ AUTONOMOUS HEALING:')
+            const msg = context.config?.agentHealing !== false && getRequestContext()?.agentHealing !== false && !err.message.startsWith('🛠️ AUTONOMOUS HEALING:')
                 ? `🛠️ AUTONOMOUS HEALING: ${err.message}` : err.message
             throw new ValidationError(msg, { ...err.details, suggestion: "Align workspace_id with project_number, or for cross-workspace moves pass workspace_id: '*' and omit top-level project_number (pass target_workspace_id on the inner updateEntry call)." })
         }

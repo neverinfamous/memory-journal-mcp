@@ -49,17 +49,20 @@ const addBad = await mj.team.teamAddToVectorIndex({
 
 const search = await mj.team.teamSemanticSearch({
   workspace_id: "test-ws",
+  project_number: 999,
   query: 'standup',
 })
 let relatedById = { entries: [] }
 if (recent.success && recent.entries && recent.entries.length > 0) {
   relatedById = await mj.team.teamSemanticSearch({
     workspace_id: "test-ws",
+    project_number: 999,
     entry_id: recent.entries[0].id,
   })
 }
 const strict = await mj.team.teamSemanticSearch({
   workspace_id: "test-ws",
+  project_number: 999,
   query: 'standup',
   similarity_threshold: 0.5,
 })
@@ -106,5 +109,5 @@ return {
 
 ## Success Criteria
 
-- Cross-team search works
-- Team analytics works
+- Team vector index rebuild, stats, add, and semantic search work (`team_rebuild_vector_index`, `team_get_vector_index_stats`, `team_add_to_vector_index`, `team_semantic_search`)
+- Cross-project insights work (`team_get_cross_project_insights`)

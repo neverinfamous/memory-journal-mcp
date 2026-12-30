@@ -334,19 +334,23 @@ function stringifyContextTarget(target: Record<string, unknown>): string {
 }
 
 function createContextGetFn(
-    target: Record<string, unknown>
+    target: Record<string, unknown>,
+    healingEnabled: boolean
 ): (key?: string) => Promise<unknown> {
+    const maybeWrap = (value: unknown): unknown => (healingEnabled ? wrapResult(value) : value)
     return (key?: string) => {
         if (typeof key !== 'string') {
-            return Promise.resolve(wrapResult(target))
+            return Promise.resolve(maybeWrap(target))
         }
-        const snakeKey = toSnakeCaseKey(key)
-        if (Object.hasOwn(target, key)) return Promise.resolve(wrapResult(target[key]))
-        if (snakeKey !== key && Object.hasOwn(target, snakeKey)) {
-            return Promise.resolve(wrapResult(target[snakeKey]))
+        if (Object.hasOwn(target, key)) return Promise.resolve(maybeWrap(target[key]))
+        if (healingEnabled) {
+            const snakeKey = toSnakeCaseKey(key)
+            if (snakeKey !== key && Object.hasOwn(target, snakeKey)) {
+                return Promise.resolve(wrapResult(target[snakeKey]))
+            }
         }
         return Promise.resolve(
-            wrapResult({
+            maybeWrap({
                 success: false,
                 error: `Context key '${sanitizeValidationToken(key)}' was not found`,
                 code: 'RESOURCE_NOT_FOUND',
@@ -385,13 +389,13 @@ function resolveContextProxyProp(
     }
     if (prop === 'toString') return () => stringifyContextTarget(target)
     if (prop === 'toJSON') return () => target
-    if (prop === 'get') return createContextGetFn(target)
+    if (prop === 'get') return createContextGetFn(target, healingEnabled)
     if (!healingEnabled) return undefined
     if (prop === 'getContext' || prop === 'get_context') {
-        return createContextGetFn(target)
+        return createContextGetFn(target, true)
     }
-    // [INVARIANT]: Outer MCP parameter normalization converts camelCase keys inside `context`
-    // into snake_case; fall back transparently so `context.myKey` resolves `target.my_key`.
+    // [INVARIANT]: When healingEnabled is true, fall back from camelCase to snake_case keys
+    // so `context.myKey` resolves `target.my_key` after outer MCP parameter normalization.
     const snakeProp = toSnakeCaseKey(prop)
     if (snakeProp !== prop && Object.hasOwn(target, snakeProp)) {
         return target[snakeProp]

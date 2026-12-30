@@ -277,18 +277,15 @@ function createGroupNamespaceProxy(ctx: GroupProxyContext, meta: CachedGroupMeta
             return targetDesc
         },
         apply(_target, _thisArg, _args: unknown[]): Promise<unknown> {
-            return wrapPromise(
-                Promise.resolve(
-                    wrapResult({
-                        success: false,
-                        error: `Group '${group}' is a tool namespace, not a function. Available methods in '${group}': ${frozenMethods.join(', ')}.`,
-                        code: 'VALIDATION_ERROR',
-                        category: 'validation',
-                        recoverable: true,
-                    })
-                ),
-                group
-            )
+            const errPayload = {
+                success: false,
+                error: `Group '${group}' is a tool namespace, not a function. Available methods in '${group}': ${frozenMethods.join(', ')}.`,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: true,
+            }
+            if (!ctx.healingEnabled) return Promise.resolve(errPayload)
+            return wrapPromise(Promise.resolve(wrapResult(errPayload)), group)
         },
         get(target: object, prop: string | symbol): unknown {
             if (prop === LAZY_GROUP_METHOD_NAMES) return frozenMethods

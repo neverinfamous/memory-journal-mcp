@@ -7,6 +7,10 @@ import { EventEmitter } from 'node:events'
 import type { MessagePort } from 'node:worker_threads'
 import { validateSandboxCode } from '../../src/codemode/security.js'
 import { buildWorkerApiProxyCore } from '../../src/codemode/worker/worker-api-proxy-core.js'
+import { createContextProxy } from '../../src/codemode/worker/namespace-shims.js'
+import { resolveCodeModeSessionContext } from '../../src/handlers/tools/codemode/session-context.js'
+import type { ToolContext } from '../../src/handlers/tools/types.js'
+import { ValidationError } from '../../src/types/errors.js'
 import {
     createExecutionRpcBridge,
     MAX_CONCURRENT_RPC_CALLS,
@@ -265,5 +269,115 @@ describe('dynamic-audit --no-agent-healing & canonical ErrorCategory parity', ()
 
         const explicitHealedError = await makeOverflowTest(true)
         expect(explicitHealedError).toContain('AUTONOMOUS HEALING:')
+    })
+
+    it('gates context.get camelCase healing and wrapResult on healingEnabled', async () => {
+        const unhealedCtx = createContextProxy({ my_key: { id: 1 } }, false, false) as {
+            get: (key?: string) => Promise<Record<string, unknown>>
+        }
+        const hit = await unhealedCtx.get('my_key')
+        expect(hit).toEqual({ id: 1 })
+        // wrapResult synthesizes `.result` on wrapped objects; undefined proves no proxy wrapping.
+        expect(hit['result']).toBeUndefined()
+
+        const missCamel = await unhealedCtx.get('myKey')
+        expect(missCamel['success']).toBe(false)
+        expect(missCamel['code']).toBe('RESOURCE_NOT_FOUND')
+        expect(missCamel['category']).toBe('resource')
+        expect(String(missCamel['error'])).not.toMatch(/^\[RESOURCE_NOT_FOUND\] /)
+        expect(missCamel['entries']).toBeUndefined()
+
+        const rawTarget = await unhealedCtx.get()
+        expect(rawTarget).toEqual({ my_key: { id: 1 } })
+        expect(rawTarget['result']).toBeUndefined()
+
+        const healedCtx = createContextProxy({ my_key: { id: 1 } }, false, true) as {
+            get: (key?: string) => Promise<Record<string, unknown>>
+        }
+        const healedHit = await healedCtx.get('myKey')
+        expect(healedHit).toEqual({ id: 1 })
+        expect(healedHit['result']).toBeDefined()
+    })
+
+    it('gates group namespace apply trap wrapPromise/wrapResult on healingEnabled', async () => {
+        const unhealedApi = buildWorkerApiProxyCore(
+            vi.fn(),
+            { core: ['getEntryById'] },
+            undefined,
+            false,
+            {},
+            false,
+            false
+        )
+        const unhealedCore = unhealedApi['core'] as unknown as () => Promise<Record<string, unknown>>
+        const pendingUnhealed = unhealedCore()
+        expect(pendingUnhealed).toBeInstanceOf(Promise)
+        expect(
+            (pendingUnhealed as unknown as Record<string, unknown>)['nonExistentMethod']
+        ).toBeUndefined()
+        const unhealedRes = await pendingUnhealed
+        expect(unhealedRes['success']).toBe(false)
+        expect(unhealedRes['code']).toBe('VALIDATION_ERROR')
+        expect(unhealedRes['category']).toBe('validation')
+        expect(unhealedRes['recoverable']).toBe(true)
+        expect(unhealedRes['entries']).toBeUndefined()
+
+        const healedApi = buildWorkerApiProxyCore(
+            vi.fn(),
+            { core: ['getEntryById'] },
+            undefined,
+            false,
+            {},
+            false,
+            true
+        )
+        const healedCore = healedApi['core'] as unknown as () => Promise<Record<string, unknown>>
+        const pendingHealed = healedCore()
+        expect(() => {
+            void (pendingHealed as unknown as Record<string, unknown>)['nonExistentMethod']
+        }).toThrow(/AUTONOMOUS HEALING:/)
+        const healedRes = await pendingHealed
+        expect(healedRes['success']).toBe(false)
+        expect(() => {
+            void healedRes['entries']
+        }).toThrow(/tool namespace, not a function/)
+    })
+
+    it('omits AUTONOMOUS HEALING banner in session-context when context.config.agentHealing is false', async () => {
+        const baseRegistry = {
+            'alpha-ws': { project_number: 1, path: '/tmp/alpha' },
+            'beta-ws': { project_number: 2, path: '/tmp/beta' },
+        }
+        const unhealedErr = await resolveCodeModeSessionContext(
+            {
+                config: {
+                    agentHealing: false,
+                    projectRegistry: baseRegistry,
+                },
+            } as unknown as ToolContext,
+            {
+                code: 'return 1',
+                workspace_id: 'alpha-ws',
+                project_number: 2,
+            }
+        ).catch((err: unknown) => err)
+        expect(unhealedErr).toBeInstanceOf(ValidationError)
+        expect((unhealedErr as Error).message).not.toContain('AUTONOMOUS HEALING:')
+
+        const healedErr = await resolveCodeModeSessionContext(
+            {
+                config: {
+                    agentHealing: true,
+                    projectRegistry: baseRegistry,
+                },
+            } as unknown as ToolContext,
+            {
+                code: 'return 1',
+                workspace_id: 'alpha-ws',
+                project_number: 2,
+            }
+        ).catch((err: unknown) => err)
+        expect(healedErr).toBeInstanceOf(ValidationError)
+        expect((healedErr as Error).message).toContain('AUTONOMOUS HEALING:')
     })
 })

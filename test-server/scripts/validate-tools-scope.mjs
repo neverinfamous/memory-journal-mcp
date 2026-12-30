@@ -4,6 +4,7 @@ import { splitMarkdownTableRow } from './standardize/helpers.mjs'
 
 const TEST_WS_SCOPE_SKIP_FILES = new Set([
     'test-cm-readonly.md',
+    'test-cm-team-vector-errors-part-2.md',
 ])
 
 const TEST_WS_WRITE_CALL_RE =
@@ -30,7 +31,6 @@ export function checkCodemodeTestWsProjectNumber(trackFiles, extractParenBody) {
     for (const { file, content } of trackFiles.get('codemode')) {
         if (
             file.includes('error-matrix') ||
-            file.includes('-errors-') ||
             TEST_WS_SCOPE_SKIP_FILES.has(file)
         ) {
             continue

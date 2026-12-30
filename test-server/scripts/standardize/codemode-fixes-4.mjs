@@ -296,9 +296,24 @@ export function applyCodemodeFixes4(file, fixedContent) {
     );
   }
   if (file === 'test-cm-team-vector-errors-part-1.md') {
+    fixedContent = fixedContent
+      .replace(
+        'const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 1 })',
+        'const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 1 })'
+      )
+      .replace(
+        /mj\.team\.teamSemanticSearch\(\{\r?\n( +)workspace_id: "test-ws",(?!\r?\n +project_number:)/g,
+        'mj.team.teamSemanticSearch({\n$1workspace_id: "test-ws",\n$1project_number: 999,'
+      )
+      .replace(
+        /## Success Criteria\r?\n\r?\n- Cross-team search works\r?\n- Team analytics works/,
+        '## Success Criteria\n\n- Team vector index rebuild, stats, add, and semantic search work (`team_rebuild_vector_index`, `team_get_vector_index_stats`, `team_add_to_vector_index`, `team_semantic_search`)\n- Cross-project insights work (`team_get_cross_project_insights`)'
+      );
+  }
+  if (file === 'test-cm-io.md') {
     fixedContent = fixedContent.replace(
-      'const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 1 })',
-      'const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 1 })'
+      'inside Code Mode namespace `mj.io.*`), Phase 26',
+      'inside Code Mode namespace `mj.io.*` via `mj_execute_code`), Phase 26'
     );
   }
   return fixedContent;
