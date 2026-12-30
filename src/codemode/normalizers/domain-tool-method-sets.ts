@@ -1,5 +1,6 @@
 /**
- * Hoisted method-name lookup sets for `domain-tool-interceptions.ts` (O(1) dispatch).
+ * Hoisted method-name lookup sets shared across `domain-tool-interceptions.ts`,
+ * `analytics-interceptions.ts`, and `link-recent-tag-interceptions.ts` (O(1) dispatch).
  */
 
 export const CONFIG_METHODS: ReadonlySet<string> = new Set([

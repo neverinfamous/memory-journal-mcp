@@ -212,11 +212,11 @@ export interface RpcRequest {
     method: string
     /** Arguments to pass to the method */
     args: unknown[]
-    /** Enforced read-only constraint propagated from nested sandbox execution */
+    /** Enforced read-only constraint propagated from top-level or nested sandbox execution */
     readonly?: boolean
-    /** Enforced dry-run constraint propagated from nested sandbox execution */
+    /** Enforced dry-run constraint propagated from top-level or nested sandbox execution */
     dryRun?: boolean
-    /** Enforced test-database isolation propagated from nested sandbox execution */
+    /** Enforced test-database isolation propagated from top-level or nested sandbox execution */
     useTestDb?: boolean
     /** Narrowed workspace scope propagated from nested sandbox execution */
     workspaceId?: string

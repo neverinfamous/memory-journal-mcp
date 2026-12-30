@@ -176,6 +176,7 @@ function appendFacetTagFilters(
 
 /**
  * Appends the optional attribute/tag/date filter conditions for getSearchFacets.
+ * [INVARIANT] Non-empty `options.tags` emits `LOWER(t.name) IN (...)` requiring an outer `tags t` join; callers without `t` must pass `tags: undefined`.
  */
 export function appendFacetFilterConditions(
     conditions: string[],

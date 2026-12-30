@@ -287,7 +287,7 @@ export function getTeamIoTools(context: ToolContext): ToolDefinition[] {
             title: 'Team Import from Markdown',
             description:
                 'Import frontmattered Markdown files (.md) into the team journal. ' +
-                'Author is set from authenticated user identity, falling back to TEAM_AUTHOR env or git config. ' +
+                'Author is set from authenticated user identity, falling back to TEAM_AUTHOR env (or OS username when RBAC is active). ' +
                 'Use dry_run: true to preview without writing.',
             group: 'team',
             inputSchema: TeamImportMarkdownSchemaMcp,

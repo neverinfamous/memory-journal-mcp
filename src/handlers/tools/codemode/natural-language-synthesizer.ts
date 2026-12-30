@@ -1,6 +1,6 @@
 /**
  * Natural-language / flat entry payload synthesis for Code Mode.
- * [BOUNDARY] Bails out on valid JS, SQL without explicit content/body, structured discriminators, and `source` DB selector keys.
+ * [BOUNDARY] Bails out on valid JS, SQL without explicit content/body, and structured discriminators; excludes `source` DB selector values (`'personal'`/`'team'`) from explicit-JS bailout.
  * [INVARIANT] Interpolates synthesized payload values exclusively via `safeJsonForJs`.
  */
 

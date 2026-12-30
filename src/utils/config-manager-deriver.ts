@@ -103,6 +103,7 @@ function partitionCliRegistry(
     }
 }
 
+// [INVARIANT] Layer precedence: runtimeVisibleRegistry > survivingVisibleCli > disk > hiddenCli; keeping hiddenCli below disk prevents out-of-sandbox CLI entries from shadowing in-sandbox entries while retaining them for conflict detection.
 function mergeRegistryLayers(
     state: ConfigState,
     isNetwork: boolean

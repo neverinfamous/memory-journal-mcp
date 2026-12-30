@@ -288,8 +288,8 @@ export function getCoreTools(context: ToolContext): ToolDefinition[] {
                 'Update an existing journal entry. When updating content, preserve the ' +
                 'existing markdown structure (## section headers). Do NOT restructure or ' +
                 'add new top-level sections unless explicitly requested. ' +
-                'Pass null to clear a metadata field. Supports content, type, tags, and ' +
-                '11 metadata fields including significance, project, issue, PR, and workflow.',
+                'Pass null to clear nullable metadata fields. Supports content, type, tags, and ' +
+                'metadata fields including significance, project, issue, PR, workflow, archive state, auto_context, scores, session_id, workspace move, and anchors.',
             group: 'admin',
             inputSchema: UpdateEntrySchemaMcp,
             outputSchema: UpdateEntryOutputSchema,

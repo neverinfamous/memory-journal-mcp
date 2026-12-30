@@ -251,6 +251,7 @@ export function coerceNumericStringIds(
                     `project_number '${sanitizeValidationToken(strVal)}' is not a canonical positive integer`,
                 )
             }
+            // [INVARIANT] Temporarily delete obj[key] so applyProjectNameAlias does not treat the raw string as a conflicting project_number; restore on failure.
             const preserved = obj[key]
             Reflect.deleteProperty(obj, key)
             const aliasRes = applyProjectNameAlias(
@@ -299,6 +300,7 @@ function hasAnyKey(obj: Record<string, unknown>, keys: ReadonlySet<string>): boo
     return false
 }
 
+// [INVARIANT] Preserve conflicting alias keys (obj[dst] !== obj[src]) so downstream .strict() Zod schemas fail closed (same contract in renameScoreAliases).
 function renameSimpleFieldAliases(obj: Record<string, unknown>, methodName?: string): void {
     if (!hasAnyKey(obj, SIMPLE_ALIAS_KEYS)) return
     const isAuditLog = methodName !== undefined && AUDIT_LOG_USER_METHODS.has(methodName)

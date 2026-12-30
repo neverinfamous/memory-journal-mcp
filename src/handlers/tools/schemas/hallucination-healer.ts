@@ -353,6 +353,7 @@ export function healAgentHallucinations(val: unknown): unknown {
         }
     }
 
+    // [INVARIANT] Stage order matters: anchors/metadata/tags/entry_type healing precede synthesizeFallbackAnchorContent and healSessionSummaryPayload; healWorkspaceAndProjectContext runs last.
     if (healTitleAndAutoContext(obj)) modified = true
     if (healRelationshipFields(obj)) modified = true
     if (healAnchorsField(obj)) modified = true

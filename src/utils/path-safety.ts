@@ -120,7 +120,7 @@ export function buildAllowedRootsCacheKey(rawRoots: readonly string[]): string {
 export function getCachedAllowedRoots(cacheKey: string, now = Date.now()): readonly string[] | undefined {
     const cached = allowedRootsCache.get(cacheKey)
     if (cached === undefined) return undefined
-    if (cached.expiresAt > now) {
+    if (cached.expiresAt > now && cached.expiresAt - now <= ALLOWED_ROOTS_CACHE_TTL_MS) {
         allowedRootsCache.delete(cacheKey)
         allowedRootsCache.set(cacheKey, cached)
         return cached.roots
@@ -133,7 +133,7 @@ export function setCachedAllowedRoots(cacheKey: string, roots: string[], now = D
     allowedRootsCache.delete(cacheKey)
     if (allowedRootsCache.size >= ALLOWED_ROOTS_CACHE_MAX) {
         for (const [k, v] of allowedRootsCache) {
-            if (v.expiresAt <= now) allowedRootsCache.delete(k)
+            if (v.expiresAt <= now || v.expiresAt - now > ALLOWED_ROOTS_CACHE_TTL_MS) allowedRootsCache.delete(k)
         }
         while (allowedRootsCache.size >= ALLOWED_ROOTS_CACHE_MAX) {
             const oldestKey = allowedRootsCache.keys().next().value

@@ -71,7 +71,8 @@ export class AuthorizationServerDiscovery {
      * @throws ConfigurationError | AuthServerDiscoveryError if URL/DNS validation or metadata discovery fails
      */
     async discover(): Promise<AuthorizationServerMetadata> {
-        if (this.cachedMetadata && Date.now() < this.cacheExpiry) {
+        const now = Date.now()
+        if (this.cachedMetadata && now < this.cacheExpiry && this.cacheExpiry - now <= this.cacheTtl * 1000) {
             if (logger.isLevelEnabled('debug')) {
                 logger.debug('Using cached authorization server metadata', {
                     module: 'AUTH',
@@ -287,7 +288,8 @@ export class AuthorizationServerDiscovery {
     }
 
     isCacheValid(): boolean {
-        return this.cachedMetadata !== null && Date.now() < this.cacheExpiry
+        const now = Date.now()
+        return this.cachedMetadata !== null && now < this.cacheExpiry && this.cacheExpiry - now <= this.cacheTtl * 1000
     }
 
     getAuthServerUrl(): string {

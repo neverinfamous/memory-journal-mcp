@@ -239,7 +239,7 @@ const MAX_HTML_COMMENT_PASSES = 8
 
 /**
  * [INVARIANT] The result never contains `<!--`. A single pass can reassemble an opener from
- * the text around a removed comment (`<!<!---->-->` -> `<!-->`), so passes repeat until none
+ * the text around a removed comment (`<<!---->!-->` -> `<!-->`), so passes repeat until none
  * remain; each pass strictly shrinks the input (capped at `MAX_HTML_COMMENT_PASSES`, dropping
  * from the next opener if reached). Recognizes both standard `-->` and HTML5 `--!>` closers
  * (matching `FENCE_OR_COMMENT_RE`).

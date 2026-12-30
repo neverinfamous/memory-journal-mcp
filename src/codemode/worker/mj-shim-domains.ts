@@ -377,6 +377,7 @@ function firstValidProjectNumber(record: Record<string, unknown>): number | stri
     return undefined
 }
 
+// [INVARIANT] Preserve non-boolean or conflicting values on the alternate key (`useTestDb`/`use_test_db`) so downstream validation fails closed.
 function mergeUseTestDbKey(target: Record<string, unknown>, val: unknown): void {
     const existingKey = Object.keys(target).find(
         (k) => classifyUseTestDbKey(k) === 'match' && target[k] !== undefined

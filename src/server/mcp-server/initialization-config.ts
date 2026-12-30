@@ -53,6 +53,7 @@ function buildStartupCliEnvBaseline(
             ...options.cliEnvBaseline,
             defaultWorkspaceId: strippedBase.defaultWorkspaceId,
             defaultProjectNumber: strippedBase.defaultProjectNumber,
+            // [INVARIANT] Pass unfiltered baseline registry alongside registryAllowedRoots so ConfigManager retains hidden out-of-sandbox entries for conflict checks while deriving filtered visible entries.
             ...(options.cliEnvBaseline.projectRegistry !== undefined
                 ? { projectRegistry: options.cliEnvBaseline.projectRegistry }
                 : {}),
@@ -106,7 +107,10 @@ function createServerConfigManager(
         registryAllowedRoots
     )
     const unfilteredCombined = resolveCombinedUnfilteredRegistry(options)
-    const filteredCombined = filteredBcRegistry ?? filteredOptRegistry
+    const filteredCombined =
+        filteredOptRegistry !== undefined && filteredBcRegistry !== undefined
+            ? mergeLiveAndDiskRegistry(filteredOptRegistry, filteredBcRegistry)
+            : (filteredBcRegistry ?? filteredOptRegistry)
     const rawOptWs = sanitizeDefaultWorkspaceId(options.defaultWorkspaceId)
     const rawBcWs = sanitizeDefaultWorkspaceId(options.briefingConfig?.defaultWorkspaceId)
     const strippedOpt = isNetwork

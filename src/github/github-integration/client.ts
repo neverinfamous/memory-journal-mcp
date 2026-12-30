@@ -197,7 +197,8 @@ export class GitHubClient {
     getCachedWithTtl(key: string, ttlMs: number): unknown {
         const normalizedKey = this.normalizeCacheKey(key)
         const entry = this.apiCache.get(normalizedKey)
-        if (entry && Date.now() - entry.timestamp < ttlMs) {
+        const now = Date.now()
+        if (entry && now >= entry.timestamp && now - entry.timestamp < ttlMs) {
             // Map iteration order is insertion order: delete and re-set to make it newest (LRU)
             this.apiCache.delete(normalizedKey)
             this.apiCache.set(normalizedKey, entry)

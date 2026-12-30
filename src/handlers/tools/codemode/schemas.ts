@@ -142,7 +142,7 @@ export const ExecuteCodeSchemaMcp = z.object({
         .string()
         .optional()
         .describe(
-            'Optional search query string or SQL-style query string. If provided, Code Mode will automatically resolve it to search or retrieve entries.'
+            'Optional natural-language search query string. When provided without `code`, Code Mode resolves it to a search call (raw SQL in `query` is rejected).'
         ),
     payload: z.unknown()
         .optional()

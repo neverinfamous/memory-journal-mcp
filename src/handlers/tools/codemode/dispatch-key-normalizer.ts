@@ -10,6 +10,7 @@ import { classifyControlFlagAlias } from '../../../utils/use-test-db-key.js'
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
+// [INVARIANT] CamelCase scope keys must never bypass snake_case normalization at depth === 0 via acceptsKey(k) so downstream scope/RPC-bounds checks see canonical keys.
 const CANONICAL_SNAKE_SCOPE_KEYS = new Set([
     'workspaceId',
     'projectNumber',

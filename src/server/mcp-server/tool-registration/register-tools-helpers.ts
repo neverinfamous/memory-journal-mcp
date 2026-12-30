@@ -251,7 +251,8 @@ export function resolveActiveBriefingConfig(
         if (
             cached?.rootsKey === rootsKey &&
             cached.network === effectiveNetwork &&
-            (!effectiveNetwork || now < cached.expiresAt)
+            (!effectiveNetwork ||
+                (now < cached.expiresAt && cached.expiresAt - now <= NETWORK_BRIEFING_CACHE_TTL_MS))
         ) {
             return cached.resolved
         }

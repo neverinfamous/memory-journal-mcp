@@ -286,6 +286,7 @@ function parseComparableProjectNumber(val: unknown): number | undefined {
     return Number.isSafeInteger(parsed) ? parsed : undefined
 }
 
+// [INVARIANT] Only source scope keys (workspace_id, project_number) treat blanks as non-conflicting; destination target_* keys require strict equality.
 export function sameScopeFieldValue(
     snakeKey: string,
     canonicalVal: unknown,

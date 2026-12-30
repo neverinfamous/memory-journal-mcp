@@ -91,6 +91,10 @@ function isEffectiveHealingEnabled(config?: ToolHandlerConfig): boolean {
     return config?.agentHealing !== false && getRequestContext()?.agentHealing !== false
 }
 
+/**
+ * [BOUNDARY] Prompt-dispatch tools bypass `applyArgInterceptions` so prompt args are preserved.
+ * [INVARIANT] Active project registry state is bracketed in `try/finally` to prevent cross-call leakage.
+ */
 export function applyToolHealingArgs(
     name: string,
     args: Record<string, unknown>,

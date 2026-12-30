@@ -239,7 +239,10 @@ function authorizeTeamBatchDelete(
     return { wsId, projectNumber, callerRole }
 }
 
-/** Validate ownership/scope and execute `team_batch_delete_entries` with shallow control flow. */
+/**
+ * Validate ownership/scope and execute `team_batch_delete_entries` with shallow control flow.
+ * [SIDE-EFFECT] Calls `triggerTeamNotifications(context)` and marks deleted vector entries removed before throwing `AggregateError` on partial failure.
+ */
 export async function executeTeamBatchDelete(
     context: ToolContext,
     teamDb: TeamDbInstance,

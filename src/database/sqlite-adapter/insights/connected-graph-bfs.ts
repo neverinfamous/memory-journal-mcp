@@ -1,7 +1,7 @@
 /**
  * Single-visit batched frontier BFS for `queryGraphEntries` / `visualizeRelationships` (`entry_id` mode).
  * [INVARIANT] Under `crossWorkspaceOnly` or `hasTags`, BFS expands up to `MAX_CROSS_WS_BFS_VISITED` (2500) before
- * `selectGraphCandidateIds` / `filterCrossWorkspaceCandidateIds` selects connected pairs within `limit`.
+ * `selectGraphCandidateIds` selects tagged entries (or `filterCrossWorkspaceCandidateIds` selects cross-workspace pairs) within `limit`.
  */
 
 import type { Database } from 'better-sqlite3'

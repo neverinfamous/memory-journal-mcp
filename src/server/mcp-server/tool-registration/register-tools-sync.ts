@@ -40,7 +40,10 @@ export function syncBriefingConfigIfNeeded(
         currentConfig.briefingConfig.projectRegistry !== undefined &&
         !isRegistryDeeplyFrozen(currentConfig.briefingConfig.projectRegistry)
     const networkExpired =
-        isNetwork && (syncCache.expiresAt === undefined || now >= syncCache.expiresAt)
+        isNetwork &&
+        (syncCache.expiresAt === undefined ||
+            now >= syncCache.expiresAt ||
+            syncCache.expiresAt - now > NETWORK_BRIEFING_CACHE_TTL_MS)
     if (
         syncCache.rawConfig !== currentConfig ||
         syncCache.rootsKey !== rootsKey ||

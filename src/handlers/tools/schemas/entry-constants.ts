@@ -283,6 +283,7 @@ export function preprocessRelationshipItem(item: unknown): unknown {
             targetId,
             relationType: normalizedType ?? 'references',
         }
+        // [INVARIANT] Preserve distinct/conflicting alias keys so .strict() Zod validation fails closed; use defineProperty to avoid __proto__ mutation.
         for (const [k, v] of Object.entries(relObj)) {
             if (RELATIONSHIP_TARGET_KEY_SET.has(k)) {
                 const sameTarget =

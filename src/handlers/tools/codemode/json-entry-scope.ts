@@ -108,7 +108,7 @@ export function readWorkspaceId(target: Record<string, unknown>): string | undef
 
 /**
  * Resolves compatible `(workspaceId, projectNumber)` scope inherited from outer wrapper onto target,
- * forwarding explicit `'default'` outer `project_number` only onto `'default'` / unspecified targets.
+ * forwarding explicit `'default'` outer `project_number` onto `'default'` targets (and onto unspecified targets only when `allowDefaultProjForward` is `true`, default `false`).
  */
 export function resolveCompatibleInheritedScope(
     target: Record<string, unknown>,

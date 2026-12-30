@@ -194,6 +194,9 @@ export function buildInboundRelBranchSelectSql(
                        CASE WHEN ${peerAlias}.entry_type != 'maintenance' THEN 1 ELSE 0 END AS is_non_maint_peer`
 }
 
+/**
+ * [INVARIANT] Emits 0 `?` bind placeholders; requires `seedCte` to project `workspace_id` when `scopedPeerWorkspace` is true (ignored when `seedCte` is omitted).
+ */
 export function buildStatsCteBody(
     seedCte?: StatsSeedCte,
     scopedPeerWorkspace = false

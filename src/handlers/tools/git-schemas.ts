@@ -77,7 +77,7 @@ export const GitHistoryOptionsSchemaMcp = z
         sortBy: z.string().optional().describe('Sort commits by date or impact score'),
         sort_by: z.string().optional().describe('Alias for sortBy'),
         scope: z.string().optional().describe('Filter commits by a specific scope'),
-        techDebtAudit: z.boolean().optional().describe('Filter for high impact commits with low trust or missing validation'),
+        techDebtAudit: z.boolean().optional().describe('Filter for high impact (>= 0.5) commits with low trust (< 0.8) or failed validation'),
         tech_debt_audit: z.boolean().optional().describe('Alias for techDebtAudit'),
         summary: z.boolean().optional().describe('Skip per-file diffstat computation for fast commit metadata queries'),
         uncommitted: z.boolean().optional().describe('Include uncommitted working-tree status and diffstat (staged, unstaged, untracked) in uncommitted field'),
@@ -134,7 +134,7 @@ export const GitSearchOptionsSchemaMcp = z
         sortBy: z.string().optional().describe('Sort commits by date or impact score'),
         sort_by: z.string().optional().describe('Alias for sortBy'),
         scope: z.string().optional().describe('Filter commits by a specific scope'),
-        techDebtAudit: z.boolean().optional().describe('Filter for high impact commits with low trust or missing validation'),
+        techDebtAudit: z.boolean().optional().describe('Filter for high impact (>= 0.5) commits with low trust (< 0.8) or failed validation'),
         tech_debt_audit: z.boolean().optional().describe('Alias for techDebtAudit'),
         summary: z.boolean().optional().describe('Skip per-file diffstat computation for fast commit search queries'),
     })

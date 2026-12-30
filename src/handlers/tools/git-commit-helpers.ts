@@ -232,7 +232,7 @@ export async function fetchCommits(
     return applyCommitFilterSort(commits, input).slice(0, maxCount)
 }
 
-/** Lightweight git log prefetch returning only committer date and changed/renamed paths (`--name-status -z`). */
+/** Lightweight git log prefetch returning committer date, changed/renamed paths (`--name-status -z`), truncation status, and non-semantic subject classification. */
 export async function prefetchCommitFilesSince(
     since: string,
     cwd: string,

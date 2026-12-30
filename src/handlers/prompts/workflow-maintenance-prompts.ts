@@ -19,7 +19,7 @@ You can natively register and initialize the project directly in the sandbox wit
 const res = await mj.admin.registerProject("my-project", "/path/to/my-project", 123);
 return res;
 \`\`\`
-This method automatically parses the config, registers the path, and securely initializes the database entry in one transaction.
+This method validates and persists the project in \`projectRegistry\` (disk and live config).
 
 ## Fallback Method: Global CLI
 If you prefer to use terminal commands, you can use the global CLI wrapper.

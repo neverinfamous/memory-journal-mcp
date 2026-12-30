@@ -109,6 +109,7 @@ export function buildAncestryIndex(
     }
 }
 
+// [INVARIANT] `index.fileTouches` entries are ordered ascending by `commitIdx` (0 = HEAD to older ancestors), so switching to `t.oldFile` and advancing `curIdx = t.commitIdx + 1` walks strictly older pre-rename commits.
 export function walkInvertedFileTouches(
     filePath: string,
     runIdx: number,

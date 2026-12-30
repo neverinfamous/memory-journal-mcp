@@ -71,6 +71,7 @@ function getSortedRegistryEntries(
     return entries
 }
 
+// [BOUNDARY] Callers must suppress under effective network transport (`isEffectiveNetworkTransport`) before calling `process.cwd()`.
 export function resolveCwdRegistryProjectNumber(
     effectiveRegistry: ProjectRegistry
 ): number | undefined {

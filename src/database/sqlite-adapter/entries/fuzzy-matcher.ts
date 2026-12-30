@@ -62,7 +62,7 @@ function storeCachedVocabulary(
         vocabCache.set(db, byWs)
     }
     for (const [k, v] of byWs.entries()) {
-        if (v.expiresAt <= now) byWs.delete(k)
+        if (v.expiresAt <= now || v.expiresAt - now > VOCAB_TTL_MS) byWs.delete(k)
     }
     while (byWs.size >= MAX_VOCAB_CACHE_WORKSPACES) {
         const oldestKey = byWs.keys().next().value
@@ -88,7 +88,7 @@ export function buildVocabulary(
     const now = Date.now()
     const byWs = vocabCache.get(db)
     const cached = byWs?.get(cacheKey)
-    if (cached && cached.expiresAt > now) {
+    if (cached && cached.expiresAt > now && cached.expiresAt - now <= VOCAB_TTL_MS) {
         if (byWs !== undefined) {
             byWs.delete(cacheKey)
             byWs.set(cacheKey, cached)

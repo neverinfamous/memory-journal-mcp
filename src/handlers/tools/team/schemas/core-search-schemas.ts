@@ -233,7 +233,7 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
             auto_link: z
                 .boolean()
                 .optional()
-                .describe('Compatibility option accepted for parity with create_entry / CLI --auto-link.'),
+                .describe('When true and relationships is omitted, automatically links up to 2 high-confidence same-session or shared-anchor team entries (parity with create_entry / CLI --auto-link).'),
             auto_index: z
                 .boolean()
                 .optional()

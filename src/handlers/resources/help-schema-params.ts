@@ -274,7 +274,7 @@ function peelSingleZodStep(
  * Recursively peel ZodOptional / ZodDefault / ZodNonOptional / ZodLazy / ZodNullable / ZodPipe
  * wrappers from a Zod `_def` (or schema+def pair) to discover the innermost concrete type,
  * whether the field is optional to callers, and the first outer->inner description.
- * [INVARIANT] Handles Zod v3/v4 `_def`/`_zod.def` shapes with outer-wins `optionalDecided`, `WeakSet` cycle cleanup, and bounded recursion caps (32/16).
+ * [INVARIANT] Handles Zod v3/v4 `_def`/`_zod.def` shapes with outer-wins `optionalDecided`, `WeakSet` cycle cleanup, and a 32-step wrapper peel cap (schema unwrapping/extraction below enforce separate 16-step caps).
  */
 export function peelZodType(
     def: Record<string, unknown>,

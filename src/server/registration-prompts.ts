@@ -281,6 +281,7 @@ export function registerPrompts(
         promptCapabilities.set(promptDef.name, promptDef.capabilities)
     }
 
+    // [BOUNDARY] Wrap raw prompts/get before SDK lookup/arg validation so unauthenticated callers cannot probe prompt existence and SDK ZodErrors are scrubbed via mapPromptReadError.
     wrappedPromptServers.add(rawServer)
     requestHandlers.set('prompts/get', async (request: unknown, extra: unknown) => {
         if (
