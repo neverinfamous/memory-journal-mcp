@@ -24,7 +24,10 @@ import { deriveEffectiveConfig } from '../../src/utils/config-manager-deriver.js
 import { enforcePreHealingToolGuards } from '../../src/handlers/tools/call-guards.js'
 import { getRepoMapResourceDefinitions } from '../../src/handlers/resources/repo-map/index.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
-import { parseRawConfigFileWithContent } from '../../src/utils/config-manager-persist.js'
+import {
+    inspectProtectedNetworkDiskScope,
+    parseRawConfigFileWithContent,
+} from '../../src/utils/config-manager-persist.js'
 import { reduceExternalDiskWrite } from '../../src/utils/config-manager-external-reducer.js'
 import { loadBriefingAuditAssuranceAsync } from '../../src/handlers/resources/core/briefing/audit-section.js'
 import {
@@ -690,6 +693,104 @@ describe('session-briefing fresh audit regression suite', () => {
         } finally {
             flushSpy.mockRestore()
             mgr.close()
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('preserves in-sandbox disk default scope when out-of-sandbox CLI entry shares the same key', () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-hidden-cli-shadow-'))
+        let mgr: ConfigManager | undefined
+        try {
+            const allowedRoot = path.join(tmpRoot, 'allowed')
+            const diskAlpha = path.join(allowedRoot, 'alpha')
+            const diskBeta = path.join(allowedRoot, 'beta')
+            const hostAlpha = path.join(tmpRoot, 'host-alpha')
+            fs.mkdirSync(diskAlpha, { recursive: true })
+            fs.mkdirSync(diskBeta, { recursive: true })
+            fs.mkdirSync(hostAlpha, { recursive: true })
+            const cfgPath = path.join(tmpRoot, 'config.json')
+            fs.writeFileSync(
+                cfgPath,
+                JSON.stringify({
+                    projectRegistry: {
+                        alpha: { path: diskAlpha, project_number: 1 },
+                        beta: { path: diskBeta, project_number: 2 },
+                    },
+                    defaultWorkspaceId: 'alpha',
+                    defaultProjectNumber: 1,
+                }),
+                'utf8'
+            )
+            const cliReg: Record<string, ProjectRegistryEntry> = {
+                alpha: { path: hostAlpha, project_number: 1 },
+            }
+            const diskFile = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Record<string, unknown>
+
+            // 1. Startup createInitialConfigState must NOT let hidden CLI alpha shadow in-sandbox disk alpha.
+            const initialState = createInitialConfigState(
+                {
+                    rawToolFilter: undefined,
+                    toolFilterConfig: null,
+                    briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+                },
+                diskFile,
+                {
+                    rawToolFilter: undefined,
+                    codemodeInternalFullAccess: undefined,
+                    defaultWorkspaceId: undefined,
+                    defaultProjectNumber: undefined,
+                    projectRegistry: cliReg,
+                    registryAllowedRoots: [allowedRoot],
+                }
+            )
+            const derived = deriveEffectiveConfig(initialState, { suppressScopeWarning: true })
+            expect(derived.dynamicConfig.briefingConfig.defaultWorkspaceId).toBe('alpha')
+            expect(derived.dynamicConfig.briefingConfig.defaultProjectNumber).toBe(1)
+
+            // 2. inspectProtectedNetworkDiskScope must return protected: false and allow valid scope persistence.
+            const parsedWithBeta = parseRawConfigFileWithContent(cfgPath)
+            expect(parsedWithBeta).not.toBeNull()
+            if (!parsedWithBeta) throw new Error('Expected parsed config')
+            expect(
+                inspectProtectedNetworkDiskScope(parsedWithBeta.parsed, [allowedRoot], cliReg)
+                    .protected
+            ).toBe(false)
+            mgr = new ConfigManager(
+                {
+                    rawToolFilter: undefined,
+                    toolFilterConfig: null,
+                    briefingConfig: {
+                        ...DEFAULT_BRIEFING_CONFIG,
+                        defaultWorkspaceId: 'alpha',
+                        defaultProjectNumber: 1,
+                        projectRegistry: cliReg,
+                    },
+                },
+                cfgPath,
+                {
+                    rawToolFilter: undefined,
+                    codemodeInternalFullAccess: undefined,
+                    defaultWorkspaceId: undefined,
+                    defaultProjectNumber: undefined,
+                    projectRegistry: cliReg,
+                    registryAllowedRoots: [allowedRoot],
+                }
+            )
+            mgr.updateConfig(
+                {
+                    briefingConfig: {
+                        ...mgr.getConfig().briefingConfig,
+                        defaultWorkspaceId: 'beta',
+                        defaultProjectNumber: 2,
+                    },
+                },
+                true
+            )
+            const after = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Record<string, unknown>
+            expect(after['defaultWorkspaceId']).toBe('beta')
+            expect(after['defaultProjectNumber']).toBe(2)
+        } finally {
+            mgr?.close()
             fs.rmSync(tmpRoot, { recursive: true, force: true })
         }
     })

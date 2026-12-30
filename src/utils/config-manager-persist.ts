@@ -8,11 +8,13 @@ import {
     readSafeRegularConfigTextSync,
 } from './config-file-safety.js'
 import { invalidateRegistryFileCache, RegistryConfigError } from './registry-config-file.js'
-import { parseStructuralDiskRegistry } from './config-manager-layers.js'
+import {
+    mergeNetworkAwareCliAndDiskRegistry,
+    parseStructuralDiskRegistry,
+} from './config-manager-layers.js'
 import { isRecord } from './type-guards.js'
 import {
     filterRegistryForNetworkTransport,
-    mergeLiveAndDiskRegistry,
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
 import type { ProjectRegistryEntry } from '../types/index.js'
@@ -47,10 +49,12 @@ export function inspectProtectedNetworkDiskScope(
         return { protected: false, diskWs, diskProj }
     }
     const rawDiskReg = parseStructuralDiskRegistry(parsed['projectRegistry'])
-    const combinedUnfilteredReg =
-        cliProjectRegistry !== undefined && rawDiskReg !== undefined
-            ? mergeLiveAndDiskRegistry(cliProjectRegistry, rawDiskReg)
-            : (cliProjectRegistry ?? rawDiskReg)
+    const combinedUnfilteredReg = mergeNetworkAwareCliAndDiskRegistry(
+        cliProjectRegistry,
+        rawDiskReg,
+        true,
+        registryAllowedRoots
+    )
     const visibleDiskReg = filterRegistryForNetworkTransport(
         combinedUnfilteredReg,
         true,

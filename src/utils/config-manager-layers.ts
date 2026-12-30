@@ -287,6 +287,41 @@ function resolveInitialCliInputs(
     return { toolFilterFromFile, cliRawToolFilter, cliUnfilteredReg, cliWs, cliProj }
 }
 
+/**
+ * [INTENT] Partition CLI and disk registry entries in network-aware left-fold precedence order
+ * (`(visibleCli > disk) > hiddenCli`) so out-of-sandbox CLI entries never shadow in-sandbox
+ * disk entries while retaining non-colliding hidden CLI entries for conflict detection.
+ */
+export function mergeNetworkAwareCliAndDiskRegistry(
+    cliReg: Record<string, StructuralRegistryEntry> | undefined,
+    diskReg: Record<string, StructuralRegistryEntry> | undefined,
+    isNetwork: boolean,
+    roots: readonly string[] | undefined
+): Record<string, StructuralRegistryEntry> | undefined {
+    if (cliReg === undefined) return diskReg
+    if (!isNetwork || diskReg === undefined) {
+        return diskReg !== undefined ? mergeLiveAndDiskRegistry(cliReg, diskReg) : cliReg
+    }
+    const visibleCli = filterRegistryForNetworkTransport(cliReg, true, roots)
+    const visibleKeys = new Set(Object.keys(visibleCli ?? {}).map((k) => k.trim().toLowerCase()))
+    const hiddenCli = createNullProtoRecord<StructuralRegistryEntry>()
+    let hasHidden = false
+    for (const key in cliReg) {
+        if (!Object.hasOwn(cliReg, key) || PROTO_KEYS.has(key)) continue
+        if (visibleKeys.has(key.trim().toLowerCase())) continue
+        const val = cliReg[key]
+        if (val !== undefined) {
+            hiddenCli[key] = val
+            hasHidden = true
+        }
+    }
+    const visibleOverDisk =
+        visibleCli !== undefined && visibleKeys.size > 0
+            ? mergeLiveAndDiskRegistry(visibleCli, diskReg)
+            : diskReg
+    return hasHidden ? mergeLiveAndDiskRegistry(visibleOverDisk, hiddenCli) : visibleOverDisk
+}
+
 /** Build the initial immutable `ConfigState` from startup config, optional disk file, and CLI/env baselines. */
 export function createInitialConfigState(
     initialConfig: DynamicConfig,
@@ -311,10 +346,12 @@ export function createInitialConfigState(
     const { toolFilterFromFile, cliRawToolFilter, cliUnfilteredReg, cliWs, cliProj } =
         resolveInitialCliInputs(initialConfig, disk, explicitCliEnvBaseline)
 
-    const mergedUnfiltered =
-        cliUnfilteredReg !== undefined && disk.unfilteredProjectRegistry !== undefined
-            ? mergeLiveAndDiskRegistry(cliUnfilteredReg, disk.unfilteredProjectRegistry)
-            : (cliUnfilteredReg ?? disk.unfilteredProjectRegistry)
+    const mergedUnfiltered = mergeNetworkAwareCliAndDiskRegistry(
+        cliUnfilteredReg,
+        disk.unfilteredProjectRegistry,
+        isNetwork,
+        roots
+    )
     const visibleReg = isNetwork
         ? filterRegistryForNetworkTransport(mergedUnfiltered, true, roots)
         : mergedUnfiltered
