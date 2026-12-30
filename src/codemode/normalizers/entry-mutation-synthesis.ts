@@ -147,7 +147,7 @@ export function synthesizeEntryMutationFields(obj: Record<string, unknown>, isUp
     }
 
     if (typeof obj['content'] === 'string' && obj['content'].includes('\\')) {
-        // Agents frequently double-escape quotes (\" / \') in entry content; heal them.
+        // Heal over-escaped quotes (one or more backslashes before ' or ") in agent-authored entry content.
         obj['content'] = obj['content'].replace(/\\+'/g, "'").replace(/\\+"/g, '"')
     }
 }

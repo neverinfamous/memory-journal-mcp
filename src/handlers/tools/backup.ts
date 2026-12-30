@@ -2,6 +2,8 @@
  * Backup Tool Group - 4 tools
  *
  * Tools: backup_journal, list_backups, restore_backup, cleanup_backups
+ * [SIDE-EFFECT] `restore_backup` clears the three briefing caches after restore and degrades post-restore vector rebuild failures into a warning suffix rather than failing restore.
+ * [BOUNDARY] `backup_journal` and `list_backups` mask host filesystem paths via `path.basename`.
  */
 
 import { z } from 'zod'

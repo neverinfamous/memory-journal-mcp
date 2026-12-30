@@ -30,7 +30,7 @@ import { extractEntryToResourceRewriteTarget } from './audit-filter-helpers.js'
 import { isProjectRegistryNamedCall } from './audit-line-parser.js'
 import { resolveToolCallAuditScope } from './audit-file-helpers.js'
 
-/** Tool handler function signature that the interceptor wraps */
+/** Public tool handler function signature (note: `AuditInterceptor.around()` wraps a zero-argument thunk). */
 export type AuditToolHandlerFn = (args: Record<string, unknown>) => Promise<unknown>
 
 /**

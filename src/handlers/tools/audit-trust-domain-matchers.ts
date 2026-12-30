@@ -87,6 +87,7 @@ export function groupRunsByKind(
         if (list !== undefined) list.push(r)
         else byKind.set(r.auditKind, [r])
     }
+    // [INVARIANT] Downstream `WeakMap` memoization (`CRITICAL_STATE_CACHE` in `audit-trust-critical-helpers.ts`) gates caching on `Object.isFrozen(candidates)`.
     for (const list of byKind.values()) {
         Object.freeze(list)
     }

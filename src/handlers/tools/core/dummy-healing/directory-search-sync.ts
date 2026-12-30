@@ -53,6 +53,7 @@ function readBytesBoundedSync(fd: number, expectedSize: number, maxBytes: number
         : Buffer.concat([base.subarray(0, offset), ...extraChunks])
 }
 
+// [BOUNDARY] Enforces lstatSync -> openSync(O_NOFOLLOW) -> fstatSync dev/ino match and maxGrepFileBytes + 1 over-read cap against symlink swaps and concurrent growth.
 function readAndScanFileSync(
     fullPath: string,
     matcher: RegExp,

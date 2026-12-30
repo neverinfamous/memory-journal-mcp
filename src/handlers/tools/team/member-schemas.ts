@@ -11,6 +11,7 @@ import { AUTHOR_CONTROL_CHAR_RE, strictAuthorField } from './alias-schemas.js'
 const authorAliases = ['path', 'target', 'target_user', 'user', 'name', 'account', 'username', 'member']
 const roleAliases = ['keep', 'mode', 'type', 'level', 'permission']
 
+// [INVARIANT] Bypassed when agentHealing === false; conflicting alias keys are intentionally retained so strict Zod rejects ambiguous payloads.
 function preprocessMember(val: unknown): unknown {
     if (!isRecord(val)) return val
     if (getRequestContext()?.agentHealing === false) return val

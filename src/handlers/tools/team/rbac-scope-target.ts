@@ -337,7 +337,7 @@ export function extractTargetWorkspaceId(
 
 /**
  * Collects additional destination, nested-container, conflicting alias, or batch-item
- * workspace IDs so `enforceTeamRbac` checks every workspace referenced in a payload.
+ * workspace IDs so callers such as `enforceTeamToolRbac` can check every workspace referenced in a payload.
  */
 export function collectExtraTargetWorkspaces(
     params: unknown,

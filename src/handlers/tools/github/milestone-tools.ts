@@ -234,6 +234,7 @@ async function executeCreateGitHubMilestone(
         const resolved = await resolveOwnerRepo(context, input, 'should I create this milestone in')
         if ('error' in resolved) return resolved.response
 
+        // [INTENT] Append T08:00:00Z to date-only due_on values so GitHub displays the intended calendar date without midnight-UTC day shift across US timezones.
         const dueOn =
             input.due_on !== null && input.due_on !== undefined && input.due_on !== ''
                 ? input.due_on.includes('T')
@@ -281,6 +282,7 @@ async function executeUpdateGitHubMilestone(
         const resolved = await resolveOwnerRepo(context, input, 'should I update this milestone in')
         if ('error' in resolved) return resolved.response
 
+        // [INTENT] Append T08:00:00Z to date-only due_on values so GitHub displays the intended calendar date without midnight-UTC day shift across US timezones.
         const dueOn =
             input.due_on === null
                 ? null

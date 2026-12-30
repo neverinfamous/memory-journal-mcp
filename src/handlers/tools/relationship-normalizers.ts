@@ -4,6 +4,8 @@
  * preserving strict `*Schema` validation.
  * [BOUNDARY] Returns `raw` untouched (bypassing alias promotion and conflict checks)
  * when `getRequestContext()?.agentHealing === false` so strict schemas fail closed.
+ * [AGENT-HINT] Alias lists, conflict checks, and coercion rules mirror `relationship-schemas.ts`
+ * and `relationship-unlink-schemas.ts`; keep them in lockstep.
  */
 
 import { ValidationError } from '../../types/errors.js'

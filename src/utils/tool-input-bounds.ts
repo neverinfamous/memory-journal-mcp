@@ -212,6 +212,7 @@ function visitNativeErrorNode(
 ): boolean {
     const msg: unknown = Reflect.get(cur, 'message')
     const stk: unknown = Reflect.get(cur, 'stack')
+    // [INVARIANT] Fail closed immediately on Error.message / Error.stack > 65_536 chars regardless of caller maxElements.
     const msgCost = typeof msg === 'string' && msg.length > 65_536 ? maxElements + 1 : 0
     const stkCost = typeof stk === 'string' && stk.length > 65_536 ? maxElements + 1 : 0
     state.count += 1 + msgCost + stkCost

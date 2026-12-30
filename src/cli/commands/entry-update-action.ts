@@ -226,6 +226,7 @@ export async function updateEntryAction(...args: unknown[]): Promise<void> {
         const config = opened.config
 
         const existingEntry = db.getEntryById(entryId, '*')
+        // [INVARIANT] Check team RBAC before the null-entry branch so non-members cannot probe entry existence.
         if (options.team === true) {
             await enforceCliUpdateTeamPermissions(db, config, entryId, existingEntry, trimmedTargetWs, rawWorkspaceOpt)
         }

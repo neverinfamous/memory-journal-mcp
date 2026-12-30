@@ -200,7 +200,8 @@ export function buildStaleAnchorSummarySql(scoped: boolean): string {
 }
 
 /**
- * Count distinct live in-scope high-signal entries (non-`commit-narrative`) created or reviewed
+ * Count distinct live in-scope high-signal entries (excluding `maintenance`, `session-summary`,
+ * `commit-narrative`, and superseded entries) created or reviewed
  * (`MAX(m.timestamp, COALESCE(ea.reviewed_at, ''))`) within the last {@link STALE_ANCHOR_WINDOW_DAYS}
  * days that carry persisted `status = 'stale'` anchors via partial index `idx_entry_anchors_stale`.
  * `project_decision` rows sort first, with a deterministic `id DESC` tie-breaker. [INTENT] Windowing

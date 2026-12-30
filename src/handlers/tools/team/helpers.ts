@@ -221,6 +221,7 @@ export function executeTeamGetEntryById(
         }
     }
 
+    // [INVARIANT] Legacy entries with an unowned stored project_number remain readable only when their concrete workspace_id matches the requested registered workspace and project.
     const canRealignLegacyProject = (): boolean => {
         if (entry.projectNumber === null || entry.projectNumber === undefined) return false
         const storedWs = concreteWorkspace(entry.workspaceId)

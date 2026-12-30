@@ -1,6 +1,6 @@
 /**
  * [BOUNDARY] Pure in-memory registry path matching helpers.
- * Worker-safe (`node:path` only).
+ * Worker-safe (`node:path` and zero-dependency `./type-guards.js`).
  */
 
 import * as path from 'node:path'

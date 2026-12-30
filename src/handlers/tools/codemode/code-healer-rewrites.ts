@@ -436,7 +436,7 @@ export function escapeDelimiterChar(content: string, delimiter: string): string 
     return sliceStart < content.length ? result + content.slice(sliceStart) : result
 }
 
-/** Replace regex matches whose start offset falls outside string/template literals and comments. */
+/** Replace regex matches whose start offset falls outside string/template literals, comments, and regex literals. */
 export function replaceOutsideNonCode(
     src: string,
     regex: RegExp,
@@ -460,7 +460,7 @@ export function replaceOutsideNonCode(
     })
 }
 
-/** Guard `JSON.parse(context...)` calls outside string/template literals and comments. */
+/** Guard `JSON.parse(context...)` calls outside string/template literals, comments, and regex literals. */
 export function rewriteContextJsonParseCalls(src: string): string {
     if (!src.includes('JSON.parse') || !src.includes('context')) return src
     let executionCode = replaceOutsideNonCode(

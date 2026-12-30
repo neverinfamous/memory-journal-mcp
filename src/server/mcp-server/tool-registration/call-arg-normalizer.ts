@@ -381,7 +381,7 @@ function runArgInterceptionForCall(
 }
 
 /**
- * [INVARIANT] Coerce/heal incoming MCP `tools/call` params in two passes (array unpacking before interception).
+ * [INVARIANT] Coerce/heal incoming MCP `tools/call` params (unpacking array args via an initial interception pass before normalization and the main interception pass).
  * [SIDE-EFFECT] Mark normalized objects in `ALREADY_HEALED_ARGS`.
  */
 export function healIncomingToolCallParams(

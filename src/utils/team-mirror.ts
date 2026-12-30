@@ -7,7 +7,8 @@
  *
  * Matching rules (`findMirroredPersonalId`):
  * 1. Precise: team `originPersonalId` (migration 020) equals a personal ID AND both rows share
- *    the workspace AND were created within MIRROR_TIMESTAMP_WINDOW_MS of each other. The
+ *    the workspace AND (when both timestamps are present and parseable) were created within
+ *    MIRROR_TIMESTAMP_WINDOW_MS of each other. The
  *    timestamp/workspace checks guard against another member's unrelated personal row that
  *    happens to share the same numeric ID.
  * 2. Legacy fallback (no `originPersonalId`): sha256 of normalized content + workspace match.

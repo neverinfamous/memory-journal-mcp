@@ -55,7 +55,7 @@ export function runFastGit(
 
 /**
  * Initializes a repository and imports all commits/tags via a single `git fast-import` stream.
- * Returns commit SHAs in oldest-to-newest order (matching `commits` indices).
+ * Returns commit SHAs in oldest-to-newest order via `git rev-list --reverse HEAD` (matching `commits` indices for linear commits on the default `branch`).
  */
 export function createFastGitRepo(
     repoDir: string,
@@ -80,6 +80,7 @@ export function createFastGitRepo(
 
     const baseTs = 1_700_000_000
     const chunks: string[] = []
+    const lastMarkByRef = new Map<string, number>()
     for (let i = 0; i < commits.length; i++) {
         const spec = commits[i]
         if (!spec) continue
@@ -87,6 +88,7 @@ export function createFastGitRepo(
         const ref = `refs/heads/${spec.branch ?? branch}`
         const ts = spec.timestampSec ?? baseTs + i * 60
         const msgBuf = Buffer.from(spec.message, 'utf-8')
+        const prevMark = lastMarkByRef.get(ref)
 
         chunks.push(
             `commit ${ref}\n`,
@@ -96,9 +98,10 @@ export function createFastGitRepo(
             `data ${String(msgBuf.byteLength)}\n`,
             `${spec.message}\n`
         )
-        if (i > 0) {
-            chunks.push(`from :${String(mark - 1)}\n`)
+        if (prevMark !== undefined) {
+            chunks.push(`from :${String(prevMark)}\n`)
         }
+        lastMarkByRef.set(ref, mark)
         if (spec.deletes) {
             for (const delPath of spec.deletes) {
                 chunks.push(`D ${delPath.replaceAll('\\', '/')}\n`)

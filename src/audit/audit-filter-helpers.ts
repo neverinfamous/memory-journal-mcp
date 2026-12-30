@@ -1,5 +1,6 @@
 /**
- * Pre-compiled filter matching helpers for JSONL audit log searches.
+ * Pre-compiled filter matching helpers for JSONL audit log searches, sensitive
+ * URI/prompt target extraction, normalization, category resolution, and scope re-exports.
  */
 
 import {

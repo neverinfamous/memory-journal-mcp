@@ -2,7 +2,8 @@
  * [INTENT] Git ancestry, commit-SHA verification, and tree-snapshot loader for
  * dynamic audit-trust scoring and `memory://briefing` Assurance probes.
  * [INVARIANT] Every subprocess spawn enforces `--no-optional-locks` + `getSanitizedGitEnv()`,
- * bounded LRU caches key on `(normalizeCacheRoot(cwd), 40-hex OID)` with `\0` delimiters,
+ * bounded LRU caches key on `\0`-delimited `(normalizeCacheRoot(cwd), 40-hex OID, normalizedCeiling)`
+ * (plus `maxCommits` for `IMMUTABLE_COMMITS_CACHE` and the 7..40-hex `lower` prefix for `VERIFIED_COMMIT_SHA_CACHE`),
  * and failed reads are never negative-cached.
  */
 import { execFile } from 'node:child_process'

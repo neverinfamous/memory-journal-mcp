@@ -174,7 +174,8 @@ function findFrontmatterClosingFence(
 /**
  * Parse a markdown file with strict JSON frontmatter.
  *
- * - First line must be `---`, closing at the next `---` line
+ * - Frontmatter is optional: if the first trimmed line is not `---`, returns `{ metadata: {}, body }`
+ *   with normalized line endings; otherwise parses up to the closing `---` line
  * - Content between fences must be a strict JSON object (`{ ... }`)
  * - Returns Zod-validated metadata + body content
  *

@@ -207,6 +207,7 @@ export async function fetchProjectIdFromSources(
             return cachedProjectId
         }
         const cached = client.getCached(kanbanCacheKey)
+        // [INVARIANT] Only reuse positive `kanban:` hits; `projects.ts` negative-caches projects lacking a Status field as `null`, which must still fall through for ID-only lookups.
         if (isCachedKanbanBoardOrNull(cached) && cached !== null) {
             return cached.projectId
         }

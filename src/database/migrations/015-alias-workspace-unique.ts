@@ -23,6 +23,7 @@ export const Migration015AliasWorkspaceUnique: Migration = {
             db.exec(`DROP TRIGGER IF EXISTS fts_content_soft_delete`)
         }
 
+        // [SIDE-EFFECT] Deduplicates `(alias COLLATE NOCASE, IFNULL(workspace_id, ''))` by keeping `MIN(id)` (coalescing `NULL` and `''`).
         db.exec(`
             CREATE TABLE author_aliases_v15 (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

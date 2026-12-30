@@ -114,7 +114,7 @@ export function applyTargetWorkspaceScope(
     if ('errorResult' in normalizedWs) return normalizedWs
     const { callerTargetWs } = normalizedWs
 
-    // [INVARIANT] Only `update_entry` pairs explicit `project_number` with `target_workspace_id` (skipping auto-inject on wildcard '*' moves or pinned sessions).
+    // [INVARIANT] Only `update_entry` pairs explicit `project_number` with `target_workspace_id` (skipping auto-inject on wildcard '*' moves or sessions with a numeric `projectId`).
     // `link_entries` and `unlink_entries` keep `project_number` bound to source `workspace_id`
     // and pair `target_project_number` independently against `target_workspace_id`.
     if (tool.name === 'link_entries' || tool.name === 'unlink_entries') {
@@ -157,7 +157,7 @@ export function applyTargetWorkspaceScope(
             !sameWorkspaceScope(callerTargetWs, effectiveSourceWs, reg))
 
     if (callerTargetWs !== undefined) {
-        // [INVARIANT] Do not auto-inject destination project_number on wildcard '*' moves or pinned session projects:
+        // [INVARIANT] Do not auto-inject destination project_number on wildcard '*' moves or sessions with a numeric `projectId` (`typeof sessionProjectId === 'number'`):
         // update_entry treats top-level project_number as a source-entry ownership filter before migration.
         const isWildcardMoveSource = paramsObj['workspace_id'] === '*' || workspaceId === '*'
         if (supplied !== undefined) {

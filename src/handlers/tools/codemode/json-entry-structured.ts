@@ -80,7 +80,7 @@ function unwrapPayloadTarget(parsed: Record<string, unknown>): Record<string, un
     return parsed
 }
 
-/** [BOUNDARY] Only plain `[mj.]group.method` identifiers may be spliced into recovered code. */
+/** [BOUNDARY] Only plain `[mj.|mj_][group.]method` identifiers may be spliced into recovered code. */
 const SAFE_TOOL_IDENTIFIER = /^(?:mj[._])?[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)?$/
 const FORBIDDEN_TOOL_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype'])
 

@@ -207,6 +207,7 @@ function validateCliCreateScope(payload: EntryPayload): string {
             { workspaceId: '*' }
         )
     }
+    // [INVARIANT] Treat literal 'test' as unresolved so CLI creates fail closed on test-fixture leakage or fallback directory names.
     if (resolvedWs === undefined || resolvedWs === '' || resolvedWs.toLowerCase() === 'test') {
         resolvedWs = undefined
     }

@@ -9,7 +9,8 @@
  *   for `mark_anchors_stale` (`status === 'invalidated'`) and `check_entry_staleness`.
  *
  * [INVARIANT] Both endpoints of every relationship/conflict pair enforce `deleted_at IS NULL`
- * and workspace isolation (`effectiveWorkspace(workspaceId)` when concrete).
+ * and workspace isolation (concrete `effectiveWorkspace(workspaceId)` equality when scoped, and
+ * same-workspace joins on wildcard `'*'`).
  */
 
 import type { Database } from 'better-sqlite3'

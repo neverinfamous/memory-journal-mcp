@@ -44,6 +44,7 @@ async function resolveCommitRefs(
                     refCache.set(key, pending)
                 }
                 const [resolved] = await pending
+                // [INVARIANT] Spread ref after resolved because refCache is keyed only by owner/repo#number; per-commit raw/action fields must not leak across commits.
                 return resolved
                     ? { ...resolved, ...ref }
                     : { ...ref, type: 'unknown' as const }

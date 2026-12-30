@@ -1,7 +1,8 @@
 /**
  * Briefing — Backtick-Safe Inline Markdown & Frontmatter Stripping Helpers
  *
- * [BOUNDARY] Every scanner function is linear `O(N)`.
+ * [BOUNDARY] Scanner functions are linear `O(N)`, except backtick masking (`failedRunLengths`
+ * bounds repeated unmatched runs of the same length: worst-case `O(N * sqrt(N))`).
  */
 
 const PAIRED_BOLD_RE =

@@ -303,6 +303,11 @@ function suppliedProject(projectNumber: number | null | undefined): number | und
     return projectNumber
 }
 
+/**
+ * [INVARIANT] Intentionally allows wildcard `'*'`, strips control chars from `ValidationError`
+ * messages, drops invalid/negative `projectNumber` via `suppliedProject`, and enforces
+ * bidirectional workspace↔project consistency against the registry.
+ */
 export function pairStoredScope(
     workspaceId: string | undefined,
     projectNumber: number | null | undefined,

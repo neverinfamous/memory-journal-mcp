@@ -315,7 +315,7 @@ function cleanupTempFile(tmpPath: string): void {
     try {
         fs.rmSync(tmpPath, { force: true })
     } catch {
-        // [SIDE-EFFECT] Best-effort temp cleanup; rethrow original write error below.
+        // [SIDE-EFFECT] Best-effort temp cleanup; caller rethrows the original write error.
     }
 }
 

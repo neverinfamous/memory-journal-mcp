@@ -38,7 +38,7 @@ export function sliceViewedFileLines(content: string, rawArgs: Record<string, un
 }
 
 /**
- * Open a regular file read-only without following symlinks on POSIX hosts.
+ * Open a path read-only without following symlinks on POSIX hosts; callers must verify `stat.isFile()` before reading.
  */
 export async function openSafeReadHandle(
     resolved: string

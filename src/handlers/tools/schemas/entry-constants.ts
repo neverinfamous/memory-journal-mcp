@@ -79,7 +79,8 @@ export function normalizeSignificanceValue(raw: string): string | undefined {
 }
 
 /**
- * Coerce common invalid significance_type aliases to their valid enum equivalents.
+ * Coerce common invalid significance_type aliases to their valid enum equivalents (deleting
+ * `params.significance_type` when `normalizeSignificanceValue` returns `undefined`).
  * Mutates the params object directly before Zod validation.
  */
 export function coerceSignificanceAlias(params: unknown): void {

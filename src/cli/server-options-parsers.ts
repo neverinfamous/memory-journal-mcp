@@ -370,7 +370,7 @@ export function parseLogLevelOption(
 
 /**
  * Clear a lower-precedence project number when a higher-precedence workspace override selects `'default'`,
- * a workspace mapped to another project number, or a workspace differing from another project's ID.
+ * a workspace mapped to another project number, or a project number already registered to another workspace.
  */
 export function resolveUnconflictedDefaultProject(
     defaultWorkspaceId: string | undefined,

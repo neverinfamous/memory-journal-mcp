@@ -1,7 +1,7 @@
 /**
  * Worker Result Proxy — wraps API call results with smart proxy behavior.
  *
- * - Failed results throw on property access with actionable error messages
+ * - Failed results throw on collection/iterator/length access and failed array method calls (preserving error metadata properties)
  * - Successful results auto-forward Array methods to nested array properties
  * - Pagination cursor detection injects `hasMore` convenience boolean
  */

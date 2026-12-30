@@ -110,8 +110,8 @@ function fetchTeamExportEntries(
     alignedProject: number
 ): JournalEntry[] {
     const { start_date, end_date, entry_type, tags, limit } = input
-    // When entry_type or tags filters are active, fetch a larger batch so post-filtering
-    // doesn't silently return too few results.
+    // When entry_type or tags filters are active, fetch a larger batch (`entry_type` is
+    // post-filtered in memory; `tags` is passed directly to `searchByDateRange`).
     const hasTypeFilter = Boolean(entry_type)
     const hasTagFilter = tags !== undefined && tags.length > 0
     const fetchLimit =

@@ -8,6 +8,7 @@ import { RELATIONSHIP_TYPES } from '../../../types/index.js'
 import { MAX_TAG_LENGTH, TAG_CONTROL_CHAR_RE } from '../../../types/entities.js'
 import { hasAccomplishedLikeHeader } from '../../../codemode/normalizers/shared-utils.js'
 import { ENTRY_TYPES, SIGNIFICANCE_TYPES } from './constants-and-primitives.js'
+import { RELATIONSHIP_TARGET_KEYS, RELATIONSHIP_TYPE_KEYS } from './entry-constants.js'
 import { mapKnownEntryTypeAlias } from './hallucination-healer-search.js'
 
 const ENTRY_TYPE_SET = new Set<string>(ENTRY_TYPES)
@@ -63,10 +64,11 @@ const ANCHOR_ALIAS_KEYS_FOR_FAST_PATH = new Set([
     'anchorPath', 'path', 'file', 'file_path', 'filepath', 'filePath', 'value', 'target', 'uri', 'location',
     'anchorType', 'type', 'kind', 'symbol_name', 'symbolName', 'symbol', 'role',
 ])
-const RELATIONSHIP_ALIAS_KEYS_FOR_FAST_PATH = new Set([
-    'targetId', 'target_id', 'related_entry_id', 'relatedEntryId', 'entry_id', 'entryId', 'toId', 'to', 'id',
-    'relationType', 'relation_type', 'type', 'rel',
-])
+const RELATIONSHIP_ALIAS_KEYS_FOR_FAST_PATH = new Set<string>([
+    ...RELATIONSHIP_TARGET_KEYS,
+    ...RELATIONSHIP_TYPE_KEYS,
+    'rel',
+].filter((k) => k !== 'to_entry_id' && k !== 'relationship_type'))
 
 function isCanonicalAutoContextValue(ac: unknown): boolean {
     if (ac === undefined) return true

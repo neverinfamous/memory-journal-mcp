@@ -180,6 +180,7 @@ export async function searchSingleFileAsync(
     return results
 }
 
+// [BOUNDARY] Enforces lstat -> open(O_NOFOLLOW) -> handle.stat dev/ino match and MAX_GREP_FILE_BYTES + 1 over-read cap against symlink swaps and concurrent growth.
 async function readAndScanFileAsync(
     fullPath: string,
     matcher: RegExp,

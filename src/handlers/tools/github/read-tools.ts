@@ -90,7 +90,7 @@ async function executeGetGitHubIssue(context: ToolContext, params: unknown): Pro
             }
         }
 
-        // Clone issue to avoid mutating cache
+        // [INVARIANT] Clone issue header fields to avoid mutating cache; truncate body BEFORE fencing it to avoid slicing inside wrapper tags.
         const safeIssue = fenceGitHubIssueDetailsFields(issue)
         const { body, bodyTruncated, bodyFullLength } = truncateItemBody(
             safeIssue.body,

@@ -254,7 +254,7 @@ const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
 /**
  * [INVARIANT] Walks ancestor directories of `targetPath` to reject symlinked or non-directory
  * ancestors; on `darwin`, OS root aliases (`/var`, `/tmp`, `/etc` -> `/private/*`) are exempted
- * to match `registry-config-file.ts` and `init-clients.ts`.
+ * to match `config-file-safety.ts` and `init-clients.ts`.
  */
 export function hasSymlinkAncestorSync(targetPath: string, cache?: Map<string, boolean>): boolean {
     const visited: string[] = []

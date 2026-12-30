@@ -386,6 +386,10 @@ export function buildUnresolvedRepoBriefing(
     }
 }
 
+/**
+ * [BOUNDARY] Tri-state return contract: `string` = explicit repo path,
+ * `null` = suppress `process.cwd()` fallback, `undefined` = allow `process.cwd()` fallback.
+ */
 export function resolveSystemRepoPath(
     context: ResourceContext,
     config: typeof DEFAULT_BRIEFING_CONFIG,

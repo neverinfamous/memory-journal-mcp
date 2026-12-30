@@ -1,5 +1,5 @@
 /**
- * Tool Dispatch Pre/Post Guard Helpers
+ * Tool Dispatch Pre-Guard & Context Helpers
  */
 
 import type { ToolDefinition, ToolHandlerConfig } from '../../types/index.js'

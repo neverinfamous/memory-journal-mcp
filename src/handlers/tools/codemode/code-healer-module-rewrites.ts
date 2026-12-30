@@ -122,7 +122,7 @@ function hasLocalToolsBinding(src: string, getSpans: () => readonly NonCodeSpan[
     return false
 }
 
-/** Rewrite top-level ESM/CommonJS module statements outside string literals and comments into `mj` bindings. */
+/** Rewrite ESM/CommonJS module statements and global `tools.` references outside string literals and comments into `mj` bindings. */
 export function rewriteModuleImportsAndExports(src: string): string {
     let executionCode = src
     let spans: readonly NonCodeSpan[] | undefined

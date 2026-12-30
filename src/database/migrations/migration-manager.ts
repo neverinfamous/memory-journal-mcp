@@ -174,7 +174,7 @@ export const MigrationManager = {
     },
 
     /**
-     * Applies team-specific migrations (such as adding the author column).
+     * Runs all pending migrations including team-only migrations (7: author, 20: origin_personal_id).
      */
     applyTeamMigrations(db: Database): void {
         this.runMigrations(db, true)

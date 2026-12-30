@@ -209,7 +209,6 @@ export function enforceAccessBoundary(
 
     const classification = classifyAccessTarget(targetName, targetType, capabilities)
 
-    // Strict fail-closed boundary for team domains
     if (classification.isTeam) {
         assertTeamAccessBoundary(targetName, targetType, auth, auditLogger)
     }

@@ -44,7 +44,7 @@ export interface CandidateQueries {
 
 interface CandidateScope {
     excludeTags: string[]
-    /** Undefined means database-wide (omitted workspaceId or '*'). */
+    /** Undefined means database-wide (omitted, blank, or '*' workspaceId). */
     scopedWorkspace: string | undefined
     scopedProject: number | undefined
 }
@@ -281,7 +281,7 @@ function buildArchiveQuery(
 /** Build the hard-delete, prune and archive candidate SELECT statements with their params. */
 export function buildCandidateQueries(options: LifecycleOptions): CandidateQueries {
     const importanceExpr = buildImportanceSqlExpression()
-    // Intentional: an omitted workspaceId (or '*') leaves lifecycle operations database-wide;
+    // Intentional: an omitted, blank, or '*' workspaceId leaves lifecycle operations database-wide;
     // only an explicit workspace id scopes the candidates to that workspace.
     const rawWs = options.workspaceId?.trim()
     const scopedWorkspace =

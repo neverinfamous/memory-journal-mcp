@@ -65,7 +65,8 @@ interface PlaceholderBindResult {
 
 /**
  * Binds positional and named values against placeholder columns. Fails when any placeholder is
- * left unbound or names no column; surplus trailing positional binds are ignored.
+ * left unbound or names no column (directly in record-bind fallback, or via `onBind` for named
+ * and positional binds); surplus trailing positional binds are ignored.
  */
 function bindPlaceholders(
     cleanSql: string,

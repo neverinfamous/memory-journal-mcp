@@ -62,7 +62,7 @@ export interface AuditEntry {
     /** Optional project number associated with the audited operation */
     projectNumber?: number | undefined
 
-    /** Optional host-sanitized Code Mode sandbox execution telemetry (mj_execute_code only) */
+    /** Optional host-sanitized Code Mode sandbox execution telemetry (mj_execute_code and aliases matching `isExecuteCodeAuditToolName()`) */
     sandboxMetrics?: SandboxAuditMetrics | undefined
 }
 

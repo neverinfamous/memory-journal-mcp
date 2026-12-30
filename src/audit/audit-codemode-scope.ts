@@ -142,6 +142,7 @@ function applyAliasResolutions(
         const resolved = resolveRepoOrNameToScope(alias.value, isRepo, reg)
         if (resolved === 'invalid') return 'conflict'
         if (workspaceId !== undefined && resolved.workspaceId !== undefined) {
+            // [INVARIANT] Combining a repo alias with workspaceId 'default' unconditionally fails closed as 'conflict', even when resolved.workspaceId matches.
             if (
                 (isRepo && workspaceId.toLowerCase() === 'default') ||
                 workspaceId.toLowerCase() !== resolved.workspaceId.toLowerCase()
