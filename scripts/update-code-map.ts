@@ -283,7 +283,15 @@ function readRegularFileNoFollow(filePath: string): string | null {
         if (openedStat.size > BigInt(MAX_CODE_MAP_BYTES)) {
             throw new Error(`File exceeds ${String(MAX_CODE_MAP_BYTES)}-byte safety cap: ${filePath}`)
         }
-        return fs.readFileSync(fd, 'utf-8')
+        const sizeNum = Number(openedStat.size)
+        const buf = Buffer.allocUnsafe(sizeNum)
+        let offset = 0
+        while (offset < sizeNum) {
+            const read = fs.readSync(fd, buf, offset, sizeNum - offset, offset)
+            if (read === 0) break
+            offset += read
+        }
+        return buf.subarray(0, offset).toString('utf-8')
     } finally {
         fs.closeSync(fd)
     }
