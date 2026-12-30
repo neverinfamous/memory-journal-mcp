@@ -48,7 +48,7 @@ export interface ImportOptions {
     dry_run?: boolean
     /** Maximum files to process */
     limit?: number
-    /** Author name for new entries (team journal) */
+    /** Author name for new entries and ownership checks on updates (team journal) */
     author?: string
     /** Whether newly created entries are marked personal (pass false for team imports) */
     isPersonal?: boolean

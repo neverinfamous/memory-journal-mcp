@@ -127,6 +127,7 @@ export class ProjectsManager {
 
         if (!project) {
             logger.warning('Project not found', { module: 'GitHub', entityId: projectNumber })
+            // [SIDE-EFFECT] Negative-caches missing project lookups as null for CACHE_TTL_MS.
             if (typeof this.client.setCache === 'function') this.client.setCache(cacheKey, null)
             return null
         }
@@ -137,6 +138,7 @@ export class ProjectsManager {
 
         if (!statusField?.id || !statusField.options) {
             logger.warning('Status field not found in project', { module: 'GitHub', entityId: projectNumber })
+            // [SIDE-EFFECT] Negative-caches projects lacking a Status field as null for CACHE_TTL_MS.
             if (typeof this.client.setCache === 'function') this.client.setCache(cacheKey, null)
             return null
         }

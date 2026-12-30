@@ -162,7 +162,8 @@ export interface ToolDefinition {
 
 /**
  * Shape returned by `getTools()` for MCP SDK registration.
- * Derived from `ToolDefinition` but excludes internal fields (group, handler).
+ * Derived from `ToolDefinition` but excludes internal fields (group, handler, capabilities),
+ * makes `title` optional, and adds optional `icons`.
  */
 export interface ToolRegistration {
     name: string

@@ -212,7 +212,7 @@ export interface PinnedJwksFetchOptions {
 }
 
 /**
- * Returns a `fetch`-compatible function for `jose.createRemoteJWKSet([jose.customFetch])`
+ * Returns a `fetch`-compatible function for `jose.createRemoteJWKSet(url, { [jose.customFetch]: fn })`
  * and `TokenValidator.preload()`, enforcing SSRF DNS pinning and a 1 MB size cap.
  */
 export function createPinnedJwksFetch(options?: PinnedJwksFetchOptions): typeof fetch {

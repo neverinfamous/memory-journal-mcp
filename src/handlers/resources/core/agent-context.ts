@@ -208,6 +208,7 @@ function formatUnresolvedAgentContext(
 
 const ALLOWED_AGENT_CONTEXT_QUERY_KEYS = new Set(['pin_session', 'session_id'])
 
+// [SIDE-EFFECT] Mutates server-global active session state via setActiveSessionProject when rawRepo is set and pinSession is true.
 function resolveAgentContextScope(
     rawRepo: string | undefined,
     config: ResourceContext['briefingConfig'],

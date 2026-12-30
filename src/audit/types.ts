@@ -20,7 +20,7 @@ export interface AuditEntry {
     /** ISO 8601 timestamp */
     timestamp: string
 
-    /** Generated correlation ID (`aud-<timestamp-base36>-<random-hex>`) from generateRequestId() */
+    /** Correlation ID (`aud-<timestamp-base36>-<random-hex>` from generateRequestId(), `denied-<timestamp-ms>`, or caller-supplied `context.requestId`) */
     requestId: string
 
     /** The transport session ID */

@@ -3,7 +3,7 @@
  *
  * Handles `compact` projection, surrogate-safe `max_content_chars` and code-point-safe
  * `max_content_bytes` truncation, universal `include_highlights` hydration across
- * FTS/trigram/hybrid modes, and store-partitioned 1-hop `include_neighbors` attachment.
+ * FTS/trigram/semantic/hybrid modes, and store-partitioned 1-hop `include_neighbors` attachment.
  */
 
 import type { IDatabaseAdapter, NeighborSummary } from '../../../database/core/interfaces.js'

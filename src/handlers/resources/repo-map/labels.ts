@@ -235,15 +235,16 @@ function findHtmlCommentEnd(
     return { index: bangClose, length: 4 }
 }
 
+const MAX_HTML_COMMENT_PASSES = 8
+
 /**
  * [INVARIANT] The result never contains `<!--`. A single pass can reassemble an opener from
  * the text around a removed comment (`<!<!---->-->` -> `<!-->`), so passes repeat until none
- * remain; each pass strictly shrinks the input, which bounds the loop. Recognizes both standard
- * `-->` and HTML5 `--!>` comment closers (matching `FENCE_OR_COMMENT_RE`).
+ * remain; each pass strictly shrinks the input (capped at `MAX_HTML_COMMENT_PASSES`, dropping
+ * from the next opener if reached). Recognizes both standard `-->` and HTML5 `--!>` closers
+ * (matching `FENCE_OR_COMMENT_RE`).
  * [BOUNDARY] An unterminated `<!--` drops everything after it, matching Markdown renderers.
  */
-const MAX_HTML_COMMENT_PASSES = 8
-
 export function stripHtmlComments(text: string): string {
     let current = text
     let pass = 0

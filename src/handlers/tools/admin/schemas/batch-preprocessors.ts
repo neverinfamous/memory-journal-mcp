@@ -102,6 +102,8 @@ function hasRootBatchAliases(obj: Record<string, unknown>): boolean {
     return false
 }
 
+// [INVARIANT] Skip root project inheritance when an item names another workspace or 'default';
+// only batch create sets inheritWorkspaceOnItemProject=true so updates cannot silently inherit a mismatched root workspace.
 function resolveBatchItemInheritance(
     itemObj: Record<string, unknown>,
     rootWs: { key: string; value: unknown } | undefined,

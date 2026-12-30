@@ -321,7 +321,7 @@ function findLastStatementBoundary(trimmed: string): number {
  *
  * Examples:
  *   `mj.help()`                       → `return mj.help()`
- *   `const r = await foo(); r`        → `const r = await foo(); return r`
+ *   `const r = await foo(); r`        → `const r = await foo();\nreturn r`
  *   `return 42`                       → `return 42`          (no change)
  *   `for (const x of xs) { ... }`    → unchanged             (control flow)
  */

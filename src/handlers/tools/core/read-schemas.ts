@@ -1,5 +1,5 @@
 /**
- * [BOUNDARY] Pairs strict handler schemas with relaxed `*SchemaMcp` equivalents for core read/search tools.
+ * [BOUNDARY] Pairs strict handler schemas with relaxed `*SchemaMcp` equivalents for core read tools and `test_simple`.
  * [INVARIANT] `preprocessGetEntryById` promotes `uri` to `entry_id` and deletes `uri`; `preprocessSortByOnly` strips `include_team`/`includeTeam` only when explicitly `false`; preprocessors short-circuit on `agentHealing === false` or `SDK_PREPROCESSED_ARGS`.
  */
 import { z } from 'zod'

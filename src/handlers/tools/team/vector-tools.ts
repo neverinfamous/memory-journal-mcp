@@ -33,7 +33,12 @@ export const TeamGetVectorIndexStatsSchemaMcp = z.object({
     project_number: relaxedNumber()
         .optional()
         .describe('Ignored (database-wide team vector index statistics).'),
-    session_id: z.string().optional().describe('Optional agent session ID for thread isolation'),
+    session_id: z
+        .string()
+        .optional()
+        .describe(
+            'Optional agent session ID accepted for schema/interceptor parity (ignored for database-wide team vector index statistics).'
+        ),
 })
 
 export const TeamRebuildVectorIndexSchemaMcp = z.object({
@@ -49,7 +54,9 @@ export const TeamRebuildVectorIndexSchemaMcp = z.object({
     session_id: z
         .string()
         .optional()
-        .describe('Optional agent session ID for thread isolation or diagnostic logging'),
+        .describe(
+            'Optional agent session ID passed to background rebuild tracking and diagnostic logs (does not isolate rebuild operations).'
+        ),
     background: z
         .boolean()
         .optional()

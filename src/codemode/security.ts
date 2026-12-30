@@ -32,7 +32,7 @@ const DEFAULT_BLOCKED_PATTERNS = CACHED_DEFAULT_SECURITY_CONFIG.blockedPatterns
 const VALIDATE_CODE_CACHE = new Map<string, ValidationResult>()
 
 /**
- * Stateless code validation against Code Mode security policies (allocates no rate-limit timers).
+ * Timer-free code validation against Code Mode security policies (allocates no rate-limit timers; caches default-config results in a bounded LRU map).
  */
 export function validateSandboxCode(
     code: string,

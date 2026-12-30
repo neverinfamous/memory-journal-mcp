@@ -57,7 +57,7 @@ export function resolveRequestSubject(): string | undefined {
     )
 }
 
-/** Remove all bookkeeping for a session (transport, owner, activity, subscriptions). */
+/** Remove all bookkeeping for a session (transport, owner, activity, subscriptions, session project). */
 export function forgetSession(state: McpRouteState, sid: string): void {
     state.sseTransports.delete(sid)
     state.sessionOwners.delete(sid)

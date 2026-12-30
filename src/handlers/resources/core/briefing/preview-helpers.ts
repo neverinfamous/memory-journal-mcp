@@ -204,7 +204,7 @@ function joinPreviewLines(lines: readonly string[]): string {
     return out
 }
 
-/** Find the last unclosed CommonMark backtick run in `text` (`runLen === 0` when balanced). */
+/** Find the opening unclosed CommonMark backtick run in `text` (`runLen === 0` when balanced). */
 function findOpenBacktickRun(text: string): { runLen: number; index: number } {
     let openRunLen = 0
     let openIndex = -1

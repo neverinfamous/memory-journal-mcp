@@ -1,6 +1,6 @@
 /**
  * [INTENT] Precomputed Git ancestry index and accumulator interfaces shared by
- * `audit-trust-scoring.ts`, `audit-trust-domain-matchers.ts`, and `audit-trust-summary.ts`.
+ * `audit-trust-critical-helpers.ts`, `audit-trust-domain-matchers.ts`, and `audit-trust-summary.ts`.
  */
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import type { AncestryCommitRecord } from './audit-trust-git.js'

@@ -6,7 +6,7 @@
  * - Parses YAML frontmatter
  * - Preserves block hierarchy (`- ` bullets) while stripping property lines
  * - Strips `[[page refs]]` to plain text
- * - Extracts `#tags` and `key:: value` inline properties
+ * - Extracts `#tags` plus `tags::` and `date::` inline properties (other `key:: value` lines are stripped)
  * - Normalizes task markers (`TODO`, `LATER`, `NOW`, `DONE`)
  */
 

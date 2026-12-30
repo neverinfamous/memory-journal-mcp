@@ -1,8 +1,8 @@
-import * as path from 'node:path'
-
-/*
+/**
  * Briefing System Section — Types, Pure Markdown Parsers, and TTL/LRU Cache Helpers
  */
+
+import * as path from 'node:path'
 
 export interface TtlCacheEntry<T> {
     value: T

@@ -9,7 +9,7 @@ import { invokeSingleEmbeddingPipeline } from './model-cache.js'
 
 export const DISPOSED_MANAGER_ERROR = 'VectorSearchManager has been disposed'
 
-/** Flush queued entry deletions that occurred while a vector rebuild was running. */
+/** Flush queued entry deletions that occurred while mutations or a vector rebuild were running. */
 export function flushPendingVectorRemovals(
     dbAdapter: IDatabaseAdapter,
     pendingRemovedIds: Set<number>

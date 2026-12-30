@@ -52,7 +52,7 @@ export interface AuthMiddlewareConfig {
  * Supports:
  * - Exact matches: '/health' matches '/health'
  * - Wildcard suffix: '/api/*' matches '/api/users', '/api/posts/1'
- * - Exact OAuth discovery and JWKS `/.well-known/*` paths are always public
+ * - Exact OAuth/JWKS discovery paths and `/.well-known/oauth-protected-resource/*` (RFC 9728) are always public
  */
 function isPublicPath(path: string, publicPaths: string[]): boolean {
     if (
@@ -183,7 +183,7 @@ async function handleAuthRequest(
  * Create the main authentication middleware
  *
  * This middleware:
- * 1. Skips authentication for GET/HEAD requests to exact OAuth/JWKS discovery endpoints and configured publicPaths
+ * 1. Skips authentication for GET/HEAD requests to OAuth/JWKS discovery endpoints (including `/.well-known/oauth-protected-resource/*`) and configured publicPaths
  * 2. Extracts Bearer token from Authorization header
  * 3. Validates the token using the TokenValidator
  * 4. Attaches `AuthInfo` to `req.auth` (raw claims and token go to `req.tokenClaims` and `req.accessToken`)

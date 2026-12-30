@@ -1,5 +1,6 @@
 /**
- * [INTENT] Pure directory path validation guards for registered project roots.
+ * [INTENT] Directory path validation guards for registered project roots.
+ * [SIDE-EFFECT] Uses synchronous `fs.lstatSync`/`fs.realpathSync.native` ancestor checks.
  * [BOUNDARY] Rejects relative paths, UNC shares, encoded/literal traversal segments,
  * filesystem roots, OS system directories, symlink/non-directory ancestors, and `allowedRoots` escapes.
  */

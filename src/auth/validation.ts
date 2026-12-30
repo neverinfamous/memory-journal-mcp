@@ -51,6 +51,7 @@ function isTeamToolOrPromptName(targetName: string): boolean {
 
 const HAS_URL_STRIPPED_WS_RE = /[\t\r\n]/
 
+// [INVARIANT] Conservative fast-path superset of sensitive URI markers and URL-obfuscation chars; omitting any token can bypass canonicalizeMemoryResourceUri() scope checks.
 function mayBeSensitiveResourceUri(raw: string): boolean {
     const lower = raw.toLowerCase()
     return (
