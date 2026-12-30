@@ -47,10 +47,12 @@ describe('Fresh security audit fixes', () => {
         expect((rebuilt as { polluted?: unknown }).polluted).toBeUndefined()
     })
 
-    it('team_list_backups requires admin scope', () => {
+    it('team_list_backups requires admin scope', async () => {
+        const { SCOPES, TOOL_SCOPE_OVERRIDES } = await import('../../src/auth/scopes.js')
         const tools = getTeamBackupTools({ db: {} as IDatabaseAdapter, config: {} })
         const listBackups = tools.find((t) => t.name === 'team_list_backups')
         expect(listBackups?.capabilities?.requiresAdminScope).toBe(true)
+        expect(TOOL_SCOPE_OVERRIDES['team_list_backups']).toBe(SCOPES.ADMIN)
     })
 
     it('AuthorizationServerDiscovery rejects credentials before protocol check without leaking secrets', async () => {

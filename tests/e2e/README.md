@@ -7,7 +7,7 @@
 - **Framework:** Playwright (`playwright.config.ts`)
 - **Purpose:** End-to-End (E2E) protocol, transport, and integration parity testing.
 - **Focus:** HTTP/SSE transport, sessions, CORS, security headers, rate limiting, and stateless mode.
-- **Database:** Uses dedicated per-worker isolated test databases (`.test-output/e2e/test-e2e-worker-{0..N}.db` and `.test-output/e2e/test-e2e-team-worker-{0..N}.db` across ports `3105–3108`; defaults to `3` workers on Windows [`3105–3107`] and `4` on Linux/macOS [`3105–3108`], overridable via `PLAYWRIGHT_WORKERS`).
+- **Database:** Uses dedicated per-worker isolated test databases (`.test-output/e2e/test-e2e-worker-{0..N-1}.db` and `.test-output/e2e/test-e2e-team-worker-{0..N-1}.db` across ports `3105–3108`; defaults to `3` workers on Windows [`3105–3107`] and `4` on Linux/macOS [`3105–3108`], overridable via `PLAYWRIGHT_WORKERS`).
 
 ## 🚨 AI Agent Testing Rules
 

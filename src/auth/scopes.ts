@@ -65,7 +65,9 @@ export const TOOL_GROUP_SCOPES: Record<ToolGroup, StandardScope> = {
 }
 
 /**
- * Per-tool scope overrides. These tools require different scopes than their group default.
+ * Per-tool scope entries that override group defaults, pin group-matching tools
+ * explicitly (e.g., `team_import_markdown`, `cross_team_search`, `mj_execute_code`),
+ * or cover synthetic/alias fallbacks.
  */
 export const TOOL_SCOPE_OVERRIDES: Record<string, StandardScope> = {
     import_markdown: SCOPES.WRITE,
@@ -79,6 +81,7 @@ export const TOOL_SCOPE_OVERRIDES: Record<string, StandardScope> = {
     team_remove_member: SCOPES.ADMIN,
     team_update_member_role: SCOPES.ADMIN,
     team_backup: SCOPES.ADMIN,
+    team_list_backups: SCOPES.ADMIN,
     team_merge_tags: SCOPES.ADMIN,
     team_rebuild_vector_index: SCOPES.ADMIN,
     team_export_markdown: SCOPES.ADMIN,
@@ -197,7 +200,7 @@ const groupsForScope = (maxScope: StandardScope): ToolGroup[] => {
 }
 
 /**
- * Tool groups accessible with read scope (read-only operations)
+ * Tool groups whose default scope is `read` (mutating tools inside them are elevated via `TOOL_SCOPE_OVERRIDES`).
  */
 export const READ_SCOPE_GROUPS: ToolGroup[] = groupsForScope(SCOPES.READ)
 
@@ -215,10 +218,7 @@ export const ADMIN_SCOPE_GROUPS: ToolGroup[] = groupsForScope(SCOPES.ADMIN)
  * Parse a scope string (space-delimited) into an array
  */
 export function parseScopes(scopeString: string): string[] {
-    return scopeString
-        .split(/\s+/)
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0)
+    return scopeString.split(/\s+/).filter((s) => s.length > 0)
 }
 
 /**
@@ -228,12 +228,7 @@ export function parseScopes(scopeString: string): string[] {
 export function resolveEnvAuthScopes(
     envScopes: string | undefined = process.env['MCP_AUTH_SCOPES']
 ): string[] {
-    const parsed = envScopes
-        ? envScopes
-              .split(/[\s,]+/)
-              .map((s) => s.trim())
-              .filter(Boolean)
-        : []
+    const parsed = envScopes ? envScopes.split(/[\s,]+/).filter(Boolean) : []
     if (parsed.length === 0) return [SCOPES.READ]
     const invalidScopes = parsed.filter((s) => !isValidScope(s))
     if (invalidScopes.length > 0) {
@@ -320,12 +315,12 @@ export function hasReadScope(scopes: string[]): boolean {
  * [AGENT-HINT] `SCOPES.TEAM` is added explicitly while `SCOPES.AUDIT` is omitted (there is no `audit` tool group; `search_audit_log` lives in `TOOL_GROUPS.admin` and is downgraded to `SCOPES.AUDIT` via `TOOL_SCOPE_OVERRIDES`).
  */
 export function getAccessibleToolGroups(scopes: string[]): ToolGroup[] {
-    if (scopes.includes(SCOPES.FULL) || hasAdminScope(scopes)) {
+    if (hasAdminScope(scopes)) {
         return [...ADMIN_SCOPE_GROUPS]
     }
-    const groups = hasWriteScope(scopes)
+    const groups = scopes.includes(SCOPES.WRITE)
         ? [...WRITE_SCOPE_GROUPS]
-        : hasReadScope(scopes)
+        : scopes.includes(SCOPES.READ)
           ? [...READ_SCOPE_GROUPS]
           : []
     if (scopes.includes(SCOPES.TEAM) && !groups.includes('team')) {

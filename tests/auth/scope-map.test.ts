@@ -87,6 +87,7 @@ describe('scope-map', () => {
                             'team_remove_member',
                             'team_update_member_role',
                             'team_backup',
+                            'team_list_backups',
                             'team_merge_tags',
                             'team_rebuild_vector_index',
                             'team_export_markdown',
