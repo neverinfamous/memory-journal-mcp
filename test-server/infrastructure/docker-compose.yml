@@ -142,7 +142,6 @@ services:
       - DD_SITE=datadoghq.com
       - DD_HOSTNAME=${DD_HOSTNAME:-memory-journal-wsl2}
       - DD_TAGS=env:development source:wsl2
-      - DD_EXTRA_PERFORMANCE_METRICS=false
       # Logs & Containers (strictly scope to mj-* containers)
       - DD_LOGS_ENABLED=true
       - DD_CONTAINER_INCLUDE=name:^mj-.*
