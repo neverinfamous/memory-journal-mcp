@@ -11,6 +11,7 @@ import {
     buildAuditPromptDefinition,
     buildClosedLoopApplySentence,
     buildClosedLoopProposalGuidance,
+    buildSeverityDefaultSentence,
     buildSharedAuditPreamble,
     buildUnifiedCrossAxisSentence,
     type AuditPromptBodyContext,
@@ -35,7 +36,7 @@ ${languageSection}
    ${buildSubagentProtocolGuidance('code', '   ')}
    - **Severity Calibration**:
      - *Tiers*: Unblocked authz/tenant bypass, RCE/injection, secret leak, or path escape past backstops is **Critical**; missing ingress cap/auth ordering, SSRF/confinement flaw, sandbox escape, or RBAC parity gap is **High**; defense-in-depth hardening when backstops already hold is **Moderate** or **Low** (zero Critical/High is valid).
-     - *Caps & convergence*: Cap parent table at 12 Moderate, 8 Low (never cap Critical/High). Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default, while always presenting **Low** findings and offering the user the choice to fix **Low** issues at approval).
+     - *Caps & convergence*: Cap parent table at 12 Moderate, 8 Low (never cap Critical/High). ${buildSeverityDefaultSentence()}
    - **General Code**: SQL/command/template/deserialization injection, authN/authZ, memory/FFI soundness, secret redaction (CLI, logs, tracebacks, DB/cipher errors), and boundary validation.
    - **Agent Skills / MCP Tools**: Excessive agency, indirect prompt injection, tool poisoning / supply-chain (\`build.rs\`, proc-macros, \`go:generate\`, hooks), and cross-plugin attacks.
    - **External Integrations & \`SECURITY.md\`**: SSRF/DNS rebinding, redirect smuggling, excessive scopes, and \`SECURITY.md\` parity with live controls.

@@ -11,6 +11,7 @@ import {
     buildAuditPromptDefinition,
     buildClosedLoopApplySentence,
     buildClosedLoopProposalGuidance,
+    buildSeverityDefaultSentence,
     buildSharedAuditPreamble,
     buildUnifiedCrossAxisSentence,
     type AuditPromptBodyContext,
@@ -77,7 +78,7 @@ ${languageSection}
        - Unblocked cross-workspace mutation or authz bypass past storage backstops is **Critical**.
        - Wrong-tool dispatch, false success, dropped isolation/panic/race reaching execution without backstop rejection, file > 500 lines, or destructive restore/backup race is **High**; upstream defense-in-depth cleanup (or unexecutable template drift) is **Moderate** or **Low**.
      - *Caps & tracking*: Cap parent table at 12 Moderate, 8 Low (never cap Critical/High). Record opened directories and clean detectors.
-     - *Remediation default*: Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default, while always presenting **Low** findings and offering the user the choice to fix **Low** issues at approval).
+     - *Remediation default*: ${buildSeverityDefaultSentence()}
    - **Mandatory Deep-Quality Detectors**: Run all 11 detectors on every audit (Detector 3 by parent only).
 ${DETECTORS}
 2. **Scan for files exceeding 500 lines**:

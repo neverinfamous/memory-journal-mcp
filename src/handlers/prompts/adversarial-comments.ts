@@ -11,6 +11,7 @@ import {
     buildAuditPromptDefinition,
     buildClosedLoopApplySentence,
     buildClosedLoopProposalGuidance,
+    buildSeverityDefaultSentence,
     buildSharedAuditPreamble,
     buildUnifiedCrossAxisSentence,
     type AuditPromptBodyContext,
@@ -43,7 +44,7 @@ ${DETECTORS}
    - **Invariants**: Make **zero runtime logic changes**; aim for a net-neutral or net-negative line delta; keep non-test source files \`<= 500\` lines; preserve SPDX license headers, compiler/linter pragmas (\`//go:build\`, \`#Requires\`, \`/// <reference>\`, \`// SAFETY:\`), and public API doc contracts.
    - **Severity & Convergence**:
      - *Caps & convergence*: Cap parent table at 12 Moderate, 8 Low. Record \`open_counts.critical: 0\` (comments audits are non-logic). In multi-pass loops, \`3\` consecutive clean passes [\`3/3\`] mark a partition permanently passed (max **5** passes total); unfixed \`Low\` keeps \`recordAuditRun\` at \`'findings_open'\`.
-     - *Remediation default*: Default to fixing **High** and **Moderate** findings only (ignoring **Low** by default, while always presenting **Low** findings and offering the user the choice to fix **Low** issues at approval).
+     - *Remediation default*: ${buildSeverityDefaultSentence(false)}
 2. **External Validation (Copilot — Opt-In)**: ${ctx.copilotInstruction}
 3. Present findings grouped by detector and severity (**High**, **Moderate**, **Low**; zero High is valid), alongside ${buildClosedLoopProposalGuidance('adversarial-audit-comments')}
 4. **HITL Approval**: Await user approval before editing files. Diagnostic scans are part of the audit; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes. Do not edit project files or add an audit plan file to the repository until approved.

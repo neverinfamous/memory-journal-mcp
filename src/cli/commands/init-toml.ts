@@ -436,9 +436,7 @@ function spliceOwnedTomlSections(
             const cleaned = chunks.length === 0 ? trimTrailingEol(rawSlice) : trimTrailingEol(trimLeadingEol(rawSlice))
             if (cleaned.length > 0) chunks.push(cleaned)
         }
-        if (sec === firstOwned) {
-            chunks.push(snippet)
-        }
+        if (sec === firstOwned) chunks.push(snippet)
         cursor = sec.endOffset
     }
     if (cursor < existingContent.length) {

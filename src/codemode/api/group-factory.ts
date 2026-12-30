@@ -188,8 +188,14 @@ export function createGroupApi(
     const aliases = healingEnabled ? METHOD_ALIASES[groupName] : undefined
     if (aliases) {
         for (const [aliasName, canonicalName] of Object.entries(aliases)) {
-            if (api[canonicalName] !== undefined) {
-                api[aliasName] = api[canonicalName]
+            if (aliasName === '__proto__' || aliasName === 'constructor' || aliasName === 'prototype') {
+                continue
+            }
+            if (!Object.hasOwn(api, aliasName) && Object.hasOwn(api, canonicalName)) {
+                const target = api[canonicalName]
+                if (target !== undefined) {
+                    api[aliasName] = target
+                }
             }
         }
     }

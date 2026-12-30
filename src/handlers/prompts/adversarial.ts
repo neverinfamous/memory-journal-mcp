@@ -12,6 +12,7 @@ import { buildSubagentProtocolGuidance } from './adversarial-helpers.js'
 import {
     buildAuditPromptDefinition,
     buildClosedLoopApplySentence,
+    buildSeverityDefaultSentence,
     buildSharedAuditPreamble,
     buildStandardAuditClosing,
 } from './adversarial-audit-factory.js'
@@ -70,7 +71,7 @@ ${buildSharedAuditPreamble(target, 'skill')}
    - **\`SK1\`–\`SKn\` (Skill Authoring & Validation Tooling)**: Portable improvements to the target repo's skill-builder reference, manifest, or automated validator when recurring gaps appear.
 6. **Presentation**: Present the findings table (with Copilot findings if enabled) alongside the **\`AP*\` / \`SK*\` Self-Improvement Proposals** table.
 7. **HITL Approval**: Await user approval before editing the target skill or applying \`AP*\`/\`SK*\` self-improvements.
-   - *Severity default*: Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default; always offer the user the choice to fix **Low** too).
+   - *Severity default*: ${buildSeverityDefaultSentence()}
    - *Read-only & no-edit boundary*: Diagnostic scans are part of the audit; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes. Do not edit project files or add an audit plan file until approved.
 8. **Post-Approval Verification**: Apply approved target-skill fixes. ${buildClosedLoopApplySentence({ proposalTags: '`AP*`/`SK*`' })} Run the target repo's skill validator/linter and prompt-coverage tests sequentially.
 9. **Commit**: Commit with the target repo's own commit helper when one exists (do not invent a script path). If \`'skill-audit'\` is in \`audit_profile\`, call \`mj.git.recordAuditRun\` with \`audit_kind: 'skill-audit'\`, post-commit \`head_sha\`, \`scope_paths\`, \`pass_count\`, \`outcome\` (\`'findings_open'\` if any finding, incl. unfixed \`Low\`, remains open), and \`open_counts\`/\`fixed_counts\`.

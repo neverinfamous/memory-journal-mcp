@@ -11,6 +11,7 @@ import {
     buildAuditPromptDefinition,
     buildClosedLoopApplySentence,
     buildClosedLoopProposalGuidance,
+    buildSeverityDefaultSentence,
     buildSharedAuditPreamble,
     buildUnifiedCrossAxisSentence,
     type AuditPromptBodyContext,
@@ -57,7 +58,7 @@ ${languageSection}
         - *Validity*: Verify real source imports, realistic cardinality, warm-up before sampling, dispersion reporting (\`median\`/\`mean\`, \`CV%\`/\`p\`-value), in-benchmark error assertions, fixture rotation against cache contamination, and temp cleanup.
    - **Severity Calibration & Intentional Architecture Guardrails**:
      - Require quantified evidence (\`EXPLAIN\`, asymptotic complexity, byte/allocation math, escape analysis, or serial benchmark delta) before marking **Critical** or **High** (zero Critical/High is valid; cold-path/CLI micro-allocations are **Moderate** or **Low**).
-     - *Remediation default*: Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default, while always presenting **Low** findings and offering the user the choice to fix **Low** issues at approval).
+     - *Remediation default*: ${buildSeverityDefaultSentence()}
      - Never parallelize sequential model/ONNX init; never replace deterministic state-machine lexers, typed IRs, declarative \`argv[]\` scanners, or standard URL/path parsers with fragile multi-token regexes; preserve schema validation, path/symlink confinement, transaction isolation, fencing, RBAC, and storage scope backstops.
 2. **External Validation (Copilot — Opt-In)**: ${ctx.copilotInstruction}
 3. Present findings table grouped by partition and severity with quantified latency/allocation impact, alongside ${buildClosedLoopProposalGuidance('adversarial-audit-performance')}

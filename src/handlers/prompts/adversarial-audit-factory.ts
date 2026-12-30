@@ -24,7 +24,15 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-26-audit-pass212'
+export const AUDIT_PROMPT_REVISION = '2026-12-30-audit-pass213'
+
+/** Shared all-severity defect remediation rule keeping stylistic/optional items out of findings. */
+export function buildSeverityDefaultSentence(includeCritical = true): string {
+    const severities = includeCritical
+        ? '**Critical**, **High**, **Moderate**, and **Low**'
+        : '**High**, **Moderate**, and **Low**'
+    return `Fix all verified ${severities} defects in-band (leaving zero unfixed deferrals); keep stylistic fiddling and optional enhancements out of findings and route them to Suggestions.`
+}
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
@@ -157,7 +165,7 @@ export function buildStandardAuditClosing(
     return `2. **External Validation (Copilot — Opt-In)**: ${copilotInstruction}
 3. Present findings table (incorporating Copilot findings if applicable) alongside ${buildClosedLoopProposalGuidance(targetPromptName, false)}
 4. Await approval before applying fixes or approved \`AP*\`/\`SP*\` self-improvements:
-   - *Severity default*: Default to fixing **Critical**, **High**, and **Moderate** findings only (ignoring **Low** by default, while always offering the user the choice to fix **Low** findings too).
+   - *Severity default*: ${buildSeverityDefaultSentence()}
    - *Read-only & no-edit boundary*: Diagnostic scans are part of the audit; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes (run validation only after changes), and do not edit project files or add an audit plan file to the repository until the user approves the plan.
 5. After approval, apply fixes sequentially and run the target repository's targeted validation gates. ${buildClosedLoopApplySentence()}
 6. Commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path.${recordRunHint}
