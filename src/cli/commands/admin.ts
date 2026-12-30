@@ -1,3 +1,4 @@
+import { lstat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { runAutoPrune } from '../../server/auto-prune.js'
 import type { Command } from 'commander'
@@ -273,6 +274,31 @@ export async function pruneAction(options: z.infer<typeof pruneSchema>, command:
     }
 }
 
+function envAuditLogValue(): string | undefined {
+    const primary = process.env['AUDIT_LOG_PATH']
+    if (primary !== undefined && primary.trim() !== '') return primary
+    const fallback = process.env['MEMORY_JOURNAL_AUDIT_LOG']
+    if (fallback !== undefined && fallback.trim() !== '') return fallback
+    return undefined
+}
+
+async function assertRegularOrMissingAuditLogLeaf(resolvedAuditLogPath: string): Promise<void> {
+    try {
+        const leafStats = await lstat(resolvedAuditLogPath)
+        if (leafStats.isSymbolicLink() || !leafStats.isFile()) {
+            throw new ValidationError(
+                'Invalid --audit-log path: target must be a regular file (not a symlink, directory, or special file).'
+            )
+        }
+    } catch (e) {
+        const isEnoent =
+            typeof e === 'object' && e !== null && 'code' in e && e.code === 'ENOENT'
+        if (!isEnoent) {
+            throw e
+        }
+    }
+}
+
 async function createCliAuditLogger(
     options: z.infer<typeof auditSchema>,
     command: Command,
@@ -286,30 +312,29 @@ async function createCliAuditLogger(
         (process.env['NODE_ENV'] !== 'test' && process.env['VITEST'] !== 'true')
     const isCliAuditLog = command.getOptionValueSource('auditLog') === 'cli'
     if (isCliAuditLog) {
-        if (typeof options.auditLog !== 'string' || options.auditLog.trim() === '') {
-            throw new Error('Invalid blank --audit-log path.')
+        if (typeof options.auditLog !== 'string') {
+            throw new ValidationError('Invalid blank --audit-log path.')
+        }
+        assertRawCliPathBounds(options.auditLog, '--audit-log')
+        if (options.auditLog.trim() === '') {
+            throw new ValidationError('Invalid blank --audit-log path.')
         }
     }
-    const envAuditLog =
-        process.env['AUDIT_LOG_PATH'] !== undefined && process.env['AUDIT_LOG_PATH'].trim() !== ''
-            ? process.env['AUDIT_LOG_PATH']
-            : process.env['MEMORY_JOURNAL_AUDIT_LOG'] !== undefined &&
-                process.env['MEMORY_JOURNAL_AUDIT_LOG'].trim() !== ''
-              ? process.env['MEMORY_JOURNAL_AUDIT_LOG']
-              : undefined
     const rawAuditLog = isCliAuditLog
         ? options.auditLog
-        : (envAuditLog ?? (allowConfigLogPath ? auditDefaults?.logPath : undefined))
-    const auditLogPath = typeof rawAuditLog === 'string' ? rawAuditLog.trim() : ''
-    if (auditLogPath === '') {
-        throw new Error('Audit log path not configured (--audit-log or AUDIT_LOG_PATH)')
-    }
+        : (envAuditLogValue() ?? (allowConfigLogPath ? auditDefaults?.logPath : undefined))
     if (typeof rawAuditLog === 'string') {
         assertRawCliPathBounds(rawAuditLog, '--audit-log')
     }
+    const auditLogPath = typeof rawAuditLog === 'string' ? rawAuditLog.trim() : ''
+    if (auditLogPath === '') {
+        throw new ValidationError('Audit log path not configured (--audit-log or AUDIT_LOG_PATH)')
+    }
     if (auditLogPath.toLowerCase() !== 'stderr') {
         assertSyntacticallySafeCliPath(auditLogPath, '--audit-log')
-        await assertNonSymlinkCliAncestors(path.dirname(path.resolve(auditLogPath)))
+        const resolvedAuditLogPath = path.resolve(auditLogPath)
+        await assertNonSymlinkCliAncestors(path.dirname(resolvedAuditLogPath))
+        await assertRegularOrMissingAuditLogLeaf(resolvedAuditLogPath)
     }
     let maxSizeBytes = auditDefaults?.maxSizeBytes ?? DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES
     if (command.getOptionValueSource('auditLogMaxSize') === 'cli' && options.auditLogMaxSize !== undefined) {

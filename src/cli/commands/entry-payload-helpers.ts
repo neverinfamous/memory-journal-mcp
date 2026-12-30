@@ -6,6 +6,7 @@ import { normalizeSignificanceValue } from '../../handlers/tools/schemas/constan
 import type { createEntryOptionsSchema } from '../schemas.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
+import { isRecord } from '../../utils/type-guards.js'
 import { readBoundedCliInputFile } from './cli-input-reader.js'
 import {
     applyCliEntryFlagAliases,
@@ -17,6 +18,7 @@ import {
 import {
     CLI_MAX_CONTENT_LENGTH,
     UNKNOWN_RECORD_SCHEMA,
+    assertNoForbiddenProtoKeys,
     entryTypeSchema,
     firstNonBlankString,
     normalizeValidationStatus,
@@ -51,8 +53,47 @@ const MAX_ENTRY_TAGS = 100
 const MAX_ENTRY_TAG_LENGTH = 100
 const MAX_SESSION_ID_LENGTH = 255
 
-function stringifyMetadataValue(value: unknown): string {
-    return typeof value === 'string' ? value : JSON.stringify(value)
+function serializeValidatedAutoContextObject(value: unknown, sourceLabel: string): string {
+    if (!isRecord(value)) {
+        throw new ValidationError(`${sourceLabel} must be a JSON object.`)
+    }
+    assertNoForbiddenProtoKeys(value, sourceLabel)
+    let serialized: string | undefined
+    try {
+        serialized = JSON.stringify(value)
+    } catch {
+        throw new ValidationError(`Invalid JSON-serializable value in ${sourceLabel}.`)
+    }
+    if (serialized === undefined) {
+        throw new ValidationError(`Invalid JSON-serializable value in ${sourceLabel}.`)
+    }
+    return serialized
+}
+
+function validateAutoContextJson(raw: string, sourceLabel: string): void {
+    let parsed: unknown
+    try {
+        parsed = JSON.parse(raw)
+    } catch {
+        throw new ValidationError(`Invalid JSON syntax in ${sourceLabel}.`)
+    }
+    if (!isRecord(parsed)) {
+        throw new ValidationError(`${sourceLabel} must be a JSON object.`)
+    }
+    assertNoForbiddenProtoKeys(parsed, sourceLabel)
+}
+
+function normalizeMetadataAutoContext(
+    raw: unknown,
+    sourceLabel: string
+): { serialized: string; needsJsonParse: boolean } {
+    if (typeof raw === 'string') {
+        if (raw.trim() === '') {
+            throw new ValidationError(`${sourceLabel} cannot be blank.`)
+        }
+        return { serialized: raw, needsJsonParse: true }
+    }
+    return { serialized: serializeValidatedAutoContextObject(raw, sourceLabel), needsJsonParse: false }
 }
 
 /** Auto-context from CLI option, --auto-context-file, or metadata (auto_context / autoContext). */
@@ -67,32 +108,59 @@ export function resolveAutoContext(
         )
     }
     let autoContextStr = autoContext
+    let sourceLabel = '--auto-context'
+    let needsJsonParse = autoContextStr !== undefined
+    if (autoContext?.trim() === '') {
+        throw new ValidationError('--auto-context cannot be blank.')
+    }
     if (autoContextFile !== undefined) {
+        sourceLabel = '--auto-context-file'
+        needsJsonParse = true
         try {
             autoContextStr = readBoundedCliInputFile(autoContextFile, '--auto-context-file')
         } catch (e) {
+            if (e instanceof ValidationError) throw e
             throw new Error(
                 `Failed to read --auto-context-file: ${e instanceof Error ? e.message : String(e)}`,
                 { cause: e }
             )
         }
-    } else if (
-        autoContextStr === undefined &&
-        metadata['auto_context'] !== undefined &&
-        metadata['auto_context'] !== null
-    ) {
-        autoContextStr = stringifyMetadataValue(metadata['auto_context'])
-    } else if (
-        autoContextStr === undefined &&
-        metadata['autoContext'] !== undefined &&
-        metadata['autoContext'] !== null
-    ) {
-        autoContextStr = stringifyMetadataValue(metadata['autoContext'])
+        if (autoContextStr.trim() === '') {
+            throw new ValidationError('--auto-context-file cannot be blank.')
+        }
+    } else if (autoContextStr === undefined) {
+        const hasSnake = metadata['auto_context'] !== undefined && metadata['auto_context'] !== null
+        const hasCamel = metadata['autoContext'] !== undefined && metadata['autoContext'] !== null
+        if (hasSnake && hasCamel) {
+            const snake = normalizeMetadataAutoContext(metadata['auto_context'], 'metadata.auto_context')
+            const camel = normalizeMetadataAutoContext(metadata['autoContext'], 'metadata.autoContext')
+            if (snake.serialized !== camel.serialized) {
+                throw new ValidationError(
+                    'Conflicting metadata keys: auto_context and autoContext have different values.'
+                )
+            }
+            autoContextStr = snake.serialized
+            sourceLabel = 'metadata.auto_context'
+            needsJsonParse = snake.needsJsonParse
+        } else if (hasSnake) {
+            const res = normalizeMetadataAutoContext(metadata['auto_context'], 'metadata.auto_context')
+            autoContextStr = res.serialized
+            sourceLabel = 'metadata.auto_context'
+            needsJsonParse = res.needsJsonParse
+        } else if (hasCamel) {
+            const res = normalizeMetadataAutoContext(metadata['autoContext'], 'metadata.autoContext')
+            autoContextStr = res.serialized
+            sourceLabel = 'metadata.autoContext'
+            needsJsonParse = res.needsJsonParse
+        }
     }
     if (autoContextStr !== undefined && autoContextStr.length > MAX_AUTO_CONTEXT_LENGTH) {
         throw new ValidationError(
             `auto_context exceeds maximum length of ${String(MAX_AUTO_CONTEXT_LENGTH)} characters.`
         )
+    }
+    if (autoContextStr !== undefined && needsJsonParse) {
+        validateAutoContextJson(autoContextStr, sourceLabel)
     }
     return autoContextStr
 }

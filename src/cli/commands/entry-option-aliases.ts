@@ -214,7 +214,7 @@ function normalizeAliasValue(value: unknown, normalizer: AliasNormalizer): strin
     return raw
 }
 
-/** Reject blank paired aliases or conflicting values across any CLI entry flag alias group. */
+/** Reject blank paired aliases, conflicting values across any CLI entry flag alias group, and cross-group file vs inline content flag combinations. */
 export function assertNoConflictingCliAliases(options: HealedEntryOptions): void {
     for (const group of CLI_ALIAS_GROUPS) {
         const defined: { flag: string; value: unknown }[] = []
@@ -242,6 +242,25 @@ export function assertNoConflictingCliAliases(options: HealedEntryOptions): void
                 )
             }
         }
+    }
+    const fileFlag =
+        options.file !== undefined
+            ? '--file'
+            : options.contentFile !== undefined
+              ? '--content-file'
+              : undefined
+    const contentFlag =
+        options.content !== undefined
+            ? '--content'
+            : options.body !== undefined
+              ? '--body'
+              : options.description !== undefined
+                ? '--description'
+                : undefined
+    if (fileFlag !== undefined && contentFlag !== undefined) {
+        throw new ValidationError(
+            `Conflicting CLI options: cannot specify both ${fileFlag} and ${contentFlag}.`
+        )
     }
 }
 
