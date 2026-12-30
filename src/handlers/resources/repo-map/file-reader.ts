@@ -10,6 +10,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
+import { logger } from '../../../utils/logger.js'
 import { readAllBytesBounded } from '../../../utils/path-safety-async.js'
 import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 import {
@@ -115,7 +116,15 @@ export async function readSmallRegularFileAsync(
         } finally {
             await handle.close()
         }
-    } catch {
+    } catch (err: unknown) {
+        const code = err instanceof Error && 'code' in err ? String(err.code) : ''
+        if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'ELOOP') {
+            logger.debug('Repo-map file read failed', {
+                module: 'RepoMap',
+                file: path.basename(filePath),
+                code,
+            })
+        }
         return null
     }
 }

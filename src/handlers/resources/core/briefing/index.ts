@@ -21,6 +21,7 @@ import {
     safeDecodeUriSegment,
 } from '../../shared.js'
 import { isFilterEffectivelyReadOnly } from '../../../../filtering/tool-filter.js'
+import { sanitizeScopeConfigForNetwork } from '../../../../utils/workspace-resolver.js'
 import type { BriefingConfig, InternalResourceDef, ResourceContext, ResourceResult } from '../../shared.js'
 import type { buildGitHubSection } from './github-section.js'
 import {
@@ -324,7 +325,8 @@ async function buildBriefingData(
     targetRepo?: string,
     options?: { pinSession?: boolean }
 ): Promise<ResourceResult> {
-    const config = { ...DEFAULT_BRIEFING_CONFIG, ...context.briefingConfig }
+    const sanitizedConfig = sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime)
+    const config = { ...DEFAULT_BRIEFING_CONFIG, ...sanitizedConfig }
     const {
         registry,
         hasRegistry,

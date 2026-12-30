@@ -52,14 +52,18 @@ const ARCHETYPE_ALIASES: Readonly<Record<string, CodeMapArchetype>> = {
     mcp: 'mcp-server',
 }
 
+const MAX_ENUM_INPUT_LEN = 64
+
 function preprocessMode(val: unknown): unknown {
     if (typeof val !== 'string') return val
+    if (val.length > MAX_ENUM_INPUT_LEN) return val
     const trimmed = val.trim().toLowerCase()
     return trimmed === '' ? undefined : trimmed
 }
 
 function preprocessArchetype(val: unknown): unknown {
     if (typeof val !== 'string') return val
+    if (val.length > MAX_ENUM_INPUT_LEN) return val
     const trimmed = val.trim().toLowerCase()
     if (trimmed === '') return undefined
     return Object.hasOwn(ARCHETYPE_ALIASES, trimmed) ? ARCHETYPE_ALIASES[trimmed] : trimmed

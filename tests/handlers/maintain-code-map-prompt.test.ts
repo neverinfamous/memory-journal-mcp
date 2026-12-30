@@ -87,6 +87,14 @@ describe('maintain-code-map prompt', () => {
         ).rejects.toBeInstanceOf(z.ZodError)
 
         await expect(
+            getPrompt('maintain-code-map', { mode: ' '.repeat(100) }, stubDb)
+        ).rejects.toBeInstanceOf(z.ZodError)
+
+        await expect(
+            getPrompt('maintain-code-map', { archetype: ' '.repeat(100) }, stubDb)
+        ).rejects.toBeInstanceOf(z.ZodError)
+
+        await expect(
             getPrompt(
                 'maintain-code-map',
                 { workspace_id: 'acme-web', project_number: '999' },

@@ -26,7 +26,12 @@ import {
     parseStaticTreeLabelsAsync,
 } from '../../../src/handlers/resources/repo-map/labels.js'
 import { buildPromptsMarkdownTable, buildResourcesMarkdownTable } from '../../../scripts/update-code-map.js'
-import { getOrCreateInflightGitRecency } from '../../../src/handlers/resources/repo-map/cache.js'
+import {
+    getCachedScan,
+    getOrCreateInflightGitRecency,
+    setCachedScan,
+} from '../../../src/handlers/resources/repo-map/cache.js'
+import { logger } from '../../../src/utils/logger.js'
 import {
     buildRepoMapGitEnv,
     loadGitAllowedPathsAsync,
@@ -2082,5 +2087,56 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         expect(() => parseRepoMapQueryOptions('memory://repo-map?max_entries=%2350')).toThrow(
             /Invalid 'max_entries' query parameter/i
         )
+    })
+
+    it('evicts cached repo-map entries when Date.now() jumps backwards past TTL window', () => {
+        const nowSpy = vi.spyOn(Date, 'now')
+        try {
+            nowSpy.mockReturnValue(1_000_000)
+            setCachedScan('clock-skew-key', {
+                rootPath: repoDir,
+                relSubpath: '',
+                totalFiles: 0,
+                truncated: false,
+                entries: [],
+                dirsByRelPath: new Map(),
+            })
+            expect(getCachedScan('clock-skew-key')).toBeDefined()
+
+            nowSpy.mockReturnValue(500_000)
+            expect(getCachedScan('clock-skew-key')).toBeUndefined()
+        } finally {
+            nowSpy.mockRestore()
+            clearRepoMapCache()
+        }
+    })
+
+    it('logs unexpected non-ENOENT/ENOTDIR/ELOOP errors in readSmallRegularFileAsync', async () => {
+        const target = path.join(repoDir, 'README.md')
+        const debugSpy = vi.spyOn(logger, 'debug').mockImplementation(() => {})
+        const lstatSpy = vi.spyOn(fs.promises, 'lstat')
+        try {
+            const eacces = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+            lstatSpy.mockRejectedValueOnce(eacces)
+            expect(await readSmallRegularFileAsync(repoDir, target, 128)).toBeNull()
+            expect(debugSpy).toHaveBeenCalledTimes(1)
+            expect(debugSpy).toHaveBeenCalledWith(
+                'Repo-map file read failed',
+                expect.objectContaining({
+                    module: 'RepoMap',
+                    file: 'README.md',
+                    code: 'EACCES',
+                })
+            )
+
+            debugSpy.mockClear()
+            const enoent = Object.assign(new Error('no such file'), { code: 'ENOENT' })
+            lstatSpy.mockRejectedValueOnce(enoent)
+            expect(await readSmallRegularFileAsync(repoDir, target, 128)).toBeNull()
+            expect(debugSpy).not.toHaveBeenCalled()
+        } finally {
+            lstatSpy.mockRestore()
+            debugSpy.mockRestore()
+        }
     })
 })
