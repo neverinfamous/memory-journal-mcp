@@ -28,13 +28,15 @@ const TOML_BASIC_ESCAPES: ReadonlyMap<number, string> = new Map([
 const TOML_KEY_ESCAPES: ReadonlyMap<string, string> = new Map([
     ['"', '"'],
     ['\\', '\\'],
+    ['b', '\b'],
+    ['f', '\f'],
     ['t', '\t'],
     ['n', '\n'],
     ['r', '\r'],
 ])
 
 /**
- * [INVARIANT] Strict TOML v1.0 basic-string encoder escaping backslashes (`C:\\path\\to\\...`),
+ * [INVARIANT] TOML basic-string encoder escaping backslashes (`C:\\path\\to\\...`),
  * quotes, and control characters while rejecting embedded NUL bytes.
  */
 export function escapeTomlBasicString(value: string): string {
@@ -101,6 +103,33 @@ function skipInlineWs(source: string, idx: number): number {
     return cur
 }
 
+function decodeTomlKeyEscape(
+    source: string,
+    escapeIdx: number
+): { char: string; nextIndex: number } {
+    const next = source[escapeIdx + 1]
+    if (next === undefined) {
+        throw new ConfigurationError('Malformed TOML key: trailing escape.')
+    }
+    const mapped = TOML_KEY_ESCAPES.get(next)
+    if (mapped !== undefined) {
+        return { char: mapped, nextIndex: escapeIdx + 2 }
+    }
+    if (next === 'u' || next === 'U') {
+        const hexLen = next === 'u' ? 4 : 8
+        const hex = source.slice(escapeIdx + 2, escapeIdx + 2 + hexLen)
+        if (hex.length !== hexLen || !/^[0-9A-Fa-f]+$/.test(hex)) {
+            throw new ConfigurationError(`Malformed TOML key: invalid \\${next} Unicode escape.`)
+        }
+        const cp = Number.parseInt(hex, 16)
+        if ((cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) {
+            throw new ConfigurationError('Malformed TOML key: invalid Unicode scalar value.')
+        }
+        return { char: String.fromCodePoint(cp), nextIndex: escapeIdx + 2 + hexLen }
+    }
+    throw new ConfigurationError(`Malformed TOML key: unsupported escape sequence \\${next}.`)
+}
+
 function parseQuotedKeySegment(
     source: string,
     startIdx: number,
@@ -113,13 +142,14 @@ function parseQuotedKeySegment(
         if (ch === '\n' || ch === '\r') {
             throw new ConfigurationError('Malformed TOML key: unclosed quoted key segment.')
         }
+        const code = ch?.charCodeAt(0) ?? 0
+        if ((code < 0x20 && code !== 0x09) || code === 0x7f) {
+            throw new ConfigurationError('Malformed TOML key: control character in quoted key.')
+        }
         if (quoteChar === '"' && ch === '\\') {
-            const next = source[idx + 1]
-            if (next === undefined) {
-                throw new ConfigurationError('Malformed TOML key: trailing escape.')
-            }
-            val += TOML_KEY_ESCAPES.get(next) ?? next
-            idx += 2
+            const decoded = decodeTomlKeyEscape(source, idx)
+            val += decoded.char
+            idx = decoded.nextIndex
             continue
         }
         if (ch === quoteChar) {
@@ -422,7 +452,7 @@ function spliceOwnedTomlSections(
 /**
  * [INTENT] Single-pass O(N) lexical TOML scanner & merger for Codex `.codex/config.toml`
  * without fragile multi-token regexes (`pattern-matching` invariant).
- * Preserves comments, multiline strings containing `[fake.headers]`, unrelated tables, and dominant EOL.
+ * Preserves comments, multiline strings containing `[fake.headers]`, unrelated tables, and CRLF when present, otherwise LF.
  */
 export function mergeCodexTomlConfig(
     existingContent: string | undefined,

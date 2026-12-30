@@ -7,6 +7,7 @@ import type {
     ConfigCliEnvBaseline,
 } from '../utils/config-manager-helpers.js'
 import type { CliCommandLike, ConfigResolver } from '../utils/config-resolver.js'
+import { PROJECT_KEY_CONTROL_CHAR_RE } from '../utils/project-registry-guards.js'
 import { isPlaceholderAuthToken } from '../utils/security-utils.js'
 import { defaultDbPath, defaultTeamDbPath } from './default-paths.js'
 import { isSafeCliPath } from '../utils/config-file-safety.js'
@@ -120,8 +121,21 @@ export function resolveDatabasePaths(
     }
 }
 
+function validateAuthTokenValue(raw: string, placeholderMessage: string): string {
+    if (raw.trim() === '') {
+        throw new Error('FATAL: Authentication token cannot be empty or whitespace-only.')
+    }
+    if (PROJECT_KEY_CONTROL_CHAR_RE.test(raw)) {
+        throw new Error('FATAL: Authentication token cannot contain control characters.')
+    }
+    if (isPlaceholderAuthToken(raw)) {
+        throw new Error(placeholderMessage)
+    }
+    return raw
+}
+
 /**
- * Resolves `authToken`, throwing directly on whitespace-only CLI/env/config tokens,
+ * Resolves `authToken`, throwing directly on whitespace-only/control-char CLI/env/config tokens,
  * empty CLI `--auth-token ""`, and placeholder tokens while treating exact `""` in
  * env/config as unset so downstream HTTP/metrics startup checks fail closed.
  */
@@ -129,42 +143,27 @@ export function resolveAuthTokenOption(resolver: ConfigResolver): string | undef
     if (resolver.isCliProvided('authToken')) {
         const cliVal = resolver.resolveString('authToken')
         if (cliVal !== undefined) {
-            if (cliVal.trim() === '') {
-                throw new Error('FATAL: Authentication token cannot be empty or whitespace-only.')
-            }
-            if (isPlaceholderAuthToken(cliVal)) {
-                throw new Error(
-                    'FATAL: Default or placeholder authentication token detected. Please configure a secure token.'
-                )
-            }
-            return cliVal
+            return validateAuthTokenValue(
+                cliVal,
+                'FATAL: Default or placeholder authentication token detected. Please configure a secure token.'
+            )
         }
     }
     const rawEnv = (resolver.env ?? process.env)['MCP_AUTH_TOKEN']
     if (rawEnv !== undefined && rawEnv !== '') {
-        if (rawEnv.trim() === '') {
-            throw new Error('FATAL: Authentication token cannot be whitespace-only.')
-        }
-        if (isPlaceholderAuthToken(rawEnv)) {
-            throw new Error(
-                'FATAL: Default or placeholder MCP_AUTH_TOKEN detected. Please configure a secure token.'
-            )
-        }
-        return rawEnv
+        return validateAuthTokenValue(
+            rawEnv,
+            'FATAL: Default or placeholder MCP_AUTH_TOKEN detected. Please configure a secure token.'
+        )
     }
     // [INVARIANT] Treat exact "" in config like unset MCP_AUTH_TOKEN for stdio/CLI/OAuth-only configs;
-    // whitespace-only values and placeholders still fail closed here, and unauthenticated HTTP binds fail in assertHttpBindIsSafe.
+    // whitespace-only values, control chars, and placeholders still fail closed here, and unauthenticated HTTP binds fail in assertHttpBindIsSafe.
     const cfgVal = resolver.resolveString('authToken')
     if (typeof cfgVal === 'string' && cfgVal !== '') {
-        if (cfgVal.trim() === '') {
-            throw new Error('FATAL: Authentication token cannot be empty or whitespace-only.')
-        }
-        if (isPlaceholderAuthToken(cfgVal)) {
-            throw new Error(
-                'FATAL: Default or placeholder authentication token detected in config. Please configure a secure token.'
-            )
-        }
-        return cfgVal
+        return validateAuthTokenValue(
+            cfgVal,
+            'FATAL: Default or placeholder authentication token detected in config. Please configure a secure token.'
+        )
     }
     return undefined
 }

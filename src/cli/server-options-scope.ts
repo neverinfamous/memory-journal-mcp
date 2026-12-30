@@ -1,6 +1,7 @@
 import type { CliCommandLike, ConfigResolver } from '../utils/config-resolver.js'
 import { logger } from '../utils/logger.js'
 import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
     filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
     mergeLiveAndDiskRegistry,
@@ -289,6 +290,28 @@ export function resolveStartupProjectRegistry(
     }
 }
 
+const MAX_SERVER_HOST_LENGTH = 255
+const SERVER_HOST_BIDI_RE = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/
+
+function validateServerHostValue(raw: string, label: string): string {
+    if (raw.length > MAX_SERVER_HOST_LENGTH) {
+        throw new Error(
+            `Invalid ${label}: exceeds maximum length of ${String(MAX_SERVER_HOST_LENGTH)} characters.`
+        )
+    }
+    if (PROJECT_KEY_CONTROL_CHAR_RE.test(raw) || SERVER_HOST_BIDI_RE.test(raw)) {
+        throw new Error(`Invalid ${label}: contains control characters.`)
+    }
+    const trimmed = raw.replace(/^ +| +$/g, '')
+    if (trimmed === '') {
+        throw new Error(`Invalid blank ${label}.`)
+    }
+    if (/\s/.test(trimmed)) {
+        throw new Error(`Invalid ${label}: contains whitespace.`)
+    }
+    return trimmed
+}
+
 // [INVARIANT] Precedence: --server-host > MCP_HOST > config serverHost > ambient HOST.
 // Ambient HOST is only consulted on network transports so stdio / --dump-config stays loopback-clean.
 export function resolveServerHostOption(
@@ -300,29 +323,23 @@ export function resolveServerHostOption(
         if (resolver.isCliProvided('serverHost')) {
             const explicitHost = resolver.resolveString('serverHost')
             if (explicitHost !== undefined) {
-                const trimmed = explicitHost.trim()
-                if (trimmed === '') throw new Error('Invalid blank --server-host.')
-                return trimmed
+                return validateServerHostValue(explicitHost, '--server-host')
             }
         }
         const rawMcpHost = (resolver.env ?? process.env)['MCP_HOST']
-        if (rawMcpHost !== undefined && rawMcpHost.trim() !== '') {
-            return rawMcpHost.trim()
+        if (rawMcpHost !== undefined && rawMcpHost !== '') {
+            return validateServerHostValue(rawMcpHost, 'MCP_HOST')
         }
         if (resolver.hasConfigFileKey('serverHost')) {
             const configHost = resolver.resolveString('serverHost')
             if (configHost !== undefined) {
-                const trimmed = configHost.trim()
-                if (trimmed === '') {
-                    throw new Error('Invalid blank serverHost in configuration file.')
-                }
-                return trimmed
+                return validateServerHostValue(configHost, 'serverHost in configuration file')
             }
         }
         if (isNetworkTransport) {
             const rawHostEnv = (resolver.env ?? process.env)['HOST']
-            if (rawHostEnv !== undefined && rawHostEnv.trim() !== '') {
-                return rawHostEnv.trim()
+            if (rawHostEnv !== undefined && rawHostEnv !== '' && !/^ +$/.test(rawHostEnv)) {
+                return validateServerHostValue(rawHostEnv, 'HOST')
             }
         }
         return undefined
