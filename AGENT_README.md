@@ -149,6 +149,7 @@ memory-journal-mcp/
 │   ├── backfill-audit-runs.ts               # Dry-run / --apply historical audit_runs backfill from SHA-anchored entries
 │   ├── check-orphans.mjs                    # Scans readonly SQLite DB for orphaned journal entries
 │   ├── check-unassigned-entries.ts          # Audits DB entries missing workspace/project assignment
+│   ├── code-map-ts-hook.ts                  # Confined Node registerHooks + esbuild loader for update-code-map.ts
 │   ├── commit.ts                            # Vendored conventional commit and journal linker CLI
 │   ├── encrypt-db.ts                        # SQLCipher database encryption utility
 │   ├── generate-instructions.ts             # Compiles markdown help into src/constants/instructions/*.ts

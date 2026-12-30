@@ -1,10 +1,10 @@
 # Scripts Directory
 
-> **Agent Protocol:** This directory contains automation and diagnostic scripts for the `memory-journal-mcp` repository. Do NOT attempt to run these scripts using raw `node` unless explicitly noted as a standard `.mjs` file.
+> **Agent Protocol:** This directory contains automation and diagnostic scripts for the `memory-journal-mcp` repository. Run `.mjs` files and native Node TS scripts (such as `update-code-map.ts`) with `node`, and other `.ts` scripts via `pnpm exec tsx` or their mapped `package.json` command.
 
 ## Script Execution Guidelines
 
-- **TypeScript Scripts (`*.ts`)**: Always execute using `pnpm exec tsx <script-name>` or through their mapped `package.json` command. Do not use `ts-node`.
+- **TypeScript Scripts (`*.ts`)**: Execute via their mapped `package.json` command (native `node scripts/update-code-map.ts` for `generate:code-map`, or `pnpm exec tsx <script-name>` for other `.ts` scripts). Do not use `ts-node`.
 - **Node Modules (`*.mjs`)**: Execute using standard Node (`node <script-name>`).
 
 ## Inventory
@@ -18,7 +18,8 @@
 | `record-bench-helpers.mjs` | Pure CLI help, terminal sanitization, and argument validation helpers imported by `record-bench.mjs`. | Imported by `scripts/record-bench.mjs` |
 | `update-badges.ts` | Scans test outputs to generate coverage and E2E badges, updates `README.md` and `DOCKER_README.md`, and locally auto-commits modified badge files when run outside `GITHUB_ACTIONS`. | `pnpm exec tsx scripts/update-badges.ts` |
 | `run-checks.ts` | Core diagnostic runner. Executes 4 checks when run without a target: ESLint + file-length ceiling check (`<= 500` lines), TypeScript `tsgo --noEmit` typecheck (default, `tsconfig.scripts.json`, and `tsconfig.bench.json`), `update-code-map.ts` code-map generation, and `check-unassigned-entries.ts` workspace isolation validation. | `pnpm exec tsx scripts/run-checks.ts [lint\|typecheck] [--no-cache]` |
-| `update-code-map.ts` | Analyzes source code to regenerate `test-server/code-map.md` with accurate prompt, tool, and resource tables. | `pnpm run generate:code-map` |
+| `update-code-map.ts` | Regenerates `test-server/code-map.md` marker tables (`TOOL_MAPPING` from `TOOL_GROUPS`, `RESOURCES`, `PROMPTS`) natively under `node`. | `pnpm run generate:code-map` / `node scripts/update-code-map.ts [--check]` |
+| `code-map-ts-hook.ts` | Confined Node `registerHooks` + `esbuild` loader for `src/*.ts` imported by `update-code-map.ts`. | Imported by `scripts/update-code-map.ts` |
 | `generate-instructions.ts` | Compiles Markdown help sources in `src/constants/instructions/markdown/*.md` into TypeScript instruction modules in `src/constants/instructions/*.ts`. | `pnpm run generate:instructions` |
 | `check-unassigned-entries.ts` | Validates workspace isolation by auditing active entries where `deleted_at IS NULL AND (workspace_id = 'default' OR workspace_id IS NULL OR TRIM(workspace_id) = '' OR project_number <= 0 OR project_number IS NULL)` (resolving database path via `MEMORY_JOURNAL_DB_PATH` → `DB_PATH` → `MEMORY_JOURNAL_CONFIG` / `~/.gemini/config/memory-journal.config.json` `dbPath` → `./data/mj-production.db` → `~/.gemini/antigravity/memory-journal.db`, and encryption key via `MJ_DB_ENCRYPTION_KEY` → `DB_ENCRYPTION_KEY` → `~/.gemini/config/mcp_config.json`; supports `--strict`). | `pnpm run check:unassigned` / `pnpm exec tsx scripts/check-unassigned-entries.ts` |
 | `test-import.ts` | Lightweight diagnostic script to verify that tool, resource, and prompt handlers load correctly without server startup. | `pnpm exec tsx scripts/test-import.ts` |

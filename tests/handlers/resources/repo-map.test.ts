@@ -1539,8 +1539,8 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
                 anchors: null,
             })
             expect(truncatedMd).toContain('2+ files')
-            expect(buildResourcesMarkdownTable()).toContain('| URI | Name |')
-            expect(buildPromptsMarkdownTable()).toContain('| Prompt | Description |')
+            expect(await buildResourcesMarkdownTable()).toContain('| URI | Name |')
+            expect(await buildPromptsMarkdownTable()).toContain('| Prompt | Description |')
         } finally {
             fs.rmSync(miscDir, { recursive: true, force: true })
         }
