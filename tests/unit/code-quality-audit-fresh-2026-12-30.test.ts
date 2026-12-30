@@ -89,7 +89,11 @@ describe('code-quality audit fresh 2026-12-30 regressions', () => {
             .mockResolvedValueOnce({
                 initialize: vi.fn().mockResolvedValue(undefined),
                 applyTeamSchema: vi.fn(),
-                searchEntries: vi.fn().mockReturnValue([]),
+                searchEntries: vi.fn().mockReturnValue({
+                    entries: [],
+                    matchStrategy: 'fts',
+                    degraded: false,
+                }),
                 close: vi.fn(),
             } as unknown as IDatabaseAdapter)
 
