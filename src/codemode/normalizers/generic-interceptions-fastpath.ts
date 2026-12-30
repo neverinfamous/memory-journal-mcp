@@ -23,9 +23,9 @@ export const UPDATE_ENTRY_METHODS: ReadonlySet<string> = new Set([
 const NON_CANONICAL_GENERIC_KEYS: ReadonlySet<string> = new Set([
     'workspace', 'project', 'project_id', 'project_name', 'context', 'metadata', 'q', 'pattern',
     'search', 'term', 'keyword', 'type', 'item_type', 'category', 'body', 'text', 'id', 'ids',
-    'repo', 'repo_name', 'repoName', 'repository', 'filename', 'sort', 'order', 'order_by',
+    'repo', 'repo_name', 'repository', 'filename', 'sort', 'order', 'order_by',
     'archived', 'is_archived', 'tag', 'cursor', 'confidence', 'trust', 'impact', 'validation',
-    'severity', 'msg', 'user', 'include_relations',
+    'severity', 'msg', 'user', 'include_relations', 'anchor', 'file_anchors',
 ])
 
 const NUMERIC_COERCE_KEYS: ReadonlySet<string> = new Set([
@@ -47,7 +47,7 @@ const GENERIC_STRING_ID_KEYS: ReadonlySet<string> = new Set([
 ])
 
 const EXECUTE_NON_CANONICAL_KEYS: ReadonlySet<string> = new Set([
-    ...NON_CANONICAL_GENERIC_KEYS, 'read_only', 'repo_name', 'repository',
+    ...NON_CANONICAL_GENERIC_KEYS, 'read_only',
 ])
 
 const CREATE_UPDATE_SYNTHESIS_KEYS: ReadonlySet<string> = new Set([
@@ -141,7 +141,7 @@ function isCleanCanonicalMutationRecord(obj: Record<string, unknown>, isUpdate: 
     return isValidSortByValue(obj['sort_by']) && isValidValidationStatusField(obj['validation_status'])
 }
 
-// [INVARIANT] Conservatively return false whenever any slow-path alias rewrite, scope pairing, anchor healing, or validation error applies.
+// [INVARIANT] Conservatively return false whenever slow-path alias rewrites, scope pairing, anchor container aliases (`anchor`/`file_anchors`), create-entry `anchors` healing, or validation errors apply (`update_entry` allows canonical `anchors`).
 export function isCleanCanonicalGenericRecord(obj: Record<string, unknown>, methodName: string): boolean {
     const proto: unknown = Object.getPrototypeOf(obj)
     if (proto !== Object.prototype && proto !== null) return false

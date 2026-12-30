@@ -299,11 +299,12 @@ export function createHostRpcMessageHandler(
     return (msg: RpcRequest): void => {
         if (typeof msg !== 'object' || msg === null || typeof msg.id !== 'number' || !Number.isSafeInteger(msg.id)) return
         if (inFlightCount >= MAX_CONCURRENT_RPC_CALLS) {
+            const prefix = hostBaselineFlags?.interceptArgs === true ? '🛠️ AUTONOMOUS HEALING: ' : ''
             safePostRpcResponse(hostPort, {
                 id: msg.id,
                 result: {
                     success: false,
-                    error: `🛠️ AUTONOMOUS HEALING: Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests. Chunk Promise.all batches to <= 16 concurrent mj.* calls (or iterate sequentially).`,
+                    error: `${prefix}Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests. Chunk Promise.all batches to <= 16 concurrent mj.* calls (or iterate sequentially).`,
                     code: 'VALIDATION_ERROR',
                     category: 'validation',
                     recoverable: true,

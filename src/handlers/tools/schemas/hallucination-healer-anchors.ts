@@ -40,6 +40,33 @@ export function coerceAnchorStatusAlias(
 }
 
 const ANCHOR_CONTAINER_ALIAS_KEYS = ['anchor', 'file_anchors', 'fileAnchors'] as const
+const ANCHOR_GROUP_LIST_KEYS: ReadonlySet<string> = new Set([
+    'code_files', 'codeFiles', 'files', 'paths', 'items', 'anchors',
+])
+
+function extractPureGroupedAnchorList(record: Record<string, unknown>): unknown[] | undefined {
+    let keyCount = 0
+    let firstArray: unknown[] | undefined
+    let combined: unknown[] | undefined
+    for (const k in record) {
+        if (!Object.hasOwn(record, k)) continue
+        if (!ANCHOR_GROUP_LIST_KEYS.has(k)) return undefined
+        const val = record[k]
+        if (!Array.isArray(val)) return undefined
+        const items: unknown[] = val
+        keyCount++
+        if (keyCount === 1) {
+            firstArray = items
+        } else {
+            combined ??= firstArray !== undefined ? firstArray.slice() : []
+            for (const item of items) {
+                combined.push(item)
+            }
+        }
+    }
+    if (keyCount === 0) return undefined
+    return combined ?? firstArray
+}
 
 function normalizeAnchorContainer(obj: Record<string, unknown>): boolean {
     let modified = false
@@ -69,13 +96,8 @@ function normalizeAnchorContainer(obj: Record<string, unknown>): boolean {
     }
     const rawAnchors = obj['anchors']
     if (isRecord(rawAnchors)) {
-        const anchorRecord = rawAnchors
-        const nestedArray =
-            anchorRecord['files'] ??
-            anchorRecord['paths'] ??
-            anchorRecord['items'] ??
-            anchorRecord['anchors']
-        obj['anchors'] = Array.isArray(nestedArray) ? nestedArray : [anchorRecord]
+        const grouped = extractPureGroupedAnchorList(rawAnchors)
+        obj['anchors'] = grouped ?? [rawAnchors]
         modified = true
     }
     return modified
@@ -136,15 +158,18 @@ function copyNormalizedAnchorFields(
     canFoldSymbol: boolean,
     effectiveSymbol: string | undefined
 ): void {
-    for (const [k, v] of Object.entries(itemObj)) {
+    for (const k in itemObj) {
+        if (!Object.hasOwn(itemObj, k)) continue
+        const v: unknown = itemObj[k]
         if (ANCHOR_PATH_ALIAS_KEYS.has(k)) {
-            if (typeof v === 'string' ? v.trim().replace(/\\/g, '/') !== normalizedPath : v !== undefined) {
+            const normV = typeof v === 'string' ? v.trim().replace(/\\/g, '/') : undefined
+            if (normV !== undefined ? normV !== normalizedPath : v !== undefined) {
                 const foldedMatch =
                     canFoldSymbol &&
                     normalizedSymbol !== undefined &&
                     existingHashIdx < 0 &&
-                    typeof v === 'string' &&
-                    `${v.trim().replace(/\\/g, '/')}#${normalizedSymbol}` === normalizedPath
+                    normV !== undefined &&
+                    `${normV}#${normalizedSymbol}` === normalizedPath
                 if (!foldedMatch) rebuilt[k] = v
             }
             continue
@@ -175,6 +200,14 @@ function copyNormalizedAnchorFields(
 function inferAnchorTypeFromPath(p: string): 'url' | 'symbol' | 'file' {
     if (/^https?:\/\//i.test(p)) return 'url'
     return p.includes('#') ? 'symbol' : 'file'
+}
+
+function countOwnKeys(obj: Record<string, unknown>): number {
+    let count = 0
+    for (const k in obj) {
+        if (Object.hasOwn(obj, k)) count++
+    }
+    return count
 }
 
 function normalizeSingleAnchorItem(
@@ -240,11 +273,20 @@ function normalizeSingleAnchorItem(
         itemObj['anchor_path'] !== rebuilt['anchor_path'] ||
         itemObj['anchor_type'] !== rebuilt['anchor_type'] ||
         itemObj['status'] !== rebuilt['status'] ||
-        Object.keys(itemObj).length !== Object.keys(rebuilt).length
+        countOwnKeys(itemObj) !== countOwnKeys(rebuilt)
     return { value: rebuilt, changed }
 }
 
-/** Normalise string or aliased `anchors` payloads into `{ anchor_path, anchor_type, status }` items. */
+function appendNormalizedGroupItems(target: unknown[], grouped: unknown[]): void {
+    for (const subItem of grouped) {
+        const subOutcome = normalizeSingleAnchorItem(subItem)
+        if (subOutcome.drop !== true) {
+            target.push(subOutcome.value)
+        }
+    }
+}
+
+/** Normalise container aliases (`anchor`/`file_anchors`/`fileAnchors`), pure grouped lists (`code_files`/`codeFiles`/`files`/`paths`/`items`/`anchors`), and string/aliased anchor items; synthesises `status: 'pending'` only for string items. */
 export function healAnchorsField(obj: Record<string, unknown>): boolean {
     let modified = normalizeAnchorContainer(obj)
     const anchors = obj['anchors']
@@ -252,7 +294,18 @@ export function healAnchorsField(obj: Record<string, unknown>): boolean {
 
     let healedAnchors: unknown[] | undefined
     for (let i = 0; i < anchors.length; i++) {
-        const outcome = normalizeSingleAnchorItem(anchors[i])
+        const rawItem: unknown = anchors[i]
+        const grouped =
+            isRecord(rawItem) && !Object.hasOwn(rawItem, 'anchor_path')
+                ? extractPureGroupedAnchorList(rawItem)
+                : undefined
+        if (grouped !== undefined) {
+            healedAnchors ??= anchors.slice(0, i)
+            modified = true
+            appendNormalizedGroupItems(healedAnchors, grouped)
+            continue
+        }
+        const outcome = normalizeSingleAnchorItem(rawItem)
         if (outcome.changed || outcome.drop === true) {
             healedAnchors ??= anchors.slice(0, i)
             modified = true
