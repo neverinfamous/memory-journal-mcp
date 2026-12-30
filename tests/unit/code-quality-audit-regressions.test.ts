@@ -12,6 +12,7 @@ import { cleanSdkMetadataKeys } from '../../src/codemode/normalizers/sdk-metadat
 import { rewriteModuleImportsAndExports } from '../../src/handlers/tools/codemode/code-healer-module-rewrites.js'
 import { healCodeModeScript } from '../../src/handlers/tools/codemode/code-healer.js'
 import { collectNestedContainerRecords } from '../../src/handlers/tools/codemode/dispatch-rpc-bounds-helpers.js'
+import { validateRpcOverrideBounds } from '../../src/handlers/tools/codemode/dispatch-rpc-bounds.js'
 import { TagsManager } from '../../src/database/sqlite-adapter/tags.js'
 import { matchesScopePaths } from '../../src/handlers/tools/audit-trust-ancestry-index.js'
 import { normalizeDispatchParams } from '../../src/handlers/tools/codemode/dispatch-scope.js'
@@ -415,5 +416,51 @@ describe('code-quality audit regressions', () => {
             enumerable: true,
         })
         expect(findBestMatchingPathEntry('/tmp/sub', regWithProtoKey)).toBeUndefined()
+    })
+
+    it('validateRpcOverrideBounds fails closed when nested containers exceed maxDepth (4) or count (64)', () => {
+        const toolDef = {
+            name: 'create_entry',
+            title: 'Create Entry',
+            description: '',
+            group: 'core',
+            inputSchema: z.object({}),
+            handler: async () => ({}),
+        } as unknown as ToolDefinition
+        const registry = { alpha: { path: '/tmp/alpha', project_number: 5 } }
+        const overrides = { workspaceId: 'alpha' }
+
+        // Valid depth-4 nested container within scope should pass
+        const depth4 = {
+            entry: { metadata: { filters: { context: { workspace_id: 'alpha' } } } },
+        }
+        expect(validateRpcOverrideBounds(toolDef, depth4, overrides, registry)).toBeUndefined()
+
+        // Depth-5 nested container exceeds maxDepth=4 and must fail closed even when in scope
+        const depth5 = {
+            entry: { metadata: { filters: { context: { entry: { workspace_id: 'alpha' } } } } },
+        }
+        expect(validateRpcOverrideBounds(toolDef, depth5, overrides, registry)).toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            error: expect.stringContaining('exceed maximum container depth or count bounds'),
+        })
+
+        // Wide tree exceeding MAX_COLLECTED_CONTAINERS=64 (1 + 5 + 25 + 125) must fail closed
+        const makeWide = (lvl: number): Record<string, unknown> => {
+            if (lvl === 0) return { workspace_id: 'alpha' }
+            return {
+                entry: makeWide(lvl - 1),
+                filters: makeWide(lvl - 1),
+                filter: makeWide(lvl - 1),
+                metadata: makeWide(lvl - 1),
+                context: makeWide(lvl - 1),
+            }
+        }
+        expect(validateRpcOverrideBounds(toolDef, makeWide(3), overrides, registry)).toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            error: expect.stringContaining('exceed maximum container depth or count bounds'),
+        })
     })
 })

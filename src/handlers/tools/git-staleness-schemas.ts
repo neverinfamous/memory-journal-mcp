@@ -60,13 +60,13 @@ export const CheckEntryStalenessInputSchemaMcp = z
         limit: relaxedNumber()
             .optional()
             .describe(
-                'Maximum anchored entries per workspace to scan when entry_id is omitted (1-50; defaults to 20 single-workspace, 8 multi-workspace, capped at 20 per workspace on wildcard "*" scans).'
+                'Maximum anchored entries per workspace to scan when entry_id/entry_ids are omitted (1-50; defaults to 20 single-workspace, 8 multi-workspace, capped at 20 per workspace on multi-workspace scans).'
             ),
         session_id: z
             .string()
             .optional()
             .describe(
-                'Optional session filter (when explicitly passed without entry_id, limits recent-entry staleness scan to that session; not auto-inherited from top-level mj_execute_code session_id).'
+                'Optional session filter (when explicitly passed without entry_id/entry_ids, limits recent-entry staleness scan to that session; not auto-inherited from top-level mj_execute_code session_id).'
             ),
         include_invalidated: z
             .boolean()

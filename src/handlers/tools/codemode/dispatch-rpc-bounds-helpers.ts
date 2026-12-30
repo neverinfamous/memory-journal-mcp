@@ -1,6 +1,6 @@
 /**
  * Helper predicates and bounds checks for Code Mode nested RPC scope enforcement.
- * [BOUNDARY] Fails closed on nested `executeCode` calls (blocked DB-wide/config tools, `crossWorkspaceOnly`, `assertSafeDirectoryPath` directory bounds, CWD checks, and `MAX_COLLECTED_CONTAINERS = 64`).
+ * [BOUNDARY] Fails closed on nested `executeCode` calls (blocked DB-wide/config tools, `crossWorkspaceOnly`, `assertSafeDirectoryPath` directory bounds, CWD checks, `maxDepth = 4`, and `MAX_COLLECTED_CONTAINERS = 64`).
  */
 
 import type { ToolContext } from '../../../types/index.js'
@@ -252,17 +252,22 @@ function collectNestedRecursive(
     depth: number,
     maxDepth: number,
     seen: Set<object>,
-    out: Record<string, unknown>[]
+    out: Record<string, unknown>[],
+    state: { overflowed: boolean }
 ): void {
-    if (depth >= maxDepth || out.length >= MAX_COLLECTED_CONTAINERS || seen.has(cur)) return
+    if (seen.has(cur) || state.overflowed) return
     seen.add(cur)
     try {
         for (const key of NESTED_CONTAINER_KEYS) {
-            if (out.length >= MAX_COLLECTED_CONTAINERS) break
             const child = cur[key]
             if (!isRecord(child) || seen.has(child)) continue
+            if (depth >= maxDepth || out.length >= MAX_COLLECTED_CONTAINERS) {
+                state.overflowed = true
+                return
+            }
             out.push(child)
-            collectNestedRecursive(child, depth + 1, maxDepth, seen, out)
+            collectNestedRecursive(child, depth + 1, maxDepth, seen, out, state)
+            if (state.overflowed) return
         }
     } finally {
         seen.delete(cur)
@@ -270,12 +275,14 @@ function collectNestedRecursive(
 }
 
 const EMPTY_CONTAINER_RECORDS: readonly Record<string, unknown>[] = Object.freeze([])
+const EMPTY_CONTAINER_CHECKED: { readonly records: readonly Record<string, unknown>[]; readonly overflowed: false } =
+    Object.freeze({ records: EMPTY_CONTAINER_RECORDS, overflowed: false })
 
-/** Collect nested container objects (`entry`, `filters`, `filter`, `metadata`, `context`) for bounds checks. */
-export function collectNestedContainerRecords(
+/** Collect nested container objects (`entry`, `filters`, `filter`, `metadata`, `context`) for bounds checks, flagging depth/count overflow. */
+export function collectNestedContainerRecordsChecked(
     rec: Record<string, unknown>,
     maxDepth = 4
-): readonly Record<string, unknown>[] {
+): { records: readonly Record<string, unknown>[]; overflowed: boolean } {
     let hasContainer = false
     for (const key of NESTED_CONTAINER_KEYS) {
         if (isRecord(rec[key])) {
@@ -283,10 +290,19 @@ export function collectNestedContainerRecords(
             break
         }
     }
-    if (!hasContainer) return EMPTY_CONTAINER_RECORDS
+    if (!hasContainer) return EMPTY_CONTAINER_CHECKED
     const out: Record<string, unknown>[] = []
-    collectNestedRecursive(rec, 0, maxDepth, new Set<object>(), out)
-    return out
+    const state = { overflowed: false }
+    collectNestedRecursive(rec, 0, maxDepth, new Set<object>(), out, state)
+    return { records: out, overflowed: state.overflowed }
+}
+
+/** Collect nested container objects (`entry`, `filters`, `filter`, `metadata`, `context`) for bounds checks. */
+export function collectNestedContainerRecords(
+    rec: Record<string, unknown>,
+    maxDepth = 4
+): readonly Record<string, unknown>[] {
+    return collectNestedContainerRecordsChecked(rec, maxDepth).records
 }
 
 export function checkRecordCwdAgainstRpcBounds(

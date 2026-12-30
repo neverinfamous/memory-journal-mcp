@@ -96,6 +96,7 @@ export default defineConfig({
                           extends: true,
                           test: {
                               name: 'isolated-forks',
+                              // [INVARIANT] process.chdir() throws ERR_WORKER_UNSUPPORTED_OPERATION in worker_threads; keep chdir tests in forks.
                               pool: 'forks' as const,
                               isolate: true,
                               include: chdirTestFiles,

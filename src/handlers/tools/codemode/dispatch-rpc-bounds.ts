@@ -11,7 +11,7 @@ import {
     checkRecordCwdAgainstRpcBounds,
     checkScopedRepoAndOwnerFields,
     checkToolSpecificRpcBounds,
-    collectNestedContainerRecords,
+    collectNestedContainerRecordsChecked,
     parsePrefixedProjectInt,
     resolveRegistryEntryProject,
     validationErrResult,
@@ -451,8 +451,11 @@ export function validateRpcOverrideBounds(
     if (rootToolErr !== undefined) return rootToolErr
     const rootRecErr = checkRecordAgainstRpcBounds(normalizedParams, effectivePinnedWs, pinnedProj, registry, tool.name)
     if (rootRecErr !== undefined) return rootRecErr
-    const rootNested = collectNestedContainerRecords(normalizedParams)
-    for (const candidate of rootNested) {
+    const rootNested = collectNestedContainerRecordsChecked(normalizedParams)
+    if (rootNested.overflowed) {
+        return validationErrResult('Nested executeCode arguments exceed maximum container depth or count bounds.')
+    }
+    for (const candidate of rootNested.records) {
         const toolErr = checkToolSpecificRpcBounds(tool.name, candidate, effectivePinnedWs, pinnedProj, registry)
         if (toolErr !== undefined) return toolErr
 
@@ -466,8 +469,11 @@ export function validateRpcOverrideBounds(
             if (!isRecord(item)) continue
             const itemErr = checkRecordAgainstRpcBounds(item, effectivePinnedWs, pinnedProj, registry, tool.name)
             if (itemErr !== undefined) return itemErr
-            const itemNested = collectNestedContainerRecords(item)
-            for (const candidate of itemNested) {
+            const itemNested = collectNestedContainerRecordsChecked(item)
+            if (itemNested.overflowed) {
+                return validationErrResult('Nested executeCode batch item exceeds maximum container depth or count bounds.')
+            }
+            for (const candidate of itemNested.records) {
                 const nestedErr = checkRecordAgainstRpcBounds(candidate, effectivePinnedWs, pinnedProj, registry, tool.name)
                 if (nestedErr !== undefined) return nestedErr
             }

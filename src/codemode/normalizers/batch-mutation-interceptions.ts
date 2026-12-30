@@ -339,6 +339,8 @@ function normalizeCreateArgs(
     return { cloned: true }
 }
 
+// [INVARIANT] Semantic compaction tags strip `session-summary` and bypass `healSessionSummaryContent`;
+// `update_entry` also skips heading healing when markdown headings lack an Accomplished-like section.
 function normalizeCreateAndSummaryArgs(
     methodName: string,
     args: unknown[],

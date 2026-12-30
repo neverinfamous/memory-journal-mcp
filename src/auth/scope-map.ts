@@ -186,7 +186,7 @@ export function isAuditResourceUri(normalizedTarget: string): boolean {
     )
 }
 
-/** Resource URIs that require a non-READ scope. */
+/** Canonicalize a raw `memory://` URI and resolve its required StandardScope (`team`, `audit`, or `read` default). */
 function scopeForResourceUri(uri: string): StandardScope {
     const baseUri = canonicalizeMemoryResourceUri(uri)
     if (isTeamResourceUri(baseUri)) {

@@ -100,8 +100,8 @@ Object.assign(METHOD_ALIASES, {
             ['schema', 'getSchema', 'get_schema', 'database', 'getDatabase', 'get_database', 'getDb', 'get_db'],
             'maintenanceUnavailable'
         ),
-        // [INVARIANT] Cross-group aliases below rely on JournalApi.wireCrossGroupAliases()
-        // copying target methods onto this group prior to wireMethodAliases().
+        // [INVARIANT] Cross-group aliases below rely on JournalApi.wireCrossGroupAliases() and
+        // wireProjectAndTeamAliases() copying target methods onto this group prior to wireMethodAliases().
         SHARED_PROJECT_ALIASES,
         SHARED_HEALTH_ALIASES,
         SHARED_GREP_SEARCH_ALIASES,
