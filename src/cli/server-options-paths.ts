@@ -1,4 +1,4 @@
-// [BOUNDARY] Path-list and audit-log option builders with whitespace-env and explicit-blank guards.
+// [BOUNDARY] Path-list, audit-log, HTTP-header URI (publicOrigin/oauthIssuer/oauthJwksUri), and CORS-origin option builders with whitespace-env and explicit-blank guards.
 
 import type { AuditConfig } from '../audit/index.js'
 import type { ConfigResolver } from '../utils/config-resolver.js'
@@ -117,10 +117,13 @@ export function buildPathListOptionsGroup(
     }
 }
 
-const PUBLIC_ORIGIN_ASCII_RE = /^[\x21-\x7e]+$/
-const MAX_PUBLIC_ORIGIN_LENGTH = 2048
+const HTTP_HEADER_URI_ASCII_RE = /^[\x21-\x7e]+$/
+const HTTP_HEADER_URI_FORBIDDEN_RE = /["'\\#]/
+const MAX_HTTP_HEADER_URI_LENGTH = 2048
+const MAX_CORS_ORIGINS_RAW_LENGTH = 4096
+const MAX_CORS_ORIGINS_COUNT = 64
 
-// [INVARIANT] Strip only ASCII space (0x20), never .trim(), so leading/trailing CTLs (\r, \n, \t) and non-ASCII whitespace fail PUBLIC_ORIGIN_ASCII_RE.
+// [INVARIANT] Strip only ASCII space (0x20), never .trim(), so leading/trailing CTLs (\r, \n, \t) and non-ASCII whitespace fail HTTP_HEADER_URI_ASCII_RE.
 function stripAsciiSpaces(raw: string): string {
     let start = 0
     let end = raw.length
@@ -129,14 +132,14 @@ function stripAsciiSpaces(raw: string): string {
     return raw.slice(start, end)
 }
 
-function validatePublicOriginValue(raw: unknown, label: string): string {
+function validateHttpHeaderUriValue(raw: unknown, label: string): string {
     if (typeof raw !== 'string') throw new Error(`Invalid ${label}: expected string URI.`)
     const trimmed = stripAsciiSpaces(raw)
     if (trimmed === '') throw new Error(`Invalid blank ${label}.`)
-    if (trimmed.length > MAX_PUBLIC_ORIGIN_LENGTH) {
-        throw new Error(`Invalid ${label}: exceeds ${String(MAX_PUBLIC_ORIGIN_LENGTH)} characters.`)
+    if (trimmed.length > MAX_HTTP_HEADER_URI_LENGTH) {
+        throw new Error(`Invalid ${label}: exceeds ${String(MAX_HTTP_HEADER_URI_LENGTH)} characters.`)
     }
-    if (!PUBLIC_ORIGIN_ASCII_RE.test(trimmed) || /["'\\#]/.test(trimmed)) {
+    if (!HTTP_HEADER_URI_ASCII_RE.test(trimmed) || HTTP_HEADER_URI_FORBIDDEN_RE.test(trimmed)) {
         throw new Error(`Invalid ${label}: must be printable non-whitespace ASCII without quotes, backslashes, or fragments.`)
     }
     let parsed: URL
@@ -152,19 +155,126 @@ function validatePublicOriginValue(raw: unknown, label: string): string {
     return trimmed
 }
 
+function resolveHttpHeaderUriOption(
+    resolver: ConfigResolver,
+    key: string,
+    cliFlag: string,
+    envKey: string
+): string | undefined {
+    if (resolver.isCliProvided(key)) {
+        const val = resolver.resolve(key)
+        if (val !== undefined) return validateHttpHeaderUriValue(val, cliFlag)
+    }
+    const rawEnv = (resolver.env ?? process.env)[envKey]
+    if (rawEnv !== undefined && rawEnv !== '') {
+        return validateHttpHeaderUriValue(rawEnv, envKey)
+    }
+    if (typeof resolver.hasConfigFileKey === 'function' && resolver.hasConfigFileKey(key)) {
+        const cfgVal = resolver.resolve(key)
+        if (cfgVal !== undefined) return validateHttpHeaderUriValue(cfgVal, `${key} in configuration file`)
+    }
+    return undefined
+}
+
 /** Validate operator-supplied OAuth publicOrigin / resource URI for RFC 9728 WWW-Authenticate header safety. */
 export function resolvePublicOriginOption(resolver: ConfigResolver): string | undefined {
-    if (resolver.isCliProvided('publicOrigin')) {
-        const val = resolver.resolve('publicOrigin')
-        if (val !== undefined) return validatePublicOriginValue(val, '--public-origin')
+    return resolveHttpHeaderUriOption(resolver, 'publicOrigin', '--public-origin', 'PUBLIC_ORIGIN')
+}
+
+/** Validate operator-supplied OAuth issuer URL eagerly across CLI, env, and config file. */
+export function resolveOAuthIssuerOption(resolver: ConfigResolver): string | undefined {
+    return resolveHttpHeaderUriOption(resolver, 'oauthIssuer', '--oauth-issuer', 'OAUTH_ISSUER')
+}
+
+/** Validate operator-supplied OAuth JWKS URI eagerly across CLI, env, and config file. */
+export function resolveOAuthJwksUriOption(resolver: ConfigResolver): string | undefined {
+    return resolveHttpHeaderUriOption(resolver, 'oauthJwksUri', '--oauth-jwks-uri', 'OAUTH_JWKS_URI')
+}
+
+function normalizeCorsOriginSegment(raw: string, label: string): string {
+    const trimmed = stripAsciiSpaces(raw)
+    if (trimmed === '' || trimmed === '*') return trimmed
+    return validateHttpHeaderUriValue(trimmed, label)
+}
+
+function parseCorsOriginsValue(
+    raw: unknown,
+    label: string,
+    allowEmptyAsEmptyArray: boolean
+): string[] {
+    if (typeof raw === 'string') {
+        if (raw.length > MAX_CORS_ORIGINS_RAW_LENGTH) {
+            throw new Error(
+                `Invalid ${label}: value exceeds maximum length of ${String(MAX_CORS_ORIGINS_RAW_LENGTH)} characters.`
+            )
+        }
+        if (raw === '' && allowEmptyAsEmptyArray) return []
+        if (stripAsciiSpaces(raw) === '') {
+            throw new Error(`Invalid ${label}: value cannot be empty or whitespace.`)
+        }
+        const list: string[] = []
+        for (const segment of raw.split(',')) {
+            const trimmed = stripAsciiSpaces(segment)
+            if (trimmed === '') continue
+            if (list.length >= MAX_CORS_ORIGINS_COUNT) {
+                throw new Error(
+                    `Invalid ${label}: exceeds maximum of ${String(MAX_CORS_ORIGINS_COUNT)} origins.`
+                )
+            }
+            list.push(trimmed === '*' ? trimmed : validateHttpHeaderUriValue(trimmed, label))
+        }
+        if (list.length === 0) {
+            throw new Error(`Invalid ${label}: value cannot be empty or whitespace.`)
+        }
+        return list
     }
-    const rawEnv = (resolver.env ?? process.env)['PUBLIC_ORIGIN']
-    if (rawEnv !== undefined && rawEnv !== '') {
-        return validatePublicOriginValue(rawEnv, 'PUBLIC_ORIGIN')
+    if (Array.isArray(raw)) {
+        if (raw.length === 0 && allowEmptyAsEmptyArray) return []
+        if (raw.length > MAX_CORS_ORIGINS_COUNT) {
+            throw new Error(
+                `Invalid ${label}: exceeds maximum of ${String(MAX_CORS_ORIGINS_COUNT)} origins.`
+            )
+        }
+        const list = raw
+            .map((item) => {
+                if (typeof item !== 'string') {
+                    throw new Error(`Invalid ${label}: entries must be strings.`)
+                }
+                if (item.length > MAX_CORS_ORIGINS_RAW_LENGTH) {
+                    throw new Error(
+                        `Invalid ${label}: exceeds maximum length of ${String(MAX_CORS_ORIGINS_RAW_LENGTH)} characters.`
+                    )
+                }
+                return normalizeCorsOriginSegment(item, label)
+            })
+            .filter(Boolean)
+        if (list.length === 0) {
+            throw new Error(`Invalid ${label}: value cannot be empty or whitespace.`)
+        }
+        return list
     }
-    if (typeof resolver.hasConfigFileKey === 'function' && resolver.hasConfigFileKey('publicOrigin')) {
-        const cfgVal = resolver.resolve('publicOrigin')
-        if (cfgVal !== undefined) return validatePublicOriginValue(cfgVal, 'publicOrigin in configuration file')
+    throw new Error(`Invalid ${label}: expected string or string array.`)
+}
+
+/** Validate operator-supplied CORS origins eagerly across CLI, env, and config file. */
+export function resolveCorsOriginsOption(resolver: ConfigResolver): string[] | undefined {
+    if (resolver.isCliProvided('corsOrigin')) {
+        const cliVal = resolver.resolve('corsOrigin')
+        if (cliVal !== undefined) return parseCorsOriginsValue(cliVal, '--cors-origin', false)
+    }
+    const rawCorsEnv = (resolver.env ?? process.env)['CORS_ORIGIN']
+    if (rawCorsEnv !== undefined && rawCorsEnv !== '') {
+        return parseCorsOriginsValue(rawCorsEnv, 'CORS_ORIGIN', false)
+    }
+    if (typeof resolver.hasConfigFileKey === 'function' && resolver.hasConfigFileKey('corsOrigin')) {
+        const cfgVal = resolver.resolve('corsOrigin')
+        if (cfgVal !== undefined) {
+            return parseCorsOriginsValue(cfgVal, 'corsOrigin in configuration file', true)
+        }
+    }
+    const rawAmbientEnv = (resolver.env ?? process.env)['MCP_CORS_ORIGIN']
+    if (rawAmbientEnv !== undefined && rawAmbientEnv !== '') {
+        return parseCorsOriginsValue(rawAmbientEnv, 'MCP_CORS_ORIGIN', false)
     }
     return undefined
 }

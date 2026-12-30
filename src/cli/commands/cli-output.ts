@@ -17,10 +17,11 @@ export function formatCliError(error: unknown): string {
     return sanitizeErrorForLogging(stripAnsiAndControlChars(raw, { preserveNewlines: true }))
 }
 
-/** Print a JSON payload, or a one-line summary when the caller passed `--no-json`. */
+/** Print a JSON payload, or sanitized plain text (ANSI/control chars stripped with newlines preserved and secrets scrubbed) on `--no-json`. */
 export function writeCliResult(value: unknown, json: boolean | undefined, plainText: string): void {
     if (json === false) {
-        process.stdout.write(plainText.endsWith('\n') ? plainText : `${plainText}\n`)
+        const safe = sanitizeErrorForLogging(stripAnsiAndControlChars(plainText, { preserveNewlines: true }))
+        process.stdout.write(safe.endsWith('\n') ? safe : `${safe}\n`)
         return
     }
     process.stdout.write(`${JSON.stringify(value, null, 2)}\n`)

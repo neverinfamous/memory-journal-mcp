@@ -11,8 +11,12 @@ import { isPlaceholderAuthToken } from '../utils/security-utils.js'
 import { defaultDbPath, defaultTeamDbPath } from './default-paths.js'
 import { isSafeCliPath } from '../utils/config-file-safety.js'
 import { parseImportanceThresholdOption } from './server-options-parsers.js'
-import { resolveCorsOriginsOption, resolveOAuthJwksUriOption } from './server-options-scope.js'
-import { resolvePublicOriginOption } from './server-options-paths.js'
+import {
+    resolveCorsOriginsOption,
+    resolveOAuthIssuerOption,
+    resolveOAuthJwksUriOption,
+    resolvePublicOriginOption,
+} from './server-options-paths.js'
 
 export type CatchConfig = <T>(fn: () => T, fallback: T) => T
 
@@ -220,7 +224,7 @@ export function buildOAuthOptionsGroup(resolver: ConfigResolver, catchConfig: Ca
         enableHSTS: catchConfig(() => resolver.resolveBool('enableHsts', 'MCP_ENABLE_HSTS') ?? false, false),
         authToken: catchConfig(() => resolveAuthTokenOption(resolver), undefined),
         oauthEnabled: catchConfig(() => resolver.resolveBool('oauthEnabled', 'OAUTH_ENABLED') ?? false, false),
-        oauthIssuer: catchConfig(() => resolveNonBlankStringOption(resolver, 'oauthIssuer', 'OAUTH_ISSUER'), undefined),
+        oauthIssuer: catchConfig(() => resolveOAuthIssuerOption(resolver), undefined),
         oauthAudience: catchConfig(() => resolveNonBlankStringOption(resolver, 'oauthAudience', 'OAUTH_AUDIENCE'), undefined),
         oauthJwksUri: catchConfig(() => resolveOAuthJwksUriOption(resolver), undefined),
         oauthClockTolerance: catchConfig(() => resolver.resolveInt('oauthClockTolerance', 'OAUTH_CLOCK_TOLERANCE', 0, 3600) ?? 60, 60),

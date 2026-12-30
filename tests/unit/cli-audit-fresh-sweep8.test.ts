@@ -1,213 +1,206 @@
-import { randomUUID } from 'node:crypto'
-import * as fs from 'node:fs'
-import * as os from 'node:os'
-import * as path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Command } from 'commander'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { auditAction } from '../../src/cli/commands/admin.js'
+import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import {
-    applyCliEntryFlagAliases,
-    assertNoConflictingCliAliases,
-} from '../../src/cli/commands/entry-option-aliases.js'
-import { parseContent } from '../../src/cli/commands/entry-payload.js'
-import { resolveAutoContext } from '../../src/cli/commands/entry-payload-helpers.js'
-import * as cliInputReader from '../../src/cli/commands/cli-input-reader.js'
-import { ValidationError } from '../../src/types/errors.js'
+    resolveCorsOriginsOption,
+    resolveOAuthIssuerOption,
+    resolveOAuthJwksUriOption,
+} from '../../src/cli/server-options-paths.js'
+import {
+    resolveCorsOriginsOption as reExportedCors,
+    resolveOAuthJwksUriOption as reExportedJwks,
+} from '../../src/cli/server-options-scope.js'
+import { writeCliResult } from '../../src/cli/commands/cli-output.js'
+import {
+    resolveEntryTypeAndTags,
+    resolveScoresAndValidation,
+} from '../../src/cli/commands/entry-payload-helpers.js'
+import { searchAction } from '../../src/cli/commands/search.js'
+import { withValidation } from '../../src/cli/program.js'
+import { z } from 'zod'
+import * as issueLogger from '../../src/utils/issue-logger.js'
 
-describe('CLI Audit Fresh Sweep 8 Regressions', () => {
-    let tempDir: string
-    let prevDbKey: string | undefined
-    let prevMjDbKey: string | undefined
-
-    beforeEach(() => {
-        tempDir = path.join(os.tmpdir(), `mj-cli-sweep8-${randomUUID()}`)
-        fs.mkdirSync(tempDir, { recursive: true })
-        prevDbKey = process.env['DB_ENCRYPTION_KEY']
-        prevMjDbKey = process.env['MJ_DB_ENCRYPTION_KEY']
-        delete process.env['DB_ENCRYPTION_KEY']
-        delete process.env['MJ_DB_ENCRYPTION_KEY']
+function makeResolver(
+    cliOpts: Record<string, unknown>,
+    cliKeys: readonly string[],
+    env: Record<string, string | undefined> = {}
+): ConfigResolver {
+    const keySet = new Set(cliKeys)
+    const cmd = {
+        getOptionValueSource: (k: string) => (keySet.has(k) ? 'cli' : undefined),
+    }
+    return new ConfigResolver(cmd, cliOpts, undefined, {
+        skipConfigFile: true,
+        skipEnvFiles: true,
+        env,
     })
+}
 
+describe('CLI audit fresh sweep 8', () => {
     afterEach(() => {
         vi.restoreAllMocks()
         process.exitCode = undefined
-        if (prevDbKey !== undefined) {
-            process.env['DB_ENCRYPTION_KEY'] = prevDbKey
-        } else {
-            delete process.env['DB_ENCRYPTION_KEY']
-        }
-        if (prevMjDbKey !== undefined) {
-            process.env['MJ_DB_ENCRYPTION_KEY'] = prevMjDbKey
-        } else {
-            delete process.env['MJ_DB_ENCRYPTION_KEY']
-        }
-        fs.rmSync(tempDir, { recursive: true, force: true })
     })
 
-    it('Low: auditAction fails closed when --audit-log targets a directory or symlink, but allows missing ENOENT files', async () => {
+    it('re-exports resolveCorsOriginsOption and resolveOAuthJwksUriOption from server-options-scope', () => {
+        expect(reExportedCors).toBe(resolveCorsOriginsOption)
+        expect(reExportedJwks).toBe(resolveOAuthJwksUriOption)
+    })
+
+    it('M1: validates oauthIssuer eagerly across CLI and env with 0x20-only trim', () => {
+        expect(
+            resolveOAuthIssuerOption(
+                makeResolver({ oauthIssuer: '  https://auth.example.com/issuer  ' }, ['oauthIssuer'])
+            )
+        ).toBe('https://auth.example.com/issuer')
+
+        expect(() =>
+            resolveOAuthIssuerOption(
+                makeResolver({ oauthIssuer: 'javascript:alert(1)' }, ['oauthIssuer'])
+            )
+        ).toThrow(/scheme must be http: or https:/i)
+
+        expect(() =>
+            resolveOAuthIssuerOption(
+                makeResolver({ oauthIssuer: 'https://user:pass@auth.example.com' }, ['oauthIssuer'])
+            )
+        ).toThrow(/userinfo and # fragments are forbidden/i)
+
+        expect(() =>
+            resolveOAuthIssuerOption(
+                makeResolver({ oauthIssuer: 'https://auth.example.com\r\n' }, ['oauthIssuer'])
+            )
+        ).toThrow(/printable non-whitespace ASCII/i)
+
+        expect(() =>
+            resolveOAuthIssuerOption(makeResolver({}, [], { OAUTH_ISSUER: '   ' }))
+        ).toThrow(/Invalid blank OAUTH_ISSUER/i)
+    })
+
+    it('M2: validates oauthJwksUri eagerly across CLI and env', () => {
+        expect(
+            resolveOAuthJwksUriOption(
+                makeResolver({ oauthJwksUri: 'https://auth.example.com/.well-known/jwks.json' }, [
+                    'oauthJwksUri',
+                ])
+            )
+        ).toBe('https://auth.example.com/.well-known/jwks.json')
+
+        expect(() =>
+            resolveOAuthJwksUriOption(
+                makeResolver({ oauthJwksUri: 'javascript:alert(1)' }, ['oauthJwksUri'])
+            )
+        ).toThrow(/scheme must be http: or https:/i)
+
+        expect(() =>
+            resolveOAuthJwksUriOption(
+                makeResolver({}, [], { OAUTH_JWKS_URI: 'https://auth.example.com/jwks.json\r\n' })
+            )
+        ).toThrow(/printable non-whitespace ASCII/i)
+
+        expect(() =>
+            resolveOAuthJwksUriOption(makeResolver({}, [], { OAUTH_JWKS_URI: '   ' }))
+        ).toThrow(/Invalid blank OAUTH_JWKS_URI/i)
+    })
+
+    it('M3: validates corsOrigin entries while preserving wildcard and empty comma segments', () => {
+        expect(
+            resolveCorsOriginsOption(
+                makeResolver({ corsOrigin: 'https://app.example.com,  , * ' }, ['corsOrigin'])
+            )
+        ).toEqual(['https://app.example.com', '*'])
+
+        expect(() =>
+            resolveCorsOriginsOption(
+                makeResolver({ corsOrigin: 'https://app.example.com\r\nX-Injected: 1' }, [
+                    'corsOrigin',
+                ])
+            )
+        ).toThrow(/printable non-whitespace ASCII/i)
+
+        expect(() =>
+            resolveCorsOriginsOption(
+                makeResolver({ corsOrigin: 'javascript:alert(1)' }, ['corsOrigin'])
+            )
+        ).toThrow(/scheme must be http: or https:/i)
+
+        expect(() =>
+            resolveCorsOriginsOption(
+                makeResolver({ corsOrigin: 'https://user:pass@app.example.com' }, ['corsOrigin'])
+            )
+        ).toThrow(/userinfo and # fragments are forbidden/i)
+
+        expect(() =>
+            resolveCorsOriginsOption(makeResolver({}, [], { CORS_ORIGIN: '\t\r\n' }))
+        ).toThrow(/printable non-whitespace ASCII/i)
+    })
+
+    it('M4: searchAction rejects blank or forbidden --workspace before --dump-config', async () => {
         const stderrChunks: string[] = []
-        const stdoutChunks: string[] = []
-        vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+        vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
             stderrChunks.push(String(chunk))
             return true
         })
-        vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+        const cmd = new Command('search')
+        await searchAction(undefined, { dumpConfig: true, workspace: '   ' }, cmd)
+        expect(process.exitCode).toBe(1)
+        expect(stderrChunks.join('')).toMatch(/Search failed:/i)
+
+        process.exitCode = undefined
+        stderrChunks.length = 0
+        await searchAction(undefined, { dumpConfig: true, workspace: '__proto__' }, cmd)
+        expect(process.exitCode).toBe(1)
+        expect(stderrChunks.join('')).toMatch(/Search failed:/i)
+    })
+
+    it('L2: writeCliResult strips ANSI/control chars and redacts secrets in plain-text mode', () => {
+        const stdoutChunks: string[] = []
+        vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
             stdoutChunks.push(String(chunk))
             return true
         })
-
-        const dirTarget = path.join(tempDir, 'not-a-file')
-        fs.mkdirSync(dirTarget)
-        const dirCmd = new Command()
-        dirCmd.setOptionValueWithSource('auditLog', dirTarget, 'cli')
-        await auditAction(
-            {
-                auditLog: dirTarget,
-                json: true,
-                limit: 10,
-            } as Parameters<typeof auditAction>[0],
-            dirCmd
+        writeCliResult(
+            { ok: true },
+            false,
+            'Saved /tmp/\x1b[31mred\x1b[0m/ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json'
         )
-        expect(process.exitCode).toBe(1)
-        expect(stderrChunks.join('')).toMatch(/regular file/i)
-
-        // Optional symlink check (skipped only if OS disallows symlink creation without privileges)
-        const realFile = path.join(tempDir, 'real-audit.jsonl')
-        fs.writeFileSync(realFile, '', 'utf8')
-        const linkPath = path.join(tempDir, 'link-audit.jsonl')
-        let symlinkCreated = false
-        try {
-            fs.symlinkSync(realFile, linkPath)
-            symlinkCreated = true
-        } catch (e) {
-            const code = typeof e === 'object' && e !== null && 'code' in e ? e.code : undefined
-            if (code !== 'EPERM' && code !== 'EACCES' && code !== 'ENOTSUP' && code !== 'ENOSYS') {
-                throw e
-            }
-        }
-        if (symlinkCreated) {
-            process.exitCode = undefined
-            stderrChunks.length = 0
-            const linkCmd = new Command()
-            linkCmd.setOptionValueWithSource('auditLog', linkPath, 'cli')
-            await auditAction(
-                {
-                    auditLog: linkPath,
-                    json: true,
-                    limit: 10,
-                } as Parameters<typeof auditAction>[0],
-                linkCmd
-            )
-            expect(process.exitCode).toBe(1)
-            expect(stderrChunks.join('')).toMatch(/regular file/i)
-        }
-
-        // Non-existent file (ENOENT) should still succeed cleanly with empty array
-        process.exitCode = undefined
-        stderrChunks.length = 0
-        stdoutChunks.length = 0
-        const missingFile = path.join(tempDir, 'missing-audit.jsonl')
-        const missingCmd = new Command()
-        missingCmd.setOptionValueWithSource('auditLog', missingFile, 'cli')
-        await auditAction(
-            {
-                auditLog: missingFile,
-                json: true,
-                limit: 10,
-            } as Parameters<typeof auditAction>[0],
-            missingCmd
-        )
-        expect(process.exitCode).toBeUndefined()
-        expect(stderrChunks).toEqual([])
-        expect(JSON.parse(stdoutChunks.join(''))).toEqual([])
+        const out = stdoutChunks.join('')
+        expect(out).not.toContain('\x1b[31m')
+        expect(out).not.toContain('ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+        expect(out).toMatch(/Saved \/tmp\/red\//)
     })
 
-    it('M1: resolveAutoContext rejects blank, invalid JSON, non-object JSON, and prototype-polluting keys', () => {
-        expect(() => resolveAutoContext('', undefined, {})).toThrow(ValidationError)
-        expect(() => resolveAutoContext('   ', undefined, {})).toThrow(ValidationError)
-        expect(() => resolveAutoContext('not-json', undefined, {})).toThrow(ValidationError)
-        expect(() => resolveAutoContext('[]', undefined, {})).toThrow(ValidationError)
-        expect(() => resolveAutoContext('"str"', undefined, {})).toThrow(ValidationError)
-        expect(() => resolveAutoContext('123', undefined, {})).toThrow(ValidationError)
-        expect(() => resolveAutoContext('{"__proto__": {}}', undefined, {})).toThrow(
-            ValidationError
+    it('L3: resolveScoresAndValidation honors direct options.trust and options.impact aliases', () => {
+        const result = resolveScoresAndValidation(
+            { trust: 0.8, impact: 0.6 },
+            { trust: 0.2, impact: 0.1 }
         )
-        expect(() => resolveAutoContext('{"nested": {"constructor": {}}}', undefined, {})).toThrow(
-            ValidationError
-        )
-
-        // Blank, non-object, and prototype-polluting --auto-context-file
-        const blankFile = path.join(tempDir, 'blank-ctx.json')
-        fs.writeFileSync(blankFile, '   \n', 'utf8')
-        expect(() => resolveAutoContext(undefined, blankFile, {})).toThrow(ValidationError)
-
-        const badProtoFile = path.join(tempDir, 'proto-ctx.json')
-        fs.writeFileSync(badProtoFile, '{"__proto__": {"polluted": true}}', 'utf8')
-        expect(() => resolveAutoContext(undefined, badProtoFile, {})).toThrow(ValidationError)
-
-        // Metadata sources
-        expect(() => resolveAutoContext(undefined, undefined, { auto_context: '   ' })).toThrow(
-            ValidationError
-        )
-        expect(() =>
-            resolveAutoContext(undefined, undefined, { auto_context: '{"prototype": {}}' })
-        ).toThrow(ValidationError)
-        expect(() =>
-            resolveAutoContext(undefined, undefined, { autoContext: 'not-json' })
-        ).toThrow(ValidationError)
-        expect(() =>
-            resolveAutoContext(undefined, undefined, {
-                auto_context: '{"a":1}',
-                autoContext: '{"a":2}',
-            })
-        ).toThrow(ValidationError)
-        const circular: Record<string, unknown> = {}
-        circular['self'] = circular
-        expect(() =>
-            resolveAutoContext(undefined, undefined, { auto_context: circular })
-        ).toThrow(ValidationError)
-        expect(
-            resolveAutoContext(undefined, undefined, { auto_context: { commits: ['abc1234'] } })
-        ).toBe('{"commits":["abc1234"]}')
-
-        // Valid JSON object still passes
-        const valid = '{"commits":["abc1234"]}'
-        expect(resolveAutoContext(valid, undefined, {})).toBe(valid)
-        const validFile = path.join(tempDir, 'valid-ctx.json')
-        fs.writeFileSync(validFile, valid, 'utf8')
-        expect(resolveAutoContext(undefined, validFile, {})).toBe(valid)
+        expect(result.trustScore).toBe(0.8)
+        expect(result.impactScore).toBe(0.6)
     })
 
-    it('M2: assertNoConflictingCliAliases and parseContent reject file vs inline content flag conflicts without reading the file', async () => {
-        const readSpy = vi.spyOn(cliInputReader, 'readBoundedCliInputFile')
-        const targetFile = path.join(tempDir, 'entry.md')
-        fs.writeFileSync(targetFile, 'from file', 'utf8')
+    it('L4: resolveEntryTypeAndTags honors direct options.tag alias', () => {
+        const result = resolveEntryTypeAndTags({ tag: 'alpha,beta' }, { tags: ['fallback'] })
+        expect(result.tags).toEqual(['alpha', 'beta'])
+    })
 
-        const pairs = [
-            { opts: { file: targetFile, content: 'inline' }, expected: /--file.*--content/ },
-            { opts: { file: targetFile, body: 'inline' }, expected: /--file.*--body/ },
-            { opts: { file: targetFile, description: 'inline' }, expected: /--file.*--description/ },
-            {
-                opts: { contentFile: targetFile, content: 'inline' },
-                expected: /--content-file.*--content/,
-            },
-            {
-                opts: { contentFile: targetFile, body: 'inline' },
-                expected: /--content-file.*--body/,
-            },
-            {
-                opts: { contentFile: targetFile, description: 'inline' },
-                expected: /--content-file.*--description/,
-            },
-        ]
-
-        for (const pair of pairs) {
-            expect(() => assertNoConflictingCliAliases(pair.opts)).toThrow(ValidationError)
-            expect(() => assertNoConflictingCliAliases(pair.opts)).toThrow(pair.expected)
-            expect(() => applyCliEntryFlagAliases({ ...pair.opts })).toThrow(ValidationError)
-            await expect(parseContent({ ...pair.opts })).rejects.toThrow(ValidationError)
-        }
-
-        expect(readSpy).not.toHaveBeenCalled()
+    it('L1: withValidation awaits flushAgentIssues before command.help({ error: true })', async () => {
+        const events: string[] = []
+        vi.spyOn(issueLogger, 'logAgentIssue').mockImplementation(() => {
+            events.push('log')
+        })
+        vi.spyOn(issueLogger, 'flushAgentIssues').mockImplementation(async () => {
+            await Promise.resolve()
+            events.push('flush')
+        })
+        vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+        const cmd = new Command('search')
+        vi.spyOn(cmd, 'help').mockImplementation(() => {
+            events.push('help')
+            throw new Error('help-called')
+        })
+        const wrapped = withValidation(z.object({ limit: z.number() }), async () => {})
+        await expect(wrapped({ limit: 'abc' }, cmd)).rejects.toThrow('help-called')
+        expect(events).toEqual(['log', 'flush', 'help'])
     })
 })

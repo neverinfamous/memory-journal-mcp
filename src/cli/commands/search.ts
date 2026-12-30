@@ -94,7 +94,16 @@ async function executeCliSearch(
 
 export async function searchAction(query: string | undefined, options: z.infer<typeof searchSchema>, command: Command): Promise<void> {
     if (options.dumpConfig === true) {
-        await getDb(options, command)
+        let preResolved: ReturnType<typeof resolveCliServerOptions>
+        try {
+            assertValidRawCliWorkspaceFlag(options.workspace)
+            preResolved = preValidateSearchScope(options, command)
+        } catch (e) {
+            process.stderr.write(`Search failed: ${formatCliError(e)}\n`)
+            process.exitCode = 1
+            return
+        }
+        await getDb(options, command, { preResolved })
         return
     }
     let finalQuery: string | undefined

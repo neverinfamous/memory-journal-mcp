@@ -212,7 +212,7 @@ export function withValidation<T>(
             validOptions = schema.parse(effectiveRawOptions);
         } catch (err: unknown) {
             if (err instanceof Error && err.name === 'ZodError' && 'issues' in err) {
-                const [{ ZodError }, { logAgentIssue }] = await Promise.all([
+                const [{ ZodError }, { flushAgentIssues, logAgentIssue }] = await Promise.all([
                     import('zod'),
                     import('../utils/issue-logger.js'),
                 ]);
@@ -235,6 +235,7 @@ export function withValidation<T>(
                     process.stderr.write(`  - ${path}${formatCliError(e.message)}\n`);
                 });
                 process.stderr.write('\n');
+                await flushAgentIssues();
                 let root: Command = command;
                 while (root.parent !== null) root = root.parent;
                 errorHelpInProgress.add(root);

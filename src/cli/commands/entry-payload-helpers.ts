@@ -186,7 +186,7 @@ export function resolveEntryTypeAndTags(
         entryType = parsed.data
     }
 
-    const tagsStr = options.tags
+    const tagsStr = options.tags ?? options.tag
     let tags: string[] | undefined
     if (tagsStr !== undefined) {
         tags = []
@@ -383,6 +383,7 @@ export function resolveScoresAndValidation(
         options.trustScore ??
         options.trust_score ??
         options.confidence ??
+        options.trust ??
         metadata['trust'] ??
         metadata['trustScore'] ??
         metadata['trust_score'] ??
@@ -392,6 +393,7 @@ export function resolveScoresAndValidation(
     const impactRaw =
         options.impactScore ??
         options.impact_score ??
+        options.impact ??
         metadata['impact'] ??
         metadata['impactScore'] ??
         metadata['impact_score']
