@@ -191,6 +191,7 @@ function planScopeUpdates(
 
 function planToolFilterAndCodemode(
     state: ConfigState,
+    prevCfg: DynamicConfig,
     patch: Partial<DynamicConfig>,
     persist: boolean,
     mutated: MutatedConfigFields
@@ -225,7 +226,11 @@ function planToolFilterAndCodemode(
     let optimisticCodemode = state.active.codemode
     let optimisticDiskCodemode = state.disk.codemodeInternalFullAccess
     let persistCodemode = state.active.codemode.kind === 'disk'
-    if ('codemodeInternalFullAccess' in patch) {
+    if (
+        'codemodeInternalFullAccess' in patch &&
+        (mutated.codemodeInternalFullAccess === true ||
+            patch.codemodeInternalFullAccess !== prevCfg.codemodeInternalFullAccess)
+    ) {
         const nextCm = patch.codemodeInternalFullAccess
         fallbackCodemode = { kind: 'runtime', value: nextCm }
         if (persist && mutated.codemodeInternalFullAccess === true && nextCm !== undefined) {
@@ -261,7 +266,7 @@ export function planRuntimeUpdate(
     const mutated = collectMutatedFieldFlags(prevCfg, patch, options)
     const briefing = planBriefingUpdates(state, prevCfg, patch, persist, mutated)
     const scope = planScopeUpdates(state, prevCfg, patch, persist, mutated, options, protectedDiskScope)
-    const scalars = planToolFilterAndCodemode(state, patch, persist, mutated)
+    const scalars = planToolFilterAndCodemode(state, prevCfg, patch, persist, mutated)
     const nextRuntime = {
         ...state.runtime,
         runtimeVisibleRegistry:

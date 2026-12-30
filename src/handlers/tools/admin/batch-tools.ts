@@ -272,7 +272,7 @@ export function getBatchTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'batch_create_entries',
             title: 'Batch Create Entries',
-            description: 'Create multiple journal entries at once. Max 50 per batch. Use this for imports or bulk creation. Select the most accurate entry_type for each. REQUIRED: You MUST include project_number. Extract this by querying memory://agent-context/{+repo}. REQUIRED: You MUST include impact_score, trust_score, and validation_status. REQUIRED: Pass relationships: [{ targetId, relationType }] per entry to link entries to previous context.',
+            description: 'Create multiple journal entries at once. Max 50 per batch. Use this for imports or bulk creation. Select the most accurate entry_type for each. project_number is auto-resolved for registered workspaces (required only when unresolvable; extract via memory://agent-context/{+repo}). Recommended (optional): impact_score, trust_score, validation_status, and relationships: [{ targetId, relationType }] per entry.',
             group: 'admin',
             inputSchema: BatchCreateEntriesSchemaMcp,
             outputSchema: BatchCreateEntriesOutputSchema,

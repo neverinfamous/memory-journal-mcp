@@ -84,7 +84,7 @@ export class WorkerSandboxPool {
                 worker &&
                 !worker.isBusy &&
                 !this.reservedSandboxes.has(worker) &&
-                now - worker.createdAt > this.options.maxWorkerAgeMs
+                (now < worker.createdAt || now - worker.createdAt > this.options.maxWorkerAgeMs)
             ) {
                 worker.dispose()
                 this.pool.splice(i, 1)
@@ -96,7 +96,7 @@ export class WorkerSandboxPool {
                 (worker) =>
                     !worker.isBusy &&
                     !this.reservedSandboxes.has(worker) &&
-                    now - worker.lastUsedAt > this.options.idleTimeoutMs
+                    (now < worker.lastUsedAt || now - worker.lastUsedAt > this.options.idleTimeoutMs)
             )
             .sort((a, b) => a.lastUsedAt - b.lastUsedAt)
 

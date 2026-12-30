@@ -69,6 +69,8 @@ function statOpenConfigFd(
 /**
  * Safely reads a regular non-symlink config file with `O_NOFOLLOW | O_NONBLOCK` (preventing
  * blocking on FIFOs/pipes before `fstatSync` rejects non-regular files) and a 5 MB byte limit.
+ * Passing `options.skipPreLstat: true` without `options.preLstat` disables Win32 symlink/TOCTOU
+ * protection where `O_NOFOLLOW` is `0`.
  * Returns `undefined` when the file does not exist (`ENOENT`).
  */
 export function readSafeRegularConfigTextSync(

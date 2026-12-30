@@ -83,6 +83,14 @@ export function rateLimitIdentity(authorization: string | undefined, clientIp: s
     return getCachedIpDigest(clientIp)
 }
 
+export function isRateLimitWindowExpired(
+    entry: RateLimitEntry,
+    now: number,
+    windowMs: number
+): boolean {
+    return now > entry.resetTime || entry.resetTime - now > windowMs
+}
+
 /**
  * Check rate limit for a request.
  * Returns object with `allowed` flag and optional `retryAfterSeconds`.
@@ -104,12 +112,12 @@ export function checkRateLimit(
 
     const entry = rateLimitMap.get(clientIdentity)
 
-    if (!entry || now > entry.resetTime) {
+    if (!entry || isRateLimitWindowExpired(entry, now, windowMs)) {
         // Enforce hard cap to prevent Map OOM from unbounded IP spoofing
         if (rateLimitMap.size >= 10000 && !rateLimitMap.has(clientIdentity)) {
             // Cleanup expired entries first
             for (const [key, val] of rateLimitMap.entries()) {
-                if (now > val.resetTime) {
+                if (isRateLimitWindowExpired(val, now, windowMs)) {
                     rateLimitMap.delete(key)
                 }
             }

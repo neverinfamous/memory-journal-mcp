@@ -162,7 +162,8 @@ export interface ToolDefinition {
 
 /**
  * Shape returned by `getTools()` for MCP SDK registration.
- * Derived from `ToolDefinition` but excludes internal fields (group, handler, capabilities),
+ * Derived from `ToolDefinition` but excludes internal fields (`handler`, `capabilities`) from the TypeScript shape
+ * (note: `mapToolToRegistration()` still attaches `group` at runtime via `Object.assign` for help-catalog loading),
  * makes `title` optional, and adds optional `icons`.
  */
 export interface ToolRegistration {

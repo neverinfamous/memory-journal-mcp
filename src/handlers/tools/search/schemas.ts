@@ -111,7 +111,7 @@ export const SearchEntriesSchema = z.preprocess(
         .describe('Weight multiplier for semantic results in hybrid search (default: 1.0)'),
     fuzzy_match: z.boolean().optional().default(false).describe('If true and no exact FTS5 results found, returns typo-tolerant suggestions (fts mode only)'),
     auto_correct: z.boolean().optional().default(false).describe('If true and fuzzy_match=true, automatically runs a new search with the best suggestion if distance <= 1'),
-    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true; exact_match: true disables the fts_relaxed OR fallback cascade'),
+    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true and auto_correct: true; exact_match: true disables the fts_relaxed OR fallback cascade'),
 }).strict())
 
 /** Relaxed schema — passed to SDK inputSchema so Zod enum errors reach the handler */
@@ -148,6 +148,8 @@ export const SearchEntriesSchemaMcp = z.preprocess(
         .optional()
         .default('timestamp')
         .describe('Sort results by timestamp (default), importance score, or blended score'),
+    // [INVARIANT] Omit `.default(true)` so MCP SDK validation does not materialize `include_team: true`
+    // onto raw `params` and defeat `hasExplicitIncludeTeam()` silent degradation in `resolveAuthorizedIncludeTeam()`.
     include_team: z
         .boolean()
         .optional()
@@ -168,7 +170,7 @@ export const SearchEntriesSchemaMcp = z.preprocess(
     semantic_weight: relaxedNumber().optional().default(1.0).describe('Weight multiplier for semantic results in hybrid search (default: 1.0)'),
     fuzzy_match: z.boolean().optional().default(false).describe('If true and no exact FTS5 results found, returns typo-tolerant suggestions (fts mode only)'),
     auto_correct: z.boolean().optional().default(false).describe('If true and fuzzy_match=true, automatically runs a new search with the best suggestion if distance <= 1'),
-    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true; exact_match: true disables the fts_relaxed OR fallback cascade'),
+    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true and auto_correct: true; exact_match: true disables the fts_relaxed OR fallback cascade'),
 }).strict())
 
 /** Strict schema — used inside handler for structured Zod errors */
@@ -255,6 +257,8 @@ export const SearchByDateRangeSchemaMcp = z.preprocess(
         .optional()
         .default('timestamp')
         .describe('Sort results by timestamp (default) or importance score'),
+    // [INVARIANT] Omit `.default(true)` so MCP SDK validation does not materialize `include_team: true`
+    // onto raw `params` and defeat `hasExplicitIncludeTeam()` silent degradation in `resolveAuthorizedIncludeTeam()`.
     include_team: z
         .boolean()
         .optional()
@@ -355,6 +359,8 @@ export const SemanticSearchSchemaMcp = z.preprocess(
         .optional()
         .default(true)
         .describe('Include hint when no results found (default: true)'),
+    // [INVARIANT] Omit `.default(true)` so MCP SDK validation does not materialize `include_team: true`
+    // onto raw `params` and defeat `hasExplicitIncludeTeam()` silent degradation in `resolveAuthorizedIncludeTeam()`.
     include_team: z
         .boolean()
         .optional()

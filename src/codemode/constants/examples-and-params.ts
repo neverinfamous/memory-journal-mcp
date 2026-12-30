@@ -64,7 +64,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
     backup: [
         'mj.backup.backupJournal()',
         'mj.backup.listBackups()',
-        'mj.backup.restoreBackup({ filename: "backup-2026-03-11.db" })',
+        'mj.backup.restoreBackup({ filename: "backup-2026-03-11.db", confirm: true })',
     ],
     team: [
         'mj.team.teamCreateEntry({ content: "Team update" })',

@@ -9,6 +9,7 @@ import { extractSafeHostHeader } from '../../../utils/network-safety.js'
 import type { HttpTransportConfig, RateLimitEntry } from '../types.js'
 import {
     DEFAULT_MAX_BODY_BYTES,
+    DEFAULT_RATE_LIMIT_WINDOW_MS,
     HTTP_REQUEST_TIMEOUT_MS,
     HTTP_KEEP_ALIVE_TIMEOUT_MS,
     HTTP_HEADERS_TIMEOUT_MS,
@@ -17,6 +18,7 @@ import {
     setSecurityHeaders,
     setCorsHeaders,
     checkRateLimit,
+    isRateLimitWindowExpired,
     buildAllowedHostHeaders,
     isLoopbackHost,
     formatHostForUrl,
@@ -305,10 +307,11 @@ export class HttpTransport {
                 next()
             })
 
+            const windowMs = this.config.rateLimitWindowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS
             this.rateLimitCleanupTimer = setInterval(() => {
                 const now = Date.now()
                 for (const [key, entry] of this.rateLimitMap) {
-                    if (now > entry.resetTime) {
+                    if (isRateLimitWindowExpired(entry, now, windowMs)) {
                         this.rateLimitMap.delete(key)
                     }
                 }

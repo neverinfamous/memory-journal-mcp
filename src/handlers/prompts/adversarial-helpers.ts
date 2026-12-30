@@ -162,10 +162,7 @@ export function resolvePromptPriorWorkspace(
     }
 
     const fallback = resourceWorkspace({
-        briefingConfig:
-            registry !== undefined && briefingConfig?.projectRegistry === undefined
-                ? { ...briefingConfig, projectRegistry: registry }
-                : briefingConfig,
+        briefingConfig,
         ...(runtime !== undefined ? { runtime } : {}),
     })
     return sanitizePromptTarget(fallback).slice(0, MAX_WORKSPACE_ID_LENGTH)

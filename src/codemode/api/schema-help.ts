@@ -19,8 +19,13 @@ export const JOURNAL_TABLES: readonly string[] = Object.freeze([
     'entry_revisions',
     'entry_feedback',
     'audit_runs',
+    'analytics_snapshots',
+    'team_members',
+    'author_aliases',
+    'embeddings',
     'vec_embeddings',
-    'team_flags',
+    'fts_content',
+    'fts_trigram',
 ])
 
 export interface SchemaHelpPayload {
@@ -37,7 +42,7 @@ export function buildSchemaHelpPayload(usage?: string): SchemaHelpPayload {
     return {
         group: 'schema',
         description:
-            'Memory Journal Schema: Embedded SQLite database storing journal entries, tags, relationships, code anchors, revisions, vector embeddings, and team flags.',
+            'Memory Journal Schema: Embedded SQLite database storing journal entries, tags, relationships, code anchors, revisions, vector embeddings, team members, and audit runs.',
         tables: [...JOURNAL_TABLES],
         entrySchema: {
             id: 'number (auto-increment primary key)',

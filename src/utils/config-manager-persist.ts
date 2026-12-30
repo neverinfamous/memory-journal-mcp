@@ -67,6 +67,9 @@ export function inspectProtectedNetworkDiskScope(
     return { protected: isProtected, diskWs, diskProj }
 }
 
+// [INVARIANT] Briefing aliases are preserved in-place when canonical keys are absent,
+// scope aliases (`workspace`/`defaultProject`) are always canonicalized, and `skipScopeWrite` leaves
+// protected host scopes untouched on network transport.
 export function applyPersistableConfigKeys(
     parsed: Record<string, unknown>,
     config: DynamicConfig,

@@ -305,6 +305,8 @@ export function createInitialConfigState(
     const codemodeFromFile =
         disk.codemodeInternalFullAccess !== undefined &&
         disk.codemodeInternalFullAccess === initialConfig.codemodeInternalFullAccess
+    // [INVARIANT] Force `codemodeBaseline` to `false` when the startup value matches disk so
+    // later removing the key from disk reverts to `false` rather than retaining a disk-derived `true`.
     const codemodeBaseline = codemodeFromFile ? false : initialConfig.codemodeInternalFullAccess
     const { toolFilterFromFile, cliRawToolFilter, cliUnfilteredReg, cliWs, cliProj } =
         resolveInitialCliInputs(initialConfig, disk, explicitCliEnvBaseline)

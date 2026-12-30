@@ -180,6 +180,8 @@ function parseReloadedScopeInputs(
     return { wsState, wsVal, projState, projVal }
 }
 
+// [INVARIANT] Changing one scope side on disk sets `{ kind: 'cleared' }` on the opposite omitted
+// side when it does not match the CLI/env baseline, preventing incompatible CLI half-scopes from bleeding into disk reloads.
 function reconcileReloadedScopeSources(
     state: ConfigState,
     effWsState: 'valid' | 'absent' | 'invalid',

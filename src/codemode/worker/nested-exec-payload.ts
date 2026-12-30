@@ -416,7 +416,7 @@ export async function raceWithSandboxTimeout<T>(
     }
 }
 
-/** Enforces sandbox egress byte limits on nested `executeCode` shortcut return values. */
+/** Enforces sandbox egress byte limits on nested `executeCode` return values (shortcuts and VM execution). */
 export function enforceNestedResultLimit(rawResult: unknown, maxResultSize: number | undefined): unknown {
     if (rawResult === undefined) return rawResult
     const effectiveLimit = maxResultSize ?? 100 * 1024

@@ -143,7 +143,7 @@ async function handleGitHubMilestoneDetailResource(
                 milestone.closedIssues
             ),
         },
-        hint: 'Use get_github_issues tool to list issues associated with this milestone.',
+        hint: 'Use get_github_issues to list repository issues (each carries milestone metadata).',
     }
     return {
         data: withResourceTokenMeta(responseData),
@@ -170,7 +170,7 @@ export function createGitHubMilestoneResources(resourceMilestoneLimit: number): 
             name: 'Milestone Detail',
             title: 'GitHub Milestone Detail',
             description:
-                'Detailed view of a single GitHub milestone with completion progress and issue counts. Use get_github_issues with the milestone filter for individual issue details.',
+                'Detailed view of a single GitHub milestone with completion progress and issue counts. Use get_github_issues to list repository issues (each carries milestone metadata).',
             mimeType: 'application/json',
             icons: [ICON_MILESTONE],
             annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),

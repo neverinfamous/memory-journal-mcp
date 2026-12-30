@@ -247,6 +247,37 @@ function formatSingleTargetOptimizeResponse(
     }
 }
 
+function formatDualTargetOptimizeResponse(
+    personalRes: OptimizeDatabaseResult,
+    teamRes: OptimizeDatabaseResult,
+    dryRun: boolean
+): Record<string, unknown> {
+    const personalHealthy = personalRes.integrityOk && personalRes.foreignKeysOk
+    const teamHealthy = teamRes.integrityOk && teamRes.foreignKeysOk
+    const healthy = personalHealthy && teamHealthy
+    const unhealthyError =
+        !dryRun && personalHealthy && !teamHealthy
+            ? 'Team SQLite integrity or foreign key check failed; personal was optimized while no team mutations were performed.'
+            : !dryRun && !personalHealthy && teamHealthy
+              ? 'Personal SQLite integrity or foreign key check failed; no personal mutations were performed while team was optimized.'
+              : 'SQLite integrity or foreign key check failed; no mutations were performed.'
+    return {
+        success: healthy,
+        target: 'both',
+        personal: personalRes,
+        team: teamRes,
+        dryRun,
+        ...(!healthy
+            ? {
+                  error: unhealthyError,
+                  code: 'INTERNAL_ERROR',
+                  category: 'internal',
+                  recoverable: false,
+              }
+            : {}),
+    }
+}
+
 function executeOptimizeDatabase(
     params: unknown,
     context: ToolContext
@@ -303,7 +334,6 @@ function executeOptimizeDatabase(
         return formatSingleTargetOptimizeResponse('personal', personalRes)
     }
 
-    const personalHealthy = personalRes.integrityOk && personalRes.foreignKeysOk
     if (!context.teamDb) {
         return {
             ...formatSingleTargetOptimizeResponse('personal', personalRes),
@@ -313,22 +343,7 @@ function executeOptimizeDatabase(
     }
 
     const teamRes = optimizeTarget(context.teamDb, false)
-    const healthy = personalHealthy && teamRes.integrityOk && teamRes.foreignKeysOk
-    return {
-        success: healthy,
-        target: 'both',
-        personal: personalRes,
-        team: teamRes,
-        dryRun: parsed.dry_run,
-        ...(!healthy
-            ? {
-                  error: 'SQLite integrity or foreign key check failed; no mutations were performed.',
-                  code: 'INTERNAL_ERROR',
-                  category: 'internal',
-                  recoverable: false,
-              }
-            : {}),
-    }
+    return formatDualTargetOptimizeResponse(personalRes, teamRes, parsed.dry_run)
 }
 
 export function getLifecycleTools(context: ToolContext): ToolDefinition[] {
