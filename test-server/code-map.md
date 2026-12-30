@@ -544,6 +544,7 @@ src/
     │   │   ├── lifecycle-tools.ts        # run_auto_prune and optimize_database handlers
     │   │   ├── consolidation-tools.ts    # get_consolidation_plan read-only admin handler
     │   │   ├── project-tools.ts          # Project registry CRUD handlers
+    │   │   ├── project-config-persistence.ts # Project registry config load/save and network-partition helpers
     │   │   ├── project-mutation-helpers.ts # Registered-project mutation & conflict-check helpers
     │   │   ├── project-registry-merge.ts # Precedence-preserving registry merge, validation & path redaction helpers
     │   │   ├── project-validation-helpers.ts # Project registry error builders, profile/matcher validators & parsers

@@ -1,32 +1,24 @@
 import type { ToolDefinition, ToolContext, ProjectRegistryEntry } from '../../../types/index.js'
-import { ConfigManager } from '../../../utils/config-manager.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import {
     RegisterProjectSchemaMcp, UpdateProjectSchemaMcp, DeleteProjectSchemaMcp, ProjectOutputSchema,
 } from './schemas.js'
 import {
-    applyDefaultsChange, getProjectReadTools, hasExplicitRegistryConfigFile,
+    getProjectReadTools,
     projectInvalidNameError, projectInvalidPathError, projectNotFoundError, projectValidationError,
-    readLiveProjectRegistry, readRegistryObject, syncManagerRegistry, validateOptionalAuditMatchers,
-    validateOptionalAuditProfile, type RegistryKeyChange, type RegistryMap,
+    validateOptionalAuditMatchers,
+    validateOptionalAuditProfile, type RegistryKeyChange,
 } from './project-read-tools.js'
 import {
-    deepFreezeProjectRegistry, isForbiddenProjectKey, isValidProjectPath,
+    isForbiddenProjectKey, isValidProjectPath,
 } from '../../../utils/project-registry-guards.js'
-import {
-    findCanonicalRegistryKey,
-    isEffectiveNetworkTransport,
-} from '../../../utils/workspace-resolver.js'
-import {
-    readProjectRegistryFile, resolveRegistryConfigPath, writeProjectRegistryFile,
-} from '../../../utils/registry-config-file.js'
-import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit-section.js'
+import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
 import { ADMIN_DESTRUCTIVE, ADMIN_IDEMPOTENT, ADMIN_WRITE } from '../../../utils/annotations.js'
 import {
-    assertValidProjectedScope, checkHiddenNetworkConflict, checkManagerHiddenNetworkConflict,
-    coerceRegistryProjectNumber, filterValidDiskRegistry,
+    checkHiddenNetworkConflict, checkManagerHiddenNetworkConflict,
+    coerceRegistryProjectNumber,
     invalidProjectNumber, invalidProjectPathSuggestion, mergeLiveAndDiskRegistry,
-    omitRegistryEntries, shouldRedactNetworkProjectPaths, syncActiveSessionAfterRegistryChange, syncContextScopeFromConfigManager,
+    omitRegistryEntries, shouldRedactNetworkProjectPaths,
     validateUpdateProjectInputs,
 } from './project-registry-merge.js'
 import {
@@ -34,118 +26,13 @@ import {
     checkRegisterProjectConflicts,
     rejectForbiddenRawAuditMatcherKey,
 } from './project-mutation-helpers.js'
-
-function getRegistryConfigPath(context?: ToolContext): string | undefined {
-    if (isEffectiveNetworkTransport(context?.config?.runtime) && !hasExplicitRegistryConfigFile(context)) {
-        return undefined
-    }
-    const configManager = context?.config?.runtime?.configManager
-    const fromManager = configManager instanceof ConfigManager ? configManager.getConfigFilePath() : undefined
-    return resolveRegistryConfigPath(fromManager)
-}
-
-function loadConfig(context?: ToolContext): Record<string, unknown> {
-    if (context?.config?.runtime?.configManager instanceof ConfigManager) {
-        context.config.runtime.configManager.flushPendingReload()
-    }
-    const configPath = getRegistryConfigPath(context)
-    return configPath === undefined ? { projectRegistry: {} } : readProjectRegistryFile(configPath).config
-}
-
-function resolveEffectiveProjectToolRoots(context: ToolContext, allowedRoots?: string[]): string[] | undefined {
-    const merged = allowedRoots ?? context.config?.allowedIoRoots
-    return isEffectiveNetworkTransport(context.config?.runtime) ? (merged ?? []) : merged
-}
-
-/**
- * [INTENT] Persist ONLY disk registry entries to disk and propagate the merged live+disk
- * registry through in-process config (ToolContext + ConfigManager) without dumping CLI/env baselines.
- */
-function saveConfig(
-    diskConfig: Record<string, unknown>,
-    context?: ToolContext,
-    change?: RegistryKeyChange,
-    inMemoryRegistry?: RegistryMap
-): void {
-    const diskDefaultsChanged = change !== undefined ? applyDefaultsChange(diskConfig, change) : false
-    const inMemoryAllowedRoots = isEffectiveNetworkTransport(context?.config?.runtime)
-        ? (context?.config?.allowedIoRoots ?? [])
-        : undefined
-    const effectiveRegistry =
-        inMemoryRegistry !== undefined
-            ? filterValidDiskRegistry(inMemoryRegistry, inMemoryAllowedRoots)
-            : filterValidDiskRegistry(
-                  readRegistryObject(diskConfig['projectRegistry']),
-                  inMemoryAllowedRoots
-              )
-    if (effectiveRegistry !== undefined) {
-        assertValidProjectedScope(context, effectiveRegistry, change, diskConfig)
-    }
-    const configPath = getRegistryConfigPath(context)
-    if (configPath !== undefined) {
-        writeProjectRegistryFile(configPath, diskConfig)
-    }
-    clearBriefingAssuranceCache()
-    if (context?.config === undefined || effectiveRegistry === undefined) return
-    const frozenRegistry = deepFreezeProjectRegistry(effectiveRegistry)
-    context.config.projectRegistry = frozenRegistry
-    applyDefaultsChange(context.config, change)
-    if (context.config.briefingConfig !== undefined) {
-        context.config.briefingConfig.projectRegistry = frozenRegistry
-        applyDefaultsChange(context.config.briefingConfig, change)
-    }
-    const runtime = context.config.runtime
-    syncActiveSessionAfterRegistryChange(runtime, change)
-    syncManagerRegistry(
-        runtime?.configManager,
-        frozenRegistry,
-        change,
-        diskConfig,
-        diskDefaultsChanged
-    )
-    syncContextScopeFromConfigManager(context.config, runtime?.configManager)
-}
-
-// [BOUNDARY] Network transport partitions out-of-root registry entries into hidden* maps so callers cannot discover or wipe them while keeping collision checks.
-function resolveMutatingProjectRegistries(context: ToolContext): {
-    diskConfig: Record<string, unknown>
-    visibleDiskRegistry: RegistryMap
-    hiddenDiskRegistry: RegistryMap
-    visibleLiveRegistry: RegistryMap
-    hiddenLiveRegistry: RegistryMap
-    visibleMerged: RegistryMap
-    hiddenMerged: RegistryMap
-    isNetwork: boolean
-} {
-    const diskConfig = loadConfig(context)
-    const rawDiskReg = readRegistryObject(diskConfig['projectRegistry'])
-    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
-    const diskRegistry: RegistryMap = filterValidDiskRegistry(rawDiskReg, undefined, isNetwork) ?? {}
-    const visibleDiskRegistry: RegistryMap = isNetwork
-        ? (filterValidDiskRegistry(diskRegistry, context.config?.allowedIoRoots ?? []) ?? {})
-        : diskRegistry
-    const hiddenDiskRegistry: RegistryMap =
-        isNetwork && rawDiskReg !== undefined
-            ? omitRegistryEntries(rawDiskReg, Object.keys(visibleDiskRegistry), [], true)
-            : {}
-    const rawLiveRegistry = readLiveProjectRegistry(context)
-    const visibleLiveRegistry: RegistryMap = isNetwork
-        ? (filterValidDiskRegistry(rawLiveRegistry, context.config?.allowedIoRoots ?? []) ?? {})
-        : rawLiveRegistry
-    const hiddenLiveRegistry: RegistryMap = isNetwork
-        ? omitRegistryEntries(rawLiveRegistry, Object.keys(visibleLiveRegistry), [], true)
-        : {}
-    return {
-        diskConfig,
-        visibleDiskRegistry,
-        hiddenDiskRegistry,
-        visibleLiveRegistry,
-        hiddenLiveRegistry,
-        visibleMerged: mergeLiveAndDiskRegistry(visibleLiveRegistry, visibleDiskRegistry),
-        hiddenMerged: mergeLiveAndDiskRegistry(hiddenLiveRegistry, hiddenDiskRegistry),
-        isNetwork,
-    }
-}
+import {
+    loadConfig,
+    resolveEffectiveProjectToolRoots,
+    resolveMutatingProjectRegistries,
+    saveConfig,
+    type MutatingProjectRegistries,
+} from './project-config-persistence.js'
 
 function handleRegisterProject(
     params: unknown,
@@ -281,7 +168,7 @@ function buildUpdatedProjectEntry(
 }
 
 function persistUpdatedProject(
-    regs: ReturnType<typeof resolveMutatingProjectRegistries>,
+    regs: MutatingProjectRegistries,
     targetName: string,
     resolvedName: string,
     previousProjNum: number | undefined,

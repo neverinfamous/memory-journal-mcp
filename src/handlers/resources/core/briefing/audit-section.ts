@@ -36,6 +36,7 @@ export interface BriefingAuditAssurance {
 
 interface TtlEntry {
     value: BriefingAuditAssurance
+    cachedAt: number
     expiresAt: number
 }
 
@@ -74,7 +75,8 @@ function getCachedAssurance(db: object, key: string): BriefingAuditAssurance | u
     const map = getDbCacheMap(db)
     const entry = map.get(key)
     if (entry === undefined) return undefined
-    if (Date.now() > entry.expiresAt) {
+    const now = Date.now()
+    if (now < entry.cachedAt || now > entry.expiresAt) {
         map.delete(key)
         return undefined
     }
@@ -93,7 +95,7 @@ function setCachedAssurance(
     map.delete(key)
     if (map.size >= ASSURANCE_CACHE_MAX) {
         for (const [k, v] of map) {
-            if (now > v.expiresAt) map.delete(k)
+            if (now < v.cachedAt || now > v.expiresAt) map.delete(k)
         }
         while (map.size >= ASSURANCE_CACHE_MAX) {
             const oldest = map.keys().next()
@@ -101,7 +103,7 @@ function setCachedAssurance(
             map.delete(oldest.value)
         }
     }
-    map.set(key, { value, expiresAt: now + ASSURANCE_CACHE_TTL_MS })
+    map.set(key, { value, cachedAt: now, expiresAt: now + ASSURANCE_CACHE_TTL_MS })
     return value
 }
 

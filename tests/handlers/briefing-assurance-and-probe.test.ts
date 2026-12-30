@@ -315,4 +315,56 @@ describe('Phase 3 — Briefing Assurance section & standalone CLI audit-trust pr
         })
         expect(recovered.mode).toBe('git')
     })
+
+    it('evicts cached assurance entry when host clock steps backward', async () => {
+        const headSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+        db.recordAuditRun({
+            workspaceId: 'sample-repo',
+            projectNumber: 5,
+            auditKind: 'code-quality',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha,
+            passCount: 2,
+            outcome: 'converged',
+        })
+
+        const baseNow = 1_700_000_000_000
+        const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow)
+        const gitSpy = vi.spyOn(auditGitMod, 'buildGitAncestrySnapshotAsync')
+        try {
+            clearBriefingAssuranceCache()
+            const first = await loadBriefingAuditAssuranceAsync({
+                db,
+                workspaceId: 'sample-repo',
+                repoRoot: repoDir,
+            })
+            expect(first.mode).toBe('git')
+            expect(gitSpy).toHaveBeenCalledTimes(1)
+
+            // Forward within TTL -> served from cache
+            nowSpy.mockReturnValue(baseNow + 10_000)
+            const cached = await loadBriefingAuditAssuranceAsync({
+                db,
+                workspaceId: 'sample-repo',
+                repoRoot: repoDir,
+            })
+            expect(cached.mode).toBe('git')
+            expect(gitSpy).toHaveBeenCalledTimes(1)
+
+            // Step clock backward -> evicted and recomputed
+            nowSpy.mockReturnValue(baseNow - 1_000)
+            const refreshed = await loadBriefingAuditAssuranceAsync({
+                db,
+                workspaceId: 'sample-repo',
+                repoRoot: repoDir,
+            })
+            expect(refreshed.mode).toBe('git')
+            expect(gitSpy).toHaveBeenCalledTimes(2)
+        } finally {
+            gitSpy.mockRestore()
+            nowSpy.mockRestore()
+            clearBriefingAssuranceCache()
+        }
+    })
 })
