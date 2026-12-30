@@ -307,7 +307,7 @@ export function mergeNetworkAwareCliAndDiskRegistry(
     const hiddenCli = createNullProtoRecord<StructuralRegistryEntry>()
     let hasHidden = false
     for (const key in cliReg) {
-        if (!Object.hasOwn(cliReg, key) || PROTO_KEYS.has(key)) continue
+        if (!Object.hasOwn(cliReg, key) || PROTO_KEYS.has(key) || isForbiddenProjectKey(key)) continue
         if (visibleKeys.has(key.trim().toLowerCase())) continue
         const val = cliReg[key]
         if (val !== undefined) {

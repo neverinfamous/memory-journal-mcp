@@ -19,7 +19,10 @@ import { formatCiDisplay } from '../../src/handlers/resources/core/briefing/user
 import { handlePrompt } from '../../src/handlers/tools/core/dummy-healing/mcp-prompt-fallbacks.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
 import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
-import { createInitialConfigState } from '../../src/utils/config-manager-layers.js'
+import {
+    createInitialConfigState,
+    mergeNetworkAwareCliAndDiskRegistry,
+} from '../../src/utils/config-manager-layers.js'
 import { deriveEffectiveConfig } from '../../src/utils/config-manager-deriver.js'
 import { enforcePreHealingToolGuards } from '../../src/handlers/tools/call-guards.js'
 import { getRepoMapResourceDefinitions } from '../../src/handlers/resources/repo-map/index.js'
@@ -791,6 +794,39 @@ describe('session-briefing fresh audit regression suite', () => {
             expect(after['defaultProjectNumber']).toBe(2)
         } finally {
             mgr?.close()
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('mergeNetworkAwareCliAndDiskRegistry rejects non-proto forbidden CLI keys before hiddenCli merge', () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-forbidden-cli-keys-'))
+        try {
+            const allowedRoot = path.join(tmpRoot, 'allowed')
+            const diskAlpha = path.join(allowedRoot, 'alpha')
+            const hostBeta = path.join(tmpRoot, 'host-beta')
+            fs.mkdirSync(diskAlpha, { recursive: true })
+            fs.mkdirSync(hostBeta, { recursive: true })
+
+            const cliReg: Record<string, ProjectRegistryEntry> = {
+                '*': { path: hostBeta, project_number: 10 },
+                '   ': { path: hostBeta, project_number: 11 },
+                'bad\x00key': { path: hostBeta, project_number: 12 },
+                ' __proto__ ': { path: hostBeta, project_number: 13 },
+                beta: { path: hostBeta, project_number: 2 },
+            }
+            const diskReg: Record<string, ProjectRegistryEntry> = {
+                alpha: { path: diskAlpha, project_number: 1 },
+            }
+
+            const merged = mergeNetworkAwareCliAndDiskRegistry(cliReg, diskReg, true, [allowedRoot])
+            expect(merged).toBeDefined()
+            expect(Object.hasOwn(merged ?? {}, '*')).toBe(false)
+            expect(Object.hasOwn(merged ?? {}, '   ')).toBe(false)
+            expect(Object.hasOwn(merged ?? {}, 'bad\x00key')).toBe(false)
+            expect(Object.hasOwn(merged ?? {}, ' __proto__ ')).toBe(false)
+            expect(merged?.['alpha']?.path).toBe(diskAlpha)
+            expect(merged?.['beta']?.path).toBe(hostBeta)
+        } finally {
             fs.rmSync(tmpRoot, { recursive: true, force: true })
         }
     })
