@@ -62,7 +62,8 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
         return inflight
     }
     const gen = cacheGeneration
-    const promise = (async () => {
+    const ref: { current?: Promise<IDatabaseAdapter> } = {}
+    const initTask = (async () => {
         const adapter = await DatabaseAdapterFactory.create(dbPath)
         try {
             await adapter.initialize()
@@ -98,11 +99,14 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
             }
             throw err
         } finally {
-            initPromises.delete(inflightKey)
+            if (ref.current !== undefined && initPromises.get(inflightKey) === ref.current) {
+                initPromises.delete(inflightKey)
+            }
         }
     })()
-    initPromises.set(inflightKey, promise)
-    return promise
+    ref.current = initTask
+    initPromises.set(inflightKey, initTask)
+    return initTask
 }
 
 export function closeCrossTeamAdapters(): void {

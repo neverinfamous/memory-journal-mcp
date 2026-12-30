@@ -8,6 +8,7 @@ import { ValidationError } from '../../../../types/errors.js'
 import { logger } from '../../../../utils/logger.js'
 import { readAllBytesBounded } from '../../../../utils/path-safety-async.js'
 import { isSafeUserRegex, MAX_USER_REGEX_LENGTH } from './regex-safety.js'
+import { runSearchDirectorySync } from './directory-search-sync.js'
 
 const MAX_GREP_FILE_BYTES = 2 * 1024 * 1024
 
@@ -368,128 +369,20 @@ export async function searchDirectoryAsync(
     return results
 }
 
-function readAndScanFileSync(
-    fullPath: string,
-    matcher: RegExp,
-    results: GrepMatch[],
-    maxResults: number,
-    isRegex: boolean
-): void {
-    let fd: number | undefined
-    try {
-        const preStat = fs.lstatSync(fullPath, { bigint: true })
-        if (preStat.isSymbolicLink() || !preStat.isFile()) return
-        fd = fs.openSync(fullPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
-        const stat = fs.fstatSync(fd, { bigint: true })
-        if (
-            stat.isFile() &&
-            stat.dev === preStat.dev &&
-            stat.ino === preStat.ino &&
-            stat.size <= BigInt(2 * 1024 * 1024)
-        ) {
-            const content = fs.readFileSync(fd, 'utf-8')
-            scanContentLines(fullPath, content, matcher, results, maxResults, isRegex)
-        }
-    } catch (err) {
-        logger.debug('Skipping unreadable or locked file during search', {
-            module: 'DirectorySearch',
-            file: fullPath,
-            error: err instanceof Error ? err.message : String(err),
-        })
-    } finally {
-        if (fd !== undefined) {
-            try {
-                fs.closeSync(fd)
-            } catch (closeErr) {
-                logger.debug('Failed to close file descriptor during search', {
-                    module: 'DirectorySearch',
-                    file: fullPath,
-                    error: closeErr instanceof Error ? closeErr.message : String(closeErr),
-                })
-            }
-        }
-    }
-}
-
 export function searchDirectory(
     dir: string,
     query: string,
     options: SearchDirectoryOptions
 ): GrepMatch[] {
-    const results: GrepMatch[] = []
-    const maxResults =
-        typeof options.maxResults === 'number' &&
-        Number.isSafeInteger(options.maxResults) &&
-        options.maxResults > 0
-            ? options.maxResults
-            : 500
-    const isRegex = options.isRegex === true
-    const matcher = buildMatcher(query, options)
-    const fileMatcher = compileFilePatternMatcher(options.filePattern)
-    const state = { dirents: 0, files: 0 }
-
-    let rootRealPath: string
-    try {
-        const rootStat = fs.lstatSync(dir)
-        if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return results
-        rootRealPath = fs.realpathSync(dir)
-    } catch (err) {
-        logger.debug('Skipping unreadable search root directory', {
-            module: 'DirectorySearch',
-            dir,
-            error: err instanceof Error ? err.message : String(err),
-        })
-        return results
-    }
-
-    function traverse(currentDir: string, depth: number): void {
-        if (
-            depth > MAX_SEARCH_DEPTH ||
-            results.length >= maxResults ||
-            state.dirents >= MAX_SEARCH_DIRENTS ||
-            state.files >= MAX_SEARCH_FILES
-        ) {
-            return
-        }
-        let entries: fs.Dirent[]
-        try {
-            let realCurrent = currentDir
-            if (depth > 0) {
-                const dirStat = fs.lstatSync(currentDir)
-                if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return
-                realCurrent = fs.realpathSync(currentDir)
-                if (!isContainedDirPath(rootRealPath, realCurrent)) return
-            }
-            entries = fs.readdirSync(realCurrent, { withFileTypes: true })
-        } catch (err) {
-            if (typeof err !== 'object' || err === null || !('code' in err) || err.code !== 'ENOENT') {
-                logger.debug('Skipping unreadable directory during search', {
-                    module: 'DirectorySearch',
-                    dir: currentDir,
-                    error: err instanceof Error ? err.message : String(err),
-                })
-            }
-            return
-        }
-        for (const entry of entries) {
-            if (
-                ++state.dirents > MAX_SEARCH_DIRENTS ||
-                state.files >= MAX_SEARCH_FILES ||
-                results.length >= maxResults
-            ) {
-                break
-            }
-            if (entry.isSymbolicLink()) continue
-            const fullPath = path.join(currentDir, entry.name)
-            if (entry.isDirectory()) {
-                if (!IGNORED_DIRS.has(entry.name)) traverse(fullPath, depth + 1)
-            } else if (entry.isFile() && (fileMatcher === null || fileMatcher(entry.name))) {
-                if (++state.files > MAX_SEARCH_FILES) break
-                readAndScanFileSync(fullPath, matcher, results, maxResults, isRegex)
-            }
-        }
-    }
-
-    traverse(rootRealPath, 0)
-    return results
+    return runSearchDirectorySync(dir, query, options, {
+        maxGrepFileBytes: MAX_GREP_FILE_BYTES,
+        maxSearchDepth: MAX_SEARCH_DEPTH,
+        maxSearchDirents: MAX_SEARCH_DIRENTS,
+        maxSearchFiles: MAX_SEARCH_FILES,
+        ignoredDirs: IGNORED_DIRS,
+        buildMatcher,
+        compileFilePatternMatcher,
+        isContainedDirPath,
+        scanContentLines,
+    })
 }

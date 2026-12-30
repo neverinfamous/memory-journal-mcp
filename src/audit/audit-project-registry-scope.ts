@@ -48,7 +48,7 @@ const PROJECT_REGISTRY_HINT_KEYS = [
 function isNumericProjValue(val: unknown): boolean {
     if (typeof val === 'number') return true
     if (typeof val !== 'string') return false
-    return parsePositiveProjectNumber(val) !== undefined || /^-?\d+$/.test(val.trim())
+    return parsePositiveProjectNumber(val) !== undefined || /^#?[+-]?\d+$/.test(val.trim())
 }
 
 export function isProjectRegistryNamedCall(

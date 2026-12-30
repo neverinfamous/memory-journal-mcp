@@ -27,6 +27,11 @@ function readHttpsJwksBody(
     safeReject: (err: unknown) => void
 ): void {
     res.on('error', safeReject)
+    res.on('close', () => {
+        if (!res.complete) {
+            safeReject(new Error('JWKS response closed prematurely'))
+        }
+    })
     const status = res.statusCode ?? 0
     if (status !== 200) {
         req.destroy()

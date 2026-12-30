@@ -35,7 +35,7 @@ import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
 const SAFE_LAST_MODIFIED_RE =
     /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?|T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2})))$/
 
-function isSafeLastModifiedTimestamp(value: string): boolean {
+export function isSafeLastModifiedTimestamp(value: string): boolean {
     if (value.length > 64) return false
     const match = SAFE_LAST_MODIFIED_RE.exec(value)
     if (match === null) return false

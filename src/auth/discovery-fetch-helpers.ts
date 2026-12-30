@@ -37,6 +37,11 @@ function readMetadataResponseBody(
     safeReject: (reason: unknown) => void
 ): void {
     res.on('error', safeReject)
+    res.on('close', () => {
+        if (!res.complete) {
+            safeReject(new ConfigurationError('Authorization server metadata response closed prematurely'))
+        }
+    })
     if (res.statusCode === undefined || res.statusCode < 200 || res.statusCode >= 300) {
         req.destroy()
         // eslint-disable-next-line no-control-regex -- strip C0/C1 control chars from remote HTTP statusMessage

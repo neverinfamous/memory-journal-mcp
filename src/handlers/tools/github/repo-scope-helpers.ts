@@ -106,7 +106,7 @@ function parseGitHubUrl(trimmed: string): ParsedRepoSlug | undefined {
         } catch {
             return { invalidPath: true, rawInput: trimmed }
         }
-        if (lower.startsWith('ssh://') && parsed.username !== 'git') {
+        if (lower.startsWith('ssh://') && (parsed.username !== 'git' || parsed.password !== '')) {
             return { invalidPath: true, rawInput: trimmed }
         }
         if (!lower.startsWith('ssh://') && (parsed.username !== '' || parsed.password !== '')) {

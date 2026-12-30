@@ -605,6 +605,7 @@ src/
 │   ├── auth-context.ts             # Auth context utilities
 │   ├── middleware.ts               # Express-style OAuth middleware
 │   ├── token-validator.ts                # JWT/JWKS token validation
+│   ├── token-validator-helpers.ts        # TokenValidator config/URL/algorithm validation & OAuth error mapping
 │   ├── jwks-custom-fetch.ts              # Pinned HTTPS JWKS fetch (no redirects, 1 MB cap)
 │   ├── jwks-ssrf-guard.ts                # SSRF validation & pinned DNS lookup for OAuth/JWKS
 │   ├── validation.ts                     # Shared auth input/token helpers
@@ -903,7 +904,7 @@ src/
     │   │   ├── link-suggestions.ts       # Auto-link candidate discovery & scoring
     │   │   ├── staleness-tools.ts        # mark_anchors_stale tool handler
     │   │   ├── dummy-healing.ts          # Dummy-tool healing facade
-    │   │   └── dummy-healing/            # Fallback handlers for hallucinated tool names (index.ts, alias-catalog.ts, cached-tool-lookup.ts, directory-search.ts, entry-fallbacks.ts, fs-fallbacks.ts, fs-view-helpers.ts, mcp-fallbacks.ts, mcp-prompt-fallbacks.ts, regex-safety.ts)
+    │   │   └── dummy-healing/            # Fallback handlers for hallucinated tool names (index.ts, alias-catalog.ts, cached-tool-lookup.ts, directory-search.ts, directory-search-sync.ts, entry-fallbacks.ts, fs-fallbacks.ts, fs-view-helpers.ts, mcp-fallbacks.ts, mcp-prompt-fallbacks.ts, regex-safety.ts)
     │   ├── search/                       # Search tool group (index.ts, schemas.ts, helpers.ts, auto.ts, feedback.ts, fts.ts, search-entries.ts, date-range-search.ts, semantic-search.ts, semantic-branch.ts, semantic-candidate-hydration.ts, semantic-search-helpers.ts, cross-team.ts, cross-team-schemas.ts, hybrid.ts, hybrid-branch.ts, merge-cursors.ts, result-enrichment.ts, team-search-access.ts, team-search-helpers.ts, misc-tools.ts)
     │   ├── analytics.ts                  # Analytics tool group
     │   ├── analytics-schemas.ts          # Analytics Zod input/output schemas (dual-schema: strict + MCP)

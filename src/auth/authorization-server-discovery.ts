@@ -52,8 +52,16 @@ export class AuthorizationServerDiscovery {
 
     constructor(config: AuthServerDiscoveryConfig) {
         this.authServerUrl = config.authServerUrl.replace(/\/+$/, '')
-        this.cacheTtl = config.cacheTtl ?? 3600
-        this.timeout = config.timeout ?? 5000
+        const rawCacheTtl = config.cacheTtl ?? 3600
+        if (!Number.isFinite(rawCacheTtl) || rawCacheTtl < 0) {
+            throw new ConfigurationError('Authorization server discovery cacheTtl must be a finite non-negative number')
+        }
+        const rawTimeout = config.timeout ?? 5000
+        if (!Number.isFinite(rawTimeout) || rawTimeout <= 0) {
+            throw new ConfigurationError('Authorization server discovery timeout must be a finite positive number')
+        }
+        this.cacheTtl = rawCacheTtl
+        this.timeout = rawTimeout
 
         logger.info(`Authorization Server Discovery initialized for: ${this.authServerUrl}`, {
             module: 'AUTH',

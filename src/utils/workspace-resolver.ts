@@ -6,6 +6,7 @@ import {
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
 import { getRequestContext } from './request-context.js'
+import { buildAllowedRootsCacheKey } from './path-safety.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
 import { isForbiddenProjectKey, isRegistryDeeplyFrozen } from './workspace-registry-match.js'
 import {
@@ -201,7 +202,7 @@ export function sanitizeScopeConfigForNetwork(
 ): NetworkSanitizableScope | undefined {
     if (config === undefined || !isEffectiveNetworkTransport(runtime)) return config
     const effectiveRoots = config.allowedIoRoots ?? readRuntimeAllowedIoRoots(runtime)
-    const rootsKey = effectiveRoots !== undefined ? effectiveRoots.join('\0') : undefined
+    const rootsKey = effectiveRoots !== undefined ? buildAllowedRootsCacheKey(effectiveRoots) : undefined
     const hasExplicitReg = config.projectRegistry !== undefined
     const unfilteredRegistry =
         config.projectRegistry ?? readFallbackLiveRegistry(runtime).registry

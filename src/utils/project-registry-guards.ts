@@ -1,4 +1,5 @@
 import type { ProjectRegistryEntry } from '../types/index.js'
+import { buildAllowedRootsCacheKey } from './path-safety.js'
 import { isValidProjectPath } from './project-path-guards.js'
 import { createNullProtoRecord, isRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import {
@@ -268,7 +269,7 @@ export function filterRegistryForNetworkTransport(
     if (registry === undefined || networkTransport !== true || allowedIoRoots === undefined) {
         return registry
     }
-    const rootsKey = allowedIoRoots.join('\0')
+    const rootsKey = buildAllowedRootsCacheKey(allowedIoRoots)
     const now = Date.now()
     // [INVARIANT] Only deeply frozen registries are cached so mutable entry edits cannot bypass allowedIoRoots filtering.
     const isFrozenInput = isRegistryDeeplyFrozen(registry)

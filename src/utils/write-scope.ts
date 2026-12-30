@@ -5,6 +5,7 @@ import {
     readRuntimeAllowedIoRoots,
 } from './workspace-resolver.js'
 import { computeFilteredRegistryEntries } from './project-registry-guards.js'
+import { buildAllowedRootsCacheKey } from './path-safety.js'
 import { getRequestContext } from './request-context.js'
 import type { ProjectRegistryEntry } from '../types/index.js'
 import {
@@ -69,7 +70,7 @@ function filterProjectRegistryEntries(
     allowedIoRoots: readonly string[] | undefined
 ): ProjectRegistry | undefined {
     if (registry === undefined || allowedIoRoots === undefined) return registry
-    const rootsKey = allowedIoRoots.join('\0')
+    const rootsKey = buildAllowedRootsCacheKey(allowedIoRoots)
     const now = Date.now()
     const isFrozenInput = isRegistryDeeplyFrozen(registry)
     if (isFrozenInput) {

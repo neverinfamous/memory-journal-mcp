@@ -222,15 +222,19 @@ function findFirstNonEmptyCodeAlias(
 }
 
 /** Stringify a structured payload into `code` without duplicating `context` (5 MiB budget vs 50 KiB `code` cap). */
-function stringifyStructuredCodePayload(obj: Record<string, unknown>): string {
-    if (!Object.hasOwn(obj, 'context')) return JSON.stringify(obj)
-    const pairs: string[] = []
-    for (const [k, v] of Object.entries(obj)) {
-        if (k === 'context') continue
-        const serialized = JSON.stringify(v)
-        if (serialized !== undefined) pairs.push(`${JSON.stringify(k)}:${serialized}`)
+function stringifyStructuredCodePayload(obj: Record<string, unknown>): string | undefined {
+    try {
+        if (!Object.hasOwn(obj, 'context')) return JSON.stringify(obj)
+        const pairs: string[] = []
+        for (const [k, v] of Object.entries(obj)) {
+            if (k === 'context') continue
+            const serialized = JSON.stringify(v)
+            if (serialized !== undefined) pairs.push(`${JSON.stringify(k)}:${serialized}`)
+        }
+        return `{${pairs.join(',')}}`
+    } catch {
+        return undefined
     }
-    return `{${pairs.join(',')}}`
 }
 
 /**
@@ -268,7 +272,8 @@ export function normalizeExecuteCodeAliases(obj: Record<string, unknown>): void 
         }
         const hasNonActionDiscriminator = NON_ACTION_DISCRIMINATORS.some((k) => obj[k] !== undefined)
         if (obj['action'] !== undefined && !hasNonActionDiscriminator) {
-            obj['code'] = stringifyStructuredCodePayload(obj)
+            const serialized = stringifyStructuredCodePayload(obj)
+            if (serialized !== undefined) obj['code'] = serialized
         }
         return
     }
@@ -284,9 +289,11 @@ export function normalizeExecuteCodeAliases(obj: Record<string, unknown>): void 
             return
         }
         if (isRecord(obj['payload']) || isRecord(obj['entry']) || isRecord(obj['input'])) {
-            obj['code'] = stringifyStructuredCodePayload(obj)
+            const serialized = stringifyStructuredCodePayload(obj)
+            if (serialized !== undefined) obj['code'] = serialized
         } else if (obj['task'] !== undefined || obj['notes'] !== undefined || obj['changes'] !== undefined) {
-            obj['code'] = stringifyStructuredCodePayload(obj)
+            const serialized = stringifyStructuredCodePayload(obj)
+            if (serialized !== undefined) obj['code'] = serialized
         } else {
             const fallbackCode = findFallbackCodeString(obj)
             if (fallbackCode !== undefined) obj['code'] = fallbackCode

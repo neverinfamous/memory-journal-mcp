@@ -102,10 +102,12 @@ function sanitizeLoadedProjectRegistry(
     }
     const clean = createNullProtoRecord<ProjectRegistryEntry>()
     const seenLowerKeys = new Set<string>()
+    const seenSlugKeys = new Set<string>()
     const seenProjectNumbers = new Set<number>()
     for (const [k, v] of Object.entries(raw)) {
         const lowerKey = k.trim().toLowerCase()
-        if (lowerKey === '' || seenLowerKeys.has(lowerKey)) continue
+        const slugKey = lowerKey.replace(/_/g, '-')
+        if (lowerKey === '' || seenLowerKeys.has(lowerKey) || seenSlugKeys.has(slugKey)) continue
         if (isValidLoadedRegistryEntry(k, v)) {
             const rawRec = isRecord(v) ? v : undefined
             const legacyId = rawRec !== undefined && typeof rawRec['id'] === 'number' ? rawRec['id'] : undefined
@@ -126,6 +128,7 @@ function sanitizeLoadedProjectRegistry(
                       }
                     : v
             seenLowerKeys.add(lowerKey)
+            seenSlugKeys.add(slugKey)
             if (entryNum !== undefined) seenProjectNumbers.add(entryNum)
         }
     }

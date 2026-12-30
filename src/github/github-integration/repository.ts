@@ -109,8 +109,8 @@ export class RepositoryManager {
     } {
         if (!remoteUrl) return { owner: null, repo: null }
 
-        if (remoteUrl.startsWith('git@github.com:')) {
-            const pathPart = remoteUrl.replace('git@github.com:', '').replace(/\.git$/i, '')
+        if (remoteUrl.slice(0, 15).toLowerCase() === 'git@github.com:') {
+            const pathPart = remoteUrl.slice(15).replace(/\.git$/i, '')
             const parts = pathPart.split('/')
             if (parts.length === 2 && parts[0] && parts[1]) {
                 return { owner: parts[0], repo: parts[1] }

@@ -170,6 +170,11 @@ export function startSessionSweeper(state: McpRouteState): NodeJS.Timeout {
     const sweepTimer = setInterval(() => {
         const now = Date.now()
         for (const [sid, lastActive] of state.sessionLastActivity.entries()) {
+            // [INVARIANT] Re-anchor backwards NTP clock jumps so idle sessions cannot outlive SESSION_TIMEOUT_MS.
+            if (now < lastActive) {
+                state.sessionLastActivity.set(sid, now)
+                continue
+            }
             if (now - lastActive > SESSION_TIMEOUT_MS) {
                 const transport = state.sseTransports.get(sid)
                 if (transport !== undefined) {

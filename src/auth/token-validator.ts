@@ -7,17 +7,22 @@
 
 import type * as JoseModule from 'jose'
 import type { TokenValidationResult, TokenClaims, TokenValidatorConfig } from './types.js'
-import {
+import type {
     InvalidTokenError,
     TokenExpiredError,
     InvalidSignatureError,
-    JwksFetchError,
-    AUTH_ERROR_CODES,
 } from './errors.js'
+import { JwksFetchError, AUTH_ERROR_CODES } from './errors.js'
 import { parseScopes } from './scopes.js'
 import { logger } from '../utils/logger.js'
-import { isPrivateOrLoopbackAddress } from '../utils/network-safety.js'
 import { createPinnedJwksFetch } from './jwks-custom-fetch.js'
+import {
+    DEFAULT_SUPPORTED_ALGORITHMS,
+    mapTokenValidationResultToOAuthError,
+    validateTokenValidatorConfig,
+} from './token-validator-helpers.js'
+
+export { DEFAULT_SUPPORTED_ALGORITHMS }
 
 type JoseNamespace = typeof JoseModule
 let joseModulePromise: Promise<JoseNamespace> | null = null
@@ -29,18 +34,6 @@ async function loadJose(): Promise<JoseNamespace> {
     })
     return joseModulePromise
 }
-
-export const DEFAULT_SUPPORTED_ALGORITHMS: readonly string[] = Object.freeze([
-    'RS256',
-    'RS384',
-    'RS512',
-    'ES256',
-    'ES384',
-    'ES512',
-    'EdDSA',
-])
-
-const ALLOWED_ASYMMETRIC_ALGORITHMS = new Set<string>(DEFAULT_SUPPORTED_ALGORITHMS)
 
 /**
  * JWT Token Validator
@@ -65,70 +58,18 @@ export class TokenValidator {
     private preloadedJwksExpiry = 0
 
     constructor(config: TokenValidatorConfig) {
-        this.jwksUri = config.jwksUri
-        this.issuer = config.issuer
-        this.audience = config.audience
-        this.clockTolerance = config.clockTolerance ?? 60
-        this.jwksCacheTtl = config.jwksCacheTtl ?? 3600
-        const candidateAlgorithms =
-            config.algorithms !== undefined && config.algorithms.length > 0
-                ? config.algorithms
-                : [...DEFAULT_SUPPORTED_ALGORITHMS]
-        for (const alg of candidateAlgorithms) {
-            if (!ALLOWED_ASYMMETRIC_ALGORITHMS.has(alg)) {
-                throw new Error(
-                    `Security Violation: Unsupported or unsafe JWT algorithm '${alg.slice(0, 32)}'. Only asymmetric algorithms are permitted.`
-                )
-            }
-        }
-        this.algorithms = [...candidateAlgorithms]
-        this.allowPlaintextLoopback = config.allowPlaintextLoopback === true
+        const validated = validateTokenValidatorConfig(config)
+        this.jwksUri = validated.jwksUri
+        this.jwksUrl = validated.jwksUrl
+        this.jwksHost = validated.jwksHost
+        this.issuer = validated.issuer
+        this.audience = validated.audience
+        this.clockTolerance = validated.clockTolerance
+        this.jwksCacheTtl = validated.jwksCacheTtl
+        this.algorithms = validated.algorithms
+        this.allowPlaintextLoopback = validated.allowPlaintextLoopback
 
-        const issuerUrl = new URL(this.issuer)
-        this.jwksUrl = new URL(this.jwksUri)
-        if (issuerUrl.username !== '' || issuerUrl.password !== '' || this.jwksUrl.username !== '' || this.jwksUrl.password !== '') {
-            throw new Error('Security Violation: Issuer and JWKS URLs must not include embedded credentials')
-        }
-        this.jwksHost = this.jwksUrl.hostname
-
-        const isLoopback = (host: string): boolean =>
-            host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
-
-        const isAllowedProtocol = (url: URL): boolean =>
-            url.protocol === 'https:' ||
-            (this.allowPlaintextLoopback && isLoopback(url.hostname) && url.protocol === 'http:')
-
-        if (!isAllowedProtocol(issuerUrl)) {
-            throw new Error(
-                `Security Violation: Issuer must use HTTPS protocol (got ${this.issuer})`
-            )
-        }
-
-        if (!isAllowedProtocol(this.jwksUrl)) {
-            throw new Error(
-                `Security Violation: JWKS URI must use HTTPS protocol (got ${this.jwksUri})`
-            )
-        }
-
-        if (issuerUrl.origin !== this.jwksUrl.origin) {
-            throw new Error(
-                `Security Violation: JWKS URI origin (${this.jwksUrl.origin}) does not match Issuer origin (${issuerUrl.origin})`
-            )
-        }
-
-        if (!isLoopback(issuerUrl.hostname) && isPrivateOrLoopbackAddress(issuerUrl.hostname)) {
-            throw new Error(
-                `Security Violation: SSRF Protection blocks private/loopback Issuer host (${issuerUrl.hostname})`
-            )
-        }
-
-        if (!isLoopback(this.jwksUrl.hostname) && isPrivateOrLoopbackAddress(this.jwksUrl.hostname)) {
-            throw new Error(
-                `Security Violation: SSRF Protection blocks private/loopback JWKS host (${this.jwksUrl.hostname})`
-            )
-        }
-
-        logger.info(`Token Validator initialized for issuer: ${issuerUrl.hostname}`, {
+        logger.info(`Token Validator initialized for issuer: ${validated.issuerUrl.hostname}`, {
             module: 'AUTH',
             operation: 'init',
         })
@@ -441,15 +382,7 @@ export class TokenValidator {
     static toOAuthError(
         result: TokenValidationResult
     ): InvalidTokenError | TokenExpiredError | InvalidSignatureError {
-        if (result.errorCode === AUTH_ERROR_CODES.TOKEN_EXPIRED) {
-            return new TokenExpiredError()
-        }
-
-        if (result.errorCode === AUTH_ERROR_CODES.SIGNATURE_INVALID) {
-            return new InvalidSignatureError()
-        }
-
-        return new InvalidTokenError(result.error)
+        return mapTokenValidationResultToOAuthError(result)
     }
 
     /**

@@ -182,16 +182,28 @@ export function compactOversizedResult(
                 name: typeof val.name === 'string' ? val.name : 'Error',
                 message: formatErrorMessageSafe(val.message),
             }
+            // [INVARIANT] Reserve 2 slots for pre-seeded `name` and `message` so `_omitted_keys_count` matches total dropped keys.
+            const maxExtraErrKeys = Math.max(0, COMPACTED_OBJECT_MAX_KEYS - 2)
             const errKeys = Object.keys(val)
-            const maxErrKeys = errKeys.length > COMPACTED_OBJECT_MAX_KEYS ? COMPACTED_OBJECT_MAX_KEYS : errKeys.length
-            for (let i = 0; i < maxErrKeys; i++) {
-                const k = errKeys[i]
-                if (k === undefined || k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
+            let copied = 0
+            let omitted = 0
+            for (const k of errKeys) {
+                if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
+                if (k === 'name' || k === 'message') continue
                 const errProp: unknown = Reflect.get(val, k)
                 if (typeof errProp === 'function') continue
+                if (copied >= maxExtraErrKeys) {
+                    omitted++
+                    continue
+                }
                 errObj[k] = errProp
+                copied++
             }
-            return compactOversizedObject(errObj, limitBytes, depth, seen, budget)
+            const compacted = compactOversizedObject(errObj, limitBytes, depth, seen, budget)
+            if (omitted > 0 && typeof compacted === 'object' && compacted !== null) {
+                Reflect.set(compacted, '_omitted_keys_count', omitted)
+            }
+            return compacted
         }
         if (ArrayBuffer.isView(val) || utilTypes.isAnyArrayBuffer(val)) {
             const byteLen = readIntrinsicBinaryByteLength(val)

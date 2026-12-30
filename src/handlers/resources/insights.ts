@@ -19,7 +19,7 @@ import { sanitizeAuthor } from '../../utils/security-utils.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
-import { enforceTeamResourceRbac } from './team.js'
+import { enforceTeamResourceRbac, isSafeLastModifiedTimestamp } from './team.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
 import { resolveCachedOrLiveDigest } from './core/briefing/insights-section.js'
@@ -27,7 +27,6 @@ import { extractPreview } from './core/briefing/preview-helpers.js'
 import type { TeamCollaborationMatrixResult } from '../../database/core/vector-and-admin-interfaces.js'
 
 const DIGEST_PREVIEW_LIMIT = 200
-const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 const EMPTY_INSIGHTS_QUERY_KEYS = new Set<string>()
 const sanitizeAndFenceAuthor = (author: string): string =>
     fenceNonCanonicalRefOrKey(sanitizeAuthor(author), true)
@@ -161,7 +160,7 @@ export const digestInsightsResource: InternalResourceDef = {
                     lastModified:
                         resolved.source === 'persisted' &&
                         resolved.computedAt !== undefined &&
-                        ISO_TIMESTAMP_RE.test(resolved.computedAt)
+                        isSafeLastModifiedTimestamp(resolved.computedAt)
                             ? resolved.computedAt
                             : lastModified,
                 },

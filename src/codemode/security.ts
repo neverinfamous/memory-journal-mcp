@@ -235,7 +235,14 @@ export class CodeModeSecurityManager {
                 error: `Result exceeds maximum nesting depth of ${String(MAX_ESTIMATE_DEPTH)}. Flatten the returned object.`,
             }
         }
-        if (preBounds.lowerBytes > this.config.maxResultSize || preBounds.overElements === true) {
+        if (preBounds.overElements === true) {
+            return {
+                error:
+                    '🛠️ AUTONOMOUS HEALING: Result exceeds maximum structural element count (25,000 elements). ' +
+                    'Aggregate, flatten, or slice data before returning (raising max_result_size will not lift the element cap).',
+            }
+        }
+        if (preBounds.lowerBytes > this.config.maxResultSize) {
             const approxBytes = Math.max(preBounds.lowerBytes, this.config.maxResultSize + 1)
             return {
                 error: this.formatResultSizeError(approxBytes),

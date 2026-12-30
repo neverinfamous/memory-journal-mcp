@@ -138,7 +138,7 @@ function resolveGroupNamespaceProperty(
     if (cached !== undefined || resolvedCache.has(key)) return cached
 
     const resolved = computeGroupNamespaceProperty(ctx, target, key)
-    if (resolved !== undefined || resolvedCache.size < 256) {
+    if (resolvedCache.size < 256) {
         resolvedCache.set(key, resolved)
     }
     return resolved

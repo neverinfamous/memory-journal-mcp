@@ -261,15 +261,20 @@ export function calculateTokenSavings(
     enabledTools: number,
     avgTokensPerTool = 150
 ): { reduction: number; savedTokens: number } {
-    const savedTokens = (totalTools - enabledTools) * avgTokensPerTool
-    const reduction = totalTools > 0 ? ((totalTools - enabledTools) / totalTools) * 100 : 0
+    const safeEnabled = Math.max(0, Math.min(totalTools, enabledTools))
+    const savedTokens = (totalTools - safeEnabled) * avgTokensPerTool
+    const reduction = totalTools > 0 ? ((totalTools - safeEnabled) / totalTools) * 100 : 0
     return { reduction, savedTokens }
 }
 
 /** Get human-readable filter summary. */
 export function getFilterSummary(filterConfig: ToolFilterConfig): string {
-    const total = getAllToolNames().length
-    const enabled = filterConfig.enabledTools.size
+    const allTools = getAllToolNames()
+    const total = allTools.length
+    let enabled = 0
+    for (const name of allTools) {
+        if (filterConfig.enabledTools.has(name)) enabled++
+    }
     const { reduction } = calculateTokenSavings(total, enabled)
 
     return `${String(enabled)}/${String(total)} tools enabled (${reduction.toFixed(0)}% reduction)`

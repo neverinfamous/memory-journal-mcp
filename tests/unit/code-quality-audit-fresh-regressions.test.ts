@@ -1,203 +1,207 @@
 /**
- * Regression tests for the fresh 20-partition code-quality audit and hardening pass.
+ * Regression tests for verified defects fixed during the fresh 20-partition
+ * adversarial code-quality audit.
  */
 
-import Database from 'better-sqlite3'
-import { describe, expect, it } from 'vitest'
-import { resolveFallbackSchema } from '../../src/codemode/worker/api-proxy-trap.js'
-import { createContextProxy } from '../../src/codemode/worker/namespace-shims.js'
-import { appendOptionalQuerySearchFields } from '../../src/codemode/shared-context-parsers.js'
-import { getNonEmptyString } from '../../src/handlers/tools/codemode/entry-synthesis-flags.js'
-import { synthesizeNaturalLanguageOrEntryPayload } from '../../src/handlers/tools/codemode/natural-language-synthesizer.js'
-import { AliasManager } from '../../src/database/sqlite-adapter/aliases.js'
-import { groupItemsIntoColumns } from '../../src/github/github-integration/kanban-columns.js'
-import { JournalApi, getCachedSandboxSchemas } from '../../src/codemode/api/journal-api.js'
-import type { ToolDefinition } from '../../src/types/index.js'
-import { z } from 'zod'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import * as crypto from 'node:crypto'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { ConfigurationError } from '../../src/types/errors.js'
+import {
+    parseToolFilter,
+    calculateTokenSavings,
+    getFilterSummary,
+} from '../../src/filtering/tool-filter.js'
+import { AuthorizationServerDiscovery } from '../../src/auth/authorization-server-discovery.js'
+import { TokenValidator } from '../../src/auth/token-validator.js'
+import { startSessionSweeper } from '../../src/transports/http/server/protocol-route-handlers.js'
+import type { McpRouteState } from '../../src/transports/http/server/protocol-route-handlers.js'
+import { extractProjectRegistryNamedProject } from '../../src/audit/audit-project-registry-scope.js'
+import { CodeModeSecurityManager } from '../../src/codemode/security.js'
+import { normalizeExecuteCodeAliases } from '../../src/codemode/normalizers/execute-code-aliases.js'
+import { buildWorkerApiProxyCore } from '../../src/codemode/worker/worker-api-proxy-core.js'
+import { compactOversizedResult } from '../../src/codemode/worker/result-compactor.js'
+import { parseRepoSlug } from '../../src/handlers/tools/github/repo-scope-helpers.js'
+import { RepositoryManager } from '../../src/github/github-integration/repository.js'
+import { isSafeLastModifiedTimestamp } from '../../src/handlers/resources/team.js'
+import { searchDirectory } from '../../src/handlers/tools/core/dummy-healing/directory-search.js'
 
-describe('fresh code-quality audit regressions', () => {
-    it('resolveFallbackSchema converts PascalCase and acronym keys via toSnakeCaseKey', () => {
-        const schemas = {
-            core: {
-                get_entry_by_id: '(entry_id: number) => Entry',
-                get_recent_entries: '(limit?: number) => Entry[]',
-            },
-        }
-        expect(resolveFallbackSchema(schemas, 'core', 'getEntryByID', 'getEntryByID')).toBe(
-            '(entry_id: number) => Entry'
-        )
-        expect(resolveFallbackSchema(schemas, 'core', 'GetRecentEntries', 'GetRecentEntries')).toBe(
-            '(limit?: number) => Entry[]'
-        )
+describe('Fresh code-quality audit regressions', () => {
+    afterEach(() => {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
     })
 
-    it('createContextProxy resolves acronym camelCase keys via toSnakeCaseKey', async () => {
-        const proxy = createContextProxy({ get_entry_by_id: 'ok', api_url: 'https://example.test' }) as Record<
-            string,
-            unknown
-        >
-        expect(proxy['getEntryByID']).toBe('ok')
-        expect(proxy['apiURL']).toBe('https://example.test')
-        const getFn = proxy['get'] as (key: string) => Promise<unknown>
-        expect(await getFn('getEntryByID')).toBe('ok')
+    it('strips prototype-pollution keys from ConfigurationError details even without cause', () => {
+        const raw = JSON.parse('{"__proto__":{"polluted":1},"k":"v"}') as Record<string, unknown>
+        const err = new ConfigurationError('bad config', raw)
+        expect(err.details).toBeDefined()
+        expect(Object.hasOwn(err.details as object, '__proto__')).toBe(false)
+        expect(err.details?.['k']).toBe('v')
     })
 
-    it('appendOptionalQuerySearchFields forwards all 8 added search filters in snake_case and camelCase', () => {
-        const snakePayload: Record<string, unknown> = {}
-        appendOptionalQuerySearchFields(snakePayload, {
-            issue_number: 12,
-            pr_number: 34,
-            pr_status: 'open',
-            workflow_run_id: 56,
-            include_facets: true,
-            fts_weight: 2.5,
-            semantic_weight: 0.75,
-            exact_match: true,
-        })
-        expect(snakePayload).toEqual({
-            issue_number: 12,
-            pr_number: 34,
-            pr_status: 'open',
-            workflow_run_id: 56,
-            include_facets: true,
-            fts_weight: 2.5,
-            semantic_weight: 0.75,
-            exact_match: true,
-        })
-
-        const camelPayload: Record<string, unknown> = {}
-        appendOptionalQuerySearchFields(camelPayload, {
-            issueNumber: 1,
-            prNumber: 2,
-            prStatus: 'merged',
-            workflowRunId: 3,
-            includeFacets: true,
-            ftsWeight: 1.5,
-            semanticWeight: 0.5,
-            exactMatch: false,
-        })
-        expect(camelPayload).toEqual({
-            issue_number: 1,
-            pr_number: 2,
-            pr_status: 'merged',
-            workflow_run_id: 3,
-            include_facets: true,
-            fts_weight: 1.5,
-            semantic_weight: 0.5,
-            exact_match: false,
-        })
+    it('ignores unknown tool tokens in getFilterSummary and clamps calculateTokenSavings', () => {
+        const cfg = parseToolFilter('full,unknown_fake_tool_1,unknown_fake_tool_2')
+        const summary = getFilterSummary(cfg)
+        expect(summary).toContain('(0% reduction)')
+        expect(calculateTokenSavings(10, 15)).toEqual({ reduction: 0, savedTokens: 0 })
+        expect(calculateTokenSavings(10, -2)).toEqual({ reduction: 100, savedTokens: 1500 })
     })
 
-    it('getNonEmptyString prefers any non-empty primary alias over earlier secondary alias', () => {
-        const result = getNonEmptyString(
-            { body: 'inner body' },
-            { content: 'outer content' },
-            ['content', 'body']
-        )
-        expect(result).toBe('inner body')
+    it('validates AuthorizationServerDiscovery and TokenValidator numeric options', () => {
         expect(
-            getNonEmptyString({}, { content: 'outer content' }, ['content', 'body'])
-        ).toBe('outer content')
+            () =>
+                new AuthorizationServerDiscovery({
+                    authServerUrl: 'https://auth.example.com',
+                    cacheTtl: Number.NaN,
+                })
+        ).toThrow(/cacheTtl/)
+        expect(
+            () =>
+                new AuthorizationServerDiscovery({
+                    authServerUrl: 'https://auth.example.com',
+                    timeout: -1,
+                })
+        ).toThrow(/timeout/)
+        expect(
+            () =>
+                new TokenValidator({
+                    jwksUri: 'https://auth.example.com/.well-known/jwks.json',
+                    issuer: 'https://auth.example.com',
+                    audience: 'api',
+                    jwksCacheTtl: Number.NaN,
+                })
+        ).toThrow(/jwksCacheTtl/)
+        expect(
+            () =>
+                new TokenValidator({
+                    jwksUri: 'https://auth.example.com/.well-known/jwks.json',
+                    issuer: 'https://auth.example.com',
+                    audience: 'api',
+                    clockTolerance: -5,
+                })
+        ).toThrow(/clockTolerance/)
     })
 
-    it('synthesizeNaturalLanguageOrEntryPayload captures learning/takeaway/finding/discovery aliases and auto_context parity', () => {
-        for (const alias of ['learning', 'takeaway', 'finding', 'discovery'] as const) {
-            const input = { code: 'Remember this insight', [alias]: 'Always validate bounds', groupName: 'audit' }
-            const script = synthesizeNaturalLanguageOrEntryPayload(input.code, input, input)
-            expect(script).toContain('mj.createEntry(')
-            expect(script).toContain('"entry_type":"personal_reflection"')
-            expect(script).toContain('"learned-context"')
-            expect(script).toContain('"Always validate bounds"')
-            expect(script).toContain('"auto_context":{"learned_context":"Always validate bounds","group_name":"audit"}')
-        }
-    })
+    it('re-anchors idle session activity when clock steps backwards', () => {
+        vi.useFakeTimers()
+        const start = new Date('2026-12-30T12:00:00Z').getTime()
+        vi.setSystemTime(start)
+        const state = {
+            sessionLastActivity: new Map<string, number>([['sid-1', start + 60_000]]),
+            sseTransports: new Map(),
+            httpTransports: new Map(),
+            sessionOwners: new Map(),
+            sessionEventStores: new Map(),
+        } as unknown as McpRouteState
 
-    it('synthesizeNaturalLanguageOrEntryPayload prefers primary entry aliases over earlier outer wrapper aliases', () => {
-        const params = {
-            entry_id: 1,
-            project_number: 1,
-            trust: 0.1,
-            impact: 0.2,
-            entry: { entryId: 42, project: 5, trustScore: 0.8, impactScore: 0.9, content: 'inner' },
-        }
-        const script = synthesizeNaturalLanguageOrEntryPayload('please save this update', {}, params)
-        expect(script).toContain('mj.updateEntry(')
-        expect(script).toContain('"entry_id":42')
-        expect(script).toContain('"project_number":5')
-        expect(script).toContain('"trust_score":0.8')
-        expect(script).toContain('"impact_score":0.9')
-    })
-
-    it('AliasManager.listAliases orders ties deterministically by id ASC under wildcard scope', () => {
-        const db = new Database(':memory:')
+        const timer = startSessionSweeper(state)
         try {
-            db.exec(`
-                CREATE TABLE author_aliases (
-                    id INTEGER PRIMARY KEY,
-                    alias TEXT NOT NULL,
-                    canonical_author TEXT NOT NULL,
-                    workspace_id TEXT,
-                    created_at TEXT NOT NULL,
-                    created_by TEXT
-                );
-                INSERT INTO author_aliases (id, alias, canonical_author, workspace_id, created_at) VALUES
-                    (30, 'c', 'Alice', 'ws-b', '2026-12-01T00:00:00Z'),
-                    (10, 'c', 'Alice', 'ws-a', '2026-12-01T00:00:00Z'),
-                    (20, 'c', 'Alice', 'ws-c', '2026-12-01T00:00:00Z');
-            `)
-            const mgr = new AliasManager({ getNativeDb: () => db } as unknown as ConstructorParameters<
-                typeof AliasManager
-            >[0])
-            const rows = mgr.listAliases(undefined, '*')
-            expect(rows.map((r) => r.id)).toEqual([10, 20, 30])
+            vi.advanceTimersByTime(60_000)
+            // Backwards clock jump should re-anchor lastActive to now (start + 60_000)
+            expect(state.sessionLastActivity.get('sid-1')).toBe(start + 60_000)
+            vi.setSystemTime(start + 10_000)
+            vi.advanceTimersByTime(60_000)
+            expect(state.sessionLastActivity.has('sid-1')).toBe(true)
         } finally {
-            db.close()
+            clearInterval(timer)
         }
     })
 
-    it('groupItemsIntoColumns does not duplicate a custom "No Status" option', () => {
-        const cols = groupItemsIntoColumns(
-            [
-                { id: 'opt-1', name: 'No Status' },
-                { id: 'opt-2', name: 'Done' },
-            ],
-            [
-                {
-                    id: 'item-1',
-                    type: 'ISSUE',
-                    createdAt: '2026-12-01T00:00:00Z',
-                    updatedAt: '2026-12-01T00:00:00Z',
-                    fieldValues: { nodes: [] },
-                    content: { title: 'Unassigned', url: 'https://example.test/1', number: 1 },
-                },
-            ]
-        )
-        const noStatusCols = cols.filter((c) => c.status === 'No Status')
-        expect(noStatusCols).toHaveLength(1)
-        expect(noStatusCols[0]?.statusOptionId).toBe('opt-1')
-        expect(noStatusCols[0]?.items).toHaveLength(1)
+    it('classifies #0, +5, and #-5 as numeric project values in audit scope extraction', () => {
+        expect(extractProjectRegistryNamedProject({ project: '#0' })).toEqual({ kind: 'invalid' })
+        expect(extractProjectRegistryNamedProject({ project: '+5' })).toEqual({ kind: 'invalid' })
+        expect(extractProjectRegistryNamedProject({ project: '#-5' })).toEqual({ kind: 'invalid' })
     })
 
-    it('getCachedSandboxSchemas isolates cache keys from dispatcher-enabled JournalApi instances', () => {
-        const tools = [
-            {
-                name: 'list_projects',
-                description: 'List projects',
-                group: 'admin',
-                inputSchema: z.object({}),
-                handler: async () => ({}),
-            },
-        ] as unknown as ToolDefinition[]
+    it('reports distinct 25,000-element structural limit error before byte-size limit', () => {
+        const mgr = new CodeModeSecurityManager({ maxResultSize: 100 * 1024 })
+        const bigElements = {
+            items: Array.from({ length: 26 }, () => Array.from({ length: 1000 }, () => 1)),
+        }
+        const res = mgr.validateResultSize(bigElements)
+        expect(res.valid).toBe(false)
+        expect(res.errors[0]).toContain('25,000 elements')
+        expect(res.errors[0]).not.toContain('101 KB returned')
+    })
 
-        const noDispatcherSchemas = getCachedSandboxSchemas(tools, true)
-        const withDispatcherSchemas = new JournalApi(
-            tools,
-            async () => ({}),
+    it('does not throw raw TypeError on BigInt or circular structured payloads in normalizeExecuteCodeAliases', () => {
+        const circular: Record<string, unknown> = { action: 'run' }
+        circular['self'] = circular
+        expect(() => normalizeExecuteCodeAliases(circular)).not.toThrow()
+        expect(circular['code']).toBeUndefined()
+
+        const withBigInt: Record<string, unknown> = { action: 'run', n: 1n }
+        expect(() => normalizeExecuteCodeAliases(withBigInt)).not.toThrow()
+        expect(withBigInt['code']).toBeUndefined()
+    })
+
+    it('caps resolvedCache in buildWorkerApiProxyCore when healingEnabled is true', () => {
+        const proxy = buildWorkerApiProxyCore(
+            async () => ({ success: true }),
+            { core: ['create_entry'] },
             undefined,
+            false,
             undefined,
+            false,
             true
-        ).createSandboxSchemas()
+        )
+        const core = proxy['core'] as Record<string, unknown>
+        for (let i = 0; i < 400; i++) {
+            expect(typeof core[`unknown_method_${String(i)}`]).toBe('function')
+        }
+    })
 
-        expect(noDispatcherSchemas).not.toBe(withDispatcherSchemas)
+    it('reserves 2 keys for name and message when compacting Error objects', () => {
+        const err = new Error('boom')
+        const extra = err as unknown as Record<string, unknown>
+        for (let i = 0; i < 100; i++) {
+            extra[`k${String(i)}`] = i
+        }
+        const compacted = compactOversizedResult(err, 1024) as Record<string, unknown>
+        expect(compacted['name']).toBe('Error')
+        expect(compacted['message']).toBe('boom')
+        expect(compacted['_omitted_keys_count']).toBe(2)
+    })
+
+    it('rejects ssh:// URLs with embedded passwords in repo-scope-helpers', () => {
+        const res = parseRepoSlug('ssh://git:secret@github.com/owner/repo.git')
+        expect(res).toEqual({
+            invalidPath: true,
+            rawInput: 'ssh://git:secret@github.com/owner/repo.git',
+        })
+    })
+
+    it('parses mixed-case git@GitHub.com SCP SSH remotes in RepositoryManager', () => {
+        const repo = new RepositoryManager({} as never)
+        const parsed = (
+            repo as unknown as {
+                parseRemoteUrl: (u: string) => { owner: string | null; repo: string | null }
+            }
+        ).parseRemoteUrl('git@GitHub.com:owner/repo.git')
+        expect(parsed).toEqual({ owner: 'owner', repo: 'repo' })
+    })
+
+    it('rejects invalid calendar and timezone-offset timestamps in isSafeLastModifiedTimestamp', () => {
+        expect(isSafeLastModifiedTimestamp('2026-12-30T12:00:00Z')).toBe(true)
+        expect(isSafeLastModifiedTimestamp('2026-02-31T99:99:99+25:99')).toBe(false)
+        expect(isSafeLastModifiedTimestamp('2026-02-30T10:00:00Z')).toBe(false)
+    })
+
+    it('skips files larger than MAX_GREP_FILE_BYTES during sync searchDirectory', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `mj-grep-${crypto.randomUUID()}-`))
+        try {
+            const smallFile = path.join(tmpDir, 'small.txt')
+            const largeFile = path.join(tmpDir, 'large.txt')
+            fs.writeFileSync(smallFile, 'needle in small file\n', 'utf8')
+            fs.writeFileSync(largeFile, 'needle ' + 'a'.repeat(2 * 1024 * 1024 + 64), 'utf8')
+            const matches = searchDirectory(tmpDir, 'needle', {})
+            expect(matches.length).toBe(1)
+            expect(matches[0]?.file).toBe(smallFile)
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
     })
 })

@@ -170,7 +170,10 @@ function checkProjectAdminCandidate(
     registry: RegistryMap
 ): Record<string, unknown> | undefined {
     if (CANONICAL_INT_STR_RE.test(candidate)) {
-        const numVal = Number(candidate)
+        const numVal = parseCanonicalPositiveInt(candidate)
+        if (numVal === undefined) {
+            return validationErrResult(`${keyName} '${candidate}' exceeds safe positive integer bounds.`)
+        }
         if (pinnedProj !== undefined && numVal !== pinnedProj) {
             return validationErrResult(`${keyName} '${candidate}' conflicts with nested executeCode project_number ${String(pinnedProj)}.`)
         }
