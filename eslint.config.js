@@ -52,6 +52,7 @@ export default tseslint.config(
             '@typescript-eslint/no-floating-promises': 'error',
             '@typescript-eslint/await-thenable': 'error',
             '@typescript-eslint/require-await': 'error',
+            // Disabled: flags defensive runtime/SQL boundary guards and closure/await mutations
             '@typescript-eslint/no-unnecessary-condition': 'off',
             '@typescript-eslint/prefer-optional-chain': 'error',
             // Unsafe any rules

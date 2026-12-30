@@ -286,7 +286,7 @@ function appendNormalizedGroupItems(target: unknown[], grouped: unknown[]): void
     }
 }
 
-/** Normalise container aliases (`anchor`/`file_anchors`/`fileAnchors`), pure grouped lists (`code_files`/`codeFiles`/`files`/`paths`/`items`/`anchors`), and string/aliased anchor items; synthesises `status: 'pending'` only for string items. */
+/** Normalize container aliases (`anchor`/`file_anchors`/`fileAnchors`), pure grouped lists (`code_files`/`codeFiles`/`files`/`paths`/`items`/`anchors`), and string/aliased anchor items; synthesizes `status: 'pending'` only for string items. */
 export function healAnchorsField(obj: Record<string, unknown>): boolean {
     let modified = normalizeAnchorContainer(obj)
     const anchors = obj['anchors']

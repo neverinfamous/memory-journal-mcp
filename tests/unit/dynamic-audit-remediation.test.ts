@@ -20,6 +20,8 @@ import {
 import {
     FROM_ENTRY_ID_RELATIONSHIP_ERROR,
     IMPLEMENTED_BY_RELATIONSHIP_ERROR,
+    RELATIONSHIP_TARGET_KEYS,
+    RELATIONSHIP_TYPE_KEYS,
     relationshipTypeEnumError,
 } from '../../src/handlers/tools/schemas/entry-constants.js'
 import { applyDomainToolInterceptions } from '../../src/codemode/normalizers/domain-tool-interceptions.js'
@@ -1170,6 +1172,44 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
             expect(rec['prototype']).toBeUndefined()
             expect('constructor' in contextProxy).toBe(false)
             expect('__proto__' in contextProxy).toBe(false)
+        })
+
+        it('fast-path: rejects every non-canonical relationship alias key from entry-constants.ts', () => {
+            expect(
+                isCanonicalDirectAgentRecord(
+                    {
+                        content: 'canonical',
+                        workspace_id: 'default',
+                        relationships: [{ to_entry_id: 1, relationship_type: 'references' }],
+                    },
+                    false
+                )
+            ).toBe(true)
+
+            const aliasKeys = [
+                ...RELATIONSHIP_TARGET_KEYS,
+                ...RELATIONSHIP_TYPE_KEYS,
+                'rel',
+            ].filter((k) => k !== 'to_entry_id' && k !== 'relationship_type')
+
+            for (const aliasKey of aliasKeys) {
+                expect(
+                    isCanonicalDirectAgentRecord(
+                        {
+                            content: 'with alias',
+                            workspace_id: 'default',
+                            relationships: [
+                                {
+                                    to_entry_id: 1,
+                                    relationship_type: 'references',
+                                    [aliasKey]: 2,
+                                },
+                            ],
+                        },
+                        false
+                    )
+                ).toBe(false)
+            }
         })
     })
 })

@@ -234,7 +234,7 @@ export function syncCliTopLevelDefaults(
         if (typeof nextProjNum === 'number') {
             config['defaultProjectNumber'] = nextProjNum
             Reflect.deleteProperty(config, 'defaultProject')
-        } else if (prevProjNum !== undefined && nextProjNum === undefined) {
+        } else if (prevProjNum !== undefined) {
             Reflect.deleteProperty(config, 'defaultProjectNumber')
             Reflect.deleteProperty(config, 'defaultProject')
         }
