@@ -61,7 +61,7 @@ function findMatchingBraceEnd(
 
 function rewriteDefaultExportFunction(src: string, existingSpans?: readonly NonCodeSpan[]): string {
     const spans = existingSpans ?? buildNonCodeSpans(src)
-    const headerRe = /export\s+default\s+(?:async\s+)?function(?:\s+[\w$]+)?\s*\(([^()\n]{0,500})\)\s*\{/g
+    const headerRe = /\bexport\s+default\s+(?:async\s+)?function(?:\s+[\w$]+)?\s*\(([^()\n]{0,500})\)\s*\{/g
     let m: RegExpExecArray | null
     while ((m = headerRe.exec(src)) !== null) {
         if (isOffsetInNonCodeSpan(spans, m.index)) continue
@@ -148,7 +148,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
         if (exportDefaultCount === 1 && executionCode.includes('{') && executionCode.includes('}')) {
             applyStep(rewriteDefaultExportFunction(executionCode, curSpans))
         }
-        applyStep(replaceOutsideNonCode(executionCode, /export\s+default\s+/g, () => '', getSpans))
+        applyStep(replaceOutsideNonCode(executionCode, /\bexport\s+default\s+/g, () => '', getSpans))
     }
     if (executionCode.includes('tools.') && !hasLocalToolsBinding(executionCode, getSpans)) {
         applyStep(replaceOutsideNonCode(executionCode, /(?<![.\w$])tools\./g, () => 'mj.', getSpans))

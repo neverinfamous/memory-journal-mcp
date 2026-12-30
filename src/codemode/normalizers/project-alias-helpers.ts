@@ -3,6 +3,7 @@
  */
 
 import type { ProjectRegistryEntry } from '../../types/index.js'
+import { ValidationError } from '../../types/errors.js'
 import { resolveProjectContextWithRegistry } from '../../utils/workspace-resolver-pure.js'
 import {
     findCanonicalRegistryKey,
@@ -401,8 +402,11 @@ export function resolveCreateEntryProjectContext(obj: Record<string, unknown>): 
         } else if (cleaned !== '') {
             const preserved = obj['project_number']
             Reflect.deleteProperty(obj, 'project_number')
-            if (applyProjectNameAlias(cleaned, obj) === 'applied') {
+            const aliasRes = applyProjectNameAlias(cleaned, obj)
+            if (aliasRes === 'applied') {
                 projNum = typeof obj['project_number'] === 'number' ? obj['project_number'] : undefined
+            } else if (typeof aliasRes === 'object') {
+                throw new ValidationError(aliasRes.conflict)
             } else {
                 obj['project_number'] = preserved
             }

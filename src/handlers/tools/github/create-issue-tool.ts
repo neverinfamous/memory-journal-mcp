@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { logger } from '../../../utils/logger.js'
 import { OPEN_WORLD_WRITE } from '../../../utils/annotations.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
@@ -67,7 +68,7 @@ type CreatedGitHubIssue = NonNullable<
     Awaited<ReturnType<NonNullable<ToolContext['github']>['createIssue']>>
 >
 
-// [SIDE-EFFECT] Asymmetric two-phase outbox compensation: deletes the entry on thrown error, or retains it stamped `[FAILED]` on falsy return.
+// [SIDE-EFFECT] Asymmetric two-phase outbox compensation: deletes the entry on thrown error (logging and suppressing rollback failures so the original createIssue error propagates, which may leave a `[PENDING]` orphan), or retains it stamped `[FAILED]` on falsy return.
 async function dispatchCreateIssueOnGitHub(
     db: ToolContext['db'],
     input: CreateIssueInput,
@@ -92,7 +93,14 @@ async function dispatchCreateIssueOnGitHub(
             input.milestone_number
         )
     } catch (err) {
-        db.deleteEntry(entryId, false, workspaceId)
+        try {
+            db.deleteEntry(entryId, false, workspaceId)
+        } catch (cleanupErr) {
+            logger.warning(
+                `Failed to roll back outbox entry ${String(entryId)} after createIssue error: ${cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)}`,
+                { module: 'CreateGitHubIssue' }
+            )
+        }
         throw err
     }
 

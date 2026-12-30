@@ -85,6 +85,16 @@ function mergePositionalStringAndOptions(methodName: string, args: unknown[]): u
         mergedObj['workspace_id'] = firstStr
     } else if (mergedObj['title'] === undefined && mergedObj['content'] === undefined) {
         mergedObj['title'] = firstStr
+    } else {
+        const existingWs = mergedObj['workspace_id'] ?? mergedObj['workspaceId']
+        const existingWsStr =
+            typeof existingWs === 'string' || typeof existingWs === 'number'
+                ? String(existingWs).trim()
+                : undefined
+        // [INTENT] Preserve conflicting positional vs. option workspace identifiers so downstream strict Zod validation fails closed.
+        if (existingWsStr?.toLowerCase() !== firstStr.toLowerCase()) {
+            mergedObj['positional_workspace_id'] = firstStr
+        }
     }
     return [mergedObj]
 }

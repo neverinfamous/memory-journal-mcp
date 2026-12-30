@@ -358,7 +358,7 @@ export class TagsManager {
         return insertedCount
     }
 
-    /** Resolve an existing source tag id and purge orphaned `entry_tags` links. */
+    /** Resolve an existing source tag id, purge orphaned `entry_tags` links, and decrement `tags.usage_count` (clamped at 0 via `MAX(0, ...)`). */
     private resolveSourceTagId(sourceTag: string): number {
         const db = this.db
         const sourceRow = db
@@ -366,13 +366,21 @@ export class TagsManager {
             .get(sourceTag)
         if (!sourceRow) throw new ResourceNotFoundError('Tag', sourceTag)
         const sourceTagId = sourceRow.id
-        db.prepare(
-            `DELETE FROM entry_tags WHERE tag_id = ? AND NOT EXISTS (SELECT 1 FROM memory_journal mj WHERE mj.id = entry_tags.entry_id)`
-        ).run(sourceTagId)
+        const purged = db
+            .prepare(
+                `DELETE FROM entry_tags WHERE tag_id = ? AND NOT EXISTS (SELECT 1 FROM memory_journal mj WHERE mj.id = entry_tags.entry_id)`
+            )
+            .run(sourceTagId)
+        if (purged.changes > 0) {
+            db.prepare('UPDATE tags SET usage_count = MAX(0, usage_count - ?) WHERE id = ?').run(
+                purged.changes,
+                sourceTagId
+            )
+        }
         return sourceTagId
     }
 
-    /** Ensure target tag exists after scope checks succeed and purge orphaned `entry_tags` links. */
+    /** Ensure target tag exists after scope checks succeed, purge orphaned `entry_tags` links, and decrement `tags.usage_count` (clamped at 0 via `MAX(0, ...)`). */
     private ensureTargetTagId(targetTag: string): number {
         const db = this.db
         db.prepare('INSERT OR IGNORE INTO tags (name, usage_count) VALUES (?, 0)').run(targetTag)
@@ -382,9 +390,17 @@ export class TagsManager {
         if (!targetRow) throw new QueryError(`Failed to get or create target tag: ${targetTag}`)
         const targetTagId = targetRow.id
 
-        db.prepare(
-            `DELETE FROM entry_tags WHERE tag_id = ? AND NOT EXISTS (SELECT 1 FROM memory_journal mj WHERE mj.id = entry_tags.entry_id)`
-        ).run(targetTagId)
+        const purged = db
+            .prepare(
+                `DELETE FROM entry_tags WHERE tag_id = ? AND NOT EXISTS (SELECT 1 FROM memory_journal mj WHERE mj.id = entry_tags.entry_id)`
+            )
+            .run(targetTagId)
+        if (purged.changes > 0) {
+            db.prepare('UPDATE tags SET usage_count = MAX(0, usage_count - ?) WHERE id = ?').run(
+                purged.changes,
+                targetTagId
+            )
+        }
         return targetTagId
     }
 

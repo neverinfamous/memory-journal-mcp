@@ -179,8 +179,14 @@ function checkTwoArgIdConflict(
                   ? Number(val.trim())
                   : NaN
         if (!Number.isSafeInteger(numeric) || numeric !== positionalId) {
+            const displayVal =
+                typeof val === 'string'
+                    ? sanitizeValidationToken(val)
+                    : typeof val === 'number'
+                      ? String(val)
+                      : typeof val
             return validationError(
-                `${methodName} received conflicting entry_id values (${String(positionalId)} vs ${typeof val === 'string' || typeof val === 'number' ? String(val) : typeof val}).`,
+                `${methodName} received conflicting entry_id values (${String(positionalId)} vs ${displayVal}).`,
                 'Remove the duplicate ID field from the second argument or ensure it matches the first argument.'
             )
         }

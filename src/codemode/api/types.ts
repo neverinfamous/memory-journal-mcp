@@ -345,6 +345,11 @@ export function createGetProjectFn(
                 const numVal = parsePositiveProjectNumber(searchVal)
                 const strVal = String(searchVal).trim().toLowerCase()
                 const projects = await listProjectsFn()
+                if (isRecord(projects) && projects['success'] === false) {
+                    const errCode = typeof projects['code'] === 'string' ? projects['code'] : undefined
+                    const errMsg = typeof projects['error'] === 'string' ? projects['error'] : 'Project registry unavailable'
+                    throw new Error(errCode !== undefined ? `${errCode}: ${errMsg}` : errMsg)
+                }
                 if (Array.isArray(projects)) {
                     const exactMatch: unknown = projects.find((p: unknown) => {
                         if (!isRecord(p)) return false

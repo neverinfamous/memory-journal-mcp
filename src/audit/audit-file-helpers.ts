@@ -44,29 +44,79 @@ async function statRegularFileNoFollow(filePath: string): Promise<BigIntStats | 
     }
 }
 
+interface DecodedAuditChunk {
+    chunkText: string | undefined
+    trailingChunks: Buffer[]
+    trailingLength: number
+    overflowSkipped: number
+    skippingOversizedLine: boolean
+}
+
+// [INVARIANT] `overflowSkipped` stays 0 while skipping because the oversized line was already counted once on overflow detection.
+// [BOUNDARY] Uses `lastNl` (not `firstNl`) so valid entries between `firstNl` and `lastNl` in the boundary chunk are preserved;
+// `startOffset === 0` flushes immediately because the backward read loop exits after this iteration.
+function decodeSkippingOversizedChunk(
+    chunkSlice: Buffer,
+    firstNl: number,
+    startOffset: number
+): DecodedAuditChunk {
+    const lastNl = chunkSlice.lastIndexOf(0x0a)
+    if (lastNl === -1) {
+        return {
+            chunkText: undefined,
+            trailingChunks: [],
+            trailingLength: 0,
+            overflowSkipped: 0,
+            skippingOversizedLine: true,
+        }
+    }
+    if (startOffset === 0) {
+        return {
+            chunkText: lastNl > 0 ? chunkSlice.subarray(0, lastNl).toString('utf-8') : undefined,
+            trailingChunks: [],
+            trailingLength: 0,
+            overflowSkipped: 0,
+            skippingOversizedLine: false,
+        }
+    }
+    const prefix = firstNl > 0 ? Buffer.from(chunkSlice.subarray(0, firstNl)) : undefined
+    const chunkText = firstNl < lastNl ? chunkSlice.subarray(firstNl + 1, lastNl).toString('utf-8') : undefined
+    return {
+        chunkText,
+        trailingChunks: prefix !== undefined ? [prefix] : [],
+        trailingLength: prefix !== undefined ? prefix.length : 0,
+        overflowSkipped: 0,
+        skippingOversizedLine: false,
+    }
+}
+
 // [BOUNDARY] Concatenates reverse-ordered chunks and skips newline-less lines exceeding 1_048_576 bytes (1 MiB) to bound memory.
 function decodeReversedAuditChunk(
     chunkSlice: Buffer,
     trailingChunks: Buffer[],
     trailingLength: number,
-    startOffset: number
-): { chunkText: string | undefined; trailingChunks: Buffer[]; trailingLength: number; overflowSkipped: number } {
+    startOffset: number,
+    skippingOversizedLine: boolean
+): DecodedAuditChunk {
     const firstNl = chunkSlice.indexOf(0x0a)
+    if (skippingOversizedLine) {
+        return decodeSkippingOversizedChunk(chunkSlice, firstNl, startOffset)
+    }
     if (startOffset === 0) {
         if (firstNl === -1 && chunkSlice.length + trailingLength > 1_048_576) {
-            return { chunkText: undefined, trailingChunks: [], trailingLength: 0, overflowSkipped: 1 }
+            return { chunkText: undefined, trailingChunks: [], trailingLength: 0, overflowSkipped: 1, skippingOversizedLine: true }
         }
         const chunkText = trailingLength > 0
             ? Buffer.concat([chunkSlice, ...trailingChunks.reverse()], chunkSlice.length + trailingLength).toString('utf-8')
             : chunkSlice.toString('utf-8')
-        return { chunkText, trailingChunks: [], trailingLength: 0, overflowSkipped: 0 }
+        return { chunkText, trailingChunks: [], trailingLength: 0, overflowSkipped: 0, skippingOversizedLine: false }
     }
     if (firstNl === -1) {
         if (chunkSlice.length + trailingLength > 1_048_576) {
-            return { chunkText: undefined, trailingChunks: [], trailingLength: 0, overflowSkipped: 1 }
+            return { chunkText: undefined, trailingChunks: [], trailingLength: 0, overflowSkipped: 1, skippingOversizedLine: true }
         }
         trailingChunks.push(Buffer.from(chunkSlice))
-        return { chunkText: undefined, trailingChunks, trailingLength: trailingLength + chunkSlice.length, overflowSkipped: 0 }
+        return { chunkText: undefined, trailingChunks, trailingLength: trailingLength + chunkSlice.length, overflowSkipped: 0, skippingOversizedLine: false }
     }
     const tail = chunkSlice.subarray(firstNl + 1)
     const chunkText = trailingLength > 0
@@ -78,6 +128,7 @@ function decodeReversedAuditChunk(
         trailingChunks: prefix !== undefined ? [prefix] : [],
         trailingLength: prefix !== undefined ? prefix.length : 0,
         overflowSkipped: 0,
+        skippingOversizedLine: false,
     }
 }
 
@@ -118,6 +169,7 @@ async function readAuditChunksBackward(
     let trailingChunks: Buffer[] = []
     let trailingLength = 0
     let skippedLines = 0
+    let skippingOversizedLine = false
     while (pos > 0) {
         const readLen = Math.min(AUDIT_SEARCH_CHUNK_BYTES, pos)
         const startOffset = pos - readLen
@@ -128,11 +180,13 @@ async function readAuditChunksBackward(
                 buf.subarray(0, bytesRead),
                 trailingChunks,
                 trailingLength,
-                startOffset
+                startOffset,
+                skippingOversizedLine
             )
             trailingChunks = decoded.trailingChunks
             trailingLength = decoded.trailingLength
             skippedLines += decoded.overflowSkipped
+            skippingOversizedLine = decoded.skippingOversizedLine
             if (decoded.chunkText !== undefined) {
                 const lineRes = processDecodedAuditLines(
                     decoded.chunkText,

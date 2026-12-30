@@ -175,6 +175,24 @@ function validateDeletePreconditions(
     existingByPk: ReturnType<ToolContext['db']['getEntryByIdIncludeDeleted']> | undefined,
     registry: ReturnType<typeof activeProjectRegistry>
 ): Record<string, unknown> | undefined {
+    // [INVARIANT] Check project ownership before `expectedVersion` so cross-project callers receive
+    // RESOURCE_NOT_FOUND rather than an existence/version oracle via CONCURRENCY_ERROR.
+    if (
+        projectNumber !== undefined &&
+        projectOwnershipMismatch(projectNumber, existingByPk?.projectNumber)
+    ) {
+        return {
+            success: false,
+            entryId,
+            permanent,
+            error: `Entry ${String(entryId)} not found`,
+            code: 'RESOURCE_NOT_FOUND',
+            category: 'resource',
+            suggestion: 'Verify the entry ID and project number, and try again',
+            recoverable: true,
+        }
+    }
+
     if (expectedVersion !== undefined) {
         let scopeMatches = wsId === '*' || existingByPk?.workspaceId === undefined
         if (!scopeMatches && existingByPk?.workspaceId !== undefined) {
@@ -195,22 +213,6 @@ function validateDeletePreconditions(
                 suggestion: 'Get the latest entry and use its version',
                 recoverable: true,
             }
-        }
-    }
-
-    if (
-        projectNumber !== undefined &&
-        projectOwnershipMismatch(projectNumber, existingByPk?.projectNumber)
-    ) {
-        return {
-            success: false,
-            entryId,
-            permanent,
-            error: `Entry ${String(entryId)} not found`,
-            code: 'RESOURCE_NOT_FOUND',
-            category: 'resource',
-            suggestion: 'Verify the entry ID and project number, and try again',
-            recoverable: true,
         }
     }
 

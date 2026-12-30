@@ -214,15 +214,70 @@ const NESTED_PROP_BLOCK_RE =
 const NESTED_NON_TAG_PROP_BLOCK_RE =
     /\b(?:auto_context|autoContext|relationships|anchors)\s*:\s*(?:JSON\.stringify\s*(\()|([{[]))/gi
 
+// [INVARIANT] Track quoted literals (', ", `) so nested-prop scanners jump past field-like substrings inside string values.
+// [BOUNDARY] Comments and template interpolations are not parsed here.
+function collectQuotedStringSpans(code: string): [number, number][] {
+    const spans: [number, number][] = []
+    let i = 0
+    while (i < code.length) {
+        const ch = code[i]
+        if (ch === "'" || ch === '"' || ch === '`') {
+            const start = i
+            i++
+            let escaped = false
+            while (i < code.length) {
+                const cur = code[i]
+                if (escaped) {
+                    escaped = false
+                } else if (cur === '\\') {
+                    escaped = true
+                } else if (cur === ch) {
+                    i++
+                    break
+                }
+                i++
+            }
+            spans.push([start, i])
+            continue
+        }
+        i++
+    }
+    return spans
+}
+
+function advanceSpanIndex(spans: readonly [number, number][], spanIdx: number, offset: number): number {
+    let idx = spanIdx
+    while (idx < spans.length) {
+        const span = spans[idx]
+        if (span === undefined || span[1] > offset) break
+        idx++
+    }
+    return idx
+}
+
+function isOffsetInsideStringSpan(spans: readonly [number, number][], spanIdx: number, offset: number): boolean {
+    const span = spans[spanIdx]
+    return span !== undefined && offset >= span[0] && offset < span[1]
+}
+
 export function stripNestedPropBlocks(code: string, includeTags = true): string {
     if (!code.includes(':')) return code
     const pattern = includeTags ? NESTED_PROP_BLOCK_RE : NESTED_NON_TAG_PROP_BLOCK_RE
+    let stringSpans: [number, number][] | undefined
+    let spanIdx = 0
     const out: string[] = []
     let plainStart = 0
     pattern.lastIndex = 0
     let m: RegExpExecArray | null
     while ((m = pattern.exec(code)) !== null) {
         const matchStart = m.index
+        stringSpans ??= collectQuotedStringSpans(code)
+        spanIdx = advanceSpanIndex(stringSpans, spanIdx, matchStart)
+        if (isOffsetInsideStringSpan(stringSpans, spanIdx, matchStart)) {
+            const spanEnd = stringSpans[spanIdx]?.[1] ?? matchStart + m[0].length
+            pattern.lastIndex = spanEnd
+            continue
+        }
         if (m[1] !== undefined) {
             if (matchStart > plainStart) out.push(code.slice(plainStart, matchStart))
             const endIdx = findBalancedDelimitedBlockEnd(code, matchStart + m[0].length - 1, '(', ')')
@@ -252,12 +307,21 @@ export function stripNestedPropBlocks(code: string, includeTags = true): string 
  */
 export function maskNestedPropBlocks(code: string): string {
     if (!code.includes(':')) return code
+    let stringSpans: [number, number][] | undefined
+    let spanIdx = 0
     const out: string[] = []
     let plainStart = 0
     NESTED_PROP_BLOCK_RE.lastIndex = 0
     let m: RegExpExecArray | null
     while ((m = NESTED_PROP_BLOCK_RE.exec(code)) !== null) {
         const matchStart = m.index
+        stringSpans ??= collectQuotedStringSpans(code)
+        spanIdx = advanceSpanIndex(stringSpans, spanIdx, matchStart)
+        if (isOffsetInsideStringSpan(stringSpans, spanIdx, matchStart)) {
+            const spanEnd = stringSpans[spanIdx]?.[1] ?? matchStart + m[0].length
+            NESTED_PROP_BLOCK_RE.lastIndex = spanEnd
+            continue
+        }
         let endIdx = -1
         if (m[1] !== undefined) {
             endIdx = findBalancedDelimitedBlockEnd(code, matchStart + m[0].length - 1, '(', ')')
@@ -372,8 +436,13 @@ export function extractBalancedArrayBlock(
     startRe: RegExp,
     maxCandidates: number
 ): string | undefined {
-    const candidates = source.match(candidateRe)
-    if (candidates !== null && candidates.length > maxCandidates) return undefined
+    const countRe = candidateRe.global ? candidateRe : new RegExp(candidateRe.source, `${candidateRe.flags}g`)
+    countRe.lastIndex = 0
+    let candidateCount = 0
+    while (countRe.exec(source) !== null) {
+        candidateCount++
+        if (candidateCount > maxCandidates) return undefined
+    }
     const m = startRe.exec(source)
     if (m === null) return undefined
     const openIdx = m.index + m[0].length - 1

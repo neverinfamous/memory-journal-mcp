@@ -175,7 +175,7 @@ function hydrateQualifiedStoreCandidates(
     })
     const fetchedMap =
         missingIds.length > 0
-            ? store.getEntriesByIds(missingIds, options.workspaceId ?? 'default')
+            ? store.getEntriesByIds(missingIds, options.workspaceId)
             : new Map<number, JournalEntry>()
 
     const hydratedById = new Map<number, JournalEntry>()
