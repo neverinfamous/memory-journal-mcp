@@ -342,6 +342,36 @@ describe('Resource Handlers', () => {
             expect(result.annotations?.lastModified).toBeDefined()
         })
 
+        it('should validate memory://recent annotations.lastModified against malformed timestamps', async () => {
+            const validTimestamp = '2026-06-15T10:20:30Z'
+            const baseResult = db.getRecentEntries(1)
+            const baseEntry = baseResult.entries[0]
+            expect(baseEntry).toBeDefined()
+
+            const spy = vi.spyOn(db, 'getRecentEntries')
+            try {
+                spy.mockReturnValueOnce({
+                    ...baseResult,
+                    entries: [{ ...baseEntry!, timestamp: validTimestamp }],
+                })
+                const validRes = await readResource('memory://recent', db)
+                expect(validRes.annotations?.lastModified).toBe(validTimestamp)
+
+                const malformed = '2026-06-15; injected'
+                spy.mockReturnValueOnce({
+                    ...baseResult,
+                    entries: [{ ...baseEntry!, timestamp: malformed }],
+                })
+                const fallbackRes = await readResource('memory://recent', db)
+                expect(fallbackRes.annotations?.lastModified).not.toBe(malformed)
+                expect(fallbackRes.annotations?.lastModified).toMatch(
+                    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+                )
+            } finally {
+                spy.mockRestore()
+            }
+        })
+
         it('should handle PR timeline template', async () => {
             // PR 15 was seeded with an entry
             const result = await readResource('memory://prs/15/timeline', db)

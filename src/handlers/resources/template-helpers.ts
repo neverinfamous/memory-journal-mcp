@@ -17,7 +17,13 @@ import {
 import type { ResourceContext } from './shared.js'
 import { fenceUntrustedInline, resourceWorkspace } from './shared.js'
 import { fenceNonCanonicalRefOrKey, markUntrustedContent } from '../../utils/security-utils.js'
+import { isSafeLastModifiedTimestamp } from './team.js'
 import type { enrichCommits } from '../../github/commit-references/index.js'
+
+function fenceTimestamp(value: string): string {
+    if (typeof value !== 'string') return value
+    return isSafeLastModifiedTimestamp(value) ? value : fenceUntrustedInline(value)
+}
 
 export type EnrichedCommit = Awaited<ReturnType<typeof enrichCommits>>[number]
 
@@ -117,7 +123,7 @@ export function collectProjectCommitMetadata(entries: JournalEntry[]): {
             commits.push(...ctx.commits)
             metadata.push({
                 entryId: entry.id,
-                timestamp: entry.timestamp,
+                timestamp: fenceTimestamp(entry.timestamp),
                 commits: ctx.commits,
                 branch: ctx.branch ? fenceUntrustedInline(ctx.branch) : ctx.branch,
                 pr: ctx.pr,
@@ -152,7 +158,7 @@ function toCommitSummary(commit: EnrichedCommit): {
         hash: commit.hash,
         subject: fenceUntrustedInline(commit.subject),
         authorName: fenceUntrustedInline(commit.authorName),
-        date: commit.date,
+        date: fenceTimestamp(commit.date),
     }
 }
 
@@ -163,6 +169,7 @@ export function fenceEnrichedCommits(commits: EnrichedCommit[]): EnrichedCommit[
         ...commit,
         subject: fenceUntrustedInline(commit.subject),
         authorName: fenceUntrustedInline(commit.authorName),
+        date: fenceTimestamp(commit.date),
         ...(typeof commit.body === 'string' && commit.body.trim() !== ''
             ? {
                   body: markUntrustedContent(
@@ -197,19 +204,31 @@ export function collapseShortCommitPrefixes(
         rawUniqueCommits.filter((h) => /^[0-9a-fA-F]{40}$/.test(h)).map((h) => h.toLowerCase())
     )
     if (fullHashesInInput.size === 0) return [...rawUniqueCommits]
+    const sortedFullHashes = Array.from(fullHashesInInput).sort()
     const enrichedHashSet = new Set(enrichedCommits.map((c) => c.hash.toLowerCase()))
-    return rawUniqueCommits.filter((hash) => {
-        if (hash.length >= 40) return true
-        const lower = hash.toLowerCase()
-        for (const full of fullHashesInInput) {
-            if (
-                full.startsWith(lower) &&
-                (enrichedCommits.length === 0 || enrichedHashSet.has(full))
-            ) {
-                return false
+    const hasEnrichedMatch = (prefix: string): boolean => {
+        let lo = 0
+        let hi = sortedFullHashes.length
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1
+            if ((sortedFullHashes[mid] ?? '') < prefix) {
+                lo = mid + 1
+            } else {
+                hi = mid
             }
         }
-        return true
+        for (let i = lo; i < sortedFullHashes.length; i++) {
+            const full = sortedFullHashes[i]
+            if (!full?.startsWith(prefix)) break
+            if (enrichedCommits.length === 0 || enrichedHashSet.has(full)) {
+                return true
+            }
+        }
+        return false
+    }
+    return rawUniqueCommits.filter((hash) => {
+        if (hash.length >= 40) return true
+        return !hasEnrichedMatch(hash.toLowerCase())
     })
 }
 
@@ -218,6 +237,7 @@ export function groupCommitsByIssue(enrichedCommits: EnrichedCommit[]): IssueGro
     const seenHashesByIssue = new Map<number, Set<string>>()
     for (const commit of enrichedCommits) {
         const commitHashKey = commit.hash.toLowerCase()
+        let summary: ReturnType<typeof toCommitSummary> | undefined
         for (const ref of commit.references) {
             if (ref.type !== 'issue') continue
             let group = issues.get(ref.number)
@@ -243,7 +263,8 @@ export function groupCommitsByIssue(enrichedCommits: EnrichedCommit[]): IssueGro
             }
             if (!seenHashes.has(commitHashKey)) {
                 seenHashes.add(commitHashKey)
-                group.commits.push(toCommitSummary(commit))
+                summary ??= toCommitSummary(commit)
+                group.commits.push(summary)
             }
         }
     }
@@ -255,6 +276,7 @@ export function groupCommitsByPr(enrichedCommits: EnrichedCommit[]): PrGroup[] {
     const seenHashesByPr = new Map<number, Set<string>>()
     for (const commit of enrichedCommits) {
         const commitHashKey = commit.hash.toLowerCase()
+        let summary: ReturnType<typeof toCommitSummary> | undefined
         for (const ref of commit.references) {
             if (ref.type !== 'pull_request') continue
             let group = prs.get(ref.number)
@@ -272,7 +294,8 @@ export function groupCommitsByPr(enrichedCommits: EnrichedCommit[]): PrGroup[] {
             }
             if (!seenHashes.has(commitHashKey)) {
                 seenHashes.add(commitHashKey)
-                group.commits.push(toCommitSummary(commit))
+                summary ??= toCommitSummary(commit)
+                group.commits.push(summary)
             }
         }
     }

@@ -47,6 +47,7 @@ import {
     READ_NOFOLLOW_FLAGS,
     skillsResource,
 } from './utilities-skills.js'
+import { isSafeLastModifiedTimestamp } from '../team.js'
 
 export { skillsResource }
 
@@ -73,7 +74,11 @@ export const recentResource: InternalResourceDef = {
             wsId,
             projNum
         )
-        const lastModified = entries[0]?.timestamp ?? new Date().toISOString()
+        const rawLastModified = entries[0]?.timestamp
+        const lastModified =
+            typeof rawLastModified === 'string' && isSafeLastModifiedTimestamp(rawLastModified)
+                ? rawLastModified
+                : new Date().toISOString()
         const payloadData = { entries, count: entries.length }
         return {
             data: withResourceTokenMeta(payloadData),
