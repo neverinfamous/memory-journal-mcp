@@ -175,7 +175,7 @@ describe('Pass 50 Security Audit Regressions', () => {
     })
 
     describe('L4: UTF-8 Buffer.byteLength enforcement in attachResourceQueryHandler', () => {
-        it('rejects multi-byte UTF-8 URIs exceeding 8192 bytes even when UTF-16 length <= 8192', () => {
+        it('rejects multi-byte UTF-8 URIs exceeding 8192 bytes even when UTF-16 length <= 8192', async () => {
             const handlers = new Map<string, (req: unknown, extra: unknown) => unknown>()
             const original = vi.fn(() => 'ok')
             handlers.set('resources/read', original)
@@ -192,9 +192,9 @@ describe('Pass 50 Security Audit Regressions', () => {
             expect(multiByteUri.length).toBeLessThan(8_192)
             expect(Buffer.byteLength(multiByteUri, 'utf8')).toBeGreaterThan(8_192)
 
-            expect(() =>
+            await expect(
                 wrapped?.({ params: { uri: multiByteUri } }, {})
-            ).toThrow(/8192 bytes/)
+            ).rejects.toThrow(/8192 bytes/)
             expect(original).not.toHaveBeenCalled()
         })
     })

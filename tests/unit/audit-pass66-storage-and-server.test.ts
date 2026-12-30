@@ -147,19 +147,26 @@ describe('Pass 66 Audit — Storage, Lock, Server, CLI, RBAC & Prompts', () => {
         const dir = makeTempDir('mj-p66-io-')
         const target = path.join(dir, 'note.txt')
         fs.writeFileSync(target, 'alpha\nbeta\n', 'utf-8')
+        const realStat = await fs.promises.lstat(target, { bigint: true })
         const openSpy = vi.spyOn(fs.promises, 'open').mockResolvedValue({
-            stat: async () => ({ isFile: () => true, size: 11 }),
+            stat: async (opts?: { bigint?: boolean }) =>
+                opts?.bigint === true
+                    ? { isFile: () => true, dev: realStat.dev, ino: realStat.ino, size: realStat.size }
+                    : { isFile: () => true, size: 11 },
             readFile: async () => 'alpha\nbeta\n',
             read: async () => ({ bytesRead: 0, buffer: Buffer.alloc(0) }),
             close: async () => {
                 throw new Error('close EIO')
             },
         } as unknown as fs.promises.FileHandle)
-        const viewed = (await readSafeViewFile(target, target, 'view_file', {})) as { success?: boolean }
-        expect(viewed.success).toBe(true)
-        const grepRes = await searchSingleFileAsync(target, 'alpha', {})
-        expect(grepRes.length).toBe(1)
-        openSpy.mockRestore()
+        try {
+            const viewed = (await readSafeViewFile(target, target, 'view_file', {})) as { success?: boolean }
+            expect(viewed.success).toBe(true)
+            const grepRes = await searchSingleFileAsync(target, 'alpha', {})
+            expect(grepRes.length).toBe(1)
+        } finally {
+            openSpy.mockRestore()
+        }
 
         const auditFile = path.join(dir, 'audit.jsonl')
         fs.writeFileSync(
