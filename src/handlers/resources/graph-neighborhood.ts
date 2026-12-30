@@ -136,7 +136,7 @@ function renderNeighborhood(
     codemodeFullAccess: boolean
 ): string {
     // [BOUNDARY] Workspace ids can come from the request URI; constrain them before echoing.
-    const ws = sanitizeDisplayIdentifier(rawWs)
+    const ws = sanitizeDisplayIdentifier(rawWs, 255)
     const lines: string[] = [
         `# Graph neighborhood · ${ws} · last ${String(days)}d`,
         `${String(hood.nodes.length)} nodes · ${String(hood.edges.length)} edges (prioritized, newest first) · unlinked ${String(hood.unlinkedIds.length)}/${String(hood.recentEntries)} recent entries`,

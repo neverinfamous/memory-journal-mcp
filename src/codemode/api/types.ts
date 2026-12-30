@@ -11,7 +11,6 @@ import {
     readFileDefaultWorkspaceEntry,
 } from '../../utils/config-manager-helpers.js'
 import {
-    findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,
     findSlugEquivalentKeyConflict,
     isForbiddenProjectKey,
@@ -146,7 +145,9 @@ export function syncDiskTopLevelDefaultsAndValidate(
         const rawWs = readFileDefaultWorkspaceEntry(config).value
         const curWs = typeof rawWs === 'string' ? rawWs.trim() : undefined
         const curProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(config).value)
-        const matchesWs = curWs?.toLowerCase() === change.from.toLowerCase()
+        const matchesWs =
+            curWs?.toLowerCase().replace(/_/g, '-') ===
+            change.from.trim().toLowerCase().replace(/_/g, '-')
         const matchesProj =
             change.previousProjectNumber !== undefined && curProj === change.previousProjectNumber
         if (matchesWs || matchesProj) {
@@ -248,7 +249,7 @@ export function checkRegistryConflicts(
     if (existingName !== undefined && targetName !== existingName && Object.hasOwn(registry, targetName)) {
         return `Project '${targetName}' already exists; refusing to overwrite it.`
     }
-    const keyConflict = findCaseInsensitiveKeyConflict(guardReg, targetName, existingName ?? targetName)
+    const keyConflict = findSlugEquivalentKeyConflict(guardReg, targetName, existingName ?? targetName)
     if (keyConflict !== undefined) {
         return `Project '${keyConflict}' already exists (conflicts with '${targetName}').`
     }

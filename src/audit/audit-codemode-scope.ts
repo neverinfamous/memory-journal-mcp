@@ -283,14 +283,17 @@ function mergeOuterAndContainerCodeScope(
     ) {
         return CONFLICT_SCOPE
     }
-    const workspaceId = outer.workspaceId ?? inner.workspaceId
+    const explicitWildcardWorkspace =
+        outer.explicitWildcardWorkspace || inner.explicitWildcardWorkspace
+    const workspaceId = explicitWildcardWorkspace
+        ? undefined
+        : (outer.workspaceId ?? inner.workspaceId)
     const projectNumber = outer.projectNumber ?? inner.projectNumber
     const overlong = outer.hasOverlongWs === true || inner.hasOverlongWs === true
     return {
         ...(workspaceId !== undefined ? { workspaceId } : {}),
         ...(projectNumber !== undefined ? { projectNumber } : {}),
-        explicitWildcardWorkspace:
-            outer.explicitWildcardWorkspace || inner.explicitWildcardWorkspace,
+        explicitWildcardWorkspace,
         suppressSessionFallback: outer.suppressSessionFallback || inner.suppressSessionFallback,
         hasExplicitScope: true,
         hasExplicitWs: outer.hasExplicitWs === true || inner.hasExplicitWs === true,

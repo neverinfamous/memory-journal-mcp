@@ -103,10 +103,10 @@ function readFallbackLiveRegistry(runtime?: unknown): {
     allowedIoRoots: readonly string[] | undefined
     hasBound: boolean
 } {
+    const roots = isRecord(runtime) ? readRuntimeAllowedIoRoots(runtime) : undefined
     if (isRecord(runtime)) {
         const rawDbScope = runtime['dbScopeConfig']
         const dbScope = isRecord(rawDbScope) ? rawDbScope : undefined
-        const roots = readRuntimeAllowedIoRoots(runtime)
         const mgr = runtime['configManager']
         if (hasGetConfigMethod(mgr)) {
             const cfg = mgr.getConfig()
@@ -123,18 +123,15 @@ function readFallbackLiveRegistry(runtime?: unknown): {
         if (resolved !== undefined) {
             return { registry: resolved, allowedIoRoots: roots, hasBound: true }
         }
-        if (roots !== undefined) {
-            return { registry: undefined, allowedIoRoots: roots, hasBound: false }
-        }
     }
     const reqCtx = getRequestContext()
     if (reqCtx?.hasProjectRegistry === true) {
-        return { registry: reqCtx.projectRegistry, allowedIoRoots: undefined, hasBound: true }
+        return { registry: reqCtx.projectRegistry, allowedIoRoots: roots, hasBound: true }
     }
     if (reqCtx?.projectRegistry !== undefined) {
-        return { registry: reqCtx.projectRegistry, allowedIoRoots: undefined, hasBound: true }
+        return { registry: reqCtx.projectRegistry, allowedIoRoots: roots, hasBound: true }
     }
-    return { registry: undefined, allowedIoRoots: undefined, hasBound: false }
+    return { registry: undefined, allowedIoRoots: roots, hasBound: false }
 }
 
 /**
@@ -401,6 +398,7 @@ export function resolveAutoPruneScope(
         ...(concreteDefaultWs !== undefined ? { defaultWorkspaceId: concreteDefaultWs } : {}),
         ...(effDefaultProj !== undefined ? { defaultProjectNumber: effDefaultProj } : {}),
         ...(effectiveRegistry !== undefined ? { projectRegistry: effectiveRegistry } : {}),
+        ...(options?.allowedIoRoots !== undefined ? { allowedIoRoots: [...options.allowedIoRoots] } : {}),
         ...(options?.runtime !== undefined ? { runtime: options.runtime } : { runtime: null }),
     }
     const resolved = resolveProjectContext(

@@ -85,11 +85,16 @@ import {
 } from '../../src/audit/audit-query-helpers.js'
 import { loadAndValidateProjectRegistry } from '../../src/cli/commands/project-config-helper.js'
 import {
+    resolveAutoPruneScope,
     resolveEffectiveProjectRegistry,
     resolveProjectContext,
     resolveWorkspaceFromFilePath,
     sanitizeScopeConfigForNetwork,
 } from '../../src/utils/workspace-resolver.js'
+import { checkRegistryConflicts, syncDiskTopLevelDefaultsAndValidate } from '../../src/codemode/api/types.js'
+import { parseStdinAuditTrustRequest } from '../../src/cli/commands/audit-trust-stdin.js'
+import { buildGraphNeighborhoodMarkdown } from '../../src/handlers/resources/graph-neighborhood.js'
+import { extractExecuteCodeAuditScope } from '../../src/audit/audit-codemode-scope.js'
 import { isDummyToolAllowedByFilter } from '../../src/handlers/tools/dummy-filter-helpers.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
 import { GetProjectSchemaMcp } from '../../src/handlers/tools/admin/schemas.js'
@@ -5149,5 +5154,108 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             )
         }
         expect(originalHandler).not.toHaveBeenCalled()
+    })
+
+    it('remediates Round 41 briefing audit defects (slug conflicts, defaults sync, reqCtx roots, auto-prune roots, stdin trim, graph ws cap, wildcard codemode scope, single fan-out signal)', async () => {
+        // 1. checkRegistryConflicts rejects slug-equivalent (_ vs -) key collisions.
+        const slugReg = { 'my-app': { path: '/repos/my-app', project_number: 7 } }
+        expect(checkRegistryConflicts(slugReg, 'my_app', 8)).toMatch(/my-app/)
+        expect(checkRegistryConflicts(slugReg, 'other-app', 8)).toBeUndefined()
+
+        // 2. syncDiskTopLevelDefaultsAndValidate normalizes _ vs - when updating/clearing defaultWorkspaceId.
+        const renameCfg: Record<string, unknown> = { defaultWorkspaceId: 'my_app', defaultProjectNumber: 7 }
+        const renamedChanged = syncDiskTopLevelDefaultsAndValidate(
+            renameCfg,
+            { 'renamed-app': { path: '/repos/my-app', project_number: 7 } },
+            { from: 'my-app', to: 'renamed-app', previousProjectNumber: 7, projectNumber: 7 }
+        )
+        expect(renamedChanged).toBe(true)
+        expect(renameCfg['defaultWorkspaceId']).toBe('renamed-app')
+
+        const deleteCfg: Record<string, unknown> = { defaultWorkspaceId: 'my_app', defaultProjectNumber: 7 }
+        const deletedChanged = syncDiskTopLevelDefaultsAndValidate(
+            deleteCfg,
+            {},
+            { from: 'my-app', previousProjectNumber: 7 }
+        )
+        expect(deletedChanged).toBe(true)
+        expect(deleteCfg['defaultWorkspaceId']).toBeUndefined()
+        expect(deleteCfg['defaultProjectNumber']).toBeUndefined()
+
+        // 3. readFallbackLiveRegistry preserves RequestContext registry when runtime.dbScopeConfig.allowedIoRoots is set.
+        const reqCtxReg = { 'ctx-repo': { path: '/allowed/ctx-repo', project_number: 11 } }
+        const resolvedFromReqCtx = await requestContextStorage.run(
+            { projectRegistry: reqCtxReg, hasProjectRegistry: true },
+            () =>
+                resolveEffectiveProjectRegistry(undefined, {
+                    networkTransport: true,
+                    dbScopeConfig: { allowedIoRoots: ['/allowed'] },
+                })
+        )
+        expect(resolvedFromReqCtx).toEqual(reqCtxReg)
+
+        // 4. resolveAutoPruneScope forwards explicit options.allowedIoRoots instead of falling back to runtime roots.
+        const autoPruneReg = { 'sandbox-app': { path: '/sandbox/app', project_number: 12 } }
+        const autoPruneScope = resolveAutoPruneScope(undefined, 12, autoPruneReg, {
+            runtime: { networkTransport: true, dbScopeConfig: { allowedIoRoots: ['/other'] } },
+            allowedIoRoots: ['/sandbox'],
+        })
+        expect(autoPruneScope).toEqual({ workspaceId: 'sandbox-app', projectNumber: 12 })
+
+        // 5. parseStdinAuditTrustRequest rejects padded forbidden keys and trims valid workspaceId.
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: ' __proto__ ' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: ' constructor ' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: ' prototype ' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: '  valid-ws  ' })?.workspaceId).toBe(
+            'valid-ws'
+        )
+
+        // 6. buildGraphNeighborhoodMarkdown preserves workspace IDs up to 255 chars (no 128-char truncation).
+        const longWs = 'a'.repeat(150)
+        const graphOut = buildGraphNeighborhoodMarkdown(
+            `memory://graph/${longWs}`,
+            {
+                db,
+                runtime: { networkTransport: true },
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    allowedIoRoots: ['/sandbox'],
+                    projectRegistry: { [longWs]: { path: '/sandbox/long', project_number: 42 } },
+                },
+            } as never,
+            longWs
+        )
+        expect(graphOut).toContain(`# Graph neighborhood · ${longWs} ·`)
+        expect(graphOut).toContain(`(workspace_id: '${longWs}')`)
+
+        // 7. extractExecuteCodeAuditScope never leaks inner workspaceId when outer workspace_id is '*'.
+        const wildcardScope = extractExecuteCodeAuditScope(
+            { workspace_id: '*', entry: { project_number: 5 } },
+            { 'repo-a': { path: '/repos/repo-a', project_number: 5 } }
+        )
+        expect(wildcardScope?.explicitWildcardWorkspace).toBe(true)
+        expect(wildcardScope?.workspaceId).toBeUndefined()
+        expect(wildcardScope?.projectNumber).toBe(5)
+
+        const wildcardWithInnerWs = extractExecuteCodeAuditScope(
+            { workspace_id: '*', entry: { workspace_id: 'repo-a', project_number: 5 } },
+            { 'repo-a': { path: '/repos/repo-a', project_number: 5 } }
+        )
+        expect(wildcardWithInnerWs?.workspaceId).toBeUndefined()
+
+        // 8. loadBriefingAuditAssuranceAsync invokes onFanOutStarted at most once even on DB error.
+        clearBriefingAssuranceCache()
+        const onFanOutStarted = vi.fn()
+        await loadBriefingAuditAssuranceAsync({
+            db: {
+                getLatestAuditRunId: () => {
+                    throw new Error('simulated db error')
+                },
+            } as never,
+            workspaceId: 'memory-journal-mcp',
+            repoRoot: null,
+            onFanOutStarted,
+        })
+        expect(onFanOutStarted).toHaveBeenCalledTimes(1)
     })
 })

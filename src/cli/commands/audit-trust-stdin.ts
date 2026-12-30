@@ -70,14 +70,20 @@ export function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustReque
         if (
             typeof raw['workspaceId'] !== 'string' ||
             raw['workspaceId'].length > 255 ||
-            PROJECT_KEY_CONTROL_CHAR_RE.test(raw['workspaceId']) ||
-            raw['workspaceId'].trim() === '' ||
-            isForbiddenProjectKey(raw['workspaceId']) ||
-            raw['workspaceId'].trim() === '*'
+            PROJECT_KEY_CONTROL_CHAR_RE.test(raw['workspaceId'])
         ) {
             return null
         }
-        out.workspaceId = raw['workspaceId']
+        const trimmedWs = raw['workspaceId'].trim()
+        if (
+            trimmedWs === '' ||
+            isForbiddenProjectKey(raw['workspaceId']) ||
+            isForbiddenProjectKey(trimmedWs) ||
+            trimmedWs === '*'
+        ) {
+            return null
+        }
+        out.workspaceId = trimmedWs
     }
     if (raw['projectNumber'] !== undefined) {
         const num = raw['projectNumber']

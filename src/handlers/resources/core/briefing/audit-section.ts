@@ -324,7 +324,10 @@ export async function loadBriefingAuditAssuranceAsync(params: {
     networkTransport?: boolean | undefined
     onFanOutStarted?: (() => void) | undefined
 }): Promise<BriefingAuditAssurance | undefined> {
+    let fanOutSignaled = false
     const signalStarted = (): void => {
+        if (fanOutSignaled) return
+        fanOutSignaled = true
         params.onFanOutStarted?.()
     }
     const ws = params.workspaceId.trim()
