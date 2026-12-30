@@ -62,10 +62,12 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
         return inflight
     }
     const gen = cacheGeneration
+    let settled = false
     const ref: { current?: Promise<IDatabaseAdapter> } = {}
     const initTask = (async () => {
-        const adapter = await DatabaseAdapterFactory.create(dbPath)
+        let adapter: IDatabaseAdapter | undefined
         try {
+            adapter = await DatabaseAdapterFactory.create(dbPath)
             await adapter.initialize()
             adapter.applyTeamSchema()
             if (gen !== cacheGeneration) {
@@ -88,24 +90,29 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
             adapterCache.set(label, { path: dbPath, adapter })
             return adapter
         } catch (err) {
-            try {
-                adapter.close()
-            } catch (closeErr: unknown) {
-                logger.debug('Cross-team adapter close after init failure failed', {
-                    module: 'CrossTeamSearch',
-                    label,
-                    error: closeErr instanceof Error ? closeErr.message : String(closeErr),
-                })
+            if (adapter !== undefined) {
+                try {
+                    adapter.close()
+                } catch (closeErr: unknown) {
+                    logger.debug('Cross-team adapter close after init failure failed', {
+                        module: 'CrossTeamSearch',
+                        label,
+                        error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+                    })
+                }
             }
             throw err
         } finally {
+            settled = true
             if (ref.current !== undefined && initPromises.get(inflightKey) === ref.current) {
                 initPromises.delete(inflightKey)
             }
         }
     })()
-    ref.current = initTask
-    initPromises.set(inflightKey, initTask)
+    if (!settled) {
+        ref.current = initTask
+        initPromises.set(inflightKey, initTask)
+    }
     return initTask
 }
 

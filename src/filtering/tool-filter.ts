@@ -249,7 +249,7 @@ export function filterTools<T extends { name: string }>(
 /** Get tool filter from environment variable. */
 export function getToolFilterFromEnv(): ToolFilterConfig | null {
     const filterString = process.env['MEMORY_JOURNAL_MCP_TOOL_FILTER']
-    if (filterString === undefined || filterString === '') {
+    if (filterString === undefined || filterString.trim() === '') {
         return null
     }
     return parseToolFilter(filterString)

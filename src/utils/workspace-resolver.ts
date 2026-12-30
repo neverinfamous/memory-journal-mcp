@@ -8,7 +8,11 @@ import {
 import { getRequestContext } from './request-context.js'
 import { buildAllowedRootsCacheKey } from './path-safety.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
-import { isForbiddenProjectKey, isRegistryDeeplyFrozen } from './workspace-registry-match.js'
+import {
+    isForbiddenProjectKey,
+    isRegistryDeeplyFrozen,
+    isUntaintedBlankString,
+} from './workspace-registry-match.js'
 import {
     findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
@@ -386,11 +390,10 @@ export function resolveAutoPruneScope(
     const trimmedWs = effDefaultWs?.trim()
     if (
         effDefaultWs !== undefined &&
-        trimmedWs !== undefined &&
-        trimmedWs !== '' &&
+        !isUntaintedBlankString(effDefaultWs) &&
         isForbiddenProjectKey(effDefaultWs)
     ) {
-        const safeWs = trimmedWs.replace(/[\p{Cc}\u2028\u2029]+/gu, '').slice(0, 64)
+        const safeWs = (trimmedWs ?? '').replace(/[\p{Cc}\u2028\u2029]+/gu, '').slice(0, 64)
         throw new ValidationError(`Invalid auto-prune defaultWorkspaceId '${safeWs}'`)
     }
     const concreteDefaultWs =

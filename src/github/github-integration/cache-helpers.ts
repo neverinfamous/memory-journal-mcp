@@ -80,32 +80,16 @@ export function isCachedGitHubReviewComments(val: unknown): val is GitHubReviewC
     return isRecordArray(val)
 }
 
-export function isCachedRepoStats(val: unknown): val is RepoStats {
-    return isRecord(val)
-}
-
 export function isCachedRepoStatsOrNull(val: unknown): val is RepoStats | null {
     return val === null || isRecord(val)
-}
-
-export function isCachedTrafficData(val: unknown): val is TrafficData {
-    return isRecord(val)
 }
 
 export function isCachedTrafficDataOrNull(val: unknown): val is TrafficData | null {
     return val === null || isRecord(val)
 }
 
-export function isCachedTrafficReferrers(val: unknown): val is TrafficReferrer[] {
-    return isRecordArray(val)
-}
-
 export function isCachedTrafficReferrersOrNull(val: unknown): val is TrafficReferrer[] | null {
     return val === null || isRecordArray(val)
-}
-
-export function isCachedPopularPaths(val: unknown): val is PopularPath[] {
-    return isRecordArray(val)
 }
 
 export function isCachedPopularPathsOrNull(val: unknown): val is PopularPath[] | null {
@@ -118,10 +102,6 @@ export function isCachedRepoInfo(val: unknown): val is RepoInfo {
 
 export function isCachedWorkflowRuns(val: unknown): val is GitHubWorkflowRun[] {
     return isRecordArray(val)
-}
-
-export function isCachedKanbanBoard(val: unknown): val is KanbanBoard {
-    return isRecord(val)
 }
 
 export function isCachedKanbanBoardOrNull(val: unknown): val is KanbanBoard | null {

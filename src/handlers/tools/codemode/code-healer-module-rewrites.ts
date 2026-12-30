@@ -9,10 +9,75 @@ import {
     replaceOutsideNonCode,
 } from './code-healer-rewrites.js'
 
+/**
+ * Rewrite `exported as local` specifiers inside an ESM named-import `{ ... }` block into
+ * object-destructuring `exported: local` syntax while leaving string literals and comments intact.
+ */
+function rewriteNamedImportAliases(specifierBlock: string): string {
+    const spans = buildNonCodeSpans(specifierBlock)
+    const isCodeAt = (idx: number): boolean => !isOffsetInNonCodeSpan(spans, idx)
+    const out: string[] = []
+    let i = 0
+    while (i < specifierBlock.length) {
+        if (!isCodeAt(i)) {
+            const span = spans.find(([s, e]) => i >= s && i < e)
+            if (span !== undefined) {
+                out.push(specifierBlock.slice(i, span[1]))
+                i = span[1]
+                continue
+            }
+        }
+        if (specifierBlock.startsWith('as', i)) {
+            const prevCh = i > 0 ? specifierBlock[i - 1] : undefined
+            const nextCh = i + 2 < specifierBlock.length ? specifierBlock[i + 2] : undefined
+            const leftBoundary = prevCh === undefined || !isCodeAt(i - 1) || !/[\w$]/.test(prevCh)
+            const rightBoundary = nextCh === undefined || !isCodeAt(i + 2) || !/[\w$]/.test(nextCh)
+            if (leftBoundary && rightBoundary) {
+                // Only rewrite when `as` sits between an exported specifier and a local alias (not `as as foo`).
+                const prevNonWs = (() => {
+                    let j = i - 1
+                    while (j >= 0) {
+                        if (!isCodeAt(j)) {
+                            const sp = spans.find(([s, e]) => j >= s && j < e)
+                            if (sp !== undefined) {
+                                const first = specifierBlock[sp[0]]
+                                const second = specifierBlock[sp[0] + 1]
+                                const isComment = first === '/' && (second === '/' || second === '*')
+                                if (!isComment) return sp[0]
+                                j = sp[0] - 1
+                                continue
+                            }
+                        }
+                        if (/\s/.test(specifierBlock[j] ?? '')) {
+                            j--
+                            continue
+                        }
+                        return j
+                    }
+                    return -1
+                })()
+                const prevChar = prevNonWs >= 0 ? specifierBlock[prevNonWs] : undefined
+                if (prevChar !== undefined && prevChar !== '{' && prevChar !== ',') {
+                    out.push(':')
+                    i += 2
+                    continue
+                }
+            }
+        }
+        out.push(specifierBlock[i] ?? '')
+        i++
+    }
+    return out.join('')
+}
+
 function mapModuleBindingReplacement(varName: string, modName: string, commentTag: string): string {
     const v = varName.trim()
     const mod = modName.toLowerCase().replace(/^node:/, '')
-    const targetVar = v.replace(/^\*\s+as\s+/, '')
+    const rawTargetVar = v.replace(/^\*\s+as\s+/, '')
+    const targetVar =
+        commentTag === 'import' && rawTargetVar.startsWith('{') && rawTargetVar.endsWith('}')
+            ? rewriteNamedImportAliases(rawTargetVar)
+            : rawTargetVar
     if (targetVar === 'mj') return `/* auto-healed ${commentTag} */`
     if (mod === 'fs' || targetVar === 'fs' || targetVar === '__safeFs') {
         const fsVal = `(typeof mj !== 'undefined' ? (mj.fs || mj) : undefined)`

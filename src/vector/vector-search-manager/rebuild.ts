@@ -397,7 +397,10 @@ export async function rebuildIndex(
     }
 
     if (totalEntries === 0) {
-        const cleanupError = !isManagerDisposed(manager) ? cleanupStaleVectorsSafely(dbAdapter) : undefined
+        if (isManagerDisposed(manager)) {
+            return { success: false, indexed: 0, failed: 0, firstError: DISPOSED_MANAGER_ERROR }
+        }
+        const cleanupError = cleanupStaleVectorsSafely(dbAdapter)
         return {
             success: cleanupError === undefined,
             indexed: 0,
