@@ -224,6 +224,7 @@ export function selectLatestBriefingEntries(
     preferNonCommit: boolean,
     deprioritizeSummaries: boolean
 ): JournalEntry[] {
+    if (entryCount <= 0) return []
     // [INVARIANT] Strip displayed `summaryIds` and older `session-summary` rows BEFORE importance
     // filtering so summaries never crowd out `Latest:` or mask the empty-candidates fallback, while
     // still applying `filterImportant` to overflow `session-summary` entries unless all candidates

@@ -174,6 +174,8 @@ function resolveExplicitRepoMapTarget(
         const mgr = context.runtime?.configManager
         const isRestricted =
             context.isRestrictedNetworkProjectSlug?.(trimmed) === true ||
+            (parsedNum !== undefined &&
+                context.isRestrictedNetworkProjectSlug?.(String(parsedNum)) === true) ||
             (mgr instanceof ConfigManager &&
                 (mgr.hasRestrictedNetworkProjectKey(trimmed) ||
                     mgr.findHiddenNetworkScopeConflict(trimmed, parsedNum) !== undefined)) ||

@@ -154,6 +154,7 @@ export function validateProjectRegistryObject(
         const validated: Record<string, ProjectRegistryEntry> = PROJECT_REGISTRY_SCHEMA.parse(safeParsed)
         const out = createNullProtoRecord<ProjectRegistryEntry>()
         const seenLowerKeys = new Map<string, string>()
+        const seenSlugKeys = new Map<string, string>()
         const seenProjectNumbers = new Map<number, string>()
         for (const key of Object.keys(validated)) {
             if (isForbiddenProjectKey(key)) {
@@ -164,7 +165,13 @@ export function validateProjectRegistryObject(
             if (keyConflict !== undefined) {
                 throw new Error(`Duplicate project registry key '${key}' conflicts with '${keyConflict}'`)
             }
+            const slugKey = lowerKey.replace(/_/g, '-')
+            const slugConflict = seenSlugKeys.get(slugKey)
+            if (slugConflict !== undefined) {
+                throw new Error(`Duplicate project registry key '${key}' conflicts with '${slugConflict}'`)
+            }
             seenLowerKeys.set(lowerKey, key)
+            seenSlugKeys.set(slugKey, key)
             const entry = validated[key]
             if (entry === undefined) continue
             if (entry.audit_profile !== undefined) {

@@ -9,6 +9,7 @@ import type { ProjectRegistryEntry } from '../types/index.js'
 import { logger } from './logger.js'
 import {
     filterRegistryForNetworkTransport,
+    mergeLiveAndDiskRegistry,
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
@@ -187,10 +188,16 @@ export class ConfigManager extends EventEmitter {
             const roots = this.state.cliEnv.registryAllowedRoots
             const isNetwork = roots !== undefined
             const bc = newConfig.briefingConfig
-            const hasExplicitRegistry = 'projectRegistry' in bc && bc.projectRegistry !== undefined
-            const candidateReg = hasExplicitRegistry
-                ? bc.projectRegistry
-                : this.currentSnapshot.visibleProjectRegistry
+            const explicitRegistry = 'projectRegistry' in bc ? bc.projectRegistry : undefined
+            const candidateReg =
+                explicitRegistry !== undefined
+                    ? this.currentSnapshot.visibleProjectRegistry !== undefined
+                        ? mergeLiveAndDiskRegistry(
+                              explicitRegistry,
+                              this.currentSnapshot.visibleProjectRegistry
+                          )
+                        : explicitRegistry
+                    : this.currentSnapshot.visibleProjectRegistry
             const filteredReg = isNetwork
                 ? filterRegistryForNetworkTransport(candidateReg, true, roots)
                 : candidateReg

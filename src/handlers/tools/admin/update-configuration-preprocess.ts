@@ -366,7 +366,7 @@ export function validateNetworkDiskScopePersistence(
     const rawDiskReg = readRegistryObject(diskConfig['projectRegistry'])
     const structuralDiskReg = filterValidDiskRegistry(rawDiskReg, undefined, true) ?? {}
     const visibleDiskReg = filterValidDiskRegistry(structuralDiskReg, config.allowedIoRoots ?? []) ?? {}
-    const hiddenDiskReg = omitRegistryEntries(structuralDiskReg, Object.keys(visibleDiskReg))
+    const hiddenDiskReg = omitRegistryEntries(structuralDiskReg, Object.keys(visibleDiskReg), [], true)
     assertNoHiddenScopeCollision(hiddenDiskReg, paired.workspaceId, paired.projectNumber)
     const wsEntry = readFileDefaultWorkspaceEntry(diskConfig)
     const diskDefaultWs =

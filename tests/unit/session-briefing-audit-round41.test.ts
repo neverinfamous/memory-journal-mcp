@@ -5,6 +5,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { extractRawPromptAuditScope } from '../../src/audit/audit-prompt-codemode-scope.js'
+import { validateProjectRegistryObject } from '../../src/cli/server-options-parsers.js'
 import { discoverDefaultConfigPath } from '../../src/cli/commands/audit-trust-env.js'
 import { queryAuditRunsFromPayload } from '../../src/cli/commands/audit-trust-query.js'
 import { parseStdinAuditTrustRequest } from '../../src/cli/commands/audit-trust-stdin.js'
@@ -18,11 +19,17 @@ import {
     handleReadResource,
     tryHandleResourceUriFallback,
 } from '../../src/handlers/tools/core/dummy-healing/mcp-fallbacks.js'
+import { selectLatestBriefingEntries } from '../../src/handlers/resources/core/briefing/context-section.js'
 import { resolveBriefingScope } from '../../src/handlers/resources/core/briefing/scope-resolver.js'
 import { readLocalCheckAsync } from '../../src/handlers/resources/core/briefing/system-section-helpers.js'
+import { buildRepoMapResourceMarkdown } from '../../src/handlers/resources/repo-map/index.js'
 import { shouldRedactNetworkProjectPaths } from '../../src/handlers/tools/admin/project-registry-merge.js'
+import { ConfigManager } from '../../src/utils/config-manager.js'
 import { deriveEffectiveConfig } from '../../src/utils/config-manager-deriver.js'
-import { createInitialConfigState } from '../../src/utils/config-manager-layers.js'
+import {
+    createInitialConfigState,
+    parseStructuralDiskRegistry,
+} from '../../src/utils/config-manager-layers.js'
 import {
     resolveReloadedCodemode,
     resolveReloadedToolFilter,
@@ -33,6 +40,7 @@ import {
     sanitizeScopeConfigForNetwork,
 } from '../../src/utils/workspace-resolver.js'
 import { ValidationError } from '../../src/types/errors.js'
+import type { JournalEntry } from '../../src/types/index.js'
 
 function createTempDir(prefix: string): string {
     return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -240,5 +248,85 @@ describe('session-briefing audit round 41 regressions', () => {
         expect(readRes.success).toBe(false)
         expect(readRes.error).not.toContain('\u001b')
         expect(readRes.error).not.toContain('x'.repeat(129))
+    })
+
+    it('ConfigManager.updateConfig validates default scope against layered registry merge', () => {
+        const mgr = new ConfigManager({
+            briefingConfig: {
+                ...DEFAULT_BRIEFING_CONFIG,
+                projectRegistry: {
+                    alpha: { path: path.resolve(os.tmpdir(), 'mj-alpha'), project_number: 1 },
+                    beta: { path: path.resolve(os.tmpdir(), 'mj-beta'), project_number: 2 },
+                },
+            },
+            rawToolFilter: undefined,
+            codemodeInternalFullAccess: false,
+            configFilePath: undefined,
+        })
+        try {
+            expect(() =>
+                mgr.updateConfig({
+                    briefingConfig: {
+                        ...DEFAULT_BRIEFING_CONFIG,
+                        projectRegistry: {
+                            alpha: { path: path.resolve(os.tmpdir(), 'mj-alpha'), project_number: 1 },
+                        },
+                        defaultWorkspaceId: 'alpha',
+                        defaultProjectNumber: 2,
+                    },
+                })
+            ).toThrow()
+        } finally {
+            mgr.close()
+        }
+    })
+
+    it('enforces slug-equivalent key uniqueness in parseStructuralDiskRegistry and validateProjectRegistryObject', () => {
+        const parsedDisk = parseStructuralDiskRegistry({
+            my_proj: { path: path.resolve(os.tmpdir(), 'p1'), project_number: 1 },
+            'my-proj': { path: path.resolve(os.tmpdir(), 'p2'), project_number: 2 },
+        })
+        expect(Object.keys(parsedDisk ?? {})).toEqual(['my_proj'])
+
+        expect(() =>
+            validateProjectRegistryObject({
+                my_proj: { path: path.resolve(os.tmpdir(), 'p1'), project_number: 1 },
+                'my-proj': { path: path.resolve(os.tmpdir(), 'p2'), project_number: 2 },
+            })
+        ).toThrow(/conflicts with/i)
+    })
+
+    it('selectLatestBriefingEntries returns [] for non-positive entryCount', () => {
+        const sample = [
+            {
+                id: 1,
+                content: 'entry',
+                entryType: 'technical_note',
+                timestamp: '2026-12-29T00:00:00.000Z',
+                isPersonal: true,
+                tags: [],
+            } as unknown as JournalEntry,
+        ]
+        expect(selectLatestBriefingEntries(sample, new Set(), (e) => e, 0, true, true)).toEqual([])
+        expect(selectLatestBriefingEntries(sample, new Set(), (e) => e, -1, true, true)).toEqual([])
+    })
+
+    it('repo-map blocks numeric #<n> targets when isRestrictedNetworkProjectSlug matches String(parsedNum)', async () => {
+        const ctx = {
+            briefingConfig: {
+                ...DEFAULT_BRIEFING_CONFIG,
+                projectRegistry: {},
+            },
+            runtime: { networkTransport: true },
+            isRestrictedNetworkProjectSlug: (slug: string) => slug === '42',
+        } as unknown as ResourceContext
+        let caught: unknown
+        try {
+            await buildRepoMapResourceMarkdown('memory://repo-map/%2342', ctx, '#42')
+        } catch (err) {
+            caught = err
+        }
+        expect(caught).toBeInstanceOf(ProtocolError)
+        expect((caught as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
     })
 })

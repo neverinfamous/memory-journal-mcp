@@ -42,8 +42,8 @@ const PROTO_KEYS = PROTOTYPE_POLLUTION_KEYS
 
 /**
  * [INVARIANT] Structural disk-registry parser: promotes positive-int legacy `id -> project_number`,
- * preserves `description` and validated `audit_profile`/`audit_matchers`, enforces case-folded key & number
- * uniqueness, and never calls `fs.lstatSync` on out-of-sandbox host paths.
+ * preserves `description` and validated `audit_profile`/`audit_matchers`, enforces case-folded &
+ * slug-normalized key and number uniqueness, and never calls `fs.lstatSync` on out-of-sandbox host paths.
  */
 export function parseStructuralDiskRegistry(
     raw: unknown
@@ -51,13 +51,15 @@ export function parseStructuralDiskRegistry(
     if (raw === undefined || raw === null || !isRecord(raw)) return undefined
     const out = createNullProtoRecord<StructuralRegistryEntry>()
     const seenLowerKeys = new Set<string>()
+    const seenSlugKeys = new Set<string>()
     const seenNums = new Set<number>()
     for (const key in raw) {
         if (!Object.hasOwn(raw, key) || PROTO_KEYS.has(key)) continue
         const trimmedKey = key.trim()
         if (trimmedKey === '' || isForbiddenProjectKey(key)) continue
         const lowerKey = trimmedKey.toLowerCase()
-        if (seenLowerKeys.has(lowerKey)) continue
+        const slugKey = lowerKey.replace(/_/g, '-')
+        if (seenLowerKeys.has(lowerKey) || seenSlugKeys.has(slugKey)) continue
         const val = raw[key]
         if (!isRecord(val)) continue
         const rawProj = val['project_number']
@@ -82,6 +84,7 @@ export function parseStructuralDiskRegistry(
             ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
         }
         seenLowerKeys.add(lowerKey)
+        seenSlugKeys.add(slugKey)
         if (projNum !== undefined) seenNums.add(projNum)
     }
     return out

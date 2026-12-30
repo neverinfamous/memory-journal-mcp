@@ -256,7 +256,7 @@ function applyScopeConfigurationUpdate(
     let persistScopeToDisk = true
     if (isNetwork) {
         if (rawRegistry !== undefined) {
-            const hiddenInMem = omitRegistryEntries(rawRegistry, Object.keys(registry ?? {}))
+            const hiddenInMem = omitRegistryEntries(rawRegistry, Object.keys(registry ?? {}), [], true)
             assertNoHiddenScopeCollision(hiddenInMem, paired.workspaceId, paired.projectNumber)
         }
         persistScopeToDisk = validateNetworkDiskScopePersistence(configManager, config, paired)
