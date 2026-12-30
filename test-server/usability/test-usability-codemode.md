@@ -20,6 +20,7 @@ Use the following tools in this test pass:
 - Try to execute MCP Prompts as if they were tools to verify that the server heals this.
 - For mutation/destructive tools, call them without expected constraints (like omitting `expected_version`) to test optimistic concurrency and explicit traps.
 - Do not try to bypass the sandbox, simply test the API surface.
+- **No-Agent-Healing & Positional Args**: Fuzz `--no-agent-healing` mode (confirming unknown group methods return `undefined` and `🛠️ AUTONOMOUS HEALING:` banners/aliases are suppressed) and positional arguments (`POSITIONAL_PARAM_MAP` single-arg coercion and conflicting positional+options rejection).
 - Note any errors, exceptions, or unexpected behavior.
 
 ## 2. Heal Phase

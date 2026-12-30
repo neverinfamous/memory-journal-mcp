@@ -14,6 +14,8 @@ import { lookupRegistryEntry, resolveCwdRegistryProjectNumber } from './session-
 export { lookupRegistryEntry }
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
+import { ValidationError } from '../../../types/errors.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
 import { resolveTopLevelScopeAliases, type TopLevelScopeAliases } from './session-alias-conflicts.js'
 import type { ExecuteCodeInput } from './payload-synthesizer.js'
@@ -408,27 +410,30 @@ function resolveSessionWorkspaceAndProjectPair(
         effectiveRegistry
     )
 
-    const resolvedContext = resolveProjectContext(
-        {
-            workspace_id:
-                rawWorkspaceInput ??
-                (!validated.hasExplicitConcreteWs ? (fallbackRepoWs ?? fallbackConfiguredWs) : undefined),
-            project_number: effectiveProjectInput,
-        },
-        context.config
-    )
-    const workspaceId = isWildcardWorkspace ? '*' : resolvedContext.workspaceId
-    if (numericProjectId !== undefined && workspaceId !== '*') {
-        pairStoredScope(
-            workspaceId,
-            numericProjectId,
-            activeProjectRegistry(effectiveRegistry, isEffectiveNetworkTransport(context.config?.runtime))
+    try {
+        const resolvedContext = resolveProjectContext(
+            {
+                workspace_id: rawWorkspaceInput ?? (!validated.hasExplicitConcreteWs ? (fallbackRepoWs ?? fallbackConfiguredWs) : undefined),
+                project_number: effectiveProjectInput,
+            },
+            context.config
         )
-    } else if (!isWildcardWorkspace && !explicitDefaultWithoutProject && resolvedContext.projectNumber !== undefined) {
-        numericProjectId = resolvedContext.projectNumber
-        projectId = resolvedContext.projectNumber
+        const workspaceId = isWildcardWorkspace ? '*' : resolvedContext.workspaceId
+        if (numericProjectId !== undefined && workspaceId !== '*') {
+            pairStoredScope(workspaceId, numericProjectId, activeProjectRegistry(effectiveRegistry, isEffectiveNetworkTransport(context.config?.runtime)))
+        } else if (!isWildcardWorkspace && !explicitDefaultWithoutProject && resolvedContext.projectNumber !== undefined) {
+            numericProjectId = resolvedContext.projectNumber
+            projectId = resolvedContext.projectNumber
+        }
+        return { projectId, numericProjectId, workspaceId, explicitProject }
+    } catch (err) {
+        if (err instanceof ValidationError) {
+            const msg = getRequestContext()?.agentHealing !== false && !err.message.startsWith('🛠️ AUTONOMOUS HEALING:')
+                ? `🛠️ AUTONOMOUS HEALING: ${err.message}` : err.message
+            throw new ValidationError(msg, { ...err.details, suggestion: "Align workspace_id with project_number, or for cross-workspace moves pass workspace_id: '*' and omit top-level project_number (pass target_workspace_id on the inner updateEntry call)." })
+        }
+        throw err
     }
-    return { projectId, numericProjectId, workspaceId, explicitProject }
 }
 
 export async function resolveCodeModeSessionContext(

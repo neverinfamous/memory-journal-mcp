@@ -138,7 +138,7 @@ function resolveGroupNamespaceProperty(
     if (cached !== undefined || resolvedCache.has(key)) return cached
 
     const resolved = computeGroupNamespaceProperty(ctx, target, key)
-    if (resolved !== undefined) {
+    if (resolved !== undefined || resolvedCache.size < 256) {
         resolvedCache.set(key, resolved)
     }
     return resolved
@@ -200,7 +200,7 @@ function computeGroupNamespaceProperty(
         if (teamMethods.includes(snakeKey)) {
             return createMethodProxyFn('team', snakeKey, resolvedKey)
         }
-        return createUnknownGroupMethodFallback(ctx, key, resolvedKey)
+        return ctx.healingEnabled ? createUnknownGroupMethodFallback(ctx, key, resolvedKey) : undefined
     }
 
     const directGroup = methodToGroup.get(snakeKey)
@@ -215,7 +215,7 @@ function computeGroupNamespaceProperty(
         return createMethodProxyFn('_topLevel', snakeKey, resolvedKey)
     }
 
-    return createUnknownGroupMethodFallback(ctx, key, resolvedKey)
+    return ctx.healingEnabled ? createUnknownGroupMethodFallback(ctx, key, resolvedKey) : undefined
 }
 
 function createGroupHelpFn(group: string, frozenMethods: readonly string[]): () => Promise<unknown> {

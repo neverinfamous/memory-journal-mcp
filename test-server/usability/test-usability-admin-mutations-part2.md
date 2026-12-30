@@ -21,6 +21,7 @@ Use the following tools in this test pass:
 - For mutation/destructive tools, call them without expected constraints (like omitting `expected_version`) to test optimistic concurrency and explicit traps.
 - Do not try to bypass the sandbox, simply test the API surface.
 - **Vector Auto-Index (`auto_index`)**: Fuzz optional `auto_index` boolean overrides (default `true`, non-boolean string/number rejection, and per-item batch `auto_index` overrides).
+- **Cross-Workspace Moves (`target_workspace_id`)**: Fuzz moving an entry across workspaces (passing source `workspace_id` + `project_number` vs. `workspace_id: '*'` + `target_workspace_id` omitting `project_number`) to verify actionable `VERSION_CONFLICT`/`VALIDATION_ERROR` guidance.
 - Note any errors, exceptions, or unexpected behavior.
 
 ## 2. Heal Phase

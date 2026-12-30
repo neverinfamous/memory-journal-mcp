@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 function checkOutOfScopeDomainChecks(standardEntries, toolMap) {
     if (!toolMap) return true
@@ -126,7 +127,7 @@ function checkCodemodeCoordinatorRanges(projectDir, codemodeEntries) {
 /**
  * Verify that `### Specific Domain Checks` sections are non-empty, that tool-group
  * domain check headings only reference tools assigned to that file in `toolMap`, that
- * `test-server/standard/tool-group-requirements.md` matches on-disk standard test files,
+ * `test-server/standard/tool-group-requirements.md` contains no duplicate entries and matches on-disk standard test files,
  * that when `toolToGroup` and `toolMap` are provided each file's declared Required Tool Groups
  * cover all groups for its assigned tools (unless `full`), and that
  * `test-server/codemode/coordinator-workflow.md` part ranges are contiguous and
@@ -157,6 +158,7 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
     const scopeOk = checkOutOfScopeDomainChecks(loadedByTrack['standard'], toolMap)
     const reqText = readFileSync(join(projectDir, 'test-server/standard/tool-group-requirements.md'), 'utf8')
     const listed = new Set()
+    const duplicateReqEntries = []
     const declaredGroupsByFile = Object.create(null)
     for (const line of reqText.split(/\r?\n/)) {
         const range = line.match(/^\|\s*`(test-[a-z0-9-]+-part)(\d+)\.md`\s*\.\.\s*`part(\d+)\.md`/)
@@ -172,6 +174,7 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
             for (const gm of (cols[2] ?? '').matchAll(/`([a-z0-9_-]+)`/g)) reqGroups.add(gm[1])
             for (let i = start; i <= end; i++) {
                 const name = `${range[1]}${i}.md`
+                if (listed.has(name)) duplicateReqEntries.push(name)
                 listed.add(name)
                 declaredGroupsByFile[name] = reqGroups
             }
@@ -180,12 +183,16 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
         const single = line.match(/^\|\s*`(test-[a-z0-9-]+\.md)`/)
         if (single) {
             const name = single[1]
+            if (listed.has(name)) duplicateReqEntries.push(name)
             listed.add(name)
             const cols = line.split('|')
             const reqGroups = new Set()
             for (const gm of (cols[2] ?? '').matchAll(/`([a-z0-9_-]+)`/g)) reqGroups.add(gm[1])
             declaredGroupsByFile[name] = reqGroups
         }
+    }
+    if (duplicateReqEntries.length > 0) {
+        console.error('Duplicate entries in tool-group-requirements.md:', duplicateReqEntries)
     }
     const disk = new Set(loadedByTrack['standard'].map((e) => e.file))
     const missingInReq = [...disk].filter((f) => !listed.has(f)).sort()
@@ -224,9 +231,35 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
     return (
         emptyChecks.length === 0 &&
         scopeOk &&
+        duplicateReqEntries.length === 0 &&
         missingInReq.length === 0 &&
         extraInReq.length === 0 &&
         groupCoverageMismatches.length === 0 &&
         coordOk
     )
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    const scriptDir = dirname(fileURLToPath(import.meta.url))
+    const projectDir = join(scriptDir, '..', '..')
+    const toolMapData = JSON.parse(readFileSync(join(scriptDir, 'tool-map.json'), 'utf8'))
+    const toolConstantsSrc = readFileSync(join(projectDir, 'src/filtering/tool-constants.ts'), 'utf8')
+    const groupBlockMatch = toolConstantsSrc.match(/export const TOOL_GROUPS = \{([\s\S]*?)\} satisfies/)
+    if (!groupBlockMatch?.[1]) {
+        console.error('Failed to parse TOOL_GROUPS from src/filtering/tool-constants.ts')
+        process.exit(1)
+    }
+    const groupBlockClean = groupBlockMatch[1]
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/[^\r\n]*/g, '')
+    const toolToGroup = new Map()
+    for (const groupMatch of groupBlockClean.matchAll(/(\w+):\s*\[([\s\S]*?)\]/g)) {
+        const groupName = groupMatch[1]
+        for (const toolMatch of groupMatch[2].matchAll(/'([a-z0-9_-]+)'/g)) {
+            toolToGroup.set(toolMatch[1], groupName)
+        }
+    }
+    const ok = checkEmptyDomainChecksAndReqParity(projectDir, undefined, toolMapData.toolMap, toolToGroup)
+    if (!ok) process.exit(1)
+    console.log('Domain checks and requirements parity OK.')
 }

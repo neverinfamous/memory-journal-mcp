@@ -209,6 +209,24 @@ export function standardizeUsabilityPrompts(ctx) {
         `- **Model Provenance (\`model\` / \`latest_model\`)**: Fuzz optional \`model\` provenance on \`record_audit_run\` (length/control-char bounds, \`"<model>"\` and \`"<model> (<effort>)"\` formats) and verify \`by_audit_kind.*.latest_model\` surfaces on \`get_audit_trust\`.${eol}- Note any errors, exceptions, or unexpected behavior.`
       );
     }
+    if (
+      file === 'test-usability-codemode.md' &&
+      !updatedContent.includes('**No-Agent-Healing & Positional Args**')
+    ) {
+      updatedContent = updatedContent.replace(
+        '- Note any errors, exceptions, or unexpected behavior.',
+        `- **No-Agent-Healing & Positional Args**: Fuzz \`--no-agent-healing\` mode (confirming unknown group methods return \`undefined\` and \`🛠️ AUTONOMOUS HEALING:\` banners/aliases are suppressed) and positional arguments (\`POSITIONAL_PARAM_MAP\` single-arg coercion and conflicting positional+options rejection).${eol}- Note any errors, exceptions, or unexpected behavior.`
+      );
+    }
+    if (
+      file === 'test-usability-admin-mutations-part2.md' &&
+      !updatedContent.includes('**Cross-Workspace Moves (`target_workspace_id`)**')
+    ) {
+      updatedContent = updatedContent.replace(
+        '- Note any errors, exceptions, or unexpected behavior.',
+        `- **Cross-Workspace Moves (\`target_workspace_id\`)**: Fuzz moving an entry across workspaces (passing source \`workspace_id\` + \`project_number\` vs. \`workspace_id: '*'\` + \`target_workspace_id\` omitting \`project_number\`) to verify actionable \`VERSION_CONFLICT\`/\`VALIDATION_ERROR\` guidance.${eol}- Note any errors, exceptions, or unexpected behavior.`
+      );
+    }
 
     updatedContent = syncUsabilityVerificationBlock(ctx, updatedContent, file, eol);
     updatedContent = applySharedProjectParamFixes(updatedContent);

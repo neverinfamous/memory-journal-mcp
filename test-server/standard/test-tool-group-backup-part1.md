@@ -25,7 +25,7 @@
 
 | Tool              | Domain Error Test                           | Zod Empty Param (`{}`)       | Zod Type Mismatch   |
 | ----------------- | ------------------------------------------- | ---------------------------- | ------------------- |
-| `backup_journal`  | `name: "../../etc/passwd"` (Path traversal) | Success (Timestamp default)  | N/A                 |
+| `backup_journal`  | `name: "../../etc/passwd"` (Path traversal) | Success (Timestamp default)  | `name: 123`, `unknown_key: true` |
 | `list_backups`    | `unknown_key_xyz: 123` (`VALIDATION_ERROR`) | Success (all backups listed) | `unknown_key: true` |
 
 ### Specific Domain Checks

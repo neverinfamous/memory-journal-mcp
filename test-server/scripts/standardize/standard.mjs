@@ -120,6 +120,10 @@ export function standardizeStandardPrompts(ctx) {
       fixedContent = fixedContent.replace(/^- Duplicate detection triggers reliably\.\r?\n/gm, '');
     } else if (file === 'test-tool-group-backup-part1.md') {
       fixedContent = fixedContent.replace(
+        '| `backup_journal`  | `name: "../../etc/passwd"` (Path traversal) | Success (Timestamp default)  | N/A                 |',
+        '| `backup_journal`  | `name: "../../etc/passwd"` (Path traversal) | Success (Timestamp default)  | `name: 123`, `unknown_key: true` |'
+      );
+      fixedContent = fixedContent.replace(
         '| `list_backups`    | N/A                                         | N/A                          | N/A                 |',
         '| `list_backups`    | `unknown_key_xyz: 123` (`VALIDATION_ERROR`) | Success (all backups listed) | `unknown_key: true` |'
       );

@@ -216,9 +216,11 @@ function checkDispatcherModeBlock(
         }
     }
     if (readonlyOverride === true && tool.annotations?.readOnlyHint !== true) {
+        const healing = sessionContext.config?.agentHealing !== false && getRequestContext()?.agentHealing !== false
+        const prefix = healing ? '🛠️ AUTONOMOUS HEALING: ' : ''
         return {
             success: false,
-            error: `🛠️ AUTONOMOUS HEALING: Operation '${tool.name}' is blocked in readonly mode. Read operations only.`,
+            error: `${prefix}Operation '${tool.name}' is blocked in readonly mode. Read operations only.`,
             code: 'PERMISSION_DENIED',
             category: 'authorization',
             recoverable: true,

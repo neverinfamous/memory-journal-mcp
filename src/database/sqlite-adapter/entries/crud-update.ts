@@ -13,6 +13,7 @@ import { insertAnchors } from './anchors.js'
 import { snapshotAndEvictRevisions } from './revisions.js'
 import { guardEntryTypeWrite } from './entry-type-guard.js'
 import { runImmediateWriteTx } from '../row-helpers.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 
 interface UpdateEntryStmts {
     selectBySql: Map<string, Statement<unknown[], ExistingEntryRow>>
@@ -222,8 +223,9 @@ function buildUpdateSets(
             isRegTarget
         )
         if (callerWorkspace !== '*' && !sameWorkspace) {
+            const prefix = getRequestContext()?.agentHealing !== false ? '🛠️ AUTONOMOUS HEALING: ' : ''
             throw new ConflictError(
-                `🛠️ AUTONOMOUS HEALING: Cannot move entry ${String(id)} to workspace '${input.targetWorkspaceId}' from '${callerWorkspace}'. Moving an entry to another workspace requires workspaceId = '*' (call update_entry with workspace_id: '*' and target_workspace_id, omitting project_number for registered destinations; in mj_execute_code omit top-level project_number when moving across projects).`,
+                `${prefix}Cannot move entry ${String(id)} to workspace '${input.targetWorkspaceId}' from '${callerWorkspace}'. Moving an entry to another workspace requires workspaceId = '*' (call update_entry with workspace_id: '*' and target_workspace_id, omitting project_number for registered destinations; in mj_execute_code omit top-level project_number when moving across projects).`,
                 { id: existing.id, version: existing.version, workspaceId: existing.workspaceId }
             )
         }
