@@ -523,6 +523,15 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
         expect(
             deepCamelToSnake({ audited_at: '2026-01-01T00:00:00Z', auditedAt: '2026-01-02T00:00:00Z' })
         ).toEqual({ audited_at: '2026-01-01T00:00:00Z', auditedAt: '2026-01-02T00:00:00Z' })
+        expect(deepCamelToSnake({ id: 1, Id: 2 })).toEqual({ id: 1, Id: 2 })
+        expect(deepCamelToSnake({ Id: 2, id: 1 })).toEqual({ id: 1, Id: 2 })
+        expect(deepCamelToSnake({ Id: 2, ID: 3 })).toEqual({ id: 2, Id: 3 })
+        expect(deepCamelToSnake({ ids: [1], Ids: [2] })).toEqual({ ids: [1], Ids: [2] })
+        expect(deepCamelToSnake({ updates: [{ id: 1, Id: 2 }] })).toEqual({
+            updates: [{ id: 1, Id: 2 }],
+        })
+        expect(deepCamelToSnake({ id: 1, Id: 1 })).toEqual({ id: 1 })
+        expect(deepCamelToSnake({ ids: [1, 2], Ids: [1, 2] })).toEqual({ ids: [1, 2] })
 
         // Backups
         const bk1 = applyArgInterceptions('backup_journal', [{ description: 'daily' }])

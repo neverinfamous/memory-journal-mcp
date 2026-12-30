@@ -57,6 +57,7 @@ import {
     setActiveProjectRegistry,
 } from '../../src/codemode/worker/registry-state.js'
 import { healAgentHallucinations, healSearchPayload } from '../../src/handlers/tools/schemas/hallucination-healer.js'
+import { createContextNamespaceProxy } from '../../src/codemode/proxy-namespaces.js'
 import * as workspaceResolver from '../../src/utils/workspace-resolver.js'
 import { parseAuditLine } from '../../src/audit/audit-line-parser.js'
 import { MAX_AUDIT_LINE_BYTES, serializeBoundedAuditEntry } from '../../src/audit/audit-entry-serializer.js'
@@ -1151,6 +1152,24 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
                 GetRecentEntriesSchema.safeParse({ limit: 5, include_team: false })
             )
             expect(strictResult.success).toBe(false)
+        })
+
+        it('dynamic-audit: createContextNamespaceProxy resolves PascalCase and acronym keys via toSnakeCaseKey', async () => {
+            const { contextProxy, getContextRpc } = createContextNamespaceProxy(
+                { workspace_id: 'memory-journal-mcp', project_number: 5, session_id: 'sess-1' },
+                false
+            )
+            expect(await getContextRpc('WorkspaceId')).toBe('memory-journal-mcp')
+            expect(await getContextRpc('workspaceID')).toBe('memory-journal-mcp')
+            expect(await getContextRpc('ProjectNumber')).toBe(5)
+            const missing = (await getContextRpc('nonExistentKey')) as Record<string, unknown>
+            expect(missing['success']).toBe(false)
+            expect(missing['code']).toBe('RESOURCE_NOT_FOUND')
+            const rec = contextProxy as Record<string, unknown>
+            expect(rec['constructor']).toBeUndefined()
+            expect(rec['prototype']).toBeUndefined()
+            expect('constructor' in contextProxy).toBe(false)
+            expect('__proto__' in contextProxy).toBe(false)
         })
     })
 })

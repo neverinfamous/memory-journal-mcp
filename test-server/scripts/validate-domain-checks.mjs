@@ -78,7 +78,8 @@ function checkCodemodeCoordinatorRanges(projectDir, codemodeEntries) {
         const queueItemRe = /^\d+\.\s+`(test-[a-z0-9-]+\.md)`/gm
         let itemMatch
         while ((itemMatch = queueItemRe.exec(partText)) !== null) {
-            partFiles.add(itemMatch[1])
+            if (partFiles.has(itemMatch[1])) duplicates.push(`${partFile}: ${itemMatch[1]}`)
+            else partFiles.add(itemMatch[1])
         }
         for (const f of partFiles) {
             if (seen.has(f)) duplicates.push(`${partFile}: ${f}`)
@@ -95,6 +96,14 @@ function checkCodemodeCoordinatorRanges(projectDir, codemodeEntries) {
     }
     if (duplicates.length > 0) {
         console.error('Duplicate test-*.md entries across codemode coordinator parts:', duplicates)
+        ok = false
+    }
+    const linkedPartFiles = new Set(ranges.map((r) => r.partFile))
+    const unlinkedParts = readdirSync(join(projectDir, 'test-server/codemode'))
+        .filter((f) => /^coordinator-workflow-part-\d+\.md$/.test(f) && !linkedPartFiles.has(f))
+        .sort()
+    if (unlinkedParts.length > 0) {
+        console.error('Unlinked codemode coordinator-workflow-part-*.md files:', unlinkedParts)
         ok = false
     }
     const disk = new Set(codemodeEntries.map((e) => e.file))
@@ -118,7 +127,9 @@ function checkCodemodeCoordinatorRanges(projectDir, codemodeEntries) {
  * Verify that `### Specific Domain Checks` sections are non-empty, that tool-group
  * domain check headings only reference tools assigned to that file in `toolMap`, that
  * `test-server/standard/tool-group-requirements.md` matches on-disk standard test files,
- * and that `test-server/codemode/coordinator-workflow.md` part ranges are contiguous and
+ * that when `toolToGroup` and `toolMap` are provided each file's declared Required Tool Groups
+ * cover all groups for its assigned tools (unless `full`), and that
+ * `test-server/codemode/coordinator-workflow.md` part ranges are contiguous and
  * match on-disk codemode test files (via `checkCodemodeCoordinatorRanges`).
  * Accepts an optional preloaded `trackFiles` map (`track -> [{ file, content }]`) to avoid redundant disk reads.
  */
