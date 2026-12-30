@@ -225,7 +225,7 @@ function buildUpdateSets(
         if (callerWorkspace !== '*' && !sameWorkspace) {
             const prefix = getRequestContext()?.agentHealing !== false ? '🛠️ AUTONOMOUS HEALING: ' : ''
             throw new ConflictError(
-                `${prefix}Cannot move entry ${String(id)} to workspace '${input.targetWorkspaceId}' from '${callerWorkspace}'. Moving an entry to another workspace requires workspaceId = '*' (call update_entry with workspace_id: '*' and target_workspace_id, omitting project_number for registered destinations; in mj_execute_code omit top-level project_number when moving across projects).`,
+                `${prefix}Cannot move entry ${String(id)} to workspace '${input.targetWorkspaceId}' from '${callerWorkspace}'. Moving an entry to another workspace requires workspaceId = '*' (call update_entry with workspace_id: '*' and target_workspace_id, omitting project_number for registered destinations; in mj_execute_code omit top-level project_number and pass workspace_id: '*' on the inner updateEntry call).`,
                 { id: existing.id, version: existing.version, workspaceId: existing.workspaceId }
             )
         }

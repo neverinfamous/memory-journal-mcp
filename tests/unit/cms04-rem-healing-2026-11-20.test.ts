@@ -285,6 +285,9 @@ describe('CMS-04 REM Healing (2026-11-20)', () => {
             expect(nonWildcardMove['success']).toBe(false)
             expect(String(nonWildcardMove['error'])).toContain('🛠️ AUTONOMOUS HEALING:')
             expect(String(nonWildcardMove['error'])).toContain("Moving an entry to another workspace requires workspaceId = '*'")
+            expect(String(nonWildcardMove['error'])).toContain(
+                "omit top-level project_number and pass workspace_id: '*' on the inner updateEntry call"
+            )
 
             // Global Code Mode dispatcher (workspaceId: '*', projectId: undefined) moves owned1 cleanly when project_number is omitted
             const ctx: ToolContext = { db, config: cfg }
