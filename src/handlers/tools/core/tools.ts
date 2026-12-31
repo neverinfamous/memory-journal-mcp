@@ -106,6 +106,7 @@ async function executeCreateEntry(
     const input = CreateEntrySchema.parse(paramsToParse)
     const scope = resolveCreateEntryScope(input, context.config)
     if ('errorResponse' in scope) return scope.errorResponse
+    // [INVARIANT] Validate link_entries/relationships filter permissions before db.createEntry so --tool-filter denials reject before persisting an unlinked entry.
     if ((input.relationships !== undefined && input.relationships.length > 0) || input.auto_link === true) {
         assertCanonicalFallbackToolAllowed('link_entries', 'relationships', context, false)
     }

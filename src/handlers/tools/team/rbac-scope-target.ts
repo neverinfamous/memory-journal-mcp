@@ -167,6 +167,7 @@ function resolveWorkspaceFromContainers(
     }
 }
 
+// [INVARIANT] Scan destination (target_workspace_id) and unmerged alias keys separately so conflicting multi-workspace payloads cannot hide behind a primary workspace_id.
 function collectUnmergedAliasWorkspaces(
     containers: Record<string, unknown>[],
     config: ToolContext['config'],
@@ -337,7 +338,7 @@ export function extractTargetWorkspaceId(
 
 /**
  * Collects additional destination, nested-container, conflicting alias, or batch-item
- * workspace IDs so callers such as `enforceTeamToolRbac` can check every workspace referenced in a payload.
+ * workspace IDs beyond `primaryWs` so callers can check every workspace referenced in a payload (see `collectAllTargetWorkspaces` for `enforceTeamToolRbac`).
  */
 export function collectExtraTargetWorkspaces(
     params: unknown,

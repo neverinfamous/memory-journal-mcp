@@ -147,6 +147,7 @@ export function convertLogseq(
     let openFence: { marker: string; minLen: number } | undefined
     for (const rawLine of normalizedBody.split('\n')) {
         const line = rawLine ?? ''
+        // [INVARIANT] Use line.trimStart() instead of transformOutsideCodeFences because Logseq outliner code fences are frequently indented >= 4 spaces or tabs under nested bullets (which CommonMark's 0-3 space rule would skip).
         const trimmedLine = line.trimStart()
         if (openFence !== undefined) {
             if (isClosingCodeFence(trimmedLine, openFence.marker, openFence.minLen)) {

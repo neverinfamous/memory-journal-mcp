@@ -196,6 +196,7 @@ export async function prefetchBatchCommitFiles(
         for (const outcome of outcomes) {
             if (outcome.status !== 'fulfilled') continue
             for (const shaLower of outcome.value.attemptedShas) {
+                // [INVARIANT] Store [] (never omit) for attempted/empty SHAs so collectPrefetchedAnchors treats them as cache hits instead of re-spawning git show per entry.
                 result.set(
                     `${outcome.value.repoPath}\0${shaLower}`,
                     outcome.value.filesBySha.get(shaLower) ?? []

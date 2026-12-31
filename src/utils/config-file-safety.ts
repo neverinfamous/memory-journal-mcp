@@ -14,6 +14,10 @@ export const MAX_CLI_PATH_LENGTH = 4096
 const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
 const WIN_NT_OBJ_PREFIX_RE = /^[\\/]\?\?[\\/]/
 
+/**
+ * [BOUNDARY] Callers must pass raw CLI/env path strings prior to `.trim()` and exempt
+ * non-filesystem sentinel literals (such as `':memory:'` or `'stderr'`) beforehand.
+ */
 export function isSafeCliPath(p: string): boolean {
     return (
         p.length > 0 &&

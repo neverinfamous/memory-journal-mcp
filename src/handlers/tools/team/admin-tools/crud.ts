@@ -286,6 +286,9 @@ function executeTeamDeleteEntry(
             recoverable: true,
         }
     }
+    const denied = checkSingleTeamOwnership(teamDb, context, entry_id, 'delete', wsId)
+    if (denied !== null) return denied
+
     if (expected_version !== undefined && existing.version !== expected_version) {
         return {
             success: false,
@@ -296,9 +299,6 @@ function executeTeamDeleteEntry(
             recoverable: true,
         }
     }
-
-    const denied = checkSingleTeamOwnership(teamDb, context, entry_id, 'delete', wsId)
-    if (denied !== null) return denied
 
     const deleted = teamDb.deleteEntry(entry_id, false, wsId)
     if (!deleted.success) {

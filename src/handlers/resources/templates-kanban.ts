@@ -50,6 +50,7 @@ function validateKanbanTargetScope(
     const directKey = registry !== undefined ? findCanonicalRegistryKey(targetRepo, registry) : undefined
     let scopeWorkspace = directKey ?? targetRepo
     if (registry !== undefined && directKey === undefined) {
+        // [BOUNDARY] Map owner/repo slugs to registered short keys so pairStoredScope enforces project_number isolation, and cap reflected slug length in error messages.
         const slashParts = targetRepo.split('/')
         const ownerPart = slashParts[0]
         const repoPart = slashParts[1]

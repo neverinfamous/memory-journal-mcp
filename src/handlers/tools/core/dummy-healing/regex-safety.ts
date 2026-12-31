@@ -154,6 +154,7 @@ function isSimpleNonWhitespaceClass(token: string): boolean {
 
 function areAtomsProvablyDisjoint(a: string, b: string): boolean {
     if (isUniversalWildcardAtom(a) || isUniversalWildcardAtom(b)) return false
+    // [INVARIANT] Fold ASCII letters to lowercase because directory-search.ts may compile patterns with the 'i' flag; non-provable atom pairs fail closed (false).
     const aNorm = /^[A-Za-z]$/.test(a) ? a.toLowerCase() : a
     const bNorm = /^[A-Za-z]$/.test(b) ? b.toLowerCase() : b
     if (aNorm === bNorm) return false

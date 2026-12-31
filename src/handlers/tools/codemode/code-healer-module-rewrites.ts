@@ -187,7 +187,10 @@ function hasLocalToolsBinding(src: string, getSpans: () => readonly NonCodeSpan[
     return false
 }
 
-/** Rewrite ESM/CommonJS module statements and global `tools.` references outside string literals and comments into `mj` bindings. */
+/**
+ * Rewrite ESM/CommonJS module statements and global `tools.` references outside string literals and comments into `mj` bindings.
+ * [INVARIANT] Step order is load-bearing: wrap `export default function` IIFEs before stripping bare `export default`, rewrite assigned `import`/`require` bindings before stripping bare-package statements, guard `tools.` with `!hasLocalToolsBinding`, and invalidate cached `spans` via `applyStep` after every mutation.
+ */
 export function rewriteModuleImportsAndExports(src: string): string {
     let executionCode = src
     let spans: readonly NonCodeSpan[] | undefined

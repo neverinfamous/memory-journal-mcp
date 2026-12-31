@@ -58,6 +58,7 @@ async function executeGitHubContext(
         input.repo !== undefined ||
         input.workspace_id !== undefined ||
         input.project_number !== undefined
+    // [BOUNDARY] Unscoped stdio calls fall back to local git context via context.github; fail closed for caller-scoped, VALIDATION_ERROR, or network-transport requests.
     if ('error' in resolved) {
         if (
             callerScoped ||

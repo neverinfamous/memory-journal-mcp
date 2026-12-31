@@ -10,8 +10,8 @@ const UNSCOPED_WORKFLOW_AND_SIGNIFICANT_INDEXES_SQL = `
 `
 
 /**
- * [INTENT] Add partial unscoped (`workspace_id = '*'`) covering recency indexes for
- * `getWorkflowActionEntries` and `getSignificantEntries` so digest queries avoid sorting
+ * [INTENT] Add partial unscoped (`workspace_id = '*'`) partial recency indexes for
+ * `getWorkflowActionEntries` and `getSignificantEntries` so digest queries avoid scanning
  * all active rows via `idx_memory_journal_recent` when matching workflow/significant rows are sparse.
  */
 export const Migration033AddUnscopedWorkflowAndSignificantIndexes: Migration = {

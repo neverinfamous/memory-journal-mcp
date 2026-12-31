@@ -251,6 +251,7 @@ function createCodemodeBundle(
     const filterConfig = context.config?.filterConfig
     const filtered = buildFilteredTools(sessionContext, context, readonlyRequested)
     const contextualDispatcher = createContextualSecureDispatcher(filtered.tools)
+    // [INVARIANT] Cached bundles are reused across invocations via cachedCodemodeBundles; registry and progress callbacks must read getCodemodeInvocationState() lazily per call to avoid freezing or leaking stale request state.
     const journalApi = createJournalApi(
         filtered.tools,
         contextualDispatcher,

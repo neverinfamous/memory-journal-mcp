@@ -205,6 +205,7 @@ import {
     type SyncBriefingCache,
 } from './register-tools-sync.js'
 
+// [INVARIANT] call-interceptor.ts attaches pre-check/healing markers to the request extra object before SDK inputSchema preprocessing may clone args, so markers must be bridged onto toolArgs (along with SDK_PREPROCESSED_ARGS and markValidatedToolInput) prior to callTool.
 function prepareToolArgsWithMarkers(
     args: unknown,
     hasInputSchema: boolean,

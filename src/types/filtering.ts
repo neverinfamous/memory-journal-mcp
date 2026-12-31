@@ -42,7 +42,8 @@ export interface ToolFilterRule {
 }
 
 /**
- * Parsed tool filter configuration
+ * Parsed tool filter configuration.
+ * [INVARIANT] Instances returned by `parseToolFilter()` must be treated as immutable (`rules` and `enabledTools` must not be mutated in place) because downstream `WeakMap` caches key on object and shallow field identity.
  */
 export interface ToolFilterConfig {
     /** Original filter string */

@@ -78,6 +78,7 @@ function calculateStaleness(
 ): 'active' | 'recent' | 'stale' | 'inactive' {
     if (!lastEntryDateStr) return 'inactive'
 
+    // [INVARIANT] SQLite space-separated timestamps are UTC without an offset; append 'Z' so Date parsing does not treat them as local time.
     const normalizedDateStr = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(
         lastEntryDateStr.trim()
     )

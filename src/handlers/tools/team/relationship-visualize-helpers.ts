@@ -241,6 +241,7 @@ function collectTeamVisualizeEntryIds(
     let wsId = initialWsId
     if (entryId !== undefined) {
         const fromEntry = teamDb.getEntryById(entryId, wsId)
+        // [BOUNDARY] Pin wildcard '*' to the root entry's workspace so BFS neighborhood traversal never crosses tenant boundaries.
         if (fromEntry?.workspaceId !== undefined && wsId === '*') {
             wsId = fromEntry.workspaceId
         }

@@ -10,6 +10,8 @@
  * handles syntax errors.  Edge-case misfires are safe — they either
  * produce a benign `return` of the last expression or leave the code
  * unchanged (returning `undefined`, the previous behavior).
+ *
+ * [BOUNDARY] Worker-thread safe (imports only ./security-stripper.js; bundled into dist/worker-script.js).
  */
 
 import {

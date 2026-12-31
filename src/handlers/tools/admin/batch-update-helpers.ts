@@ -2,12 +2,14 @@ import type { z } from 'zod'
 import type { ToolContext } from '../../../types/index.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { resolveProjectContext } from '../../../utils/workspace-resolver.js'
+import { activeProjectRegistry } from '../../../utils/write-scope.js'
 import { collectIndexWorkspaces, indexBatchEntries } from '../batch-indexing.js'
 import { resolveWriteWorkspaceId } from '../write-workspace.js'
 import { healExistingSessionSummaryUpdateContent } from '../schemas.js'
 import { findWildcardProjectMismatches, inheritBatchProjectNumber } from './batch-vector-helpers.js'
 import { canonicalTargetWorkspace } from './core-tools.js'
 import { BatchUpdateEntriesSchema } from './schemas.js'
+import { sameMoveWorkspace } from './update-scope-helpers.js'
 
 type BatchUpdateInput = z.infer<typeof BatchUpdateEntriesSchema>
 type BatchUpdateItem = BatchUpdateInput['updates'][number]
@@ -66,6 +68,23 @@ function resolveBatchUpdateItemScope(
     }
 
     if (targetWorkspaceId !== undefined) {
+        let resolvedWs: string
+        const existingWs = lookupEntryWorkspace()
+        if (explicitWs === '*') {
+            resolvedWs = '*'
+        } else if (explicitWs !== undefined) {
+            resolvedWs = resolveWriteWorkspaceId(explicitWs, undefined, config)
+        } else {
+            resolvedWs = existingWs ?? targetWorkspaceId
+        }
+        const registry = activeProjectRegistry(config?.projectRegistry, config)
+        if (
+            explicitWs !== '*' &&
+            existingWs !== undefined &&
+            !sameMoveWorkspace(targetWorkspaceId, existingWs, registry)
+        ) {
+            return { resolvedWs, projectNumberForUpdate: u.project_number, targetWorkspaceId }
+        }
         const targetResolved = resolveProjectContextCached(
             scopeCache,
             {
@@ -76,14 +95,6 @@ function resolveBatchUpdateItemScope(
         )
         const projectNumberForUpdate =
             u.project_number === null ? null : (targetResolved.projectNumber ?? null)
-        let resolvedWs: string
-        if (explicitWs === '*') {
-            resolvedWs = '*'
-        } else if (explicitWs !== undefined) {
-            resolvedWs = resolveWriteWorkspaceId(explicitWs, undefined, config)
-        } else {
-            resolvedWs = lookupEntryWorkspace() ?? targetWorkspaceId
-        }
         return { resolvedWs, projectNumberForUpdate, targetWorkspaceId }
     }
 

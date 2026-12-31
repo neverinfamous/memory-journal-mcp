@@ -62,6 +62,7 @@ function getMemoryRootPrefixes(): ReadonlySet<string> {
 // [SIDE-EFFECT] Registers dynamic memory:// root prefixes and dummy resource tool names with audit-file-helpers.ts at load time.
 registerDynamicMemoryUriRoots(getMemoryRootPrefixes, DUMMY_RESOURCE_TOOL_NAMES)
 
+// [BOUNDARY] Keep DUMMY_URI_CANDIDATE_KEYS precedence, blank-trimming, and ServerName/server_name skip logic synchronized with extractPrimaryResourceFallbackUri in src/audit/audit-filter-helpers.ts so pre-audit OAuth/scope checks cannot desync from handleReadResource.
 export function extractUriFromArgs(args: Record<string, unknown>): string | undefined {
     let uri: string | undefined
     for (const key of DUMMY_URI_CANDIDATE_KEYS) {

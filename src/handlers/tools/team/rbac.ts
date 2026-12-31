@@ -266,6 +266,7 @@ export function enforceTeamToolRbac(
         return
     }
     const workspaces = collectAllTargetWorkspaces(params, config)
+    // [INVARIANT] Direct team_members records are global across workspaces; only alias-based resolution depends on targetWs (trailing (true, true) skips redundant active/member queries).
     if (workspaces.length > 1 && typeof teamDb.getTeamMember === 'function') {
         const directMember = teamDb.getTeamMember(author)
         if (directMember !== null && directMember !== undefined) {

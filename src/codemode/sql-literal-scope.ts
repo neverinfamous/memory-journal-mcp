@@ -18,6 +18,7 @@ export function isSingleSqlStringLiteral(raw: string): boolean {
     return SINGLE_SQL_STRING_LITERAL_RE.test(raw.trim())
 }
 
+/** [INVARIANT] `nextIndex` points to the last consumed character (callers must advance past it via `for`-loop `i++` rather than re-reading `nextIndex`). */
 export function advanceQuotedChar(sql: string, i: number, quote: string): { nextIndex: number; closed: boolean } {
     const ch = sql[i] ?? ''
     if (ch === '\\' && i + 1 < sql.length) {

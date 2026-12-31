@@ -125,6 +125,7 @@ async function assertSafeGitTargetDirectoryAsync(
         await assertSafeDirectoryPathAsync(target, allowedRoots)
         return await pathExistsAsync(target)
     } catch (err: unknown) {
+        // [INVARIANT] Let bare unregistered workspace names (e.g. 'test-ws') fall through to ValidationError when server cwd is outside allowedRoots, while path-like traversals, encodings, ADS colons, and Windows device names still fail closed.
         if (
             !isPathLikeGitTarget(target) &&
             err instanceof PathTraversalError &&

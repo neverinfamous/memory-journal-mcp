@@ -47,6 +47,7 @@ import {
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 
+/** [BOUNDARY] Propagates progress, one-way `agentHealing: false`, and a `hasProjectRegistry: true` tombstone (even when `effectiveReg` is undefined under network transport) so downstream ALS consumers cannot fall back to unsuppressed config. */
 export function runWithProgressContext(
     runTool: () => Promise<unknown>,
     config: ToolHandlerConfig,

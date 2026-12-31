@@ -307,6 +307,7 @@ function upsertParsedFile(
     }
 }
 
+// [INVARIANT] Three-phase write order: creates/unbatched updates populate idRemap first, applyBatchImportUpdates flushes queued updates next, and applyImportedRelationshipBatch runs last so cross-file and forward mj_id links resolve against the full idRemap.
 function runImportWriteTransaction(
     files: ParsedFile[],
     db: IDatabaseAdapter,
@@ -407,6 +408,7 @@ export async function processImportBatch(
 
     const vectorQueue: ImportedVectorItem[] = []
 
+    // [BOUNDARY] DB writes and relationship links run atomically inside executeInTransaction; indexImportedEntries runs post-commit so async vector errors record in result.errors without reverting persisted SQLite rows.
     db.executeInTransaction(() => {
         const prefetchedById = prefetchImportedEntriesById(db, files)
         const batchAuthorCache = createImportBatchAuthorCache(db, files, options)
