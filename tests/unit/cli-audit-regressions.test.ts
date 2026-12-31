@@ -235,6 +235,44 @@ describe('CLI Audit Regressions & Static Invariants', () => {
         ).toThrow('Duplicate project registry key')
     })
 
+    it('rejects whitespace-padded forbidden workspaceId in resolveStagedAuditTrustInProcess', async () => {
+        const tmpRoot = path.join(os.tmpdir(), `mj-cli-proto-${crypto.randomUUID()}`)
+        const cfgDir = path.join(tmpRoot, 'cfg')
+        const cwdDir = path.join(tmpRoot, 'cwd')
+        fs.mkdirSync(cfgDir, { recursive: true })
+        fs.mkdirSync(cwdDir, { recursive: true })
+        const cfgFile = path.join(cfgDir, 'config.json')
+        const testDb = path.join(cwdDir, 'proto.db')
+        fs.writeFileSync(cfgFile, JSON.stringify({ db: testDb }), 'utf-8')
+        try {
+            const db = new DatabaseAdapter(testDb)
+            try {
+                await db.initialize()
+            } finally {
+                db.close()
+            }
+            const result = await resolveStagedAuditTrustInProcess(
+                {
+                    cwd: cwdDir,
+                    configPath: cfgFile,
+                    workspaceId: ' __proto__ ',
+                    stagedPaths: [],
+                },
+                {
+                    ...process.env,
+                    DB_ENCRYPTION_KEY: '',
+                    MJ_DB_ENCRYPTION_KEY: '',
+                    PROJECT_REGISTRY: '{}',
+                }
+            )
+            expect(result.mode).toBe('fallback')
+            expect(result.trustScore).toBe(0.25)
+            expect(result.criticalBlocker).toBe(false)
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
     it('L2: resolveStagedAuditTrustInProcess anchors relative DB_PATH to cwd when equal to config db', async () => {
         const tmpRoot = path.join(os.tmpdir(), `mj-cli-l2-${crypto.randomUUID()}`)
         const cfgDir = path.join(tmpRoot, 'cfg')

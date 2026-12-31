@@ -104,7 +104,7 @@ export function resolveTargetRepoGithub(
         return {
             data: injectTokenEstimate({
                 error: 'GitHub integration not available',
-                hint: `Workspace '${registryKey}' has no local repository path configured.`,
+                hint: `Workspace '${fenceNonCanonicalRefOrKey(registryKey)}' has no local repository path configured.`,
             }),
             annotations: { lastModified },
         }
@@ -276,7 +276,7 @@ export async function resolveGitHubRepo(
     ) {
         return {
             data: injectTokenEstimate({
-                error: `Repository owner mismatch: expected '${expectedOwner}', got '${owner}'`,
+                error: `Repository owner mismatch: expected '${fenceNonCanonicalRefOrKey(expectedOwner)}', got '${fenceNonCanonicalRefOrKey(owner)}'`,
             }),
             annotations: { lastModified },
         }

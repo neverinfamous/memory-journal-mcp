@@ -81,7 +81,11 @@ function resolveProbeWorkspaceFromRegistry(
     auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
 } {
     const trimmedWorkspaceId = request.workspaceId?.trim()
-    if (request.workspaceId !== undefined && isForbiddenProjectKey(request.workspaceId)) {
+    if (
+        request.workspaceId !== undefined &&
+        (isForbiddenProjectKey(request.workspaceId) ||
+            (trimmedWorkspaceId !== undefined && isForbiddenProjectKey(trimmedWorkspaceId)))
+    ) {
         return EMPTY_PROBE_WORKSPACE
     }
     const workspaceId =
