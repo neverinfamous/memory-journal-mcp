@@ -251,6 +251,7 @@ async function executeAuditedTool<T>(
  * Create an audit interceptor bound to the given logger.
  *
  * @param auditLogger  The JSONL audit logger
+ * @param runtime      Optional server runtime instance for per-instance scope and transport resolution
  */
 export function createAuditInterceptor(
     auditLogger: AuditLogger,

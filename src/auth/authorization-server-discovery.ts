@@ -229,7 +229,7 @@ export class AuthorizationServerDiscovery {
     /**
      * Get JWKS URI from metadata
      *
-     * @throws Error if metadata not discovered or jwks_uri not present
+     * @throws ConfigurationError if metadata not discovered or jwks_uri not present
      */
     getJwksUri(): string {
         const metadata = this.getMetadata()

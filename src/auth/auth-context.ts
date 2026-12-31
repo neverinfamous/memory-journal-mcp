@@ -21,7 +21,7 @@ const authContextStorage = new AsyncLocalStorage<AuthenticatedContext>()
  * Called by the HTTP transport after token validation.
  *
  * @param context - The validated auth context from middleware
- * @param fn - The async function to run (MCP SDK request handling)
+ * @param fn - The sync or async function to run within the auth context (e.g., MCP SDK request handling)
  * @returns The result of the wrapped function
  */
 export function runWithAuthContext<T>(context: AuthenticatedContext, fn: () => T): T {

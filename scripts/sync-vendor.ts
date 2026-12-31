@@ -148,7 +148,7 @@ function stageVendorWrites(
         const cached = preScannedSpecifiers?.get(key);
         const rawSource = cached !== undefined ? cached.sourceText : readFileSync(srcFile, 'utf8');
         const cleanContent = renderVendoredTs(rawSource);
-        // [INVARIANT] Reuses pre-scanned specifiers because renderVendoredTs only normalizes LF and prepends // @ts-nocheck without altering imports/exports.
+        // [INVARIANT] Reuses pre-scanned specifiers because renderVendoredTs only normalizes LF and prepends the TypeScript nocheck header without altering imports/exports.
         if (cached !== undefined) cached.renderedText = cleanContent;
         stagedTsSources.set(destFile, cleanContent);
         writes.push({ kind: 'ts', destFile, content: cleanContent });
