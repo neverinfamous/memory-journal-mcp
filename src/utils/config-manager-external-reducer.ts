@@ -85,10 +85,11 @@ function updateCliTombstones(
                   state.cliEnv.registryAllowedRoots
               ) ?? {})
             : state.cliEnv.unfilteredProjectRegistry
-        const fromLower = params.change.from.trim().toLowerCase()
+        const fromSlug = params.change.from.trim().toLowerCase().replace(/_/g, '-')
         for (const k of Object.keys(visibleCli)) {
-            if (k.trim().toLowerCase() === fromLower) {
-                omittedKeys.add(fromLower)
+            const kLower = k.trim().toLowerCase()
+            if (kLower.replace(/_/g, '-') === fromSlug) {
+                omittedKeys.add(kLower)
                 const num = visibleCli[k]?.project_number ?? state.cliEnv.unfilteredProjectRegistry[k]?.id
                 if (typeof num === 'number') omittedNums.add(num)
             }
@@ -104,7 +105,9 @@ function applyExternalScopeChange(
     change: ExternalRegistryKeyChange | undefined
 ): ScopeActiveSource {
     if (change === undefined) return curScope
-    const matchesWs = curWs?.trim().toLowerCase() === change.from.trim().toLowerCase()
+    const matchesWs =
+        curWs?.trim().toLowerCase().replace(/_/g, '-') ===
+        change.from.trim().toLowerCase().replace(/_/g, '-')
     const matchesProj = change.previousProjectNumber !== undefined && curProj === change.previousProjectNumber
     if (!matchesWs && !matchesProj) return curScope
     if (change.to !== undefined) {
@@ -128,7 +131,6 @@ function applyExternalScopeChange(
 
 /** Pure reducer for external `project-tools` / Code Mode `config.json` registry writes. */
 export function reduceExternalDiskWrite(state: ConfigState, params: ExternalDiskWriteParams): ConfigState {
-    const prevBc = deriveEffectiveConfig(state).dynamicConfig.briefingConfig
     const nextDiskReg =
         params.diskConfig !== undefined
             ? Object.hasOwn(params.diskConfig, 'projectRegistry')
@@ -136,12 +138,16 @@ export function reduceExternalDiskWrite(state: ConfigState, params: ExternalDisk
                 : undefined
             : state.disk.unfilteredProjectRegistry
     const { omittedKeys, omittedNums } = updateCliTombstones(state, params)
-    let nextActiveScope = applyExternalScopeChange(
-        state.active.scope,
-        prevBc.defaultWorkspaceId,
-        prevBc.defaultProjectNumber,
-        params.change
-    )
+    let nextActiveScope = state.active.scope
+    if (params.change !== undefined) {
+        const prevBc = deriveEffectiveConfig(state).dynamicConfig.briefingConfig
+        nextActiveScope = applyExternalScopeChange(
+            state.active.scope,
+            prevBc.defaultWorkspaceId,
+            prevBc.defaultProjectNumber,
+            params.change
+        )
+    }
 
     let nextDiskRawScope = state.disk.rawScope
     if (params.protectedDiskScope?.protected === true) {
@@ -156,28 +162,30 @@ export function reduceExternalDiskWrite(state: ConfigState, params: ExternalDisk
     } else if (params.diskConfig !== undefined) {
         const diskWs = sanitizeValidWorkspaceString(readFileDefaultWorkspaceEntry(params.diskConfig).value)
         const diskProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(params.diskConfig).value)
-        const afterBc = deriveEffectiveConfig({
-            ...state,
-            disk: { ...state.disk, unfilteredProjectRegistry: nextDiskReg },
-            runtime: {
-                ...state.runtime,
-                runtimeVisibleRegistry: params.visibleRegistry,
-                omittedVisibleCliKeys: omittedKeys,
-                omittedVisibleCliNumbers: omittedNums,
-            },
-            active: { ...state.active, scope: nextActiveScope },
-        }).dynamicConfig.briefingConfig
-        // [INVARIANT] Advance diskLayer.rawScope only on self-caused defaults change or exact match with
-        // effective memory so unreloaded external disk edits still trigger reloadFromFile().
-        nextDiskRawScope = {
-            workspaceId:
-                params.diskDefaultsChanged === true || diskWs === afterBc.defaultWorkspaceId
-                    ? diskWs
-                    : state.disk.rawScope.workspaceId,
-            projectNumber:
-                params.diskDefaultsChanged === true || diskProj === afterBc.defaultProjectNumber
-                    ? diskProj
-                    : state.disk.rawScope.projectNumber,
+        if (params.diskDefaultsChanged === true) {
+            nextDiskRawScope = { workspaceId: diskWs, projectNumber: diskProj }
+        } else {
+            const afterBc = deriveEffectiveConfig({
+                ...state,
+                disk: { ...state.disk, unfilteredProjectRegistry: nextDiskReg },
+                runtime: {
+                    ...state.runtime,
+                    runtimeVisibleRegistry: params.visibleRegistry,
+                    omittedVisibleCliKeys: omittedKeys,
+                    omittedVisibleCliNumbers: omittedNums,
+                },
+                active: { ...state.active, scope: nextActiveScope },
+            }).dynamicConfig.briefingConfig
+            // [INVARIANT] Advance diskLayer.rawScope only on self-caused defaults change or exact match with
+            // effective memory so unreloaded external disk edits still trigger reloadFromFile().
+            nextDiskRawScope = {
+                workspaceId:
+                    diskWs === afterBc.defaultWorkspaceId ? diskWs : state.disk.rawScope.workspaceId,
+                projectNumber:
+                    diskProj === afterBc.defaultProjectNumber
+                        ? diskProj
+                        : state.disk.rawScope.projectNumber,
+            }
         }
     }
 

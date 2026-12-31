@@ -764,4 +764,39 @@ describe('Pure 3-Layer ConfigState Reducer Matrix (300-case / 10-invariant oracl
         expect(eff.rawToolFilter).toBe('codemode')
         expect(eff.codemodeInternalFullAccess).toBe(true)
     })
+
+    it('briefing-audit A2a: reduceExternalDiskWrite normalizes underscore/hyphen slugs for CLI tombstones and active workspace matching', () => {
+        const init = createInitialConfigState(
+            {
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    defaultWorkspaceId: 'my_app',
+                    defaultProjectNumber: 7,
+                    projectRegistry: {
+                        my_app: { path: sandboxA, project_number: 7 },
+                    },
+                },
+                rawToolFilter: 'starter',
+                codemodeInternalFullAccess: false,
+            },
+            {},
+            {
+                projectRegistry: {
+                    my_app: { path: sandboxA, project_number: 7 },
+                },
+            }
+        )
+        const after = reduceExternalDiskWrite(init, {
+            diskConfig: { projectRegistry: {} },
+            visibleRegistry: {},
+            change: { from: 'my-app' },
+            diskDefaultsChanged: false,
+        })
+        expect(after.runtime.omittedVisibleCliKeys.has('my_app')).toBe(true)
+        expect(after.runtime.omittedVisibleCliNumbers.has(7)).toBe(true)
+        const eff = deriveEffectiveConfig(after).dynamicConfig.briefingConfig
+        expect(eff.projectRegistry?.['my_app']).toBeUndefined()
+        expect(eff.defaultWorkspaceId).toBeUndefined()
+        expect(eff.defaultProjectNumber).toBeUndefined()
+    })
 })

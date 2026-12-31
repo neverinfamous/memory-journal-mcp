@@ -147,11 +147,12 @@ function validateScopeConfigurationInputs(args: UpdateConfigurationArgs): string
         throw new ValidationError('workspace_id cannot be empty.')
     }
     if (args.workspace_id !== undefined && isForbiddenProjectKey(args.workspace_id)) {
-        throw new ValidationError(`Invalid workspace_id '${args.workspace_id}'.`)
+        const safeWs = args.workspace_id.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, '').trim().slice(0, 64)
+        throw new ValidationError(`Invalid workspace_id '${safeWs}'.`)
     }
     if (
         args.project_number !== undefined &&
-        (!Number.isInteger(args.project_number) || args.project_number <= 0)
+        (!Number.isSafeInteger(args.project_number) || args.project_number <= 0)
     ) {
         throw new ValidationError('project_number must be a positive integer.')
     }
@@ -164,20 +165,30 @@ function resolveScopeWorkspaceAndProject(
     args: UpdateConfigurationArgs,
     normalizedInputWs: string | undefined,
     registry: ToolHandlerConfig['projectRegistry'],
+    activeRegistry: ToolHandlerConfig['projectRegistry'],
     newBc: StoredBriefingConfig,
-    updatedKeys: string[],
-    isNetwork: boolean
+    updatedKeys: string[]
 ): { nextWorkspaceId: string | undefined; nextProjectNumber: number | undefined } {
     let nextWorkspaceId = newBc.defaultWorkspaceId
     let nextProjectNumber = newBc.defaultProjectNumber
 
-    if (normalizedInputWs !== undefined && args.project_number !== undefined) {
-        const canonical = findCanonicalRegistryKey(normalizedInputWs, registry) ?? normalizedInputWs
-        const exactKey = exactRegistryKey(canonical, activeProjectRegistry(registry, isNetwork)) ?? canonical
-        const regProjNum = registry?.[exactKey]?.project_number
+    const resolvedExactKey =
+        normalizedInputWs === undefined
+            ? undefined
+            : normalizedInputWs === 'default'
+              ? 'default'
+              : (exactRegistryKey(
+                    findCanonicalRegistryKey(normalizedInputWs, registry) ?? normalizedInputWs,
+                    activeRegistry
+                ) ??
+                findCanonicalRegistryKey(normalizedInputWs, registry) ??
+                normalizedInputWs)
+
+    if (resolvedExactKey !== undefined && args.project_number !== undefined) {
+        const regProjNum = registry?.[resolvedExactKey]?.project_number
         if (regProjNum !== undefined && args.project_number !== regProjNum) {
             throw new ValidationError(
-                `workspace '${exactKey}' uses project_number ${String(regProjNum)}, not ${String(args.project_number)}.`
+                `workspace '${resolvedExactKey}' uses project_number ${String(regProjNum)}, not ${String(args.project_number)}.`
             )
         }
     }
@@ -198,20 +209,12 @@ function resolveScopeWorkspaceAndProject(
         updatedKeys.push('project_number')
     }
 
-    if (normalizedInputWs !== undefined) {
-        const canonical =
-            normalizedInputWs === 'default'
-                ? 'default'
-                : (findCanonicalRegistryKey(normalizedInputWs, registry) ?? normalizedInputWs)
-        const exactKey =
-            normalizedInputWs === 'default'
-                ? 'default'
-                : (exactRegistryKey(canonical, activeProjectRegistry(registry, isNetwork)) ?? canonical)
-        nextWorkspaceId = exactKey
+    if (resolvedExactKey !== undefined) {
+        nextWorkspaceId = resolvedExactKey
         if (args.project_number === undefined) {
             // [INVARIANT] Switching to an unnumbered workspace must clear the stale default
             // project so later writes are not paired with the previous project's number.
-            nextProjectNumber = registry?.[exactKey]?.project_number
+            nextProjectNumber = registry?.[resolvedExactKey]?.project_number
         }
         updatedKeys.push('workspace_id')
     }
@@ -239,19 +242,20 @@ function applyScopeConfigurationUpdate(
         config.runtime,
         isNetwork ? (config.allowedIoRoots ?? []) : config.allowedIoRoots
     )
+    const activeRegistry = activeProjectRegistry(registry, isNetwork)
     const { nextWorkspaceId, nextProjectNumber } = resolveScopeWorkspaceAndProject(
         args,
         normalizedInputWs,
         registry,
+        activeRegistry,
         newBc,
-        updatedKeys,
-        isNetwork
+        updatedKeys
     )
 
     const paired = pairStoredScope(
         nextWorkspaceId,
         nextProjectNumber,
-        activeProjectRegistry(registry, isNetwork)
+        activeRegistry
     )
     let persistScopeToDisk = true
     if (isNetwork) {
@@ -361,7 +365,7 @@ export function handleUpdateConfiguration(
     for (const [argKey, target] of BRIEFING_ARG_TARGETS) {
         const value = args[argKey]
         if (value === undefined) continue
-        Object.assign(newBc, { [target]: value })
+        ;(newBc as Record<string, unknown>)[target] = value
         updatedKeys.push(argKey)
         mutatedBriefingKeys.push(target)
     }
