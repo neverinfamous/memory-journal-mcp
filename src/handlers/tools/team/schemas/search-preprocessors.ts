@@ -23,9 +23,6 @@ export function preprocessTeamSortByOnly(val: unknown): unknown {
     if (SDK_PREPROCESSED_ARGS.has(val)) return val
     const rawSortBy = val['sort_by']
     const needsSortHeal =
-        val['sort'] !== undefined ||
-        val['order'] !== undefined ||
-        val['order_by'] !== undefined ||
         (rawSortBy !== undefined &&
             rawSortBy !== 'timestamp' &&
             rawSortBy !== 'importance' &&

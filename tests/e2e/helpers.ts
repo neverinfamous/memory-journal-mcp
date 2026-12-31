@@ -111,6 +111,7 @@ const E2E_ENTRY_TOOLS = new Set([
     'team_export_entries',
 ])
 
+// [SIDE-EFFECT] callToolAndParse/callToolRaw silently inject workspace_id: 'default' for E2E_ENTRY_TOOLS when omitted (even on {}).
 function withDefaultE2EWorkspace(
     toolName: string,
     args: Record<string, unknown>

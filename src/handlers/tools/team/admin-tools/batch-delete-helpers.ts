@@ -22,6 +22,7 @@ import {
     buildTeamPermissionDeniedError,
     createScopedAuthorCanonicalizer,
 } from './batch-prefetch-helpers.js'
+import { canRealignOrphanedRegisteredProject } from './team-pk-scope-helpers.js'
 
 export type TeamDbInstance = NonNullable<ToolContext['teamDb']>
 export { buildValidatedTeamBatchUpdates } from './batch-update-validation.js'
@@ -58,6 +59,7 @@ export function permanentDeleteDeniedResponse(
 }
 
 export interface DeletableIdsOptions {
+    context?: ToolContext
     entryIds: number[]
     wsId: string
     projectNumber: number
@@ -74,7 +76,7 @@ export function filterDeletableIds(
     teamDb: TeamDbInstance,
     opts: DeletableIdsOptions
 ): { validIds: number[]; notFound: number[] } | { errorResponse: Record<string, unknown> } {
-    const { entryIds, wsId, projectNumber, currentUser, callerRole, permanent } = opts
+    const { context, entryIds, wsId, projectNumber, currentUser, callerRole, permanent } = opts
     const validIds: number[] = []
     const notFound: number[] = []
     const rbacActive = teamDb.isTeamRbacActive?.() ?? false
@@ -110,7 +112,11 @@ export function filterDeletableIds(
             (wsId === '*' || rawExisting.workspaceId === undefined || rawExisting.workspaceId === wsId)
                 ? rawExisting
                 : null
-        if (existing?.projectNumber !== projectNumber) {
+        if (
+            existing === null ||
+            (existing.projectNumber !== projectNumber &&
+                !(context !== undefined && canRealignOrphanedRegisteredProject(context, wsId, projectNumber, existing)))
+        ) {
             notFound.push(id)
             continue
         }
@@ -254,6 +260,7 @@ export async function executeTeamBatchDelete(
     const { wsId, projectNumber, callerRole } = authScope
 
     const filtered = filterDeletableIds(teamDb, {
+        context,
         entryIds: input.entry_ids,
         wsId,
         projectNumber,

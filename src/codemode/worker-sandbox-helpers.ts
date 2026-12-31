@@ -43,9 +43,12 @@ export function resolveEffectiveMaxResultSize(override?: number): number {
 
 export function resolveEffectiveSandboxTimeout(timeoutMs: number | undefined, defaultMs: number): number {
     const rawTimeout = timeoutMs ?? defaultMs
-    return Number.isFinite(rawTimeout) && rawTimeout > 0
-        ? Math.min(Math.max(1, Math.ceil(rawTimeout)), 30000)
-        : Math.min(Math.max(1, Math.ceil(defaultMs)), 30000)
+    if (Number.isFinite(rawTimeout) && rawTimeout > 0) {
+        return Math.min(Math.max(1, Math.ceil(rawTimeout)), 30000)
+    }
+    return Number.isFinite(defaultMs) && defaultMs > 0
+        ? Math.min(Math.max(1, Math.ceil(defaultMs)), 30000)
+        : 30000
 }
 
 export interface InFlightRpcEntry {

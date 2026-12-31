@@ -194,6 +194,7 @@ function stepCodeQuotedOrRegex(
         }
         spans?.push([i, endRegex])
         scan.prevToken = '/'
+        delim.lastToken = '/'
         delim.canAsiRegex = false
         scan.lineOnlyWsOrComments = false
         return endRegex - 1
@@ -255,7 +256,7 @@ function stepCodeLexicalChar(
     }
     if (isLineBreakChar(ch)) {
         scan.lineOnlyWsOrComments = true
-        _markLineTerminator(delim, undefined, _memoNextContinues(scan.contMemo, code, i + 1))
+        _markLineTerminator(delim, scan.prevToken, _memoNextContinues(scan.contMemo, code, i + 1))
     } else if (!isHealerWs(chCode, ch)) {
         scan.prevToken = _trackPunctuationToken(ch, scan.prevToken, delim)
         scan.lineOnlyWsOrComments = false
@@ -298,6 +299,7 @@ function scanLexicalSpans(
             scan.isEscaped = step.isEscaped
             if (step.prevToken !== undefined) {
                 scan.prevToken = step.prevToken
+                delim.lastToken = step.prevToken
                 delim.canAsiRegex = false
             }
             scan.lineOnlyWsOrComments = false
@@ -319,7 +321,7 @@ function scanLexicalSpans(
             if (stopAtOffset === undefined) spans.push([i, comment.next])
             if (comment.hasNewline === true) {
                 scan.lineOnlyWsOrComments = true
-                _markLineTerminator(delim, undefined, _memoNextContinues(scan.contMemo, code, comment.next))
+                _markLineTerminator(delim, scan.prevToken, _memoNextContinues(scan.contMemo, code, comment.next))
             }
             i = comment.next - 1
             continue

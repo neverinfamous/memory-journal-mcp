@@ -247,7 +247,7 @@ function feedPlainSpanToLiteralState(
     let firstNonWs = start
     while (firstNonWs < end && code.charCodeAt(firstNonWs) <= 0x20) firstNonWs++
     if (firstNonWs === end) {
-        state.pendingWsLen += end - start
+        if (state.body.length > 0) state.pendingWsLen += end - start
         return
     }
     let lastNonWs = end

@@ -112,6 +112,8 @@ export function recoverFromContextField(
     }
     if (!isRecord(ctxVal)) return undefined
 
+    const outerFallback = outerParams ?? {}
+    resolveNestedControlFlags(outerFallback, ctxVal)
     if (typeof ctxVal['code'] === 'string' && ctxVal['code'].trim().length > 0) {
         return Buffer.byteLength(ctxVal['code'], 'utf-8') <= MAX_RECOVERED_CONTEXT_CODE_BYTES
             ? ctxVal['code']
@@ -122,11 +124,12 @@ export function recoverFromContextField(
             ? ctxVal['script']
             : oversizedContextFailure()
     }
-    const outerFallback = outerParams ?? {}
-    resolveNestedControlFlags(outerFallback, ctxVal)
     if (hasStructuredDiscriminator(ctxVal)) {
         const recoveredCtx = extractAndRecoverRecordCode(ctxVal, outerParams)
-        return recoveredCtx ?? recoveryValidationFailure(unrecoverableMessage)
+        if (recoveredCtx === null) return recoveryValidationFailure(unrecoverableMessage)
+        return Buffer.byteLength(recoveredCtx, 'utf-8') <= MAX_RECOVERED_CONTEXT_CODE_BYTES
+            ? recoveredCtx
+            : oversizedContextFailure()
     }
     if (typeof ctxVal['query'] === 'string' && ctxVal['query'].trim().length > 0) {
         if (Buffer.byteLength(ctxVal['query'], 'utf-8') > MAX_RECOVERED_CONTEXT_CODE_BYTES) {

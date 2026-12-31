@@ -22,7 +22,7 @@ export const ErrorFieldsMixin = z.object({
     category: z
         .string()
         .optional()
-        .describe('Error category (validation, query, connection, internal)'),
+        .describe('Error category (validation, connection, query, permission, configuration, resource, authentication, authorization, conflict, internal)'),
     recoverable: z.boolean().optional().describe('Whether the error is recoverable'),
     suggestion: z.string().optional().describe('Suggested fix for the error'),
     aggregated_errors: z

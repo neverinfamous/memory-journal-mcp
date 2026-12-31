@@ -253,7 +253,7 @@ function executeTeamGetRecent(
         workspace_id,
         include_archived,
         exclude_tags,
-    } = TeamGetRecentSchema.parse(params)
+    } = TeamGetRecentSchema.parse(params ?? {})
     const wsId = resolveWorkspaceId(workspace_id, project_number, context.config)
     const projectNumber = resolveTeamProjectNumber(
         context,

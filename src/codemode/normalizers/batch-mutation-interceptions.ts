@@ -382,6 +382,7 @@ function normalizeCreateAndSummaryArgs(
     return undefined
 }
 
+// [INVARIANT] Run normalizeUpdateAndDeleteEntryArgs before normalizeCreateAndSummaryArgs (propagating cloned) so promoted update content aliases feed session-summary healing without mutating caller inputs.
 export function applyBatchAndMutationInterceptions(
     methodName: string,
     args: unknown[],

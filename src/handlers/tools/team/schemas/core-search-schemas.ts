@@ -218,7 +218,7 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
                 .string()
                 .optional()
                 .describe(
-                    'REQUIRED. The repository name (e.g. "my-repo"). Do not use numeric project IDs or "workspace" as the key.'
+                    'Optional repository workspace identifier (e.g. "my-repo"). Auto-resolved when omitted or paired with project_number. Do not use numeric project IDs or "workspace" as the key.'
                 ),
             project_owner: z.string().optional().describe('Owner of the project/task.'),
             issue_number: relaxedNumber().optional().describe('Linked GitHub issue number'),

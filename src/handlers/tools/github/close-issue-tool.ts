@@ -265,7 +265,7 @@ const CloseGitHubIssueSchemaMcp = z.object({
     resolution_notes: z.string().optional().describe('Notes about how the issue was resolved'),
     comment: z.string().optional().describe('Comment to add to the issue before closing'),
     move_to_done: z.boolean().optional().default(false).describe('Move the associated Kanban item to "Done" column'),
-    project_number: relaxedNumber().optional().describe('GitHub Project number (required if move_to_done is true, or uses DEFAULT_PROJECT_NUMBER)'),
+    project_number: relaxedNumber().optional().describe('GitHub Project number (required if move_to_done is true unless registered for the repository in projectRegistry)'),
     workspace_id: z.string().optional().describe('Workspace identifier (defaults to current project)'),
     owner: z.string().optional().describe('Repository owner - LEAVE EMPTY to auto-detect'),
     repo: z.string().optional().describe('Repository name - LEAVE EMPTY to auto-detect'),

@@ -137,6 +137,7 @@ export function nextTokenContinuesExpressionWithCursor(
     return { continues: false, nextTokenIndex: code.length }
 }
 
+// [INVARIANT] Requires monotonically non-decreasing start offsets on the same code string per ContinuationMemo.
 export function memoizedNextTokenContinuesExpression(
     memo: ContinuationMemo,
     code: string,

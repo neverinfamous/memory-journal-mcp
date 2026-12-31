@@ -341,6 +341,7 @@ export const TeamBatchCreateEntriesSchemaMcp = z.preprocess(
         .strict()
 )
 
+// [INVARIANT] Keep propagateRootProject=false so root project_number is inherited post-parse via inheritBatchProjectNumber instead of bypassing TeamUpdateEntrySchema's empty-update refine.
 export const TeamBatchUpdateEntriesSchema = z.preprocess(
     (val: unknown) => preprocessBatchUpdates(val, false),
     z

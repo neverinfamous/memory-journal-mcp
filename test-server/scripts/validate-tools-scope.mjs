@@ -102,7 +102,7 @@ export function checkStandardTestWsProjectNumber(trackFiles, extractParenBody) {
             const line = lines[i]
             const cells = line.startsWith('|') ? splitMarkdownTableRow(line) : null
             if (cells !== null) {
-                const firstCell = (cells[0] ?? '').trim().toLowerCase()
+                const firstCell = (cells[1] ?? '').trim().toLowerCase()
                 if (firstCell === '#' || firstCell === 'test' || firstCell === 'tool') {
                     cmdColIdx = findCommandColumnIndex(cells)
                     continue

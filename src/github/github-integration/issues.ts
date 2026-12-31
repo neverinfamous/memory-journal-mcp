@@ -89,11 +89,11 @@ export class IssuesManager {
                     })
                     if (collected.length >= cappedLimit) break
                 }
+                if (collected.length >= cappedLimit) break
                 if (response.data.length < perPage) {
                     exhaustive = true
                     break
                 }
-                if (collected.length >= cappedLimit) break
             }
 
             const result = collected.slice(0, cappedLimit)
