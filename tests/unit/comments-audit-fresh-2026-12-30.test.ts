@@ -8,7 +8,7 @@ import { preprocessSortByOnly } from '../../src/handlers/tools/core/read-schemas
 import { getTeamExportTools } from '../../src/handlers/tools/team/export-tools.js'
 import { ERROR_CATEGORIES } from '../../src/types/error-types.js'
 import { ErrorFieldsMixin } from '../../src/utils/errors/error-response-fields.js'
-import { runWithRequestContext } from '../../src/utils/request-context.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
 import { IssuesManager } from '../../src/github/github-integration/issues.js'
 import { filterDeletableIds } from '../../src/handlers/tools/team/admin-tools/batch-delete-helpers.js'
 import { getTeamCoreTools } from '../../src/handlers/tools/team/core-tools.js'
@@ -95,7 +95,7 @@ describe('comments audit fresh regression tests (2026-12-30)', () => {
         expect(preprocessSortByOnly(canonicalConflict)).toBe(canonicalConflict)
 
         const noHealInput = { order_by: 'date', limit: 10 }
-        runWithRequestContext({ agentHealing: false }, () => {
+        requestContextStorage.run({ agentHealing: false }, () => {
             expect(preprocessTeamSortByOnly(noHealInput)).toBe(noHealInput)
             expect(preprocessSortByOnly(noHealInput)).toBe(noHealInput)
         })
