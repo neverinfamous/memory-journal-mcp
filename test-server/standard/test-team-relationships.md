@@ -1,7 +1,7 @@
 
 # Re-Test memory-journal-mcp — Team Relationships
 
-**Scope:** Team administration, analytics, relationships, vector search, backup, and IO operations.
+**Scope:** Team relationships (`team_link_entries`, `team_unlink_entries`, `team_visualize_relationships`) in Phase 14.11, including wildcard project-scoped visualization and strict schema validation.
 
 **Prerequisites:**
 
@@ -35,6 +35,8 @@
 | Visualize by entry    | `team_visualize_relationships(workspace_id: "test-ws", project_number: 999, entry_id: <A>, relationship_type: "implements", include_content: false, format: "both")` | `mermaid` string (`graph LR` with typed arrows), `nodeCount`, `edgeCount`, `nodes`, `edges` |
 | Visualize by tag      | `team_visualize_relationships(workspace_id: "test-ws", project_number: 999, tag: "team-test")`                                    | Mermaid diagram scoped to tag                        |
 | Visualize nonexistent | `team_visualize_relationships(workspace_id: "test-ws", project_number: 999, entry_id: 999999)`                                    | Structured `RESOURCE_NOT_FOUND` error                |
+| Visualize wildcard    | `team_visualize_relationships(workspace_id: "*", project_number: 999, entry_id: <A>)` & omitted `entry_id`                        | Succeeds scoped to `project_number: 999` (root-entry BFS stays pinned to root entry's workspace) |
+| Wildcard missing proj | `team_visualize_relationships(workspace_id: "*")` (without `project_number`)                                                      | Structured `VALIDATION_ERROR`                        |
 
 ---
 

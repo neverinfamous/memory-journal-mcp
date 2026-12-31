@@ -306,6 +306,41 @@ export function applyCodemodeFixes4(file, fixedContent) {
       'const r = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 2 })',
       'const r = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 2 })'
     );
+    if (!fixedContent.includes('const vizWild =')) {
+      fixedContent = fixedContent
+        .replace(
+          [
+            'const vizTag = await mj.team.teamVisualizeRelationships({',
+            '  workspace_id: "test-ws",',
+            '  project_number: 999,',
+            "  tag: 'codemode4-team-test',",
+            '})',
+          ].join('\n'),
+          [
+            'const vizTag = await mj.team.teamVisualizeRelationships({',
+            '  workspace_id: "test-ws",',
+            '  project_number: 999,',
+            "  tag: 'codemode4-team-test',",
+            '})',
+            'const vizWild = await mj.team.teamVisualizeRelationships({',
+            '  workspace_id: "*",',
+            '  project_number: 999,',
+            '  entry_id: a,',
+            '})',
+            'const vizWildMissingProj = await mj.team.teamVisualizeRelationships({',
+            '  workspace_id: "*",',
+            '})',
+          ].join('\n')
+        )
+        .replace(
+          '  tagVizHasMermaid: typeof vizTag.mermaid === \'string\',',
+          [
+            "  tagVizHasMermaid: typeof vizTag.mermaid === 'string',",
+            '  wildSuccess: vizWild.success,',
+            '  wildMissingProjErr: vizWildMissingProj.code,',
+          ].join('\n')
+        );
+    }
   }
   if (file === 'test-cm-team-vector-errors-part-1.md') {
     fixedContent = fixedContent

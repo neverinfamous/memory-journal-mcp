@@ -3,22 +3,144 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { splitMarkdownTableRow } from './standardize/helpers.mjs'
 
-const JS_CODE_BLOCK_OPEN_RE = /```(?:javascript|js|ts|typescript)\r?\n/g
+const JS_FENCE_OPEN_RE = /^[ \t]*(`{3,})\s*(?:javascript|js|ts|typescript)(?:\s|$)/i
+const ANY_FENCE_OPEN_RE = /^[ \t]*(`{3,})/
+const MD_HEADING_RE = /^#{1,6}\s/
 const CODEMODE_TAG_SCOPE_CALL_RE = /\bmj\.(?:admin\.mergeTags|core\.listTags)\s*\(/g
-const OUTER_TEST_WS_HINT_RE = /mj_execute_code[^\n]*workspace_id\s*[:=]\s*["']test-ws["']/
+const OUTER_HINT_WS_RE = /workspace_id\s*[:=]\s*["']test-ws["']/
+const WORKSPACE_ID_KEY_RE = /\bworkspace_id\s*:/
+
+function hasOuterTestWsHint(line) {
+    const marker = 'mj_execute_code'
+    let from = 0
+    while (from < line.length) {
+        const idx = line.indexOf(marker, from)
+        if (idx === -1) return false
+        const tailStart = idx + marker.length
+        if (OUTER_HINT_WS_RE.test(line.slice(tailStart, tailStart + 120))) return true
+        from = tailStart
+    }
+    return false
+}
+
+function hasHeaderOuterTestWsHint(blockBody) {
+    const lines = blockBody.split(/\r?\n/, 3)
+    for (const line of lines) {
+        const trimmed = line.trim()
+        if (trimmed === '') continue
+        if (!trimmed.startsWith('//')) break
+        if (hasOuterTestWsHint(trimmed)) return true
+    }
+    return false
+}
+
+function stripJsCommentsAndStrings(source) {
+    let out = ''
+    let quote = null
+    let inLineComment = false
+    let inBlockComment = false
+    for (let i = 0; i < source.length; i++) {
+        const ch = source[i]
+        const next = source[i + 1] ?? ''
+        if (inLineComment) {
+            if (ch === '\n' || ch === '\r') {
+                inLineComment = false
+                out += ch
+            }
+            continue
+        }
+        if (inBlockComment) {
+            if (ch === '*' && next === '/') {
+                inBlockComment = false
+                i++
+                out += ' '
+            }
+            continue
+        }
+        if (quote !== null) {
+            if (ch === '\\') {
+                i++
+                continue
+            }
+            if (ch === quote) {
+                quote = null
+                out += ' '
+            }
+            continue
+        }
+        if (ch === '/' && next === '/') {
+            inLineComment = true
+            i++
+            continue
+        }
+        if (ch === '/' && next === '*') {
+            inBlockComment = true
+            i++
+            continue
+        }
+        if (ch === '"' || ch === "'" || ch === '`') {
+            quote = ch
+            out += ' '
+            continue
+        }
+        out += ch
+    }
+    return out
+}
+
+function countLineAt(content, offset, startLine = 1, startOffset = 0) {
+    let line = startLine
+    for (let i = startOffset; i < offset; i++) {
+        if (content.charCodeAt(i) === 10) line++
+    }
+    return line
+}
 
 function iterateJsCodeBlocks(content, onBlock) {
-    JS_CODE_BLOCK_OPEN_RE.lastIndex = 0
     let pos = 0
-    while (pos < content.length) {
-        JS_CODE_BLOCK_OPEN_RE.lastIndex = pos
-        const openMatch = JS_CODE_BLOCK_OPEN_RE.exec(content)
-        if (openMatch === null) break
-        const blockStartOffset = openMatch.index + openMatch[0].length
-        const closeIdx = content.indexOf('```', blockStartOffset)
-        if (closeIdx === -1) break
-        onBlock(content.slice(blockStartOffset, closeIdx), blockStartOffset)
-        pos = closeIdx + 3
+    let lineNum = 1
+    let fenceLen = 0
+    let isJsFence = false
+    let blockStartOffset = 0
+    let blockStartLine = 1
+    let prevNonEmptyOuterHint = false
+
+    while (pos <= content.length) {
+        const nlIdx = content.indexOf('\n', pos)
+        const lineEnd = nlIdx === -1 ? content.length : nlIdx
+        const rawLine = content.slice(pos, lineEnd)
+        const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+        const nextPos = nlIdx === -1 ? content.length + 1 : nlIdx + 1
+
+        if (fenceLen === 0) {
+            const fenceMatch = ANY_FENCE_OPEN_RE.exec(line)
+            if (fenceMatch !== null) {
+                fenceLen = fenceMatch[1].length
+                isJsFence = JS_FENCE_OPEN_RE.test(line)
+                blockStartOffset = nextPos
+                blockStartLine = lineNum + 1
+            } else if (MD_HEADING_RE.test(line)) {
+                prevNonEmptyOuterHint = false
+            } else if (line.trim() !== '') {
+                prevNonEmptyOuterHint = hasOuterTestWsHint(line)
+            }
+        } else {
+            const trimmed = line.trimStart()
+            let ticks = 0
+            while (ticks < trimmed.length && trimmed.charCodeAt(ticks) === 96) ticks++
+            if (ticks >= fenceLen && trimmed.slice(ticks).trim() === '') {
+                if (isJsFence) {
+                    const blockBody = content.slice(blockStartOffset, pos)
+                    onBlock(blockBody, blockStartLine, prevNonEmptyOuterHint)
+                }
+                fenceLen = 0
+                isJsFence = false
+                prevNonEmptyOuterHint = false
+            }
+        }
+
+        lineNum++
+        pos = nextPos
     }
 }
 
@@ -221,17 +343,15 @@ export function checkStandardTestWsProjectNumber(trackFiles, extractParenBody) {
 export function checkCodemodeTagScopeParity(trackFiles, extractParenBodyFn = extractParenBody) {
     const violations = []
     for (const { file, content } of trackFiles.get('codemode')) {
-        if (file.includes('error-matrix') || OUTER_TEST_WS_HINT_RE.test(content)) continue
-        iterateJsCodeBlocks(content, (blockBody, blockStartOffset) => {
+        if (file.includes('error-matrix')) continue
+        iterateJsCodeBlocks(content, (blockBody, blockStartLine, prevNonEmptyOuterHint) => {
             if (!/workspace_id\s*:\s*["']test-ws["']/.test(blockBody)) return
+            if (prevNonEmptyOuterHint || hasHeaderOuterTestWsHint(blockBody)) return
             for (const callMatch of blockBody.matchAll(CODEMODE_TAG_SCOPE_CALL_RE)) {
                 const openIdx = callMatch.index + callMatch[0].length - 1
                 const body = extractParenBodyFn(blockBody, openIdx)
-                if (body !== null && !/\bworkspace_id\s*:/.test(body)) {
-                    const line =
-                        content
-                            .slice(0, blockStartOffset + callMatch.index)
-                            .split('\n').length
+                if (body !== null && !WORKSPACE_ID_KEY_RE.test(stripJsCommentsAndStrings(body))) {
+                    const line = countLineAt(blockBody, callMatch.index, blockStartLine, 0)
                     violations.push(`codemode/${file}:${line}`)
                 }
             }

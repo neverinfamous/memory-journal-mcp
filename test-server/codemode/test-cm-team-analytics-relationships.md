@@ -85,6 +85,14 @@ const vizTag = await mj.team.teamVisualizeRelationships({
   project_number: 999,
   tag: 'codemode4-team-test',
 })
+const vizWild = await mj.team.teamVisualizeRelationships({
+  workspace_id: "*",
+  project_number: 999,
+  entry_id: a,
+})
+const vizWildMissingProj = await mj.team.teamVisualizeRelationships({
+  workspace_id: "*",
+})
 const unlinked = await mj.team.teamUnlinkEntries({
   workspace_id: "test-ws",
   project_number: 999,
@@ -107,6 +115,8 @@ return {
   hasMermaid: typeof viz.mermaid === 'string' && viz.mermaid.length > 0,
   nodeCount: viz.nodeCount,
   tagVizHasMermaid: typeof vizTag.mermaid === 'string',
+  wildSuccess: vizWild.success,
+  wildMissingProjErr: vizWildMissingProj.code,
   unlinkDeleted: unlinked.deleted === true && unlinked.deleted_count === 1,
   unlinkIdempotent: unlinkZero.deleted === false && unlinkZero.deleted_count === 0,
 }

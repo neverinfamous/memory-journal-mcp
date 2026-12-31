@@ -12,7 +12,7 @@ import { requestContextStorage } from '../../src/utils/request-context.js'
 import { IssuesManager } from '../../src/github/github-integration/issues.js'
 import { filterDeletableIds } from '../../src/handlers/tools/team/admin-tools/batch-delete-helpers.js'
 import { getTeamCoreTools } from '../../src/handlers/tools/team/core-tools.js'
-import { checkStandardTestWsProjectNumber } from '../../test-server/scripts/validate-tools-scope.mjs'
+import { checkCodemodeTagScopeParity, checkStandardTestWsProjectNumber } from '../../test-server/scripts/validate-tools-scope.mjs'
 import type { ToolContext } from '../../src/types/index.js'
 
 describe('comments audit fresh regression tests (2026-12-30)', () => {
@@ -253,6 +253,46 @@ describe('comments audit fresh regression tests (2026-12-30)', () => {
             }
             expect(checkStandardTestWsProjectNumber(trackFiles, extractParenBody)).toBe(false)
             expect(errorSpy).toHaveBeenCalled()
+        } finally {
+            errorSpy.mockRestore()
+        }
+    })
+
+    it('checkCodemodeTagScopeParity scopes outer mj_execute_code hint to enclosing section', () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            const trackFiles = new Map([
+                [
+                    'codemode',
+                    [
+                        {
+                            file: 'test-cm-sample.md',
+                            content: [
+                                '### Section 1',
+                                'Execute with `mj_execute_code` workspace_id: "test-ws"',
+                                '```javascript',
+                                'await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "ok" })',
+                                'await mj.admin.mergeTags({ source_tag: "a", target_tag: "b" })',
+                                '```',
+                                '',
+                                '### Section 2',
+                                '```javascript',
+                                'await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "ok" })',
+                                'await mj.admin.mergeTags({ source_tag: "a", target_tag: "b" /* workspace_id: "test-ws" */ })',
+                                '```',
+                            ].join('\n'),
+                        },
+                    ],
+                ],
+            ])
+            const extractParenBody = (text: string, openIdx: number): string | null => {
+                const closeIdx = text.indexOf(')', openIdx)
+                return closeIdx === -1 ? null : text.slice(openIdx + 1, closeIdx)
+            }
+            expect(checkCodemodeTagScopeParity(trackFiles, extractParenBody)).toBe(false)
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            const reported = errorSpy.mock.calls[0]?.[1] as string[] | undefined
+            expect(reported).toEqual(['codemode/test-cm-sample.md:11'])
         } finally {
             errorSpy.mockRestore()
         }

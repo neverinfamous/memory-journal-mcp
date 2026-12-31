@@ -91,5 +91,21 @@ export function applyStandardFixesRelationships(file, fixedContent) {
       );
     }
   }
+  if (file === 'test-team-relationships.md') {
+    fixedContent = fixedContent.replace(
+      /\*\*Scope:\*\* [^\n]+/,
+      '**Scope:** Team relationships (`team_link_entries`, `team_unlink_entries`, `team_visualize_relationships`) in Phase 14.11, including wildcard project-scoped visualization and strict schema validation.'
+    );
+    if (!fixedContent.includes('| Visualize wildcard')) {
+      fixedContent = fixedContent.replace(
+        '| Visualize nonexistent | `team_visualize_relationships(workspace_id: "test-ws", project_number: 999, entry_id: 999999)`                                    | Structured `RESOURCE_NOT_FOUND` error                |',
+        [
+          '| Visualize nonexistent | `team_visualize_relationships(workspace_id: "test-ws", project_number: 999, entry_id: 999999)`                                    | Structured `RESOURCE_NOT_FOUND` error                |',
+          '| Visualize wildcard    | `team_visualize_relationships(workspace_id: "*", project_number: 999, entry_id: <A>)` & omitted `entry_id`                        | Succeeds scoped to `project_number: 999` (root-entry BFS stays pinned to root entry\'s workspace) |',
+          '| Wildcard missing proj | `team_visualize_relationships(workspace_id: "*")` (without `project_number`)                                                      | Structured `VALIDATION_ERROR`                        |',
+        ].join('\n')
+      );
+    }
+  }
   return fixedContent;
 }
