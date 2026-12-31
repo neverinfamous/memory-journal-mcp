@@ -19,6 +19,7 @@ services:
       # Hostname used in constructed GitHub issue URLs (default: github.com)
       - GITHUB_HOST=
       - DEFAULT_PROJECT_NUMBER=
+      - DEFAULT_ORG=
       - PROJECT_REGISTRY=
       - MCP_WORKSPACE_ID=
       # Tool filtering naming conventions: MEMORY_JOURNAL_MCP_TOOL_FILTER (env var), "toolFilter" (memory-journal.config.yaml — supports .yaml/.yml/.json), --tool-filter (CLI flag), tool_filter (update_configuration MCP tool). Note: TOOL_FILTER is not read.
@@ -87,6 +88,7 @@ services:
       # Default: <dirname(DB_PATH)>/.cache/huggingface (writes onto /app/data volume when read_only: true)
       - EMBEDDING_CACHE_DIR=
       - AUTO_REBUILD_INDEX=
+      - AUTO_UPGRADE_VECTORS=
       - ARCHIVE_OLDER_THAN_DAYS=
       - PRUNE_OLDER_THAN_DAYS=
       - HARD_DELETE_OLDER_THAN_DAYS=
@@ -126,6 +128,7 @@ services:
       # Hostname used in constructed GitHub issue URLs (default: github.com)
       - GITHUB_HOST=
       - DEFAULT_PROJECT_NUMBER=
+      - DEFAULT_ORG=
       - PROJECT_REGISTRY=
       - MCP_WORKSPACE_ID=
       # Tool filtering naming conventions: MEMORY_JOURNAL_MCP_TOOL_FILTER (env var), "toolFilter" (memory-journal.config.yaml — supports .yaml/.yml/.json), --tool-filter (CLI flag), tool_filter (update_configuration MCP tool). Note: TOOL_FILTER is not read.
@@ -194,6 +197,7 @@ services:
       # Default: <dirname(DB_PATH)>/.cache/huggingface (writes onto /app/data volume when read_only: true)
       - EMBEDDING_CACHE_DIR=
       - AUTO_REBUILD_INDEX=
+      - AUTO_UPGRADE_VECTORS=
       - ARCHIVE_OLDER_THAN_DAYS=
       - PRUNE_OLDER_THAN_DAYS=
       - HARD_DELETE_OLDER_THAN_DAYS=
