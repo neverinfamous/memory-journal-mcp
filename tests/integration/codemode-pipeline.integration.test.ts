@@ -267,10 +267,8 @@ describe('Cross-Subsystem Integration: Code Mode End-to-End Pipeline', () => {
             github,
             createConfig({ agentHealing: false })
         )
-        expect(getProp(writeAttempt, 'success')).toBe(true)
-        const innerWriteResult = getProp(writeAttempt, 'result')
-        expect(getProp(innerWriteResult, 'success')).toBe(false)
-        expect(String(getProp(innerWriteResult, 'error'))).toMatch(/not found in group|blocked in readonly|Available:/i)
+        expect(getProp(writeAttempt, 'success')).toBe(false)
+        expect(String(getProp(writeAttempt, 'error'))).toMatch(/deleteEntry is not a function/i)
         expect(db.getEntryById(1, 'alpha-repo')).not.toBeNull()
 
         const readSuccess = await callTool(
@@ -279,8 +277,8 @@ describe('Cross-Subsystem Integration: Code Mode End-to-End Pipeline', () => {
                 code: `
                     const recent = await mj.core.getRecentEntries({ workspace_id: 'alpha-repo', limit: 5 });
                     const helpInfo = await mj.core.help();
-                    const blockedDel = await mj.core.deleteEntry({ entry_id: 1, workspace_id: 'alpha-repo' });
-                    return { count: recent.entries.length, methods: helpInfo.methods, blockedSuccess: blockedDel.success };
+                    const deleteExposed = typeof mj.core.deleteEntry !== 'undefined';
+                    return { count: recent.entries.length, methods: helpInfo.methods, deleteExposed };
                 `,
                 workspace_id: 'alpha-repo',
                 project_number: 101,
@@ -296,7 +294,7 @@ describe('Cross-Subsystem Integration: Code Mode End-to-End Pipeline', () => {
         const exposedMethods = getProp(readResult, 'methods')
         expect(exposedMethods).not.toContain('createEntry')
         expect(exposedMethods).not.toContain('deleteEntry')
-        expect(getProp(readResult, 'blockedSuccess')).toBe(false)
+        expect(getProp(readResult, 'deleteExposed')).toBe(false)
         expect(db.getEntryById(1, 'alpha-repo')).not.toBeNull()
     })
 

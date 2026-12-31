@@ -30,7 +30,7 @@ describe('adversarial-audit-comments prompt', () => {
             expect(text).toContain('COMMENT_SCAN_OK')
             expect(text).toContain('zero runtime logic changes')
             expect(text).toContain('`3` consecutive clean passes [`3/3`]')
-            expect(text).toContain('offering the user the choice to fix **Low** issues')
+            expect(text).toContain('Fix all verified **High**, **Moderate**, and **Low** defects in-band')
             expect(text).toContain('intersecting `audit_profile` domains')
             expect(text).toContain('Closed-Loop Self-Improvement')
             expect(text).toContain("opt-in (`copilot: 'true'`)")

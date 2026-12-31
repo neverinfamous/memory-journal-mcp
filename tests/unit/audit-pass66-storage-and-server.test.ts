@@ -148,13 +148,29 @@ describe('Pass 66 Audit — Storage, Lock, Server, CLI, RBAC & Prompts', () => {
         const target = path.join(dir, 'note.txt')
         fs.writeFileSync(target, 'alpha\nbeta\n', 'utf-8')
         const realStat = await fs.promises.lstat(target, { bigint: true })
+        const payloadBuf = Buffer.from('alpha\nbeta\n', 'utf-8')
+        let readOffset = 0
         const openSpy = vi.spyOn(fs.promises, 'open').mockResolvedValue({
             stat: async (opts?: { bigint?: boolean }) =>
                 opts?.bigint === true
                     ? { isFile: () => true, dev: realStat.dev, ino: realStat.ino, size: realStat.size }
-                    : { isFile: () => true, size: 11 },
+                    : { isFile: () => true, size: payloadBuf.length },
             readFile: async () => 'alpha\nbeta\n',
-            read: async () => ({ bytesRead: 0, buffer: Buffer.alloc(0) }),
+            read: async (
+                buffer: Uint8Array,
+                offset = 0,
+                length = buffer.byteLength - offset,
+                position?: number | null
+            ) => {
+                const start = typeof position === 'number' ? position : readOffset
+                const remaining = Math.max(0, payloadBuf.length - start)
+                const bytesRead = Math.min(length, remaining)
+                if (bytesRead > 0) {
+                    payloadBuf.copy(Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength), offset, start, start + bytesRead)
+                    readOffset = start + bytesRead
+                }
+                return { bytesRead, buffer }
+            },
             close: async () => {
                 throw new Error('close EIO')
             },
