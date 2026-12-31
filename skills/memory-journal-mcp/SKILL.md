@@ -1,7 +1,7 @@
 ---
 name: memory-journal-mcp
 metadata:
-  version: "2.3.16"
+  version: "2.3.17"
   tags: "agent-skill"
 description: >-
   Guidelines and Code Mode contracts for Memory Journal MCP (memory-journal-mcp): multi-repo briefing/agent-context, graph-first hybrid recall, 7-dimension entries, relationships, and structured session summaries. Use when calling mj_execute_code, memory:// resources, or commit/entry CLI workflows. Do NOT use for generic SQLite queries or plain git workflows without memory-journal.
@@ -81,7 +81,8 @@ Static operational anchor for `memory-journal-mcp` Code Mode (`mj_execute_code`)
     - **Trust Config & Adapters**: Configure via `projectRegistry.<repo>.audit_profile`/`audit_matchers` or `mj.admin.registerProject`/`updateProject` (external adapters: `audit-trust.js --record-stdin-json`, `--query-runs-stdin-json`; Big Four prompts map 1:1 to `adversarial-audit-{code-quality,comments,performance,security}` and `onboard-audit` guides onboarding).
   - **`mj.github.*`:** `getGithubIssues`, `getGithubPrs`, `getCopilotReviews`, `createGithubIssueWithEntry`, `createGithubProject`, Kanban and Milestone tools.
   - **`mj.team.*` / `share_with_team: true`:** Omit `share_with_team` to keep routine entries in the Personal DB (default); pass `share_with_team: true` only when publishing reusable cross-repository patterns to the shared team database. Discover valid team IDs via `mj.team.teamGetRecent` or `mj.team.teamSearch` instead of probing sequential entry IDs.
-    - Pass concrete non-blank `workspace_id` and `project_number` (`teamSearch`, `teamSearchByDateRange`, and `teamSemanticSearch` reject `workspace_id: '*'` when `project_number` is omitted, while `teamListDeletedEntries`, `teamExportMarkdown`, and team mutation/relationship/alias tools reject `'*'` unconditionally; `teamExportEntries`, `teamGetRecent`, and `teamListTags` accept `'*'` when paired with a concrete `project_number`, only `teamRebuildVectorIndex` accepts `'*'` alone, and `teamGetVectorIndexStats` reports DB-wide stats).
+    - Pass concrete non-blank `workspace_id` and `project_number` (`teamSearch`, `teamSearchByDateRange`, and `teamSemanticSearch` reject `workspace_id: '*'` when `project_number` is omitted,       while `teamListDeletedEntries`, `teamExportMarkdown`, and team mutation/link/unlink/alias tools reject `'*'` unconditionally;
+      `teamExportEntries`, `teamGetRecent`, `teamListTags`, and `teamVisualizeRelationships` accept `'*'` when paired with a concrete `project_number`, only `teamRebuildVectorIndex` accepts `'*'` alone, and `teamGetVectorIndexStats` reports DB-wide stats).
   - **`update_configuration` & `mj.admin.getConsolidationPlan`:** Hot-reload `tool_filter`, briefing preferences (`briefing_entries`, `briefing_commits`, `briefing_summaries`, `briefing_importance_threshold`, `briefing_graph`, `briefing_insights`), and default scope at runtime (emits `notifications/tools/list_changed`).
     - Use read-only `mj.admin.getConsolidationPlan({ workspace_id?, older_than_days?, orphan_window_days?, sample_limit? })` to inspect scope mismatches, compaction backlog, orphans, synonym tags, pending/stale anchors, and audit-ledger anomalies.
 
