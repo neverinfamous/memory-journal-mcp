@@ -200,7 +200,7 @@ function normalizeNumericAliasValue(value: unknown): string {
     if (!CANONICAL_DECIMAL_RE.test(trimmed)) return trimmed
     const parsed = Number(trimmed)
     if (!Number.isFinite(parsed)) return trimmed
-    return String(Object.is(parsed, -0) ? 0 : parsed)
+    return String(parsed)
 }
 
 function normalizeAliasValue(value: unknown, normalizer: AliasNormalizer): string {

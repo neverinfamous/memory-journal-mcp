@@ -99,13 +99,20 @@ function sanitizeLoadedProjectRegistry(
     if (!isRecord(raw)) {
         return undefined
     }
-    const isFrozen = isRegistryDeeplyFrozen(raw)
+    // [INVARIANT] Entries enter SANITIZED_REGISTRY_CACHE only after isRegistryDeeplyFrozen(raw)
+    // succeeds, and Object.freeze is irreversible, so a WeakMap hit skips the recursive freeze walk.
+    const cached = SANITIZED_REGISTRY_CACHE.get(raw)
     let cacheNow = 0
-    if (isFrozen) {
+    let isFrozen = cached !== undefined
+    if (cached !== undefined) {
         cacheNow = Date.now()
-        const cached = SANITIZED_REGISTRY_CACHE.get(raw)
-        if (cached !== undefined && cacheNow >= cached.cachedAt && cacheNow < cached.expiresAt) {
+        if (cacheNow >= cached.cachedAt && cacheNow < cached.expiresAt) {
             return cached.registry
+        }
+    } else {
+        isFrozen = isRegistryDeeplyFrozen(raw)
+        if (isFrozen) {
+            cacheNow = Date.now()
         }
     }
     const clean = createNullProtoRecord<ProjectRegistryEntry>()
