@@ -58,7 +58,7 @@ import {
 
 const MilestonesListSchemaMcp = z.object({
     ...githubScopeInputFields,
-    state: z.string().optional().default('open').describe('Filter by state (default: open)'),
+    state: z.string().optional().default('open').describe('Filter by state: open (default), closed, or all'),
     limit: relaxedNumber().optional().default(20).describe('Max milestones to return (default: 20)'),
     owner: z.string().optional().describe('LEAVE EMPTY to auto-detect from git'),
     repo: z.string().optional().describe('LEAVE EMPTY to auto-detect from git'),
@@ -117,7 +117,7 @@ const MilestoneUpdateSchemaMcp = z.object({
         .nullable()
         .optional()
         .describe('New due date in YYYY-MM-DD or ISO-8601 format (or null to clear)'),
-    state: z.string().optional().describe('Set to "closed" to close the milestone'),
+    state: z.string().optional().describe('Milestone state: "open" or "closed" (set to "closed" to close the milestone)'),
     owner: z.string().optional().describe('LEAVE EMPTY to auto-detect'),
     repo: z.string().optional().describe('LEAVE EMPTY to auto-detect'),
 })

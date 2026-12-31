@@ -43,19 +43,34 @@ const ANCHOR_CONTAINER_ALIAS_KEYS = ['anchor', 'file_anchors', 'fileAnchors'] as
 const ANCHOR_GROUP_LIST_KEYS: ReadonlySet<string> = new Set([
     'code_files', 'codeFiles', 'files', 'paths', 'items', 'anchors',
 ])
+const ANCHOR_GROUP_COMMIT_KEYS: ReadonlySet<string> = new Set([
+    'head_sha', 'headSha', 'commit_sha', 'commitSha', 'commit', 'sha',
+])
+const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i
 
 function extractPureGroupedAnchorList(record: Record<string, unknown>): unknown[] | undefined {
-    let keyCount = 0
+    let listKeyCount = 0
     let firstArray: unknown[] | undefined
     let combined: unknown[] | undefined
+    let commitSha: string | undefined
     for (const k in record) {
         if (!Object.hasOwn(record, k)) continue
-        if (!ANCHOR_GROUP_LIST_KEYS.has(k)) return undefined
         const val = record[k]
+        if (ANCHOR_GROUP_COMMIT_KEYS.has(k)) {
+            if (typeof val !== 'string') return undefined
+            const trimmed = val.trim()
+            if (!COMMIT_SHA_RE.test(trimmed)) return undefined
+            const lowered = trimmed.toLowerCase()
+            // Fail closed when two commit SHA aliases disagree.
+            if (commitSha !== undefined && commitSha !== lowered) return undefined
+            commitSha = lowered
+            continue
+        }
+        if (!ANCHOR_GROUP_LIST_KEYS.has(k)) return undefined
         if (!Array.isArray(val)) return undefined
         const items: unknown[] = val
-        keyCount++
-        if (keyCount === 1) {
+        listKeyCount++
+        if (listKeyCount === 1) {
             firstArray = items
         } else {
             combined ??= firstArray !== undefined ? firstArray.slice() : []
@@ -64,7 +79,15 @@ function extractPureGroupedAnchorList(record: Record<string, unknown>): unknown[
             }
         }
     }
-    if (keyCount === 0) return undefined
+    if (listKeyCount === 0) return undefined
+    if (commitSha !== undefined) {
+        combined ??= firstArray !== undefined ? firstArray.slice() : []
+        combined.push({
+            anchor_path: commitSha,
+            anchor_type: 'commit',
+            status: 'pending',
+        })
+    }
     return combined ?? firstArray
 }
 
@@ -286,7 +309,7 @@ function appendNormalizedGroupItems(target: unknown[], grouped: unknown[]): void
     }
 }
 
-/** Normalize container aliases (`anchor`/`file_anchors`/`fileAnchors`), pure grouped lists (`code_files`/`codeFiles`/`files`/`paths`/`items`/`anchors`), and string/aliased anchor items; synthesizes `status: 'pending'` only for string items. */
+/** Normalize container aliases (`anchor`/`file_anchors`/`fileAnchors`), pure grouped lists (`code_files`/`codeFiles`/`files`/`paths`/`items`/`anchors`, optionally paired with commit SHA keys `head_sha`/`headSha`/`commit_sha`/`commitSha`/`commit`/`sha`), and string/aliased anchor items; synthesizes `status: 'pending'` for string items and `anchor_type: 'commit'` with `status: 'pending'` for grouped commit SHA keys. */
 export function healAnchorsField(obj: Record<string, unknown>): boolean {
     let modified = normalizeAnchorContainer(obj)
     const anchors = obj['anchors']

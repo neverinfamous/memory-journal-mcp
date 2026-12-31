@@ -5,7 +5,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import type { MessagePort } from 'node:worker_threads'
-import { validateSandboxCode } from '../../src/codemode/security.js'
+import {
+    CodeModeSecurityManager,
+    validateSandboxCode,
+} from '../../src/codemode/security.js'
+import { buildSandboxGlobals } from '../../src/codemode/worker/sandbox-globals.js'
+import { serializeAndEnforceEgress } from '../../src/codemode/worker/result-compactor.js'
+import { formatHandlerError, stripHealingBannerIfDisabled } from '../../src/utils/error-helpers.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
+import { getGitHubTools } from '../../src/handlers/tools/github.js'
 import { buildWorkerApiProxyCore } from '../../src/codemode/worker/worker-api-proxy-core.js'
 import { createContextProxy } from '../../src/codemode/worker/namespace-shims.js'
 import { resolveCodeModeSessionContext } from '../../src/handlers/tools/codemode/session-context.js'
@@ -379,5 +387,109 @@ describe('dynamic-audit --no-agent-healing & canonical ErrorCategory parity', ()
         ).catch((err: unknown) => err)
         expect(healedErr).toBeInstanceOf(ValidationError)
         expect((healedErr as Error).message).toContain('AUTONOMOUS HEALING:')
+    })
+
+    it('expands grouped paths + valid commit SHA anchors and fails closed on invalid or conflicting SHAs', () => {
+        const grouped: Record<string, unknown> = {
+            anchors: [
+                {
+                    paths: ['test-server/test-tool-groups'],
+                    head_sha: '8c1dc5f954d12440b432be9de1cb383713115e1d',
+                },
+            ],
+        }
+        expect(healAnchorsField(grouped)).toBe(true)
+        expect(grouped['anchors']).toEqual([
+            {
+                anchor_path: 'test-server/test-tool-groups',
+                anchor_type: 'file',
+                status: 'pending',
+            },
+            {
+                anchor_path: '8c1dc5f954d12440b432be9de1cb383713115e1d',
+                anchor_type: 'commit',
+                status: 'pending',
+            },
+        ])
+
+        const invalidSha: Record<string, unknown> = {
+            anchors: [{ paths: ['src/a.ts'], head_sha: 'not-a-sha' }],
+        }
+        expect(healAnchorsField(invalidSha)).toBe(false)
+
+        const conflictingSha: Record<string, unknown> = {
+            anchors: [{ paths: ['src/a.ts'], head_sha: '8c1dc5f', commit_sha: 'abcdef1' }],
+        }
+        expect(healAnchorsField(conflictingSha)).toBe(false)
+
+        const extraKey: Record<string, unknown> = {
+            anchors: [{ paths: ['src/a.ts'], head_sha: '8c1dc5f', unexpected: true }],
+        }
+        expect(healAnchorsField(extraKey)).toBe(false)
+    })
+
+    it('suppresses fetch shim and AUTONOMOUS HEALING banners when healingEnabled is false', () => {
+        const baseOpts = {
+            mjApi: {},
+            shimMj: {},
+            safeFsShim: {},
+            frozenContext: Object.freeze({}),
+            executeCodeFn: async () => undefined,
+            updateMemoryFn: async () => undefined,
+        }
+        const noHealGlobals = buildSandboxGlobals({ ...baseOpts, healingEnabled: false })
+        expect(noHealGlobals['fetch']).toBeUndefined()
+
+        const healGlobals = buildSandboxGlobals({ ...baseOpts, healingEnabled: true })
+        expect(typeof healGlobals['fetch']).toBe('function')
+
+        const egressNoHeal = {
+            success: true,
+            result: 'x'.repeat(2048),
+            metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+        }
+        serializeAndEnforceEgress(egressNoHeal, 100, false)
+        expect(egressNoHeal.success).toBe(false)
+        expect(egressNoHeal.error).not.toContain('AUTONOMOUS HEALING:')
+
+        const egressBigInt = {
+            success: true,
+            result: 1n << 4097n,
+            metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+        }
+        serializeAndEnforceEgress(egressBigInt, 100, false)
+        expect(egressBigInt.success).toBe(false)
+        expect(egressBigInt.error).not.toContain('AUTONOMOUS HEALING:')
+
+        const secMgr = new CodeModeSecurityManager({ maxResultSize: 200 })
+        const bigRes = secMgr.validateResultSize({ data: 'y'.repeat(500) }, false)
+        expect(bigRes.valid).toBe(false)
+        expect(bigRes.errors.join(' ')).not.toContain('AUTONOMOUS HEALING:')
+
+        const formattedNoHeal = requestContextStorage.run({ agentHealing: false }, () =>
+            formatHandlerError(new ValidationError('🛠️ AUTONOMOUS HEALING: Bad input'))
+        )
+        expect(formattedNoHeal.error).toBe('Bad input')
+        expect(stripHealingBannerIfDisabled('🛠️ AUTONOMOUS HEALING: Bad input', false)).toBe('Bad input')
+        expect(stripHealingBannerIfDisabled('🛠️ AUTONOMOUS HEALING: Bad input', true)).toBe(
+            '🛠️ AUTONOMOUS HEALING: Bad input'
+        )
+    })
+
+    it('documents all allowed enum values on relaxed GitHub milestone state schemas', () => {
+        const tools = getGitHubTools({} as unknown as ToolContext)
+        const listTool = tools.find((t) => t.name === 'get_github_milestones')
+        const updateTool = tools.find((t) => t.name === 'update_github_milestone')
+        const listDesc =
+            (listTool?.inputSchema as unknown as { shape?: { state?: { description?: string } } })
+                ?.shape?.state?.description ?? ''
+        const updateDesc =
+            (updateTool?.inputSchema as unknown as { shape?: { state?: { description?: string } } })
+                ?.shape?.state?.description ?? ''
+        expect(listDesc).toContain('open')
+        expect(listDesc).toContain('closed')
+        expect(listDesc).toContain('all')
+        expect(updateDesc).toContain('open')
+        expect(updateDesc).toContain('closed')
     })
 })

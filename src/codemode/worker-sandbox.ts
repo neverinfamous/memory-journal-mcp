@@ -44,6 +44,7 @@ export class WorkerSandbox {
         startRss: number
         rpcCalls: number
         inFlightRpcs: Map<number, InFlightRpcEntry>
+        healingEnabled?: boolean | undefined
     } | null = null
     private executionId = 0
     private lastSentMethodListKey: string | null = null
@@ -152,8 +153,12 @@ export class WorkerSandbox {
         spawnedWorker.on('exit', (exitCode) => {
             if (this.worker !== spawnedWorker) return
             if (exitCode !== 0 || this.currentExecution !== null) {
+                const prefix =
+                    this.currentExecution?.healingEnabled === false
+                        ? ''
+                        : '🛠️ AUTONOMOUS HEALING: '
                 this.handleWorkerDeath(
-                    `🛠️ AUTONOMOUS HEALING: Worker execution timed out or ran out of memory. Avoid executing hundreds of sequential RPC calls (e.g. inside a loop calling getEntryById) or unbounded loops without keyset/offset pagination. For project counts and aggregates, use 'mj.analytics.getStatistics({ projectBreakdown: true })' or 'mj.admin.listProjects()' instead of iterating entries. Reduce batch/sample size or filter results server-side. (Worker exit code ${String(exitCode)})`
+                    `${prefix}Worker execution timed out or ran out of memory. Avoid executing hundreds of sequential RPC calls (e.g. inside a loop calling getEntryById) or unbounded loops without keyset/offset pagination. For project counts and aggregates, use 'mj.analytics.getStatistics({ projectBreakdown: true })' or 'mj.admin.listProjects()' instead of iterating entries. Reduce batch/sample size or filter results server-side. (Worker exit code ${String(exitCode)})`
                 )
             } else {
                 this.worker = null
@@ -434,7 +439,7 @@ export class WorkerSandbox {
                 }, effectiveTimeout)
                 timeoutHandle.unref()
 
-                this.currentExecution = { resolve, hostPort, startTime, startRss, timeoutHandle, rpcCalls: 0, inFlightRpcs: new Map() }
+                this.currentExecution = { resolve, hostPort, startTime, startRss, timeoutHandle, rpcCalls: 0, inFlightRpcs: new Map(), healingEnabled: modeFlags?.healingEnabled }
                 this.attachHostRpcHandler(hostPort, apiBindings, methodSets, modeFlags?.maxToolInputElements, readonlyMode, modeFlags?.dryRunMode, modeFlags?.useTestDbMode, modeFlags?.healingEnabled)
                 this.worker?.ref()
 

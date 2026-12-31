@@ -361,15 +361,16 @@ function createEgressReplacer(
 function handleEgressSerializationFailure(
     err: unknown,
     result: SandboxResult,
-    egressLimit: number
+    egressLimit: number,
+    healingEnabled = true
 ): void {
+    const prefix = healingEnabled ? '🛠️ AUTONOMOUS HEALING: ' : ''
     if (err instanceof Error && err.message.startsWith('EgressLimitExceeded:')) {
         const actualBytesStr = err.message.split(':')[1]
         if (actualBytesStr === 'bigint') {
             if (!tryCompactIntoResult(result, egressLimit)) {
                 result.success = false
-                result.error =
-                    '🛠️ AUTONOMOUS HEALING: Output limit exceeded: Result contains a BigInt exceeding the maximum allowed magnitude (4096 bits). Convert or truncate BigInt values before returning.'
+                result.error = `${prefix}Output limit exceeded: Result contains a BigInt exceeding the maximum allowed magnitude (4096 bits). Convert or truncate BigInt values before returning.`
                 result.result = undefined
             }
             return
@@ -381,7 +382,7 @@ function handleEgressSerializationFailure(
 
         if (!tryCompactIntoResult(result, egressLimit)) {
             result.success = false
-            result.error = `🛠️ AUTONOMOUS HEALING: Output limit exceeded: Result serialization exceeded the ${String(Math.round(egressLimit / 1024))}KB boundary (Actual size: >${actualKb}KB). Please aggregate or filter your results to reduce the payload size, or pass 'max_result_size' parameter (in bytes) to accommodate larger payloads.`
+            result.error = `${prefix}Output limit exceeded: Result serialization exceeded the ${String(Math.round(egressLimit / 1024))}KB boundary (Actual size: >${actualKb}KB). Please aggregate or filter your results to reduce the payload size, or pass 'max_result_size' parameter (in bytes) to accommodate larger payloads.`
             result.result = undefined
         }
         return
@@ -404,7 +405,8 @@ const MAX_EGRESS_ERROR_CHARS = 16_384
  */
 export function serializeAndEnforceEgress(
     result: SandboxResult,
-    maxResultSize?: number
+    maxResultSize?: number,
+    healingEnabled = true
 ): void {
     if (!result.success) {
         if (typeof result.error === 'string' && result.error.length > MAX_EGRESS_ERROR_CHARS) {
@@ -433,7 +435,8 @@ export function serializeAndEnforceEgress(
                 handleEgressSerializationFailure(
                     new Error(`EgressLimitExceeded:${String(rootValue.length + 2)}`),
                     result,
-                    egressLimit
+                    egressLimit,
+                    healingEnabled
                 )
                 return
             }
@@ -442,7 +445,8 @@ export function serializeAndEnforceEgress(
                 handleEgressSerializationFailure(
                     new Error(`EgressLimitExceeded:${String(byteLength)}`),
                     result,
-                    egressLimit
+                    egressLimit,
+                    healingEnabled
                 )
             }
             return
@@ -464,6 +468,6 @@ export function serializeAndEnforceEgress(
             result.result = undefined
         }
     } catch (err) {
-        handleEgressSerializationFailure(err, result, egressLimit)
+        handleEgressSerializationFailure(err, result, egressLimit, healingEnabled)
     }
 }

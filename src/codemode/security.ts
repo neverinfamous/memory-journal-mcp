@@ -208,18 +208,22 @@ export class CodeModeSecurityManager {
         }
     }
 
-    private formatResultSizeError(actualBytes: number): string {
+    private formatResultSizeError(actualBytes: number, healingEnabled = true): string {
         const actualKb = Math.ceil(actualBytes / 1024)
         const limitKb = Math.ceil(this.config.maxResultSize / 1024)
+        const prefix = healingEnabled ? '🛠️ AUTONOMOUS HEALING: ' : ''
         return (
-            `🛠️ AUTONOMOUS HEALING: Result exceeds maximum size of ${String(limitKb)} KB (${String(actualKb)} KB returned). ` +
+            `${prefix}Result exceeds maximum size of ${String(limitKb)} KB (${String(actualKb)} KB returned). ` +
             `Extract specific fields or aggregate data before returning, or pass max_result_size in mj_execute_code parameters. ` +
             `Example: instead of \`return await mj.github.getKanbanBoard(5)\`, use ` +
             `\`const b = await mj.github.getKanbanBoard(5); return { columns: b.columns?.length ?? 0, totalItems: b.totalItems }\``
         )
     }
 
-    private checkPreSerializedBounds(result: unknown): {
+    private checkPreSerializedBounds(
+        result: unknown,
+        healingEnabled = true
+    ): {
         error?: string
         bounds?: ReturnType<typeof estimateSerializedByteBounds>
     } {
@@ -236,16 +240,17 @@ export class CodeModeSecurityManager {
             }
         }
         if (preBounds.overElements === true) {
+            const prefix = healingEnabled ? '🛠️ AUTONOMOUS HEALING: ' : ''
             return {
                 error:
-                    '🛠️ AUTONOMOUS HEALING: Result exceeds maximum structural element count (25,000 elements). ' +
+                    `${prefix}Result exceeds maximum structural element count (25,000 elements). ` +
                     'Aggregate, flatten, or slice data before returning (raising max_result_size will not lift the element cap).',
             }
         }
         if (preBounds.lowerBytes > this.config.maxResultSize) {
             const approxBytes = Math.max(preBounds.lowerBytes, this.config.maxResultSize + 1)
             return {
-                error: this.formatResultSizeError(approxBytes),
+                error: this.formatResultSizeError(approxBytes, healingEnabled),
             }
         }
         return { bounds: preBounds }
@@ -254,7 +259,7 @@ export class CodeModeSecurityManager {
     /**
      * Validate that a result does not exceed size limits.
      */
-    validateResultSize(result: unknown): ValidationResult {
+    validateResultSize(result: unknown, healingEnabled = true): ValidationResult {
         const errors: string[] = []
 
         // Pre-flight checks to prevent OOM / V8 crashes on massive explicit arrays/strings
@@ -276,7 +281,7 @@ export class CodeModeSecurityManager {
         try {
             // Enforce serialized depth/byte bound BEFORE v8.serialize so DAG-shared objects or
             // oversized typed arrays cannot bypass maxResultSize or allocate huge buffers first.
-            const preCheck = this.checkPreSerializedBounds(result)
+            const preCheck = this.checkPreSerializedBounds(result, healingEnabled)
             if (preCheck.error !== undefined) {
                 errors.push(preCheck.error)
                 return { valid: false, errors }
@@ -307,7 +312,7 @@ export class CodeModeSecurityManager {
             }
 
             if (actualBytes > this.config.maxResultSize) {
-                errors.push(this.formatResultSizeError(actualBytes))
+                errors.push(this.formatResultSizeError(actualBytes, healingEnabled))
             }
         } catch (error) {
             if (error instanceof RangeError || String(error).includes('Invalid string length')) {

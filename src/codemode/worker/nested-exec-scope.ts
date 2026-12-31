@@ -348,7 +348,7 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
         )
     )
     assertLifecycleActive(p.executionLifecycle)
-    if (shortcut.handled) return enforceNestedResultLimit(shortcut.value, shortcutMaxResult)
+    if (shortcut.handled) return enforceNestedResultLimit(shortcut.value, shortcutMaxResult, p.healingEnabled !== false)
 
     const compiled = validateAndWrapNestedCode(shortcut.codeToExec, shortcut.isQueryOnlyArg)
     if (!compiled.ok) return compiled.errorResult
@@ -389,7 +389,7 @@ async function runFastPathNestedVm(
             )
         )
     )
-    return enforceNestedResultLimit(rawResult, p.maxResultSize)
+    return enforceNestedResultLimit(rawResult, p.maxResultSize, p.healingEnabled !== false)
 }
 
 /**

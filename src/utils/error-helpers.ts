@@ -23,6 +23,22 @@ import {
     tryResolveToJson,
 } from './sanitize-value-helpers.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
+import { getRequestContext } from './request-context.js'
+
+const AUTONOMOUS_HEALING_PREFIX = '🛠️ AUTONOMOUS HEALING: '
+
+/**
+ * Strips the `🛠️ AUTONOMOUS HEALING: ` prefix when `--no-agent-healing` is active.
+ */
+export function stripHealingBannerIfDisabled(
+    message: string,
+    healingEnabled = getRequestContext()?.agentHealing !== false
+): string {
+    if (healingEnabled) return message
+    return message.includes(AUTONOMOUS_HEALING_PREFIX)
+        ? message.replaceAll(AUTONOMOUS_HEALING_PREFIX, '')
+        : message
+}
 
 const MAX_ERROR_DETAILS_SCRUB_DEPTH = 6
 // [INVARIANT] Require non-word boundary before Windows drive letters and reject `://` schemes
@@ -170,31 +186,34 @@ function formatUnknownHandlerError(err: unknown): ErrorResponse {
     const matched = matchSuggestion(message)
     const sanitizedMessage = sanitizeErrorMessageForResponse(message)
 
-    const isAutonomousHealing = message.includes('🛠️ AUTONOMOUS HEALING:')
+    const healingEnabled = getRequestContext()?.agentHealing !== false
+    const isAutonomousHealing = healingEnabled && message.includes('🛠️ AUTONOMOUS HEALING:')
     const isRuntimeError = isErr || extractedMessage !== undefined
-    const displayError =
+    const rawDisplayError =
         isAutonomousHealing || isRuntimeError || matched !== undefined
             ? sanitizedMessage
             : 'An internal error occurred during tool execution. Please check the server logs for more details.'
 
     return {
         success: false,
-        error: displayError,
+        error: stripHealingBannerIfDisabled(rawDisplayError, healingEnabled),
         code:
             matched?.code ??
             (isAutonomousHealing || isRuntimeError ? 'VALIDATION_ERROR' : 'INTERNAL_ERROR'),
         category: isAutonomousHealing || isRuntimeError ? 'validation' : 'internal',
         recoverable: isAutonomousHealing || isRuntimeError || matched !== undefined,
-        ...(matched?.suggestion ? { suggestion: matched.suggestion } : {}),
+        ...(matched?.suggestion
+            ? { suggestion: healingEnabled ? matched.suggestion : stripHealingBannerIfDisabled(matched.suggestion, false) }
+            : {}),
         ...(process.env['DEBUG'] === 'true'
-            ? { details: { internal_message: sanitizedMessage } }
+            ? { details: { internal_message: stripHealingBannerIfDisabled(sanitizedMessage, healingEnabled) } }
             : {}),
     }
 }
 
 function formatMcpErrorResponse(err: MemoryJournalMcpError): ErrorResponse {
     const response = err.toResponse()
-    response.error = sanitizeErrorMessageForResponse(response.error)
+    response.error = stripHealingBannerIfDisabled(sanitizeErrorMessageForResponse(response.error))
     const budget: ScrubBudget = { count: 0 }
     if (Array.isArray(response.aggregated_errors)) {
         response.aggregated_errors = response.aggregated_errors
@@ -203,7 +222,7 @@ function formatMcpErrorResponse(err: MemoryJournalMcpError): ErrorResponse {
                 const scrubbed = scrubObjectRecord(entry, 0, new WeakSet([entry]), budget)
                 return {
                     ...scrubbed,
-                    message: sanitizeErrorMessageForResponse(entry.message),
+                    message: stripHealingBannerIfDisabled(sanitizeErrorMessageForResponse(entry.message)),
                 }
             })
     }
@@ -218,10 +237,10 @@ function formatMcpErrorResponse(err: MemoryJournalMcpError): ErrorResponse {
     if (!err.hasExplicitSuggestion) {
         const matched = matchSuggestion(err.message)
         if (matched?.suggestion !== undefined) {
-            response.suggestion = matched.suggestion
+            response.suggestion = stripHealingBannerIfDisabled(matched.suggestion)
         }
     } else if (response.suggestion !== undefined) {
-        response.suggestion = sanitizeErrorMessageForResponse(response.suggestion)
+        response.suggestion = stripHealingBannerIfDisabled(sanitizeErrorMessageForResponse(response.suggestion))
     }
     return response
 }
@@ -256,18 +275,21 @@ export function formatHandlerError(err: unknown): ErrorResponse {
     }
 
     if (typeof AggregateError !== 'undefined' && err instanceof AggregateError) {
+        const healingEnabled = getRequestContext()?.agentHealing !== false
         const aggregatedErrors = err.errors.slice(0, MAX_LOG_SCRUB_ARRAY_ITEMS).map((e: unknown) => ({
-            message: sanitizeErrorMessageForResponse(
-                isCrossRealmError(e) ? e.message : String(e)
+            message: stripHealingBannerIfDisabled(
+                sanitizeErrorMessageForResponse(
+                    isCrossRealmError(e) ? e.message : String(e)
+                )
             ),
             ...(isCrossRealmError(e) && e.name
                 ? { name: scrubBoundedLogString(e.name, sanitizeErrorForLogging) }
                 : {}),
         }))
-        const healingSubError = aggregatedErrors.find((sub) =>
-            sub.message.includes('AUTONOMOUS HEALING:')
-        )
-        const baseMsg = sanitizeErrorMessageForResponse(err.message)
+        const healingSubError = healingEnabled
+            ? aggregatedErrors.find((sub) => sub.message.includes('AUTONOMOUS HEALING:'))
+            : undefined
+        const baseMsg = stripHealingBannerIfDisabled(sanitizeErrorMessageForResponse(err.message))
         return {
             success: false,
             error:
@@ -283,14 +305,17 @@ export function formatHandlerError(err: unknown): ErrorResponse {
     }
 
     if (err instanceof ZodError) {
-        const formatted = sanitizeErrorMessageForResponse(formatZodError(err))
+        const formatted = stripHealingBannerIfDisabled(sanitizeErrorMessageForResponse(formatZodError(err)))
         const matched = matchSuggestion(formatted)
         return {
             success: false,
             error: formatted,
             code: 'VALIDATION_ERROR',
             category: 'validation',
-            suggestion: matched?.suggestion ?? 'Check input parameters against the tool schema',
+            suggestion:
+                matched?.suggestion !== undefined
+                    ? stripHealingBannerIfDisabled(matched.suggestion)
+                    : 'Check input parameters against the tool schema',
             recoverable: false,
         }
     }

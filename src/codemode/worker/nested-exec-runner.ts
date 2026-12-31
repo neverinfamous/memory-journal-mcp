@@ -345,7 +345,7 @@ export function createIsolatedNestedRunner(
             )
             // [INVARIANT] Teardown child lifecycle & timers BEFORE enforceNestedResultLimit runs untrusted toJSON()/getters.
             cleanupChild()
-            return enforceNestedResultLimit(rawResult, nextMaxResult)
+            return enforceNestedResultLimit(rawResult, nextMaxResult, options.healingEnabled !== false)
         } finally {
             cleanupChild()
         }

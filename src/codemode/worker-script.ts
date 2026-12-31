@@ -394,7 +394,7 @@ async function handleExecuteMessage(msg: ExecuteWorkerMessage): Promise<void> {
         teardownExecutionLifecycle(executionLifecycle, activeTimers, bridge, 'Sandbox execution ended')
         // Serialize and run toJSON()/getters BEFORE draining V8 microtasks via hostSetImmediate
         // so post-execution callbacks cannot queue unawaited microtask spins or timers past the watchdog.
-        serializeAndEnforceEgress(result, maxResultSize)
+        serializeAndEnforceEgress(result, maxResultSize, msg.healingEnabled !== false)
         await emitExecutionResult(id, result, executionLifecycle)
     } catch (err: unknown) {
         postExecutionFailure(err)

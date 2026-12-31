@@ -319,14 +319,15 @@ function createReadonlyMirrorProxy(target: Record<string, unknown>): Record<stri
 
 function createBlockedAndTimerGlobals(
     activeTimers?: Set<NodeJS.Timeout>,
-    executionLifecycle?: ExecutionLifecycleState
+    executionLifecycle?: ExecutionLifecycleState,
+    healingEnabled?: boolean
 ): Record<string, unknown> {
     const { createSafeTimeout, clearSafeTimeout } = createSafeTimerHelpers(
         activeTimers,
         executionLifecycle
     )
     return {
-        fetch: createFetchShim(),
+        fetch: healingEnabled === false ? undefined : createFetchShim(),
         sleep: (ms: number) =>
             new Promise((resolve) => {
                 createSafeTimeout(() => {
@@ -391,7 +392,7 @@ export function buildSandboxGlobals(
                 context: frozenContext,
                 console: frozenConsoleShim,
             },
-            createBlockedAndTimerGlobals(activeTimers, executionLifecycle)
+            createBlockedAndTimerGlobals(activeTimers, executionLifecycle, false)
         )
         return Object.freeze(sandbox)
     }

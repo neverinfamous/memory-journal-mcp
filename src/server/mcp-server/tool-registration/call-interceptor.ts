@@ -30,7 +30,7 @@ import {
     MemoryJournalMcpError,
     PermissionError,
 } from '../../../types/errors.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, stripHealingBannerIfDisabled } from '../../../utils/error-helpers.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import type { PromptDefinition } from '../../registration.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
@@ -351,6 +351,41 @@ function healAndRecheckRegisteredToolCall(
     )
 }
 
+function stripHealingBannerFromToolResult(finalResult: unknown): unknown {
+    if (!isRecord(finalResult) || !isRecord(finalResult['structuredContent'])) return finalResult
+    const orig = finalResult['structuredContent']
+    if (orig['success'] !== false) return finalResult
+    const sc = { ...orig }
+    let changed = false
+    for (const k of ['error', 'suggestion'] as const) {
+        if (typeof sc[k] !== 'string') continue
+        const stripped = stripHealingBannerIfDisabled(sc[k], false)
+        if (stripped !== sc[k]) {
+            sc[k] = stripped
+            changed = true
+        }
+    }
+    if (Array.isArray(sc['aggregated_errors'])) {
+        const nextAgg = sc['aggregated_errors'].map((item: unknown) => {
+            if (!isRecord(item) || typeof item['message'] !== 'string') return item
+            const stripped = stripHealingBannerIfDisabled(item['message'], false)
+            if (stripped === item['message']) return item
+            changed = true
+            return { ...item, message: stripped }
+        })
+        if (changed) sc['aggregated_errors'] = nextAgg
+    }
+    if (!changed) return finalResult
+    const nextContent = Array.isArray(finalResult['content'])
+        ? finalResult['content'].map((block: unknown) =>
+              isRecord(block) && block['type'] === 'text' && typeof block['text'] === 'string'
+                  ? { ...block, text: block['text'].replaceAll('🛠️ AUTONOMOUS HEALING: ', '') }
+                  : block
+          )
+        : finalResult['content']
+    return { ...finalResult, structuredContent: sc, ...(nextContent !== undefined ? { content: nextContent } : {}) }
+}
+
 async function executeInterceptedToolCall(
     request: unknown,
     extra: unknown,
@@ -415,7 +450,8 @@ async function executeInterceptedToolCall(
         const result = await runWithBoundToolContext(
             getRequestContext(), healingEnabled, boundRegistry, isNetwork, originalHandler, request, extra
         )
-        return toValidationFailureResponse(result, params) ?? result
+        const finalResult = toValidationFailureResponse(result, params) ?? result
+        return healingEnabled ? finalResult : stripHealingBannerFromToolResult(finalResult)
     } catch (error: unknown) {
         return handleInterceptedCallError(error, request)
     }

@@ -417,7 +417,11 @@ export async function raceWithSandboxTimeout<T>(
 }
 
 /** Enforces sandbox egress byte limits on nested `executeCode` return values (shortcuts and VM execution). */
-export function enforceNestedResultLimit(rawResult: unknown, maxResultSize: number | undefined): unknown {
+export function enforceNestedResultLimit(
+    rawResult: unknown,
+    maxResultSize: number | undefined,
+    healingEnabled = true
+): unknown {
     if (rawResult === undefined) return rawResult
     const effectiveLimit = maxResultSize ?? 100 * 1024
     const wrapper: SandboxResult = {
@@ -425,7 +429,7 @@ export function enforceNestedResultLimit(rawResult: unknown, maxResultSize: numb
         result: rawResult,
         metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
     }
-    serializeAndEnforceEgress(wrapper, effectiveLimit)
+    serializeAndEnforceEgress(wrapper, effectiveLimit, healingEnabled)
     if (!wrapper.success) {
         throw new Error(wrapper.error ?? 'Nested execution output limit exceeded')
     }
