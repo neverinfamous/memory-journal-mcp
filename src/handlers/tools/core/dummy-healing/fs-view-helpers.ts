@@ -129,7 +129,9 @@ export async function readSafeViewFile(
             recoverable: true,
         }
     } finally {
-        await Promise.resolve(handle.close()).catch(() => undefined)
+        await Promise.resolve(handle.close()).catch(() => {
+            // File handle may already be closed after read completion or failure.
+        })
     }
 }
 

@@ -127,9 +127,10 @@ function resolvePromptExecutionArgs(
 }
 
 /** Pick the first non-blank direct `load-briefing` fallback project candidate (`project`, `name`, `target`, `repo`, `workspace`). */
-export function pickLoadBriefingDirectFallbackProject(
-    effectiveArgs: Record<string, unknown>
-): string | undefined {
+function resolveLoadBriefingDirectFallback(effectiveArgs: Record<string, unknown>): {
+    candidate: string | undefined
+    invalidNumeric: boolean
+} {
     for (const k of ['project', 'name', 'target', 'repo', 'workspace'] as const) {
         const val = effectiveArgs[k]
         if (typeof val === 'string' && val.trim() !== '') {
@@ -137,20 +138,31 @@ export function pickLoadBriefingDirectFallbackProject(
                 const normName = normalizePromptAliasForScope(val)
                 if (normName === 'load-briefing' || normName === 'briefing') continue
             }
-            return val
+            return { candidate: val, invalidNumeric: false }
         }
-        if (typeof val === 'number' || typeof val === 'boolean') {
-            return String(val)
+        if (typeof val === 'number') {
+            if (!Number.isSafeInteger(val)) return { candidate: undefined, invalidNumeric: true }
+            return { candidate: String(val), invalidNumeric: false }
         }
+        if (typeof val === 'boolean') return { candidate: String(val), invalidNumeric: false }
     }
-    return undefined
+    return { candidate: undefined, invalidNumeric: false }
+}
+
+export function pickLoadBriefingDirectFallbackProject(
+    effectiveArgs: Record<string, unknown>
+): string | undefined {
+    return resolveLoadBriefingDirectFallback(effectiveArgs).candidate
 }
 
 function resolveLoadBriefingProjectsCandidate(
     effectiveArgs: Record<string, unknown>,
     mode: PromptAuditDispatchMode
-): { candidate: string | undefined; hadBlankExplicitProjects: boolean } {
+): { candidate: string | undefined; hadBlankExplicitProjects: boolean; invalidNumeric: boolean } {
     const rawProjects = effectiveArgs['projects']
+    if (typeof rawProjects === 'number' && !Number.isSafeInteger(rawProjects)) {
+        return { candidate: undefined, hadBlankExplicitProjects: true, invalidNumeric: true }
+    }
     const projectsStr =
         typeof rawProjects === 'string'
             ? rawProjects
@@ -161,14 +173,17 @@ function resolveLoadBriefingProjectsCandidate(
         return {
             candidate: projectsStr,
             hadBlankExplicitProjects: projectsStr.split(',').every((t) => t.trim() === ''),
+            invalidNumeric: false,
         }
     }
     if (mode !== 'direct_prompt_tool') {
-        return { candidate: undefined, hadBlankExplicitProjects: false }
+        return { candidate: undefined, hadBlankExplicitProjects: false, invalidNumeric: false }
     }
+    const fb = resolveLoadBriefingDirectFallback(effectiveArgs)
     return {
-        candidate: pickLoadBriefingDirectFallbackProject(effectiveArgs),
-        hadBlankExplicitProjects: false,
+        candidate: fb.candidate,
+        hadBlankExplicitProjects: fb.invalidNumeric,
+        invalidNumeric: fb.invalidNumeric,
     }
 }
 function extractLoadBriefingProjectsScope(
@@ -305,7 +320,11 @@ function extractOptimizeJournalAuditScope(
         if (decoyWs.kind !== 'absent' || decoyProj.kind !== 'absent') return CONFLICT_SCOPE
         return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
     }
-    if (typeof rawProject !== 'string' && typeof rawProject !== 'number') return CONFLICT_SCOPE
+    if (
+        (typeof rawProject !== 'string' && typeof rawProject !== 'number') ||
+        (typeof rawProject === 'number' && !Number.isSafeInteger(rawProject))
+    )
+        return CONFLICT_SCOPE
     const trimmed = String(rawProject).trim()
     const matchedKey = exactRegistryKey(trimmed, reg)
     if (matchedKey !== undefined) {
@@ -413,8 +432,12 @@ export function extractRawPromptAuditScope(
         return extractOptimizeJournalAuditScope(merged, reg)
     }
     if (effectiveName === 'load-briefing') {
-        const { candidate: projectsRaw, hadBlankExplicitProjects } =
-            resolveLoadBriefingProjectsCandidate(merged, mode)
+        const {
+            candidate: projectsRaw,
+            hadBlankExplicitProjects,
+            invalidNumeric,
+        } = resolveLoadBriefingProjectsCandidate(merged, mode)
+        if (invalidNumeric) return CONFLICT_SCOPE
         if (projectsRaw !== undefined) {
             const projectsScope = extractLoadBriefingProjectsScope(projectsRaw, reg)
             if (projectsScope !== undefined) return projectsScope

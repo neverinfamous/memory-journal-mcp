@@ -56,7 +56,8 @@ export async function handlePrompt(
     const stringArgs = createNullProtoRecord<string>()
     for (const [k, v] of Object.entries(rawArgs)) {
         if (typeof v === 'string') stringArgs[k] = v
-        else if (typeof v === 'number' || typeof v === 'boolean') stringArgs[k] = String(v)
+        else if ((typeof v === 'number' && Number.isSafeInteger(v)) || typeof v === 'boolean')
+            stringArgs[k] = String(v)
     }
 
     const canonicalPromptName = normalizePromptAliasForScope(promptName)

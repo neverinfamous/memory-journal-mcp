@@ -339,6 +339,16 @@ function loadGraphSummaryMetrics(
     return comp && causal ? { comp, causal } : undefined
 }
 
+function buildEmptyGraphSummary(): GraphSummary {
+    return {
+        totalRelationships: 0,
+        density: 0,
+        causalMetrics: { blocked_by: 0, resolved: 0, caused: 0 },
+        topHubs: [],
+        orphanRatio: undefined,
+    }
+}
+
 export function buildGraphContext(
     context: ResourceContext,
     workspaceId?: string,
@@ -349,6 +359,7 @@ export function buildGraphContext(
         const targetWs = workspaceId ?? 'default'
         const totalActiveEntries =
             precomputedActiveCount ?? context.db.getActiveEntryCount(targetWs)
+        if (totalActiveEntries <= 0) return buildEmptyGraphSummary()
         const metrics = loadGraphSummaryMetrics(context.db, targetWs, totalActiveEntries)
         if (!metrics) return undefined
         const { comp, causal } = metrics
