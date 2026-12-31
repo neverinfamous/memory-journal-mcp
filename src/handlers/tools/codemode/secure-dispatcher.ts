@@ -12,7 +12,7 @@ import { injectProjectNames } from '../index.js'
 import { VERSION_AWARE_TOOL_NAMES } from './schemas.js'
 import { wrapWithMetrics } from '../../../observability/index.js'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, stripHealingBannerFromErrorObject } from '../../../utils/error-helpers.js'
 import { ValidationError } from '../../../types/errors.js'
 import { enforceTeamToolRbac } from '../team/rbac.js'
 import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
@@ -170,6 +170,7 @@ function runInAdjustedRequestContext(
     rpcOverrides: ReturnType<typeof getRpcExecutionOverrides>,
     effectiveUseSessionIdInCtx: string | undefined,
     codemodeSessionProject: { workspaceId?: string; projectNumber?: number } | undefined,
+    disableAgentHealing: boolean,
     executeWithScope: () => Promise<unknown>
 ): Promise<unknown> {
     const effectiveUseTestDb = callUseTestDb || rpcOverrides?.useTestDb === true || existingReqCtx?.useTestDb === true
@@ -179,7 +180,8 @@ function runInAdjustedRequestContext(
     const needEphemeralProject =
         codemodeSessionProject !== undefined &&
         !sameEphemeralSessionProject(existingReqCtx?.ephemeralSessionProject, codemodeSessionProject)
-    if (!needTestDbCtx && !needSessCtx && !needEphemeralProject) return executeWithScope()
+    const needDisableHealing = disableAgentHealing && existingReqCtx?.agentHealing !== false
+    if (!needTestDbCtx && !needSessCtx && !needEphemeralProject && !needDisableHealing) return executeWithScope()
     return requestContextStorage.run(
         {
             ...(existingReqCtx ?? {}),
@@ -188,6 +190,7 @@ function runInAdjustedRequestContext(
             ...(codemodeSessionProject !== undefined
                 ? { ephemeralSessionProject: codemodeSessionProject }
                 : {}),
+            ...(disableAgentHealing ? { agentHealing: false } : {}),
         },
         executeWithScope
     )
@@ -342,6 +345,7 @@ async function executeDispatcherCall(
         rpcOverrides,
         scopeRes.effectiveUseSessionIdInCtx,
         codemodeSessionProject,
+        sessionContext.config?.agentHealing === false,
         runTracked
     )
 }
@@ -456,5 +460,8 @@ async function invokeToolWithGuards(
             : effReg
     injectProjectNames(result, postReg)
     notifySubscriptionsIfMutated(tool, argsRecord, result, sessionContext)
-    return result
+    const healingEnabled =
+        sessionContext.config?.agentHealing !== false &&
+        getRequestContext()?.agentHealing !== false
+    return stripHealingBannerFromErrorObject(result, healingEnabled)
 }

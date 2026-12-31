@@ -306,17 +306,20 @@ export function checkStandardTestWsProjectNumber(trackFiles, extractParenBody) {
             } else {
                 cmdColIdx = 2
             }
+            const rowLabel = cells !== null ? (cells[1] ?? '').trim().toLowerCase() : ''
+            const colText = cells !== null ? (cells[cmdColIdx] ?? '') : line
             if (
                 line.startsWith('| Invalid ') ||
+                rowLabel === 'batch create no project' ||
+                rowLabel === 'create no project' ||
                 line.includes('missing project_number') ||
                 line.includes('omit project_no') ||
                 line.includes('project_number` omitted') ||
                 line.includes('falls back to existing') ||
-                line.includes('VALIDATION_ERROR')
+                colText.includes('VALIDATION_ERROR')
             ) {
                 continue
             }
-            const colText = cells !== null ? (cells[cmdColIdx] ?? '') : line
             for (const match of colText.matchAll(STANDARD_TEST_WS_WRITE_CALL_RE)) {
                 const openIdx = match.index + match[0].length - 1
                 const body = extractParenBody(colText, openIdx)

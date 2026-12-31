@@ -26,6 +26,16 @@ import { createNullProtoRecord, isRecord } from './type-guards.js'
 import { getRequestContext } from './request-context.js'
 
 const AUTONOMOUS_HEALING_PREFIX = '🛠️ AUTONOMOUS HEALING: '
+const HEALING_BANNER_ERROR_KEYS = ['error', 'suggestion'] as const
+
+function cloneWithoutForbiddenKeys(src: Record<string, unknown>): Record<string, unknown> {
+    const out = createNullProtoRecord()
+    for (const key in src) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
+        if (Object.hasOwn(src, key)) out[key] = src[key]
+    }
+    return out
+}
 
 /**
  * Strips the `🛠️ AUTONOMOUS HEALING: ` prefix when `--no-agent-healing` is active.
@@ -38,6 +48,54 @@ export function stripHealingBannerIfDisabled(
     return message.includes(AUTONOMOUS_HEALING_PREFIX)
         ? message.replaceAll(AUTONOMOUS_HEALING_PREFIX, '')
         : message
+}
+
+/**
+ * Strips the `🛠️ AUTONOMOUS HEALING: ` prefix from structured `{ success: false }` error payloads
+ * (`error`, `suggestion`, `aggregated_errors[].message`) when `--no-agent-healing` is active.
+ */
+export function stripHealingBannerFromErrorObject(
+    value: unknown,
+    healingEnabled = getRequestContext()?.agentHealing !== false
+): unknown {
+    if (
+        healingEnabled ||
+        !isRecord(value) ||
+        !Object.hasOwn(value, 'success') ||
+        value['success'] !== false
+    ) {
+        return value
+    }
+    let next: Record<string, unknown> | undefined
+    for (const k of HEALING_BANNER_ERROR_KEYS) {
+        if (!Object.hasOwn(value, k) || typeof value[k] !== 'string') continue
+        const stripped = stripHealingBannerIfDisabled(value[k], false)
+        if (stripped !== value[k]) {
+            next ??= cloneWithoutForbiddenKeys(value)
+            next[k] = stripped
+        }
+    }
+    if (Object.hasOwn(value, 'aggregated_errors') && Array.isArray(value['aggregated_errors'])) {
+        const agg = value['aggregated_errors']
+        let nextAgg: unknown[] | undefined
+        for (let i = 0; i < agg.length; i++) {
+            const item: unknown = agg[i]
+            if (!isRecord(item) || !Object.hasOwn(item, 'message') || typeof item['message'] !== 'string') {
+                continue
+            }
+            const stripped = stripHealingBannerIfDisabled(item['message'], false)
+            if (stripped === item['message']) continue
+            nextAgg ??= agg.slice()
+            const clonedItem = cloneWithoutForbiddenKeys(item)
+            clonedItem['message'] = stripped
+            nextAgg[i] = clonedItem
+        }
+        if (nextAgg !== undefined) {
+            next ??= cloneWithoutForbiddenKeys(value)
+            next['aggregated_errors'] = nextAgg
+        }
+    }
+    return next ?? value
 }
 
 const MAX_ERROR_DETAILS_SCRUB_DEPTH = 6

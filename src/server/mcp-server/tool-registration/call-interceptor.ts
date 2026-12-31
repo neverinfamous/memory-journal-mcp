@@ -30,7 +30,11 @@ import {
     MemoryJournalMcpError,
     PermissionError,
 } from '../../../types/errors.js'
-import { formatHandlerError, stripHealingBannerIfDisabled } from '../../../utils/error-helpers.js'
+import {
+    formatHandlerError,
+    stripHealingBannerFromErrorObject,
+    stripHealingBannerIfDisabled,
+} from '../../../utils/error-helpers.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import type { PromptDefinition } from '../../registration.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
@@ -352,38 +356,33 @@ function healAndRecheckRegisteredToolCall(
 }
 
 function stripHealingBannerFromToolResult(finalResult: unknown): unknown {
-    if (!isRecord(finalResult) || !isRecord(finalResult['structuredContent'])) return finalResult
-    const orig = finalResult['structuredContent']
-    if (orig['success'] !== false) return finalResult
-    const sc = { ...orig }
-    let changed = false
-    for (const k of ['error', 'suggestion'] as const) {
-        if (typeof sc[k] !== 'string') continue
-        const stripped = stripHealingBannerIfDisabled(sc[k], false)
-        if (stripped !== sc[k]) {
-            sc[k] = stripped
-            changed = true
+    if (!isRecord(finalResult)) return finalResult
+    const hasStructured = isRecord(finalResult['structuredContent'])
+    const orig = hasStructured ? finalResult['structuredContent'] : undefined
+    const stripped = orig !== undefined ? stripHealingBannerFromErrorObject(orig, false) : orig
+    const scChanged = stripped !== orig
+    let contentChanged = false
+    let nextContent: unknown[] | undefined
+    if (Array.isArray(finalResult['content'])) {
+        const blocks = finalResult['content']
+        for (let i = 0; i < blocks.length; i++) {
+            const block: unknown = blocks[i]
+            if (!isRecord(block) || block['type'] !== 'text' || typeof block['text'] !== 'string') {
+                continue
+            }
+            const nextText = stripHealingBannerIfDisabled(block['text'], false)
+            if (nextText === block['text']) continue
+            nextContent ??= blocks.slice()
+            nextContent[i] = { ...block, text: nextText }
+            contentChanged = true
         }
     }
-    if (Array.isArray(sc['aggregated_errors'])) {
-        const nextAgg = sc['aggregated_errors'].map((item: unknown) => {
-            if (!isRecord(item) || typeof item['message'] !== 'string') return item
-            const stripped = stripHealingBannerIfDisabled(item['message'], false)
-            if (stripped === item['message']) return item
-            changed = true
-            return { ...item, message: stripped }
-        })
-        if (changed) sc['aggregated_errors'] = nextAgg
+    if (!scChanged && !contentChanged) return finalResult
+    return {
+        ...finalResult,
+        ...(scChanged ? { structuredContent: stripped } : {}),
+        ...(contentChanged && nextContent !== undefined ? { content: nextContent } : {}),
     }
-    if (!changed) return finalResult
-    const nextContent = Array.isArray(finalResult['content'])
-        ? finalResult['content'].map((block: unknown) =>
-              isRecord(block) && block['type'] === 'text' && typeof block['text'] === 'string'
-                  ? { ...block, text: block['text'].replaceAll('🛠️ AUTONOMOUS HEALING: ', '') }
-                  : block
-          )
-        : finalResult['content']
-    return { ...finalResult, structuredContent: sc, ...(nextContent !== undefined ? { content: nextContent } : {}) }
 }
 
 async function executeInterceptedToolCall(
@@ -399,11 +398,17 @@ async function executeInterceptedToolCall(
     syncCache: SyncBriefingCache,
     readOnlyHints?: ReadonlyMap<string, boolean | undefined>
 ): Promise<unknown> {
+    let healingEnabled =
+        options.agentHealing !== false &&
+        customToolHandlerConfig.agentHealing !== false &&
+        getRequestContext()?.agentHealing !== false
     try {
         const params = hasToolCallRequestShape(request) ? request.params : undefined
         const liveBriefing = syncBriefingConfigIfNeeded(context, options, customToolHandlerConfig, syncCache)
-        const healingEnabled =
-            options.agentHealing !== false && customToolHandlerConfig.agentHealing !== false
+        healingEnabled =
+            options.agentHealing !== false &&
+            customToolHandlerConfig.agentHealing !== false &&
+            getRequestContext()?.agentHealing !== false
 
         // [INVARIANT] `checkCallElementLimit` (DoS cap) runs before `enforcePreHealToolBlocks` so
         // oversized payloads on blocked tools fail immediately with VALIDATION_ERROR (without logDenial).
@@ -455,7 +460,8 @@ async function executeInterceptedToolCall(
         const finalResult = toValidationFailureResponse(result, params) ?? result
         return healingEnabled ? finalResult : stripHealingBannerFromToolResult(finalResult)
     } catch (error: unknown) {
-        return handleInterceptedCallError(error, request)
+        const errResult = handleInterceptedCallError(error, request)
+        return healingEnabled ? errResult : stripHealingBannerFromToolResult(errResult)
     }
 }
 
