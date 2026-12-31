@@ -4,9 +4,11 @@ import { fileURLToPath } from 'url'
 // [AGENT-HINT] Add new SSoT / prompt-parity validators in validate-domain-checks.mjs.
 import { checkEmptyDomainChecksAndReqParity } from './validate-domain-checks.mjs'
 import {
+    checkCodemodeTagScopeParity,
     checkCodemodeTestWsProjectNumber,
     checkStandardTestWsProjectNumber,
     checkUsabilityTestScopeAndHygiene,
+    extractParenBody,
 } from './validate-tools-scope.mjs'
 import { CODEMODE_NON_PREFIX_FILES } from './standardize/helpers.mjs'
 
@@ -155,60 +157,6 @@ for (const [subdir, allowlist] of [
 const GITHUB_KANBAN_CALL_RE =
     /\b(?:mj\.github\.(?:getKanbanBoard|moveKanbanItem|addKanbanItem|deleteKanbanItem|createGithubProject|createGithubIssueWithEntry|closeGithubIssueWithEntry)|get_kanban_board|move_kanban_item|add_kanban_item|delete_kanban_item|create_github_project|create_github_issue_with_entry|close_github_issue_with_entry)\s*\(/g
 
-function extractParenBody(source, openParenIdx) {
-    let depth = 0
-    let quote = null
-    let inLineComment = false
-    let inBlockComment = false
-    for (let i = openParenIdx; i < source.length; i++) {
-        const ch = source[i]
-        const next = source[i + 1] ?? ''
-        if (inLineComment) {
-            if (ch === '\n' || ch === '\r') inLineComment = false
-            continue
-        }
-        if (inBlockComment) {
-            if (ch === '*' && next === '/') {
-                inBlockComment = false
-                i++
-            }
-            continue
-        }
-        if (quote !== null) {
-            if (ch === '\\') {
-                i++
-                continue
-            }
-            if (ch === quote) quote = null
-            continue
-        }
-        // [BOUNDARY] Abort at closing Markdown code fences so unclosed calls do not scan into prose.
-        if (ch === '`' && next === '`' && source[i + 2] === '`') {
-            return null
-        }
-        if (ch === '/' && next === '/') {
-            inLineComment = true
-            i++
-            continue
-        }
-        if (ch === '/' && next === '*') {
-            inBlockComment = true
-            i++
-            continue
-        }
-        if (ch === '"' || ch === "'" || ch === '`') {
-            quote = ch
-            continue
-        }
-        if (ch === '(') depth++
-        else if (ch === ')') {
-            depth--
-            if (depth === 0) return source.slice(openParenIdx + 1, i)
-        }
-    }
-    return null
-}
-
 function loadTrackFiles() {
     const cache = new Map()
     for (const track of ['standard', 'codemode', 'usability']) {
@@ -328,6 +276,7 @@ function checkToolMapDuplicateFiles() {
 const githubKanbanParamsOk = checkGithubKanbanWorkspaceParamDrift()
 const successCriteriaOk = checkEmptySuccessCriteria()
 const codemodeTestWsProjectOk = checkCodemodeTestWsProjectNumber(trackFiles, extractParenBody)
+const codemodeTagScopeOk = checkCodemodeTagScopeParity(trackFiles, extractParenBody)
 const standardTestWsProjectOk = checkStandardTestWsProjectNumber(trackFiles, extractParenBody)
 const usabilityScopeAndHygieneOk = checkUsabilityTestScopeAndHygiene(projectDir, trackFiles)
 const placeholderStubRowsOk = checkPlaceholderStubRows()
@@ -382,7 +331,7 @@ const hasFailure =
     missingPromptFiles.length > 0 || orphanPromptFiles.length > 0 ||
     coverageMismatch ||
     !standardWorkflowOk || !codemodeWorkflowOk || !usabilityWorkflowOk ||
-    !githubKanbanParamsOk || !successCriteriaOk || !codemodeTestWsProjectOk ||
+    !githubKanbanParamsOk || !successCriteriaOk || !codemodeTestWsProjectOk || !codemodeTagScopeOk ||
     !standardTestWsProjectOk || !usabilityScopeAndHygieneOk || !placeholderStubRowsOk || !domainChecksAndReqOk ||
     !toolMapNoDupesOk
 if (hasFailure) process.exit(1)

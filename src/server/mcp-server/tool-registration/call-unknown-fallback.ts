@@ -99,7 +99,7 @@ function buildToolNotFoundErrorPayload(
         success: false,
         error: `MCP error -32602: Tool ${requestedTool} not found`,
         code: 'TOOL_NOT_FOUND',
-        category: 'hallucination',
+        category: 'validation',
         suggestion,
         recoverable: false,
     }

@@ -30,7 +30,7 @@ Test tag management, configuration, staleness, and pruning operations via Code M
 
 ```javascript
 // Test code:
-const tags = await mj.core.listTags({})
+const tags = await mj.core.listTags({ workspace_id: "test-ws", project_number: 999 })
 const hasEntries = tags.tags?.length > 0
 
 // Create source tag for merge
@@ -41,19 +41,25 @@ await mj.core.createEntry({
   tags: ['cm4-old-tag'],
 })
 const merged = await mj.admin.mergeTags({
+  workspace_id: "test-ws",
+  project_number: 999,
   source_tag: 'cm4-old-tag',
   target_tag: 'cm4-new-tag',
 })
-const afterMerge = await mj.core.listTags({})
+const afterMerge = await mj.core.listTags({ workspace_id: "test-ws", project_number: 999 })
 const oldGone = !afterMerge.tags?.some((t) => t.name === 'cm4-old-tag')
 const newExists = afterMerge.tags?.some((t) => t.name === 'cm4-new-tag')
 
 // Error paths
 const sameMerge = await mj.admin.mergeTags({
+  workspace_id: "test-ws",
+  project_number: 999,
   source_tag: 'cm4-new-tag',
   target_tag: 'cm4-new-tag',
 })
 const nonexistentMerge = await mj.admin.mergeTags({
+  workspace_id: "test-ws",
+  project_number: 999,
   source_tag: 'nonexistent-xyz-cm4',
   target_tag: 'test',
 })

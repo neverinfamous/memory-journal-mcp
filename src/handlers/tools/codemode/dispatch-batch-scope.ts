@@ -255,6 +255,7 @@ export function verifyBatchWildcardMoveProjects(
         const sourceEntry =
             prefetched !== undefined ? prefetched.get(entryId) : targetDb.getEntryById(entryId, '*')
         if (sourceEntry !== null && sourceEntry !== undefined && sourceEntry.projectNumber !== projectId) {
+            const prefix = ctx.agentHealingEnabled !== false ? '🛠️ AUTONOMOUS HEALING: ' : ''
             return {
                 errorResult: {
                     success: false,
@@ -262,7 +263,7 @@ export function verifyBatchWildcardMoveProjects(
                     code: 'RESOURCE_NOT_FOUND',
                     category: 'resource',
                     suggestion:
-                        "🛠️ AUTONOMOUS HEALING: Entries belong to a different project_number than the pinned project scope. Omit project_number or pass workspace_id: '*' without pinning project_number to move entries across projects.",
+                        `${prefix}Entries belong to a different project_number than the pinned project scope. Omit project_number or pass workspace_id: '*' without pinning project_number to move entries across projects.`,
                     recoverable: true,
                 },
             }

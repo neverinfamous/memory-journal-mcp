@@ -281,6 +281,18 @@ export function applyCodemodeFixes4(file, fixedContent) {
       .replace(
         /await mj\.core\.createEntry\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}content: 'CM4 merge test entry',/,
         "await mj.core.createEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  content: 'CM4 merge test entry',"
+      )
+      .replace(
+        'const tags = await mj.core.listTags({})',
+        'const tags = await mj.core.listTags({ workspace_id: "test-ws", project_number: 999 })'
+      )
+      .replace(
+        'const afterMerge = await mj.core.listTags({})',
+        'const afterMerge = await mj.core.listTags({ workspace_id: "test-ws", project_number: 999 })'
+      )
+      .replace(
+        /mj\.admin\.mergeTags\(\{\r?\n( {2})(?!workspace_id:)(?=source_tag:)/g,
+        'mj.admin.mergeTags({\n$1workspace_id: "test-ws",\n$1project_number: 999,\n$1'
       );
   }
   if (file === 'test-cm-search-part-1.md') {

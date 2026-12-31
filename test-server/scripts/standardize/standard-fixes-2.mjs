@@ -385,7 +385,7 @@ export function applyStandardFixes2(file, fixedContent) {
       '| Test                              | Command/Action                                                                                                     | Expected Result                                                                                                                                                                                 |',
       '| --------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |',
       '| Blank / strict workspace & keys   | `search_entries` & `search_by_date_range` with `workspace_id: "   "` / `""`, `unknown_key_xyz: 123` (`SearchEntriesSchema` / `SearchByDateRangeSchema` via Vitest/E2E if blocked pre-transport) | Fails closed with structured `VALIDATION_ERROR` (`StrictWorkspaceIdSchema` / `.strict()`) instead of silent CWD/default fallback                                                                |',
-      '| Empty / whitespace / semantic req | `search_entries({})`, `search_entries(query: "   ")`, `search_entries(query: "", mode: "semantic")`, `search_by_date_range({})` | Structured `VALIDATION_ERROR` (query/filter required, semantic requires query, `start_date`/`end_date` required healing hint)                                                                   |',
+      '| Empty / whitespace / semantic req | `search_entries(query: "   ")`, `search_entries(query: "", mode: "semantic")`, `search_by_date_range({})` | Structured `VALIDATION_ERROR` (whitespace query rejected, semantic requires query, `start_date`/`end_date` required healing hint; `search_entries({})` succeeds with default `limit: 10`) |',
       '| Bounds & enums                    | `search_entries` with `query` > 250 chars, `limit: 0` / `501` / `"abc"`, `project_number: 0` / `"abc"`, `fts_weight: 101`, invalid `mode`/`sort_by`/`entry_type`/`pr_status`, `cursor: "bad-cursor"`; `search_by_date_range` with `limit: 501`/`"abc"`, `sort_by: "blended"`, `start_date: "2026-02-30"`, inverted dates | Every invalid call returns structured `VALIDATION_ERROR` (never raw `-32602`; non-string JSON schema mismatches like `query: 123` verified in `tests/e2e/stdio-transport.spec.ts`)              |',
       '',
       '---',
@@ -412,6 +412,18 @@ export function applyStandardFixes2(file, fixedContent) {
       .replace(
         /\| Array where string\s*\|\s*`create_entry\(workspace_id: "test-ws", content: \["array"\]\)`\s*\|\s*⚠️ SDK coerces to `'?\["array"\]'?` — accepted \(expected SDK behavior\)\s*\|/,
         '| Array where string    | `create_entry(workspace_id: "test-ws", content: ["array"])`         | `VALIDATION_ERROR`: structured, not raw `-32602`                     |'
+      )
+      .replace(
+        '| Empty search | `search_entries` (no arguments) | `VALIDATION_ERROR`: query required |',
+        '| Empty search | `search_entries` (no arguments) | Succeeds with defaults (`limit: 10`, `query` optional; test `VALIDATION_ERROR` via `limit: 0` or `query` > 250 chars) |'
+      )
+      .replace(
+        '| Empty update | `update_entry` (no arguments) | `VALIDATION_ERROR`: id required |',
+        '| Empty update | `update_entry` (no arguments) | `VALIDATION_ERROR`: entry_id required |'
+      )
+      .replace(
+        '| Empty delete | `delete_entry` (no arguments) | `VALIDATION_ERROR`: id required |',
+        '| Empty delete | `delete_entry` (no arguments) | `VALIDATION_ERROR`: entry_id required |'
       );
   }
   return fixedContent;

@@ -1,6 +1,80 @@
-import { readFileSync } from 'fs'
-import { join } from 'path'
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { splitMarkdownTableRow } from './standardize/helpers.mjs'
+
+const JS_CODE_BLOCK_OPEN_RE = /```(?:javascript|js|ts|typescript)\r?\n/g
+const CODEMODE_TAG_SCOPE_CALL_RE = /\bmj\.(?:admin\.mergeTags|core\.listTags)\s*\(/g
+const OUTER_TEST_WS_HINT_RE = /mj_execute_code[^\n]*workspace_id\s*[:=]\s*["']test-ws["']/
+
+function iterateJsCodeBlocks(content, onBlock) {
+    JS_CODE_BLOCK_OPEN_RE.lastIndex = 0
+    let pos = 0
+    while (pos < content.length) {
+        JS_CODE_BLOCK_OPEN_RE.lastIndex = pos
+        const openMatch = JS_CODE_BLOCK_OPEN_RE.exec(content)
+        if (openMatch === null) break
+        const blockStartOffset = openMatch.index + openMatch[0].length
+        const closeIdx = content.indexOf('```', blockStartOffset)
+        if (closeIdx === -1) break
+        onBlock(content.slice(blockStartOffset, closeIdx), blockStartOffset)
+        pos = closeIdx + 3
+    }
+}
+
+export function extractParenBody(source, openParenIdx) {
+    let depth = 0
+    let quote = null
+    let inLineComment = false
+    let inBlockComment = false
+    for (let i = openParenIdx; i < source.length; i++) {
+        const ch = source[i]
+        const next = source[i + 1] ?? ''
+        if (inLineComment) {
+            if (ch === '\n' || ch === '\r') inLineComment = false
+            continue
+        }
+        if (inBlockComment) {
+            if (ch === '*' && next === '/') {
+                inBlockComment = false
+                i++
+            }
+            continue
+        }
+        if (quote !== null) {
+            if (ch === '\\') {
+                i++
+                continue
+            }
+            if (ch === quote) quote = null
+            continue
+        }
+        // [BOUNDARY] Abort at closing Markdown code fences so unclosed calls do not scan into prose.
+        if (ch === '`' && next === '`' && source[i + 2] === '`') {
+            return null
+        }
+        if (ch === '/' && next === '/') {
+            inLineComment = true
+            i++
+            continue
+        }
+        if (ch === '/' && next === '*') {
+            inBlockComment = true
+            i++
+            continue
+        }
+        if (ch === '"' || ch === "'" || ch === '`') {
+            quote = ch
+            continue
+        }
+        if (ch === '(') depth++
+        else if (ch === ')') {
+            depth--
+            if (depth === 0) return source.slice(openParenIdx + 1, i)
+        }
+    }
+    return null
+}
 
 const TEST_WS_SCOPE_SKIP_FILES = new Set([
     'test-cm-readonly.md',
@@ -142,4 +216,58 @@ export function checkStandardTestWsProjectNumber(trackFiles, extractParenBody) {
         return false
     }
     return true
+}
+
+export function checkCodemodeTagScopeParity(trackFiles, extractParenBodyFn = extractParenBody) {
+    const violations = []
+    for (const { file, content } of trackFiles.get('codemode')) {
+        if (file.includes('error-matrix') || OUTER_TEST_WS_HINT_RE.test(content)) continue
+        iterateJsCodeBlocks(content, (blockBody, blockStartOffset) => {
+            if (!/workspace_id\s*:\s*["']test-ws["']/.test(blockBody)) return
+            for (const callMatch of blockBody.matchAll(CODEMODE_TAG_SCOPE_CALL_RE)) {
+                const openIdx = callMatch.index + callMatch[0].length - 1
+                const body = extractParenBodyFn(blockBody, openIdx)
+                if (body !== null && !/\bworkspace_id\s*:/.test(body)) {
+                    const line =
+                        content
+                            .slice(0, blockStartOffset + callMatch.index)
+                            .split('\n').length
+                    violations.push(`codemode/${file}:${line}`)
+                }
+            }
+        })
+    }
+    if (violations.length > 0) {
+        console.error(
+            'Code Mode tag call missing workspace_id: "test-ws" inside test-ws snippet:',
+            violations
+        )
+        return false
+    }
+    return true
+}
+
+function loadTrackFiles(projectDir) {
+    const cache = new Map()
+    for (const track of ['standard', 'codemode', 'usability']) {
+        const dir = join(projectDir, 'test-server', track)
+        const files = readdirSync(dir)
+            .filter((f) => f.startsWith('test-') && f.endsWith('.md'))
+            .map((file) => ({ file, content: readFileSync(join(dir, file), 'utf8') }))
+        cache.set(track, files)
+    }
+    return cache
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    const scriptDir = dirname(fileURLToPath(import.meta.url))
+    const projectDir = join(scriptDir, '..', '..')
+    const trackFiles = loadTrackFiles(projectDir)
+    const ok =
+        checkCodemodeTestWsProjectNumber(trackFiles, extractParenBody) &&
+        checkStandardTestWsProjectNumber(trackFiles, extractParenBody) &&
+        checkUsabilityTestScopeAndHygiene(projectDir, trackFiles) &&
+        checkCodemodeTagScopeParity(trackFiles, extractParenBody)
+    if (!ok) process.exit(1)
+    console.log('Tool scope and hygiene checks OK.')
 }
