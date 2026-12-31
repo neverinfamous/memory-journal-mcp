@@ -33,18 +33,17 @@ const CreateIssueHandlerInputSchema = z.preprocess(
     (val: unknown) => {
         if (getRequestContext()?.agentHealing === false) return val
         if (!isRecord(val)) return val
-        const obj: Record<string, unknown> = { ...val }
-        if ('journal_content' in obj) {
-            const canonical = obj['entry_content']
-            const alias = obj['journal_content']
+        if (Object.hasOwn(val, 'journal_content')) {
+            const { journal_content: alias, ...rest } = val
+            const canonical = rest['entry_content']
             if (canonical === undefined && alias !== undefined) {
-                obj['entry_content'] = alias
-                Reflect.deleteProperty(obj, 'journal_content')
-            } else if (alias === undefined || canonical === alias) {
-                Reflect.deleteProperty(obj, 'journal_content')
+                return { ...rest, entry_content: alias }
+            }
+            if (alias === undefined || canonical === alias) {
+                return rest
             }
         }
-        return obj
+        return val
     },
     z
         .object({
@@ -177,7 +176,7 @@ async function executeCreateIssueOutbox(
     return { entryId: entry.id, issue: issueRes.issue }
 }
 
-// [INVARIANT] Default 'Backlog' status failures and vector-indexing failures stay non-fatal warnings; project-add or explicit initial_status failures flip success: false.
+// [INVARIANT] Default 'Backlog' status failures stay non-fatal on project.initialStatus (no top-level warning) and vector-indexing failures emit a non-fatal warning; project-add or explicit initial_status failures flip success: false.
 function resolveCreateIssueWarnings(
     initialStatus: string | undefined,
     projectResult: IssueProjectResult | undefined,

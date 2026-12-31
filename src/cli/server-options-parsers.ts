@@ -1,6 +1,6 @@
 /**
  * Parsers, validators, and precedence helpers for structured server options (project registry,
- * additional team DBs, allowed IO roots). Each throws a descriptive Error on invalid input.
+ * team DBs, IO roots). Parsers/validators throw on invalid input; precedence helpers resolve or delegate to `catchConfig`.
  */
 
 import * as path from 'node:path'
@@ -55,14 +55,17 @@ const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
 function assertAdditionalTeamDbAncestorsNotSymlink(
     resolvedPath: string,
     lstat: (targetPath: string) => { isSymbolicLink: () => boolean },
-    label = 'Additional team DB path'
+    label = 'Additional team DB path',
+    checkedDirs?: Set<string>
 ): void {
     let cur = path.dirname(resolvedPath)
     while (true) {
+        if (checkedDirs?.has(cur)) break
         const isDarwinRootAlias = process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
         if (!isDarwinRootAlias) {
             assertAdditionalTeamDbIsNotSymlink(cur, lstat, label)
         }
+        checkedDirs?.add(cur)
         const parent = path.dirname(cur)
         if (parent === cur) break
         cur = parent
@@ -112,13 +115,13 @@ const PROJECT_REGISTRY_SCHEMA = z.record(
 )
 const ADDITIONAL_TEAM_DBS_SCHEMA = z.record(z.string().min(1).max(255), z.string().min(1).max(4096))
 
-function resolveValidatedProjectPath(key: string, entryPath: string): string {
+function resolveValidatedProjectPath(key: string, entryPath: string, checkedDirs?: Set<string>): string {
     if (!path.isAbsolute(entryPath)) throw new Error(`Project registry path must be an absolute path: ${entryPath}`)
     if (!isValidProjectPath(entryPath)) {
         throw new Error(`Invalid or unsafe project registry path for '${key}': ${entryPath}`)
     }
     const resolvedPath = path.resolve(entryPath)
-    assertAdditionalTeamDbAncestorsNotSymlink(resolvedPath, fs.lstatSync, 'Project registry path')
+    assertAdditionalTeamDbAncestorsNotSymlink(resolvedPath, fs.lstatSync, 'Project registry path', checkedDirs)
     let stat: fs.Stats | undefined
     try {
         stat = fs.lstatSync(resolvedPath)
@@ -156,6 +159,7 @@ export function validateProjectRegistryObject(
         const seenLowerKeys = new Map<string, string>()
         const seenSlugKeys = new Map<string, string>()
         const seenProjectNumbers = new Map<number, string>()
+        const checkedDirs = new Set<string>()
         for (const key of Object.keys(validated)) {
             if (isForbiddenProjectKey(key)) {
                 throw new Error(`Invalid project registry key: '${key}'`)
@@ -202,7 +206,7 @@ export function validateProjectRegistryObject(
                 }
                 seenProjectNumbers.set(entry.project_number, key)
             }
-            if (entry.path) entry.path = resolveValidatedProjectPath(key, entry.path)
+            if (entry.path) entry.path = resolveValidatedProjectPath(key, entry.path, checkedDirs)
             out[key] = deepFreezeProjectRegistryEntry(entry)
         }
         return Object.freeze(out)
@@ -236,6 +240,7 @@ export function parseAdditionalTeamDbsOption(
         }
         const validated = ADDITIONAL_TEAM_DBS_SCHEMA.parse(safeParsed)
         const out = createNullProtoRecord<string>()
+        const checkedDirs = new Set<string>()
         for (const [label, dbPath] of Object.entries(validated)) {
             if (isForbiddenProjectKey(label) || label.trim() === '') {
                 throw new Error(`Invalid additional team DB label: '${label}'.`)
@@ -244,7 +249,7 @@ export function parseAdditionalTeamDbsOption(
             assertAdditionalTeamDbPathSafe(dbPath)
             const resolvedPath = path.resolve(dbPath)
             assertAdditionalTeamDbPathSafe(resolvedPath)
-            assertAdditionalTeamDbAncestorsNotSymlink(resolvedPath, (targetPath) => fs.lstatSync(targetPath))
+            assertAdditionalTeamDbAncestorsNotSymlink(resolvedPath, (targetPath) => fs.lstatSync(targetPath), undefined, checkedDirs)
             assertAdditionalTeamDbIsNotSymlink(resolvedPath, (targetPath) => fs.lstatSync(targetPath))
             out[label] = resolvedPath
         }
