@@ -3,6 +3,7 @@ import { ERROR_CATEGORIES } from '../../src/types/error-types.js'
 import { handleUnknownTool } from '../../src/server/mcp-server/tool-registration/call-unknown-fallback.js'
 import { verifyBatchWildcardMoveProjects } from '../../src/handlers/tools/codemode/dispatch-batch-scope.js'
 import { verifyWildcardUpdateSourceProject } from '../../src/handlers/tools/codemode/dispatch-batch-wildcard.js'
+import { validateAndWrapNestedCode } from '../../src/codemode/worker/script-and-metadata-cache.js'
 import { requestContextStorage } from '../../src/utils/request-context.js'
 import type { ServerContext, ServerOptions } from '../../src/server/mcp-server/types.js'
 import type { ToolContext, ToolDefinition } from '../../src/types/index.js'
@@ -147,5 +148,31 @@ describe('dynamic-audit pass3 regressions', () => {
         )
         expect(enabled?.['code']).toBe('RESOURCE_NOT_FOUND')
         expect(String(enabled?.['suggestion'])).toContain(HEALING_BANNER)
+    })
+
+    it('gates AUTONOMOUS HEALING banner and LRU cache key on healingEnabled in validateAndWrapNestedCode', () => {
+        const blocked = "require('fs')"
+
+        const healed = validateAndWrapNestedCode(blocked, false, true)
+        expect(healed.ok).toBe(false)
+        if (healed.ok) return
+        expect(healed.errorResult['code']).toBe('SECURITY_VIOLATION')
+        expect(healed.errorResult['category']).toBe('validation')
+        expect(healed.errorResult['recoverable']).toBe(false)
+        expect(String(healed.errorResult['error'])).toContain(HEALING_BANNER)
+
+        const unhealed = validateAndWrapNestedCode(blocked, false, false)
+        expect(unhealed.ok).toBe(false)
+        if (unhealed.ok) return
+        expect(unhealed.errorResult['code']).toBe('SECURITY_VIOLATION')
+        expect(unhealed.errorResult['category']).toBe('validation')
+        expect(unhealed.errorResult['recoverable']).toBe(false)
+        expect(String(unhealed.errorResult['error'])).not.toContain(HEALING_BANNER)
+
+        const healedAgain = validateAndWrapNestedCode(blocked, false, true)
+        expect(healedAgain.ok).toBe(false)
+        if (healedAgain.ok) return
+        expect(healedAgain.errorResult['code']).toBe('SECURITY_VIOLATION')
+        expect(String(healedAgain.errorResult['error'])).toContain(HEALING_BANNER)
     })
 })

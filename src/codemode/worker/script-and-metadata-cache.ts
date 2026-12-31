@@ -315,19 +315,29 @@ type NestedValidationResult =
     | { ok: false; errorResult: Record<string, unknown> }
 const validatedNestedCodeCache = new Map<string, NestedValidationResult>()
 
-function getNestedValidationCacheKey(codeToExec: string, isQueryOnlyArg: boolean): string {
-    const prefix = isQueryOnlyArg ? '1:' : '0:'
+function getNestedValidationCacheKey(
+    codeToExec: string,
+    isQueryOnlyArg: boolean,
+    healingEnabled: boolean
+): string {
+    const prefix = `${isQueryOnlyArg ? '1' : '0'}:${healingEnabled ? '1' : '0'}:`
     if (codeToExec.length <= DIRECT_NESTED_CACHE_KEY_LIMIT) return `${prefix}${codeToExec}`
     return `${prefix}sha256:${createHash('sha256').update(codeToExec).digest('hex')}`
 }
 
-/** Validate and wrap nested `executeCode` source with bounded LRU+hash memoization. */
+/**
+ * Validate and wrap nested `executeCode` source with bounded LRU+hash memoization.
+ * The cache key partitions on `(isQueryOnlyArg, healingEnabled)` so autonomous-healing
+ * error prefixes never bleed between cached results.
+ * @param healingEnabled - When `true` (default), prefixes blocked-pattern errors with `🛠️ AUTONOMOUS HEALING: `.
+ */
 export function validateAndWrapNestedCode(
     codeToExec: string,
-    isQueryOnlyArg: boolean
+    isQueryOnlyArg: boolean,
+    healingEnabled = true
 ): NestedValidationResult {
     const cacheable = codeToExec.length <= MAX_NESTED_CACHE_SOURCE_CHARS
-    const cacheKey = cacheable ? getNestedValidationCacheKey(codeToExec, isQueryOnlyArg) : ''
+    const cacheKey = cacheable ? getNestedValidationCacheKey(codeToExec, isQueryOnlyArg, healingEnabled) : ''
     if (cacheable) {
         const cached = validatedNestedCodeCache.get(cacheKey)
         if (cached !== undefined) {
@@ -337,10 +347,14 @@ export function validateAndWrapNestedCode(
         }
     }
     const transformedCode = transformAutoReturn(codeToExec)
-    const validation = validateSandboxCode(transformedCode, {
-        ...DEFAULT_SECURITY_CONFIG,
-        maxCodeLength: DEFAULT_SECURITY_CONFIG.maxCodeLength + 32,
-    })
+    const validation = validateSandboxCode(
+        transformedCode,
+        {
+            ...DEFAULT_SECURITY_CONFIG,
+            maxCodeLength: DEFAULT_SECURITY_CONFIG.maxCodeLength + 32,
+        },
+        healingEnabled
+    )
     let outcome: NestedValidationResult
     if (!validation.valid) {
         outcome = {

@@ -350,7 +350,7 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
     assertLifecycleActive(p.executionLifecycle)
     if (shortcut.handled) return enforceNestedResultLimit(shortcut.value, shortcutMaxResult, p.healingEnabled !== false)
 
-    const compiled = validateAndWrapNestedCode(shortcut.codeToExec, shortcut.isQueryOnlyArg)
+    const compiled = validateAndWrapNestedCode(shortcut.codeToExec, shortcut.isQueryOnlyArg, p.healingEnabled !== false)
     if (!compiled.ok) return compiled.errorResult
     const currentVmCtx = p.vmContextRef.current
     if (currentVmCtx === undefined) return makeNestedError('No code was executed')
