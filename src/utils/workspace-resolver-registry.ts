@@ -100,10 +100,11 @@ function sanitizeLoadedProjectRegistry(
         return undefined
     }
     const isFrozen = isRegistryDeeplyFrozen(raw)
-    const now = Date.now()
+    let cacheNow = 0
     if (isFrozen) {
+        cacheNow = Date.now()
         const cached = SANITIZED_REGISTRY_CACHE.get(raw)
-        if (cached !== undefined && now >= cached.cachedAt && now < cached.expiresAt) {
+        if (cached !== undefined && cacheNow >= cached.cachedAt && cacheNow < cached.expiresAt) {
             return cached.registry
         }
     }
@@ -142,15 +143,15 @@ function sanitizeLoadedProjectRegistry(
     const frozen = deepFreezeProjectRegistry(clean)
     if (isFrozen) {
         SANITIZED_REGISTRY_CACHE.set(raw, {
-            cachedAt: now,
-            expiresAt: now + SANITIZED_REGISTRY_CACHE_TTL_MS,
+            cachedAt: cacheNow,
+            expiresAt: cacheNow + SANITIZED_REGISTRY_CACHE_TTL_MS,
             registry: frozen,
         })
     }
     return frozen
 }
 
-// [BOUNDARY] Skips ambient host config reads under test runners and `RequestContext.networkTransport === true`; `sanitizeLoadedProjectRegistry` WeakMap-caches only deeply frozen inputs.
+// [BOUNDARY] Skips ambient host config reads under test runners and `RequestContext.networkTransport === true`; `sanitizeLoadedProjectRegistry` WeakMap-caches only deeply frozen inputs with a 1,000 ms TTL and backwards-clock-skew guard.
 export function loadProjectRegistryFromConfig(): Record<string, ProjectRegistryEntry> | undefined {
     if (isTestRunner() || getRequestContext()?.networkTransport === true) {
         return undefined

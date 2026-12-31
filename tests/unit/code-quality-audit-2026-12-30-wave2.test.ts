@@ -17,6 +17,11 @@ import {
 } from '../../src/codemode/rpc-context.js'
 import { getWorkerScriptPath } from '../../src/codemode/worker-sandbox-helpers.js'
 import { loadProjectRegistryFromConfig } from '../../src/utils/workspace-resolver-registry.js'
+import { assertNoConflictingCliAliases } from '../../src/cli/commands/entry-option-aliases.js'
+import {
+    TeamGetRecentSchema,
+    TeamGetRecentSchemaMcp,
+} from '../../src/handlers/tools/team/schemas/core-search-schemas.js'
 
 const BASE_LIFECYCLE_OPTIONS = {
     archiveOlderThanDays: 30,
@@ -193,5 +198,99 @@ describe('code-quality audit 2026-12-30 wave 2', () => {
         const expected = path.resolve(repoRoot, 'dist', 'worker-script.js')
 
         expect(getWorkerScriptPath(pathToFileURL(fakeModulePath).href)).toBe(expected)
+    })
+
+    it('re-validates frozen registry entries on backwards clock skew', () => {
+        const dir = makeTempDir('mj-registry-skew-')
+        const projectDir = path.join(dir, 'proj')
+        const configPath = path.join(dir, 'config.json')
+        fs.mkdirSync(projectDir)
+        fs.writeFileSync(
+            configPath,
+            JSON.stringify({
+                projectRegistry: {
+                    'skew-ws': {
+                        path: projectDir,
+                        project_number: 43,
+                    },
+                },
+            }),
+            'utf8'
+        )
+
+        const origEnv = process.env['MEMORY_JOURNAL_CONFIG']
+        const origNodeEnv = process.env['NODE_ENV']
+        const origVitest = process.env['VITEST']
+        let now = 50_000
+        vi.spyOn(Date, 'now').mockImplementation(() => now)
+        try {
+            process.env['MEMORY_JOURNAL_CONFIG'] = configPath
+            process.env['NODE_ENV'] = 'production'
+            delete process.env['VITEST']
+            expect(loadProjectRegistryFromConfig()?.['skew-ws']?.project_number).toBe(43)
+
+            fs.rmSync(projectDir, { recursive: true, force: true })
+            fs.writeFileSync(projectDir, 'not-a-dir', 'utf8')
+            // Move clock backwards before cachedAt -> must re-validate and drop entry.
+            now = 49_999
+            expect(loadProjectRegistryFromConfig()?.['skew-ws']).toBeUndefined()
+        } finally {
+            if (origEnv === undefined) {
+                delete process.env['MEMORY_JOURNAL_CONFIG']
+            } else {
+                process.env['MEMORY_JOURNAL_CONFIG'] = origEnv
+            }
+            if (origNodeEnv === undefined) {
+                delete process.env['NODE_ENV']
+            } else {
+                process.env['NODE_ENV'] = origNodeEnv
+            }
+            if (origVitest === undefined) {
+                delete process.env['VITEST']
+            } else {
+                process.env['VITEST'] = origVitest
+            }
+        }
+    })
+
+    it('normalizes numeric CLI aliases identically after flattening normalizeAliasValue', () => {
+        expect(() => assertNoConflictingCliAliases({ impact: -0, impactScore: 0 })).not.toThrow()
+        expect(() => assertNoConflictingCliAliases({ impact: '0.50', impactScore: 0.5 })).not.toThrow()
+        expect(() =>
+            assertNoConflictingCliAliases({ impact: 'not-a-number', impactScore: 'not-a-number' })
+        ).not.toThrow()
+        expect(() =>
+            assertNoConflictingCliAliases({ impact: '1'.repeat(400), impactScore: '1'.repeat(400) })
+        ).not.toThrow()
+        expect(() => assertNoConflictingCliAliases({ impact: 0.4, impactScore: 0.8 })).toThrow(
+            ValidationError
+        )
+    })
+
+    it('aligns TeamGetRecentSchema.exclude_tags with StrictTagNameSchema and keeps MCP schema relaxed', () => {
+        const parsed = TeamGetRecentSchema.parse({
+            project_number: 5,
+            exclude_tags: ['  alpha  ', 'beta'],
+        })
+        expect(parsed.exclude_tags).toEqual(['alpha', 'beta'])
+
+        const hundredTags = Array.from({ length: 100 }, (_, i) => `tag-${String(i)}`)
+        expect(() => TeamGetRecentSchema.parse({ project_number: 5, exclude_tags: hundredTags })).not.toThrow()
+        expect(() =>
+            TeamGetRecentSchema.parse({ project_number: 5, exclude_tags: [...hundredTags, 'overflow'] })
+        ).toThrow()
+
+        expect(() => TeamGetRecentSchema.parse({ project_number: 5, exclude_tags: [''] })).toThrow()
+        expect(() => TeamGetRecentSchema.parse({ project_number: 5, exclude_tags: ['   '] })).toThrow()
+        expect(() =>
+            TeamGetRecentSchema.parse({ project_number: 5, exclude_tags: ['bad\x00tag'] })
+        ).toThrow()
+
+        // Relaxed SDK schema lets invalid tags pass through to strict handler validation.
+        const mcpParsed = TeamGetRecentSchemaMcp.safeParse({
+            project_number: 5,
+            exclude_tags: ['   ', 'bad\x00tag'],
+        })
+        expect(mcpParsed.success).toBe(true)
     })
 })

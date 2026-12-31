@@ -299,7 +299,7 @@ export const TeamGetRecentSchema = z.preprocess(
             workspace_id: StrictWorkspaceIdSchema.optional(),
             sort_by: z.enum(['timestamp', 'importance', 'blended']).optional().default('timestamp').describe(SORT_BY_DESC),
             include_archived: z.boolean().optional().default(false),
-            exclude_tags: z.array(z.string().max(100)).max(50).optional(),
+            exclude_tags: z.array(StrictTagNameSchema).max(100).optional(),
         })
         .strict()
         .superRefine(rejectConflictingCursorOffset)
@@ -316,7 +316,7 @@ export const TeamGetRecentSchemaMcp = z.preprocess(
             workspace_id: z.string().optional().describe(WORKSPACE_DESC),
             sort_by: z.string().optional().default('timestamp').describe(SORT_BY_DESC),
             include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
-            exclude_tags: z.array(z.string().max(100)).max(50).optional().describe('Exclude entries having any of these tags'),
+            exclude_tags: z.array(z.string()).optional().describe('Exclude entries having any of these tags'),
         })
         .strict()
 )

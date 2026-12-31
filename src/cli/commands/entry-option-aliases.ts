@@ -191,23 +191,20 @@ const CLI_ALIAS_GROUPS: readonly AliasGroup[] = [
     },
 ]
 
-function normalizeAliasValue(value: unknown, normalizer: AliasNormalizer): string {
-    if (normalizer === 'number') {
-        if (typeof value === 'number' && Number.isFinite(value)) {
-            return String(Object.is(value, -0) ? 0 : value)
-        }
-        if (typeof value === 'string') {
-            const trimmed = value.trim()
-            if (CANONICAL_DECIMAL_RE.test(trimmed)) {
-                const parsed = Number(trimmed)
-                if (Number.isFinite(parsed)) {
-                    return String(Object.is(parsed, -0) ? 0 : parsed)
-                }
-            }
-            return trimmed
-        }
-        return String(value)
+function normalizeNumericAliasValue(value: unknown): string {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+        return String(Object.is(value, -0) ? 0 : value)
     }
+    if (typeof value !== 'string') return String(value)
+    const trimmed = value.trim()
+    if (!CANONICAL_DECIMAL_RE.test(trimmed)) return trimmed
+    const parsed = Number(trimmed)
+    if (!Number.isFinite(parsed)) return trimmed
+    return String(Object.is(parsed, -0) ? 0 : parsed)
+}
+
+function normalizeAliasValue(value: unknown, normalizer: AliasNormalizer): string {
+    if (normalizer === 'number') return normalizeNumericAliasValue(value)
     const raw = typeof value === 'string' ? value.trim() : String(value)
     if (normalizer === 'lower') return raw.toLowerCase()
     if (normalizer === 'project') return raw.replace(PROJECT_PREFIX_RE, '')
