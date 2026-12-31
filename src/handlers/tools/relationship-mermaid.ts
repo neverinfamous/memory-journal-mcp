@@ -81,7 +81,7 @@ export interface BuildRelationshipMermaidOptions {
     previewMode?: 'first-line' | 'raw-slice' | undefined
     /** Emit a `NoData[...]` placeholder node when `nodes` is empty (default `false`). */
     includeEmptyPlaceholder?: boolean | undefined
-    /** Optional ANSI/control-char stripper supplied by CLI callers in `'raw-slice'` mode. */
+    /** Optional ANSI/control-char stripper applied to node labels and edge types in both `'first-line'` and `'raw-slice'` modes. */
     stripText?: ((raw: string) => string) | undefined
 }
 
