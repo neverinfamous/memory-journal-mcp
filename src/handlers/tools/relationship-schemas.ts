@@ -1,5 +1,7 @@
 /**
  * Relationship tool input/output schemas (link_entries, unlink_entries, visualize_relationships).
+ * [AGENT-HINT] Keep LinkEntriesSchemaMcp and VisualizeInputSchemaMcp alias lists, conflict checks,
+ * coercions, and limit clamping in lockstep with src/handlers/tools/relationship-normalizers.ts.
  */
 
 import { z } from 'zod'

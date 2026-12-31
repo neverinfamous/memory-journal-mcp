@@ -1,5 +1,7 @@
 /**
  * Input and output schemas for `unlink_entries`.
+ * [AGENT-HINT] Keep UnlinkEntriesSchemaMcp alias lists, conflict checks, and coercions
+ * in lockstep with normalizeUnlinkEntriesInput in src/handlers/tools/relationship-normalizers.ts.
  */
 
 import { z } from 'zod'
