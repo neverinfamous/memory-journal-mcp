@@ -25,6 +25,7 @@ const CANONICAL_SNAKE_SCOPE_KEYS = new Set([
     'toEntryId',
 ])
 
+// [INVARIANT] Nested keys inside opaque fields bypass recursive snake_casing to preserve caller payload maps (top-level keys still normalize; conflicts preserved at depth <= 2, recursion capped at depth > 12).
 const OPAQUE_VALUE_KEYS = new Set([
     'context',
     'prompt',

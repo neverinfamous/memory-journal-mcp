@@ -458,6 +458,7 @@ export async function executeSemanticSearch(
             queryOutcome
         )
     } catch (err) {
+        // [BOUNDARY] Rethrow PermissionError instead of formatting so callers enforce authz boundaries.
         if (err instanceof PermissionError) throw err
         return formatHandlerError(err)
     }

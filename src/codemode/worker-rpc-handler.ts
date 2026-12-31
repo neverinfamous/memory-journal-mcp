@@ -61,6 +61,7 @@ export interface HostBaselineRpcFlags {
     interceptArgs?: boolean
 }
 
+// [INVARIANT] readonly/dryRun/useTestDb are monotonic true-only flags that worker RPCs cannot downgrade below hostBaselineFlags; workspaceId '*' is rejected to prevent wildcard escalation.
 function buildRpcOverrides(
     req: RpcRequest,
     hostBaselineFlags?: HostBaselineRpcFlags

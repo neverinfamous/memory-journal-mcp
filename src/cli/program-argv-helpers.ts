@@ -31,6 +31,7 @@ const FALLBACK_VALUE_FLAGS = new Set([
     '--project-name',
 ])
 
+// [BOUNDARY] `commit` uses `.allowUnknownOption(true)` without Commander `.option()` declarations; keep synced with value-taking flags in `CLI_OPTIONS` (`src/vendor/commit/commit-cli-normalize.ts`) for normalizeCliArgv/resolveJsonHelpFlag.
 const COMMIT_VALUE_FLAGS = [
     '--msg',
     '-m',

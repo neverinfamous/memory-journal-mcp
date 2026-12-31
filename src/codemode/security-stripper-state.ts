@@ -216,6 +216,10 @@ function updateIdentifierKeywordState(word: string, prevToken: string, stmtStart
     }
 }
 
+/**
+ * [INVARIANT] Callers must thread the returned synthetic token back as `prevToken`, never the raw lexeme
+ * (`trackIdentifierToken` returns `'$prop'` or `word`; `'++pre'`, `'--pre'`, `':label'`, `')ctrl'`, `')decl'`, `'}block'`, `'}expr'`, `'.#'`, `'function'` come from `trackPunctuationToken`/state helpers).
+ */
 export function trackIdentifierToken(word: string, prevToken: string, state: DelimiterState): string {
     const prevPrev = state.prevPrevToken
     state.prevPrevToken = prevToken

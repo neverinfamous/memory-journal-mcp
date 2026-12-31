@@ -59,6 +59,7 @@ function computeSideNextCursor<T extends { readonly timestamp?: string | undefin
                 return encodeCursor({ t: last.timestamp, id: lastId })
             }
         }
+        // [INVARIANT] When rawEntriesCount > 0 and consumedEntries is empty on page 1, emit offset 0 instead of undefined (omitted side signals store exhaustion).
         return prevCursor ?? encodeCursor({ offset: 0 })
     }
 

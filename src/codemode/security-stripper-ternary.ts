@@ -70,6 +70,10 @@ export function pruneTernaryScopes(
     }
 }
 
+/**
+ * [INVARIANT] Closing a `${...}` template interpolation requires `'}tpl'` (not `'}'`) after popping `templateBraces`;
+ * `braceDepth`/`parenDepth`/`templateDepth` must be post-pop counts while `bracketDepth` is read from `tracker`.
+ */
 export function pruneConciseArrows(
     ch: string,
     tracker: AsyncBodyTracker,

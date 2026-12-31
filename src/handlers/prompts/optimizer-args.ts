@@ -169,6 +169,7 @@ export function parseOptimizePromptArgs(rawArgs: Record<string, string>): Parsed
     const rawLimit = rawArgs['limit']
     const hasExplicitLimit = typeof rawLimit === 'string' && rawLimit.trim() !== ''
     const limitRes = optimizeJournalArgsSchema.shape.limit.safeParse(rawLimit)
+    // [INVARIANT] 0 means unbounded for isAutonomousFull when limit is omitted/blank; invalid non-empty limits fail safe to bounded 500.
     const entryLimit =
         limitRes.success && limitRes.data !== undefined
             ? limitRes.data

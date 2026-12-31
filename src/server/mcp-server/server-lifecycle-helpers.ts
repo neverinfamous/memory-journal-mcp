@@ -240,6 +240,7 @@ export async function startSelectedTransport(params: {
         httpTransportConfig.getDefaultRequestContext = () => ({
             agentHealing:
                 options.agentHealing !== false && customToolHandlerConfig.agentHealing !== false,
+            // [BOUNDARY] Unconditional tombstone (even when projectRegistry is undefined) blocks ALS consumers from falling back to disk config under HTTP transport.
             hasProjectRegistry: true,
             projectRegistry: customToolHandlerConfig.projectRegistry,
             networkTransport: true,

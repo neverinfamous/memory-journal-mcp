@@ -96,6 +96,7 @@ function extractAgreedStringAlias(
     return agreed !== undefined ? { kind: 'valid', value: agreed } : { kind: 'absent' }
 }
 
+// [BOUNDARY] When a non-empty registry is configured, unresolved repo/repo_name/repository keys fail closed as 'invalid' so external owner/repo values cannot become synthetic workspace IDs; project_name/project aliases fall back to classifyAuditWorkspaceString.
 function resolveRepoOrNameToScope(
     rawVal: string,
     isRepoKey: boolean,

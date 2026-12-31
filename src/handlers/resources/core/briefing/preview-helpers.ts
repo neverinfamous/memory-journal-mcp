@@ -63,6 +63,7 @@ const POSIX_HOME_PATH_RE =
 /** Collapse machine-local home directories (Windows, JSON-escaped Windows, WSL2, POSIX). */
 export function redactHomePaths(text: string): string {
     if (!text.includes('/') && !text.includes('\\')) return text
+    // [INVARIANT] Specific brain/desktop patterns must run before generic home-directory patterns.
     return text
         .replace(WIN_BRAIN_PATH_RE, '<appDataDir>/brain')
         .replace(POSIX_BRAIN_PATH_RE, '<appDataDir>/brain')

@@ -278,6 +278,7 @@ function formatDualTargetOptimizeResponse(
     }
 }
 
+// [SIDE-EFFECT] target: 'both' optimizes personal and team DBs independently without cross-DB rollback; includeRegistry=false skips audit_runs checks on teamDb.
 function executeOptimizeDatabase(
     params: unknown,
     context: ToolContext

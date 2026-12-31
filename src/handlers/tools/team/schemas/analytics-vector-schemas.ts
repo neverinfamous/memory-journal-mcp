@@ -55,6 +55,7 @@ export const TeamGetStatisticsSchemaMcp = z
         .optional()
         .describe('Optional agent session ID accepted for schema/interceptor parity (does not filter results)'),
     })
+    // [INVARIANT] Preserve unknown keys so strict handler parsing fails closed.
     .loose()
 
 export const TeamStatisticsOutputSchema = z

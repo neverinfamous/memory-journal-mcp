@@ -19,6 +19,7 @@ export function normalizeCacheRoot(root: string): string {
 }
 
 function isExpired(expiresAt: number, now: number): boolean {
+    // [INVARIANT] expiresAt - now > CACHE_TTL_MS invalidates cache entries on backwards wall-clock skew.
     return now > expiresAt || expiresAt - now > CACHE_TTL_MS
 }
 

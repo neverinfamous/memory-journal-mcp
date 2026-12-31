@@ -67,6 +67,7 @@ export function getActiveProjectRegistry(): Record<string, ProjectRegistryEntry>
 
 const parsedRegistryPayloadCache = new WeakMap<object, Record<string, ProjectRegistryEntry>>()
 
+// [INVARIANT] Shallow Object.isFrozen(value) is insufficient: nested entry objects must also be frozen before WeakMap caching so mutations cannot serve stale entries.
 function isRegistryValueDeeplyFrozen(value: object): boolean {
     if (!Object.isFrozen(value)) return false
     for (const key in value) {

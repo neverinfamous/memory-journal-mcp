@@ -80,6 +80,7 @@ export function buildDecisionConflictsSql(scoped: boolean): string {
              WHERE m1.deleted_at IS NULL
                AND m1.is_archived = 0${ws1}
                AND m1.entry_type = 'project_decision'
+               -- [INVARIANT] YYYY-MM-DD floor enables SARGable index scans across ' '/'T' separators; julianday() enforces the exact 14-day cutoff.
                AND m1.timestamp >= ?
                AND julianday(m1.timestamp) >= julianday(?)
                AND ${notInTagCteSql('m1', 'conflict_excluded_tags')}
@@ -94,6 +95,7 @@ export function buildDecisionConflictsSql(scoped: boolean): string {
                AND m2.deleted_at IS NULL
                AND m2.is_archived = 0${ws2}
                AND m2.entry_type = 'project_decision'
+               -- [INVARIANT] YYYY-MM-DD floor enables SARGable index scans across ' '/'T' separators; julianday() enforces the exact 14-day cutoff.
                AND m2.timestamp >= ?
                AND julianday(m2.timestamp) >= julianday(?)
                AND ${notInTagCteSql('m2', 'conflict_excluded_tags')}

@@ -265,6 +265,7 @@ export function calculateImportance(
 /**
  * Batch-attaches rounded importanceScore values directly onto an array of hydrated JournalEntry objects.
  * Uses 3 bucketed SQL query sets (`relationships`, `entry_anchors`, and `entry_feedback`) via `loadImportanceStats`.
+ * [BOUNDARY] Omitting `workspaceId` applies `'scoped'` per-entry same-workspace peer isolation (not `'default'`); `'*'` disables peer isolation.
  */
 export function attachImportanceScoresToEntries(
     context: EntriesSharedContext,

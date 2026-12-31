@@ -385,6 +385,7 @@ interface HealScriptMetaResult {
     jsonRecovered: boolean
 }
 
+// [INVARIANT] Skips healing >50 KiB UTF-8; excludes JSON-recovered/'{'-prefixed inputs from the 256-entry/16 KiB LRU; runs SQL -> prepared-stmt -> JSON -> JS-rewrite recovery order.
 const MAX_HEAL_SCRIPT_CACHE = 256
 const MAX_HEAL_CACHE_CODE_LEN = 16_384
 const HEAL_SCRIPT_CACHE = new Map<string, HealScriptMetaResult>()

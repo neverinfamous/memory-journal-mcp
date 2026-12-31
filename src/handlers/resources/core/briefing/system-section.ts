@@ -88,6 +88,7 @@ async function loadCachedGitHistoryAsync(
         cacheKey,
         async () => {
             try {
+                // [BOUNDARY] Suppress git log subprocess under Vitest so unit tests exercise fetchGitHistoryFromRepoAsync/parseGitCommitLines directly.
                 if (process.env['VITEST']) return null
                 return await fetchGitHistoryFromRepoAsync(
                     root,

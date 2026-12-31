@@ -285,6 +285,8 @@ export function buildImportanceCte(
  * for `fts_trigram`) runs once and `rel_stats`/`anchor_stats` only probe matching entries.
  * [INVARIANT] Projects `mj.entry_type` (all 6 importance-expression `mj.*` columns alongside `mj.workspace_id`)
  * because `useMaterializedFtsOuter` aliases `fts_hits` as `e` when evaluating `buildImportanceSqlExpression()`.
+ * Bind order: `[ftsQuery, workspace_id?, project_number?, ...extraConds, maxHits?]`. `includeArchived` defaults to
+ * `false` (excluding archived entries unless `true`, opposite of `buildImportanceCte`).
  */
 export function buildScopedFtsImportanceCte(
     scopedWorkspace = false,

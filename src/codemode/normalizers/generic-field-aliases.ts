@@ -149,6 +149,7 @@ export function extractMetadataContextAliases(
             firstDefined(context, ['workspace_id', 'workspaceId'])
         if (hoistedWs !== undefined) {
             obj['workspace_id'] = hoistedWs
+            // [SIDE-EFFECT] Sentinel consumed by dispatch-scope/dispatch-batch-scope; boundary cleaners must strip it before strict Zod.
             obj['_alias_derived_workspace'] = true
         }
     }

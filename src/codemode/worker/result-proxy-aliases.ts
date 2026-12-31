@@ -380,6 +380,7 @@ function deepFreezeContextValue(
     return deepFreezeContextRecord(value, seen, depth)
 }
 
+// [BOUNDARY] Host-injected __mj_* routing keys are stripped when cloning context so internal workspace/registry metadata cannot leak to sandboxed code.
 const INTERNAL_MJ_CONTEXT_KEYS = new Set([
     '__mj_workspace_id',
     '__mj_project_number',

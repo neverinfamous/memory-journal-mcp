@@ -173,6 +173,11 @@ export function parseRawConfigObjectFromFile(
     return parseRawConfigFileWithContent(configPath, isYaml).parsed
 }
 
+/**
+ * [INVARIANT] Re-runs ancestor/target safety checks immediately before `fs.renameSync` to guard against TOCTOU symlink swaps;
+ * invalidates registry cache prior to rename.
+ * [SIDE-EFFECT] Creates `0o600` temp file with `O_EXCL | O_NOFOLLOW`, fsyncs, renames atomically, and best-effort unlinks on failure.
+ */
 export function writeTempAndRenameConfig(
     targetPath: string,
     serialized: string

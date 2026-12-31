@@ -97,11 +97,13 @@ function resolveStaticRootAlias(
     if (prop === 'context') return { hit: true, value: getVirtual('context') }
     if (prop === 'getContext' || prop === 'get_context') return { hit: true, value: getVirtual('getContext') }
     if (prop === 'sqlite' || prop === 'sqlite3' || prop === 'db') return { hit: true, value: rootObj }
+    // [INVARIANT] Returning undefined prevents Promise/async-return thenable assimilation from falling through to unknown-group rejection.
     if (prop === 'then') return { hit: true, value: undefined }
     return { hit: false }
 }
 
 function resolveDynamicMethodAlias(ctx: ApiRootTrapContext, prop: string): unknown {
+    // [BOUNDARY] Restrict 'team' group resolution to explicit `team_`/`team[A-Z]` prefixes so unprefixed aliases cannot silently route to the team DB.
     const isExplicitTeamProp = prop.startsWith('team_') || /^team[A-Z]/.test(prop)
     const snakeKey = toSnakeCaseKey(prop)
 

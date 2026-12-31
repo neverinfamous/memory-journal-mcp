@@ -117,6 +117,7 @@ export function applyBatchAliasWorkspaceOverride(
     nextItem['workspace_id'] = workspaceId
 }
 
+// [INVARIANT] Pairs target_workspace_id with destination project_number first; restricts registry project_number auto-fill to 'entries' (never 'updates') to prevent silent reassignment.
 export function pairBatchItemWorkspaceProject(
     nextItem: Record<string, unknown>,
     batchArrayKey: 'entries' | 'updates',

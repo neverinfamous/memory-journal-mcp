@@ -123,5 +123,6 @@ export const TeamSearchByDateRangeSchemaMcp = z.preprocess(
             sort_by: z.string().optional().default('timestamp').describe(SORT_BY_DESC),
             include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
         })
+        // [INVARIANT] Preserve unknown/conflicting alias keys so strict handler parsing fails closed.
         .loose()
 )

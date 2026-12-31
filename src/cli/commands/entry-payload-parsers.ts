@@ -266,6 +266,9 @@ export function parseFrontmatter(rawContent: string): {
         return { frontmatter: sanitizeProtoSafeRecord(parsedRec.data), body }
     } catch (err) {
         if (err instanceof ValidationError) throw err
+        if (err instanceof ReferenceError && /excessive alias count/i.test(err.message)) {
+            throw new ValidationError('Frontmatter exceeds maximum YAML alias count.')
+        }
         logger.debug('Frontmatter YAML parse failed; treating as body content', {
             module: 'CLIEntryPayload',
             error: err instanceof Error ? err.message : String(err),

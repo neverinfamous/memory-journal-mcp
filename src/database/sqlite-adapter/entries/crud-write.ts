@@ -21,6 +21,7 @@ const INSERT_SQL_AUTHOR = buildInsertEntrySql(['author'])
 const INSERT_SQL_ORIGIN = buildInsertEntrySql(['origin_personal_id'])
 const INSERT_SQL_AUTHOR_ORIGIN = buildInsertEntrySql(['author', 'origin_personal_id'])
 
+// [INVARIANT] `columns` from buildEntryInsertPayload must contain ENTRY_INSERT_COLUMNS followed only by optional 'author' and/or 'origin_personal_id' in that exact order.
 function getInsertEntrySql(columns: readonly string[]): string {
     if (columns.length === ENTRY_INSERT_COLUMNS.length) return INSERT_SQL_BASE
     if (columns.length === ENTRY_INSERT_COLUMNS.length + 2) return INSERT_SQL_AUTHOR_ORIGIN

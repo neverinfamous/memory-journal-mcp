@@ -293,6 +293,7 @@ export async function loadDefaultEmbeddingSession(
     const transformersModule = existingTransformers ?? (await loadTransformersModule())
     onTransformersLoaded(transformersModule)
     const cachedLocally = await isModelCachedOnDiskAsync(cacheDir, modelName)
+    // [SIDE-EFFECT] transformersModule.env is process-global singleton state; callers must hold withModelLoadLock across concurrent instances.
     transformersModule.env['allowRemoteModels'] = !cachedLocally
     transformersModule.env['cacheDir'] = cacheDir
     transformersModule.env['localModelPath'] = cacheDir

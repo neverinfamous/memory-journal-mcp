@@ -145,7 +145,7 @@ function findLabelCloseBracket(
     return { closeBracket: -1, nestedOpen: -1 }
 }
 
-/** Unwrap inline Markdown links `!?[label](url)` outside backtick spans in linear `O(N)` time. */
+/** Unwrap inline Markdown links `!?[label](url)` outside backtick spans (`O(N)` link scan; `O(N * sqrt(N))` worst-case with backtick masking). */
 export function stripMarkdownLinksOutsideBackticks(text: string): string {
     if (!text.includes('](')) return text
     const work = text.includes('`') ? maskBacktickSpans(text) : text

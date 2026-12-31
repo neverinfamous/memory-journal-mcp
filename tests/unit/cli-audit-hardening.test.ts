@@ -475,6 +475,8 @@ describe('CLI Audit Hardening Regressions', () => {
         expect(() => parseFrontmatter('---\n__proto__:\n  polluted: true\n---\nbody')).toThrow(
             /Forbidden key '__proto__'/i
         )
+        const aliasYaml = `---\na0: &a0 [1,2,3]\na1: &a1 [*a0,*a0,*a0]\na2: &a2 [*a1,*a1,*a1]\na3: &a3 [*a2,*a2,*a2]\n---\nbody`
+        expect(() => parseFrontmatter(aliasYaml)).toThrow(/maximum YAML alias count/i)
         const parsedRels = parseRelationshipArray(
             [{ target_id: 1, relation_type: 'relates-to' }, { target_id: 2, relation_type: 'dependsOn' }],
             '--relationships'

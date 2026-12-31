@@ -390,6 +390,10 @@ function applyRootSessionInheritance(
     }
 }
 
+/**
+ * [INVARIANT] Strips internal `_alias_derived_workspace` before strict Zod; skips shallow clone only when `consumeFreshNormalizedRecord` confirms ownership.
+ * [BOUNDARY] Returns `postRbacCheck` unexecuted when `deferSideEffects` is true.
+ */
 export async function normalizeDispatchParams(
     tool: ToolDefinition,
     toolParams: unknown,

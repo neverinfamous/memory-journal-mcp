@@ -259,6 +259,7 @@ function runUnfilteredFacetQueries(
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
     const entryTypesWhere =
         entryTypeConditions.length > 0 ? `WHERE ${entryTypeConditions.join(' AND ')}` : ''
+    // [INVARIANT] CROSS JOIN pins memory_journal as outer table when workspace-scoped; plain JOIN lets unscoped queries drive from tags/entry_tags.
     const tagJoinKeyword = hasWorkspaceScope ? 'CROSS JOIN' : 'JOIN'
 
     const tagsSql = `

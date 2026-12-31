@@ -114,6 +114,7 @@ function buildSingleSharedAnchorsSql(
                  CROSS JOIN entry_anchors other ON other.anchor_path = mine.anchor_path AND other.entry_id != mine.entry_id
                  CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${scope.entryWs}
                  WHERE mine.entry_id = ?
+                   -- [INVARIANT] YYYY-MM-DD floor enables SARGable index scans across ' '/'T' separators; julianday() enforces the exact sub-day cutoff.
                    AND m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)${scope.projClause}
                  GROUP BY m.id
                  ORDER BY is_narrative ASC, prio ASC, shared DESC, m.id DESC

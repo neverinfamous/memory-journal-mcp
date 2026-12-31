@@ -131,6 +131,7 @@ function getPrototypeProp(target: object | null): object | null {
     return isObjectOrFunction(proto) ? proto : null
 }
 
+// [INTENT] Intentionally triggers runtime errors to harvest non-global internal NodeError subclass prototypes for freezing prior to untrusted VM execution.
 function collectOuterNodeErrorPrototypes(): object[] {
     const out: object[] = []
     const triggers: (() => unknown)[] = [

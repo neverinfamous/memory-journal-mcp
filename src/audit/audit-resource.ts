@@ -67,6 +67,7 @@ export function validateAuditResourceQueryParams(uri: string): ReturnType<typeof
     return details
 }
 
+// [BOUNDARY] project_number=0 skips throwing in validateAuditResourceQueryParams, suppresses active-session fallback via explicitInvalidProject, and is restored as 0 in the returned scope filter.
 function parseAuditResourceQueryScope(uri: string, runtime?: object | null): { workspaceId?: string; projectNumber?: number } {
     const details = validateAuditResourceQueryParams(uri)
     const scopeFilter = applyActiveSessionScopeFallback(

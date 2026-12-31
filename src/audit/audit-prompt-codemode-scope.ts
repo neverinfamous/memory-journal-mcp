@@ -108,6 +108,7 @@ function stripGetPromptEnvelopeKeys(obj: Record<string, unknown>): Record<string
     return out
 }
 
+// [BOUNDARY] Enforces mutual decoy-key anti-smuggling between outer envelope and `arguments` across dispatch modes, returning 'conflict' on mismatch; stripGetPromptEnvelopeKeys copies into a null-prototype record excluding PROTO_KEYS.
 function resolvePromptExecutionArgs(
     rawArgs: unknown,
     mode: PromptAuditDispatchMode

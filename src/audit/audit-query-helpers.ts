@@ -278,6 +278,7 @@ export interface ToolArgAuditScopeSummary {
     isNamedProjCall: boolean
 }
 
+// [INVARIANT] Named project-registry calls suppress active-session scope fallback unconditionally and fail closed when top-level project_number conflicts with project/Project/id.
 function resolveToolArgClasses(
     rec: Record<string, unknown>,
     hasBatch: boolean,

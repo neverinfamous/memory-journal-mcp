@@ -26,6 +26,7 @@ export function prePruneBackupName(now: Date): string {
     return `pre-prune-${now.toISOString().replace(/[:.]/g, '-')}`
 }
 
+// [INVARIANT] `backups` must be sorted newest-first (as returned by db.listBackups()) so .slice(keepCount) deletes oldest snapshots.
 export function prePruneBackupPathsToDelete(
     backups: { filename: string; path: string }[],
     keepCount = PRE_PRUNE_KEEP

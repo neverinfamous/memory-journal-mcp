@@ -66,6 +66,7 @@ function pickDefinedOverrides(raw: ScopedRpcOverrides): ScopedRpcOverrides | und
     return Object.keys(cleaned).length > 0 ? cleaned : undefined
 }
 
+// [INVARIANT] Outer scope pins win over inner overrides; readonly/dryRun/useTestDb only escalate to true; autoVersion: false is sticky across nested boundaries.
 function mergeScopedRpcOverrides(
     outer: ScopedRpcOverrides | undefined,
     inner: ScopedRpcOverrides | undefined

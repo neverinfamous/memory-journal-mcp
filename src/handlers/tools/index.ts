@@ -270,6 +270,7 @@ function hasValidToolCache(
     return isCacheHit(cachedContextRefs, toolMapCache, db, vectorManager, github, config, teamDb, teamVectorManager)
 }
 
+// [INVARIANT] Returned ToolContext is captured in cached tool closures across requests; progress and auth must stay dynamic ALS getters to prevent cross-request leakage.
 function createCachedToolContext(
     db: IDatabaseAdapter,
     vectorManager?: VectorSearchManager,

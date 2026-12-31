@@ -398,6 +398,10 @@ function lookupMatchedRegistryKey(
     return matchedRegistryKey
 }
 
+/**
+ * [BOUNDARY] Sanitizes context.config and rejects relative filesystem paths under network transport.
+ * [INVARIANT] Excludes `'*'` and case-insensitive `'default'` from concrete workspace resolution; suppresses defaultWorkspaceId fallback when repo, project_number, `'*'`, or `'default'` is provided.
+ */
 export function resolveGitHubRegistryScope(
     context: ToolContext,
     effectiveRepo: string | undefined,

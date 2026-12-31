@@ -193,6 +193,7 @@ function resolvePriorScopeProject(
         clean !== undefined &&
         clean !== '' &&
         clean !== placeholder
+    // [INVARIANT] unmatchedFallback suppresses 'default' registry lookup so non-matching targets never inherit a registered 'default' project_number.
     const isRegistered =
         !unmatchedFallback && registry !== undefined && Object.hasOwn(registry, priorWorkspace)
     const isUnregisteredDefault = priorWorkspace === 'default' && !isRegistered

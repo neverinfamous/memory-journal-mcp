@@ -177,6 +177,7 @@ async function executeCreateIssueOutbox(
     return { entryId: entry.id, issue: issueRes.issue }
 }
 
+// [INVARIANT] Default 'Backlog' status failures and vector-indexing failures stay non-fatal warnings; project-add or explicit initial_status failures flip success: false.
 function resolveCreateIssueWarnings(
     initialStatus: string | undefined,
     projectResult: IssueProjectResult | undefined,

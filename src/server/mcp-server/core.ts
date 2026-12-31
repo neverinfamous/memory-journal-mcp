@@ -81,6 +81,7 @@ function buildServerToolConfigs(
         undefined,
         isNetwork
     )
+    // [BOUNDARY] Network/HTTP transport must unconditionally overwrite options-derived registry and default scope with sandbox-filtered briefingConfig values.
     if (isNetwork) {
         baseConfig.projectRegistry = baseConfig.briefingConfig.projectRegistry
         baseConfig.defaultWorkspaceId = sanitizeDefaultWorkspaceId(

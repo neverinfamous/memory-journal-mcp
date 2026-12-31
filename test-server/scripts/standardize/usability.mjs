@@ -54,6 +54,7 @@ function rewriteUsabilityToolList(content, file, reverseMap, eol) {
   return lines.join(eol);
 }
 
+// [INVARIANT] Mirrors prompt-template.md section numbering (3./4./DO NOT -> 1./2./3. before 4. Conclude...); must run before applySharedProjectParamFixes, fixHallucinations, and fixFormatting.
 function syncUsabilityVerificationBlock(ctx, updatedContent, file, eol) {
   const localVerifMatch = ctx.templateRaw.match(TEMPLATE_LOCAL_VERIF_RE);
   if (!localVerifMatch) {
@@ -244,6 +245,7 @@ export function standardizeUsabilityPrompts(ctx) {
       );
     }
 
+    // [INVARIANT] Must run before applySharedProjectParamFixes, fixHallucinations, and fixFormatting.
     updatedContent = syncUsabilityVerificationBlock(ctx, updatedContent, file, eol);
     updatedContent = applySharedProjectParamFixes(updatedContent);
     updatedContent = fixHallucinations(updatedContent);

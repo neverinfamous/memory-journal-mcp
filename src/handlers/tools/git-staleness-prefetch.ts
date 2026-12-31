@@ -197,6 +197,7 @@ export function stalenessFailure(
     }
 }
 
+// [INVARIANT] rows and anchorJobs must remain 1:1 index-aligned (never filter or reorder rows before calling).
 export function collectWorkspaceDownstreamImpact(
     db: Pick<IDatabaseAdapter, 'getDownstreamImpact'>,
     wsId: string,

@@ -127,6 +127,7 @@ export class VectorSearchManager {
             hasCustomEmbeddingFn: this.generateEmbedding !== VectorSearchManager.prototype.generateEmbedding,
             generateProbe: () => this.generateEmbedding('test'),
             loadDefaultModel: () => this.loadDefaultEmbeddingModel(),
+            // [INVARIANT] Setting pipeline=true marks custom init complete (!== null) while keeping typeof !== 'function' for hasCustomEmbeddingGenerator().
             setCustomProbeResult: (dims) => { this.dimensions = dims; this.pipeline = true },
             isDisposed: () => this.disposed,
             verifyAndCreateVecTable: () => { this.verifyAndCreateVecTable() },

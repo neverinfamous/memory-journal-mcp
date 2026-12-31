@@ -180,6 +180,7 @@ async function linkBatchEntries(
     return { warnings: relationshipWarnings, sharedCount: teamShare.sharedCount }
 }
 
+// [SIDE-EFFECT] Persists created entries, team mirrors, links, and embeddings before rejecting with AggregateError on partial item/vector errors.
 async function executeBatchCreateEntries(
     params: unknown,
     context: ToolContext
