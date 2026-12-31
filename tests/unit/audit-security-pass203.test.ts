@@ -242,6 +242,50 @@ describe('Security audit regression tests (H1-H4, M1-M7)', () => {
             windowsHide: true,
         })
         expect(JSON.parse(readonlyCodeOut)).toEqual({})
+
+        const bareAgentIdOut = execFileSync(process.execPath, [hookPath], {
+            input: JSON.stringify({
+                hookEventName: 'PreToolUse',
+                workspacePaths: ['/repos/demo-app'],
+                toolCall: {
+                    name: 'read_resource',
+                    args: {
+                        ServerName: 'memory-journal-mcp',
+                        Uri: 'memory://agent-id?session_id=abc',
+                    },
+                },
+            }),
+            encoding: 'utf8',
+            windowsHide: true,
+        })
+        const bareAgentIdParsed = JSON.parse(bareAgentIdOut) as {
+            decision?: string
+            reason?: string
+        }
+        expect(bareAgentIdParsed.decision).toBe('deny')
+        expect(bareAgentIdParsed.reason).toContain('memory://agent-context/demo-app?session_id=abc')
+
+        const upperAgentIdOut = execFileSync(process.execPath, [hookPath], {
+            input: JSON.stringify({
+                hookEventName: 'PreToolUse',
+                workspacePaths: ['/repos/demo-app'],
+                toolCall: {
+                    name: 'read_resource',
+                    args: {
+                        ServerName: 'memory-journal-mcp',
+                        Uri: ' MEMORY://agent-id/ ',
+                    },
+                },
+            }),
+            encoding: 'utf8',
+            windowsHide: true,
+        })
+        const upperAgentIdParsed = JSON.parse(upperAgentIdOut) as {
+            decision?: string
+            reason?: string
+        }
+        expect(upperAgentIdParsed.decision).toBe('deny')
+        expect(upperAgentIdParsed.reason).toContain('memory://agent-context/demo-app')
     })
 
     it('M2: resolveContainmentPath rejects blank, dot, control chars, ADS, UNC, and reserved device names', () => {

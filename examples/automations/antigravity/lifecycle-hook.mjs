@@ -13,6 +13,7 @@ import path from 'node:path';
 
 const MAX_STDIN_BYTES = 256 * 1024;
 const BARE_RESOURCES = new Set([
+  'memory://agent-id',
   'memory://briefing',
   'memory://repo-map',
   'memory://graph',
@@ -181,7 +182,7 @@ function handlePreToolUse(event, isCamelCase) {
   }
 
   if (toolName === 'read_resource') {
-    const uri = typeof input.Uri === 'string' ? input.Uri : typeof input.uri === 'string' ? input.uri : '';
+    const uri = (typeof input.Uri === 'string' ? input.Uri : typeof input.uri === 'string' ? input.uri : '').trim();
     const qIdx = uri.indexOf('?');
     const hIdx = uri.indexOf('#');
     let splitIdx = -1;
@@ -192,13 +193,15 @@ function handlePreToolUse(event, isCamelCase) {
     let baseEnd = rawBaseUri.length;
     while (baseEnd > 0 && rawBaseUri.charCodeAt(baseEnd - 1) === 47) baseEnd -= 1;
     const baseUri = baseEnd === rawBaseUri.length ? rawBaseUri : rawBaseUri.slice(0, baseEnd);
+    const normalizedBaseUri = baseUri.toLowerCase();
     const suffix = splitIdx === -1 ? '' : uri.slice(splitIdx);
     const workspace = getWorkspaceName(event);
-    if (BARE_RESOURCES.has(baseUri) && workspace !== null) {
-      const target = `${baseUri}/${workspace}${suffix}`;
+    if (BARE_RESOURCES.has(normalizedBaseUri) && workspace !== null) {
+      const canonicalBase = normalizedBaseUri === 'memory://agent-id' ? 'memory://agent-context' : normalizedBaseUri;
+      const target = `${canonicalBase}/${workspace}${suffix}`;
       return {
         decision: 'deny',
-        reason: `Bare resource '${baseUri}' is ambiguous in multi-repo setups. Use '${target}' instead.`,
+        reason: `Bare resource '${normalizedBaseUri}' is ambiguous in multi-repo setups. Use '${target}' instead.`,
       };
     }
     return {};
