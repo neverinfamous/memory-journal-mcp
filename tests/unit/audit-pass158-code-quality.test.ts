@@ -217,6 +217,8 @@ describe('Pass 158 Code-Quality Audit Regressions', () => {
         for (const bad of [
             'memory://briefing/repo?pin_session=0',
             'memory://briefing/repo?pin_session=fals',
+            'memory://briefing/repo?pin_session=%20true',
+            'memory://briefing/repo?pin_session=+false+',
             'memory://briefing/repo?pin_session=true&pin_session=false',
         ]) {
             expect(() => parsePinSessionOption(bad)).toThrow(ProtocolError)

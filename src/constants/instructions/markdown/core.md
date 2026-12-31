@@ -43,7 +43,7 @@ Choose the correct `entry_type` — do NOT default everything to `personal_refle
 - `plan_refinement` — Refinements to plans based on reviews
 - `plan_finalized` — Finalized implementation plans after review
 - `copilot_validation` — Validation of copilot suggestions
-- `maintenance` — Scheduled or manual database optimization, CMS consolidation, and infrastructure healing reports
+- `maintenance` — Scheduled or manual database optimization, memory consolidation, and infrastructure healing reports
 - `other` — Anything that doesn't fit the above categories
 - `personal_reflection` — Only for genuinely personal notes that don't fit above
 

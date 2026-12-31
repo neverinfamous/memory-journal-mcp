@@ -428,7 +428,7 @@ export function parsePinSessionOption(
     const params = parseAllowedResourceQuery(uri, allowedKeys, resourceLabel)
     const raw = params.get('pin_session')
     if (raw === null) return true
-    const normalized = raw.trim().toLowerCase()
+    const normalized = raw.toLowerCase()
     if (normalized === 'true') return true
     if (normalized === 'false') return false
     throw new ProtocolError(
