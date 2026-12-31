@@ -368,15 +368,48 @@ export function normalizeEntrySortByValue(raw: unknown): 'timestamp' | 'importan
     return Object.hasOwn(SORT_BY_ALIAS_MAP, cleaned) ? SORT_BY_ALIAS_MAP[cleaned] : undefined
 }
 
-/** Normalise common `sort_by` aliases (`date`, `created_at`, `score`, `relevance`) to `'timestamp' | 'importance'`. */
+const SORT_BY_ALIAS_KEYS = ['sortBy', 'order_by', 'sort', 'order'] as const
+
+type CanonicalSortMode = 'timestamp' | 'importance' | 'blended'
+
+function resolveCanonicalSortMode(raw: unknown): CanonicalSortMode | undefined {
+    if (typeof raw !== 'string') return undefined
+    if (raw.trim().toLowerCase() === 'blended') return 'blended'
+    return normalizeEntrySortByValue(raw)
+}
+
+/** Normalise common `sort_by` values and unambiguous `sortBy`/`order_by`/`sort`/`order` aliases while preserving conflicts fail-closed. */
 export function healSortByField(obj: Record<string, unknown>): boolean {
-    if (!('sort_by' in obj) || typeof obj['sort_by'] !== 'string') return false
-    const mapped = normalizeEntrySortByValue(obj['sort_by'])
-    if (mapped !== undefined && mapped !== obj['sort_by']) {
-        obj['sort_by'] = mapped
-        return true
+    let modified = false
+    if (Object.hasOwn(obj, 'sort_by') && typeof obj['sort_by'] === 'string') {
+        const mapped = normalizeEntrySortByValue(obj['sort_by'])
+        if (mapped !== undefined && mapped !== obj['sort_by']) {
+            obj['sort_by'] = mapped
+            modified = true
+        }
     }
-    return false
+    const matched: [string, CanonicalSortMode][] = []
+    for (const key of SORT_BY_ALIAS_KEYS) {
+        if (!Object.hasOwn(obj, key)) continue
+        const mode = resolveCanonicalSortMode(obj[key])
+        if (mode !== undefined) matched.push([key, mode])
+    }
+    if (matched.length === 0) return modified
+    const hasCanonical = Object.hasOwn(obj, 'sort_by') && obj['sort_by'] !== undefined
+    const target = hasCanonical ? resolveCanonicalSortMode(obj['sort_by']) : matched[0]?.[1]
+    if (target === undefined) return modified
+    if (!hasCanonical) {
+        if (matched.some(([, m]) => m !== target)) return modified
+        obj['sort_by'] = target
+        modified = true
+    }
+    for (const [key, mode] of matched) {
+        if (mode === target) {
+            Reflect.deleteProperty(obj, key)
+            modified = true
+        }
+    }
+    return modified
 }
 
 /** Normalise `is_archived`, `isArchived`, `archived`, and `includeArchived` into `include_archived` on read/search payloads. */

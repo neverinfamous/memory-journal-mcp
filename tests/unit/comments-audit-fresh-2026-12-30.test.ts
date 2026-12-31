@@ -4,6 +4,11 @@ import { scanQuotedLiteral } from '../../src/codemode/security-stripper-escapes.
 import { recoverFromContextField } from '../../src/handlers/tools/codemode/context-payload-recovery.js'
 import { isOffsetInNonCodeSpan, buildNonCodeSpans } from '../../src/handlers/tools/codemode/code-healer-rewrites.js'
 import { preprocessTeamSortByOnly } from '../../src/handlers/tools/team/schemas/search-preprocessors.js'
+import { preprocessSortByOnly } from '../../src/handlers/tools/core/read-schemas.js'
+import { getTeamExportTools } from '../../src/handlers/tools/team/export-tools.js'
+import { ERROR_CATEGORIES } from '../../src/types/error-types.js'
+import { ErrorFieldsMixin } from '../../src/utils/errors/error-response-fields.js'
+import { runWithRequestContext } from '../../src/utils/request-context.js'
 import { IssuesManager } from '../../src/github/github-integration/issues.js'
 import { filterDeletableIds } from '../../src/handlers/tools/team/admin-tools/batch-delete-helpers.js'
 import { getTeamCoreTools } from '../../src/handlers/tools/team/core-tools.js'
@@ -59,9 +64,78 @@ describe('comments audit fresh regression tests (2026-12-30)', () => {
         expect(isOffsetInNonCodeSpan(spans, src.indexOf('const c'))).toBe(false)
     })
 
-    it('preprocessTeamSortByOnly returns input reference unchanged for unknown sort/order/order_by keys', () => {
-        const input = { sort: 'asc', order: 'desc', order_by: 'timestamp', limit: 10 }
-        expect(preprocessTeamSortByOnly(input)).toBe(input)
+    it('preprocessTeamSortByOnly and preprocessSortByOnly promote unambiguous sort aliases and preserve conflicts fail-closed', () => {
+        const directionOnly = { sort: 'asc', order: 'desc', limit: 10 }
+        expect(preprocessTeamSortByOnly(directionOnly)).toBe(directionOnly)
+        expect(preprocessSortByOnly(directionOnly)).toBe(directionOnly)
+
+        expect(preprocessTeamSortByOnly({ order_by: 'date', limit: 10 })).toEqual({
+            sort_by: 'timestamp',
+            limit: 10,
+        })
+        expect(preprocessTeamSortByOnly({ sort: 'relevance', limit: 10 })).toEqual({
+            sort_by: 'importance',
+            limit: 10,
+        })
+        expect(preprocessTeamSortByOnly({ sortBy: 'blended', limit: 10 })).toEqual({
+            sort_by: 'blended',
+            limit: 10,
+        })
+        expect(preprocessSortByOnly({ order_by: 'date', limit: 10 })).toEqual({
+            sort_by: 'timestamp',
+            limit: 10,
+        })
+
+        const aliasConflict = { order_by: 'timestamp', sort: 'importance', limit: 10 }
+        expect(preprocessTeamSortByOnly(aliasConflict)).toBe(aliasConflict)
+        expect(preprocessSortByOnly(aliasConflict)).toBe(aliasConflict)
+
+        const canonicalConflict = { sort_by: 'timestamp', order_by: 'importance', limit: 10 }
+        expect(preprocessTeamSortByOnly(canonicalConflict)).toBe(canonicalConflict)
+        expect(preprocessSortByOnly(canonicalConflict)).toBe(canonicalConflict)
+
+        const noHealInput = { order_by: 'date', limit: 10 }
+        runWithRequestContext({ agentHealing: false }, () => {
+            expect(preprocessTeamSortByOnly(noHealInput)).toBe(noHealInput)
+            expect(preprocessSortByOnly(noHealInput)).toBe(noHealInput)
+        })
+    })
+
+    it('ERROR_CATEGORIES drives ErrorFieldsMixin description while keeping legacy strings accepted', () => {
+        const desc = ErrorFieldsMixin.shape.category.description ?? ''
+        for (const cat of ERROR_CATEGORIES) {
+            expect(desc).toContain(cat)
+        }
+        expect(ErrorFieldsMixin.parse({ category: 'auth' })).toEqual({ category: 'auth' })
+    })
+
+    it('team_export_entries passes exact limit to searchByDateRange without defensive over-fetching', async () => {
+        const searchByDateRange = vi.fn().mockReturnValue({ entries: [], nextCursor: undefined })
+        const ctx = {
+            db: {} as ToolContext['db'],
+            teamDb: {
+                searchByDateRange,
+                getAuthorsForEntries: vi.fn().mockReturnValue(new Map()),
+            } as unknown as ToolContext['teamDb'],
+            config: {
+                projectRegistry: {
+                    'my-repo': { path: '/repo', project_number: 5 },
+                },
+            },
+        } as unknown as ToolContext
+        const tool = getTeamExportTools(ctx).find((t) => t.name === 'team_export_entries')
+        expect(tool).toBeDefined()
+        const res = (await tool!.handler({
+            workspace_id: 'my-repo',
+            project_number: 5,
+            entry_type: 'technical_note',
+            limit: 7,
+        })) as Record<string, unknown>
+        expect(res['success']).toBe(true)
+        expect(searchByDateRange).toHaveBeenCalledTimes(1)
+        const opts = searchByDateRange.mock.calls[0]?.[2] as { limit?: number; entryType?: string }
+        expect(opts.limit).toBe(7)
+        expect(opts.entryType).toBe('technical_note')
     })
 
     it('IssuesManager.getIssues does not cache exhaustive=true when truncating a partial page at cappedLimit', async () => {

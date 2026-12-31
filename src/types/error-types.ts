@@ -9,17 +9,20 @@
  * Categorization of error types for structured error responses.
  * Enables agents to make programmatic decisions based on error category.
  */
-export type ErrorCategory =
-    | 'validation'
-    | 'connection'
-    | 'query'
-    | 'permission'
-    | 'configuration'
-    | 'resource'
-    | 'authentication'
-    | 'authorization'
-    | 'internal'
-    | 'conflict'
+export const ERROR_CATEGORIES = [
+    'validation',
+    'connection',
+    'query',
+    'permission',
+    'configuration',
+    'resource',
+    'authentication',
+    'authorization',
+    'conflict',
+    'internal',
+] as const
+
+export type ErrorCategory = (typeof ERROR_CATEGORIES)[number]
 
 /**
  * Structured error response returned by tools.

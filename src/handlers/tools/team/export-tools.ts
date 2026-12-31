@@ -110,45 +110,26 @@ function fetchTeamExportEntries(
     alignedProject: number
 ): JournalEntry[] {
     const { start_date, end_date, entry_type, tags, limit } = input
-    // When entry_type or tags filters are active, both are passed directly to searchByDateRange
-    // (fetchLimit over-fetches defensively and line 139 re-checks entry_type in memory).
     const hasTypeFilter = Boolean(entry_type)
     const hasTagFilter = tags !== undefined && tags.length > 0
-    const fetchLimit =
-        hasTypeFilter || hasTagFilter ? Math.min(Math.max(limit * 5, 500), 5000) : limit
     const projectFilter = { projectNumber: alignedProject }
 
-    let entries: JournalEntry[]
-    if (start_date !== undefined || end_date !== undefined) {
-        entries = teamDb.searchByDateRange(
+    if (start_date !== undefined || end_date !== undefined || hasTypeFilter || hasTagFilter) {
+        return teamDb.searchByDateRange(
             start_date ?? DATE_MIN_SENTINEL,
             end_date ?? DATE_MAX_SENTINEL,
-            { entryType: entry_type, tags, limit: fetchLimit, workspaceId: wsId, ...projectFilter }
-        ).entries
-    } else if (hasTypeFilter || hasTagFilter) {
-        entries = teamDb.searchByDateRange(DATE_MIN_SENTINEL, DATE_MAX_SENTINEL, {
-            entryType: entry_type,
-            tags,
-            limit: fetchLimit,
-            workspaceId: wsId,
-            ...projectFilter,
-        }).entries
-    } else {
-        entries = teamDb.getRecentEntries(
-            fetchLimit,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            wsId,
-            alignedProject
+            { entryType: entry_type, tags, limit, workspaceId: wsId, ...projectFilter }
         ).entries
     }
-
-    if (hasTypeFilter && entry_type !== undefined) {
-        entries = entries.filter((e) => e.entryType === entry_type)
-    }
-    return entries.length > limit ? entries.slice(0, limit) : entries
+    return teamDb.getRecentEntries(
+        limit,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        wsId,
+        alignedProject
+    ).entries
 }
 
 async function executeTeamExportEntries(

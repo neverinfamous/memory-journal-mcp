@@ -10,6 +10,7 @@
  */
 
 import { z } from 'zod'
+import { ERROR_CATEGORIES } from '../../types/error-types.js'
 
 /**
  * Standard error response fields returned by formatHandlerError().
@@ -19,10 +20,11 @@ import { z } from 'zod'
 export const ErrorFieldsMixin = z.object({
     error: z.string().optional().describe('Human-readable error message'),
     code: z.string().optional().describe('Error code (e.g. VALIDATION_ERROR, INTERNAL_ERROR)'),
+    // [INVARIANT] Keep z.string() for backward compatibility with legacy manual category strings while deriving the description from ERROR_CATEGORIES.
     category: z
         .string()
         .optional()
-        .describe('Error category (validation, connection, query, permission, configuration, resource, authentication, authorization, conflict, internal)'),
+        .describe(`Error category (${ERROR_CATEGORIES.join(', ')})`),
     recoverable: z.boolean().optional().describe('Whether the error is recoverable'),
     suggestion: z.string().optional().describe('Suggested fix for the error'),
     aggregated_errors: z

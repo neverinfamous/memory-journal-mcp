@@ -136,7 +136,7 @@ export const EntryByIdOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
-function preprocessSortByOnly(val: unknown): unknown {
+export function preprocessSortByOnly(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
     if (SDK_PREPROCESSED_ARGS.has(val)) return val
@@ -148,6 +148,10 @@ function preprocessSortByOnly(val: unknown): unknown {
         (!hasIncludeTeamSnake || val['include_team'] === false) &&
         (!hasIncludeTeamCamel || val['includeTeam'] === false)
     const needsSortHeal =
+        val['sort'] !== undefined ||
+        val['order'] !== undefined ||
+        val['order_by'] !== undefined ||
+        val['sortBy'] !== undefined ||
         (rawSortBy !== undefined && rawSortBy !== 'timestamp' && rawSortBy !== 'importance') ||
         val['archived'] !== undefined ||
         val['is_archived'] !== undefined ||
