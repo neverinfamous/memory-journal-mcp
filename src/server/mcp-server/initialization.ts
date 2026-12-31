@@ -216,7 +216,7 @@ async function initializeGitHubIntegration(
 
     if (githubPath !== undefined) {
         try {
-            // Pre-populate repository cache so synchronous tools (e.g. create_entry) can resolve GitHub URLs.
+            // Pre-populate repository cache so callers using getCachedRepoInfo() can resolve GitHub metadata without spawning git.
             // A stuck local git process must not keep the HTTP server from listening.
             await readStartupRepoInfo(github)
         } catch (error: unknown) {

@@ -222,9 +222,10 @@ function scopeBriefingConfigForNetwork(
 
 /**
  * Merge live briefing config with server-level defaults.
- * [INVARIANT] Sticky session context is only consulted when `sessionRuntime` is supplied
- * (ephemeral, per-read resource/prompt resolution). Tool calls pass `undefined` so session
- * state is never written onto the shared `customToolHandlerConfig`.
+ * [INVARIANT] Sticky session context is only consulted when `sessionRuntime` is explicitly
+ * supplied (e.g., direct scoped callers or unit tests). Tool calls, `createResourceReadHandler`
+ * (see below), and `registerPrompts` all pass `undefined` so sticky session state never mutates
+ * shared `customToolHandlerConfig`.
  * `registryProject` takes precedence when `canonicalConfigWs` is unset
  * (`registryProject ?? applicableDefaultProj`), and `pairStoredScope` validates compatibility
  * when `canonicalConfigWs` is set.

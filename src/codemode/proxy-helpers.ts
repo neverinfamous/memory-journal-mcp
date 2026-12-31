@@ -334,6 +334,7 @@ const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
 
 const WORKER_METHODS_META_CACHE = new WeakMap<Record<string, string[]>, CachedWorkerMethodsMeta>()
 
+// [INVARIANT] Must mirror own properties on groupCallable in worker/worker-api-proxy-core.ts (incl. non-configurable LAZY_GROUP_METHOD_NAMES) for ES Proxy ownKeys.
 const BASE_CALLABLE_KEYS: readonly (string | symbol)[] = (() => {
     const fn = function (): void {
         /* base callable keys template */

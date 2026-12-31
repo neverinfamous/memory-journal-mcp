@@ -134,6 +134,10 @@ export function checkHiddenNetworkRegistryConflict(
     return undefined
 }
 
+/**
+ * [SIDE-EFFECT] Mutates `config` default/legacy keys in place when matching `change`.
+ * [BOUNDARY] Redacts `ValidationError` messages in `networkTransport` mode to avoid leaking out-of-sandbox registry keys.
+ */
 export function syncDiskTopLevelDefaultsAndValidate(
     config: Record<string, unknown>,
     fullNextRegistry: Record<string, unknown>,

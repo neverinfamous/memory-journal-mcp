@@ -21,7 +21,7 @@ import {
 } from './connection-pragmas.js'
 import { runImmediateWriteTx } from './row-helpers.js'
 
-/** Detects DML/DDL and non-allowlisted PRAGMAs (allowlisted mode/checkpoint PRAGMAs rely on `!stmt.reader`). */
+/** Detects DML/DDL and non-allowlisted PRAGMAs (row-returning allowlisted PRAGMAs run via `stmt.all()` when `stmt.reader === true`; write-only mode setters like `synchronous`/`temp_store` use `stmt.run()`). */
 const IS_MUTATION_RE =
     /^\s*(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|PRAGMA\s+(?!\s|table_info|foreign_key_list|foreign_key_check|index_info|index_list|journal_mode|synchronous|temp_store|integrity_check|quick_check|table_list|wal_checkpoint))./i
 

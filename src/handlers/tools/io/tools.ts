@@ -144,8 +144,6 @@ async function executeExportEntries(
     const { db, progress } = context
     const input = ExportEntriesSchema.parse(params ?? {})
     const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
-    const rejectedResolved = wildcardWriteRejection(wsId)
-    if (rejectedResolved !== undefined) return rejectedResolved
     const projectNumber = alignedProjectFilter(
         wsId,
         input.project_number,

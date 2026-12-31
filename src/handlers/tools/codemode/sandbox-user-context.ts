@@ -89,6 +89,7 @@ const EGRESS_SANITIZED_REGISTRY_CACHE = new WeakMap<
     Record<string, ProjectRegistryEntry>
 >()
 
+// [INVARIANT] WeakMap cache is gated on isRegistryDeeplyFrozen and stores deep-frozen redacted copies so mutable registries cannot poison it.
 function getCachedEgressSanitizedRegistry(
     rawEffReg: Record<string, ProjectRegistryEntry>,
     runtime: NonNullable<ToolContext['config']>['runtime']

@@ -142,6 +142,7 @@ export function applyProjectNameAlias(
     }
     if (obj['workspace_id'] === undefined) {
         obj['workspace_id'] = matchedKey
+        // [SIDE-EFFECT] Sets _alias_derived_workspace for dispatch-scope/dispatch-batch-scope; boundary cleaners must strip it before strict Zod.
         obj['_alias_derived_workspace'] = true
     }
     return 'applied'

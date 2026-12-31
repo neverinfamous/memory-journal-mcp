@@ -194,6 +194,7 @@ export function preserveControlFlagAlias(
     return true
 }
 
+// [INVARIANT] Spill conflicting values to filter_${snakeK} (or raw camel key) instead of overwriting result[snakeK] so strict Zod fails closed.
 function recordFilterEntry(
     result: Record<string, unknown>,
     rawKey: string,
@@ -259,6 +260,7 @@ export function flattenFilterObject(result: Record<string, unknown>): void {
     delete result['filter']
 }
 
+// [INVARIANT] Clones without mutating container and spills outer-vs-nested conflicts to ${containerKey}_${k} so strict Zod fails closed.
 export function unwrapNestedEntryOrFilterRecord(
     container: Record<string, unknown>,
     containerKey: 'entry' | 'filter'

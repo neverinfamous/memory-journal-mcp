@@ -27,6 +27,7 @@ export const ResourceMetricsSchema = z.object({
     lastReadAt: z.string().nullable(),
 })
 
+// [INVARIANT] .loose() preserves compatibility with exportState()'s top-level upSince; userCounts.max(10001) covers 10,000 users + 'other' overflow.
 export const MetricsStateSchema = z
     .object({
         toolData: z

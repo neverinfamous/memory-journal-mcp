@@ -376,7 +376,10 @@ function reclaimAndRetryLockDir(
     writeLockFileGuarded(lockDir, lockFile, nonce)
 }
 
-/** Acquire the OS lock directory for restore, reclaiming it if the existing lock is stale. */
+/**
+ * Acquire the OS lock directory for restore, reclaiming it if the existing lock is stale.
+ * [SIDE-EFFECT] Registers the returned `nonce` in `activeInProcessLocks`; callers must pass `(lockDir, nonce)` to `clearActiveInProcessRestoreLock` in `finally`.
+ */
 export function acquireRestoreLock(lockDir: string, lockFile: string, _deprecatedRuntime?: unknown): string {
     const nonce = randomUUID()
     fs.mkdirSync(path.dirname(lockDir), { recursive: true, mode: 0o700 })

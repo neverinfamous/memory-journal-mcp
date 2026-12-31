@@ -75,6 +75,7 @@ export function enrichPagedSearchEntries(
     }
 ): { entries: EntryWithSource[]; highlights?: SearchHighlight[] | undefined } {
     const { context, input, query, wsId, projectNumber, includeTeam, existingHighlights } = params
+    // [INVARIANT] buildUniversalHighlights must run before applyCompactAndTruncation so excerpts scan full untruncated entry.content.
     const highlights = input.include_highlights
         ? buildUniversalHighlights(entries, query, existingHighlights)
         : undefined

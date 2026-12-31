@@ -58,7 +58,7 @@ export function collectEntryContent(
 
     let finalContent = contentSections.filter(Boolean).join('\n\n')
     if (!isUpdate && finalContent === '' && (signals.hasTask || signals.hasTitle)) {
-        finalContent = String(target['task'] ?? target['title'])
+        finalContent = String(signals.hasTask ? target['task'] : target['title'])
     }
     return finalContent
 }

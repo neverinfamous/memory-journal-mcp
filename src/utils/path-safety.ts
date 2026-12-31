@@ -29,6 +29,7 @@ export class PathTraversalError extends SecurityError {
 
 /**
  * Reject encoded separators/dots/nulls and `..` segments, returning the decoded directory path.
+ * [INVARIANT] `skipRawDotCheck = true` skips raw `..` checks when `decodedDir === dirPath` and requires callers to have already run `hasUnsafeRawPathSegments(dirPath, true)`.
  * @throws PathTraversalError on any traversal indicator
  */
 export function decodeSafeDirPath(dirPath: string, skipRawDotCheck = false): string {

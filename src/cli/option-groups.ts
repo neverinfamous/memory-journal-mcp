@@ -262,6 +262,7 @@ export function addMetricsOptions(command: Command): Command {
     })
 }
 
+// [INVARIANT] Intentionally omit Commander boolean defaults on --json/--no-json here and in addPlainTextOutputOptions so mergeGlobalJsonOption (src/cli/program.ts) distinguishes omitted flags from explicit --no-json.
 export function addOutputOptions(command: Command): Command {
     return withGroup(command, 'Command Options', (cmd) => {
         cmd.option('--json', 'Output results as a structured JSON envelope')

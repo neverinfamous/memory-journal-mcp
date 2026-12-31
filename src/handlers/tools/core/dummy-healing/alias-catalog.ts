@@ -345,6 +345,7 @@ const LIST_PROJECTS_ALIASES = new Set([
     'projects_all',
 ])
 
+// [BOUNDARY] Key precedence order is shared with extractUriFromArgs (mcp-fallbacks.ts) and extractPrimaryResourceFallbackUri (audit-filter-helpers.ts) for OAuth/scope parity.
 export const DUMMY_URI_CANDIDATE_KEYS = [
     'uri', 'Uri', '_uri', 'resourceUri', 'resource_uri', 'resource', 'Resource',
     'url', 'Url', 'path', 'Path', 'name', 'Name',

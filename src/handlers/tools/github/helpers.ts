@@ -310,6 +310,7 @@ export async function resolveOwnerRepo(
 
     const owner = parsedOwner ?? detectedOwner ?? undefined
     const safeDetectedRepo = isForeignOwner ? null : detectedRepo
+    // [INVARIANT] usedRegistryGithub flips precedence: configured registry repo remote (safeDetectedRepo) outranks alias key, else matchedRegistryKey outranks CWD.
     const repo =
         effectiveRepo ??
         (usedRegistryGithub

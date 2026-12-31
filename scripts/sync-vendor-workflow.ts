@@ -144,6 +144,7 @@ const WIN_RESERVED_VENDOR_SEG_RE =
   /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i;
 const CONTROL_CHAR_RE = /\p{Cc}/u;
 
+// [BOUNDARY] Enforces strict proper-descendant containment (rejecting rel === '') plus Win32 reserved-device, trailing-dot/space, control-char, UNC, and colon rejection.
 export function resolveContainmentPath(
   rootDir: string,
   relPath: string,

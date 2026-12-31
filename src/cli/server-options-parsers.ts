@@ -226,6 +226,7 @@ export function parseAdditionalTeamDbsOption(
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('ADDITIONAL_TEAM_DBS exceeds size limit')
     try {
         const safeParsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
+        // [INVARIANT] Reject forbidden raw keys before ADDITIONAL_TEAM_DBS_SCHEMA.parse because Zod v4 z.record() silently strips own __proto__.
         if (typeof safeParsed === 'object' && safeParsed !== null && !Array.isArray(safeParsed)) {
             for (const rawKey of Object.keys(safeParsed)) {
                 if (isForbiddenProjectKey(rawKey) || rawKey.trim() === '') {

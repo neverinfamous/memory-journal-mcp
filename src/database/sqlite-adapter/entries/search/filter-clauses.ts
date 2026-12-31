@@ -225,6 +225,7 @@ export function resolveSearchOrderExpressions(
     if (sortBy === 'blended' && useFts) {
         const rankExpr = useMaterializedFtsOuter ? 'e.fts_rank' : 'rank'
         const idCol = useMaterializedFtsOuter ? 'e.entry_id' : 'e.id'
+        // [INVARIANT] SQLite FTS5 rank is negative BM25 (lower = stronger), so blended negates rank for DESC while plain FTS sorts ASC.
         return {
             orderExpr: `((-${rankExpr}) * (1.0 + 0.35 * importanceScore)) DESC, e.timestamp DESC, ${idCol} DESC`,
             outerOrderExpr: `((-top.fts_rank) * (1.0 + 0.35 * top.importanceScore)) DESC, e.timestamp DESC, e.id DESC`,

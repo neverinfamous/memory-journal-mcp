@@ -308,6 +308,7 @@ function validateExplicitRepoAndWorkspaceInput(
     }
 }
 
+// [INVARIANT] Clears fallbackConfiguredWs when defaultWorkspaceId is 'default' and session projectNumber is owned by a named workspace so pairStoredScope resolves cleanly.
 function resolveConfiguredOrSessionFallback(
     context: ToolContext,
     rawProjectInput: unknown,

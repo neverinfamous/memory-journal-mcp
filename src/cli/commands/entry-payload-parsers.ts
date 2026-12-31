@@ -232,6 +232,7 @@ function findFrontmatterClose(content: string, openLen: number): { yamlEnd: numb
     return null
 }
 
+// [BOUNDARY] Size, YAML alias, and prototype-key violations fail closed via ValidationError; syntax errors and non-object roots return rawContent unstripped; empty frontmatter returns stripped body.
 export function parseFrontmatter(rawContent: string): {
     frontmatter: Record<string, unknown>
     body: string

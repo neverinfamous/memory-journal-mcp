@@ -269,6 +269,7 @@ function createCodemodeBundle(
     const apiBindings = journalApi.createSandboxBindings(
         () => getCodemodeInvocationState()?.sessionContext.progress
     )
+    // [INTENT] Readonly sandboxes populate schemas from allEnabledTools so api-proxy-trap.ts distinguishes readonly-blocked tools from unknown methods.
     const schemas = filtered.isSandboxReadonly
         ? getCachedSandboxSchemas(filtered.allEnabledTools, healingEnabled)
         : journalApi.createSandboxSchemas()

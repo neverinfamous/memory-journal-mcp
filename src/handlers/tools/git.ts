@@ -123,6 +123,8 @@ const AnalyzeCommitPatternsOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
+// [BOUNDARY] Walks at most 10 ancestors within realAllowedRoots; returns { hasVerifiedGitRoot: false, ceilingDir: dirname(canonicalCwd) }
+// for GIT_CEILING_DIRECTORIES-aware callers, while non-ceiling callers (getUncommittedStateAsync) must fail closed on !hasVerifiedGitRoot.
 async function assertSafeGitRepoBoundaryAsync(
     cwd: string,
     config: ToolHandlerConfig | undefined

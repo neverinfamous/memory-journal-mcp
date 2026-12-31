@@ -314,6 +314,7 @@ function hasLintableSkillFiles(dir = 'skills'): boolean {
     return false
 }
 
+// [BOUNDARY] ENOENT defaults all gates to true (partial-run support); read/parse/schema errors fail closed to false; optional codeMapOk/unassignedOk default to true only when omitted.
 export function loadHealthStatus(filePath: string): HealthStatus {
     const defaults: HealthStatus = { lintOk: true, typecheckOk: true, codeMapOk: true, unassignedOk: true }
     const failClosed: HealthStatus = { lintOk: false, typecheckOk: false, codeMapOk: false, unassignedOk: false }

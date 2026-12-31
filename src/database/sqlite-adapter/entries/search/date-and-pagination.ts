@@ -254,6 +254,7 @@ interface DateRangeQueryOptions {
     workspaceId?: string
 }
 
+// [INVARIANT] Positional ? bind order (excl_tags -> ws_entries -> outer WHERE -> LIMIT/OFFSET) must match formatDateRangeSql verbatim.
 function buildDateRangeQuery(
     startDate: string,
     endDate: string,

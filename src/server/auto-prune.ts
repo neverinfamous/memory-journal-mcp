@@ -237,7 +237,7 @@ function probeLifecycleHasCandidates(db: IDatabaseAdapter, options: AutoPruneOpt
 /**
  * Run the auto-prune sweep against the database.
  *
- * Delegates the importance-based candidate selection and soft-delete to the
+ * Delegates the importance-based candidate selection and lifecycle transitions (archive, soft-delete, hard-delete) to the
  * adapter's `executeDataLifecycle()` method, which uses the same SQL CTE and
  * expression as `calculateImportance()`. This avoids per-entry round-trips
  * and keeps all raw SQL inside the adapter layer.

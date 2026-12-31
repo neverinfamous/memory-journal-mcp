@@ -266,7 +266,7 @@ export function getRequiredScope(toolName: string): StandardScope {
         return scope
     }
 
-    // Dynamic fallback for synthetic & dotted Code Mode tools
+    // [INVARIANT] Keep toolScopeMap ahead of prefix fallbacks (TOOL_SCOPE_OVERRIDES) and DUMMY_SQL_EXEC_SET/DUMMY_FS_TOOL_SET/DUMMY_ENTRY_CREATE_SET/prompt sets ahead of DUMMY_HEALING_TOOL_NAMES (superset containing higher-privilege dummy names).
     if (trimmedName.startsWith('mj.admin.') || trimmedName.startsWith('mj_admin_')) {
         return SCOPES.ADMIN
     }

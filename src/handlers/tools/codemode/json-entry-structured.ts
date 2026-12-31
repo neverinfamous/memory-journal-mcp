@@ -341,6 +341,7 @@ function recoverEntryMutation(
         (op === '' || SUPPORTED_ENTRY_MUTATION_OPS.has(op)) &&
         hasEntryUpdateMetadata(signals, target, original)
     if (!hasJournalFields(signals) && !canUpdateMeta) {
+        // [BOUNDARY] Return null on empty op with learned-context aliases so natural-language synthesis handles them instead of getEntryById.
         if (op === '' && hasNonEmptyLearnedContextAlias(target, original)) return null
         if (explicitIdForMutation === undefined || explicitIdForMutation === '' || !SUPPORTED_READ_BY_ID_OPS.has(op)) return null
         const readFn = op === 'team_get_entry_by_id' ? 'mj.team.teamGetEntryById' : 'mj.core.getEntryById'
