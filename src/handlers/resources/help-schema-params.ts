@@ -431,18 +431,23 @@ function extractParametersImpl(inputSchema: unknown, depth: number): ParameterIn
     return extractShapeParameters(rawShape)
 }
 
-const EXTRACTED_PARAMETERS_CACHE = new WeakMap<object, ParameterInfo[]>()
+const EMPTY_PARAMETERS: readonly ParameterInfo[] = Object.freeze([])
+const EXTRACTED_PARAMETERS_CACHE = new WeakMap<object, readonly ParameterInfo[]>()
 
 /**
- * Extract parameter info from a Zod schema's shape (including ZodIntersection and ZodLazy).
+ * Extract deeply frozen parameter info from a Zod schema's shape (including ZodIntersection and ZodLazy).
  */
-export function extractParameters(inputSchema: unknown): ParameterInfo[] {
+export function extractParameters(inputSchema: unknown): readonly ParameterInfo[] {
     if (typeof inputSchema === 'object' && inputSchema !== null) {
         const cached = EXTRACTED_PARAMETERS_CACHE.get(inputSchema)
         if (cached !== undefined) return cached
         const computed = extractParametersImpl(inputSchema, 0)
+        for (const param of computed) {
+            Object.freeze(param)
+        }
+        Object.freeze(computed)
         EXTRACTED_PARAMETERS_CACHE.set(inputSchema, computed)
         return computed
     }
-    return extractParametersImpl(inputSchema, 0)
+    return EMPTY_PARAMETERS
 }

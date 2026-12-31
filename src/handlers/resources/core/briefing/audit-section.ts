@@ -271,8 +271,7 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
             : null
     const headToken =
         safeGitRoot !== null
-            ? (await readFastGitHeadTokenAsync(safeGitRoot, path.dirname(safeGitRoot))) ||
-              (params.headHashHint ?? '')
+            ? await readFastGitHeadTokenAsync(safeGitRoot, path.dirname(safeGitRoot))
             : (params.headHashHint ?? '')
     const lane = getRequestContext()?.useTestDb === true ? 'test' : 'primary'
     const dbPathKey = params.db.getDbPath?.() ?? ''
@@ -290,7 +289,8 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
         return inflight
     }
     params.signalStarted()
-    // [INVARIANT] Skip caching if clearBriefingAssuranceCache() bumps cacheEpoch in flight, the git probe degrades, or headToken is empty for a valid git root.
+    // [INVARIANT] Skip caching if clearBriefingAssuranceCache() bumps cacheEpoch in flight, the git probe degrades,
+    // or readFastGitHeadTokenAsync returns '' for a valid safeGitRoot (headHashHint is only used when safeGitRoot === null).
     const requestEpoch = cacheEpoch
     const loader = computeBriefingAuditAssuranceAsync(
         params.db,

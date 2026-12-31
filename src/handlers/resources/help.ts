@@ -147,7 +147,7 @@ interface HelpToolDetail {
     name: string
     title: string
     description: string
-    parameters: ParameterInfo[]
+    parameters: readonly ParameterInfo[]
     annotations: {
         readOnly: boolean
         destructive: boolean

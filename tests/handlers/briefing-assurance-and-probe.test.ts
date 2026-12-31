@@ -147,6 +147,42 @@ describe('Phase 3 — Briefing Assurance section & standalone CLI audit-trust pr
         expect(netOnly?.trustScore).toBe(0.25)
     })
 
+    it('skips ASSURANCE_CACHE when readFastGitHeadTokenAsync returns empty on a valid safeGitRoot even with headHashHint', async () => {
+        const headSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+        db.recordAuditRun({
+            workspaceId: 'sample-repo',
+            projectNumber: 5,
+            auditKind: 'code-quality',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha,
+            passCount: 2,
+            outcome: 'converged',
+        })
+
+        const headSpy = vi.spyOn(auditGitMod, 'readFastGitHeadTokenAsync').mockResolvedValue('')
+        const snapSpy = vi.spyOn(auditGitMod, 'buildGitAncestrySnapshotAsync')
+        try {
+            await loadBriefingAuditAssuranceAsync({
+                db,
+                workspaceId: 'sample-repo',
+                repoRoot: repoDir,
+                headHashHint: headSha.slice(0, 8),
+            })
+            await loadBriefingAuditAssuranceAsync({
+                db,
+                workspaceId: 'sample-repo',
+                repoRoot: repoDir,
+                headHashHint: headSha.slice(0, 8),
+            })
+            expect(headSpy).toHaveBeenCalledTimes(2)
+            expect(snapSpy).toHaveBeenCalledTimes(2)
+        } finally {
+            headSpy.mockRestore()
+            snapSpy.mockRestore()
+        }
+    })
+
     it('evaluates staged audit trust in-process and over --stdin-json CLI subprocess without creating stray DBs', async () => {
         // Missing DB -> returns 0.25 fallback and NEVER creates a stray .db file
         const missingDbDir = path.join(tempDir, 'no-db-here')

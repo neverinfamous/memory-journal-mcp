@@ -84,7 +84,7 @@ export function applyPersistableConfigKeys(
         if (config.rawToolFilter !== undefined && config.rawToolFilter.trim() !== '') {
             parsed['toolFilter'] = config.rawToolFilter
         } else {
-            delete parsed['toolFilter']
+            Reflect.deleteProperty(parsed, 'toolFilter')
         }
     }
     if (provenance.codemode && config.codemodeInternalFullAccess !== undefined) {
@@ -109,17 +109,17 @@ export function applyPersistableConfigKeys(
         if (config.briefingConfig.defaultWorkspaceId !== undefined) {
             parsed['defaultWorkspaceId'] = config.briefingConfig.defaultWorkspaceId
         } else {
-            delete parsed['defaultWorkspaceId']
+            Reflect.deleteProperty(parsed, 'defaultWorkspaceId')
         }
-        delete parsed['workspace']
+        Reflect.deleteProperty(parsed, 'workspace')
     }
     if (provenance.defaultProjectNumber) {
         if (config.briefingConfig.defaultProjectNumber !== undefined) {
             parsed['defaultProjectNumber'] = config.briefingConfig.defaultProjectNumber
         } else {
-            delete parsed['defaultProjectNumber']
+            Reflect.deleteProperty(parsed, 'defaultProjectNumber')
         }
-        delete parsed['defaultProject']
+        Reflect.deleteProperty(parsed, 'defaultProject')
     }
 }
 

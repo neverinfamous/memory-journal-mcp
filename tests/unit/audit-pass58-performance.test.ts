@@ -182,11 +182,14 @@ describe('Pass 58 Adversarial Performance Audit Regressions', () => {
         expect(exceedsMaxToolInputElements(new String('abcdefghijkl'), 5)).toBe(true)
     })
 
-    it('M12 & L8: extractParameters memoizes by schema identity and SubscriptionManager short-circuits with 0 subscribers', async () => {
+    it('M12 & L8: extractParameters memoizes deeply frozen results by schema identity and SubscriptionManager short-circuits with 0 subscribers', async () => {
         const schema = z.object({ query: z.string(), limit: z.number().optional() })
         const first = extractParameters(schema)
         const second = extractParameters(schema)
         expect(second).toBe(first)
+        expect(Object.isFrozen(first)).toBe(true)
+        expect(Object.isFrozen(first[0])).toBe(true)
+        expect(Object.isFrozen(extractParameters(null))).toBe(true)
 
         const mgr = new SubscriptionManager()
         await expect(mgr.notifyResourceUpdated('memory://briefing')).resolves.toBeUndefined()
