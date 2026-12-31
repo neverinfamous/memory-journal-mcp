@@ -181,7 +181,7 @@ ${scanLoopCondition} {
   
   for (const entry of res.entries) {
     const expectedProj = projects[entry.workspaceId]?.project_number;
-    if (!entry.projectNumber || entry.projectNumber <= 0 || entry.workspaceId === 'default' || !entry.projectName || (expectedProj !== undefined && entry.projectNumber !== expectedProj)) {
+    if (!entry.projectNumber || entry.projectNumber <= 0 || !entry.workspaceId || entry.workspaceId === 'default' || (expectedProj !== undefined && entry.projectNumber !== expectedProj)) {
       unassigned.push({ id: entry.id, type: entry.entryType, workspace: entry.workspaceId, project: entry.projectNumber, expectedProject: expectedProj ?? null, snippet: entry.content ? entry.content.slice(0, 100) : '' });
     }
   }

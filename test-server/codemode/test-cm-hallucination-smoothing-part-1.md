@@ -42,6 +42,8 @@ const listSort = await mj.team.teamSearch({
 // 2. version -> expectedVersion, text/message -> content
 const entry = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, text: 'Alias entry' })
 const updated = await mj.admin.updateEntry({
+  workspace_id: "test-ws",
+  project_number: 999,
   id: entry.id,
   message: 'Updated alias',
   version: entry.version
@@ -62,8 +64,8 @@ if (!ioRes.success && !ioRes.error.includes('source_dir')) {
 }
 
 // Cleanup
-await mj.admin.deleteEntry({ entry_id: entry.id, permanent: true })
-await mj.admin.deleteEntry({ entry_id: confEntry.id, permanent: true })
+await mj.admin.deleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: entry.id, permanent: true })
+await mj.admin.deleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: confEntry.id, permanent: true })
 
 return {
   listSortMapped: listSort.success && Array.isArray(listSort.entries),
@@ -96,7 +98,7 @@ const c2 = await mj.admin.config({ briefing_entries: 10 })
 
 // mj.core.history -> getEntryHistory
 const entry = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: 'History test' })
-await mj.admin.updateEntry({ entry_id: entry.id, content: 'History test updated' })
+await mj.admin.updateEntry({ workspace_id: "test-ws", project_number: 999, entry_id: entry.id, content: 'History test updated' })
 const history = await mj.core.history({ entry_id: entry.id })
 
 // Team Aliases
@@ -110,7 +112,7 @@ const readQ1 = await mj.search.readQuery({ workspace_id: "test-ws", query: 'Hist
 const readQ2 = await mj.search.read_query({ workspace_id: "test-ws", query: 'History test' })
 
 // Cleanup
-await mj.admin.deleteEntry({ entry_id: entry.id, permanent: true })
+await mj.admin.deleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: entry.id, permanent: true })
 
 return {
   configAlias: (c1.success === true && c2.success === true) || (c1.code === 'PERMISSION_DENIED' && c2.code === 'PERMISSION_DENIED' && c1.error?.includes('update_configuration') === true && c2.error?.includes('update_configuration') === true),

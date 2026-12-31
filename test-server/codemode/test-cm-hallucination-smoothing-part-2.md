@@ -101,7 +101,7 @@ const result = await (async () => {
     proxyError = e.message.includes('CodeMode Non-Array Proxy Error')
   }
   // cleanup the test entry
-  await mj.admin.deleteEntry({ entry_id: createResult.id, permanent: true })
+  await mj.admin.deleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: createResult.id, permanent: true })
   
   // Newly hardened 'Code Mode' array proxies: test support for .length, [0], .indexOf, .includes, .map, .filter
   const listResult = await mj.search.searchEntries({ workspace_id: "test-ws", limit: 1 })

@@ -121,8 +121,8 @@ return {
 
 | Test                  | Code                                                                                                                                                | Expected Result                                    |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| Rebuild index         | `await mj.admin.batchCreateEntries({ entries: [{ content: "test", workspace_id: "test-ws", project_number: 999 }], auto_index: false }); return await mj.admin.rebuildVectorIndex({});` | `{ success: true, entriesIndexed: N }` where N > 0 |
-| Add existing to index | `const r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 }); return await mj.admin.addToVectorIndex({ entry_id: r.entries[0].id });` | `{ success: true, entryId: N }`                    |
+| Rebuild index         | `const c = await mj.admin.batchCreateEntries({ entries: [{ content: "test", workspace_id: "test-ws", project_number: 999 }], auto_index: false }); const res = await mj.admin.rebuildVectorIndex({ workspace_id: "test-ws", project_number: 999 }); if (c.entries?.[0]?.id) await mj.admin.deleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: c.entries[0].id, permanent: true }); return res;` | `{ success: true, entriesIndexed: N }` where N > 0 |
+| Add existing to index | `const r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 }); return await mj.admin.addToVectorIndex({ workspace_id: "test-ws", project_number: 999, entry_id: r.entries[0].id });` | `{ success: true, entryId: N }`                    |
 | Add nonexistent       | `return await mj.admin.addToVectorIndex({ entry_id: 999999 });`                                                                                     | `{ success: false, error: "..." }`                 |
 
 ---

@@ -9,6 +9,7 @@ import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { classifyUseTestDbKey } from '../../utils/use-test-db-key.js'
 import { wrapResult } from '../worker-result-proxy.js'
 import { wrapPromise } from '../proxy-helpers.js'
+import { FORBIDDEN_PROXY_KEYS, SAFE_FN_PROPS } from '../proxy-namespaces.js'
 import { IMMUTABLE_PROXY_TRAPS, isCallable } from './result-proxy-aliases.js'
 import { createCallableShim } from './namespace-shims.js'
 export {
@@ -82,33 +83,34 @@ export function createEntriesDomainProxy(target: Record<string, unknown>): unkno
 
     return new Proxy(callableEntries, {
         get(targetFn, p, receiver): unknown {
-            if (p in targetFn) return Reflect.get(targetFn, p, receiver) as unknown
-            if (typeof p === 'string') {
-                // [INVARIANT] Exact aliases are checked before the fuzzy group-namespace fallback.
-                if (ENTRY_SEARCH_ALIASES.has(p) && typeof searchFn === 'function') return searchFn
-                if (ENTRY_CREATE_ALIASES.has(p) && typeof createFn === 'function') return createFn
-                if (ENTRY_GET_ALIASES.has(p) && typeof getFn === 'function') return getFn
-                if (ENTRY_UPDATE_ALIASES.has(p) && typeof updateFn === 'function') return updateFn
-                if (ENTRY_DELETE_ALIASES.has(p) && typeof deleteFn === 'function') return deleteFn
-                if (ENTRY_LIST_ALIASES.has(p)) return listFunc
-                if (p === 'listDeletedEntries' || p === 'list_deleted_entries') {
-                    const listDeleted =
-                        getGroupProp(target, 'search', 'list_deleted_entries') ??
-                        getGroupProp(target, 'search', 'listDeletedEntries')
-                    if (typeof listDeleted === 'function') return listDeleted
-                    return () =>
-                        Promise.resolve({
-                            success: false,
-                            error: 'listDeletedEntries is not available',
-                            code: 'VALIDATION_ERROR',
-                            category: 'validation',
-                            recoverable: false,
-                        })
-                }
-                const methodOnCore = getGroupProp(target, 'core', p) ?? getGroupProp(target, 'search', p) ?? getGroupProp(target, 'admin', p)
-                if (typeof methodOnCore === 'function') return methodOnCore
+            if (typeof p === 'symbol' || p === 'then' || FORBIDDEN_PROXY_KEYS.has(p)) return undefined
+            if (Object.hasOwn(targetFn, p) || SAFE_FN_PROPS.has(p)) {
+                return Reflect.get(targetFn, p, receiver) as unknown
             }
-            return Reflect.get(targetFn, p, receiver) as unknown
+            // [INVARIANT] Exact aliases are checked before the fuzzy group-namespace fallback.
+            if (ENTRY_SEARCH_ALIASES.has(p) && typeof searchFn === 'function') return searchFn
+            if (ENTRY_CREATE_ALIASES.has(p) && typeof createFn === 'function') return createFn
+            if (ENTRY_GET_ALIASES.has(p) && typeof getFn === 'function') return getFn
+            if (ENTRY_UPDATE_ALIASES.has(p) && typeof updateFn === 'function') return updateFn
+            if (ENTRY_DELETE_ALIASES.has(p) && typeof deleteFn === 'function') return deleteFn
+            if (ENTRY_LIST_ALIASES.has(p)) return listFunc
+            if (p === 'listDeletedEntries' || p === 'list_deleted_entries') {
+                const listDeleted =
+                    getGroupProp(target, 'search', 'list_deleted_entries') ??
+                    getGroupProp(target, 'search', 'listDeletedEntries')
+                if (typeof listDeleted === 'function') return listDeleted
+                return () =>
+                    Promise.resolve({
+                        success: false,
+                        error: 'listDeletedEntries is not available',
+                        code: 'VALIDATION_ERROR',
+                        category: 'validation',
+                        recoverable: false,
+                    })
+            }
+            const methodOnCore = getGroupProp(target, 'core', p) ?? getGroupProp(target, 'search', p) ?? getGroupProp(target, 'admin', p)
+            if (typeof methodOnCore === 'function') return methodOnCore
+            return undefined
         },
         ...IMMUTABLE_PROXY_TRAPS,
     })
@@ -270,9 +272,8 @@ export function createSearchDomainProxy(target: Record<string, unknown>): unknow
     }
     const searchFunc = (Reflect.get(searchGroup, 'search_entries') as unknown) ?? (Reflect.get(searchGroup, 'searchEntries') as unknown)
     if (isCallable(searchFunc)) {
-        const callableSearch = function (this: unknown, ...args: unknown[]): unknown {
-            return searchFunc.apply(this, args)
-        }
+        // [INVARIANT] Arrow wrapper omits a non-configurable own `prototype` property so `has`/`ownKeys`/`getOwnPropertyDescriptor` can block `FORBIDDEN_PROXY_KEYS`.
+        const callableSearch = (...args: unknown[]): unknown => searchFunc(...args)
         Object.assign(callableSearch, {
             search: searchFunc,
             query: searchFunc,
@@ -285,22 +286,29 @@ export function createSearchDomainProxy(target: Record<string, unknown>): unknow
             find_entries: searchFunc,
         })
         return new Proxy(callableSearch, {
-            has: (targetFn, p): boolean => p in targetFn || p in searchGroup,
+            has: (targetFn, p): boolean => {
+                if (typeof p === 'string' && FORBIDDEN_PROXY_KEYS.has(p)) return false
+                return p in targetFn || p in searchGroup
+            },
             ownKeys: (targetFn) =>
                 Array.from(
                     new Set<string | symbol>([
                         ...Reflect.ownKeys(targetFn),
                         ...Reflect.ownKeys(searchGroup),
                     ])
-                ),
+                ).filter((k) => typeof k !== 'string' || !FORBIDDEN_PROXY_KEYS.has(k)),
             getOwnPropertyDescriptor(targetFn, p): PropertyDescriptor | undefined {
+                if (typeof p === 'string' && FORBIDDEN_PROXY_KEYS.has(p)) return undefined
                 const ownDesc = Reflect.getOwnPropertyDescriptor(targetFn, p)
                 if (ownDesc !== undefined) return ownDesc
                 const groupDesc = Reflect.getOwnPropertyDescriptor(searchGroup, p)
                 return groupDesc !== undefined ? { ...groupDesc, configurable: true } : undefined
             },
             get(targetFn, p, receiver): unknown {
-                if (p in targetFn) return Reflect.get(targetFn, p, receiver) as unknown
+                if (typeof p === 'symbol' || p === 'then' || FORBIDDEN_PROXY_KEYS.has(p)) return undefined
+                if (Object.hasOwn(targetFn, p) || SAFE_FN_PROPS.has(p)) {
+                    return Reflect.get(targetFn, p, receiver) as unknown
+                }
                 return Reflect.get(searchGroup, p, receiver) as unknown
             },
             isExtensible: () => true,

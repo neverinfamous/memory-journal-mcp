@@ -40,14 +40,14 @@ Test core CRUD operations through the Code Mode `mj.*` API bridge: create, read,
 // Test code:
 const created = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: 'CM3 delete test' })
 const id = created.entry.id
-const soft = await mj.admin.deleteEntry({ entry_id: id, permanent: false })
+const soft = await mj.admin.deleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: id, permanent: false })
 const searchAfterSoft = await mj.search.searchEntries({
   workspace_id: "test-ws",
   query: 'CM3 delete test',
   limit: 5,
 })
 const hiddenFromSearch = !searchAfterSoft.entries.some((e) => e.id === id)
-const perm = await mj.admin.deleteEntry({ entry_id: id, permanent: true })
+const perm = await mj.admin.deleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: id, permanent: true })
 const notFound = await mj.admin.deleteEntry({ entry_id: 999999 })
 return {
   softSuccess: soft.success,

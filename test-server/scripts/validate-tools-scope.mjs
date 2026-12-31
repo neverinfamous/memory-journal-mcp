@@ -6,7 +6,7 @@ import { splitMarkdownTableRow } from './standardize/helpers.mjs'
 const JS_FENCE_OPEN_RE = /^[ \t]*(`{3,})\s*(?:javascript|js|ts|typescript)(?:\s|$)/i
 const ANY_FENCE_OPEN_RE = /^[ \t]*(`{3,})/
 const MD_HEADING_RE = /^#{1,6}\s/
-const CODEMODE_TAG_SCOPE_CALL_RE = /\bmj\.(?:admin\.mergeTags|core\.listTags)\s*\(/g
+const CODEMODE_TAG_SCOPE_CALL_RE = /\bmj\.(?:admin\.(?:mergeTags|updateEntry|deleteEntry|restoreEntry|addToVectorIndex|rebuildVectorIndex)|core\.(?:listTags|getEntryById|getEntryHistory))\s*\(/g
 const OUTER_HINT_WS_RE = /workspace_id\s*[:=]\s*["']test-ws["']/
 const WORKSPACE_ID_KEY_RE = /\bworkspace_id\s*:/
 
@@ -24,12 +24,25 @@ function hasOuterTestWsHint(line) {
 }
 
 function hasHeaderOuterTestWsHint(blockBody) {
-    const lines = blockBody.split(/\r?\n/, 3)
+    const lines = blockBody.split(/\r?\n/, 4)
+    const commentLines = []
     for (const line of lines) {
         const trimmed = line.trim()
         if (trimmed === '') continue
         if (!trimmed.startsWith('//')) break
-        if (hasOuterTestWsHint(trimmed)) return true
+        commentLines.push(trimmed)
+    }
+    if (commentLines.length === 0) return false
+    const header = commentLines.join(' ')
+    const marker = 'mj_execute_code'
+    let from = 0
+    while (from < header.length) {
+        const idx = header.indexOf(marker, from)
+        if (idx === -1) return false
+        const winStart = Math.max(0, idx - 160)
+        const winEnd = idx + marker.length + 120
+        if (OUTER_HINT_WS_RE.test(header.slice(winStart, winEnd))) return true
+        from = idx + marker.length
     }
     return false
 }
@@ -204,7 +217,7 @@ const TEST_WS_SCOPE_SKIP_FILES = new Set([
 ])
 
 const TEST_WS_WRITE_CALL_RE =
-    /\bmj\.(?:core\.createEntry|search\.(?:recordSearchFeedback|crossTeamSearch)|relationships\.(?:linkEntries|unlinkEntries)|admin\.(?:batchCreateEntries|bulkCreate)|team\.(?:teamCreateEntry|teamBatchCreateEntries|teamBatchUpdateEntries|teamBatchDeleteEntries|batchCreate|batchUpdate|batchDelete|teamGetEntryById|teamLinkEntries|teamUnlinkEntries|linkEntries|unlinkEntries|teamSearch|teamSearchByDateRange|teamGetRecent|teamListTags|teamMergeTags|teamListDeletedEntries|teamSemanticSearch|teamVisualizeRelationships|teamGetStatistics|teamGetCrossProjectInsights|teamGetCollaborationMatrix|teamExportEntries|teamExportMarkdown|teamImportMarkdown|teamImportExternal))\s*\(/g
+    /\bmj\.(?:core\.createEntry|search\.(?:recordSearchFeedback|crossTeamSearch)|relationships\.(?:linkEntries|unlinkEntries)|admin\.(?:batchCreateEntries|bulkCreate)|team\.(?:teamCreateEntry|teamBatchCreateEntries|teamUpdateEntry|teamDeleteEntry|teamRestoreEntry|teamAddToVectorIndex|teamBatchUpdateEntries|teamBatchDeleteEntries|batchCreate|batchUpdate|batchDelete|teamGetEntryById|teamLinkEntries|teamUnlinkEntries|linkEntries|unlinkEntries|teamSearch|teamSearchByDateRange|teamGetRecent|teamListTags|teamMergeTags|teamListDeletedEntries|teamSemanticSearch|teamVisualizeRelationships|teamGetStatistics|teamGetCrossProjectInsights|teamGetCollaborationMatrix|teamExportEntries|teamExportMarkdown|teamImportMarkdown|teamImportExternal))\s*\(/g
 
 const STANDARD_TEST_WS_WRITE_CALL_RE =
     /\b(?:create_entry|batch_create_entries|team_create_entry|team_batch_create_entries|team_get_entry_by_id|team_update_entry|team_delete_entry|team_restore_entry|team_list_deleted_entries|team_get_recent|team_list_tags|team_merge_tags|team_batch_update_entries|team_batch_delete_entries|team_search|team_search_by_date_range|cross_team_search|team_semantic_search|team_visualize_relationships|team_get_statistics|team_get_cross_project_insights|team_get_collaboration_matrix|team_export_entries|team_export_markdown|team_import_markdown|team_import_external|team_link_entries|team_unlink_entries|link_entries|unlink_entries|record_search_feedback)\s*\(/g
@@ -353,16 +366,20 @@ export function checkCodemodeTagScopeParity(trackFiles, extractParenBodyFn = ext
             for (const callMatch of blockBody.matchAll(CODEMODE_TAG_SCOPE_CALL_RE)) {
                 const openIdx = callMatch.index + callMatch[0].length - 1
                 const body = extractParenBodyFn(blockBody, openIdx)
-                if (body !== null && !WORKSPACE_ID_KEY_RE.test(stripJsCommentsAndStrings(body))) {
-                    const line = countLineAt(blockBody, callMatch.index, blockStartLine, 0)
-                    violations.push(`codemode/${file}:${line}`)
+                if (body !== null) {
+                    const stripped = stripJsCommentsAndStrings(body)
+                    // [INTENT] Exempt the synthetic not-found sentinel `entry_id: 999999` from inner workspace_id checks.
+                    if (!WORKSPACE_ID_KEY_RE.test(stripped) && !/\bentry_id\s*:\s*999999\b/.test(stripped)) {
+                        const line = countLineAt(blockBody, callMatch.index, blockStartLine, 0)
+                        violations.push(`codemode/${file}:${line}`)
+                    }
                 }
             }
         })
     }
     if (violations.length > 0) {
         console.error(
-            'Code Mode tag call missing workspace_id: "test-ws" inside test-ws snippet:',
+            'Code Mode scoped call missing workspace_id: "test-ws" inside test-ws snippet:',
             violations
         )
         return false

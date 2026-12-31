@@ -142,13 +142,29 @@ export function applyCodemodeFixes4(file, fixedContent) {
       .replace(
         /- The `mj\.team\.(?:teamCreateEntry|createEntry)` alias resolves correctly to `teamCreateEntry`\./,
         '- The `mj.team.createEntry` alias resolves correctly to `teamCreateEntry`.'
+      )
+      .replace(
+        /const updateRes = await mj\.team\.teamUpdateEntry\(\{\n {2}entry_id: entry2\.id \?\? entry2\.entry\?\.id,\n {2}workspace_id: "test-ws",(?!\n {2}project_number:)/,
+        'const updateRes = await mj.team.teamUpdateEntry({\n  entry_id: entry2.id ?? entry2.entry?.id,\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        'await mj.admin.deleteEntry({ entry_id: entry1.id ?? entry1.entry?.id, permanent: true });',
+        'await mj.admin.deleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: entry1.id ?? entry1.entry?.id, permanent: true });'
+      )
+      .replace(
+        'await mj.team.teamDeleteEntry({ workspace_id: "test-ws", entry_id: entry2.id ?? entry2.entry?.id, expected_version: updateRes.entry?.version ?? 2 });',
+        'await mj.team.teamDeleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: entry2.id ?? entry2.entry?.id, expected_version: updateRes.entry?.version ?? 2 });'
       );
   }
   if (file === 'test-cm-search-advanced-part-1.md') {
     fixedContent = fixedContent
       .replace(
-        /await mj\.admin\.batchCreateEntries\(\{ entries: \[\{ content: "test", workspace_id: "test-ws" \}\], auto_index: false \}\)/,
-        'await mj.admin.batchCreateEntries({ entries: [{ content: "test", workspace_id: "test-ws", project_number: 999 }], auto_index: false })'
+        /await mj\.admin\.batchCreateEntries\(\{ entries: \[\{ content: "test", workspace_id: "test-ws"(?:, project_number: 999)? \}\], auto_index: false \}\); return await mj\.admin\.rebuildVectorIndex\(\{\}\);/,
+        'const c = await mj.admin.batchCreateEntries({ entries: [{ content: "test", workspace_id: "test-ws", project_number: 999 }], auto_index: false }); const res = await mj.admin.rebuildVectorIndex({ workspace_id: "test-ws", project_number: 999 }); if (c.entries?.[0]?.id) await mj.admin.deleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: c.entries[0].id, permanent: true }); return res;'
+      )
+      .replace(
+        'return await mj.admin.addToVectorIndex({ entry_id: r.entries[0].id });',
+        'return await mj.admin.addToVectorIndex({ workspace_id: "test-ws", project_number: 999, entry_id: r.entries[0].id });'
       )
       .replace(
         /## Success Criteria\r?\n\r?\n> \*\*Important:\*\* Copy these success criteria into your internal task artifact and track your progress there\. Do not check off items in this file\.\r?\n*$/,
@@ -173,16 +189,29 @@ export function applyCodemodeFixes4(file, fixedContent) {
       );
   }
   if (file === 'test-cm-search-advanced-part-2b.md') {
-    fixedContent = fixedContent.replace(
-      /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: 'CM3 search archiving pagination test' \}\)/,
-      "const created = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM3 search archiving pagination test' })"
-    );
+    fixedContent = fixedContent
+      .replace(
+        /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: 'CM3 search archiving pagination test' \}\)/,
+        "const created = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM3 search archiving pagination test' })"
+      )
+      .replace(
+        'await mj.admin.updateEntry({ entry_id: id, is_archived: true })',
+        'await mj.admin.updateEntry({ workspace_id: "test-ws", project_number: 999, entry_id: id, is_archived: true })'
+      )
+      .replace(
+        'await mj.admin.deleteEntry({ entry_id: id, permanent: true })',
+        'await mj.admin.deleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: id, permanent: true })'
+      );
   }
   if (file === 'test-cm-team-admin-core.md') {
     fixedContent = fixedContent
       .replace(
         /await mj\.team\.teamGetEntryById\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/g,
         'await mj.team.teamGetEntryById({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        /await mj\.team\.(teamUpdateEntry|teamDeleteEntry|teamRestoreEntry)\(\{\n {2}workspace_id: "test-ws",(?!\n {2}project_number:)/g,
+        'await mj.team.$1({\n  workspace_id: "test-ws",\n  project_number: 999,'
       )
       .replace(
         "update2.error?.includes('VERSION_CONFLICT')",
@@ -251,6 +280,10 @@ export function applyCodemodeFixes4(file, fixedContent) {
       .replace(
         /mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: "Code Mode round-trip test"\}\)/,
         'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "Code Mode round-trip test"})'
+      )
+      .replace(
+        'const fetched = await mj.core.getEntryById({entry_id: created.entry.id});',
+        'const fetched = await mj.core.getEntryById({workspace_id: "test-ws", project_number: 999, entry_id: created.entry.id});'
       )
       .replace(
         /mj\.core\.createEntry\(\{workspace_id: "test-ws", content: "CodeMode search marker XYZ789"/,
@@ -351,6 +384,10 @@ export function applyCodemodeFixes4(file, fixedContent) {
       .replace(
         /mj\.team\.teamSemanticSearch\(\{\r?\n( +)workspace_id: "test-ws",(?!\r?\n +project_number:)/g,
         'mj.team.teamSemanticSearch({\n$1workspace_id: "test-ws",\n$1project_number: 999,'
+      )
+      .replace(
+        /mj\.team\.teamAddToVectorIndex\(\{\n( +)workspace_id: "test-ws",(?!\n +project_number:)/g,
+        'mj.team.teamAddToVectorIndex({\n$1workspace_id: "test-ws",\n$1project_number: 999,'
       )
       .replace(
         /## Success Criteria\r?\n\r?\n- Cross-team search works\r?\n- Team analytics works/,

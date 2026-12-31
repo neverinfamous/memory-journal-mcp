@@ -8,6 +8,7 @@ import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { wrapResult } from '../worker-result-proxy.js'
 import { sanitizeValidationToken } from '../normalizers/shared-utils.js'
 import { JOURNAL_TABLES, getSchemaHelp, listJournalTables } from '../api/schema-help.js'
+import { FORBIDDEN_PROXY_KEYS, SAFE_FN_PROPS } from '../proxy-namespaces.js'
 import {
     deepFreezeContextClone,
     IMMUTABLE_PROXY_TRAPS,
@@ -75,13 +76,13 @@ export function createCallableShim(shimMj: Record<string, unknown>, fnName = 'Me
             return shimMj
         },
         get(_t, p): unknown {
-            if (p === 'then') return undefined
+            if (typeof p === 'symbol' || p === 'then' || FORBIDDEN_PROXY_KEYS.has(p)) return undefined
             if (p === 'name') return fnName
             if (p === 'length') return 0
             if (p === 'bind' || p === 'call' || p === 'apply' || p === 'toString') {
                 return Function.prototype[p].bind(callableFn)
             }
-            return typeof p === 'string' ? shimMj[p] : undefined
+            return shimMj[p]
         },
     })
 }
@@ -214,8 +215,8 @@ export function createSchemaShim(shimMj: Record<string, unknown>): object {
         apply(): unknown {
             return schemaHelpFn()
         },
-        get(_t, p: string | symbol): unknown {
-            if (p === 'then') return undefined
+        get(t, p: string | symbol): unknown {
+            if (typeof p === 'symbol' || p === 'then' || FORBIDDEN_PROXY_KEYS.has(p)) return undefined
             if (p === 'help' || p === 'describe') return schemaHelpFn
             if (p === 'listTables') return listJournalTables
             if (p === 'describeTable' || p === 'getSchema') return schemaHelpFn
@@ -234,10 +235,12 @@ export function createSchemaShim(shimMj: Record<string, unknown>): object {
                 }
                 return schemaHelpFn()
             }
-            if (typeof p === 'string' && p in Function.prototype) {
-                return Reflect.get(Function.prototype, p) as unknown
+            if (SAFE_FN_PROPS.has(p)) {
+                const fnProp: unknown = Reflect.get(t, p)
+                return fnProp
             }
-            return Reflect.get(shimMj, p) as unknown
+            const val: unknown = Reflect.get(shimMj, p)
+            return val
         },
     })
 }

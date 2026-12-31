@@ -15,8 +15,8 @@ import { JOURNAL_TABLES, getSchemaHelp, listJournalTables } from './api/schema-h
 export type InvokeRpcFn = (group: string, method: string, args: unknown[]) => Promise<unknown>
 export type SafeRpcCallFn = (group: string, method: string, args: unknown[]) => Promise<unknown>
 
-const FORBIDDEN_PROXY_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-const SAFE_FN_PROPS = new Set(['bind', 'call', 'apply', 'toString', 'name', 'length'])
+export const FORBIDDEN_PROXY_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
+export const SAFE_FN_PROPS: ReadonlySet<string> = new Set(['bind', 'call', 'apply', 'toString', 'name', 'length'])
 
 function unavailableTool(tool: string): Promise<unknown> {
     return wrapPromise(

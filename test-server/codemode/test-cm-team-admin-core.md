@@ -65,6 +65,7 @@ const v1 = verify.entry?.version
 let conflictCaught = false
 const update2 = await mj.team.teamUpdateEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   entry_id: id,
   expected_version: v1 - 1, // deliberately stale (it incremented on previous update)
   content: 'CM4 locking update 2'
@@ -97,6 +98,7 @@ const toDelete = await mj.team.teamCreateEntry({
 })
 const deleted = await mj.team.teamDeleteEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   entry_id: toDelete.entry.id,
 })
 const deletedList = await mj.team.teamListDeletedEntries({
@@ -107,6 +109,7 @@ if (!deletedList.success) return { success: false, error: deletedList.error }
 const isDeleted = deletedList.entries?.some((e) => e.id === toDelete.entry.id)
 const restored = await mj.team.teamRestoreEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   entry_id: toDelete.entry.id,
 })
 const verifyDeleted = await mj.team.teamListDeletedEntries({
@@ -118,6 +121,7 @@ const isNoLongerDeleted = !verifyDeleted.entries?.some((e) => e.id === toDelete.
 // Archiving & Keyset pagination
 const archived = await mj.team.teamUpdateEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   entry_id: toDelete.entry.id,
   is_archived: true,
 })

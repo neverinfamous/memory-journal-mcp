@@ -721,4 +721,11 @@ describe('prompt-resource-audit regression fixes', () => {
             'Invalid resource URI path segments'
         )
     })
+
+    it('optimize-journal Fallback Cursor Scan does not reference nonexistent entry.projectName and checks !entry.workspaceId', async () => {
+        const res = await getPrompt('optimize-journal', {}, db)
+        const body = res.messages[0]?.content.text ?? ''
+        expect(body).not.toContain('entry.projectName')
+        expect(body).toContain('!entry.workspaceId')
+    })
 })
