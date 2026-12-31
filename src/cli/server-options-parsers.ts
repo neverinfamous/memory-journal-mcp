@@ -369,6 +369,29 @@ export function parseLogLevelOption(
     throw new Error(`Invalid log level '${str}'. Use debug, info, warning, or error.`)
 }
 
+function normalizeRegistrySlug(key: string): string {
+    return key.trim().toLowerCase().replace(/_/g, '-')
+}
+
+function hasDefaultScopeConflict(
+    wsSlug: string,
+    defaultProjectNumber: number,
+    projectRegistry: Record<string, ProjectRegistryEntry> | undefined
+): boolean {
+    const entries = projectRegistry !== undefined ? Object.entries(projectRegistry) : []
+    const matched = entries.find(([key]) => normalizeRegistrySlug(key) === wsSlug)
+    if (matched !== undefined) {
+        const regNum = matched[1].project_number
+        if (regNum !== undefined && regNum !== null) {
+            return regNum !== defaultProjectNumber
+        }
+    }
+    return entries.some(
+        ([key, entry]) =>
+            normalizeRegistrySlug(key) !== wsSlug && entry.project_number === defaultProjectNumber
+    )
+}
+
 /**
  * Clear a lower-precedence project number when a higher-precedence workspace override selects `'default'`,
  * a workspace mapped to another project number, or a project number already registered to another workspace.
@@ -388,20 +411,11 @@ export function resolveUnconflictedDefaultProject(
     ) {
         return defaultProjectNumber
     }
-    const lowerWs = defaultWorkspaceId.trim().toLowerCase()
-    if (lowerWs === 'default') return undefined
-    const entries = projectRegistry !== undefined ? Object.entries(projectRegistry) : []
-    const matched = entries.find(([key]) => key.trim().toLowerCase() === lowerWs)
-    if (matched !== undefined) {
-        const regNum = matched[1].project_number
-        if (regNum !== undefined && regNum !== null) {
-            return regNum !== defaultProjectNumber ? undefined : defaultProjectNumber
-        }
-    }
-    const collidesOther = entries.some(
-        ([key, entry]) => key.trim().toLowerCase() !== lowerWs && entry.project_number === defaultProjectNumber
-    )
-    return collidesOther ? undefined : defaultProjectNumber
+    const wsSlug = normalizeRegistrySlug(defaultWorkspaceId)
+    if (wsSlug === 'default') return undefined
+    return hasDefaultScopeConflict(wsSlug, defaultProjectNumber, projectRegistry)
+        ? undefined
+        : defaultProjectNumber
 }
 
 /**
@@ -423,19 +437,10 @@ export function resolveUnconflictedDefaultWorkspace(
     ) {
         return defaultWorkspaceId
     }
-    const lowerWs = defaultWorkspaceId.trim().toLowerCase()
-    const entries = projectRegistry !== undefined ? Object.entries(projectRegistry) : []
-    const matched = entries.find(([key]) => key.trim().toLowerCase() === lowerWs)
-    if (matched !== undefined) {
-        const regNum = matched[1].project_number
-        if (regNum !== undefined && regNum !== null) {
-            return regNum !== defaultProjectNumber ? undefined : defaultWorkspaceId
-        }
-    }
-    const collidesOther = entries.some(
-        ([key, entry]) => key.trim().toLowerCase() !== lowerWs && entry.project_number === defaultProjectNumber
-    )
-    return collidesOther ? undefined : defaultWorkspaceId
+    const wsSlug = normalizeRegistrySlug(defaultWorkspaceId)
+    return hasDefaultScopeConflict(wsSlug, defaultProjectNumber, projectRegistry)
+        ? undefined
+        : defaultWorkspaceId
 }
 
 const transportSchema = z.enum(['stdio', 'http'])

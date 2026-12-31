@@ -5258,4 +5258,56 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         })
         expect(onFanOutStarted).toHaveBeenCalledTimes(1)
     })
+
+    it('briefing-audit (A1 & D2b): slug-folds default-scope precedence and strips healing banner on pre-heal OAuth denials', async () => {
+        const registry = { 'my-app': { path: '/abs/my-app', project_number: 5 } }
+
+        // A1: CLI --workspace my_app overrides config defaultProjectNumber 9 (clears 9), preserves matching 5.
+        expect(resolveUnconflictedDefaultProject('my_app', 9, registry, true, false)).toBeUndefined()
+        expect(resolveUnconflictedDefaultProject('my_app', 5, registry, true, false)).toBe(5)
+
+        // A1: CLI --default-project 5 keeps config defaultWorkspaceId 'my_app' (no false collision), clears on 9.
+        expect(resolveUnconflictedDefaultWorkspace('my_app', 5, registry, false, true)).toBe('my_app')
+        expect(resolveUnconflictedDefaultWorkspace('my_app', 9, registry, false, true)).toBeUndefined()
+
+        // D2b: pre-heal OAuth denial under --no-agent-healing strips the autonomous healing banner.
+        const handlers = new Map<string, (req: unknown, extra: unknown) => Promise<unknown>>()
+        handlers.set('tools/call', () => Promise.resolve({ content: [] }))
+        const fakeContext = {
+            configManager: {
+                getConfig: () => ({ briefingConfig: {} }),
+                on: () => undefined,
+                off: () => undefined,
+            },
+            runtime: { toolMapCache: new Map() },
+            allowedIoRoots: [],
+        }
+        attachCallToolInterceptor(
+            handlers,
+            fakeContext as never,
+            { agentHealing: false } as never,
+            [],
+            [],
+            new Set(['create_entry']),
+            { agentHealing: false } as never
+        )
+        const wrapped = handlers.get('tools/call')!
+        const res = (await runWithAuthContext(
+            { authenticated: true, scopes: [], claims: { sub: 'test-user' } },
+            () => wrapped({ params: { name: 'create_entry', arguments: {} } }, {})
+        )) as {
+            isError?: boolean
+            content?: Array<{ type: string; text: string }>
+            structuredContent?: { error?: string; suggestion?: string }
+        }
+        expect(res.isError).toBe(true)
+        const errText = res.structuredContent?.error
+        const contentText = res.content?.[0]?.text
+        expect(typeof errText).toBe('string')
+        expect(errText).toMatch(/insufficient scope|denied/i)
+        expect(errText).not.toContain('AUTONOMOUS HEALING')
+        expect(typeof contentText).toBe('string')
+        expect(contentText).toMatch(/insufficient scope|denied/i)
+        expect(contentText).not.toContain('AUTONOMOUS HEALING')
+    })
 })

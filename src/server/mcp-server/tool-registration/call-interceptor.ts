@@ -418,7 +418,9 @@ async function executeInterceptedToolCall(
             preHealName, preHealAlias, params?.arguments, healingEnabled, prompts, allTools, allToolNames,
             context, customToolHandlerConfig, readOnlyHints
         )
-        if (preBlocked !== undefined) return preBlocked
+        if (preBlocked !== undefined) {
+            return healingEnabled ? preBlocked : stripHealingBannerFromToolResult(preBlocked)
+        }
 
         const isNetwork =
             options.transport === 'http' ||
