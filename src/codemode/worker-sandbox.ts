@@ -7,8 +7,6 @@
  */
 
 import { Worker, MessageChannel, type ResourceLimits } from 'node:worker_threads'
-import { fileURLToPath } from 'node:url'
-import * as path from 'node:path'
 import {
     DEFAULT_SANDBOX_OPTIONS,
     type SandboxOptions,
@@ -21,6 +19,8 @@ import {
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import {
     formatTimedOutExecutionError,
+    getWorkerScriptPath,
+    isSourceCodemodeDir,
     resolveEffectiveMaxResultSize,
     resolveEffectiveSandboxTimeout,
     sanitizeFailedSandboxResult,
@@ -28,25 +28,7 @@ import {
     type WorkerDispatchParams,
 } from './worker-sandbox-helpers.js'
 
-export function isSourceCodemodeDir(currentDir: string): boolean {
-    const parts = currentDir.split(/[/\\]/).filter((part) => part.length > 0)
-    const parent = parts[parts.length - 2]
-    const base = parts[parts.length - 1]
-    return parent === 'src' && base === 'codemode'
-}
-
-/**
- * Resolve the worker script path relative to this module.
- * The worker-script.ts compiles to worker-script.js in the dist/ directory.
- */
-function getWorkerScriptPath(): string {
-    const currentDir = path.dirname(fileURLToPath(import.meta.url))
-    // If we're executing directly from src/ (e.g. during vitest runs), point to the built dist/ version
-    if (isSourceCodemodeDir(currentDir)) {
-        return path.resolve(process.cwd(), 'dist/worker-script.js')
-    }
-    return path.join(currentDir, 'worker-script.js')
-}
+export { isSourceCodemodeDir }
 
 export class WorkerSandbox {
     private readonly options: Required<SandboxOptions>
@@ -101,7 +83,7 @@ export class WorkerSandbox {
             maxYoungGenerationSizeMb: Math.max(8, Math.floor(this.options.memoryLimitMb / 8)),
         }
 
-        const spawnedWorker = new Worker(getWorkerScriptPath(), {
+        const spawnedWorker = new Worker(getWorkerScriptPath(import.meta.url), {
             workerData: {},
             env: {},
             resourceLimits,

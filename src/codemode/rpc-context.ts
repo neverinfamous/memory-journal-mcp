@@ -54,8 +54,6 @@ export function runWithRpcExecutionOverrides<T>(
         merged.workspaceId = parentWs
     } else if (nextWs !== undefined && nextWs !== '' && nextWs !== '*') {
         merged.workspaceId = nextWs
-    } else if (parentWs === '*') {
-        merged.workspaceId = '*'
     }
     const hasConflictingNextWs =
         parentWs !== undefined &&

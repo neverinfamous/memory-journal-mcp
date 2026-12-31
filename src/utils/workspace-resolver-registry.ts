@@ -87,7 +87,11 @@ function isValidLoadedRegistryEntry(
     return true
 }
 
-const SANITIZED_REGISTRY_CACHE = new WeakMap<object, Record<string, ProjectRegistryEntry>>()
+const SANITIZED_REGISTRY_CACHE_TTL_MS = 1_000
+const SANITIZED_REGISTRY_CACHE = new WeakMap<
+    object,
+    { cachedAt: number; expiresAt: number; registry: Record<string, ProjectRegistryEntry> }
+>()
 
 function sanitizeLoadedProjectRegistry(
     raw: unknown
@@ -96,9 +100,12 @@ function sanitizeLoadedProjectRegistry(
         return undefined
     }
     const isFrozen = isRegistryDeeplyFrozen(raw)
+    const now = Date.now()
     if (isFrozen) {
         const cached = SANITIZED_REGISTRY_CACHE.get(raw)
-        if (cached !== undefined) return cached
+        if (cached !== undefined && now >= cached.cachedAt && now < cached.expiresAt) {
+            return cached.registry
+        }
     }
     const clean = createNullProtoRecord<ProjectRegistryEntry>()
     const seenLowerKeys = new Set<string>()
@@ -134,7 +141,11 @@ function sanitizeLoadedProjectRegistry(
     }
     const frozen = deepFreezeProjectRegistry(clean)
     if (isFrozen) {
-        SANITIZED_REGISTRY_CACHE.set(raw, frozen)
+        SANITIZED_REGISTRY_CACHE.set(raw, {
+            cachedAt: now,
+            expiresAt: now + SANITIZED_REGISTRY_CACHE_TTL_MS,
+            registry: frozen,
+        })
     }
     return frozen
 }

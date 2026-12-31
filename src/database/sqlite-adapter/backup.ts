@@ -41,7 +41,6 @@ export class BackupManager {
     private cachedBackupsDir: string | null = null
     private cachedBackupsDirMtimeNs = -1n
     private cachedBackupsDirCtimeNs = -1n
-    private cachedBackupsEntryNamesKey = ''
     private cachedBackups: BackupEntry[] | null = null
 
     constructor(private ctx: IDatabaseConnection) {}
@@ -50,7 +49,6 @@ export class BackupManager {
         this.cachedBackups = null
         this.cachedBackupsDirMtimeNs = -1n
         this.cachedBackupsDirCtimeNs = -1n
-        this.cachedBackupsEntryNamesKey = ''
     }
 
     async exportToFile(
@@ -173,29 +171,11 @@ export class BackupManager {
                 dbNames.push(d.name)
             }
         }
-        const entryNamesKey =
-            dbNames.length === 0
-                ? ''
-                : dbNames.length === 1
-                  ? (dbNames[0] ?? '')
-                  : dbNames.slice().sort().join('\0')
-
-        if (
-            this.cachedBackups !== null &&
-            this.cachedBackupsDir === backupsDir &&
-            this.cachedBackupsDirMtimeNs === dirStats.mtimeNs &&
-            this.cachedBackupsDirCtimeNs === dirStats.ctimeNs &&
-            this.cachedBackupsEntryNamesKey === entryNamesKey &&
-            Date.now() - dirMtimeMs >= 50
-        ) {
-            return this.cachedBackups.slice()
-        }
 
         const backups = this.readBackupEntriesFromDisk(backupsDir, dbNames)
         this.cachedBackupsDir = backupsDir
         this.cachedBackupsDirMtimeNs = dirStats.mtimeNs
         this.cachedBackupsDirCtimeNs = dirStats.ctimeNs
-        this.cachedBackupsEntryNamesKey = entryNamesKey
         this.cachedBackups = backups
         return backups.slice()
     }

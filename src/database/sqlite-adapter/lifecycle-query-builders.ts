@@ -83,6 +83,7 @@ const tagExclusionSql = (idColumn: string, hasExcludedTags: boolean): string =>
 const MAX_LIFECYCLE_DAYS = 36_500
 
 function clampLifecycleDays(days: number): number {
+    if (days === Number.POSITIVE_INFINITY) return MAX_LIFECYCLE_DAYS
     if (!Number.isFinite(days) || days < 0) return 0
     return Math.min(days, MAX_LIFECYCLE_DAYS)
 }
@@ -291,6 +292,18 @@ export function buildCandidateQueries(options: LifecycleOptions): CandidateQueri
         (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0)
     ) {
         throw new ValidationError('projectNumber must be a positive safe integer')
+    }
+    if (!Number.isFinite(options.archiveOlderThanDays) || options.archiveOlderThanDays < 0) {
+        throw new ValidationError('archiveOlderThanDays must be a finite non-negative number')
+    }
+    if (!Number.isFinite(options.pruneOlderThanDays) || options.pruneOlderThanDays < 0) {
+        throw new ValidationError('pruneOlderThanDays must be a finite non-negative number')
+    }
+    if (!Number.isFinite(options.hardDeleteOlderThanDays) || options.hardDeleteOlderThanDays < 0) {
+        throw new ValidationError('hardDeleteOlderThanDays must be a finite non-negative number')
+    }
+    if (!Number.isFinite(options.importanceThreshold) || options.importanceThreshold < 0) {
+        throw new ValidationError('importanceThreshold must be a finite non-negative number')
     }
     const scope: CandidateScope = {
         excludeTags: expandTagFilterValues(options.excludeTags ?? []),

@@ -412,9 +412,21 @@ export class MetricsAccumulator {
     private async drainPendingSaves(): Promise<void> {
         const batch = [...this.pendingSavePaths]
         this.pendingSavePaths.clear()
-        if (batch.length === 0) return
-        await Promise.all(batch.map((p) => this.saveSnapshotSafe(p)))
-        if (this.pendingSavePaths.size > 0) await this.drainPendingSaves()
+        if (batch.length === 0) {
+            this.inFlightSave = null
+            return
+        }
+        try {
+            await Promise.all(batch.map((p) => this.saveSnapshotSafe(p)))
+        } catch (err) {
+            this.inFlightSave = null
+            throw err
+        }
+        if (this.pendingSavePaths.size > 0) {
+            await this.drainPendingSaves()
+            return
+        }
+        this.inFlightSave = null
     }
 
     /**
@@ -424,8 +436,9 @@ export class MetricsAccumulator {
     async saveToFile(path: string): Promise<void> {
         this.pendingSavePaths.add(path)
         if (this.inFlightSave !== null) return this.inFlightSave
-        const loop = this.drainPendingSaves().finally(() => { this.inFlightSave = null })
-        return (this.inFlightSave = loop)
+        const loop = this.drainPendingSaves()
+        this.inFlightSave = loop
+        return loop
     }
 
     /** Load metrics from disk asynchronously (best-effort, non-throwing). */

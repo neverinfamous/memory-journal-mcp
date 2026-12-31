@@ -2,10 +2,32 @@
  * Pure helper utilities for `WorkerSandbox` dispatch and timeout/size clamping.
  */
 
+import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { MessagePort } from 'node:worker_threads'
 import type { SandboxResult } from './types.js'
 import { parseByteSizeValue } from './shared-context-parsers.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
+
+export function isSourceCodemodeDir(currentDir: string): boolean {
+    const parts = currentDir.split(/[/\\]/).filter((part) => part.length > 0)
+    const parent = parts[parts.length - 2]
+    const base = parts[parts.length - 1]
+    return parent === 'src' && base === 'codemode'
+}
+
+/**
+ * Resolve the worker script path relative to the given module URL.
+ * The worker-script.ts compiles to worker-script.js in the dist/ directory.
+ */
+export function getWorkerScriptPath(moduleUrl: string): string {
+    const currentDir = path.dirname(fileURLToPath(moduleUrl))
+    // If we're executing directly from src/ (e.g. during vitest runs), point to the built dist/ version
+    if (isSourceCodemodeDir(currentDir)) {
+        return path.resolve(currentDir, '..', '..', 'dist', 'worker-script.js')
+    }
+    return path.join(currentDir, 'worker-script.js')
+}
 
 export interface WorkerDispatchParams {
     code: string
