@@ -336,7 +336,7 @@ export function applyStandardFixes5(file, fixedContent) {
   if (file === 'test-tool-group-search-part1.md') {
     fixedContent = fixedContent.replace(
       /\| `search_entries`\s*\|[^\n]+/,
-      '| `search_entries`       | Search by valid string (`max_content_bytes: 120`) | `min_trust_score: 1.5`, `max_content_chars: 10`, `max_content_bytes: 10` / `150001`, `validation_status: "bogus"` | Succeeds with defaults (`limit: 10`, `query` optional; `VALIDATION_ERROR` via `limit: 0`) | `limit: "abc", fts_weight: "abc", include_highlights: "abc", compact: "yes"`  |'
+      '| `search_entries`       | Search by valid string (`max_content_bytes: 120`) | `min_trust_score: 1.5`, `max_content_chars: 10`, `max_content_bytes: 10` / `150001`, `validation_status: "bogus"` | `VALIDATION_ERROR`: requires a query string or at least one filter (e.g. `workspace_id: "test-ws"` succeeds with defaults `limit: 10`; `limit: 0` returns `VALIDATION_ERROR`) | `limit: "abc", fts_weight: "abc", include_highlights: "abc", compact: "yes"`  |'
     );
     fixedContent = fixedContent.replace(
       /\| `search_by_date_range` \|[^\n]+/,
