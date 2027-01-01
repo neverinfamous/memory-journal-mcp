@@ -158,6 +158,10 @@ interface HelpToolDetail {
     hasOutputSchema: boolean
 }
 
+const SNAKE_TO_CAMEL_RE = /_([a-z])/g
+const HELP_GROUP_URI_RE = /^memory:\/\/help\/([^/?#]+)$/
+const HELP_AUDIT_LANG_URI_RE = /^memory:\/\/help\/audit\/([^/?#]+)$/
+
 function formatGroupToolDetails(
     groupTools: MinimalToolDef[],
     context: ResourceContext
@@ -168,7 +172,8 @@ function formatGroupToolDetails(
         filterRaw?.trim() === 'codemode' ||
         (enabledSet !== undefined &&
             enabledSet.has('mj_execute_code') &&
-            [...enabledSet].every((t) => t === 'mj_execute_code' || t === 'update_configuration'))
+            (enabledSet.size === 1 ||
+                (enabledSet.size === 2 && enabledSet.has('update_configuration'))))
 
     return groupTools.map((tool) => {
         let displayName = tool.name
@@ -177,7 +182,7 @@ function formatGroupToolDetails(
             tool.name !== 'mj_execute_code' &&
             tool.name !== 'update_configuration'
         ) {
-            const camelCase = tool.name.replace(/_([a-z])/g, (_: string, letter: string) =>
+            const camelCase = tool.name.replace(SNAKE_TO_CAMEL_RE, (_: string, letter: string) =>
                 letter.toUpperCase()
             )
             displayName = `mj.${tool.group}.${camelCase}`
@@ -235,7 +240,7 @@ async function handleHelpGroupResource(
     context: ResourceContext
 ): Promise<ResourceResult> {
     assertNoHelpQueryParams(uri)
-    const match = /^memory:\/\/help\/([^/?#]+)$/.exec(getBaseUri(uri))
+    const match = HELP_GROUP_URI_RE.exec(getBaseUri(uri))
     const rawGroupName = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : undefined
     const groupName = rawGroupName === 'export' ? 'io' : rawGroupName
 
@@ -302,18 +307,34 @@ async function handleHelpGroupResource(
     throwUnknownHelpGroupError(groupName, context, [...new Set(tools.map((t) => t.group))].sort())
 }
 
+/** [INTENT]: Maps Big Four audit axis slugs mistakenly passed as `{lang}` to their canonical MCP prompt names. */
+const AUDIT_AXIS_TO_PROMPT: ReadonlyMap<string, string> = new Map([
+    ['code-quality', 'adversarial-audit-code-quality'],
+    ['code_quality', 'adversarial-audit-code-quality'],
+    ['comments', 'adversarial-audit-comments'],
+    ['performance', 'adversarial-audit-performance'],
+    ['security', 'adversarial-audit-security'],
+])
+const MAX_AUDIT_AXIS_LENGTH = 12
+
 function handleHelpAuditLanguageResource(uri: string): ResourceResult {
     assertNoHelpQueryParams(uri)
-    const match = /^memory:\/\/help\/audit\/([^/?#]+)$/.exec(getBaseUri(uri))
+    const match = HELP_AUDIT_LANG_URI_RE.exec(getBaseUri(uri))
     const rawLang = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : undefined
     const canonical = rawLang !== undefined ? resolveConcreteAuditLanguage(rawLang) : undefined
     const profile = canonical !== undefined ? LANGUAGE_PROFILE_MAP.get(canonical) : undefined
 
     if (profile === undefined) {
+        const axisPrompt =
+            rawLang !== undefined && rawLang.length <= MAX_AUDIT_AXIS_LENGTH
+                ? AUDIT_AXIS_TO_PROMPT.get(rawLang.toLowerCase())
+                : undefined
         const prefix =
             rawLang === '*'
                 ? 'Wildcard "*" is not supported for memory://help/audit/{lang}.'
-                : `Audit language "${sanitizeErrorEchoToken(rawLang ?? '', 64)}" not found.`
+                : axisPrompt !== undefined
+                  ? `"${sanitizeErrorEchoToken(rawLang ?? '', 64)}" is an audit axis, not a language — invoke the ${axisPrompt} MCP prompt instead and pass a language to memory://help/audit/{lang}.`
+                  : `Audit language "${sanitizeErrorEchoToken(rawLang ?? '', 64)}" not found.`
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             `${prefix} Supported languages: ${CONCRETE_AUDIT_LANGUAGES.join(', ')}.`

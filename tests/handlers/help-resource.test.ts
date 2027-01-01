@@ -289,6 +289,22 @@ describe('Help Resource Handlers', () => {
         expect(() =>
             auditLangHelp!.handler('memory://help/audit/cobol', getContext())
         ).toThrow('not found')
+        for (const [axis, expectedPrompt] of [
+            ['code-quality', 'adversarial-audit-code-quality'],
+            ['code_quality', 'adversarial-audit-code-quality'],
+            ['comments', 'adversarial-audit-comments'],
+            ['Comments', 'adversarial-audit-comments'],
+            ['performance', 'adversarial-audit-performance'],
+            ['security', 'adversarial-audit-security'],
+        ] as const) {
+            expect(() =>
+                auditLangHelp!.handler(`memory://help/audit/${axis}`, getContext())
+            ).toThrow(
+                new RegExp(
+                    `is an audit axis, not a language — invoke the ${expectedPrompt} MCP prompt instead.*Supported languages:`
+                )
+            )
+        }
         expect(() =>
             auditLangHelp!.handler('memory://help/audit/rust?extra=1', getContext())
         ).toThrow('Query parameters are not supported')
