@@ -329,15 +329,27 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
     )
 }
 
+const selfPath = fileURLToPath(import.meta.url)
 const isMain =
     process.argv[1] !== undefined &&
     (process.platform === 'win32'
-        ? resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()
-        : resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+        ? resolve(process.argv[1]).toLowerCase() === selfPath.toLowerCase()
+        : resolve(process.argv[1]) === selfPath)
 if (isMain) {
-    const scriptDir = dirname(fileURLToPath(import.meta.url))
+    const scriptDir = dirname(selfPath)
     const projectDir = join(scriptDir, '..', '..')
     const toolMapData = JSON.parse(readFileSync(join(scriptDir, 'tool-map.json'), 'utf8'))
+    if (
+        typeof toolMapData !== 'object' ||
+        toolMapData === null ||
+        typeof toolMapData.toolMap !== 'object' ||
+        toolMapData.toolMap === null ||
+        Array.isArray(toolMapData.toolMap) ||
+        Object.keys(toolMapData.toolMap).length === 0
+    ) {
+        console.error('Invalid or empty toolMap in test-server/scripts/tool-map.json')
+        process.exit(1)
+    }
     const toolConstantsSrc = readFileSync(join(projectDir, 'src/filtering/tool-constants.ts'), 'utf8')
     const groupBlockMatch = toolConstantsSrc.match(/export const TOOL_GROUPS = \{([\s\S]*?)\} satisfies/)
     if (!groupBlockMatch?.[1]) {
