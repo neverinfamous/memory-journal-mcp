@@ -89,9 +89,9 @@
 
 | Test             | Command/Action                                                                                                     | Expected Result                                      |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| Basic date range | `team_search_by_date_range(workspace_id: "test-ws", project_number: 999, start_date: "2026-01-01", end_date: "2026-12-31", use_test_db: true)` | Returns `entries` array with `author` field, `count` |
-| With type        | `team_search_by_date_range(workspace_id: "test-ws", project_number: 999, start_date: "2026-01-01", end_date: "2026-12-31", entry_type: "standup", use_test_db: true)` | Only `standup` entries returned                      |
-| With tags filter | `team_search_by_date_range(workspace_id: "test-ws", project_number: 999, start_date: "2026-01-01", end_date: "2026-12-31", tags: ["standup"], use_test_db: true)` | Only entries with `standup` tag                      |
+| Basic date range | `team_search_by_date_range(workspace_id: "test-ws", project_number: 999, start_date: "2026-01-01", end_date: "2027-12-31", use_test_db: true)` | Returns `entries` array with `author` field, `count` |
+| With type        | `team_search_by_date_range(workspace_id: "test-ws", project_number: 999, start_date: "2026-01-01", end_date: "2027-12-31", entry_type: "standup", use_test_db: true)` | Only `standup` entries returned                      |
+| With tags filter | `team_search_by_date_range(workspace_id: "test-ws", project_number: 999, start_date: "2026-01-01", end_date: "2027-12-31", tags: ["standup"], use_test_db: true)` | Only entries with `standup` tag                      |
 | Invalid date     | `team_search_by_date_range(workspace_id: "test-ws", project_number: 999, start_date: "Jan 1", end_date: "Jan 31", use_test_db: true)` | Structured error with YYYY-MM-DD hint                |
 
 ### 14.7 Strict Schema & Boundary Validation

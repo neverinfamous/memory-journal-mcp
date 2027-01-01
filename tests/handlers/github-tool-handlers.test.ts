@@ -10,6 +10,7 @@ import { callTool as _callTool, getTools } from '../../src/handlers/tools/index.
 import { relaxInputSchemaForMcp } from '../../src/server/mcp-server/tool-registration/schema-relaxation.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import type { GitHubIntegration } from '../../src/github/github-integration/index.js'
+import { CreateGitHubIssueWithEntryOutputSchema } from '../../src/handlers/tools/github/schemas.js'
 
 const callTool = (
     name: any,
@@ -1147,12 +1148,54 @@ describe('GitHub Tool Handlers', () => {
                 github
             )) as {
                 success: boolean
-                project?: { added: boolean; initialStatus?: { set: boolean } }
+                project?: { added: boolean; itemId?: string; initialStatus?: { set: boolean } }
             }
 
             expect(result.success).toBe(true)
             expect(result.project?.added).toBe(true)
+            expect(result.project?.itemId).toBe('PVTITEM_NEW')
             expect(result.project?.initialStatus?.set).toBe(true)
+            expect(() => CreateGitHubIssueWithEntryOutputSchema.parse(result)).not.toThrow()
+        })
+
+        it('should omit project.itemId when addProjectItem returns empty or missing itemId', async () => {
+            const makeGitHub = (addRes: { success: boolean; itemId?: string }) =>
+                createMockGitHub({
+                    getProjectKanban: vi.fn().mockResolvedValue({
+                        projectId: 'PVT_1',
+                        projectTitle: 'Board',
+                        statusFieldId: 'FIELD_1',
+                        statusOptions: [{ id: 'OPT_BACKLOG', name: 'Backlog' }],
+                        columns: [],
+                        totalItems: 0,
+                    }),
+                    addProjectItem: vi.fn().mockResolvedValue(addRes),
+                    moveProjectItem: vi.fn().mockResolvedValue({ success: true }),
+                })
+
+            for (const addRes of [{ success: true }, { success: true, itemId: '' }]) {
+                const github = makeGitHub(addRes)
+                const result = (await callTool(
+                    'create_github_issue_with_entry',
+                    {
+                        title: 'Project Issue Without ItemId',
+                        journal_content: 'No itemId returned',
+                        project_number: 1,
+                    },
+                    db,
+                    undefined,
+                    github
+                )) as {
+                    success: boolean
+                    project?: { added: boolean; itemId?: string }
+                }
+
+                expect(result.success).toBe(true)
+                expect(result.project?.added).toBe(true)
+                expect(result.project).not.toHaveProperty('itemId')
+                expect(github.moveProjectItem).not.toHaveBeenCalled()
+                expect(() => CreateGitHubIssueWithEntryOutputSchema.parse(result)).not.toThrow()
+            }
         })
 
         it('should handle project not found when adding issue', async () => {

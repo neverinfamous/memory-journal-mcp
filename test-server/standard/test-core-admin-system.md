@@ -48,7 +48,7 @@
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | Filter by tool & limit  | `search_audit_log(tool_name: "merge_tags", limit: 5)`                                                              | `{ success: true, count, results }` with sanitized/fenced audit records for recent `merge_tags` calls                    |
 | Filter category/status  | `search_audit_log(category: "admin", status: false, limit: 5)`                                                     | Returns failed admin audit records matching filters                                                                      |
-| Filter workspace & date | `search_audit_log(workspace_id: "test-ws", project_number: 999, date_range: { start: "2026-01-01", end: "2026-12-31" }, limit: 5)` | Scoped audit results with scope `warning`                                                                                |
+| Filter workspace & date | `search_audit_log(workspace_id: "test-ws", project_number: 999, date_range: { start: "2026-01-01", end: "2027-12-31" }, limit: 5)` | Scoped audit results with scope `warning`                                                                                |
 | Audit boundaries        | `search_audit_log` with `date_range: { start: "2026-12-02", end: "2026-12-01" }`, `workspace_id: "   "`, `limit: 1001`, or `unknown_key_xyz: 123` | Structured `VALIDATION_ERROR` for each invalid input                                                                     |
 
 ## Success Criteria

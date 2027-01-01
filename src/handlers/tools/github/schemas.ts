@@ -174,6 +174,7 @@ export const CreateGitHubIssueWithEntryOutputSchema = z
             .object({
                 projectNumber: z.number(),
                 added: z.boolean(),
+                itemId: z.string().optional(),
                 message: z.string().optional(),
                 error: z.string().optional(),
                 initialStatus: z

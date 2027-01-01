@@ -6,11 +6,20 @@
 import type { GitHubIntegration } from '../../../github/github-integration/index.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { fenceUntrustedInline } from '../../../handlers/resources/uri-and-fencing.js'
-import { fenceKanbanStatus } from './fencing-helpers.js'
+import { ensureInlineFenced, fenceKanbanStatus } from './fencing-helpers.js'
+
+const SAFE_PROJECT_ITEM_ID_RE = /^[A-Za-z0-9_=-]{1,128}$/
+
+/** Keep canonical Project v2 item IDs unfenced for round-tripping while fencing non-canonical strings. */
+function fenceProjectItemId(itemId: string): string {
+    return SAFE_PROJECT_ITEM_ID_RE.test(itemId) ? itemId : ensureInlineFenced(itemId)
+}
 
 export interface IssueProjectResult {
     projectNumber: number
     added: boolean
+    /** Included on success only when GitHub returns a non-empty item ID (omitted otherwise). */
+    itemId?: string | undefined
     message?: string
     error?: string | undefined
     initialStatus?: { status: string; set: boolean; error?: string | undefined } | undefined
@@ -58,7 +67,11 @@ async function applyInitialStatus(
     }
 }
 
-/** Add the issue (by node id) to the project board; never throws. */
+/**
+ * Add the issue (by node id) to the project board; never throws.
+ * Includes `itemId` on success only when GitHub returns a non-empty ID so callers
+ * can skip an immediate `get_kanban_board` lookup.
+ */
 export async function addIssueToProject(
     github: GitHubIntegration,
     owner: string,
@@ -97,6 +110,9 @@ export async function addIssueToProject(
         return {
             projectNumber,
             added: true,
+            ...(added.itemId !== undefined && added.itemId !== ''
+                ? { itemId: fenceProjectItemId(added.itemId) }
+                : {}),
             message:
                 `Added to project #${String(projectNumber)}` +
                 (statusResult?.set ? ` (${statusResult.status})` : ''),

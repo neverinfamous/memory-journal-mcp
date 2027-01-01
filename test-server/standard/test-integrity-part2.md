@@ -59,7 +59,7 @@ Create two disposable entries `A` and `B` (`workspace_id: "test-ws"`, `project_n
 | `get_statistics` date filter         | Confirm unfiltered `get_statistics(workspace_id: "test-ws")` has `totalEntries > 0`, then call `get_statistics(workspace_id: "test-ws", start_date: "2099-01-01", end_date: "2099-12-31")` | ⚠️ Returns `totalEntries: 0` with `dateRange`. If returns all, handler ignores date filter |
 | `export_entries` tag filter          | Confirm unfiltered `export_entries(workspace_id: "test-ws", format: "json", limit: 5)` returns entries, then call `export_entries(workspace_id: "test-ws", format: "json", tags: ["nonexistent-tag-xyz"], limit: 100)` | Returns `count: 0`, `entries: []`. If returns all, filter is ignored   |
 | `export_entries` date filter         | `export_entries(workspace_id: "test-ws", format: "json", start_date: "2099-01-01", limit: 100)`                    | Returns `count: 0`, `entries: []`. If returns all, date filter is ignored |
-| `search_by_date_range` with filters  | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", entry_type: "nonexistent_type")` | Structured `VALIDATION_ERROR` rejecting the invalid enum value         |
+| `search_by_date_range` with filters  | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2027-12-31", entry_type: "nonexistent_type")` | Structured `VALIDATION_ERROR` rejecting the invalid enum value         |
 | `get_recent_entries` personal filter | `get_recent_entries(workspace_id: "test-ws", limit: 100, is_personal: true)` vs `is_personal: false`               | Results are mutually exclusive (`isPersonal: true` vs `isPersonal: false`) |
 
 ### 12.2.4 Strict Schema & Boundary Validation

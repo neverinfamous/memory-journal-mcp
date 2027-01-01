@@ -323,12 +323,12 @@ export function applyStandardFixes2(file, fixedContent) {
       );
     }
     fixedContent = fixedContent.replace(
-      /\| Date range \+ tags\s*\| `search_by_date_range\(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", tags: \["test"\]\)`\s*\| Only entries with "test" tag in date range\s*\|/,
-      '| Date range + tags     | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", tags: ["testing"])`      | Only entries with "testing" tag in date range (S6, S9)                                                                                                                                        |'
+      /\| Date range \+ tags\s*\| `search_by_date_range\(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "202[67]-12-31", tags: \["test"\]\)`\s*\| Only entries with "test" tag in date range\s*\|/,
+      '| Date range + tags     | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2027-12-31", tags: ["testing"])`      | Only entries with "testing" tag in date range (S6, S9)                                                                                                                                        |'
     );
     fixedContent = fixedContent.replace(
       /\| Default no overhead\s*\| `search_entries\(workspace_id: "test-ws", query: "architecture"\)`\s*\| No `importanceScore` field present on entries \(default `sort_by: 'timestamp'`\)\s*\|/,
-      '| Default no overhead   | `get_recent_entries(workspace_id: "test-ws", limit: 5)` / `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31")` | No `importanceScore` field present on entries (default `sort_by: \'timestamp\'`; `search_entries` always attaches `importanceScore`)                                                        |'
+      '| Default no overhead   | `get_recent_entries(workspace_id: "test-ws", limit: 5)` / `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2027-12-31")` | No `importanceScore` field present on entries (default `sort_by: \'timestamp\'`; `search_entries` always attaches `importanceScore`)                                                        |'
     );
     fixedContent = fixedContent.replace(
       /^- `search_entries` with `mode: 'auto'` correctly identifies conversational prompts and bridges keyword \+ semantic via Reciprocal Rank Fusion$/m,
@@ -354,6 +354,7 @@ export function applyStandardFixes2(file, fixedContent) {
       /\(case-insensitive, backslash-normalized prefix match\)/g,
       '(case-sensitive BINARY, backslash-normalized prefix match)'
     );
+    fixedContent = fixedContent.replace(/end_date: "2026-12-31"/g, 'end_date: "2027-12-31"');
   }
   if (file === 'test-core-search-fts.md') {
     const searchFtsBody = [
@@ -381,7 +382,7 @@ export function applyStandardFixes2(file, fixedContent) {
       '| Forced semantic mode            | `search_entries(workspace_id: "test-ws", query: "improving performance", mode: "semantic")`                        | Bypasses FTS5, running `searchMode: "semantic"` pure vector similarity, returning S7/S10                                                                                                        |',
       '| Date range                      | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-01-31")`                  | Returns `{ success: true, entries: [...] }` array (`count: 0` when seed fixtures are outside Jan 2026)                                                                                          |',
       '| Cross-DB search                 | `search_entries(workspace_id: "test-ws", project_number: 999, query: "test", limit: 200)`                          | Results merge `source: \'personal\'` + `source: \'team\'` entries (and `alsoInTeam` on mirrored S11 via `query: "architecture", limit: 50`)                                                      |',
-      '| Cross-DB date                   | `search_by_date_range(workspace_id: "test-ws", project_number: 999, start_date: "2026-01-01", end_date: "2026-12-31")` | Results merge `source: \'personal\'` + `source: \'team\'` entries (with `alsoInTeam` on mirrored S11)                                                                                            |',
+      '| Cross-DB date                   | `search_by_date_range(workspace_id: "test-ws", project_number: 999, start_date: "2026-01-01", end_date: "2027-12-31")` | Results merge `source: \'personal\'` + `source: \'team\'` entries (with `alsoInTeam` on mirrored S11)                                                                                            |',
       '| Invalid date fmt                | `search_by_date_range(workspace_id: "test-ws", start_date: "Jan 1", end_date: "Jan 31")`                           | Structured error: `{ success: false, code: "VALIDATION_ERROR", error: "..." }` with `YYYY-MM-DD` hint                                                                                          |',
       '',
       '### Strict Schema & Boundary Validation',
