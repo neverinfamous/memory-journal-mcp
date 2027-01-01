@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { applyArgInterceptions, isRecord } from '../../src/codemode/param-normalizer.js'
 import { convertKeysToSnakeCase, normalizeParams } from '../../src/codemode/api/param-normalizer.js'
+import { POSITIONAL_PARAM_MAP } from '../../src/codemode/constants/examples-and-params.js'
 import { SearchEntriesSchema } from '../../src/handlers/tools/search/schemas.js'
 import { deepCamelToSnake } from '../../src/server/mcp-server/tool-registration/call-arg-snake.js'
 
@@ -892,5 +893,12 @@ describe('src/codemode/api/param-normalizer.ts (convertKeysToSnakeCase & normali
         expect('args' in projDedupName && projDedupName.args[0]).toEqual({
             title: 'Same Title',
         })
+    })
+
+    it('uses a null-prototype POSITIONAL_PARAM_MAP and ignores Object.prototype method names', () => {
+        expect(Object.getPrototypeOf(POSITIONAL_PARAM_MAP)).toBeNull()
+        expect(normalizeParams('toString', ['first', { limit: 5 }])).toBe('first')
+        expect(normalizeParams('constructor', ['x', 'y'])).toBe('x')
+        expect(normalizeParams('valueOf', ['val'])).toEqual({ content: 'val', query: 'val' })
     })
 })

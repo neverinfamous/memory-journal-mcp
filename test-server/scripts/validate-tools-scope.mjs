@@ -236,7 +236,7 @@ function findCommandColumnIndex(cells) {
     return 2
 }
 
-export function checkCodemodeTestWsProjectNumber(trackFiles, extractParenBody) {
+export function checkCodemodeTestWsProjectNumber(trackFiles, extractParenBodyFn = extractParenBody) {
     const violations = []
     for (const { file, content } of trackFiles.get('codemode')) {
         if (
@@ -247,15 +247,15 @@ export function checkCodemodeTestWsProjectNumber(trackFiles, extractParenBody) {
         }
         for (const match of content.matchAll(TEST_WS_WRITE_CALL_RE)) {
             const openIdx = match.index + match[0].length - 1
-            const body = extractParenBody(content, openIdx)
+            const body = extractParenBodyFn(content, openIdx)
             const lineStart = content.lastIndexOf('\n', match.index) + 1
             const nlIdx = content.indexOf('\n', match.index)
             const lineText = content.slice(lineStart, nlIdx === -1 ? undefined : nlIdx)
             if (lineText.startsWith('| Invalid ')) continue
             if (
-                body !== null &&
-                /workspace_id\s*:\s*["']test-ws["']/.test(body) &&
-                !/\bproject_number\s*:/.test(body)
+                body === null ||
+                (/workspace_id\s*:\s*["']test-ws["']/.test(body) &&
+                    !/\bproject_number\s*:/.test(body))
             ) {
                 const line = content.slice(0, match.index).split('\n').length
                 violations.push(`codemode/${file}:${line}`)
@@ -302,7 +302,7 @@ export function checkUsabilityTestScopeAndHygiene(projectDir, trackFiles) {
     return true
 }
 
-export function checkStandardTestWsProjectNumber(trackFiles, extractParenBody) {
+export function checkStandardTestWsProjectNumber(trackFiles, extractParenBodyFn = extractParenBody) {
     const violations = []
     for (const { file, content } of trackFiles.get('standard')) {
         if (file.includes('error-matrix') || file.includes('-errors-')) continue
@@ -336,11 +336,11 @@ export function checkStandardTestWsProjectNumber(trackFiles, extractParenBody) {
             }
             for (const match of colText.matchAll(STANDARD_TEST_WS_WRITE_CALL_RE)) {
                 const openIdx = match.index + match[0].length - 1
-                const body = extractParenBody(colText, openIdx)
+                const body = extractParenBodyFn(colText, openIdx)
                 if (
-                    body !== null &&
-                    /workspace_id\s*:\s*["']test-ws["']/.test(body) &&
-                    !/\bproject_number\s*:/.test(body)
+                    body === null ||
+                    (/workspace_id\s*:\s*["']test-ws["']/.test(body) &&
+                        !/\bproject_number\s*:/.test(body))
                 ) {
                     violations.push(`standard/${file}:${i + 1}`)
                 }
@@ -367,7 +367,10 @@ export function checkCodemodeTagScopeParity(trackFiles, extractParenBodyFn = ext
             for (const callMatch of blockBody.matchAll(CODEMODE_TAG_SCOPE_CALL_RE)) {
                 const openIdx = callMatch.index + callMatch[0].length - 1
                 const body = extractParenBodyFn(blockBody, openIdx)
-                if (body !== null) {
+                if (body === null) {
+                    const line = countLineAt(blockBody, callMatch.index, blockStartLine, 0)
+                    violations.push(`codemode/${file}:${line}`)
+                } else {
                     const stripped = stripJsCommentsAndStrings(body)
                     // [INTENT] Exempt the synthetic not-found sentinel `entry_id: 999999` from inner workspace_id checks.
                     if (!WORKSPACE_ID_KEY_RE.test(stripped) && !/\bentry_id\s*:\s*999999\b/.test(stripped)) {
@@ -400,15 +403,19 @@ function loadTrackFiles(projectDir) {
     return cache
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isMain =
+    process.argv[1] !== undefined &&
+    (process.platform === 'win32'
+        ? resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()
+        : resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+if (isMain) {
     const scriptDir = dirname(fileURLToPath(import.meta.url))
     const projectDir = join(scriptDir, '..', '..')
     const trackFiles = loadTrackFiles(projectDir)
-    const ok =
-        checkCodemodeTestWsProjectNumber(trackFiles, extractParenBody) &&
-        checkStandardTestWsProjectNumber(trackFiles, extractParenBody) &&
-        checkUsabilityTestScopeAndHygiene(projectDir, trackFiles) &&
-        checkCodemodeTagScopeParity(trackFiles, extractParenBody)
-    if (!ok) process.exit(1)
+    const codemodeOk = checkCodemodeTestWsProjectNumber(trackFiles, extractParenBody)
+    const standardOk = checkStandardTestWsProjectNumber(trackFiles, extractParenBody)
+    const usabilityOk = checkUsabilityTestScopeAndHygiene(projectDir, trackFiles)
+    const tagParityOk = checkCodemodeTagScopeParity(trackFiles, extractParenBody)
+    if (!codemodeOk || !standardOk || !usabilityOk || !tagParityOk) process.exit(1)
     console.log('Tool scope and hygiene checks OK.')
 }

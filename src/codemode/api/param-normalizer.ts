@@ -106,7 +106,9 @@ function synthesizeMissingEntryContent(
 
 /** Map a single primitive argument onto its positional parameter name. */
 function mapPrimitiveArg(methodName: string, arg: string | number | boolean): unknown {
-    const paramMapping = POSITIONAL_PARAM_MAP[methodName]
+    const paramMapping = Object.hasOwn(POSITIONAL_PARAM_MAP, methodName)
+        ? POSITIONAL_PARAM_MAP[methodName]
+        : undefined
     if (typeof paramMapping === 'string') {
         return { [paramMapping]: arg }
     }
@@ -163,7 +165,9 @@ export function normalizeParams(methodName: string, args: unknown[]): unknown {
         return arg
     }
 
-    const paramMapping = POSITIONAL_PARAM_MAP[methodName]
+    const paramMapping = Object.hasOwn(POSITIONAL_PARAM_MAP, methodName)
+        ? POSITIONAL_PARAM_MAP[methodName]
+        : undefined
     if (paramMapping === undefined) {
         return args[0]
     }

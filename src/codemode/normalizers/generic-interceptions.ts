@@ -42,7 +42,15 @@ function toCamelMethod(methodName: string): string {
 }
 
 function firstPositionalKey(methodName: string): string | undefined {
-    const mapped = POSITIONAL_PARAM_MAP[methodName] ?? POSITIONAL_PARAM_MAP[toCamelMethod(methodName)]
+    let mapped: string | string[] | undefined
+    if (Object.hasOwn(POSITIONAL_PARAM_MAP, methodName)) {
+        mapped = POSITIONAL_PARAM_MAP[methodName]
+    } else {
+        const camelMethod = toCamelMethod(methodName)
+        if (Object.hasOwn(POSITIONAL_PARAM_MAP, camelMethod)) {
+            mapped = POSITIONAL_PARAM_MAP[camelMethod]
+        }
+    }
     if (typeof mapped === 'string') return mapped
     if (Array.isArray(mapped)) return mapped[0]
     return undefined

@@ -7,6 +7,8 @@
  * - KEEP_PREFIX_GROUPS: groups that retain their prefix in method names
  */
 
+import { createNullProtoRecord } from '../../utils/type-guards.js'
+
 /**
  * Usage examples for each group's help() output
  */
@@ -103,7 +105,9 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
  * - `mj.core.createEntry("My note")` -> `{ content: "My note" }`
  * - `mj.search.searchEntries("performance")` -> `{ query: "performance" }`
  */
-export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
+export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = Object.assign(
+    createNullProtoRecord<string | string[]>(),
+    {
     // Core
     createEntry: 'content',
     getEntryById: 'entry_id',
@@ -222,7 +226,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     checkEntryStaleness: 'entry_id',
     getAuditTrust: 'workspace_id',
     listAuditRuns: 'workspace_id',
-}
+})
 
 /**
  * Map group name to the prefix used in tool names.
