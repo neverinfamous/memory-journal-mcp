@@ -16,19 +16,20 @@ function normalizeLockDirKey(lockDir: string): string {
 const MAX_RESTORE_LOCK_BYTES = 4096
 
 function readRegularLockFileNoFollow(lockFile: string): string {
-    const preStat = fs.lstatSync(lockFile, { bigint: true })
-    if (preStat.isSymbolicLink() || !preStat.isFile()) {
-        const err = new Error('Restore lock file is not a regular file') as NodeJS.ErrnoException
-        err.code = 'ELOOP'
-        throw err
-    }
     const fd = fs.openSync(
         lockFile,
         fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
     )
     try {
         const stat = fs.fstatSync(fd, { bigint: true })
-        if (!stat.isFile() || stat.dev !== preStat.dev || stat.ino !== preStat.ino) {
+        const postLstat = fs.lstatSync(lockFile, { bigint: true })
+        if (
+            !stat.isFile() ||
+            postLstat.isSymbolicLink() ||
+            !postLstat.isFile() ||
+            stat.dev !== postLstat.dev ||
+            stat.ino !== postLstat.ino
+        ) {
             const err = new Error('Restore lock file is not a regular file') as NodeJS.ErrnoException
             err.code = 'ELOOP'
             throw err

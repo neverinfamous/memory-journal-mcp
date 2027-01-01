@@ -202,17 +202,17 @@ const groupsForScope = (maxScope: StandardScope): ToolGroup[] => {
 /**
  * Tool groups whose default scope is `read` (mutating tools inside them are elevated via `TOOL_SCOPE_OVERRIDES`).
  */
-export const READ_SCOPE_GROUPS: ToolGroup[] = groupsForScope(SCOPES.READ)
+export const READ_SCOPE_GROUPS = groupsForScope(SCOPES.READ)
 
 /**
  * Tool groups accessible with write scope (read + write operations)
  */
-export const WRITE_SCOPE_GROUPS: ToolGroup[] = groupsForScope(SCOPES.WRITE)
+export const WRITE_SCOPE_GROUPS = groupsForScope(SCOPES.WRITE)
 
 /**
  * Tool groups accessible with admin scope (all operations)
  */
-export const ADMIN_SCOPE_GROUPS: ToolGroup[] = groupsForScope(SCOPES.ADMIN)
+export const ADMIN_SCOPE_GROUPS = groupsForScope(SCOPES.ADMIN)
 
 /**
  * Parse a scope string (space-delimited) into an array

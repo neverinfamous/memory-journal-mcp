@@ -413,12 +413,9 @@ export function createServerInstance(
             instructions: buildServerInstructions(context, options, prompts, allToolNames, readOnlyHints),
             logger: createMcpSdkLogger('McpSdk'),
             maxToolInputElements: resolveEffectiveMaxToolInputElements(options.maxToolInputElements),
+            ...(context.skillCatalog !== undefined ? { extensions: [context.skillCatalog] } : {}),
         }
     )
-
-    if (context.skillCatalog !== undefined && typeof server.isConnected === 'function') {
-        context.skillCatalog.attach(server)
-    }
 
     registerAllToolsOnServer(server, context, options, allTools, customToolHandlerConfig)
     attachResourceAndSubscriptionHandlers(server, context, options, resources)

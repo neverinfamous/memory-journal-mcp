@@ -480,7 +480,7 @@ export function attachCallToolInterceptor(
     const syncCache: SyncBriefingCache = {}
     syncBriefingConfigIfNeeded(context, options, customToolHandlerConfig, syncCache)
 
-    requestHandlers.set('tools/call', (request: unknown, extra: unknown) =>
+    requestHandlers.set('tools/call', (request, extra) =>
         executeInterceptedToolCall(
             request, extra, originalHandler, context, options, prompts,
             allTools, allToolNames, customToolHandlerConfig, syncCache, readOnlyHints

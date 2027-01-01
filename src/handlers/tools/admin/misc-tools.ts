@@ -79,7 +79,7 @@ function executeMergeTags(
     context: ToolContext
 ): Record<string, unknown> | ErrorResponse {
     const { db } = context
-    let healedParams: unknown = params
+    let healedParams = params
     try {
         healedParams = healAgentHallucinations(params)
         const input = MergeTagsSchema.parse(healedParams)

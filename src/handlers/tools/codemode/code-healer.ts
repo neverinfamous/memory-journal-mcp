@@ -230,7 +230,7 @@ function healObjectPropertyQuotes(executionCode: string): string {
         code = replaceOutsideNonCode(
             code,
             /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)`([\s\S]*?)`(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
-            (match: string, prefix: string, content: string): string =>
+            (match, prefix: string, content: string): string =>
                 shouldLeaveValidSnippetUntouched(`{ ${match} }`, true) ? match : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
         )
     }
@@ -238,14 +238,14 @@ function healObjectPropertyQuotes(executionCode: string): string {
         code = replaceOutsideNonCode(
             code,
             /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)'([\s\S]*?)'(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
-            (match: string, prefix: string, content: string): string => healQuotedPropMatch(match, prefix, content, "'")
+            (match, prefix: string, content: string): string => healQuotedPropMatch(match, prefix, content, "'")
         )
     }
     if (code.includes('"')) {
         code = replaceOutsideNonCode(
             code,
             /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)"([\s\S]*?)"(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
-            (match: string, prefix: string, content: string): string => healQuotedPropMatch(match, prefix, content, '"')
+            (match, prefix: string, content: string): string => healQuotedPropMatch(match, prefix, content, '"')
         )
     }
     return code
@@ -276,7 +276,7 @@ function applyTemplateAndQuoteDelimiterHealing(
         executionCode = replaceOutsideNonCode(
             executionCode,
             HEALABLE_CALL_BACKTICK_RE,
-            (match: string, prefix: string, content: string): string =>
+            (match, prefix: string, content: string): string =>
                 statementKeywordsOrBraces.test(content) ||
                 (!hasAccidentalTaggedTemplateBackticks(match) && isValidJsScript(`${match})`))
                     ? match
@@ -288,7 +288,7 @@ function applyTemplateAndQuoteDelimiterHealing(
         executionCode = replaceOutsideNonCode(
             executionCode,
             HEALABLE_CALL_SINGLE_RE,
-            (match: string, prefix: string, content: string): string =>
+            (match, prefix: string, content: string): string =>
                 healQuotedCallArgMatch(match, prefix, content, "'", statementKeywordsOrBraces)
         )
     }
@@ -297,7 +297,7 @@ function applyTemplateAndQuoteDelimiterHealing(
         executionCode = replaceOutsideNonCode(
             executionCode,
             HEALABLE_CALL_DOUBLE_RE,
-            (match: string, prefix: string, content: string): string =>
+            (match, prefix: string, content: string): string =>
                 healQuotedCallArgMatch(match, prefix, content, '"', statementKeywordsOrBraces)
         )
     }
@@ -306,7 +306,7 @@ function applyTemplateAndQuoteDelimiterHealing(
         executionCode = replaceOutsideNonCode(
             executionCode,
             /(\b(?:const|let|var)\s+[\w$]+\s*=\s*)`([\s\S]*?)`(?=(?:\s*;|[ \t\r]*\n\s*(?:const|let|var|return|await|mj\.|function|\/\*|\/\/)))/g,
-            (match: string, prefix: string, content: string): string =>
+            (match, prefix: string, content: string): string =>
                 shouldLeaveValidSnippetUntouched(match, false)
                     ? match
                     : `${prefix}\`${escapeDelimiterChar(content, '`')}\``

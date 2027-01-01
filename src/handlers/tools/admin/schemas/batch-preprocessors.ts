@@ -245,7 +245,7 @@ export function preprocessBatchUpdates(val: unknown, propagateRootProject = true
     const getRoot = (): Record<string, unknown> =>
         (rootClone ??= Array.isArray(val) ? { updates: val as unknown[] } : { ...val })
 
-    const srcObj: Record<string, unknown> | undefined = Array.isArray(val) ? undefined : val
+    const srcObj = Array.isArray(val) ? undefined : val
     if (srcObj !== undefined) {
         if (hasRootBatchAliases(srcObj)) {
             normalizeRootBatchAliases(getRoot())

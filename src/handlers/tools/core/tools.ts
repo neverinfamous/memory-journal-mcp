@@ -92,7 +92,7 @@ async function executeCreateEntry(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     const { db, progress } = context
-    let paramsToParse: unknown = params
+    let paramsToParse = params
     if (
         getRequestContext()?.agentHealing !== false &&
         isRecord(params) &&

@@ -309,7 +309,7 @@ function parseRelationshipComplexity(
 
 function parseCausalMetrics(val: unknown): Record<string, number> | undefined {
     if (!isRecord(val)) return undefined
-    const out: Record<string, number> = createNullProtoRecord<number>()
+    const out = createNullProtoRecord<number>()
     for (const [k, v] of Object.entries(val)) {
         if (typeof v === 'number') {
             out[k] = v

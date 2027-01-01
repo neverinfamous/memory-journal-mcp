@@ -146,7 +146,7 @@ function formatCrossProjectInsightsResponse(
         return sum + (typeof count === 'number' ? count : Number(count ?? 0))
     }, 0)
 
-    const distribution = results.projects.slice(0, 5).map((p: Record<string, unknown>) => {
+    const distribution = results.projects.slice(0, 5).map((p) => {
         const projNum = typeof p['project_number'] === 'number' ? p['project_number'] : Number(p['project_number'] ?? 0)
         const entryCount = typeof p['entry_count'] === 'number' ? p['entry_count'] : Number(p['entry_count'] ?? 0)
         return {

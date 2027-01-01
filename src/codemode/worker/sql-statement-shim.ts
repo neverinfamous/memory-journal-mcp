@@ -15,7 +15,7 @@ function invokeGroupMethod(
 ): unknown {
     const groupObj = shimMj[group]
     if (isObjectOrFunction(groupObj)) {
-        const fn: unknown =
+        const fn =
             (Reflect.get(groupObj, camelName) as unknown) ??
             (Reflect.get(groupObj, snakeName) as unknown)
         if (isCallable(fn)) {

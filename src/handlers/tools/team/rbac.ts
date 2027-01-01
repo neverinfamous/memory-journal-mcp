@@ -254,7 +254,7 @@ export function enforceTeamToolRbac(
     if (!teamDb || typeof teamDb.isTeamRbacActive !== 'function' || !teamDb.isTeamRbacActive()) {
         return
     }
-    let requiredRole: TeamRole = defaultRequiredRole
+    let requiredRole = defaultRequiredRole
     if (tool.capabilities?.requiresAdminScope) {
         requiredRole = 'admin'
     } else if (tool.annotations.readOnlyHint) {

@@ -75,8 +75,8 @@ function extractQuotedPhrases(query: string): { phrases: string[]; remaining: st
         const safeInner = inner
             .replace(COMPOUND_DELIM_GLOBAL_RE, ' ')
             .split(WHITESPACE_RE)
-            .map((t: string) => t.replace(NON_PHRASE_CHARS_RE, ''))
-            .filter((t: string) => t.length > 0)
+            .map((t) => t.replace(NON_PHRASE_CHARS_RE, ''))
+            .filter((t) => t.length > 0)
             .join(' ')
         if (safeInner) {
             phrases.push(`"${safeInner}"`)
@@ -109,8 +109,8 @@ function expandSearchTokens(rawText: string): string[] {
 function sanitizeCompoundSegments(token: string): string[] {
     return token
         .split(COMPOUND_SPLIT_RE)
-        .map((seg: string) => seg.replace(NON_ALNUM_UNDERSCORE_RE, ''))
-        .filter((seg: string) => seg.length > 0 && !NEAR_TOKEN_RE.test(seg))
+        .map((seg) => seg.replace(NON_ALNUM_UNDERSCORE_RE, ''))
+        .filter((seg) => seg.length > 0 && !NEAR_TOKEN_RE.test(seg))
 }
 
 function normalizeSingleFtsToken(

@@ -153,7 +153,7 @@ export function parseRelationshipArray(
             `Too many relationships in ${source} (${String(raw.length)}). Maximum allowed is ${String(MAX_ENTRY_RELATIONSHIPS)}.`
         )
     }
-    return raw.map((r: unknown, index: number) => {
+    return raw.map((r, index) => {
         if (typeof r !== 'object' || r === null || Array.isArray(r)) {
             throw new ValidationError(
                 `Invalid relationship at index ${String(index)} in ${source}: expected an object with target_id and relation_type.`

@@ -148,7 +148,7 @@ function collectOuterNodeErrorPrototypes(): object[] {
             trigger()
         } catch (err: unknown) {
             if (typeof err === 'object' && err !== null) {
-                let cur: object | null = Reflect.getPrototypeOf(err)
+                let cur = Reflect.getPrototypeOf(err)
                 while (cur !== null && cur !== Error.prototype && cur !== Object.prototype) {
                     out.push(cur)
                     cur = Reflect.getPrototypeOf(cur)

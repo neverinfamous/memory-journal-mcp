@@ -352,8 +352,8 @@ export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): 
     const methodToGroup = new Map<string, string>()
     const groups = new Map<string, CachedGroupMeta>()
     const groupNames: string[] = []
-    let topLevelMethods: readonly string[] = EMPTY_FROZEN_METHODS
-    let topLevelSet: ReadonlySet<string> = EMPTY_STRING_SET
+    let topLevelMethods = EMPTY_FROZEN_METHODS
+    let topLevelSet = EMPTY_STRING_SET
     for (const [gName, mList] of Object.entries(methods)) {
         if (!Array.isArray(mList)) continue
         for (const mName of mList) {

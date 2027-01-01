@@ -15,27 +15,32 @@ type ExternalImportFormat = 'notion' | 'obsidian' | 'logseq'
 
 async function readBoundedHandleUtf8(
     handle: fs.FileHandle,
-    maxBytes: number
+    maxBytes: number,
+    initialSizeHint: number
 ): Promise<string> {
-    const chunkBuf = Buffer.allocUnsafe(Math.min(65_536, maxBytes + 1))
-    const chunks: Buffer[] = []
+    let buf = Buffer.allocUnsafe(Math.min(Math.max(initialSizeHint + 1, 1024), maxBytes + 1))
     let totalRead = 0
     const readNext = async (): Promise<void> => {
-        const remaining = maxBytes + 1 - totalRead
-        const toRead = Math.min(chunkBuf.length, remaining)
-        const { bytesRead } = await handle.read(chunkBuf, 0, toRead, null)
+        const remaining = buf.length - totalRead
+        const { bytesRead } = await handle.read(buf, totalRead, remaining, null)
         if (bytesRead === 0) return
-        totalRead += bytesRead
-        if (totalRead > maxBytes) {
+        const nextTotal = totalRead + bytesRead
+        if (nextTotal > maxBytes) {
             throw new Error(
                 `File exceeds maximum allowed import size (${String(maxBytes)} bytes)`
             )
         }
-        chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)))
+        if (nextTotal === buf.length) {
+            const grownLen = Math.min(buf.length * 2, maxBytes + 1)
+            const nextBuf = Buffer.allocUnsafe(grownLen)
+            buf.copy(nextBuf, 0, 0, nextTotal)
+            buf = nextBuf
+        }
+        totalRead = nextTotal
         await readNext()
     }
     await readNext()
-    return Buffer.concat(chunks, totalRead).toString('utf-8').replace(/^\uFEFF/, '')
+    return buf.subarray(0, totalRead).toString('utf-8').replace(/^\uFEFF/, '')
 }
 
 async function readSingleExternalFile(
@@ -60,10 +65,6 @@ async function readSingleExternalFile(
         if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
             throw new Error(`Import file escapes source directory: ${filename}`)
         }
-        const preLstat = await fs.lstat(filepath, { bigint: true })
-        if (preLstat.isSymbolicLink() || !preLstat.isFile()) {
-            throw new Error(`Refusing to import symlink or non-regular file: ${filename}`)
-        }
         handle = await fs.open(
             filepath,
             constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
@@ -72,11 +73,11 @@ async function readSingleExternalFile(
         if (!stats.isFile()) {
             throw new Error(`Refusing to import non-regular file: ${filename}`)
         }
-        if (
-            preLstat.ino !== 0n &&
-            stats.ino !== 0n &&
-            (preLstat.dev !== stats.dev || preLstat.ino !== stats.ino)
-        ) {
+        const postLstat = await fs.lstat(filepath, { bigint: true })
+        if (postLstat.isSymbolicLink() || !postLstat.isFile()) {
+            throw new Error(`Refusing to import symlink or non-regular file: ${filename}`)
+        }
+        if (postLstat.dev !== stats.dev || postLstat.ino !== stats.ino) {
             throw new Error(`File changed during open; aborting import: ${filename}`)
         }
         if (stats.size > BigInt(MAX_IMPORT_FILE_SIZE_BYTES)) {
@@ -84,7 +85,11 @@ async function readSingleExternalFile(
                 `File exceeds maximum allowed import size (${String(MAX_IMPORT_FILE_SIZE_BYTES)} bytes)`
             )
         }
-        const content = await readBoundedHandleUtf8(handle, MAX_IMPORT_FILE_SIZE_BYTES)
+        const content = await readBoundedHandleUtf8(
+            handle,
+            MAX_IMPORT_FILE_SIZE_BYTES,
+            Number(stats.size)
+        )
         const converted = convertFile(content, filename, format)
         if (!converted.body.trim()) return { ok: true, file: null }
         return {

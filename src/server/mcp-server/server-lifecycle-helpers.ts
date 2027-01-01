@@ -97,7 +97,7 @@ export function registerConfigChangeListener(params: {
     customToolHandlerConfig: ToolHandlerConfig
 }): void {
     const { configManager, allowedIoRoots, baseConfig, customToolHandlerConfig } = params
-    configManager.on('changed', (newConfig: DynamicConfig) => {
+    configManager.on('changed', (newConfig) => {
         clearBriefingAssuranceCache()
         const isNetwork =
             params.options.transport === 'http' ||

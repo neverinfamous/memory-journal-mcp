@@ -93,7 +93,7 @@ export function hasCodemodeFullAccess(context: ResourceContext | undefined): boo
     if (!hasGetConfigMethod(rawMgr)) {
         return false
     }
-    const currentConfig: unknown = rawMgr.getConfig()
+    const currentConfig = rawMgr.getConfig()
     return isRecord(currentConfig) && currentConfig['codemodeInternalFullAccess'] === true
 }
 
@@ -107,7 +107,7 @@ export function resolveHintCodemodeAccess(context: ResourceContext | undefined):
     if (!hasGetConfigMethod(rawMgr)) {
         return true
     }
-    const currentConfig: unknown = rawMgr.getConfig()
+    const currentConfig = rawMgr.getConfig()
     return isRecord(currentConfig) && currentConfig['codemodeInternalFullAccess'] === true
 }
 

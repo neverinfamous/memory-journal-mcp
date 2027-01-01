@@ -424,7 +424,7 @@ function extractParametersImpl(inputSchema: unknown, depth: number): ParameterIn
     if (target.kind === 'intersection') {
         return extractIntersectionParameters(target.def, depth)
     }
-    const rawShape: unknown = target.schema['shape']
+    const rawShape = target.schema['shape']
     if (!isRecord(rawShape)) {
         return []
     }

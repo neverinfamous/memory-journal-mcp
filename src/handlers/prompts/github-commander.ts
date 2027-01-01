@@ -122,7 +122,7 @@ function formatPromptEntries(
         .slice(0, maxCount)
         .map(
             (
-                e: JournalEntry
+                e
             ): { id: number; type: string; timestamp: string; content: string } => ({
                 id: e.id,
                 type: sliceUntrustedInline(e.entryType, 64),

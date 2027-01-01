@@ -431,7 +431,7 @@ function buildProjectBreakdown(
     }
 
     return projRows.map((r) => {
-        let name: string | undefined = registryNameByProject.get(r.project_number)
+        let name = registryNameByProject.get(r.project_number)
 
         if (!name) {
             const url =

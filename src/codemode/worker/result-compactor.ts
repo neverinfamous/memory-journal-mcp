@@ -82,7 +82,7 @@ function compactOversizedArray(
     const maxItems = arr.length > COMPACTED_ARRAY_TRIGGER_LENGTH ? COMPACTED_ARRAY_MAX_ITEMS : arr.length
     const compactedArr: unknown[] = []
     for (let i = 0; i < maxItems; i++) {
-        const item: unknown = arr[i]
+        const item = arr[i]
         if (typeof item === 'string' && item.length > TRUNCATED_STRING_THRESHOLD_CHARS) {
             consumeCompactionBudget(budget)
             compactedArr.push(

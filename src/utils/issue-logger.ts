@@ -214,41 +214,58 @@ async function rotateIssueLogIfNeeded(logFile: string): Promise<boolean> {
 
 async function openIssueLogForAppend(
     logFile: string
-): Promise<{ fh: fsPromises.FileHandle; preStat: fs.BigIntStats | undefined } | undefined> {
+): Promise<{ fh: fsPromises.FileHandle; stat?: fs.BigIntStats } | undefined> {
     const useWin32StatPair = (fs.constants.O_NOFOLLOW ?? 0) === 0
-    let preStat: fs.BigIntStats | undefined
-    if (useWin32StatPair) {
-        const st = await fsPromises.lstat(logFile, { bigint: true }).catch((err: unknown) => {
-            if (getErrnoCode(err) === 'ENOENT') return undefined
+    if (!useWin32StatPair) {
+        const noFollowNonBlock = (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
+        try {
+            const fh = await fsPromises.open(
+                logFile,
+                fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | noFollowNonBlock,
+                0o600
+            )
+            return { fh }
+        } catch (err: unknown) {
+            const errCode = getErrnoCode(err)
+            if (errCode === 'ELOOP' || errCode === 'ENXIO') return undefined
             throw err
-        })
-        if (st !== undefined && (st.isSymbolicLink() || !st.isFile())) return undefined
-        preStat = st
+        }
     }
-    const noFollowNonBlock = (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
-    const openFlags =
-        useWin32StatPair && preStat === undefined
-            ? fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL
-            : useWin32StatPair && preStat !== undefined
-              ? fs.constants.O_WRONLY | fs.constants.O_APPEND
-              : fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | noFollowNonBlock
     try {
-        return { fh: await fsPromises.open(logFile, openFlags, 0o600), preStat }
+        const fh = await fsPromises.open(
+            logFile,
+            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+            0o600
+        )
+        return { fh }
     } catch (err: unknown) {
         const errCode = getErrnoCode(err)
         if (errCode === 'ELOOP' || errCode === 'ENXIO') return undefined
-        if (useWin32StatPair && preStat === undefined && errCode === 'EEXIST') {
-            // Retry once via the existing-file stat-pair path if created between lstat and open.
-            const retryStat = await fsPromises.lstat(logFile, { bigint: true })
-            if (retryStat.isSymbolicLink() || !retryStat.isFile()) return undefined
-            const fh = await fsPromises.open(
-                logFile,
-                fs.constants.O_WRONLY | fs.constants.O_APPEND,
-                0o600
-            )
-            return { fh, preStat: retryStat }
+        if (errCode !== 'EEXIST') throw err
+        // Open existing file first, then verify via fstat + post-open lstat dev/ino match.
+        const fh = await fsPromises.open(
+            logFile,
+            fs.constants.O_WRONLY | fs.constants.O_APPEND,
+            0o600
+        )
+        try {
+            const fhStat = await fh.stat({ bigint: true })
+            const postLstat = await fsPromises.lstat(logFile, { bigint: true })
+            if (
+                !fhStat.isFile() ||
+                postLstat.isSymbolicLink() ||
+                !postLstat.isFile() ||
+                postLstat.dev !== fhStat.dev ||
+                postLstat.ino !== fhStat.ino
+            ) {
+                await fh.close().catch(() => undefined)
+                return undefined
+            }
+            return { fh, stat: fhStat }
+        } catch (verifyErr: unknown) {
+            await fh.close().catch(() => undefined)
+            throw verifyErr
         }
-        throw err
     }
 }
 
@@ -270,13 +287,10 @@ async function drainIssueQueue(): Promise<void> {
         if (!(await rotateIssueLogIfNeeded(logFile))) return
         const opened = await openIssueLogForAppend(logFile)
         if (opened === undefined) return
-        const { fh, preStat } = opened
+        const { fh } = opened
         try {
-            const fhStat = await fh.stat({ bigint: true })
+            const fhStat = opened.stat ?? (await fh.stat({ bigint: true }))
             if (!fhStat.isFile()) return
-            if (preStat !== undefined && (preStat.dev !== fhStat.dev || preStat.ino !== fhStat.ino)) {
-                return
-            }
             if (process.platform !== 'win32' && (Number(fhStat.mode) & 0o777) !== 0o600) {
                 await fh.chmod(0o600).catch(() => undefined)
             }

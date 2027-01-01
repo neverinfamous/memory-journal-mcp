@@ -281,7 +281,7 @@ export function attachResourceQueryHandler(server: McpServer, runtime?: ServerRu
     if (originalHandler === undefined) return
 
     wrappedResourceServers.add(rawServer)
-    requestHandlers.set('resources/read', (request: unknown, extra: unknown) => {
+    requestHandlers.set('resources/read', (request, extra) => {
         if (!isPlainRecord(request) || !isPlainRecord(request['params'])) {
             enforceAccessBoundary('resources/read', 'protocol', undefined, runtime?.auditLogger)
             return originalHandler(request, extra)

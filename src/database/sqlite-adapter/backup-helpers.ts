@@ -67,7 +67,7 @@ export function assertWalCheckpointComplete(
     try {
         let firstRow: unknown
         if (typeof ctx.getNativeDb === 'function') {
-            const ckpt: unknown = ctx.getNativeDb().pragma('wal_checkpoint(TRUNCATE)')
+            const ckpt = ctx.getNativeDb().pragma('wal_checkpoint(TRUNCATE)')
             firstRow = Array.isArray(ckpt) ? ckpt[0] : undefined
         } else {
             const results = ctx.exec('PRAGMA wal_checkpoint(TRUNCATE)')

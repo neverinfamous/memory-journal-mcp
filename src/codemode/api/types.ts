@@ -281,7 +281,7 @@ export async function recordProjectInitEntry(
         }
     }
     try {
-        const res: unknown = await createEntryFn({
+        const res = await createEntryFn({
             entryType: 'project_decision',
             significanceType: 'architecture',
             content: `Initialized project ${name}`,
@@ -380,7 +380,7 @@ export function createGetProjectFn(
  * runtime mutations propagate via config, never via process.env.
  */
 export function parseProjectRegistry(source?: unknown): unknown[] | undefined {
-    let parsed: unknown = source
+    let parsed = source
     if (source === undefined || typeof source === 'string') {
         const raw = typeof source === 'string' ? source : process.env['PROJECT_REGISTRY']
         if (raw === undefined || raw.trim() === '') return undefined

@@ -182,7 +182,7 @@ const PROJECT_LIST_PROPS = new Set([
     'list', 'listProjects', 'list_projects', 'getAll', 'all', 'getProjects', 'get_projects',
 ])
 
-const DISABLED_PROJECT_PROP_MAP: Record<string, string> = createNullProtoRecord<string>({
+const DISABLED_PROJECT_PROP_MAP = createNullProtoRecord<string>({
     get: 'get_project',
     getProject: 'get_project',
     get_project: 'get_project',

@@ -91,7 +91,7 @@ export function replaceOutsideNonCode(
     replacer: (match: string, ...captures: string[]) => string,
     prebuiltSpans?: readonly NonCodeSpan[] | (() => readonly NonCodeSpan[])
 ): string {
-    let spans: readonly NonCodeSpan[] | undefined =
+    let spans =
         typeof prebuiltSpans === 'function' ? undefined : prebuiltSpans
     return src.replace(regex, (...args: unknown[]) => {
         const match = typeof args[0] === 'string' ? args[0] : ''
@@ -122,11 +122,11 @@ export function rewriteContextJsonParseCalls(src: string): string {
     executionCode = replaceOutsideNonCode(
         executionCode,
         /\bJSON\.parse\s*\(\s*(context\s*(?:\|\||\?\?)\s*['"][^'"\n]{0,500}['"])\s*\)/g,
-        (_m: string, expr: string): string => `(typeof context === "string" && context !== "" ? JSON.parse(context) : context !== undefined && context !== null && typeof context === "object" ? context : JSON.parse(${expr}))`
+        (_m, expr: string): string => `(typeof context === "string" && context !== "" ? JSON.parse(context) : context !== undefined && context !== null && typeof context === "object" ? context : JSON.parse(${expr}))`
     )
     return replaceOutsideNonCode(
         executionCode,
         /\bJSON\.parse\s*\(\s*(context\.[a-zA-Z0-9_$]+)\s*\)/g,
-        (_m: string, prop: string): string => `(typeof ${prop} === "string" ? JSON.parse(${prop}) : ${prop})`
+        (_m, prop: string): string => `(typeof ${prop} === "string" ? JSON.parse(${prop}) : ${prop})`
     )
 }

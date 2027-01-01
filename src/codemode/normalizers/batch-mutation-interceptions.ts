@@ -173,7 +173,7 @@ function normalizeBatchDeleteArgs(
         }
         if (Array.isArray(obj['entry_ids'])) {
             obj['entry_ids'] = (obj['entry_ids'] as unknown[]).map(
-                (item: unknown): unknown => parseNumericBatchId(item) ?? item
+                (item): unknown => parseNumericBatchId(item) ?? item
             )
         }
         args[0] = obj

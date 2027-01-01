@@ -58,7 +58,7 @@ export function safeString(val: unknown): string {
  * Maps hallucinated parameter names to their canonical equivalents.
  * Only applied when the canonical name is not already present.
  */
-export const PARAM_ALIASES: Record<string, string> = createNullProtoRecord<string>({
+export const PARAM_ALIASES = createNullProtoRecord<string>({
     text: 'content',
     body: 'content',
     note: 'content',
@@ -108,7 +108,7 @@ export const PARAM_ALIASES: Record<string, string> = createNullProtoRecord<strin
  * [INVARIANT] Single source of truth for Code Mode entry-type aliasing (`key-normalizer`,
  * `key-normalizer-postprocess`, `entry-mutation-synthesis`, and `generic-interceptions-fastpath`).
  */
-export const ENTRY_TYPE_ALIASES: Record<string, string> = createNullProtoRecord<string>({
+export const ENTRY_TYPE_ALIASES = createNullProtoRecord<string>({
     'session-summary': 'retrospective',
     'session_summary': 'retrospective',
     'team-session-summary': 'retrospective',

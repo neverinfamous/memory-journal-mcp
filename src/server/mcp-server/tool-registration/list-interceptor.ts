@@ -24,7 +24,7 @@ export function attachListToolsInterceptor(
         return
     }
 
-    requestHandlers.set('tools/list', async (request: unknown, extra: unknown) => {
+    requestHandlers.set('tools/list', async (request, extra) => {
         enforceAccessBoundary('tools/list', 'protocol', undefined, auditLogger)
 
         const currentConfig = configManager.getConfig()
@@ -57,7 +57,7 @@ export function attachReadScopeListInterceptors(
     for (const method of READ_SCOPED_LIST_METHODS) {
         const originalHandler = requestHandlers.get(method)
         if (originalHandler === undefined) continue
-        requestHandlers.set(method, async (request: unknown, extra: unknown) => {
+        requestHandlers.set(method, async (request, extra) => {
             enforceAccessBoundary(method, 'protocol', undefined, auditLogger)
             return await originalHandler(request, extra)
         })

@@ -385,7 +385,7 @@ export function getEntriesByIdsWithImportance(
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
     const validIds = Array.from(entriesMap.keys())
-    let concreteWs: string | undefined = scopeId !== '*' ? scopeId : undefined
+    let concreteWs = scopeId !== '*' ? scopeId : undefined
     if (workspaceId === undefined) {
         const firstEntry = entriesMap.values().next().value
         const firstWs = firstEntry?.workspaceId

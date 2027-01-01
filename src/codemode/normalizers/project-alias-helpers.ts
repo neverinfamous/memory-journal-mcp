@@ -406,7 +406,8 @@ export function resolveCreateEntryProjectContext(obj: Record<string, unknown>): 
             Reflect.deleteProperty(obj, 'project_number')
             const aliasRes = applyProjectNameAlias(cleaned, obj)
             if (aliasRes === 'applied') {
-                projNum = typeof obj['project_number'] === 'number' ? obj['project_number'] : undefined
+                const appliedVal: unknown = Object.getOwnPropertyDescriptor(obj, 'project_number')?.value
+                projNum = typeof appliedVal === 'number' ? appliedVal : undefined
             } else if (typeof aliasRes === 'object') {
                 throw new ValidationError(aliasRes.conflict)
             } else {

@@ -335,7 +335,7 @@ export function createIsolatedNestedRunner(
         )
         const nestedContext = buildVmContext(vmOpts)
         try {
-            const rawResult: unknown = await raceWithSandboxTimeout<unknown>(
+            const rawResult = await raceWithSandboxTimeout<unknown>(
                 Promise.resolve(
                     getOrCompileVmScript(wrapped).runInContext(nestedContext, {
                         timeout: Math.max(1, Math.ceil(nextTimeout)),

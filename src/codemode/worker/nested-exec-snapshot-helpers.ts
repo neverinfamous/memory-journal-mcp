@@ -197,7 +197,7 @@ function snapshotUntrustedValue(
         budget.remaining -= Math.max(1, len)
         active.add(val)
         try {
-            const out: unknown[] = new Array<unknown>(len)
+            const out = new Array<unknown>(len)
             for (let i = 0; i < len; i++) {
                 out[i] = snapshotUntrustedValue(val[i], depth + 1, budget, active)
             }

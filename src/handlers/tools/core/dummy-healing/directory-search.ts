@@ -152,18 +152,18 @@ export async function searchSingleFileAsync(
     }
     let handle: fs.promises.FileHandle | undefined
     try {
-        const preStat = await fs.promises.lstat(filePath, { bigint: true })
-        if (preStat.isSymbolicLink() || !preStat.isFile()) return results
         handle = await fs.promises.open(
             filePath,
-            fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
+            fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
         )
         const stat = await handle.stat({ bigint: true })
+        if (!stat.isFile() || stat.size > BigInt(MAX_GREP_FILE_BYTES)) return results
+        const postLstat = await fs.promises.lstat(filePath, { bigint: true })
         if (
-            stat.isFile() &&
-            stat.dev === preStat.dev &&
-            stat.ino === preStat.ino &&
-            stat.size <= BigInt(MAX_GREP_FILE_BYTES)
+            !postLstat.isSymbolicLink() &&
+            postLstat.isFile() &&
+            stat.dev === postLstat.dev &&
+            stat.ino === postLstat.ino
         ) {
             const buf = await readAllBytesBounded(
                 handle,
@@ -180,7 +180,7 @@ export async function searchSingleFileAsync(
     return results
 }
 
-// [BOUNDARY] Enforces lstat -> open(O_NOFOLLOW) -> handle.stat dev/ino match and MAX_GREP_FILE_BYTES + 1 over-read cap against symlink swaps and concurrent growth.
+// [BOUNDARY] Enforces open(O_NOFOLLOW | O_NONBLOCK) -> handle.stat + post-open lstat dev/ino match and MAX_GREP_FILE_BYTES + 1 over-read cap against symlink swaps and concurrent growth.
 async function readAndScanFileAsync(
     fullPath: string,
     matcher: RegExp,
@@ -190,18 +190,18 @@ async function readAndScanFileAsync(
 ): Promise<void> {
     let handle: fs.promises.FileHandle | undefined
     try {
-        const preStat = await fs.promises.lstat(fullPath, { bigint: true })
-        if (preStat.isSymbolicLink() || !preStat.isFile()) return
         handle = await fs.promises.open(
             fullPath,
-            fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
+            fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
         )
         const stat = await handle.stat({ bigint: true })
+        if (!stat.isFile() || stat.size > BigInt(MAX_GREP_FILE_BYTES)) return
+        const postLstat = await fs.promises.lstat(fullPath, { bigint: true })
         if (
-            stat.isFile() &&
-            stat.dev === preStat.dev &&
-            stat.ino === preStat.ino &&
-            stat.size <= BigInt(MAX_GREP_FILE_BYTES)
+            !postLstat.isSymbolicLink() &&
+            postLstat.isFile() &&
+            stat.dev === postLstat.dev &&
+            stat.ino === postLstat.ino
         ) {
             const buf = await readAllBytesBounded(
                 handle,

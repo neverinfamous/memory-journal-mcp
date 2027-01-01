@@ -21,7 +21,7 @@ import { isSafeLastModifiedTimestamp } from './team.js'
 import type { enrichCommits } from '../../github/commit-references/index.js'
 
 function fenceTimestamp(value: string): string {
-    if (typeof value !== 'string') return value
+    if (typeof value !== 'string') return ''
     return isSafeLastModifiedTimestamp(value) ? value : fenceUntrustedInline(value)
 }
 

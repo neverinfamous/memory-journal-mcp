@@ -360,7 +360,7 @@ export function resolveTopLevelScopeAliases(
     const nameRes = resolveNonConflictingStringAlias(rec, nameKeys, "'project_name'")
     if ('errorResponse' in nameRes) return nameRes
 
-    let projectInput: number | string | undefined = numDefined[0]?.raw
+    let projectInput = numDefined[0]?.raw
     if (nameRes.value !== undefined) {
         const resolvedKey = findCanonicalRegistryKey(nameRes.value, effectiveRegistry)
         if (wsRes.value !== undefined && wsRes.value !== '*' && resolvedKey !== undefined) {

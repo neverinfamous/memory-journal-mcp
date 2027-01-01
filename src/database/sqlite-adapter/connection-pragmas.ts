@@ -211,7 +211,7 @@ export function runOptimizeAndCheckpointBeforeClose(db: Database): void {
         })
     }
     try {
-        const rows: unknown = db.pragma('wal_checkpoint(TRUNCATE)')
+        const rows = db.pragma('wal_checkpoint(TRUNCATE)')
         const first: unknown = Array.isArray(rows) ? rows[0] : undefined
         const busy =
             typeof first === 'object' && first !== null && 'busy' in first && typeof first.busy === 'number'

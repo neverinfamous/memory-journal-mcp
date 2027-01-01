@@ -28,7 +28,7 @@ export class MembersManager {
     ): number | null {
         if (typeof nativeDb.pragma !== 'function') return null
         try {
-            const dv: unknown = nativeDb.pragma('data_version', { simple: true })
+            const dv = nativeDb.pragma('data_version', { simple: true })
             return typeof dv === 'number' && Number.isSafeInteger(dv) ? dv : null
         } catch (error: unknown) {
             logger.debug('PRAGMA data_version unavailable; falling back to uncached RBAC check', {

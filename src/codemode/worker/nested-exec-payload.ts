@@ -287,7 +287,7 @@ export function extractNestedMaxResultSize(
     let requested = directArg ?? kbArg
     if (requested === undefined) {
         const nestedCtxRaw = argRec['context']
-        let nestedCtx: Record<string, unknown> | undefined = preParsedContext
+        let nestedCtx = preParsedContext
         if (nestedCtx === undefined) {
             if (isRecord(nestedCtxRaw)) {
                 nestedCtx = nestedCtxRaw

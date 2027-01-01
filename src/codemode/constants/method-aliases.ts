@@ -41,7 +41,7 @@ const SHARED_PROJECT_ALIASES: Record<string, string> = nullProtoRecord(
     )
 )
 
-const SHARED_HEALTH_ALIASES: Record<string, string> = mapToTarget(
+const SHARED_HEALTH_ALIASES = mapToTarget(
     [
         'serverInfo', 'server_info', 'serverHealth', 'server_health', 'health', 'status',
         'adapters', 'list_adapters', 'listAdapters', 'get_adapters', 'getAdapters',

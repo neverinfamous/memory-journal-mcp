@@ -211,7 +211,7 @@ export async function isModelCachedOnDiskAsync(cacheDir: string, modelName: stri
         ])
         return onnxOk && configOk
     } catch (err: unknown) {
-        const code: unknown =
+        const code =
             typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined
         if (code !== 'ENOENT') {
             logger.debug('Failed to check whether embedding model is cached on disk', {

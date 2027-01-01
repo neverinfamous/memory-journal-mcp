@@ -53,7 +53,7 @@ function readBytesBoundedSync(fd: number, expectedSize: number, maxBytes: number
         : Buffer.concat([base.subarray(0, offset), ...extraChunks])
 }
 
-// [BOUNDARY] Enforces lstatSync -> openSync(O_NOFOLLOW) -> fstatSync dev/ino match and maxGrepFileBytes + 1 over-read cap against symlink swaps and concurrent growth.
+// [BOUNDARY] Enforces openSync(O_NOFOLLOW | O_NONBLOCK) -> fstatSync + post-open lstatSync dev/ino match and maxGrepFileBytes + 1 over-read cap against symlink swaps and concurrent growth.
 function readAndScanFileSync(
     fullPath: string,
     matcher: RegExp,
@@ -64,15 +64,20 @@ function readAndScanFileSync(
 ): void {
     let fd: number | undefined
     try {
-        const preStat = fs.lstatSync(fullPath, { bigint: true })
-        if (preStat.isSymbolicLink() || !preStat.isFile()) return
-        fd = fs.openSync(fullPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
+        fd = fs.openSync(
+            fullPath,
+            fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
+        )
         const stat = fs.fstatSync(fd, { bigint: true })
+        if (!stat.isFile() || stat.size > BigInt(deps.maxGrepFileBytes)) {
+            return
+        }
+        const postLstat = fs.lstatSync(fullPath, { bigint: true })
         if (
-            !stat.isFile() ||
-            stat.dev !== preStat.dev ||
-            stat.ino !== preStat.ino ||
-            stat.size > BigInt(deps.maxGrepFileBytes)
+            postLstat.isSymbolicLink() ||
+            !postLstat.isFile() ||
+            stat.dev !== postLstat.dev ||
+            stat.ino !== postLstat.ino
         ) {
             return
         }

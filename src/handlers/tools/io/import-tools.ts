@@ -68,19 +68,24 @@ async function readSingleExternalFile(
     try {
         const filepath = path.join(input.source_dir, filename)
         await assertSafeChildFileAsync(input.source_dir, filename, filepath)
-        const preStat = await fs.lstat(filepath, { bigint: true })
-        if (preStat.isSymbolicLink() || !preStat.isFile()) {
-            throw new Error(`Refusing to import non-regular file: ${filename}`)
-        }
         handle = await fs.open(filepath, openFlags)
         const stats = await handle.stat({ bigint: true })
-        if (!stats.isFile() || stats.dev !== preStat.dev || stats.ino !== preStat.ino) {
-            throw new Error(`Refusing to import file swapped during open: ${filename}`)
+        if (!stats.isFile()) {
+            throw new Error(`Refusing to import non-regular file: ${filename}`)
         }
         if (stats.size > BigInt(MAX_IMPORT_FILE_BYTES)) {
             throw new Error(
                 `File exceeds maximum size limit of ${String(MAX_IMPORT_FILE_BYTES / (1024 * 1024))}MB (${String(stats.size)} bytes)`
             )
+        }
+        const postLstat = await fs.lstat(filepath, { bigint: true })
+        if (
+            postLstat.isSymbolicLink() ||
+            !postLstat.isFile() ||
+            stats.dev !== postLstat.dev ||
+            stats.ino !== postLstat.ino
+        ) {
+            throw new Error(`Refusing to import symlink or file swapped during open: ${filename}`)
         }
         const content = await readBoundedHandleUtf8(handle, MAX_IMPORT_FILE_BYTES, Number(stats.size))
         const converted = convertFile(content, filename, input.source_format, input.default_entry_type)
@@ -181,7 +186,7 @@ async function readAndConvertExternalFiles(
     }
     allMdFiles.sort(FILENAME_COLLATOR.compare)
     const mdFiles = allMdFiles.slice(0, input.limit)
-    const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)
+    const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
     return await readExternalFileChunks(
         fs,
         path,

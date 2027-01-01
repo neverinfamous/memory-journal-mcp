@@ -32,7 +32,7 @@ export function healTagListField(obj: Record<string, unknown>, fieldKey: string)
     if (fieldKey in obj && typeof obj[fieldKey] === 'string') {
         obj[fieldKey] = obj[fieldKey]
             .split(',')
-            .map((t: string) => t.trim())
+            .map((t) => t.trim())
             .filter(Boolean)
         modified = true
     }

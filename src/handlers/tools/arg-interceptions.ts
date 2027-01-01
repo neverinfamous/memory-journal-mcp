@@ -344,7 +344,7 @@ export function wrapToolHandlerWithInterceptors(
         metricsInstance !== undefined
             ? wrapWithMetrics(
                   toolName,
-                  (args: Record<string, unknown>) => innerHandler(args),
+                  (args) => innerHandler(args),
                   metricsInstance
               )
             : innerHandler
@@ -392,7 +392,7 @@ function extendSchemaWithUseTestDb(rawSchema: unknown): unknown {
     } else if (rawSchema instanceof z.ZodPipe && rawSchema.in instanceof z.ZodObject) {
         const extendedIn: z.ZodType = rawSchema.in.extend(USE_TEST_DB_EXTEND_SHAPE)
         const origOut = rawSchema.out
-        const preserveTestDbOut = z.unknown().transform((val: unknown, ctx) => {
+        const preserveTestDbOut = z.unknown().transform((val, ctx) => {
             const hasTestDb = isRecord(val) && Object.hasOwn(val, 'use_test_db')
             const testDbVal: unknown = hasTestDb ? val['use_test_db'] : undefined
             const parsed = z.safeParse(origOut, val)

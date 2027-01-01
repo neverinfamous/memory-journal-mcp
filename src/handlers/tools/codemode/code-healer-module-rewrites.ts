@@ -224,7 +224,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
                 replaceOutsideNonCode(
                     executionCode,
                     /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
-                    (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'dynamic import'),
+                    (_m, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'dynamic import'),
                     getSpans
                 )
             )
@@ -242,7 +242,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
                 replaceOutsideNonCode(
                     executionCode,
                     /import\s+(\{[^}\n]{0,300}\}|\*\s+as\s+[\w$]+|[\w$]+)\s+from\s+['"]([^'"\n]{1,300})['"]\s*;?/g,
-                    (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'import'),
+                    (_m, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'import'),
                     getSpans
                 )
             )
@@ -253,7 +253,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
             replaceOutsideNonCode(
                 executionCode,
                 /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*require\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
-                (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'require'),
+                (_m, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'require'),
                 getSpans
             )
         )

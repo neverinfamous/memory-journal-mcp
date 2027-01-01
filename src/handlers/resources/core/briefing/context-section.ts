@@ -423,7 +423,7 @@ export function buildJournalContext(
     )
     const sessionSummaries =
         finalSummaryEntries.length > 0 ? formatSummaryEntries(finalSummaryEntries) : undefined
-    const summaryIds = new Set(finalSummaryEntries.map((e: JournalEntry) => e.id))
+    const summaryIds = new Set(finalSummaryEntries.map((e) => e.id))
     const { rawRecentEntries, dedupedRecent } = selectRecentWithBackfill(
         context,
         config,
@@ -434,7 +434,7 @@ export function buildJournalContext(
         filterImportant
     )
 
-    const latestEntries = dedupedRecent.map((e: JournalEntry) => ({
+    const latestEntries = dedupedRecent.map((e) => ({
         id: e.id,
         timestamp: e.timestamp,
         type: e.entryType,

@@ -22,8 +22,9 @@ overrides:
   tmp: "^0.2.5"
   vite: "^8.4.1"
   esbuild: "0.28.2"
-  minimatch: ">=11.0.1"
+  minimatch: ">=11.0.33"
 
 minimumReleaseAgeExclude:
   - '@hono/node-server@2.1.13'
   - 'hono@5.0.3'
+  - minimatch@11.0.33

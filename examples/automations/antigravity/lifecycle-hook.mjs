@@ -266,25 +266,33 @@ function handlePostToolUse(event) {
   try {
     const resolved = path.resolve(logPath.trim());
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
-    const preLstat = fs.lstatSync(resolved, { bigint: true, throwIfNoEntry: false });
-    if (preLstat !== undefined && (preLstat.isSymbolicLink() || !preLstat.isFile())) {
-      return {};
-    }
     const baseFlags =
       fs.constants.O_WRONLY |
       fs.constants.O_APPEND |
-      (fs.constants.O_NOFOLLOW ?? 0);
-    const flags =
-      preLstat === undefined
-        ? baseFlags | fs.constants.O_CREAT | fs.constants.O_EXCL
-        : baseFlags;
-    fd = fs.openSync(resolved, flags, 0o600);
+      (fs.constants.O_NOFOLLOW ?? 0) |
+      (fs.constants.O_NONBLOCK ?? 0);
+    let created = false;
+    try {
+      fd = fs.openSync(resolved, baseFlags | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+      created = true;
+    } catch (openErr) {
+      if (openErr?.code !== 'EEXIST') throw openErr;
+      fd = fs.openSync(resolved, baseFlags, 0o600);
+    }
     const postStat = fs.fstatSync(fd, { bigint: true });
-    if (
-      !postStat.isFile() ||
-      (preLstat !== undefined && (postStat.dev !== preLstat.dev || postStat.ino !== preLstat.ino))
-    ) {
+    if (!postStat.isFile()) {
       return {};
+    }
+    if (!created) {
+      const postLstat = fs.lstatSync(resolved, { bigint: true });
+      if (
+        postLstat.isSymbolicLink() ||
+        !postLstat.isFile() ||
+        postStat.dev !== postLstat.dev ||
+        postStat.ino !== postLstat.ino
+      ) {
+        return {};
+      }
     }
     if (process.platform !== 'win32') {
       fs.fchmodSync(fd, 0o600);

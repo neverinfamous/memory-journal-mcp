@@ -16,7 +16,7 @@ import {
     READONLY_MUTATION_TRAPS,
 } from './result-proxy-aliases.js'
 
-export const DB_TO_JOURNAL: Record<string, [string, string]> = createNullProtoRecord<[string, string]>({
+export const DB_TO_JOURNAL = createNullProtoRecord<[string, string]>({
     count: ['analytics', 'getStatistics'],
     analyze: ['analytics', 'getStatistics'],
     exists: ['core', 'getEntryById'],

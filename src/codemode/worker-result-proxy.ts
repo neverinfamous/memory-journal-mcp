@@ -449,7 +449,7 @@ export function wrapResult(result: unknown): unknown {
 
     // [INVARIANT] Shallow-clone frozen/sealed targets so ES Proxy `get` invariants do not throw TypeError on wrapped nested objects;
     // RAW_TARGET_BY_PROXY still maps back to the original `result`.
-    const targetObj: object = !Object.isExtensible(result)
+    const targetObj = !Object.isExtensible(result)
         ? cloneNonExtensibleTarget(result)
         : result
 

@@ -68,7 +68,7 @@ export async function handleCreateEntry(
     }
 
     const healed = healAgentHallucinations(preArgs)
-    const args: Record<string, unknown> = isRecord(healed) ? healed : preArgs
+    const args = isRecord(healed) ? healed : preArgs
 
     if (context !== undefined) {
         const createTool = findCachedOrFallbackTool(context, 'create_entry', getCoreTools)

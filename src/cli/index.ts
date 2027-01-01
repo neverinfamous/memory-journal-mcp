@@ -272,7 +272,7 @@ sessionCmd.action(
 )
 
 // [INVARIANT] normalizeCliArgv must run after subcommand registration; the commit action closure reads the reassigned normalizedArgv to forward raw flags verbatim.
-let normalizedArgv: string[] = process.argv
+let normalizedArgv = process.argv
 program
     .command('commit [args...]')
     .description('Stage files, enforce commit safety/trailers, and optionally record a Memory Journal entry')

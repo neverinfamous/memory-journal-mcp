@@ -74,16 +74,7 @@ export function assertJsonMaxDepth(raw: string, maxDepth: number = MAX_STDIN_JSO
 const SQLITE_PLAIN_HEADER = Buffer.from('SQLite format 3\0', 'utf-8')
 
 function isEncryptedSqliteFile(dbPath: string): boolean {
-    let preStat: fs.BigIntStats
-    try {
-        preStat = fs.lstatSync(dbPath, { bigint: true })
-    } catch {
-        return false
-    }
-    if (preStat.isSymbolicLink() || !preStat.isFile()) {
-        return false
-    }
-    // [INVARIANT] O_NONBLOCK prevents openSync from blocking if a FIFO is swapped in between lstatSync and openSync before fstatSync verifies isFile().
+    // [INVARIANT] Open-first with O_NOFOLLOW | O_NONBLOCK prevents FIFO blocking and TOCTOU; post-open fstatSync + lstatSync dev/ino match blocks symlink swaps.
     const flags =
         fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
     let fd: number
@@ -97,7 +88,13 @@ function isEncryptedSqliteFile(dbPath: string): boolean {
         if (!postStat.isFile()) {
             return false
         }
-        if (postStat.dev !== preStat.dev || postStat.ino !== preStat.ino) {
+        const postLstat = fs.lstatSync(dbPath, { bigint: true })
+        if (
+            postLstat.isSymbolicLink() ||
+            !postLstat.isFile() ||
+            postStat.dev !== postLstat.dev ||
+            postStat.ino !== postLstat.ino
+        ) {
             return false
         }
         const header = Buffer.alloc(16)

@@ -309,7 +309,7 @@ export const TAG_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
 /**
  * Common hallucinated tags -> canonical tags
  */
-export const TAG_ALIASES: Record<string, string> = createNullProtoRecord<string>({
+export const TAG_ALIASES = createNullProtoRecord<string>({
     'session_summary': 'session-summary',
     'team_session_summary': 'session-summary',
     'team-session-summary': 'session-summary',

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { ToolContext, ToolDefinition } from '../../../types/index.js'
 import { PermissionError, ResourceNotFoundError, ValidationError } from '../../../types/errors.js'
@@ -29,17 +28,24 @@ const CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
 const MAX_FEEDBACK_BATCH_IDS = 50
 const MAX_FEEDBACK_REASON_CHARS = 500
 
+const FNV64_OFFSET_BASIS = 0xcbf29ce484222325n
+const FNV64_PRIME = 0x100000001b3n
+const FNV64_MASK = 0xffffffffffffffffn
+
 /**
- * [INTENT] Compute a deterministic, zero-memory 16-hex recall correlation ID from
- * `(workspaceId, normalizedQuery, effectiveMode)` so `record_search_feedback` works across
+ * [INTENT] Compute a deterministic, zero-memory 16-hex recall correlation ID (64-bit FNV-1a)
+ * from `(workspaceId, normalizedQuery, effectiveMode)` so `record_search_feedback` works across
  * stateless HTTP (`--stateless`) and multi-instance deployments.
  */
 export function computeStatelessQueryId(wsId: string, query: string, mode: string): string {
     const normalizedQuery = query.trim().replace(/\s+/g, ' ').toLowerCase()
-    return createHash('sha256')
-        .update(`${wsId}\0${normalizedQuery}\0${mode}`)
-        .digest('hex')
-        .slice(0, 16)
+    const bytes = Buffer.from(`${wsId}\0${normalizedQuery}\0${mode}`, 'utf8')
+    let hash = FNV64_OFFSET_BASIS
+    for (const byte of bytes) {
+        hash ^= BigInt(byte)
+        hash = (hash * FNV64_PRIME) & FNV64_MASK
+    }
+    return hash.toString(16).padStart(16, '0')
 }
 
 function preprocessRecordSearchFeedback(val: unknown): unknown {

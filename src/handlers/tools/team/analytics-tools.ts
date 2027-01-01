@@ -135,7 +135,7 @@ function executeTeamGetCrossProjectInsights(
             sum + (typeof p['entry_count'] === 'number' ? p['entry_count'] : 0),
         0
     )
-    const distribution = insights.projects.slice(0, 5).map((p: Record<string, unknown>) => {
+    const distribution = insights.projects.slice(0, 5).map((p) => {
         const entryCount = typeof p['entry_count'] === 'number' ? p['entry_count'] : 0
         return {
             project_number: typeof p['project_number'] === 'number' ? p['project_number'] : 0,

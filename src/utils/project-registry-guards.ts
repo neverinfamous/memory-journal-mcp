@@ -244,7 +244,7 @@ export function computeFilteredRegistryEntries<T extends object>(
             keptAll = false
             continue
         }
-        const rawPath: unknown = 'path' in val ? val.path : undefined
+        const rawPath = 'path' in val ? val.path : undefined
         if (rawPath !== undefined && typeof rawPath !== 'string') {
             keptAll = false
             continue

@@ -129,7 +129,7 @@ function isAllowedTrigger(name: string, tblName: string, sql: string): boolean {
  */
 export function assertSafeBackupSchemaPreIntegrity(tempDb: Database): { hasVecTable: boolean } {
     tempDb.pragma('trusted_schema = OFF')
-    const rawTableList: unknown = tempDb.pragma('table_list')
+    const rawTableList = tempDb.pragma('table_list')
     const virtualTableNames = new Set<string>()
     if (Array.isArray(rawTableList)) {
         for (const entry of rawTableList) {
@@ -180,7 +180,7 @@ export function assertSafeBackupSchemaPreIntegrity(tempDb: Database): { hasVecTa
 
 /** Ensures the restored database contains the canonical regular `memory_journal` table. */
 export function assertHasMemoryJournalTable(tempDb: Database): void {
-    const rawTableInfo: unknown = tempDb.pragma("table_list('memory_journal')")
+    const rawTableInfo = tempDb.pragma("table_list('memory_journal')")
     const tableInfo = Array.isArray(rawTableInfo)
         ? rawTableInfo.find(
               (row): row is Record<string, unknown> =>
@@ -311,7 +311,7 @@ export async function assertIncomingBackupIntact(backupPath: string): Promise<vo
             }
 
             const tempStmt = tempDb.prepare('PRAGMA integrity_check')
-            const result: unknown = tempStmt.get()
+            const result = tempStmt.get()
             const integrityResult: unknown =
                 typeof result === 'object' && result !== null
                     ? Object.values(result)[0]
@@ -319,7 +319,7 @@ export async function assertIncomingBackupIntact(backupPath: string): Promise<vo
             if (integrityResult !== 'ok') {
                 throw new Error(`Integrity check failed: ${String(integrityResult)}`)
             }
-            const foreignKeyRows: unknown = tempDb.pragma('foreign_key_check')
+            const foreignKeyRows = tempDb.pragma('foreign_key_check')
             if (Array.isArray(foreignKeyRows) && foreignKeyRows.length > 0) {
                 throw new Error(
                     `Foreign key check failed: ${String(foreignKeyRows.length)} violation(s)`

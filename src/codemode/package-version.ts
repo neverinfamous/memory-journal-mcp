@@ -4,7 +4,7 @@
  */
 declare const __MJ_PACKAGE_VERSION__: string | undefined
 
-export const PACKAGE_VERSION: string =
+export const PACKAGE_VERSION =
     typeof __MJ_PACKAGE_VERSION__ === 'string' && __MJ_PACKAGE_VERSION__ !== ''
         ? __MJ_PACKAGE_VERSION__
         : '10.4.2'

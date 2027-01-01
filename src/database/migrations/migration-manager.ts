@@ -115,7 +115,7 @@ export const MigrationManager = {
      */
     runMigrations(db: Database, isTeam = false): void {
         const expectedUserVersion = getExpectedUserVersion(isTeam)
-        const rawInitial: unknown = db.pragma('user_version', { simple: true })
+        const rawInitial = db.pragma('user_version', { simple: true })
         const initialUserVersion =
             typeof rawInitial === 'number' && Number.isSafeInteger(rawInitial) ? rawInitial : 0
         // [INVARIANT] Non-team open accepts team-bit-set user_version; tableExists guards wiped DBs; LSB stays monotonic.
@@ -158,7 +158,7 @@ export const MigrationManager = {
             }
 
             if (expectedUserVersion > 0 && tableExists(db, 'memory_journal')) {
-                const rawCurrent: unknown = db.pragma('user_version', { simple: true })
+                const rawCurrent = db.pragma('user_version', { simple: true })
                 const currentUserVersion =
                     typeof rawCurrent === 'number' && Number.isSafeInteger(rawCurrent)
                         ? rawCurrent

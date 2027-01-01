@@ -33,7 +33,7 @@ function extractRowInt(row: unknown, key: string, fallback = 0): number {
 }
 
 function readPragmaInt(db: Database, command: string): number {
-    const val: unknown = db.pragma(command, { simple: true })
+    const val = db.pragma(command, { simple: true })
     if (typeof val === 'number' && Number.isFinite(val)) return val
     if (typeof val === 'bigint') return Number(val)
     return 0
@@ -199,7 +199,7 @@ function runWalTruncateCheckpoint(db: Database): {
     walLogPages: number
     walCheckpointedPages: number
 } {
-    const rawWal: unknown = db.pragma('wal_checkpoint(TRUNCATE)')
+    const rawWal = db.pragma('wal_checkpoint(TRUNCATE)')
     const walRow: unknown = Array.isArray(rawWal) ? rawWal[0] : rawWal
     const walBusy = extractRowInt(walRow, 'busy', -1)
     const walLogPages = extractRowInt(walRow, 'log', -1)
