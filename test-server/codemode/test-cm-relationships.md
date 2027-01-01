@@ -29,7 +29,7 @@ Test relationship linking (all types), duplicate detection, error paths, and Mer
 ### 24.1 Link Entries — All Relationship Types
 
 ```javascript
-// Test code:
+// Test code (Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):
 const r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 4 })
 const ids = r.entries.map((e) => e.id)
 if (ids.length < 4) return { error: 'Need at least 4 entries' }
@@ -79,7 +79,7 @@ return {
 ### 24.2 Link Entries — Duplicate & Error Paths
 
 ```javascript
-// Test code (run after 24.1):
+// Test code (run after 24.1; Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):
 const r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 2 })
 const [a, b] = r.entries.map((e) => e.id)
 
@@ -122,7 +122,7 @@ return {
 ### 24.3 Visualize Relationships
 
 ```javascript
-// Test code:
+// Test code (Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):
 const r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 })
 const id = r.entries[0].id
 

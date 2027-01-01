@@ -99,7 +99,7 @@ const c2 = await mj.admin.config({ briefing_entries: 10 })
 // mj.core.history -> getEntryHistory
 const entry = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: 'History test' })
 await mj.admin.updateEntry({ workspace_id: "test-ws", project_number: 999, entry_id: entry.id, content: 'History test updated' })
-const history = await mj.core.history({ entry_id: entry.id })
+const history = await mj.core.history({ workspace_id: "test-ws", project_number: 999, entry_id: entry.id })
 
 // Team Aliases
 await mj.team.teamAddMember({ author: 'tester99', role: 'viewer' })

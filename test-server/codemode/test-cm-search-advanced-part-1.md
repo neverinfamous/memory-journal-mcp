@@ -31,18 +31,21 @@ Test semantic search, analytics, and vector index operations through the Code Mo
 ```javascript
 // Test code:
 const related = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 })
-const basic = await mj.search.semanticSearch({ query: 'improving performance' })
-const byId = await mj.search.semanticSearch({ entry_id: related.entries[0].id })
+const basic = await mj.search.semanticSearch({ workspace_id: "test-ws", query: 'improving performance' })
+const byId = await mj.search.semanticSearch({ workspace_id: "test-ws", entry_id: related.entries[0].id })
 const strict = await mj.search.semanticSearch({
+  workspace_id: "test-ws",
   query: 'performance',
   similarity_threshold: 0.5,
 })
 const filtered = await mj.search.semanticSearch({
+  workspace_id: "test-ws",
   query: 'test',
   is_personal: true,
   tags: ['testing'],
 })
 const noHint = await mj.search.semanticSearch({
+  workspace_id: "test-ws",
   query: 'xyznonexistent',
   hint_on_empty: false,
   similarity_threshold: 0.0,
@@ -54,7 +57,7 @@ return {
   strictCount: strict.entries?.length ?? 0,
   strictFewer: (strict.entries?.length ?? 0) <= (basic.entries?.length ?? 0),
   filteredCorrectly:
-    filtered.entries?.every((e) => (e.isPersonal || e.isPersonal) && e.tags.includes('testing')) ??
+    filtered.entries?.every((e) => e.isPersonal === true && e.tags.includes('testing')) ??
     true,
   noHintHasQualityHint: !!noHint.hint,
   vectorAvailable: stats.available,

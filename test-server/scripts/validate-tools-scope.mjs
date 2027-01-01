@@ -6,7 +6,8 @@ import { splitMarkdownTableRow } from './standardize/helpers.mjs'
 const JS_FENCE_OPEN_RE = /^[ \t]*(`{3,})\s*(?:javascript|js|ts|typescript)(?:\s|$)/i
 const ANY_FENCE_OPEN_RE = /^[ \t]*(`{3,})/
 const MD_HEADING_RE = /^#{1,6}\s/
-const CODEMODE_TAG_SCOPE_CALL_RE = /\bmj\.(?:admin\.(?:mergeTags|updateEntry|deleteEntry|restoreEntry|addToVectorIndex|rebuildVectorIndex)|core\.(?:listTags|getEntryById|getEntryHistory))\s*\(/g
+const CODEMODE_TAG_SCOPE_CALL_RE =
+    /\bmj\.(?:admin\.(?:mergeTags|updateEntry|deleteEntry|restoreEntry|addToVectorIndex|rebuildVectorIndex|batchUpdateEntries|batchDeleteEntries|batchDelete|bulkUpdate|bulkDelete)|core\.(?:listTags|getEntryById|getEntryHistory|history)|relationships\.(?:linkEntries|unlinkEntries|visualizeRelationships)|search\.semanticSearch)\s*\(/g
 const OUTER_HINT_WS_RE = /workspace_id\s*[:=]\s*["']test-ws["']/
 const WORKSPACE_ID_KEY_RE = /\bworkspace_id\s*:/
 

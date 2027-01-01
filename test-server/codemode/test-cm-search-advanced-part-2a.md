@@ -58,16 +58,22 @@ const e3 = await mj.core.createEntry({
 })
 // Add relationships to boost e2 and e3
 await mj.relationships.linkEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
   from_entry_id: e2.entry.id,
   to_entry_id: e1.entry.id,
   relationship_type: 'references',
 })
 await mj.relationships.linkEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
   from_entry_id: e2.entry.id,
   to_entry_id: e3.entry.id,
   relationship_type: 'caused',
 })
 await mj.relationships.linkEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
   from_entry_id: e3.entry.id,
   to_entry_id: e1.entry.id,
   relationship_type: 'resolved',

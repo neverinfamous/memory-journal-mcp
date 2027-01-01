@@ -41,11 +41,15 @@ const [id1, id2] = bCreated.entryIds
 
 // Batch Update (including per-item auto_index: false)
 const bUpdated = await mj.admin.batchUpdateEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
   updates: [
     { entry_id: id1, content: 'CM4 batch entry 1 updated', auto_index: false }
   ]
 })
 const bBadAutoIndex = await mj.admin.batchUpdateEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
   updates: [
     { entry_id: id1, content: 'bad auto_index', auto_index: 'yes' }
   ]
@@ -53,6 +57,8 @@ const bBadAutoIndex = await mj.admin.batchUpdateEntries({
 
 // Batch Delete
 const bDeleted = await mj.admin.batchDeleteEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
   entry_ids: [id1, id2]
 })
 
@@ -63,10 +69,14 @@ const bAliasCreated = await mj.admin.bulkCreate({
   ]
 })
 await mj.admin.batchDelete({
+  workspace_id: "test-ws",
+  project_number: 999,
   entryIds: bAliasCreated.entryIds,
   permanent: true
 })
 await mj.admin.batchDeleteEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
   entry_ids: [id1, id2],
   permanent: true
 })

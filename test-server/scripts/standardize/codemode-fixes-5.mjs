@@ -1,7 +1,9 @@
 /**
  * Additional Code Mode test prompt standardization fixes (part 5).
- * [INTENT] Enforce explicit `workspace_id: "test-ws", project_number: 999`
- * scoping across inner `mj.core.*` / `mj.admin.*` calls inside `test-ws` suites.
+ * [INTENT] Enforce explicit `workspace_id: "test-ws"` (and `project_number: 999`
+ * where applicable) across inner `mj.core.*`, `mj.admin.*`, `mj.relationships.*`,
+ * and `mj.search.semanticSearch` calls, outer `mj_execute_code` header hints
+ * (`test-cm-relationships.md`), and the `(e.isPersonal || e.isPersonal)` cleanup.
  */
 
 export function applyCodemodeFixes5(file, fixedContent) {
@@ -93,6 +95,86 @@ export function applyCodemodeFixes5(file, fixedContent) {
         'const update2 = await mj.admin.updateEntry({\n  workspace_id: "test-ws",\n  project_number: 999,\n  entry_id: id,'
       );
   }
+  if (file === 'test-cm-admin-batch.md') {
+    fixedContent = fixedContent
+      .replace(
+        'const bUpdated = await mj.admin.batchUpdateEntries({\n  updates: [',
+        'const bUpdated = await mj.admin.batchUpdateEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  updates: ['
+      )
+      .replace(
+        'const bBadAutoIndex = await mj.admin.batchUpdateEntries({\n  updates: [',
+        'const bBadAutoIndex = await mj.admin.batchUpdateEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  updates: ['
+      )
+      .replace(
+        'const bDeleted = await mj.admin.batchDeleteEntries({\n  entry_ids: [id1, id2]',
+        'const bDeleted = await mj.admin.batchDeleteEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  entry_ids: [id1, id2]'
+      )
+      .replace(
+        'await mj.admin.batchDelete({\n  entryIds: bAliasCreated.entryIds,',
+        'await mj.admin.batchDelete({\n  workspace_id: "test-ws",\n  project_number: 999,\n  entryIds: bAliasCreated.entryIds,'
+      )
+      .replace(
+        'await mj.admin.batchDeleteEntries({\n  entry_ids: [id1, id2],\n  permanent: true',
+        'await mj.admin.batchDeleteEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  entry_ids: [id1, id2],\n  permanent: true'
+      );
+  }
+  if (file === 'test-cm-relationships.md') {
+    fixedContent = fixedContent
+      .replace(
+        '// Test code:\nconst r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 4 })',
+        '// Test code (Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):\nconst r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 4 })'
+      )
+      .replace(
+        '// Test code (run after 24.1):',
+        '// Test code (run after 24.1; Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):'
+      )
+      .replace(
+        '// Test code:\nconst r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 })',
+        '// Test code (Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):\nconst r = await mj.core.getRecentEntries({ workspace_id: "test-ws", limit: 1 })'
+      );
+  }
+  if (file === 'test-cm-search-advanced-part-1.md') {
+    fixedContent = fixedContent
+      .replace(
+        "const basic = await mj.search.semanticSearch({ query: 'improving performance' })",
+        'const basic = await mj.search.semanticSearch({ workspace_id: "test-ws", query: \'improving performance\' })'
+      )
+      .replace(
+        'const byId = await mj.search.semanticSearch({ entry_id: related.entries[0].id })',
+        'const byId = await mj.search.semanticSearch({ workspace_id: "test-ws", entry_id: related.entries[0].id })'
+      )
+      .replace(
+        "const strict = await mj.search.semanticSearch({\n  query: 'performance',",
+        'const strict = await mj.search.semanticSearch({\n  workspace_id: "test-ws",\n  query: \'performance\','
+      )
+      .replace(
+        "const filtered = await mj.search.semanticSearch({\n  query: 'test',",
+        'const filtered = await mj.search.semanticSearch({\n  workspace_id: "test-ws",\n  query: \'test\','
+      )
+      .replace(
+        "const noHint = await mj.search.semanticSearch({\n  query: 'xyznonexistent',",
+        'const noHint = await mj.search.semanticSearch({\n  workspace_id: "test-ws",\n  query: \'xyznonexistent\','
+      )
+      .replace(
+        '(e.isPersonal || e.isPersonal)',
+        'e.isPersonal === true'
+      );
+  }
+  if (file === 'test-cm-search-advanced-part-2a.md') {
+    fixedContent = fixedContent
+      .replace(
+        'await mj.relationships.linkEntries({\n  from_entry_id: e2.entry.id,',
+        'await mj.relationships.linkEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  from_entry_id: e2.entry.id,'
+      )
+      .replace(
+        'await mj.relationships.linkEntries({\n  from_entry_id: e2.entry.id,\n  to_entry_id: e3.entry.id,',
+        'await mj.relationships.linkEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  from_entry_id: e2.entry.id,\n  to_entry_id: e3.entry.id,'
+      )
+      .replace(
+        'await mj.relationships.linkEntries({\n  from_entry_id: e3.entry.id,',
+        'await mj.relationships.linkEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  from_entry_id: e3.entry.id,'
+      );
+  }
   if (file === 'test-cm-hallucination-smoothing-part-1.md') {
     fixedContent = fixedContent
       .replace(
@@ -106,6 +188,10 @@ export function applyCodemodeFixes5(file, fixedContent) {
       .replace(
         "await mj.admin.updateEntry({ entry_id: entry.id, content: 'History test updated' })",
         'await mj.admin.updateEntry({ workspace_id: "test-ws", project_number: 999, entry_id: entry.id, content: \'History test updated\' })'
+      )
+      .replace(
+        'const history = await mj.core.history({ entry_id: entry.id })',
+        'const history = await mj.core.history({ workspace_id: "test-ws", project_number: 999, entry_id: entry.id })'
       )
       .replaceAll(
         'await mj.admin.deleteEntry({ entry_id: entry.id, permanent: true })',

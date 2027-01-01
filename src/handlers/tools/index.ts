@@ -51,6 +51,7 @@ import { getGitTools } from './git.js'
 import { injectTokenEstimate } from '../../observability/index.js'
 import { enforceAccessBoundary } from '../../auth/validation.js'
 import { ConfigurationError } from '../../types/errors.js'
+import { stripHealingBannerFromErrorObject } from '../../utils/error-helpers.js'
 import {
     applyArgInterceptions,
     injectProjectNames,
@@ -401,7 +402,9 @@ export async function callTool(
             )
         )
     }
-    return injectTokenEstimate(result)
+    const healingEnabled =
+        config?.agentHealing !== false && getRequestContext()?.agentHealing !== false
+    return injectTokenEstimate(stripHealingBannerFromErrorObject(result, healingEnabled))
 }
 
 function getAllToolDefinitions(context: ToolContext): ToolDefinition[] {

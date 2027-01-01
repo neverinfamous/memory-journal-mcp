@@ -5,9 +5,11 @@
  */
 import { describe, expect, it } from 'vitest'
 import { stripHealingBannerFromErrorObject } from '../../src/utils/error-helpers.js'
+import { callTool } from '../../src/handlers/tools/index.js'
 import { createSecureDispatcher } from '../../src/handlers/tools/codemode/secure-dispatcher.js'
 import { attachCallToolInterceptor } from '../../src/server/mcp-server/tool-registration/call-interceptor.js'
 import { ValidationError } from '../../src/types/errors.js'
+import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
 import type { ToolContext, ToolDefinition, ToolHandlerConfig } from '../../src/types/index.js'
 import type { ServerContext, ServerOptions } from '../../src/server/mcp-server/types.js'
 
@@ -171,5 +173,44 @@ describe('attachCallToolInterceptor --no-agent-healing stripping', () => {
             {}
         )) as { content: Array<{ type: string; text: string }> }
         expect(enabledRes.content[0]?.text).toBe(`${BANNER}text-only failure`)
+    })
+})
+
+describe('callTool --no-agent-healing manual failure stripping', () => {
+    it('strips AUTONOMOUS HEALING banner from programmatic callTool() failure when agentHealing is false and preserves it when true', async () => {
+        const fakeDb = {} as unknown as IDatabaseAdapter
+        const makeRuntime = (): NonNullable<ToolHandlerConfig['runtime']> =>
+            ({
+                maintenanceManager: {
+                    withActiveJob: <T>(fn: () => Promise<T>): Promise<T> => fn(),
+                },
+            }) as unknown as NonNullable<ToolHandlerConfig['runtime']>
+
+        const projectRegistry = { alpha: { path: '.', project_number: 1 } }
+
+        const disabledRes = (await callTool(
+            'get_project',
+            { name: 'alpha', project_number: 2 },
+            fakeDb,
+            undefined,
+            undefined,
+            { agentHealing: false, runtime: makeRuntime(), projectRegistry }
+        )) as Record<string, unknown>
+        expect(disabledRes['success']).toBe(false)
+        expect(String(disabledRes['error'] ?? '')).toContain("Project 'alpha' uses project_number 1, not 2.")
+        expect(String(disabledRes['error'] ?? '')).not.toContain(BANNER)
+
+        const enabledRes = (await callTool(
+            'get_project',
+            { name: 'alpha', project_number: 2 },
+            fakeDb,
+            undefined,
+            undefined,
+            { agentHealing: true, runtime: makeRuntime(), projectRegistry }
+        )) as Record<string, unknown>
+        expect(enabledRes['success']).toBe(false)
+        expect(String(enabledRes['error'] ?? '')).toContain(
+            `${BANNER}Project 'alpha' uses project_number 1, not 2.`
+        )
     })
 })
