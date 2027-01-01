@@ -1,6 +1,6 @@
 /**
  * GitHub integration injection and derived-context helpers for Code Mode session scoping.
- * [INTENT] Keeps `session-context.ts` cohesive and well below the 500-line ceiling without changing runtime semantics.
+ * [INTENT] Keeps `session-context.ts` focused and modular without changing runtime semantics.
  * [BOUNDARY] Host-only utility (never imported by `src/codemode/worker/**`).
  */
 
