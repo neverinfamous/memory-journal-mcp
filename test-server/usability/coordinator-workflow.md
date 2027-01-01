@@ -10,7 +10,7 @@ Execute all usability tests in `test-server/usability/` to fuzz the `memory-jour
 
 ## Workflow Rules
 
-1. **Sequential Execution**: Tests MUST be executed sequentially (one subagent at a time). The server schemas, proxies, and `server-instructions.ts` are central files, and parallel mutation will cause git conflicts and require overlapping server restarts.
+1. **Sequential Execution**: Tests MUST be executed sequentially (one subagent at a time). The server schemas, proxies, and server instructions (`src/constants/instructions/markdown/*.md` via `pnpm run generate:instructions`, plus `src/constants/server-instructions.ts`) are central files, and parallel mutation will cause git conflicts and require overlapping server restarts.
 2. **Subagent Delegation**:
    - Use the `invoke_subagent` tool to spawn a `self` subagent for each test file.
    - Provide the exact path to the test file as the subagent's prompt.
