@@ -253,6 +253,7 @@ export interface IDatabaseAdapter
         workspaceId?: string
     ): { deleted: number[]; notFound: number[]; errors: { id: number; error: Error }[]; warning?: string }
 
+    // Search & Analytics
     searchEntries(
         query: string,
         options?: {
