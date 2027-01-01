@@ -41,6 +41,7 @@ export function recoverStructuredRecord(
     const target = unwrapPayloadTarget(parsed)
     const original = target !== parsed ? parsed : (outerFallback ?? parsed)
     const childParams = isRecord(target['params']) ? target['params'] : isRecord(target['args']) ? target['args'] : undefined
+    // [INVARIANT] Invoked for its fail-closed ValidationError side effect across all nested candidate containers (including childParams).
     resolveNestedControlFlags(outerFallback, original, parsed, target, childParams)
     if (
         target['tool'] !== undefined ||

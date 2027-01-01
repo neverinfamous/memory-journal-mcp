@@ -1,6 +1,5 @@
 /**
- * Additional Code Mode test prompt standardization fixes split from
- * `codemode-fixes-4.mjs` to stay below the 500-line ceiling.
+ * Additional Code Mode test prompt standardization fixes (part 5).
  * [INTENT] Enforce explicit `workspace_id: "test-ws", project_number: 999`
  * scoping across inner `mj.core.*` / `mj.admin.*` calls inside `test-ws` suites.
  */

@@ -43,7 +43,7 @@ export interface ResolvedTargetGithub {
     registryKey?: string
 }
 
-/** Resolve the GitHub integration for an explicit `targetRepo`, or a ResourceResult error. */
+/** Resolve the GitHub integration for an explicit `rawTargetRepo`, or a ResourceResult error. */
 export function resolveTargetRepoGithub(
     config: BriefingConfig | undefined,
     rawTargetRepo: string,

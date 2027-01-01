@@ -347,6 +347,7 @@ function handleSessionlessPost(
             path: req.path,
         })
     }
+    // [INVARIANT] Seed an isolated ephemeralSessionProject per stateless request when unbound so session-project state does not leak across requests or clobber outer ALS context.
     const prevCtx = getRequestContext()
     if (prevCtx?.ephemeralSessionProject !== undefined) {
         statelessMcpHandler(req, res, req.body).catch((err: unknown) => {

@@ -201,6 +201,7 @@ export function buildValidatedTeamBatchUpdates(
     const updates: Parameters<TeamDbInstance['updateEntries']>[0] = []
     const notFound: number[] = []
     if (rootWorkspaceId !== undefined) {
+        // [INVARIANT] Invoked for its fail-fast validation throw (e.g. rejecting '*') even when per-item workspace_id overrides it or rawUpdates is empty.
         resolveWriteWorkspaceId(rootWorkspaceId, rootProjectNumber, context.config)
     }
     const rbacActive = typeof teamDb.isTeamRbacActive === 'function' && teamDb.isTeamRbacActive()
