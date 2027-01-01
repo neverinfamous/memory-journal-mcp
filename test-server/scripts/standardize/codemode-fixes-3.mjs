@@ -57,6 +57,10 @@ export function applyCodemodeFixes3(file, fixedContent) {
       .replace(
         /\| git\.help\(\)\s*\| `return await mj\.git\.help\(\);`\s*\| `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns`(?:, `markAnchorsStale`)? \((?:9 methods|35 bindings)\) \|/,
         '| git.help()       | `return await mj.git.help();`       | `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns`, `markAnchorsStale` (>= 35 bindings) |'
+      )
+      .replace(
+        /\| Positional: mj\.core\.get\(id\) \| `const r = await mj\.core\.getRecentEntries\(\{workspace_id: "test-ws", limit:1\}\); const id = r\.entries\[0\]\.id; const e = await mj\.core\.get\(id\); return \{ hasEntry: !!e \};` \| Returns the entry \(positional for `getEntryById`\) \|/,
+        '| Positional: mj.core.get(id) | `const r = await mj.core.getRecentEntries({workspace_id: "test-ws", limit:1}); const id = r.entries[0].id; const e = await mj.core.get(id); return { hasEntry: !!e?.entry && e.success !== false };` | Returns the entry (positional for `getEntryById`; run with outer `workspace_id: "test-ws"`) |'
       );
   }
   if (file === 'test-git.md') {

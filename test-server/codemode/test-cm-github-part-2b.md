@@ -173,7 +173,7 @@ return {
   hasStars: typeof stars.stars === 'number',
   hasForks: typeof stars.forks === 'number',
   trafficHasClones: traffic.traffic?.clones !== undefined || traffic.error !== undefined,
-  allSections: !!all,
+  allSections: all.success !== false && typeof all.stars === 'number',
   reviewState: reviewed ? reviewed.state || (reviewed.success === false ? 'none' : null) : 'none',
   reviewComments: reviewed ? reviewed.commentCount : 0,
 }

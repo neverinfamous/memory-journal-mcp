@@ -58,6 +58,10 @@ export function applyCodemodeFixes1(file, fixedContent) {
         '- `createGithubProject` passes live creation, template cloning (`template_project_number: 5`), method/param aliases, and boundary error checks\n- Disposable test projects recorded for GitHub UI deletion (`title`, `#projectNumber`, `url`) and surfaced to the user in the final summary\n- All other test artifacts cleaned up'
       );
     }
+    fixedContent = fixedContent.replace(
+      '  allSections: !!all,',
+      "  allSections: all.success !== false && typeof all.stars === 'number',"
+    );
   }
   if (file === 'test-cm-kanban-lifecycle.md') {
     fixedContent = fixedContent.replace(

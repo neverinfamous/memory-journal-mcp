@@ -172,15 +172,52 @@ function checkCodemodeCoordinatorRanges(projectDir, codemodeEntries) {
 }
 
 /**
+ * [INTENT] Flag bare `!!<ident>` checks on variables assigned from `await mj.<group>.<method>(...)`.
+ * [INVARIANT] Code Mode responses are always objects (including `{ success: false, ... }` errors),
+ * so bare `!!resp` is unconditionally truthy; property access (`!!resp.field`, `!!resp?.entry`,
+ * `!!resp[k]`) is allowed, and `assignedVars` is scoped per fenced/inline code snippet.
+ */
+function checkBareTruthyCodemodeResponses(codemodeEntries) {
+    const snippetRe = /```[^\n]*\r?\n([\s\S]*?)```|`([^`\r\n]+)`/g
+    const assignRe = /(?:(?:const|let|var)\s+|(?<![.\w$]))([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*await\s+mj\.[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\s*\(/g
+    const bareTruthyRe = /!!([A-Za-z_$][A-Za-z0-9_$]*)(?![.\w$[]|\?\.)/g
+    const violations = []
+    for (const { file, content } of codemodeEntries) {
+        for (const snippetMatch of content.matchAll(snippetRe)) {
+            const snippet = snippetMatch[1] ?? snippetMatch[2] ?? ''
+            const assignedVars = new Set()
+            for (const match of snippet.matchAll(assignRe)) {
+                assignedVars.add(match[1])
+            }
+            if (assignedVars.size === 0) continue
+            for (const match of snippet.matchAll(bareTruthyRe)) {
+                const ident = match[1]
+                if (assignedVars.has(ident)) {
+                    violations.push(`${file}: !!${ident}`)
+                }
+            }
+        }
+    }
+    if (violations.length > 0) {
+        console.error(
+            'Bare truthy !!<response> assertions in codemode suites (always true on error objects):',
+            violations
+        )
+    }
+    return violations.length === 0
+}
+
+/**
  * Verify that `### Specific Domain Checks` sections are non-empty, that tool-group
  * domain check headings only reference tools assigned to that file in `toolMap`, that
  * `test-server/standard/tool-group-requirements.md` contains no duplicate entries and matches on-disk standard test files,
  * that when `toolToGroup` and `toolMap` are provided each file's declared Required Tool Groups
- * cover all groups for its assigned tools (unless `full`), and that
+ * cover all groups for its assigned tools (unless `full`), that
  * `test-server/codemode/coordinator-workflow.md` part ranges are contiguous and
- * match on-disk codemode test files (via `checkCodemodeCoordinatorRanges`), and that
+ * match on-disk codemode test files (via `checkCodemodeCoordinatorRanges`), that
  * every non-allowlisted `toolMap` codemode/standard mapping (`ALIAS_ONLY_TOOL_MAP_ALLOWLIST`)
- * references the tool on a word boundary outside its `**Prerequisites:**` boilerplate (via `checkToolMapWordBoundaryParity`).
+ * references the tool on a word boundary outside its `**Prerequisites:**` boilerplate (via `checkToolMapWordBoundaryParity`),
+ * and that codemode suites avoid bare truthy `!!<response>` assertions (via `checkBareTruthyCodemodeResponses`).
  * Accepts an optional preloaded `trackFiles` map (`track -> [{ file, content }]`) to avoid redundant disk reads.
  */
 export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolMap, toolToGroup) {
@@ -278,6 +315,7 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
     }
     const coordOk = checkCodemodeCoordinatorRanges(projectDir, loadedByTrack['codemode'])
     const wordBoundaryOk = checkToolMapWordBoundaryParity(loadedByTrack, toolMap)
+    const bareTruthyOk = checkBareTruthyCodemodeResponses(loadedByTrack['codemode'])
     return (
         emptyChecks.length === 0 &&
         scopeOk &&
@@ -286,7 +324,8 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
         extraInReq.length === 0 &&
         groupCoverageMismatches.length === 0 &&
         coordOk &&
-        wordBoundaryOk
+        wordBoundaryOk &&
+        bareTruthyOk
     )
 }
 

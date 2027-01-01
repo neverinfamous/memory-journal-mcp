@@ -148,7 +148,7 @@ export function standardizeUsabilityPrompts(ctx) {
       );
     }
     updatedContent = updatedContent.replace(
-      /- \*\*Workspace & Project Binding\*\*: When testing entry-creation tools, ensure you query `memory:\/\/agent-context\/\{\+repo\}` or pass `project_number` \/ `workspace_id` explicitly\. Creating entries under `workspace_id: 'default'` is strictly prohibited\./g,
+      /- \*\*Workspace & Project Binding\*\*: When testing (?:entry-creation tools|`create_entry`), ensure you query `memory:\/\/agent-context\/\{\+repo\}` or pass `project_number` \/ `workspace_id` explicitly\. Creating entries under `workspace_id: 'default'` is strictly prohibited\./g,
       '- **Workspace & Project Binding**: Pass `workspace_id: "test-ws"` and `project_number: 999` explicitly on every tool call. Creating entries under `workspace_id: \'default\'` or production project numbers is strictly prohibited.'
     );
     if (
