@@ -25,6 +25,7 @@ import {
     createReadResourceInterceptor,
 } from '../proxy-helpers.js'
 import {
+    FORBIDDEN_PROXY_KEYS,
     createSchemaProxy,
     createProjectsProxy,
     createTagsProxy,
@@ -150,6 +151,7 @@ function computeGroupNamespaceProperty(
     key: string
 ): unknown {
     const { group, methods, methodToGroup, api, createMethodProxyFn } = ctx
+    if (FORBIDDEN_PROXY_KEYS.has(key)) return undefined
     if (key in target) return Reflect.get(target, key) as unknown
 
     if (/[A-Z]/.test(key)) {
@@ -236,7 +238,8 @@ function createGroupNamespaceProxy(ctx: GroupProxyContext, meta: CachedGroupMeta
     const resolvedCache = new Map<string, unknown>()
     const helpFn = createGroupHelpFn(group, frozenMethods)
 
-    const groupCallable = function (): void {
+    // [INVARIANT] Arrow target omits non-configurable own `prototype` so `has`/`ownKeys`/`getOwnPropertyDescriptor` can block `FORBIDDEN_PROXY_KEYS`.
+    const groupCallable = (): void => {
         /* callable namespace target */
     }
     Object.defineProperty(groupCallable, 'help', { value: helpFn, enumerable: false, configurable: true, writable: true })
@@ -248,6 +251,7 @@ function createGroupNamespaceProxy(ctx: GroupProxyContext, meta: CachedGroupMeta
     })
 
     const resolveGroupMember = (target: object, prop: string): unknown => {
+        if (FORBIDDEN_PROXY_KEYS.has(prop)) return undefined
         if (resolvedCache.has(prop)) return resolvedCache.get(prop)
         if (methodSet.has(prop)) {
             const fn = createMethodProxyFn(group, prop)
@@ -260,8 +264,11 @@ function createGroupNamespaceProxy(ctx: GroupProxyContext, meta: CachedGroupMeta
     return new Proxy(groupCallable, {
         ownKeys: () => ownKeyList,
         has: (target, prop): boolean =>
-            typeof prop === 'string' && (methodSet.has(prop) || prop in target),
+            typeof prop === 'string' && !FORBIDDEN_PROXY_KEYS.has(prop) && (methodSet.has(prop) || prop in target),
         getOwnPropertyDescriptor(target, prop): PropertyDescriptor | undefined {
+            if (typeof prop === 'string' && FORBIDDEN_PROXY_KEYS.has(prop)) {
+                return undefined
+            }
             const targetDesc = Reflect.getOwnPropertyDescriptor(target, prop)
             if (targetDesc !== undefined && !targetDesc.configurable) {
                 return targetDesc

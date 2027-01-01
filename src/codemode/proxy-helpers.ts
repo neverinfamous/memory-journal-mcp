@@ -336,7 +336,7 @@ const WORKER_METHODS_META_CACHE = new WeakMap<Record<string, string[]>, CachedWo
 
 // [INVARIANT] Must mirror own properties on groupCallable in worker/worker-api-proxy-core.ts (incl. non-configurable LAZY_GROUP_METHOD_NAMES) for ES Proxy ownKeys.
 const BASE_CALLABLE_KEYS: readonly (string | symbol)[] = (() => {
-    const fn = function (): void {
+    const fn = (): void => {
         /* base callable keys template */
     }
     Object.defineProperty(fn, 'help', { value: undefined, enumerable: false, configurable: true, writable: true })
@@ -365,7 +365,9 @@ export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): 
         } else {
             groupNames.push(gName)
             const frozenMethods = Object.isFrozen(mList) ? mList : Object.freeze([...mList])
-            const domainMethods = frozenMethods.filter((m) => m !== 'help' && m !== 'describe')
+            const domainMethods = frozenMethods.filter(
+                (m) => m !== 'help' && m !== 'describe' && !FORBIDDEN_FACTORY_KEYS.has(m)
+            )
             groups.set(gName, {
                 frozenMethods,
                 domainMethods,

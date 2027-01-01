@@ -275,6 +275,23 @@ describe('Worker API Proxy (buildApiProxy)', () => {
         const writeRes = await github['createGithubIssueWithEntry']!()
         expect(writeRes['error']).toContain("Operation 'createGithubIssueWithEntry' is blocked in readonly mode")
     })
+
+    it('blocks FORBIDDEN_PROXY_KEYS on group namespace proxies regardless of healingEnabled', () => {
+        const rpcCall = async () => ({ success: true })
+        const methods = {
+            core: ['create_entry', '__proto__', 'constructor', 'prototype'],
+        }
+        for (const healingEnabled of [true, false]) {
+            const mj = buildApiProxy(rpcCall, methods, {}, false, undefined, false, healingEnabled)
+            const core = mj['core'] as Record<string, unknown>
+            expect(typeof core['create_entry']).toBe('function')
+            for (const key of ['__proto__', 'constructor', 'prototype'] as const) {
+                expect(core[key]).toBeUndefined()
+                expect(key in core).toBe(false)
+                expect(Object.getOwnPropertyDescriptor(core, key)).toBeUndefined()
+            }
+        }
+    })
 })
 
 describe('Dummy Healing Tools (getDummyHealingTools & searchDirectory)', () => {
