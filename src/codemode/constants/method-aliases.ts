@@ -155,7 +155,7 @@ Object.assign(METHOD_ALIASES, {
         mapToTarget(
             [
                 'stats', 'getStats', 'statistics', 'tables',
-                'getTables', 'get_tables', 'describe', 'databaseInfo', 'getDatabaseInfo',
+                'getTables', 'get_tables', 'databaseInfo', 'getDatabaseInfo',
                 'get_database_info', 'db', 'dbStats', 'getDbStats', 'get_db_stats', 'dbInfo', 'getDbInfo',
                 'get_db_info', 'get_statistics',
             ],
