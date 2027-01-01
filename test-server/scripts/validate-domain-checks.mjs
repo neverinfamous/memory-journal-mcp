@@ -329,7 +329,12 @@ export function checkEmptyDomainChecksAndReqParity(projectDir, trackFiles, toolM
     )
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isMain =
+    process.argv[1] !== undefined &&
+    (process.platform === 'win32'
+        ? resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()
+        : resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+if (isMain) {
     const scriptDir = dirname(fileURLToPath(import.meta.url))
     const projectDir = join(scriptDir, '..', '..')
     const toolMapData = JSON.parse(readFileSync(join(scriptDir, 'tool-map.json'), 'utf8'))

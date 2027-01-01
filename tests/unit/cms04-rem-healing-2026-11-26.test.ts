@@ -10,6 +10,12 @@ import {
     LinkEntriesSchemaMcp,
 } from '../../src/handlers/tools/relationship-schemas.js'
 import { normalizeTeamLinkRelationshipType } from '../../src/handlers/tools/team/schemas/search-preprocessors.js'
+import {
+    TeamLinkEntriesSchema,
+    TeamUnlinkEntriesSchema,
+    TeamVisualizeRelationshipsSchema,
+} from '../../src/handlers/tools/team/schemas/relationship-schemas.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
 import { healAgentHallucinations } from '../../src/handlers/tools/schemas/hallucination-healer.js'
 import { parseRelationshipArray } from '../../src/cli/commands/entry-payload-parsers.js'
 
@@ -171,5 +177,51 @@ describe('CMS-04 REM Healing (2026-11-26): relationships description & builds_on
             'test'
         )
         expect(cliRels).toEqual([{ target_id: 15, relation_type: 'evolves_from' }])
+    })
+
+    it('normalizeTeamLinkRelationshipType and team relationship schemas honor agentHealing: false', () => {
+        requestContextStorage.run({ agentHealing: false }, () => {
+            expect(normalizeTeamLinkRelationshipType('builds_on')).toBe('builds_on')
+            expect(normalizeTeamLinkRelationshipType('resolves')).toBe('resolves')
+            expect(normalizeTeamLinkRelationshipType('depends_on')).toBe('depends_on')
+
+            expect(
+                TeamLinkEntriesSchema.safeParse({
+                    from_entry_id: 20,
+                    to_entry_id: 10,
+                    relationship_type: 'builds_on',
+                    project_number: 5,
+                }).success
+            ).toBe(false)
+
+            expect(
+                TeamUnlinkEntriesSchema.safeParse({
+                    from_entry_id: 20,
+                    to_entry_id: 10,
+                    relationship_type: 'resolves',
+                    project_number: 5,
+                }).success
+            ).toBe(false)
+
+            expect(
+                TeamVisualizeRelationshipsSchema.safeParse({
+                    entry_id: 20,
+                    relationship_type: 'depends_on',
+                    project_number: 5,
+                }).success
+            ).toBe(false)
+        })
+
+        expect(normalizeTeamLinkRelationshipType('builds_on')).toBe('evolves_from')
+        const parsed = TeamLinkEntriesSchema.safeParse({
+            from_entry_id: 20,
+            to_entry_id: 10,
+            relationship_type: 'builds_on',
+            project_number: 5,
+        })
+        expect(parsed.success).toBe(true)
+        if (parsed.success) {
+            expect(parsed.data.relationship_type).toBe('evolves_from')
+        }
     })
 })
