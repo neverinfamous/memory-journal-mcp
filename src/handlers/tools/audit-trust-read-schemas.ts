@@ -194,6 +194,7 @@ export function normalizeAuditReadAliases(
         promoteAliasField(raw, out, 'model', 'model_id', eqModel, omitted)
         promoteAliasField(raw, out, 'model', 'modelId', eqModel, omitted)
     }
+    // [INVARIANT] Skip trim on control chars or whitespace-only strings so subsequent strict schema validation rejects them instead of normalizing them away.
     if (typeof out['audit_kind'] === 'string' && !AUDIT_MODEL_CONTROL_RE.test(out['audit_kind']) && out['audit_kind'].trim() !== '') {
         out['audit_kind'] = out['audit_kind'].trim()
     }

@@ -38,7 +38,6 @@ export function clearBriefingInsightsCache(): void {
     >()
 }
 
-/** Cache TTL in milliseconds (60 seconds) */
 const LIVE_DIGEST_TTL_MS = 60_000
 const MAX_DIGEST_CACHE_WORKSPACES = 64
 

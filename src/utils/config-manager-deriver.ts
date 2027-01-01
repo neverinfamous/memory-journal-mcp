@@ -251,6 +251,7 @@ export function deriveEffectiveConfig(
         state.disk.toolFilter
     )
     const trimmedFilter = rawToolFilter?.trim()
+    // [INVARIANT] Reuse toolFilterConfigOverride when .raw matches (WeakMap identity) and keep omitted undefined distinct from cleared null.
     const toolFilterConfig =
         trimmedFilter !== undefined && trimmedFilter !== ''
             ? state.runtime.toolFilterConfigOverride !== undefined &&

@@ -131,6 +131,7 @@ export const ExecuteCodeSchema = z.preprocess((val) => {
     maxResultSizeBytes: relaxedNumber().optional(),
 }).catchall(z.unknown()))
 
+/** [INVARIANT] Canonical keys with aliases (e.g. `dry_run`) omit `.default()` so SDK validation does not trigger alias conflicts before handler resolution. */
 export const ExecuteCodeSchemaMcp = z.object({
     code: z
         .string()

@@ -157,6 +157,7 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
 
     const rootKey = process.platform === 'win32' ? canonicalRoot.toLowerCase() : canonicalRoot
     const rootsKey = buildAllowedRootsCacheKey(params.allowedIoRoots)
+    // [BOUNDARY] Include normalized allowedIoRoots because .git gitdir: containment depends on caller IO roots.
     const gitCacheKey = `${rootKey}\0${rootsKey}`
     const cacheKey = `${rootKey}\0${sub.relPosix}\0${String(params.options.depth)}\0${rootsKey}`
     const skipCache = params.skipCache === true

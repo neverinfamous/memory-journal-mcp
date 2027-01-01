@@ -88,7 +88,7 @@ function executeTeamAddMember(
 
     // Notice: wrapWithRbac will ensure caller is 'admin' BEFORE we get here,
     // UNLESS the table is empty, in which case RBAC is inactive and allows everyone.
-    // The MembersManager natively handles the bootstrap logic inside `addTeamMember`.
+    // The MembersManager natively handles the bootstrap logic inside `addMember` (via `teamDb.addTeamMember`).
     const member = teamDb.addTeamMember(input.author, input.role, caller, input.display_name)
     triggerTeamNotifications(context)
     const safeMember = sanitizeMemberRecord(member)

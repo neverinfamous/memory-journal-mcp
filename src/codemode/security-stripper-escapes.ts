@@ -360,6 +360,10 @@ export function scanTemplateLiteral(
     return { out, next: i, lastToken }
 }
 
+/**
+ * [INVARIANT] Multi-line block comments preserve `\n` in `out` and set `hasNewline: true`
+ * because ECMA-262 treats them as `LineTerminator` for ASI and `-->` line-start checks.
+ */
 export function skipLineOrBlockComment(
     code: string,
     start: number,

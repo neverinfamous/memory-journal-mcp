@@ -37,6 +37,7 @@ const gitRecencyCache = new Map<string, CachedGitRecencyPayload>()
 const inflightGitRecency = new Map<string, Promise<GitRecencyResult>>()
 
 function isExpired(expiresAt: number, now: number): boolean {
+    // [INVARIANT] Reject remaining TTL > SCAN_CACHE_TTL_MS to guard against backward Date.now() clock skew.
     return now > expiresAt || expiresAt - now > SCAN_CACHE_TTL_MS
 }
 

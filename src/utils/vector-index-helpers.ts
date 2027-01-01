@@ -2,7 +2,7 @@
  * Vector Index Helpers
  *
  * Shared vector indexing logic used by entry-creation and restore
- * handlers (create_entry, team_create_entry, restore_entry, batch-indexing, etc.).
+ * handlers (update_entry, team_create_entry, restore_entry, GitHub issue-entry tools, etc.).
  */
 
 import type { VectorSearchManager } from '../vector/vector-search-manager/index.js'

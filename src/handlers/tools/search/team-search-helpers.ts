@@ -90,6 +90,7 @@ export interface ISearchFilters {
     startDate?: string | undefined
     endDate?: string | undefined
     includeTeam?: boolean | undefined
+    // [BOUNDARY] Set true only after resolveAuthorizedIncludeTeam() or team-tool authz succeeds; bypasses canAccessTeamSilently().
     teamAccessAuthorized?: boolean | undefined
     includeArchived?: boolean | undefined
     anchorPath?: string | undefined

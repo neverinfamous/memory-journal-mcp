@@ -183,7 +183,10 @@ export function setCachedRawSandboxScript(rawCode: string, entry: RawSandboxCach
     rawSandboxCache.set(rawCode, entry)
 }
 
-/** Resolve a compiled `vm.Script` or cached validation error for raw Code Mode input. */
+/**
+ * Resolve a compiled `vm.Script` or cached validation error for raw Code Mode input.
+ * [INVARIANT] `rawSandboxCache` is keyed solely by `code`; `prepareFn` must be pure and deterministic across all callers.
+ */
 export function resolveCompiledSandboxEntry(
     code: string,
     prepareFn: (raw: string) => { transformed: string } | { error: string }

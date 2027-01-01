@@ -151,6 +151,7 @@ export function reduceExternalDiskWrite(state: ConfigState, params: ExternalDisk
 
     let nextDiskRawScope = state.disk.rawScope
     if (params.protectedDiskScope?.protected === true) {
+        // [INVARIANT] Keep on-disk scope in rawScope for reload detection while reverting 'disk' active sources to 'baseline' so protected defaults stay inactive.
         nextDiskRawScope = {
             workspaceId: params.protectedDiskScope.diskWs,
             projectNumber: params.protectedDiskScope.diskProj,

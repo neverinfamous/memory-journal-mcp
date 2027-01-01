@@ -145,6 +145,7 @@ function resolveRequestedProjectUris(
         const partialMatches = registryKeys.filter((k) =>
             k.toLowerCase().includes(requestedLower)
         )
+        // [INVARIANT] Unique substring matches fall through to notFound; only ambiguous (>1) matches emit a hint.
         if (partialMatches.length > 1) {
             ambiguous.push(`${requested} (matches: ${partialMatches.join(', ')})`)
             continue

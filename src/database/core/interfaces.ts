@@ -59,14 +59,16 @@ export interface QueryResult {
  */
 export interface IDatabaseConnection {
     /**
-     * @internal QUARANTINED: Internal schema and migration use only.
-     * Executes queries that return results (SELECT, PRAGMA)
+     * @internal Adapter fallback path (used by `aliases.ts`, `members.ts`, `backup-helpers.ts`, and `health-operations.ts`
+     * when `getNativeDb()` is absent); schema/migration code operates on `Database` directly.
+     * Executes queries that return results (SELECT, PRAGMA) and accepts single-statement mutations returning `[]`.
      * Must return the shape: { columns: string[], values: unknown[][] }[]
      */
     exec(sql: string, params?: unknown[]): QueryResult[]
 
     /**
-     * @internal QUARANTINED: Internal schema and migration use only.
+     * @internal Adapter fallback mutation hook (used by `aliases.ts` and `members.ts`
+     * when `getNativeDb()` is absent); schema/migration code operates on `Database` directly.
      * Executes queries that modify data (INSERT, UPDATE, DELETE)
      */
     run(sql: string, params?: unknown[]): void

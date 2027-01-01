@@ -48,6 +48,10 @@ export interface AsyncBodyTracker {
 
 const SYNC_ASYNC_NAME_PRECEDING = new Set(['get', 'set', '.', '?.'])
 
+/**
+ * [INVARIANT] `scopeStack[0]` is an immutable `async: true` sentinel representing
+ * the top-level async IIFE wrapper and must never be popped (`scopeStack.length > 1` guards).
+ */
 export function createAsyncBodyTracker(): AsyncBodyTracker {
     return {
         scopeStack: [

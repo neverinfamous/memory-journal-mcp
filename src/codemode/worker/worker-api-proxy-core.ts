@@ -188,7 +188,7 @@ function computeGroupNamespaceProperty(
                 })
         }
     }
-    if (resolvedKey === 'then') return undefined
+    if (resolvedKey === 'then') return undefined // [INVARIANT] Prevent Promise/async-return thenable assimilation.
 
     const snakeKey = /[A-Z]/.test(resolvedKey) ? toSnakeCaseKey(resolvedKey) : resolvedKey
     if (group === 'team') {

@@ -94,6 +94,7 @@ function withSanitizedNetworkConfig(
     }
     let derived = byCfg.get(cleanCfg)
     if (derived === undefined) {
+        // [INVARIANT] Descriptor copy preserves dynamic AsyncLocalStorage getters (spread freezes them) and WeakMap memoization preserves ToolContext identity.
         const descriptors = Object.getOwnPropertyDescriptors(rawContext)
         descriptors.config = { value: cleanCfg, enumerable: true, writable: true, configurable: true }
         const baseTarget: ToolContext = {

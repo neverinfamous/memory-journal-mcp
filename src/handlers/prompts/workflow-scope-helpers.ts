@@ -302,6 +302,7 @@ export function resolveWorkflowEffectiveProjectNumber(
     ) {
         return registry[canonical].project_number
     }
+    // [INVARIANT] Explicit unregistered 'default' short-circuits before default/CWD fallbacks so team prompts fail closed.
     if (
         explicitDefaultRequested &&
         canonical === undefined &&

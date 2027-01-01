@@ -32,7 +32,7 @@ export class VectorOperations {
         if (!Number.isSafeInteger(entryId) || entryId <= 0) {
             throw new ValidationError('entryId must be a positive safe integer')
         }
-        // [INVARIANT] sqlite-vec vec0 requires BigInt binds for INTEGER PRIMARY KEY (entry_id).
+        // [INVARIANT] sqlite-vec vec0 requires BigInt binds and rejects INSERT OR REPLACE/ON CONFLICT; delete+insert inside runImmediateWriteTx is required.
         const bigId = BigInt(entryId)
         const db = this.connection.getNativeDb()
         const deleteStmt = db.prepare('DELETE FROM vec_embeddings WHERE entry_id = ?')
