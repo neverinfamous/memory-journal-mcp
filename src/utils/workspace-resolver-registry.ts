@@ -227,7 +227,7 @@ export function resolveWorkspaceFromFilePath(
             ? rawRoots
             : undefined)
     const registry = isNetwork
-        ? filterRegistryForNetworkTransport(config?.projectRegistry, true, allowedIoRoots)
+        ? filterRegistryForNetworkTransport(config?.projectRegistry, true, allowedIoRoots ?? [])
         : (config?.projectRegistry ?? loadProjectRegistryFromConfig())
     return registry !== undefined ? findBestMatchingPathEntry(targetPath, registry) : undefined
 }

@@ -253,7 +253,7 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
     const fallbackRegistry = filterRegistryForNetworkTransport(
         config?.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
         isNetwork,
-        config?.allowedIoRoots
+        isNetwork ? (config?.allowedIoRoots ?? []) : config?.allowedIoRoots
     )
     const pinSession = parsePinSessionOption(
         uri,

@@ -54,7 +54,7 @@ function readIntParam(
 ): number {
     const raw = params.get(key)
     if (raw === null) return fallback
-    const parsed = parseCanonicalPositiveInt(raw)
+    const parsed = /^[1-9]\d*$/.test(raw) ? parseCanonicalPositiveInt(raw) : undefined
     if (parsed === undefined || parsed < min || parsed > max) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
@@ -91,7 +91,7 @@ function resolveGraphWorkspace(
         safeBriefingConfig?.projectRegistry ??
             (isNetwork ? undefined : loadProjectRegistryFromConfig()),
         isNetwork,
-        safeBriefingConfig?.allowedIoRoots
+        isNetwork ? (safeBriefingConfig?.allowedIoRoots ?? []) : safeBriefingConfig?.allowedIoRoots
     )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     const numericTarget = /^#?(\d+)$/.exec(trimmed)
