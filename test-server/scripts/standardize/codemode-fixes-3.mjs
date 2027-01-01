@@ -167,6 +167,22 @@ export function applyCodemodeFixes3(file, fixedContent) {
         "if (searchOver.success !== false) failures.push('search limit 501 should be rejected')\n\n// max_content_bytes valid & boundary checks\nconst bytesValid = await mj.core.getRecentEntries({ workspace_id: \"test-ws\", limit: 1, max_content_bytes: 120 })\nif (bytesValid.success === false) failures.push('max_content_bytes 120 rejected: ' + bytesValid.error)\nconst bytesLow = await mj.core.getRecentEntries({ workspace_id: \"test-ws\", limit: 1, max_content_bytes: 10 })\nif (bytesLow.success !== false || bytesLow.code !== 'VALIDATION_ERROR') failures.push('max_content_bytes 10 should fail VALIDATION_ERROR')\nconst bytesHigh = await mj.core.getRecentEntries({ workspace_id: \"test-ws\", limit: 1, max_content_bytes: 150001 })\nif (bytesHigh.success !== false || bytesHigh.code !== 'VALIDATION_ERROR') failures.push('max_content_bytes 150001 should fail VALIDATION_ERROR')"
       );
     }
+    if (!fixedContent.includes('issuesOver101')) {
+      fixedContent = fixedContent.replace(
+        "const issuesOver = await mj.github.getGithubIssues({ limit: 501 })\nif (issuesOver.success !== false) failures.push('github issues limit 501 should be rejected')",
+        "const issuesOver101 = await mj.github.getGithubIssues({ limit: 101 })\nif (issuesOver101.success !== false) failures.push('github issues limit 101 should be rejected')\nconst issuesOver = await mj.github.getGithubIssues({ limit: 501 })\nif (issuesOver.success !== false) failures.push('github issues limit 501 should be rejected')"
+      );
+    }
+    if (!fixedContent.includes('prsOver101')) {
+      fixedContent = fixedContent.replace(
+        "const prsOver = await mj.github.getGithubPrs({ limit: 501 })\nif (prsOver.success !== false) failures.push('github PRs limit 501 should be rejected')",
+        "const prsOver101 = await mj.github.getGithubPrs({ limit: 101 })\nif (prsOver101.success !== false) failures.push('github PRs limit 101 should be rejected')\nconst prsOver = await mj.github.getGithubPrs({ limit: 501 })\nif (prsOver.success !== false) failures.push('github PRs limit 501 should be rejected')"
+      );
+    }
+    fixedContent = fixedContent.replace(
+      '- `MAX_QUERY_LIMIT` (500) enforced — `limit: 501` produces structured errors on core, github, and search tools',
+      "- `MAX_QUERY_LIMIT` (`500`) enforced on core/search tools (`limit: 501`) and GitHub's `100` `per_page` cap enforced on GitHub list tools (`limit: 101` / `501`) with structured errors"
+    );
   }
   if (file === 'test-cm-relationships.md') {
     if (!fixedContent.includes('### 24.5 Cross-Workspace Relationships')) {

@@ -182,7 +182,7 @@ export function applyStandardFixes7(file, fixedContent) {
   if (file === 'test-payload-optimization-codemode.md') {
     fixedContent = fixedContent.replace(
       /\*\*Scope:\*\* [^\n]+/,
-      '**Scope:** Direct MCP verification of Section 16.4 payload optimization contracts — compact `_meta.tokenEstimate` presence, `get_github_issue` body truncation, `MAX_QUERY_LIMIT` (`500`) enforcement, O(1) keyset cursor pagination (`next_cursor`), and strict schema/boundary validation (using `use_test_db: true`).'
+      '**Scope:** Direct MCP verification of Section 16.4 payload optimization contracts — compact `_meta.tokenEstimate` presence, `get_github_issue` body truncation, `MAX_QUERY_LIMIT` (`500`) enforcement on core/search tools, GitHub\'s `100` `per_page` cap on `get_github_prs`, O(1) keyset cursor pagination (`next_cursor`), and strict schema/boundary validation (using `use_test_db: true`).'
     );
     const section164Body = [
       '## 16.4 Result Size Cap & Truncation (Direct MCP)',
@@ -197,7 +197,7 @@ export function applyStandardFixes7(file, fixedContent) {
       '| --- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |',
       '| 20  | Small result      | `get_recent_entries(workspace_id: "test-ws", limit: 2, use_test_db: true)`                                                            | Returns 2 entries, `next_cursor`, `hasMore: true`, and numeric `_meta.tokenEstimate`                |',
       '| 21  | Body truncation   | `get_github_issue(issue_number: 55, truncate_body: 200, workspace_id: "memory-journal-mcp", use_test_db: true)`                       | Body truncated cleanly (`bodyTruncated: true`, `bodyFullLength: 1260`) inside `<untrusted_remote_content_<32-hex>>` |',
-      '| 22  | Query limit cap   | `search_entries(workspace_id: "test-ws", limit: 501, use_test_db: true)` (also `get_recent_entries`, `search_by_date_range`, `get_github_prs` with `limit: 501`, and `get_kanban_board` with `item_limit: 101`) | Structured `VALIDATION_ERROR` enforcing `MAX_QUERY_LIMIT` (500) / Kanban `item_limit` (100) without `-32602` |',
+      '| 22  | Query limit cap   | `search_entries(workspace_id: "test-ws", limit: 501, use_test_db: true)` (also `get_recent_entries`, `search_by_date_range`, `get_github_prs` with `limit: 101` / `501`, and `get_kanban_board` with `item_limit: 101`) | Structured `VALIDATION_ERROR` enforcing `MAX_QUERY_LIMIT` (500) on core/search, GitHub `per_page` cap (100) on `get_github_prs`, and Kanban `item_limit` (100) without `-32602` |',
       '| 23  | Cursor pagination | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", limit: 2, use_test_db: true)` -> pass returned `next_cursor` as `cursor` on page 2 (also `get_recent_entries` & `search_entries`) | Page 1 returns 2 entries + `next_cursor`; page 2 advances deterministically with distinct entries and no overlap (`search_entries` omits duplicate `nextCursor`) |',
       '',
       '### 16.4.1 Strict Schema & Boundary Validation',
@@ -215,7 +215,7 @@ export function applyStandardFixes7(file, fixedContent) {
       '',
       '- `get_recent_entries(workspace_id: "test-ws", limit: 2, use_test_db: true)` returns a compact payload with `_meta.tokenEstimate` present',
       '- `get_github_issue(issue_number: 55, truncate_body: 200, workspace_id: "memory-journal-mcp", use_test_db: true)` truncates cleanly with `bodyTruncated: true` and `bodyFullLength: 1260`',
-      '- `MAX_QUERY_LIMIT` (`500`) is enforced with structured `VALIDATION_ERROR` on `search_entries`, `get_recent_entries`, `search_by_date_range`, and `get_github_prs` (plus `item_limit: 101` on `get_kanban_board`)',
+      '- `MAX_QUERY_LIMIT` (`500`) is enforced with structured `VALIDATION_ERROR` on `search_entries`, `get_recent_entries`, and `search_by_date_range`; GitHub\'s `100` `per_page` cap is enforced on `get_github_prs` (`limit: 101` / `501`), plus `item_limit: 101` on `get_kanban_board`',
       '- O(1) keyset cursor pagination returns `next_cursor` (without duplicate `nextCursor`) and traverses page 1 -> page 2 distinctly with zero overlap',
       '- Invalid/over-length cursors, `sort_by: "importance"` keyset cursor mismatches, conflicting cursor/offset values, reversed date ranges, and unknown `.strict()` keys return `VALIDATION_ERROR` without `-32602` leakage',
     ].join('\n');

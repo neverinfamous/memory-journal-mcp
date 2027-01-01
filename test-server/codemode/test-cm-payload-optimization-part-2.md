@@ -41,10 +41,14 @@ const overLimit = await mj.core.getRecentEntries({ workspace_id: "test-ws", limi
 if (overLimit.success !== false) failures.push('limit 501 should be rejected')
 
 // GitHub issues over limit
+const issuesOver101 = await mj.github.getGithubIssues({ limit: 101 })
+if (issuesOver101.success !== false) failures.push('github issues limit 101 should be rejected')
 const issuesOver = await mj.github.getGithubIssues({ limit: 501 })
 if (issuesOver.success !== false) failures.push('github issues limit 501 should be rejected')
 
 // GitHub PRs over limit
+const prsOver101 = await mj.github.getGithubPrs({ limit: 101 })
+if (prsOver101.success !== false) failures.push('github PRs limit 101 should be rejected')
 const prsOver = await mj.github.getGithubPrs({ limit: 501 })
 if (prsOver.success !== false) failures.push('github PRs limit 501 should be rejected')
 
@@ -134,7 +138,7 @@ return 'z'.repeat(50 * 1024)
 - Zero `item_limit` behaves identically to `summary_only: true`
 - Body truncation defaults to 800 chars with `bodyTruncated`/`bodyFullLength` metadata
 - `include_comments: true` returns `comments` array and `commentCount`
-- `MAX_QUERY_LIMIT` (500) enforced — `limit: 501` produces structured errors on core, github, and search tools
+- `MAX_QUERY_LIMIT` (`500`) enforced on core/search tools (`limit: 501`) and GitHub's `100` `per_page` cap enforced on GitHub list tools (`limit: 101` / `501`) with structured errors
 - O(1) keyset cursor pagination successfully traverses distinct entries and returns `next_cursor`
 - Code Mode 100KB cap produces structured error with "aggregate" guidance and KB sizes
 - Results under 100KB pass through without error
