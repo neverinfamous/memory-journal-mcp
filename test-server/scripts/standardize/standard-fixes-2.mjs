@@ -350,6 +350,10 @@ export function applyStandardFixes2(file, fixedContent) {
       /^- `search_entries` supports `compact`, `max_content_chars`(?:, `max_content_bytes`)? \(`truncated` \/ `contentLength`\), and `include_neighbors` \(tenant-isolated 1-hop summaries\)$/m,
       '- `search_entries` supports `compact`, `max_content_chars`, `max_content_bytes` (`truncated` / `contentLength`), and `include_neighbors` (tenant-isolated 1-hop summaries)'
     );
+    fixedContent = fixedContent.replace(
+      /\(case-insensitive, backslash-normalized prefix match\)/g,
+      '(case-sensitive BINARY, backslash-normalized prefix match)'
+    );
   }
   if (file === 'test-core-search-fts.md') {
     const searchFtsBody = [
