@@ -41,6 +41,7 @@ describe('Security Audit Pass 112 Hardening', () => {
         expect(isAllowedDotenvKey('NODE_TLS_REJECT_UNAUTHORIZED')).toBe(false)
         expect(isAllowedDotenvKey('LD_PRELOAD')).toBe(false)
         expect(isAllowedDotenvKey('PATH')).toBe(false)
+        expect(isAllowedDotenvKey('TOOL_FILTER')).toBe(false)
 
         const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-p112-h1-'))
         const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tempDir)
