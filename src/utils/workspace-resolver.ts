@@ -150,9 +150,7 @@ export function resolveEffectiveProjectRegistry(
 ): Record<string, ProjectRegistryEntry> | undefined {
     const isNetwork = isEffectiveNetworkTransport(runtime)
     const fallback = rawRegistry === undefined ? readFallbackLiveRegistry(runtime) : undefined
-    const effectiveRoots = isNetwork
-        ? (allowedIoRoots ?? fallback?.allowedIoRoots ?? readRuntimeAllowedIoRoots(runtime) ?? [])
-        : (allowedIoRoots ?? fallback?.allowedIoRoots ?? readRuntimeAllowedIoRoots(runtime))
+    const effectiveRoots = allowedIoRoots ?? fallback?.allowedIoRoots ?? readRuntimeAllowedIoRoots(runtime)
     const candidate =
         rawRegistry ??
         fallback?.registry ??
@@ -207,8 +205,8 @@ export function sanitizeScopeConfigForNetwork(
     runtime?: unknown
 ): NetworkSanitizableScope | undefined {
     if (config === undefined || !isEffectiveNetworkTransport(runtime)) return config
-    const effectiveRoots = config.allowedIoRoots ?? readRuntimeAllowedIoRoots(runtime) ?? []
-    const rootsKey = buildAllowedRootsCacheKey(effectiveRoots)
+    const effectiveRoots = config.allowedIoRoots ?? readRuntimeAllowedIoRoots(runtime)
+    const rootsKey = effectiveRoots !== undefined ? buildAllowedRootsCacheKey(effectiveRoots) : undefined
     const hasExplicitReg = config.projectRegistry !== undefined
     const unfilteredRegistry =
         config.projectRegistry ?? readFallbackLiveRegistry(runtime).registry

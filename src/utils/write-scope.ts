@@ -115,7 +115,7 @@ export function activeProjectRegistry(
             const allowedIoRoots =
                 suppressOrContext.allowedIoRoots ??
                 readRuntimeAllowedIoRoots(suppressOrContext.runtime)
-            return filterProjectRegistryEntries(registry, allowedIoRoots ?? [])
+            return filterProjectRegistryEntries(registry, allowedIoRoots)
         }
         if (registry !== undefined) return registry
         return reqCtx?.hasProjectRegistry === true ? undefined : loadProjectRegistryFromConfig()

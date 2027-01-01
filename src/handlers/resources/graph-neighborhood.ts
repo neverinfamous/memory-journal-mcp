@@ -91,7 +91,7 @@ function resolveGraphWorkspace(
         safeBriefingConfig?.projectRegistry ??
             (isNetwork ? undefined : loadProjectRegistryFromConfig()),
         isNetwork,
-        isNetwork ? (safeBriefingConfig?.allowedIoRoots ?? []) : safeBriefingConfig?.allowedIoRoots
+        safeBriefingConfig?.allowedIoRoots
     )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     const numericTarget = /^#?(\d+)$/.exec(trimmed)

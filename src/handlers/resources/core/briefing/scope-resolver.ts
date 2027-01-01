@@ -333,7 +333,7 @@ export function resolveBriefingScope(
     const registry = filterRegistryForNetworkTransport(
         safeConfig.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
         isNetwork,
-        isNetwork ? (safeConfig.allowedIoRoots ?? []) : safeConfig.allowedIoRoots
+        safeConfig.allowedIoRoots
     )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     if (targetRepo !== undefined) {

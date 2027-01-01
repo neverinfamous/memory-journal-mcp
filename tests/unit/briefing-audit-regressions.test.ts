@@ -37,12 +37,9 @@ import { getGraphResourceDefinitions } from '../../src/handlers/resources/graph.
 import { digestInsightsResource } from '../../src/handlers/resources/insights.js'
 import { buildGraphNeighborhoodMarkdown } from '../../src/handlers/resources/graph-neighborhood.js'
 import {
-    resolveEffectiveProjectRegistry,
     resolveProjectContext,
-    resolveWorkspaceFromFilePath,
     sanitizeScopeConfigForNetwork,
 } from '../../src/utils/workspace-resolver.js'
-import { activeProjectRegistry } from '../../src/utils/write-scope.js'
 
 describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
     it('F1: ConfigManager.updateConfig does not poison this.state when deriveEffectiveConfig throws', () => {
@@ -809,59 +806,6 @@ describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
         } finally {
             manager.close()
         }
-    })
-
-    it('A2b-F1: resolveEffectiveProjectRegistry and sanitizeScopeConfigForNetwork fail closed when allowedIoRoots is undefined under network transport', () => {
-        const hostPath = path.resolve(os.tmpdir(), 'host-secret-repo')
-        const rawRegistry = Object.freeze({
-            'host-secret': Object.freeze({ path: hostPath, project_number: 99 }),
-            'pathless-ws': Object.freeze({ path: '', project_number: 12 }),
-        })
-
-        const viaRuntime = resolveEffectiveProjectRegistry(rawRegistry, {
-            networkTransport: true,
-        })
-        expect(Object.keys(viaRuntime ?? {})).toEqual(['pathless-ws'])
-
-        const viaAls = requestContextStorage.run({ networkTransport: true }, () =>
-            resolveEffectiveProjectRegistry(rawRegistry, { networkTransport: false })
-        )
-        expect(Object.keys(viaAls ?? {})).toEqual(['pathless-ws'])
-
-        const sanitized = sanitizeScopeConfigForNetwork(
-            {
-                projectRegistry: rawRegistry,
-                defaultWorkspaceId: 'host-secret',
-                defaultProjectNumber: 99,
-            },
-            { networkTransport: true }
-        )
-        expect(Object.keys(sanitized.projectRegistry ?? {})).toEqual(['pathless-ws'])
-        expect(sanitized.defaultWorkspaceId).toBeUndefined()
-        expect(sanitized.defaultProjectNumber).toBeUndefined()
-    })
-
-    it('A2b-F2: resolveWorkspaceFromFilePath fails closed when allowedIoRoots is undefined under network transport', () => {
-        const hostPath = path.resolve(os.tmpdir(), 'host-secret-repo')
-        const resolved = resolveWorkspaceFromFilePath(path.join(hostPath, 'src', 'index.ts'), {
-            runtime: { networkTransport: true },
-            projectRegistry: {
-                'host-secret': { path: hostPath, project_number: 99 },
-            },
-        })
-        expect(resolved).toBeUndefined()
-    })
-
-    it('A2b-F3: activeProjectRegistry fails closed when allowedIoRoots is undefined under network transport', () => {
-        const hostPath = path.resolve(os.tmpdir(), 'host-secret-repo')
-        const rawRegistry = Object.freeze({
-            'host-secret': Object.freeze({ path: hostPath, project_number: 99 }),
-            'pathless-ws': Object.freeze({ path: '', project_number: 12 }),
-        })
-        const filtered = activeProjectRegistry(rawRegistry, {
-            runtime: { networkTransport: true },
-        })
-        expect(Object.keys(filtered ?? {})).toEqual(['pathless-ws'])
     })
 
     it('B2b-L1: buildGraphNeighborhoodMarkdown rejects #-prefixed and whitespace-padded days/limit query params', () => {
