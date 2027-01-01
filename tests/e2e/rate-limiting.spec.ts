@@ -9,7 +9,7 @@
  */
 
 import { test, expect } from './test-fixture.js'
-import { getBaseURL, startServer, stopServer } from './helpers.js'
+import { startServer, stopServer } from './helpers.js'
 
 const workerIndex = Number(process.env.TEST_PARALLEL_INDEX || 0)
 const RATE_PORT = 4100 + workerIndex * 10
@@ -38,40 +38,51 @@ function postInitialize(baseUrl: string, id: number, clientName: string) {
 test.describe('Rate Limiting', () => {
     test.setTimeout(120000)
 
-    test('should allow high throughput with default rate limit', async ({ baseURL: _baseURL }, testInfo) => {
-        const baseUrl = getBaseURL(testInfo)
+    test('should allow high throughput with default rate limit', async () => {
+        const defaultLimitPort = RATE_PORT + 1
+        const defaultLimitBase = `http://localhost:${defaultLimitPort}`
         const burstCount = 50
         const batchSize = 10
         const sessionIds: string[] = []
 
-        // Send 50 requests in bounded batches of 10 so all 50 land well inside the 60s
-        // rate-limit window without starving the single-threaded accept queue past undici's 10s connect timeout.
-        for (let offset = 0; offset < burstCount; offset += batchSize) {
-            const count = Math.min(batchSize, burstCount - offset)
-            const results = await Promise.all(
-                Array.from({ length: count }, (_, i) =>
-                    postInitialize(baseUrl, offset + i + 1, 'default-test')
+        // Use a dedicated server with MCP_RATE_LIMIT_MAX unset so this test exercises the true
+        // default rate limit without accumulating cross-spec traffic on the shared worker server.
+        await startServer(defaultLimitPort, [], 'rate-limit-default', {
+            env: { MCP_RATE_LIMIT_MAX: undefined },
+        })
+
+        try {
+            // Send 50 requests in bounded batches of 10 so all 50 land well inside the 60s
+            // rate-limit window without starving the single-threaded accept queue past undici's 10s connect timeout.
+            for (let offset = 0; offset < burstCount; offset += batchSize) {
+                const count = Math.min(batchSize, burstCount - offset)
+                const results = await Promise.all(
+                    Array.from({ length: count }, (_, i) =>
+                        postInitialize(defaultLimitBase, offset + i + 1, 'default-test')
+                    )
+                )
+                for (const res of results) {
+                    expect(res.status).not.toBe(429)
+                    expect(res.status).toBe(200)
+                    const sid = res.headers.get('mcp-session-id')
+                    if (sid !== null && sid !== '') {
+                        sessionIds.push(sid)
+                    }
+                    await res.body?.cancel()
+                }
+            }
+
+            await Promise.allSettled(
+                sessionIds.map((sid) =>
+                    fetch(`${defaultLimitBase}/mcp`, {
+                        method: 'DELETE',
+                        headers: { 'mcp-session-id': sid },
+                    }).then((r) => r.body?.cancel())
                 )
             )
-            for (const res of results) {
-                expect(res.status).not.toBe(429)
-                const sid = res.headers.get('mcp-session-id')
-                if (sid !== null && sid !== '') {
-                    sessionIds.push(sid)
-                }
-                await res.body?.cancel()
-            }
+        } finally {
+            await stopServer(defaultLimitPort)
         }
-
-        // Clean up initialized sessions on the shared worker server
-        await Promise.allSettled(
-            sessionIds.map((sid) =>
-                fetch(`${baseUrl}/mcp`, {
-                    method: 'DELETE',
-                    headers: { 'mcp-session-id': sid },
-                }).then((r) => r.body?.cancel())
-            )
-        )
     })
 
     test.describe('Low rate limit enforcement', () => {
