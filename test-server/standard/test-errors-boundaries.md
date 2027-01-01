@@ -51,7 +51,7 @@ Ensure that submitting empty parameters gracefully returns structured validation
 | Test | Command/Action | Expected Result |
 | --- | --- | --- |
 | Empty create | `create_entry` (no arguments) | `VALIDATION_ERROR`: content required |
-| Empty search | `search_entries` (no arguments) | Succeeds with defaults (`limit: 10`, `query` optional; test `VALIDATION_ERROR` via `limit: 0` or `query` > 250 chars) |
+| Empty search | `search_entries` (no arguments) | `VALIDATION_ERROR`: requires either a query string or at least one filter (e.g. `workspace_id: "test-ws"` succeeds with defaults `limit: 10`; `limit: 0` returns `VALIDATION_ERROR`) |
 | Empty semantic | `semantic_search` (no arguments) | `VALIDATION_ERROR`: query required |
 | Empty update | `update_entry` (no arguments) | `VALIDATION_ERROR`: entry_id required |
 | Empty delete | `delete_entry` (no arguments) | `VALIDATION_ERROR`: entry_id required |

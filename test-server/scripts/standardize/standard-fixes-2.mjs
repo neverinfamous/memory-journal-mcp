@@ -419,7 +419,11 @@ export function applyStandardFixes2(file, fixedContent) {
       )
       .replace(
         '| Empty search | `search_entries` (no arguments) | `VALIDATION_ERROR`: query required |',
-        '| Empty search | `search_entries` (no arguments) | Succeeds with defaults (`limit: 10`, `query` optional; test `VALIDATION_ERROR` via `limit: 0` or `query` > 250 chars) |'
+        '| Empty search | `search_entries` (no arguments) | `VALIDATION_ERROR`: requires either a query string or at least one filter (e.g. `workspace_id: "test-ws"` succeeds with defaults `limit: 10`; `limit: 0` returns `VALIDATION_ERROR`) |'
+      )
+      .replace(
+        '| Empty search | `search_entries` (no arguments) | Succeeds with defaults (`limit: 10`, `query` optional; test `VALIDATION_ERROR` via `limit: 0` or `query` > 250 chars) |',
+        '| Empty search | `search_entries` (no arguments) | `VALIDATION_ERROR`: requires either a query string or at least one filter (e.g. `workspace_id: "test-ws"` succeeds with defaults `limit: 10`; `limit: 0` returns `VALIDATION_ERROR`) |'
       )
       .replace(
         '| Empty update | `update_entry` (no arguments) | `VALIDATION_ERROR`: id required |',
