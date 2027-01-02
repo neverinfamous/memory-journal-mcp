@@ -48,6 +48,13 @@ describe('vendor-doc-neutralizer', () => {
         expect(hasHostScriptReferences(once)).toBe(false)
     })
 
+    it('ignores angle-bracket placeholder home paths while rejecting real local user paths', () => {
+        expect(hasHostScriptReferences('/home/<WSL_USER>/{.bun,.cargo,.local}/bin')).toBe(false)
+        expect(hasHostScriptReferences('C:\\Users\\<user>\\Desktop')).toBe(false)
+        expect(hasHostScriptReferences('/home/alice/.bun/bin')).toBe(true)
+        expect(hasHostScriptReferences('C:\\Users\\alice\\Desktop')).toBe(true)
+    })
+
     it.each(['lib-agent-exec', 'lib-git-history'])('ships a path-neutral src/vendor/%s/AGENT_README.md', (lib) => {
         const content = readFileSync(join(process.cwd(), 'src', 'vendor', lib, 'AGENT_README.md'), 'utf8')
         expect(hasHostScriptReferences(content)).toBe(false)

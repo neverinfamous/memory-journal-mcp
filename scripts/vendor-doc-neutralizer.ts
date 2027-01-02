@@ -21,7 +21,7 @@ const BARE_SCRIPT_SPAN = /`(?:\.[\\/])?\.agents[\\/]scripts[\\/]([\w./\\-]+\.(?:
 const REWRITABLE_FORM = /`bun\s+(?:test\s+)?(?:\.[\\/])?\.agents[\\/]|`bun\s+(?:\.[\\/])?(?:dist[\\/]commit\.js|bin[\\/]commit\.ts)|`(?:\.[\\/])?\.agents[\\/]scripts[\\/](?:[\w./\\-]+\.(?:ts|mts|mjs|md)|[\w./\\-]+[/\\])`/;
 
 /** Detects local home-directory paths that must never leak into path-neutral vendored docs. */
-const LOCAL_HOME_PATH_RE = /(?:[A-Za-z]:[\\/]Users[\\/]|\/mnt\/[A-Za-z]\/Users\/|\/Users\/|\/home\/)[^\s`'")]+/i;
+const LOCAL_HOME_PATH_RE = /(?:[A-Za-z]:[\\/]Users[\\/]|\/mnt\/[A-Za-z]\/Users\/|\/Users\/|\/home\/)(?!<[^>\s/\\]+>(?:[\\/]|$))[^\s`'")]+/i;
 
 /** Detects `.agents/scripts/` inside fenced code blocks (outside inline backtick placeholders). */
 const AGENTS_SCRIPTS_PATH_RE = /(?:\.[\\/])?\.agents[\\/]scripts[\\/]/;
