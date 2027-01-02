@@ -126,15 +126,16 @@ describe('Pass 203 code-quality audit regressions', () => {
                     const res = spawnSync(
                         useShell ? `"${tsxBin}.cmd"` : tsxBin,
                         [cliEntry, 'project', 'create', 'badproj', '--path', badPath, '--config', configPath],
-                        { encoding: 'utf8', shell: useShell, cwd: tempDir }
+                        { encoding: 'utf8', shell: useShell, cwd: tempDir, timeout: 30_000, windowsHide: true }
                     )
+                    expect(res.error).toBeUndefined()
                     expect(res.status).not.toBe(0)
                     expect(res.stderr).toMatch(/Invalid project path/i)
                 }
             } finally {
                 fs.rmSync(tempDir, { recursive: true, force: true })
             }
-        })
+        }, 90_000)
     })
 
     describe('M2: hasHostScriptReferences detects Win32 forward-slash and WSL home paths', () => {
