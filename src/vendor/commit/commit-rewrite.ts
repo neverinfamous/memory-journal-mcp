@@ -4,7 +4,7 @@
  * `--rescore <sha>` (zero-shell `git commit-tree` + atomic CAS `git update-ref` trailer edit).
  *
  * [BOUNDARY]: 100% zero-shell (`shell: false`, `windowsHide: true`). Never invokes
- * `git filter-branch`. Batches commit-object reads and tree-hash checks via `git cat-file --batch`
+ * `git filter-branch`. Batches commit-object reads and tree-hash checks via `git cat-file --batch` / `--batch-check`
  * (`O(1)` probe spawns). Fails closed on pushed (`refs/remotes/*`), tagged (`refs/tags/*`),
  * sibling-branch-shared (`refs/heads/*`), merge (`> 1` parent), or GPG-signed (`gpgsig`/`mergetag`)
  * commits, active merge/rebase states, unmerged index entries, and `--rescore` ranges `> 50` commits.
@@ -37,7 +37,9 @@ export const MAX_RESCORE_COMMITS = 50;
 const GIT_PROBE_TIMEOUT_MS = 10_000;
 const GIT_WRITE_TIMEOUT_MS = 15_000;
 const HEX_SHA_40_RE = /^[0-9a-f]{40}$/i;
+const GIT_IDENTITY_ENV_RE = /^GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL|DATE)$/i;
 const HEX_SHA_ARG_RE = /^[0-9a-f]{7,40}$/i;
+const DECIMAL_NONNEG_INT_RE = /^\d+$/;
 const REWRITE_GIT_ENV_OVERRIDE_RE =
   /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/i;
 const AMEND_MSG_PREFIX = 'commit-amend-';
@@ -82,7 +84,8 @@ export function readCommitObjectsBatch(cwd: string, shas: readonly string[]): Pa
     const parts = headerLine.split(' ');
     const actualSha = (parts[0] ?? '').toLowerCase();
     const objType = parts[1] ?? '';
-    const byteLen = Number(parts[2] ?? '-1');
+    const rawSize = parts[2] ?? '';
+    const byteLen = parts.length === 3 && DECIMAL_NONNEG_INT_RE.test(rawSize) ? Number(rawSize) : -1;
     if (actualSha !== expectedSha.toLowerCase() || objType !== 'commit' || !Number.isSafeInteger(byteLen) || byteLen < 0) {
       throw new Error(`Unexpected git cat-file --batch entry '${headerLine}'.`);
     }
@@ -123,6 +126,7 @@ function resolveVerifiedCommitSha(cwd: string, shaRef: string): string {
   }
 }
 
+// [INVARIANT]: Rejects Git's reftable HEAD stub ('ref: refs/heads/.invalid') so reftable repos fall through to 'git symbolic-ref -q HEAD' instead of rewriting a placeholder ref.
 function resolveSymbolicBranchRef(cwd: string, resolvedGitDir: string | null): string | null {
   if (resolvedGitDir !== null) {
     try {
@@ -130,7 +134,7 @@ function resolveSymbolicBranchRef(cwd: string, resolvedGitDir: string | null): s
       const st = fs.lstatSync(headFile, { throwIfNoEntry: false });
       if (st !== undefined && !st.isSymbolicLink() && st.isFile() && st.size <= 4096) {
         const raw = readBoundedFdUtf8(headFile, st, 4096).trim();
-        if (raw.startsWith('ref: refs/heads/')) {
+        if (raw.startsWith('ref: refs/heads/') && raw !== 'ref: refs/heads/.invalid') {
           return raw.slice('ref: '.length).trim();
         }
         if (HEX_SHA_40_RE.test(raw)) return null;
@@ -141,7 +145,7 @@ function resolveSymbolicBranchRef(cwd: string, resolvedGitDir: string | null): s
   }
   try {
     const ref = runGitReadOnly(cwd, ['symbolic-ref', '-q', 'HEAD']).trim();
-    return ref.startsWith('refs/heads/') ? ref : null;
+    return ref.startsWith('refs/heads/') && ref !== 'refs/heads/.invalid' ? ref : null;
   } catch {
     return null;
   }
@@ -184,9 +188,25 @@ export function executeAmendCommit(options: {
   readonly historyTrailers: string;
   readonly cwd: string;
   readonly repoRoot: string;
+  readonly resolvedGitDir: string | null;
+  readonly expectedHeadSha: string;
+  readonly expectedBranchRef: string;
   readonly onlyFiles?: readonly string[] | undefined;
   readonly addTargetsRepoRoot?: boolean | undefined;
 }): string {
+  // [INVARIANT]: Re-verify HEAD SHA and symbolic branch ref immediately before git commit --amend so concurrent HEAD movement during async confidence resolution cannot amend a different, pushed, tagged, merge, or signed commit.
+  const liveBranchRef = resolveSymbolicBranchRef(options.cwd, options.resolvedGitDir);
+  if (liveBranchRef !== options.expectedBranchRef) {
+    throw new Error(
+      `Refusing --amend: active branch changed concurrently (expected ${options.expectedBranchRef}, got ${liveBranchRef ?? 'detached HEAD'}).`
+    );
+  }
+  const liveHeadSha = resolveVerifiedCommitSha(options.cwd, 'HEAD');
+  if (liveHeadSha !== options.expectedHeadSha) {
+    throw new Error(
+      `Refusing --amend: HEAD moved concurrently (${options.expectedHeadSha.slice(0, 7)} -> ${liveHeadSha.slice(0, 7)}).`
+    );
+  }
   const { dirPath, filePath } = createPrivateTempFile(
     AMEND_MSG_PREFIX,
     'commit-amend-msg.txt',
@@ -231,6 +251,7 @@ function collectLinearRangeCommits(cwd: string, targetSha: string, headSha: stri
       'rev-list',
       '--reverse',
       '--ancestry-path',
+      `--max-count=${String(MAX_RESCORE_COMMITS)}`,
       `${targetSha}..${headSha}`,
     ]);
     descendantShas = descendantOut
@@ -244,7 +265,7 @@ function collectLinearRangeCommits(cwd: string, targetSha: string, headSha: stri
   const allShas = [targetSha, ...descendantShas];
   if (allShas.length > MAX_RESCORE_COMMITS) {
     throw new Error(
-      `Refusing --rescore: range spans ${String(allShas.length)} commits (max ${String(MAX_RESCORE_COMMITS)}).`
+      `Refusing --rescore: range exceeds ${String(MAX_RESCORE_COMMITS)} commits (max ${String(MAX_RESCORE_COMMITS)}).`
     );
   }
   const objects = readCommitObjectsBatch(cwd, allShas);
@@ -329,15 +350,18 @@ function commitTreePreservingIdentity(
   baseGitEnv: Readonly<Record<string, string | undefined>>
 ): string {
   const parentArgs = parentSha !== undefined ? ['-p', parentSha] : [];
-  const childEnv: Record<string, string | undefined> = {
-    ...baseGitEnv,
-    GIT_AUTHOR_NAME: orig.author.name,
-    GIT_AUTHOR_EMAIL: orig.author.email,
-    GIT_AUTHOR_DATE: orig.author.date,
-    GIT_COMMITTER_NAME: orig.committer.name,
-    GIT_COMMITTER_EMAIL: orig.committer.email,
-    GIT_COMMITTER_DATE: orig.committer.date,
-  };
+  const childEnv: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(baseGitEnv)) {
+    if (!GIT_IDENTITY_ENV_RE.test(k)) {
+      childEnv[k] = v;
+    }
+  }
+  childEnv['GIT_AUTHOR_NAME'] = orig.author.name;
+  childEnv['GIT_AUTHOR_EMAIL'] = orig.author.email;
+  childEnv['GIT_AUTHOR_DATE'] = orig.author.date;
+  childEnv['GIT_COMMITTER_NAME'] = orig.committer.name;
+  childEnv['GIT_COMMITTER_EMAIL'] = orig.committer.email;
+  childEnv['GIT_COMMITTER_DATE'] = orig.committer.date;
   const newSha = execFileSync('git', ['commit-tree', '--no-gpg-sign', orig.treeSha, ...parentArgs], {
     cwd, env: childEnv, input: message, encoding: 'utf8',
     shell: false, timeout: GIT_WRITE_TIMEOUT_MS, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],

@@ -5,6 +5,7 @@
  */
 import { resolveDynamicCommitConfidence } from './commit-audit-trust.js';
 import {
+  getAgentFrictionFixTagAdvisory,
   getChangelogImpactAdvisory,
   getStrictImpactFailureMessage,
   type ChangelogAdvisoryInput,
@@ -55,17 +56,18 @@ export function enforceImpactPolicy(input: ChangelogAdvisoryInput, strictImpact:
   return getChangelogImpactAdvisory(input);
 }
 
+// [INVARIANT]: Precedence on --amend: explicit --history/--history-file (via resolveHistoryContent, which overrides --no-history when non-empty) > explicit --no-history (strips HEAD trailer) > existing HEAD History-Entry > noHistory.
 function resolveAmendHistory(
   args: CliArgs,
   cwd: string,
   existing: ParsedExistingCommitPayload,
   resolveHistoryContent: (args: CliArgs, cwd: string) => string
 ): { historyContent: string; noHistory: boolean } {
-  if (args['no-history']) return { historyContent: '', noHistory: true };
   if (args.history !== undefined || args['history-file'] !== undefined) {
     const historyContent = resolveHistoryContent(args, cwd);
     return { historyContent, noHistory: args['no-history'] };
   }
+  if (args['no-history']) return { historyContent: '', noHistory: true };
   if (existing.hasHistoryEntryTrailer) {
     return {
       historyContent: existing.historyEntry,
@@ -162,6 +164,40 @@ function normalizeAmendSignificance(
   return resolvedSig.canonical;
 }
 
+// [SIDE-EFFECT]: Always remap existing journal/audit SHAs when HEAD changes; create a new journal entry only if --journal is active and no target entry was remapped (prevents duplicates).
+async function syncPostAmendState(params: {
+  args: CliArgs;
+  amendArgs: CommitJournalArgs;
+  cwd: string;
+  repoRoot: string;
+  resolvedGitDir: string | null;
+  oldSha: string;
+  newSha: string;
+  effectiveMsg: string;
+  effectiveJournalProject: number | undefined;
+  resolvedTarget: ReturnType<typeof resolveJournalTarget>;
+  effectiveValidation: CommitJournalArgs['validation'];
+  resolvedConfidence: number;
+  historyContent: string;
+}): Promise<void> {
+  promoteTestReceiptsAfterCommit({ cwd: params.cwd, repoRoot: params.repoRoot, parentSha: params.oldSha, newHeadSha: params.newSha, resolvedGitDir: params.resolvedGitDir });
+  const finalFiles = extractCommittedFiles(params.newSha, params.cwd, 25);
+  const remapRes = await remapJournalAndAuditShas({
+    cwd: params.cwd,
+    mappings: [{ oldSha: params.oldSha, newSha: params.newSha }],
+    ...(params.effectiveJournalProject !== undefined ? { explicitProjectNumber: params.effectiveJournalProject } : {}),
+    resolvedTarget: params.resolvedTarget,
+    updatedTarget: {
+      oldSha: params.oldSha, newSha: params.newSha, impactScore: params.args.impact, trustScore: params.resolvedConfidence,
+      validationStatus: params.effectiveValidation, contentBody: params.historyContent.trim().length > 0 ? params.historyContent : params.effectiveMsg,
+      ...(finalFiles.length > 0 ? { anchors: finalFiles } : {}),
+    },
+  });
+  if (params.args.journal && (remapRes === null || !remapRes.targetEntryUpdated)) {
+    await createJournalEntry(params.newSha, params.effectiveMsg, params.amendArgs, params.historyContent, params.cwd, getErrorMessage, finalFiles.length > 0 ? finalFiles : undefined, params.resolvedTarget);
+  }
+}
+
 export async function runAmendFlow(
   args: CliArgs,
   cwd: string,
@@ -207,28 +243,31 @@ export async function runAmendFlow(
     ...(effectiveSignificance !== undefined ? { significance: effectiveSignificance } : {}),
     ...(effectiveJournalProject !== undefined ? { 'journal-project': effectiveJournalProject } : {}),
   };
+  const frictionAdvisory = getAgentFrictionFixTagAdvisory({
+    header: firstLine,
+    tags: args.tags,
+    relate: args.relate,
+  });
   const body = generateHistoryEntry(amendArgs, type, historyContent, cwd, resolvedTarget);
   if (advisory !== null) console.warn(advisory);
+  if (frictionAdvisory !== null) console.warn(frictionAdvisory);
   const newSha = executeAmendCommit({
-    headerAndMsg: effectiveMsg, historyTrailers: body, cwd, repoRoot, onlyFiles: args.add, addTargetsRepoRoot,
+    headerAndMsg: effectiveMsg,
+    historyTrailers: body,
+    cwd,
+    repoRoot,
+    resolvedGitDir,
+    expectedHeadSha: headInfo.headSha,
+    expectedBranchRef: headInfo.branchRef,
+    onlyFiles: args.add,
+    addTargetsRepoRoot,
   });
-  // [SIDE-EFFECT]: Always remap existing journal/audit SHAs when HEAD changes; create a new journal entry only if --journal is active and no target entry was remapped (prevents duplicates).
   if (newSha !== headInfo.headSha) {
-    promoteTestReceiptsAfterCommit({ cwd, repoRoot, parentSha: headInfo.headSha, newHeadSha: newSha, resolvedGitDir });
-    const finalFiles = extractCommittedFiles(newSha, cwd, 25);
-    const remapRes = await remapJournalAndAuditShas({
-      cwd, mappings: [{ oldSha: headInfo.headSha, newSha }],
-      ...(effectiveJournalProject !== undefined ? { explicitProjectNumber: effectiveJournalProject } : {}),
-      resolvedTarget,
-      updatedTarget: {
-        oldSha: headInfo.headSha, newSha, impactScore: args.impact, trustScore: resolvedConfidence,
-        validationStatus: effectiveValidation, contentBody: historyContent.trim().length > 0 ? historyContent : effectiveMsg,
-        ...(finalFiles.length > 0 ? { anchors: finalFiles } : {}),
-      },
+    await syncPostAmendState({
+      args, amendArgs, cwd, repoRoot, resolvedGitDir, oldSha: headInfo.headSha, newSha, effectiveMsg,
+      effectiveJournalProject, resolvedTarget, effectiveValidation, resolvedConfidence, historyContent,
     });
-    if (args.journal && (remapRes === null || !remapRes.targetEntryUpdated)) {
-      await createJournalEntry(newSha, effectiveMsg, amendArgs, historyContent, cwd, getErrorMessage, finalFiles.length > 0 ? finalFiles : undefined, resolvedTarget);
-    }
   }
   if (advisory !== null) console.warn(advisory);
+  if (frictionAdvisory !== null) console.warn(frictionAdvisory);
 }

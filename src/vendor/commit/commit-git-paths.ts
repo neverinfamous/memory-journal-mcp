@@ -60,7 +60,7 @@ export function foldPathForCompare(p: string): string {
 
 function isStrictlyUnderFoldedDir(foldedParent: string, foldedChild: string): boolean {
   const prefix = foldedParent.endsWith(path.sep) ? foldedParent : `${foldedParent}${path.sep}`;
-  return foldedChild.startsWith(prefix);
+  return foldedChild.length > prefix.length && foldedChild.startsWith(prefix);
 }
 
 function isStrictlyUnderLexicalDir(normParent: string, normChild: string): boolean {
@@ -167,6 +167,7 @@ export function anyPathTargetsDir(baseDir: string, paths: readonly string[], tar
   for (const p of paths) {
     const abs = path.resolve(baseDir, p);
     if (foldPathForCompare(abs) === foldedTarget) return true;
+    // [INVARIANT]: Skips canonicalization for lexically nested children assuming no symlink under targetDir loops back to targetDir.
     if (isStrictlyUnderLexicalDir(normTarget, abs)) continue;
     if (canonTarget === undefined) canonTarget = resolveCanonicalPath(normTarget);
     if (canonTarget === null) continue;

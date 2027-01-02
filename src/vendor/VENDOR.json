@@ -261,6 +261,7 @@
         "commit-journal-bridge.ts",
         "commit-journal-config.ts",
         "commit-journal-remap.ts",
+        "commit-journal-target.ts",
         "commit-journal-trust.ts",
         "commit-journal.ts",
         "commit-rewrite-flows.ts",
@@ -272,8 +273,8 @@
         "commit-win-cmd.ts",
         "commit.ts"
       ],
-      "syncedAt": "2026-12-26T10:28:09.121Z",
-      "syncedFromCommit": "4f50b4b735a0619280a0098a7a49adccdb7d8389"
+      "syncedAt": "2027-01-02T13:54:27.681Z",
+      "syncedFromCommit": "c97c023c33e774f61bb5b651ef60f9f0fe118919"
     }
   }
 }

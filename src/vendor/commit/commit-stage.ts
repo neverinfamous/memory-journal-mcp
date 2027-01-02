@@ -23,12 +23,15 @@ import {
   resolveRepoRootForGuard,
   type AddPathProbe,
 } from './commit-git-paths.js';
+import { hasMergeRebaseConflictState } from './commit-git-queries.js';
 import {
   assertSafeCliPath,
   isSensitiveRepoPath,
   parseStagedStatus,
   redactSensitiveText,
 } from './commit-security.js';
+
+export { hasMergeRebaseConflictState };
 
 /** [INVARIANT]: 5-minute stale-lock threshold; keep aligned with external git-hook stale-lock cleaners. */
 const STALE_LOCK_MS = 5 * 60 * 1000;
@@ -75,7 +78,7 @@ export function execGitWithIndexLockRetry(
       wait(150 + Math.floor(Math.random() * 150));
       continue;
     }
-    const detail = res.error !== undefined ? res.error.message : `git ${gitArgs[0] ?? ''} exited with code ${String(res.status)}`;
+    const detail = res.error !== undefined ? res.error.message : `git ${gitArgs[0] ?? ''} ${res.status !== null ? `exited with code ${String(res.status)}` : `terminated by signal ${String(res.signal ?? 'unknown')}`}`;
     throw Object.assign(
       new Error(detail, res.error !== undefined ? { cause: res.error } : undefined),
       ...(stderr.length > 0 ? [{ stderr }] : [])
@@ -100,16 +103,6 @@ function healStaleIndexLock(resolvedGitDir: string): void {
       console.warn(`⚠️ AUTONOMOUS HEALING: Removed stale git index.lock (${Math.round(ageMs / 60000)}m old) in ${resolvedGitDir}`);
     } catch { /* Let git surface the error if locked by an active process. */ }
   }
-}
-
-export function hasMergeRebaseConflictState(resolvedGitDir: string): boolean {
-  return (
-    fs.statSync(path.join(resolvedGitDir, 'MERGE_HEAD'), { throwIfNoEntry: false }) !== undefined ||
-    fs.statSync(path.join(resolvedGitDir, 'CHERRY_PICK_HEAD'), { throwIfNoEntry: false }) !== undefined ||
-    fs.statSync(path.join(resolvedGitDir, 'REVERT_HEAD'), { throwIfNoEntry: false }) !== undefined ||
-    fs.statSync(path.join(resolvedGitDir, 'rebase-merge'), { throwIfNoEntry: false }) !== undefined ||
-    fs.statSync(path.join(resolvedGitDir, 'rebase-apply'), { throwIfNoEntry: false }) !== undefined
-  );
 }
 
 export function assertNoMergeRebaseConflict(resolvedGitDir: string): void {
@@ -254,6 +247,7 @@ function reportNoStagedFilesAndAbort(cwd: string): never {
   return fatalError('No files staged for commit.');
 }
 
+// [INVARIANT]: Explicit non-root --add scopes git status via -uno -- <paths>, switching to post-filtering (allowedRepoRelPaths) when over the argv budget—except for dir/glob targets, where exact-path filtering would drop descendants.
 function buildStatusArgsAndFilter(
   cwd: string,
   filesToAdd: string[] | undefined,
@@ -372,27 +366,11 @@ export function ensureStagedFiles(
   ).stagedFiles;
 }
 
-export function resolveExplicitAddPaths(
-  cwd: string,
-  rawAdd: readonly string[],
-  repoRoot: string,
-  resolvedGitDir?: string | null,
-  allowSpaceSplit = true,
-  precomputedCanonRoot?: string | null,
-  noSpaceSplitPaths?: ReadonlySet<string>
-): {
-  paths: string[];
-  knownStagedDeletions: Set<string>;
-  checkedNotStagedDeletions: Set<string>;
-  knownPathInfo: KnownAddPathInfo;
-} {
-  const canonRoot =
-    precomputedCanonRoot !== undefined
-      ? precomputedCanonRoot
-      : (process.platform === 'win32' ? resolveCanonicalPath(repoRoot) : null);
-  const classified: Array<{ isMissing: boolean; hasSpace: boolean; raw: string; resolved: string; lstat: fs.Stats | undefined; realPath: string | null | undefined }> = [];
-  const missingRaw: string[] = [];
+interface ClassifiedAddPath { isMissing: boolean; hasSpace: boolean; raw: string; resolved: string; lstat: fs.Stats | undefined; realPath: string | null | undefined; }
 
+function classifyRawAddPaths(cwd: string, rawAdd: readonly string[], repoRoot: string, canonRoot: string | null, allowSpaceSplit: boolean, noSpaceSplitPaths?: ReadonlySet<string>): { classified: ClassifiedAddPath[]; missingRaw: string[] } {
+  const classified: ClassifiedAddPath[] = [];
+  const missingRaw: string[] = [];
   for (const p of rawAdd) {
     if (p.trim().length === 0) fatalError('File path for --add cannot be empty.');
     assertSafeCliPath(p, '--add');
@@ -405,6 +383,14 @@ export function resolveExplicitAddPaths(
     classified.push({ isMissing, hasSpace: canSpaceSplit, raw: p, resolved, lstat, realPath: probe.realPath });
     if (isMissing) missingRaw.push(p);
   }
+  return { classified, missingRaw };
+}
+
+export function resolveExplicitAddPaths(
+  cwd: string, rawAdd: readonly string[], repoRoot: string, resolvedGitDir?: string | null, allowSpaceSplit = true, precomputedCanonRoot?: string | null, noSpaceSplitPaths?: ReadonlySet<string>
+): { paths: string[]; knownStagedDeletions: Set<string>; checkedNotStagedDeletions: Set<string>; knownPathInfo: KnownAddPathInfo } {
+  const canonRoot = precomputedCanonRoot !== undefined ? precomputedCanonRoot : (process.platform === 'win32' ? resolveCanonicalPath(repoRoot) : null);
+  const { classified, missingRaw } = classifyRawAddPaths(cwd, rawAdd, repoRoot, canonRoot, allowSpaceSplit, noSpaceSplitPaths);
 
   const stagedDelMap = missingRaw.length > 0 ? findAlreadyStagedDeletionMap(cwd, missingRaw, resolvedGitDir, true) : new Map<string, string>();
   const remainingMissing = missingRaw.filter((p) => !stagedDelMap.has(p));

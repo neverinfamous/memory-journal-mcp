@@ -9,7 +9,7 @@ import {
   readMemoryJournalRegistry,
   readMemoryJournalRegistryWithDir,
   readNormalizedMemoryJournalRegistry,
-  resolveSafeConfigPath,
+  resolveConfigPathSelection,
   type NormalizedRegistryEntry,
   type ProjectRegistry,
   type ProjectRegistryEntry,
@@ -131,7 +131,7 @@ export function resolveMemoryJournalCli(
   cwd: string,
   configPath?: string
 ): { command: string; prefixArgs: string[] } {
-  // Check registry config first so in-place config edits never shadow behind resolvedCliCache.
+  // [INVARIANT]: Check registry config first so in-place config edits never shadow behind resolvedCliCache.
   const registryCli = resolveRegistryMemoryJournalCli(configPath);
   if (registryCli !== null) return { command: 'node', prefixArgs: [registryCli] };
   const cacheKey = buildCliCacheKey(cwd, configPath);
@@ -243,6 +243,10 @@ export async function tryCreateJournalEntryInProcess(
   dryRunLinks?: boolean,
   configPath?: string
 ): Promise<boolean> {
+  const configSelection = resolveConfigPathSelection(configPath);
+  if (configSelection.status === 'invalid') {
+    throw new Error(`Unsafe memory-journal config path: ${configSelection.message}`);
+  }
   // [INVARIANT]: Never import Node's native SQLCipher/sqlite-vec addon inside Bun runtime.
   if (typeof process.versions['bun'] !== 'undefined') {
     return false;
@@ -266,7 +270,7 @@ export async function tryCreateJournalEntryInProcess(
   // [SIDE-EFFECT]: Non-reentrant process-global chdir/env/exitCode mutation held across await createInProcess; delete PROJECT_REGISTRY so explicit configPath wins.
   const prevCwd = process.cwd();
   const prevExitCode = process.exitCode;
-  const resolvedConfigPath = resolveSafeConfigPath(configPath);
+  const resolvedConfigPath = configSelection.status === 'ok' ? configSelection.path : undefined;
   const prevConfigEnv = process.env['MEMORY_JOURNAL_CONFIG'];
   const prevRegistryEnv = process.env['PROJECT_REGISTRY'];
   const targetCwd = path.resolve(cwd);
@@ -304,8 +308,10 @@ export async function tryCreateJournalEntryInProcess(
     if (shouldChdir) {
       try {
         process.chdir(prevCwd);
-      } catch {
-        // Ignore restore failure if directory was removed
+      } catch (err: unknown) {
+        console.warn(
+          `⚠️ Failed to restore working directory after in-process journal write: ${redactSensitiveText(err instanceof Error ? err.message : String(err))}`
+        );
       }
     }
   }
@@ -317,13 +323,18 @@ export async function persistJournalEntryFile(
   dryRunLinks?: boolean,
   configPath?: string
 ): Promise<void> {
-  const effectiveConfig = resolveSafeConfigPath(configPath);
+  const configSelection = resolveConfigPathSelection(configPath);
+  if (configSelection.status === 'invalid') {
+    throw new Error(`Unsafe memory-journal config path: ${configSelection.message}`);
+  }
+  const effectiveConfig = configSelection.status === 'ok' ? configSelection.path : undefined;
   const resolvedCli = resolveMemoryJournalCli(cwd, effectiveConfig);
   const inProcessModule = typeof process.versions['bun'] === 'undefined' ? resolveInProcessEntryModule(resolvedCli) : null;
   const ranInProcess =
     inProcessModule !== null
       ? await tryCreateJournalEntryInProcess(inProcessModule, journalFile, cwd, dryRunLinks, effectiveConfig)
       : false;
+  // [INVARIANT]: Subprocess fallback runs only when in-process loading is unavailable (Bun runtime or import/export unavailable), never re-running after createInProcess executes to prevent duplicate journal entries.
   if (!ranInProcess) {
     spawnJournalCliSubprocess(resolvedCli, journalFile, cwd, dryRunLinks, effectiveConfig);
   }

@@ -15,8 +15,17 @@ const FORBIDDEN_REGISTRY_KEYS: ReadonlySet<string> = new Set([
 
 const AUDIT_PROFILE_SLUG_RE = /^[a-z][a-z0-9-]{1,63}$/;
 
+function isSafeRegistryPath(val: string): boolean {
+  try {
+    assertSafeCliPath(val, 'projectRegistry.path');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const projectRegistryEntrySchema = z.object({
-  path: z.string().trim().min(1),
+  path: z.string().trim().min(1).refine(isSafeRegistryPath, { message: 'Unsafe projectRegistry path' }),
   project_number: z
     .number()
     .int()
@@ -227,19 +236,43 @@ function parseConfigText(cleanContent: string, effectiveConfigPath: string): unk
   return JSON.parse(cleanContent);
 }
 
-export function resolveSafeConfigPath(configPath?: string): string | undefined {
+export type ConfigPathResolution =
+  | { readonly status: 'none' }
+  | { readonly status: 'ok'; readonly path: string }
+  | { readonly status: 'invalid'; readonly message: string };
+
+// [INVARIANT]: Callers receiving an explicit unsafe configPath must fail closed instead of falling back to ambient PROJECT_REGISTRY or MEMORY_JOURNAL_CONFIG defaults.
+export function resolveConfigPathSelection(configPath?: string): ConfigPathResolution {
   const trimmed = configPath?.trim();
-  if (trimmed === undefined || trimmed.length === 0) return undefined;
+  if (trimmed === undefined || trimmed.length === 0) return { status: 'none' };
   const resolved = path.resolve(trimmed);
   try {
     assertSafeCliPath(trimmed, 'config');
     assertSafeCliPath(resolved, 'config');
-    return resolved;
+    return { status: 'ok', path: resolved };
   } catch (err: unknown) {
     const rawMsg = err instanceof Error ? err.message : String(err);
-    console.warn(`⚠️ Ignoring unsafe memory-journal config path: ${redactSensitiveText(rawMsg)}`);
+    const message = redactSensitiveText(rawMsg);
+    console.warn(`⚠️ Ignoring unsafe memory-journal config path: ${message}`);
+    return { status: 'invalid', message };
+  }
+}
+
+export function resolveSafeConfigPath(configPath?: string): string | undefined {
+  const selection = resolveConfigPathSelection(configPath);
+  return selection.status === 'ok' ? selection.path : undefined;
+}
+
+function extractRawProjectRegistry(parsedJson: unknown, effectiveConfigPath: string): unknown {
+  if (parsedJson === null || typeof parsedJson !== 'object' || Array.isArray(parsedJson)) {
+    console.warn(
+      `⚠️ Ignoring malformed memory-journal config at ${effectiveConfigPath}: expected a top-level object.`
+    );
     return undefined;
   }
+  return Object.hasOwn(parsedJson, 'projectRegistry') && 'projectRegistry' in parsedJson
+    ? parsedJson.projectRegistry
+    : undefined;
 }
 
 // [INVARIANT]: 5-tier config precedence across readCachedConfigEntry/getDefaultConfigPath: configPath > PROJECT_REGISTRY > MEMORY_JOURNAL_CONFIG > repo-local cwd > global defaults.
@@ -292,10 +325,7 @@ function readCachedConfigEntry(configPath?: string, cwd?: string): CachedConfigE
     const rawContent = readBoundedFdUtf8(effectiveConfigPath, stats, MAX_CONFIG_FILE_BYTES);
     const cleanContent = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
     const parsedJson: unknown = parseConfigText(cleanContent, effectiveConfigPath);
-    const rawRegistry =
-      parsedJson !== null && typeof parsedJson === 'object' && !Array.isArray(parsedJson) && 'projectRegistry' in parsedJson
-        ? parsedJson.projectRegistry
-        : undefined;
+    const rawRegistry = extractRawProjectRegistry(parsedJson, effectiveConfigPath);
     const projectRegistry = sanitizeProjectRegistry(rawRegistry, effectiveConfigPath);
     const configDir = path.dirname(effectiveConfigPath);
     if (configCache.size >= MAX_CONFIG_CACHE_ENTRIES && !configCache.has(effectiveConfigPath)) {

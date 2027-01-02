@@ -3,8 +3,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveDynamicCommitConfidence } from './commit-audit-trust.js';
-import { parseStrictImpactEnv } from './commit-changelog-advisory.js';
-import { normalizeLineEndings } from './commit-cli-help.js';
+import { getAgentFrictionFixTagAdvisory, parseStrictImpactEnv } from './commit-changelog-advisory.js';
+import { normalizeLineEndings, sanitizeEchoedCliValue } from './commit-cli-help.js';
 import { MAX_HISTORY_BYTES, resolveAddFilePaths } from './commit-cli-normalize.js';
 import {
   CANONICAL_RELATION_TYPES,
@@ -81,6 +81,7 @@ function executeCommit(
     const commitArgs = ['commit', '-q', '-F', msgFile];
     const absCwd = path.resolve(cwd ?? process.cwd());
     const isolationRoot = repoRoot ?? absCwd;
+    // [INVARIANT]: Use --only (with NUL stdin pathspecs over argv budget, else '--' barrier) to isolate explicit --add paths from unrelated staged index entries; omit --only when targeting repoRoot so the prepared index commits as-is.
     const targetsRoot = addTargetsRepoRootArg ?? (onlyFiles !== undefined && onlyFiles.length > 0 && anyPathTargetsDir(absCwd, onlyFiles, isolationRoot));
     if (onlyFiles && !targetsRoot && exceedsCliPathspecBudget(onlyFiles)) {
       commitArgs.push('--only', '--pathspec-from-file=-', '--pathspec-file-nul');
@@ -111,12 +112,16 @@ function executeCommit(
 let didRunCliMain = false;
 let didAutoRunCli = false;
 
-// [SIDE-EFFECT]: Mutates args['no-history'] = true when --history-file is missing or resolves to empty content; callers (including runAmendFlow) rely on this in-place flag update.
+// [SIDE-EFFECT]: Mutates args['no-history'] = true when --history-file is missing or resolves to empty content (or false with an AUTONOMOUS HEALING warning when explicit history content overrides --no-history); callers (including runAmendFlow) rely on this in-place flag update.
 function resolveHistoryContent(args: CliArgs, cwd: string): string {
   let historyContent = args.history ? args.history.replace(/^\uFEFF/, '') : '';
   const historyFile = args['history-file'];
   if (historyFile !== undefined && historyFile.length > 0) {
-    assertSafeCliPath(historyFile, '--history-file');
+    try {
+      assertSafeCliPath(historyFile, '--history-file');
+    } catch (e) {
+      fatalError(getErrorMessage(e));
+    }
     const candidateCwdPath = path.resolve(cwd, historyFile);
     const candidateLstat = fs.lstatSync(candidateCwdPath, { throwIfNoEntry: false });
     const fallbackPath = path.resolve(historyFile);
@@ -127,7 +132,7 @@ function resolveHistoryContent(args: CliArgs, cwd: string): string {
     const resolvedLstat = candidateLstat ?? fallbackLstat;
     const resolvedPath = candidateLstat !== undefined ? candidateCwdPath : fallbackPath;
     if (resolvedLstat === undefined) {
-      console.warn(`⚠️ AUTONOMOUS HEALING: History file '${historyFile}' not found. Defaulting to --no-history.`);
+      console.warn(`⚠️ AUTONOMOUS HEALING: History file '${sanitizeEchoedCliValue(historyFile)}' not found. Defaulting to --no-history.`);
       historyContent = '';
       args['no-history'] = true;
     } else {
@@ -140,6 +145,10 @@ function resolveHistoryContent(args: CliArgs, cwd: string): string {
     }
   }
   if (historyContent.trim().length === 0) historyContent = '';
+  if (historyContent.length > 0 && args['no-history']) {
+    console.warn('⚠️ AUTONOMOUS HEALING: Conflicting --no-history with --history/--history-file; using provided history content.');
+    args['no-history'] = false;
+  }
   if (historyContent.length === 0 && !args['no-history']) {
     console.warn('⚠️ AUTONOMOUS HEALING: Missing history flag detected. Defaulting to --no-history.');
     args['no-history'] = true;
@@ -222,8 +231,14 @@ export async function main(rawArgv?: readonly string[]): Promise<void> {
       explicitConfidence: args.confidence, resolvedTarget: resolvedJournalTarget,
     });
     const resolvedArgs = { ...args, confidence: resolvedConfidence };
+    const frictionAdvisory = getAgentFrictionFixTagAdvisory({
+      header: firstLine,
+      tags: args.tags,
+      relate: args.relate,
+    });
     const body = generateHistoryEntry(resolvedArgs, type, historyContent, cwd, resolvedJournalTarget);
     if (advisory !== null) console.warn(advisory);
+    if (frictionAdvisory !== null) console.warn(frictionAdvisory);
     // [INVARIANT]: Capture pre-commit HEAD before executeCommit advances it so promoteTestReceiptsAfterCommit matches receipts recorded against the parent SHA.
     const parentSha = hasTestReceiptsLedger(cwd, resolvedGitDir) ? resolveCurrentHeadSha(cwd) : null;
     const sha = executeCommit(commitMsg, body, cwd, args.add, repoRoot, addTargetsRepoRoot);
@@ -231,8 +246,9 @@ export async function main(rawArgv?: readonly string[]): Promise<void> {
       promoteTestReceiptsAfterCommit({ cwd, repoRoot, parentSha, newHeadSha: sha, resolvedGitDir });
     }
     await createJournalEntry(sha, commitMsg, resolvedArgs, historyContent, cwd, getErrorMessage, stagedFiles.length > 0 ? stagedFiles : undefined, resolvedJournalTarget);
-    // [AGENT-HINT]: Re-emit last so tailed output (e.g. Select -Last 1) still surfaces the advisory.
+    // [AGENT-HINT]: Re-emit last so tailed output (e.g. Select -Last 1) still surfaces advisories.
     if (advisory !== null) console.warn(advisory);
+    if (frictionAdvisory !== null) console.warn(frictionAdvisory);
   } catch (error) {
     if (error instanceof Error && error.stack) console.error(redactSensitiveText(error.stack));
     fatalError(`Commit failed: ${getErrorMessage(error)}`);

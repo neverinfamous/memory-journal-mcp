@@ -22,7 +22,7 @@ const MAX_HASH_FILE_BYTES = 5 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 10_000;
 const HEX_SHA_40_RE = /^[0-9a-f]{40}$/i;
 const GIT_ENV_STRIP_RE =
-  /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|GRAFT_FILE|SHALLOW_FILE|NAMESPACE|REPLACE_REF_BASE|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|CONFIG_PARAMETERS|CONFIG_GLOBAL|CONFIG_SYSTEM)$/i;
+  /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|GRAFT_FILE|SHALLOW_FILE|NAMESPACE|REPLACE_REF_BASE|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|CONFIG_PARAMETERS|CONFIG_GLOBAL|CONFIG_SYSTEM|OPTIONAL_LOCKS|TERMINAL_PROMPT|CONFIG_NOSYSTEM|NO_REPLACE_OBJECTS)$/i;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const ReceiptSchema = z
@@ -214,6 +214,7 @@ function hashDiskFileOrDeleted(repoRoot: string, repoRealRoot: string, relPath: 
   } catch {
     return null;
   }
+  // [BOUNDARY]: '__DELETED__' is a wire-protocol sentinel shared with external daytime test-receipt writers for deleted-file hashes.
   if (st === undefined) return '__DELETED__';
   if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_HASH_FILE_BYTES) return null;
   const resolvedAbs = resolveRealPathInside(abs, repoRealRoot);
@@ -246,7 +247,7 @@ function tryCompactLedgerAtomically(
   expectedStat: { dev: number; ino: number; size: number },
   existingLines: readonly string[],
   promotedLines: readonly string[],
-): 'compacted' | 'fallback' | 'failed' {
+): boolean {
   let end = existingLines.length;
   while (end > 0 && existingLines[end - 1]?.trim().length === 0) end--;
   const keepCount = Math.max(1, KEEP_COMPACT_LINES - promotedLines.length);
@@ -266,19 +267,19 @@ function tryCompactLedgerAtomically(
     if (!snapshotStillCurrent) {
       // Concurrent writer changed the ledger since snapshot; discard compaction temp and fall back to O_APPEND.
       tryUnlinkBestEffort(tmpPath);
-      return 'fallback';
+      return false;
     }
     fs.renameSync(tmpPath, ledgerPath);
-    return 'compacted';
+    return true;
   } catch (err: unknown) {
     if (!isNodeErrorCode(err, 'EEXIST')) {
       tryUnlinkBestEffort(tmpPath);
     }
-    return 'failed';
+    return false;
   }
 }
 
-/** [SIDE-EFFECT]: Compacts ledgers >= 2 MiB to 1,000 lines via 0o600 `wx` temp+rename; smaller ledgers append via `O_APPEND|O_NOFOLLOW` with `dev`/`ino` checks. */
+/** [SIDE-EFFECT]: Compacts ledgers >= 2 MiB to ~1,000 lines (`keepCount >= 1`, so >= 1,000 promoted lines keep 1 + batch) via 0o600 `wx` temp+rename; drift or transient rename errors fall back to `O_APPEND|O_NOFOLLOW` + `dev`/`ino` checks. */
 function writePromotedLinesAtomically(
   ledgerPath: string,
   expectedStat: { dev: number; ino: number; size: number },
@@ -288,9 +289,7 @@ function writePromotedLinesAtomically(
 ): boolean {
   try {
     if (expectedStat.size >= MAX_LEDGER_COMPACT_BYTES) {
-      const compactRes = tryCompactLedgerAtomically(ledgerPath, expectedStat, existingLines, promotedLines);
-      if (compactRes === 'compacted') return true;
-      if (compactRes === 'failed') return false;
+      if (tryCompactLedgerAtomically(ledgerPath, expectedStat, existingLines, promotedLines)) return true;
     }
     const existingStat = fs.lstatSync(ledgerPath, { throwIfNoEntry: false });
     if (existingStat === undefined || existingStat.isSymbolicLink() || !existingStat.isFile()) return false;

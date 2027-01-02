@@ -42,9 +42,10 @@ function queryMatchingGitRelPathMap(
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
       });
-      if (res.status !== 0 || typeof res.stdout !== 'string') {
+      if (res.error !== undefined || res.status !== 0 || typeof res.stdout !== 'string') {
         const detail = res.error?.message || (typeof res.stderr === 'string' ? res.stderr.trim() : '') || `exit ${String(res.status)}`;
         console.warn(`⚠️ Git pathspec lookup failed: ${redactSensitiveText(detail)}`);
+        // [INVARIANT]: Fail-open on mid-batch failure — keep and return partial matches from earlier chunks instead of throwing or clearing hitMap.
         break;
       }
       for (const rawHit of res.stdout.split('\0')) {
@@ -214,4 +215,18 @@ export function findUnmergedPaths(cwd: string): string[] {
     }
   }
   return Array.from(unmerged);
+}
+
+/**
+ * [INTENT]: Detect active merge/rebase/cherry-pick/revert sequencer state files in the resolved
+ * git directory before mutating the index or rewriting history.
+ */
+export function hasMergeRebaseConflictState(resolvedGitDir: string): boolean {
+  return (
+    fs.statSync(path.join(resolvedGitDir, 'MERGE_HEAD'), { throwIfNoEntry: false }) !== undefined ||
+    fs.statSync(path.join(resolvedGitDir, 'CHERRY_PICK_HEAD'), { throwIfNoEntry: false }) !== undefined ||
+    fs.statSync(path.join(resolvedGitDir, 'REVERT_HEAD'), { throwIfNoEntry: false }) !== undefined ||
+    fs.statSync(path.join(resolvedGitDir, 'rebase-merge'), { throwIfNoEntry: false }) !== undefined ||
+    fs.statSync(path.join(resolvedGitDir, 'rebase-apply'), { throwIfNoEntry: false }) !== undefined
+  );
 }

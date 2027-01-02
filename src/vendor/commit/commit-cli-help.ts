@@ -205,13 +205,19 @@ Options:
   --journal-project <id> Specify the project ID for the journal entry (auto-resolved from projectRegistry if omitted).
   --session-id <id>      Conversation/session ID to attach to the automated journal entry.
   --tags <tag>           Add tag(s) to the automated journal entry (alias: --tag; repeatable, comma-, or whitespace-separated; strips outer brackets/quotes; max 100 chars/tag).
-  --relate <id[:type]>   Link commit journal entry to an existing entry (e.g. '14653:evolves_from'; repeatable/comma-separated; aliases resolves/depends_on/relates_to/related_to/builds_on supported).
+  --relate <id[:type]>   Link commit journal entry to an existing entry (e.g. '14653:evolves_from'; repeatable/comma-separated; types: 'evolves_from' | 'references' | 'implements' | 'clarifies' | 'response_to' | 'blocked_by' | 'resolved' | 'caused'; aliases resolves/depends_on/relates_to/related_to/builds_on supported).
   --no-auto-link         Disable frontmatter auto_link: true heuristic linking in the automated journal entry.
   --dry-run-links        Forward --dry-run-links to memory-journal-mcp entry create (preview suggested_links without persisting).
   --amend                Amend the local unpushed tip commit (reuses HEAD message/history when omitted; updates journal/audit SHAs).
-  --rescore <sha>        Rewrite History-Impact (and optional --category) on a local unpushed commit via zero-shell Git plumbing (7-40 hex SHA; allows only --cwd/--strict-impact/--category/--impact/--journal-project).
+  --rescore <sha>        Rewrite History-Impact (and optional --category) on a local unpushed commit via zero-shell Git plumbing (7-40 hex SHA; allows only --cwd/--strict-impact/--category/--impact/--journal-project/--help).
   --strict-impact        Fail pre-commit when a non-breaking feat/perf commit is scored below 0.4 (env: COMMIT_STRICT_IMPACT=1).
   --help                 Show this help message.
+
+Environment:
+  COMMIT_STRICT_IMPACT   Set to 1/true (0/false/unset disables) to fail pre-commit when non-breaking feat/perf impact < 0.4.
+  COMMIT_USE_SOURCE      Set to 1/true to route runner wrappers to bin/commit.ts (direct node dist/commit.js warns).
+  MEMORY_JOURNAL_CONFIG  Explicit path to memory-journal.config.json/.yaml for projectRegistry resolution.
+  PROJECT_REGISTRY       Inline JSON object providing projectRegistry overrides (use MEMORY_JOURNAL_CONFIG for file paths).
   
 🤖 AI AGENT INSTRUCTIONS:
 - MULTI-LINE HISTORY: ALWAYS write history to a temporary file outside the repo (e.g. \`<scratch_dir>/hist.txt\`) and use \`--history-file <path>\` instead of \`--history\` to prevent shell escaping failures.

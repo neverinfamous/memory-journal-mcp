@@ -173,7 +173,7 @@ export const cliSchema = z.object({
   if (data.rescore !== undefined) {
     validateRescoreExclusivity(data, ctx);
   }
-  const effectiveJournal = data.journal || data['journal-project'] !== undefined;
+  const effectiveJournal = data.journal || (data['journal-project'] !== undefined && data.rescore === undefined);
   if (effectiveJournal && data.significance !== undefined) {
     const resolved = resolveJournalSignificance(data.significance);
     if (!resolved.valid) {
@@ -189,6 +189,7 @@ export const cliSchema = z.object({
   if (trust !== undefined && rest.confidence === undefined) {
     rest.confidence = trust;
   }
+  // [INVARIANT]: Auto-enable --journal for --journal-project except under --rescore, which forbids --journal and uses --journal-project solely to scope SHA remapping.
   if (rest['journal-project'] !== undefined && !rest.journal && rest.rescore === undefined) {
     console.warn("⚠️ AUTONOMOUS HEALING: --journal-project provided without --journal flag. Automatically enabling --journal.");
     rest.journal = true;
@@ -231,6 +232,7 @@ interface RescoreExclusivityCandidate {
   readonly 'dry-run-links': boolean;
 }
 
+// [AGENT-HINT]: Blocklist (not allowlist) — any new cliSchema flag must be added to RescoreExclusivityCandidate and checks unless explicitly allowed under --rescore.
 function validateRescoreExclusivity(data: RescoreExclusivityCandidate, ctx: z.RefinementCtx): void {
   const checks: ReadonlyArray<readonly [string, boolean]> = [
     ['amend', data.amend],
@@ -254,7 +256,10 @@ function validateRescoreExclusivity(data: RescoreExclusivityCandidate, ctx: z.Re
       ctx.addIssue({
         code: 'custom',
         path: [flag],
-        message: `--${flag} cannot be combined with --rescore (--rescore updates only History-Impact / History-Category trailers).`,
+        message:
+          flag === 'confidence'
+            ? '--confidence (or --trust) cannot be combined with --rescore (--rescore updates only History-Impact / History-Category trailers).'
+            : `--${flag} cannot be combined with --rescore (--rescore updates only History-Impact / History-Category trailers).`,
       });
     }
   }

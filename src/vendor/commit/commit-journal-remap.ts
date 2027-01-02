@@ -16,7 +16,7 @@ import {
   resolveInProcessCommitRemapModule,
   resolveMemoryJournalCli,
 } from './commit-journal-bridge.js';
-import { resolveSafeConfigPath } from './commit-journal-config.js';
+import { resolveConfigPathSelection } from './commit-journal-config.js';
 import {
   resolveJournalTarget,
   type ResolvedJournalTarget,
@@ -143,6 +143,7 @@ function runCommitRemapSubprocess(
       console.warn('⚠️ Journal SHA remap subprocess returned empty output; skipping remap.');
       return null;
     }
+    // [BOUNDARY]: Parse only the final stdout line so leading CLI warnings do not break JSON parsing.
     const lastLine = trimmed.split('\n').pop() ?? trimmed;
     const parsed = commitRemapResultSchema.safeParse(JSON.parse(lastLine));
     if (!parsed.success) {
@@ -167,7 +168,11 @@ export async function remapJournalAndAuditShas(options: {
   readonly updatedTarget?: CommitRemapTargetUpdate | undefined;
 }): Promise<CommitRemapBridgeResult | null> {
   if (options.mappings.length === 0) return null;
-  const effectiveConfig = resolveSafeConfigPath(options.configPath);
+  const configSelection = resolveConfigPathSelection(options.configPath);
+  if (configSelection.status === 'invalid') {
+    return null;
+  }
+  const effectiveConfig = configSelection.status === 'ok' ? configSelection.path : undefined;
   const target =
     options.resolvedTarget ??
     resolveJournalTarget(options.cwd, options.explicitProjectNumber, effectiveConfig);
@@ -191,7 +196,7 @@ export async function remapJournalAndAuditShas(options: {
     ...(options.updatedTarget !== undefined ? { updatedTarget: options.updatedTarget } : {}),
   };
 
-  // [INVARIANT]: Subprocess fallback runs only when inProc.attempted is false (import/export unavailable) and is suppressed once remapCommitShasInProcess executes to prevent duplicate SQLite mutations.
+  // [INVARIANT]: Subprocess fallback runs only when inProc.attempted is false (Bun runtime or import/export unavailable) and is suppressed once remapCommitShasInProcess executes to prevent duplicate SQLite mutations.
   const inProc = await runCommitRemapInProcess(remapModule, request);
   const result = inProc.attempted ? inProc.result : runCommitRemapSubprocess(remapModule, request);
   if (result !== null && (result.remappedEntries > 0 || result.remappedAuditRuns > 0)) {

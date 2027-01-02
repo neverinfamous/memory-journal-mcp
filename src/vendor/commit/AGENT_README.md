@@ -15,8 +15,8 @@ bun ./bin/commit.ts --help
 ## Module Map
 
 - `commit.ts` — Main orchestrator, `executeCommit()`, `main(rawArgv)`, and single-entry `runCliEntry()` latch.
-- `commit-cli-schema.ts` — Zod `cliSchema`, `CONVENTIONAL_COMMIT_REGEX`, `CANONICAL_RELATION_TYPES`, and `parseArguments()`.
-- `commit-cli-normalize.ts` — CLI alias normalization (`-m`/`--message`, `--tag`) and `--add-file` path loader.
+- `commit-cli-schema.ts` — Zod `cliSchema`, `CONVENTIONAL_COMMIT_REGEX`, `CANONICAL_RELATION_TYPES` (re-exported), and `parseArguments()`.
+- `commit-cli-normalize.ts` — CLI alias normalization (`-m`/`--message`, `--tag`), `CANONICAL_RELATION_TYPES`, and `--add-file` path loader.
 - `commit-cli-help.ts` — `--help` output, invocation label detection, and strict numeric parsers.
 - `commit-security.ts` — Secret/scratch path blocking, `O_NOFOLLOW` bounded file reads, private `0o600` temp files, and text redaction.
 - `commit-git-paths.ts` — Canonical realpath normalization, `GIT_DIR` / worktree root resolution, and staged-deletion helpers.
@@ -28,7 +28,8 @@ bun ./bin/commit.ts --help
 - `commit-rewrite.ts` — Safe local-only `--amend` (tip commit) and zero-shell `git commit-tree` + atomic CAS `git update-ref` `--rescore <sha>` engine.
 - `commit-trailers.ts` — Deterministic O(N) raw commit object and folded `History-*` trailer (`\u200B` continuation) parser and surgical trailer replacer.
 - `commit-test-receipts.ts` — Promotes validated `<gitCommonDir>/info/test-receipts.jsonl` entries to the new `HEAD` SHA.
-- `commit-journal.ts` — Generates structured commit history trailers and dispatches journal creation.
+- `commit-journal.ts` — Generates structured commit history trailers and dispatches journal creation (re-exporting `resolveJournalTarget` and `ResolvedJournalTarget`).
+- `commit-journal-target.ts` — Resolves `projectRegistry` and companion `.wiki` targets (`resolveJournalTarget`) with conflict protection.
 - `commit-journal-remap.ts` — Synchronizes rewritten commit SHAs across `memory_journal` and `audit_runs` via `commit-remap.js --stdin-json`.
 - `commit-journal-config.ts` — 5-tier JSON/YAML `projectRegistry` loader (static `yaml` import, `maxAliasCount: 25`).
 - `commit-journal-trust.ts` — Pure package ownership, symlink-free `dist/cli.js` trust verification, and bounded realpath containment helpers.

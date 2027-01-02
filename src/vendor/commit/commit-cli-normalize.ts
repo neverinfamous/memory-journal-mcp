@@ -22,7 +22,7 @@ export const CANONICAL_RELATION_TYPES = [
   'response_to', 'blocked_by', 'resolved', 'caused',
 ] as const;
 
-const RELATION_TYPE_ALIASES: Record<string, (typeof CANONICAL_RELATION_TYPES)[number]> = {
+export const RELATION_TYPE_ALIASES: Readonly<Record<string, (typeof CANONICAL_RELATION_TYPES)[number]>> = {
   resolves: 'resolved',
   depends_on: 'blocked_by',
   relates_to: 'references',
@@ -32,6 +32,7 @@ const RELATION_TYPE_ALIASES: Record<string, (typeof CANONICAL_RELATION_TYPES)[nu
 
 export const CONVENTIONAL_COMMIT_REGEX = /^([a-zA-Z0-9_-]+)(?:\(([^)]+)\))?(!)?:\s+(\S.*)$/;
 
+// [AGENT-HINT]: Keep flags in sync with cliSchema (commit-cli-schema.ts) and formatHelpText (commit-cli-help.ts); STRING_CLI_FLAGS is derived from this map for leading-dash value rewriting.
 export const CLI_OPTIONS = {
   msg: { type: 'string', short: 'm' },
   message: { type: 'string' },
@@ -123,6 +124,7 @@ export function parseAddFilePaths(content: string): string[] {
   return paths;
 }
 
+// [BOUNDARY]: Resolves --add-file (cwd then process.cwd fallback) with bounded reads and rejects globs plus lexical or symlink/directory realpath targets pointing to cwd/repoRoot (case-folded on win32) to prevent bulk lists from widening into repo-root staging.
 export function resolveAddFilePaths(addFile: string, cwd: string, repoRoot?: string): string[] {
   assertSafeCliPath(addFile, '--add-file');
   const candidateCwd = path.resolve(cwd, addFile);
@@ -153,6 +155,7 @@ export function resolveAddFilePaths(addFile: string, cwd: string, repoRoot?: str
   const realRoot = resolvedRoot !== null ? tryRealpath(resolvedRoot) : null;
   const foldedRealRoot = realRoot !== null ? fold(realRoot) : null;
   for (const p of paths) {
+    assertSafeCliPath(p, '--add-file');
     const resolvedTarget = path.resolve(cwd, p);
     const absTarget = fold(resolvedTarget);
     const relCwd = path.relative(foldedCwd, absTarget);
@@ -303,7 +306,7 @@ export function normalizeTagsInput(val: unknown): unknown {
   return normalized;
 }
 
-// [SIDE-EFFECT]: Rewrites `--flag -val` / `-m "- ..."` to `--flag=val` in-place so `node:util` `parseArgs` does not reject leading-`-` values as short flags, and strips bare `--history`.
+// [SIDE-EFFECT]: Rewrites negative numeric values for string flags and `- ` bullet values for `--history`/`--msg`/`--message`/`-m` to `--flag=val` (`-m` to `--msg=`) in-place so `node:util` `parseArgs` does not reject leading-`-` values as short flags, and strips bare `--history`.
 // [INVARIANT]: Stops scanning at '--' to preserve POSIX end-of-options semantics.
 export function normalizeNegativeAndBulletArgs(rawArgs: string[]): void {
   let rewritten: string[] | undefined;

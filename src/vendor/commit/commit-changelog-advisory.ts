@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { CONVENTIONAL_COMMIT_REGEX } from './commit-cli-normalize.js';
 
-// [INTENT]: Pure advisory & opt-in strict check: warn (or fail under --strict-impact / COMMIT_STRICT_IMPACT=1) when a user-visible feat/perf commit is scored below the CHANGELOG impact cutoff.
+// [INTENT]: Pure advisory & opt-in strict checks: (1) warn/block when a user-visible feat/perf commit is scored below the CHANGELOG impact cutoff, and (2) warn when a fix commit carries `--tags agent-friction` without a resolved relation or closed friction status tag.
 // [INVARIANT]: CHANGELOG_MIN_IMPACT (0.4) mirrors the downstream release-notes omission cutoff and is locked by tests/commit-changelog-advisory.test.ts.
 // [BOUNDARY]: Zero filesystem/subprocess I/O and zero free-text or env-value echo: messages contain only the type, numeric impact, and fixed guidance.
 
@@ -75,5 +75,45 @@ export function getStrictImpactFailureMessage(input: ChangelogAdvisoryInput): st
     `🛠️ AUTONOMOUS HEALING: Strict impact mode blocked '${evaluated.type}' commit scored --impact ${input.impact} ` +
     `(below the ${CHANGELOG_MIN_IMPACT} release-notes cutoff). Pass --impact ${CHANGELOG_MIN_IMPACT} or higher if user-visible, ` +
     `use 'refactor' or 'chore' if intentionally internal, or omit --strict-impact / COMMIT_STRICT_IMPACT.`
+  );
+}
+
+const FRICTION_CLOSED_TAGS: ReadonlySet<string> = new Set([
+  'agent-friction-resolved',
+  'agent-friction-deferred',
+]);
+const RESOLVED_RELATION_TYPES: ReadonlySet<string> = new Set(['resolved', 'resolves']);
+
+export interface FrictionTagAdvisoryInput {
+  readonly header: string;
+  readonly tags?: readonly string[] | undefined;
+  readonly relate?: ReadonlyArray<{ readonly relationType: string }> | undefined;
+}
+
+/**
+ * [AGENT-HINT]: Warns (non-blocking) when a `fix` commit carries `--tags agent-friction` without
+ * `--relate <id>:resolved` (or a closed friction status tag), preventing fix commit narratives
+ * from creating stale open friction queue items.
+ */
+export function getAgentFrictionFixTagAdvisory(input: FrictionTagAdvisoryInput): string | null {
+  const { type } = parseConventionalHeader(input.header);
+  if (type !== 'fix') return null;
+  if (input.tags === undefined || input.tags.length === 0) return null;
+  let hasOpenFrictionTag = false;
+  for (const rawTag of input.tags) {
+    const normalized = rawTag.trim().toLowerCase();
+    if (FRICTION_CLOSED_TAGS.has(normalized)) return null;
+    if (normalized === 'agent-friction') hasOpenFrictionTag = true;
+  }
+  if (!hasOpenFrictionTag) return null;
+  const hasResolvedRelation =
+    input.relate !== undefined &&
+    input.relate.some((r) => RESOLVED_RELATION_TYPES.has(r.relationType.trim().toLowerCase()));
+  if (hasResolvedRelation) return null;
+  return (
+    `⚠️ FRICTION TAG ADVISORY: a 'fix' commit tagged 'agent-friction' without '--relate <id>:resolved' ` +
+    `creates an open friction queue item instead of resolving an existing one. If this commit resolves a tracked ` +
+    `friction entry, omit 'agent-friction' (or pair it with '--relate <id>:resolved'); if you intentionally want ` +
+    `to flag new friction on this commit, ignore this notice (the commit was still created).`
   );
 }

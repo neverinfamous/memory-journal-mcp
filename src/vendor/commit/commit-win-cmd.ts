@@ -150,7 +150,15 @@ export function spawnJournalCliSubprocess(
   }
   if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(resolvedCli.command)) {
     const rawComSpec = process.env['ComSpec']?.trim();
-    const cmdExe = rawComSpec !== undefined && rawComSpec.length > 0 ? rawComSpec : 'cmd.exe';
+    const rawSystemRoot = process.env['SystemRoot']?.trim();
+    let cmdExe: string;
+    if (rawComSpec !== undefined && path.isAbsolute(rawComSpec)) {
+      cmdExe = rawComSpec;
+    } else if (rawSystemRoot !== undefined && path.isAbsolute(rawSystemRoot)) {
+      cmdExe = path.join(rawSystemRoot, 'System32', 'cmd.exe');
+    } else {
+      throw new Error('Cannot spawn Windows batch runner: neither ComSpec nor SystemRoot is an absolute path.');
+    }
     const res = spawnSync(cmdExe, ['/d', '/v:off', '/s', '/c', buildWinCmdExeLine(resolvedCli.command, cliArgs)], {
       stdio: ['ignore', 'inherit', 'inherit'],
       shell: false,

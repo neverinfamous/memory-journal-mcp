@@ -176,20 +176,10 @@ export function findTrailingHistoryBlockStart(lines: readonly string[]): number 
   while (sepIdx >= 0 && lines[sepIdx] !== '') sepIdx--;
   if (sepIdx <= 0 || sepIdx >= lines.length - 1) return -1;
   const candidateStart = sepIdx + 1;
-  let sawHistoryKey = false;
-  let inHistoryEntry = false;
   for (let i = candidateStart; i < lines.length; i++) {
-    const line = lines[i] ?? '';
-    const parsed = parseHistoryKeyLine(line);
-    if (parsed !== null) {
-      sawHistoryKey = true;
-      inHistoryEntry = parsed.key === 'History-Entry';
-      continue;
-    }
-    if (inHistoryEntry && line.startsWith('  ')) continue;
-    inHistoryEntry = false;
+    if (parseHistoryKeyLine(lines[i] ?? '') !== null) return candidateStart;
   }
-  return sawHistoryKey ? candidateStart : -1;
+  return -1;
 }
 
 interface MutableParsedTrailers {
