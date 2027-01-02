@@ -49,9 +49,9 @@ After the preceding test phases have executed several tool calls, verify that th
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Summary resource exists | Read `memory://metrics/summary` | Resource returns YAML-style text containing `total_calls`, `total_duration_ms`, `tools_called`, and `up_since` fields |
 | Latency resource exists | `const entries = await mj.core.getRecentEntries({ limit: 1 }); return "latency data seeded";`<br>Then read `memory://metrics/latency` | Resource returns YAML-style text containing `p50_ms`, `p95_ms`, `p99_ms`, `min_ms`, `max_ms`, `count` fields for at least one tool            |
-| Graceful empty          | Read `memory://metrics/latency` on a fresh server with no prior tool calls                                                                    | Returns `note: No latency data recorded yet.` (graceful empty state)                                                                         |
+| Graceful empty          | Read `memory://metrics/latency` on a fresh server with no prior tool calls *(fresh-server / unit-test only — N/A on a warm shared MCP server)* | Returns `note: No latency data recorded yet.` (graceful empty state)                                                                         |
 | Resources metrics exists| Read `memory://help` then `memory://metrics/resources` | Resource returns YAML-style text containing `uri`, `read_count`, and `error_count` fields for at least one resource |
-| Resources empty         | Read `memory://metrics/resources` on a fresh server with no prior reads | Returns `note: No resource reads recorded yet.` (graceful empty state) |
+| Resources empty         | Read `memory://metrics/resources` on a fresh server with no prior reads *(fresh-server / unit-test only — N/A on a warm shared MCP server)* | Returns `note: No resource reads recorded yet.` (graceful empty state) |
 
 
 ---

@@ -153,7 +153,6 @@ async function rebuildVectorAfterRestore(vectorManager: ToolContext['vectorManag
 const RestoreBackupSchema = z.object({
     filename: z
         .string()
-        .min(1, 'filename cannot be empty')
         .max(255)
         .refine((v) => v.trim().length > 0, { error: 'filename cannot be empty' }),
     confirm: z.boolean().optional(),

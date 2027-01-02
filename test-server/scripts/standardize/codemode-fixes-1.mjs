@@ -232,6 +232,14 @@ export function applyCodemodeFixes1(file, fixedContent) {
       /^- Verified index schema via `_executeRawQueryUnsafe` check returning all three new composite and partial indexes\r?\n/gm,
       ''
     );
+    fixedContent = fixedContent.replace(
+      '| Graceful empty          | Read `memory://metrics/latency` on a fresh server with no prior tool calls                                                                    | Returns `note: No latency data recorded yet.` (graceful empty state)                                                                         |',
+      '| Graceful empty          | Read `memory://metrics/latency` on a fresh server with no prior tool calls *(fresh-server / unit-test only — N/A on a warm shared MCP server)* | Returns `note: No latency data recorded yet.` (graceful empty state)                                                                         |'
+    );
+    fixedContent = fixedContent.replace(
+      '| Resources empty         | Read `memory://metrics/resources` on a fresh server with no prior reads | Returns `note: No resource reads recorded yet.` (graceful empty state) |',
+      '| Resources empty         | Read `memory://metrics/resources` on a fresh server with no prior reads *(fresh-server / unit-test only — N/A on a warm shared MCP server)* | Returns `note: No resource reads recorded yet.` (graceful empty state) |'
+    );
   }
   if (file === 'test-cm-security.md') {
     fixedContent = fixedContent.replace(
