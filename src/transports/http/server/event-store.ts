@@ -14,6 +14,20 @@ export const STANDALONE_SSE_STREAM_ID = '_GET_stream'
 /** Default maximum number of SSE events retained per stateful session. */
 export const DEFAULT_MAX_EVENTS_PER_SESSION = 512
 
+/**
+ * Anchored 36-char pattern matching `@modelcontextprotocol/server@2.6.0`
+ * `sessionEventStore` standalone GET stream IDs (`<sha256-uuid-prefix>-000000000000`).
+ */
+const STORED_STANDALONE_STREAM_ID_RE =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-000000000000$/
+
+function isStandaloneStreamId(streamId: StreamId): boolean {
+    return (
+        streamId === STANDALONE_SSE_STREAM_ID ||
+        (streamId.length === 36 && STORED_STANDALONE_STREAM_ID_RE.test(streamId))
+    )
+}
+
 interface StoredEvent {
     streamId: StreamId
     message: JSONRPCMessage
@@ -22,14 +36,19 @@ interface StoredEvent {
 /**
  * Per-session bounded in-memory `EventStore` for Streamable HTTP SSE resumability.
  *
- * [INVARIANT] Intentionally omits `getStreamIdForEventId` so unknown or evicted
- * `Last-Event-ID` values fall back to `replayEventsAfter` returning
- * `STANDALONE_SSE_STREAM_ID`, allowing graceful standalone SSE reattachment.
+ * [INVARIANT] Intentionally omits `getStreamIdForEventId` and records the
+ * SDK-assigned standalone GET stream ID (surviving FIFO evictions of `events`)
+ * so unknown or evicted `Last-Event-ID` resumptions return the exact stored
+ * standalone stream ID on the SDK `2.6.0+` primary non-detached path, falling
+ * back to `STANDALONE_SSE_STREAM_ID` (`'_GET_stream'`) only before any
+ * standalone GET event has been stored, after `clear()`, or if a future SDK
+ * changes the standalone suffix.
  */
 export class BoundedInMemoryEventStore implements EventStore {
     private readonly events = new Map<EventId, StoredEvent>()
     private readonly maxEvents: number
     private readonly sessionPrefix: string
+    private standaloneStreamId: StreamId | undefined
     private seq = 0
 
     constructor(sessionId: string, maxEvents = DEFAULT_MAX_EVENTS_PER_SESSION) {
@@ -37,7 +56,10 @@ export class BoundedInMemoryEventStore implements EventStore {
         this.maxEvents = Number.isSafeInteger(maxEvents) && maxEvents > 0 ? maxEvents : DEFAULT_MAX_EVENTS_PER_SESSION
     }
 
-    async storeEvent(streamId: StreamId, message: JSONRPCMessage): Promise<EventId> {
+    storeEvent(streamId: StreamId, message: JSONRPCMessage): Promise<EventId> {
+        if (isStandaloneStreamId(streamId)) {
+            this.standaloneStreamId = streamId
+        }
         if (this.events.size >= this.maxEvents) {
             const oldestKey = this.events.keys().next().value
             if (oldestKey !== undefined) {
@@ -55,7 +77,7 @@ export class BoundedInMemoryEventStore implements EventStore {
     ): Promise<StreamId> {
         const anchor = this.events.get(lastEventId)
         if (anchor === undefined) {
-            return STANDALONE_SSE_STREAM_ID
+            return this.standaloneStreamId ?? STANDALONE_SSE_STREAM_ID
         }
 
         const targetStreamId = anchor.streamId
@@ -87,5 +109,6 @@ export class BoundedInMemoryEventStore implements EventStore {
 
     clear(): void {
         this.events.clear()
+        this.standaloneStreamId = undefined
     }
 }
