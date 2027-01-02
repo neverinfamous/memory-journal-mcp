@@ -60,6 +60,7 @@ export function assertSafeSqlitePath(targetPath: string, expectedRootDir?: strin
   let steps = 0;
   let checkedContained = false;
   while (true) {
+    // [BOUNDARY]: Cap unrooted symlink-walk cost to 4 existing parent directories when no repo root is specified.
     if (!resolvedRoot && steps >= 4) break;
     const st = fs.lstatSync(probe, { throwIfNoEntry: false });
     if (st) {

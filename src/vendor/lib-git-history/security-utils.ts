@@ -2,11 +2,8 @@
 import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { MAX_ARRAY_LENGTH, createNullProtoRecord } from './constants.js';
+import { MAX_ARRAY_LENGTH, MAX_RECORD_KEYS, MAX_RECORD_KEY_LEN, createNullProtoRecord } from './constants.js';
 import { sanitizeLogText } from './security-format.js';
-
-const MAX_SAFE_RECORD_KEYS = 256;
-const MAX_SAFE_RECORD_KEY_LEN = 256;
 
 export const activeChildProcesses = new Set<ChildProcess>();
 
@@ -145,22 +142,26 @@ export function verifySameOpenFile(lstat: fs.Stats, fstat: fs.Stats): boolean {
   return lstat.size === fstat.size && lstat.mtimeMs === fstat.mtimeMs;
 }
 
-export function verifyContainedOpenRead(rootDir: string, realPath: string, lstat: fs.Stats, fstat: fs.Stats): boolean {
+export function verifyContainedOpenRead(rootDir: string, realPath: string, lstat: fs.Stats, fstat: fs.Stats, preResolvedRootReal?: string): boolean {
   if (!verifySameOpenFile(lstat, fstat)) return false;
   if (!fs.constants.O_NOFOLLOW || process.platform === 'win32') {
     const postLstat = fs.lstatSync(realPath);
     if (postLstat.isSymbolicLink() || !verifySameOpenFile(postLstat, fstat)) return false;
-    if (!isPathContained(fs.realpathSync(rootDir), fs.realpathSync(realPath))) return false;
+    if (!isPathContained(preResolvedRootReal ?? fs.realpathSync(rootDir), fs.realpathSync(realPath))) return false;
   }
   return true;
 }
 
-export async function verifyContainedOpenReadAsync(rootDir: string, realPath: string, lstat: fs.Stats, fstat: fs.Stats): Promise<boolean> {
+export async function verifyContainedOpenReadAsync(
+  rootDir: string, realPath: string, lstat: fs.Stats, fstat: fs.Stats, preResolvedRootReal?: string,
+): Promise<boolean> {
   if (!verifySameOpenFile(lstat, fstat)) return false;
   if (!fs.constants.O_NOFOLLOW || process.platform === 'win32') {
     const postLstat = await fs.promises.lstat(realPath);
     if (postLstat.isSymbolicLink() || !verifySameOpenFile(postLstat, fstat)) return false;
-    const [realRoot, realTarget] = await Promise.all([fs.promises.realpath(rootDir), fs.promises.realpath(realPath)]);
+    const [realRoot, realTarget] = preResolvedRootReal !== undefined
+      ? [preResolvedRootReal, await fs.promises.realpath(realPath)]
+      : await Promise.all([fs.promises.realpath(rootDir), fs.promises.realpath(realPath)]);
     if (!isPathContained(realRoot, realTarget)) return false;
   }
   return true;
@@ -170,8 +171,14 @@ export type ContainedReadTextResult =
   | { ok: true; realPath: string; content: string }
   | { ok: false; reason: string };
 
-export function readContainedTextFileSync(rootDir: string, rawPath: string, maxBytes: number): ContainedReadTextResult {
-  const check = assertContainedExistingFile(rootDir, rawPath, maxBytes);
+export function readContainedTextFileSync(rootDir: string, rawPath: string, maxBytes: number, preResolvedRootReal?: string): ContainedReadTextResult {
+  let realRoot: string;
+  try {
+    realRoot = preResolvedRootReal ?? fs.realpathSync(rootDir);
+  } catch (err: unknown) {
+    return { ok: false, reason: sanitizeLogText(err instanceof Error ? err.message : String(err)) };
+  }
+  const check = assertContainedExistingFile(rootDir, rawPath, maxBytes, realRoot);
   if (!check.ok) return check;
   let fd: number;
   try {
@@ -181,7 +188,7 @@ export function readContainedTextFileSync(rootDir: string, rawPath: string, maxB
   }
   try {
     const fstat = fs.fstatSync(fd);
-    if (!verifyContainedOpenRead(rootDir, check.realPath, check.stat, fstat) || fstat.size > maxBytes) {
+    if (!verifyContainedOpenRead(rootDir, check.realPath, check.stat, fstat, realRoot) || fstat.size > maxBytes) {
       return { ok: false, reason: `File changed or exceeded ${maxBytes} bytes: ${sanitizeLogText(rawPath)}` };
     }
     const buf = Buffer.allocUnsafe(fstat.size);
@@ -192,6 +199,8 @@ export function readContainedTextFileSync(rootDir: string, rawPath: string, maxB
       offset += read;
     }
     return { ok: true, realPath: check.realPath, content: buf.toString('utf8', 0, offset) };
+  } catch (err: unknown) {
+    return { ok: false, reason: sanitizeLogText(err instanceof Error ? err.message : String(err)) };
   } finally {
     try { fs.closeSync(fd); } catch { /* best-effort fd close */ }
   }
@@ -307,12 +316,30 @@ export function assertValidDiffContext(val: unknown): number | undefined {
 export function copySafeStringRecord(raw: Record<string, unknown>): Record<string, string> {
   const out = createNullProtoRecord<string>();
   let count = 0;
-  for (const [k, v] of Object.entries(raw)) {
-    if (k.length > MAX_SAFE_RECORD_KEY_LEN || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+  for (const k in raw) {
+    if (!Object.hasOwn(raw, k)) continue;
+    if (k.length > MAX_RECORD_KEY_LEN || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const v = raw[k];
     if (typeof v !== 'string') continue;
-    if (count >= MAX_SAFE_RECORD_KEYS) break;
+    if (count >= MAX_RECORD_KEYS) break;
     out[k] = v;
     count++;
+  }
+  return out;
+}
+
+// [INVARIANT]: Strips forbidden prototype keys into a null-prototype record and rejects non-string values, > MAX_RECORD_KEY_LEN keys, or > MAX_RECORD_KEYS entries so cache hydration fails closed and triggers git re-fetch.
+export function copyStrictStringRecord(raw: Record<string, unknown>): Record<string, string> | null {
+  const out = createNullProtoRecord<string>();
+  let count = 0;
+  for (const k in raw) {
+    if (!Object.hasOwn(raw, k)) continue;
+    const v = raw[k];
+    if (typeof v !== 'string') return null;
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (k.length > MAX_RECORD_KEY_LEN) return null;
+    if (++count > MAX_RECORD_KEYS) return null;
+    out[k] = v;
   }
   return out;
 }
@@ -320,17 +347,19 @@ export function copySafeStringRecord(raw: Record<string, unknown>): Record<strin
 export function copySafeStringArrayRecord(raw: Record<string, unknown>): Record<string, string[]> | null {
   const out = createNullProtoRecord<string[]>();
   let count = 0;
-  for (const [k, v] of Object.entries(raw)) {
+  for (const k in raw) {
+    if (!Object.hasOwn(raw, k)) continue;
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const v = raw[k];
     if (
-      k.length > MAX_SAFE_RECORD_KEY_LEN ||
+      k.length > MAX_RECORD_KEY_LEN ||
       !Array.isArray(v) ||
       v.length > MAX_ARRAY_LENGTH ||
       !v.every((item) => typeof item === 'string')
     ) {
       return null;
     }
-    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-    if (++count > MAX_SAFE_RECORD_KEYS) return null;
+    if (++count > MAX_RECORD_KEYS) return null;
     out[k] = v;
   }
   return out;
@@ -349,9 +378,12 @@ export function copySafePlainValue(val: unknown, depth = 0, budget: { remaining:
   }
   const out = createNullProtoRecord<unknown>();
   let count = 0;
-  for (const [k, v] of Object.entries(val)) {
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
     if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-    if (k.length > MAX_SAFE_RECORD_KEY_LEN || ++count > MAX_SAFE_RECORD_KEYS) break;
+    if (k.length > MAX_RECORD_KEY_LEN) continue;
+    if (++count > MAX_RECORD_KEYS) break;
+    const v: unknown = Object.getOwnPropertyDescriptor(val, k)?.value;
     out[k] = copySafePlainValue(v, depth + 1, budget);
   }
   return out;

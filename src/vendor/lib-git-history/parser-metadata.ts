@@ -24,6 +24,7 @@ export function getParsedCliFilters(args: CliArgs): ParsedCliFilters {
   return cached;
 }
 
+// [INVARIANT]: Keep post-filter flags in lockstep across hasTsPostFilters, matchesCommitEntryFilters, matchesRawRecordFilters, and parser-record.ts (parseGitRecord) so cached and streaming paths never diverge.
 export function hasTsPostFilters(args: CliArgs): boolean {
   return Boolean(args.category || args.type || args.breaking || args['changelog-only'] || args.impact || args.confidence);
 }
@@ -230,15 +231,15 @@ export function extractNumericMetadata(val: string): number | string | undefined
       try {
         const parsed: unknown = JSON.parse(jsonCandidate);
         const extracted = extractStructuredNumber(parsed);
-        if (extracted !== undefined && !Number.isNaN(extracted) && Number.isFinite(extracted)) return extracted;
+        if (extracted !== undefined && Number.isFinite(extracted)) return extracted;
       } catch {
         runFallback = true;
       }
     }
     if (runFallback) {
       const matchedString = extractMatch(trimmed, FALLBACK_EXTRACT_REGEX);
-      if (matchedString !== undefined && !Number.isNaN(matchedString)) {
-        return (typeof matchedString === 'number' && !Number.isFinite(matchedString)) ? undefined : matchedString;
+      if (matchedString !== undefined) {
+        return Number.isFinite(matchedString) ? matchedString : undefined;
       }
     }
   }

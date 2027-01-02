@@ -44,6 +44,7 @@ Object.freeze(EMPTY_STRING_ARRAY);
 const EMPTY_RECORD: Record<string, unknown> = Object.freeze(createNullProtoRecord<unknown>());
 const EMPTY_STRING_ARRAY_RECORD: Record<string, string[]> = Object.freeze(createNullProtoRecord<string[]>());
 const EMPTY_STRING_RECORD: Record<string, string> = Object.freeze(createNullProtoRecord<string>());
+// [INVARIANT]: Frozen shared singleton returned when rawTrailers is empty; callers must not mutate metadataObj unless non-empty trailers were parsed.
 const EMPTY_TRAILERS_RESULT: ParsedTrailersResult = Object.freeze({
   categories: EMPTY_STRING_ARRAY,
   entriesParsed: EMPTY_STRING_ARRAY,
@@ -65,7 +66,7 @@ function titleCaseCategory(rawItem: string): string {
   const trimmed = rawItem.trim();
   const cleaned =
     trimmed.length > 0 && (trimmed.charCodeAt(0) === 34 || trimmed.charCodeAt(trimmed.length - 1) === 34)
-      ? trimmed.replace(QUOTE_STRIP_RE, '')
+      ? trimmed.replace(QUOTE_STRIP_RE, '').trim()
       : trimmed;
   if (!cleaned) return '';
   if (!cleaned.includes(' ') && !cleaned.includes('-') && !cleaned.includes('\t') && !cleaned.includes('\n') && !cleaned.includes('\r')) {
@@ -90,7 +91,7 @@ function parseCategoryList(val: string, categories: string[]): void {
     const atEnd = i === val.length;
     const code = atEnd ? 44 : val.charCodeAt(i);
     if (!atEnd && code === 34) { inQuotes = !inQuotes; continue; }
-    if (code === 44 && !inQuotes) {
+    if (atEnd || (code === 44 && !inQuotes)) {
       const titleCased = titleCaseCategory(val.slice(start, i));
       if (titleCased) {
         categories.push(titleCased);
@@ -257,6 +258,7 @@ export function parseTrailersBlock(rawTrailers: string, sha: string): ParsedTrai
     const rawVal = colonIdx === -1 ? '' : t.slice(colonIdx + 1).trim();
     const cappedRaw = rawVal.length > MAX_TRAILER_LENGTH * 4 + 64 ? rawVal.slice(0, MAX_TRAILER_LENGTH * 4 + 64) : rawVal;
     let val = cappedRaw.includes('\n') ? cappedRaw.replace(REGEX_TRAILER_CONTINUATION, '\n') : cappedRaw;
+    // [INTENT]: Strip zero-width spaces (\u200B) injected to bypass trailer parsing or spoof visual equality.
     if (val.includes('\u200B')) val = val.replace(REGEX_ZERO_WIDTH_SPACE, '');
     if (val.length > MAX_TRAILER_LENGTH) {
       val = truncateSafely(val, MAX_TRAILER_LENGTH, '\n...[trailer truncated due to length]');

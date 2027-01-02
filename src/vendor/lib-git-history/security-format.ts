@@ -34,6 +34,7 @@ function isSchemePrefixCharCode(code: number): boolean {
   return (code >= 97 && code <= 122) || (code >= 65 && code <= 90);
 }
 
+// [BOUNDARY]: Linear-time char-code scan (avoids regex backtracking) redacting scheme://userinfo@ up to /, ?, #, or control/whitespace.
 export function scrubCredentialUrls(text: string): string {
   if (!text.includes('://')) return text;
   let out = '';

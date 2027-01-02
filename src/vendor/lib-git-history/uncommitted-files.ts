@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FileStatus } from './schema.js';
-import { flattenString, getLanguage, parseNumstatLineIntoMap, type NumstatCommitMap } from './constants.js';
+import { flattenString, getLanguage, MAX_PARSED_FILES, parseNumstatLineIntoMap, type NumstatCommitMap } from './constants.js';
 import {
   assertContainedExistingFile, assertContainedExistingFileAsync, sanitizeLogText, scrubCredentialUrls,
   verifyContainedOpenRead, verifyContainedOpenReadAsync,
@@ -15,12 +15,14 @@ const UNTRACKED_ASYNC_CONCURRENCY = 8;
 // [INVARIANT]: Shared scratch buffer; only synchronous countUntrackedLines may reuse it (async path allocates per-worker buffers).
 const SYNC_SCRATCH_BUFFER = Buffer.allocUnsafe(STREAM_READ_CHUNK_BYTES);
 const NEWLINE_SPLIT_REGEX = /\r?\n/;
+const UNMERGED_STATUS_CODES: ReadonlySet<string> = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
 
 export type UncommittedFilesResult = {
   files: FileStatus[];
   fileCount: number;
   totalInsertions: number;
   totalDeletions: number;
+  isFilesTruncated?: boolean;
 };
 
 type ParsedStatusEntry = { mappedStatus: string; isUntracked: boolean; file: string; oldFile?: string };
@@ -52,7 +54,7 @@ function countUntrackedLines(realCwd: string, relFile: string): number {
     if (!check.ok || check.size === 0) return 0;
     const fd = fs.openSync(check.realPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     try {
-      if (!verifyContainedOpenRead(realCwd, check.realPath, check.stat, fs.fstatSync(fd))) return 0;
+      if (!verifyContainedOpenRead(realCwd, check.realPath, check.stat, fs.fstatSync(fd), realCwd)) return 0;
       const firstReadCap = Math.min(check.size, STREAM_READ_CHUNK_BYTES);
       const bytesRead = fs.readSync(fd, SYNC_SCRATCH_BUFFER, 0, firstReadCap, 0);
       if (bytesRead <= 0 || SYNC_SCRATCH_BUFFER.subarray(0, Math.min(bytesRead, BINARY_PEEK_BYTES)).includes(0)) return 0;
@@ -93,7 +95,7 @@ async function countUntrackedLinesAsync(realCwd: string, relFile: string, shared
     if (!check.ok || check.size === 0) return 0;
     const handle = await fs.promises.open(check.realPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     try {
-      if (!await verifyContainedOpenReadAsync(realCwd, check.realPath, check.stat, await handle.stat())) return 0;
+      if (!await verifyContainedOpenReadAsync(realCwd, check.realPath, check.stat, await handle.stat(), realCwd)) return 0;
       const buf = sharedBuf ?? Buffer.allocUnsafe(Math.min(check.size, STREAM_READ_CHUNK_BYTES));
       const first = await handle.read(buf, 0, Math.min(buf.length, check.size), 0);
       if (first.bytesRead <= 0 || buf.subarray(0, Math.min(first.bytesRead, BINARY_PEEK_BYTES)).includes(0)) return 0;
@@ -151,7 +153,7 @@ function parseStatusEntries(nameStatus: string): ParsedStatusEntry[] {
     // [BOUNDARY]: git status --porcelain -z emits "XY new\0old\0" for renames/copies (opposite of --numstat -z's old\0new\0 order).
     if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') { i++; oldFile = parts[i]; }
     const isUntracked = xy === '??';
-    const mappedStatus = isUntracked ? 'U' : (xy[0] !== ' ' && xy[0] !== '?') ? (xy[0] ?? xy) : (xy[1] !== ' ' ? (xy[1] ?? xy) : xy);
+    const mappedStatus = isUntracked ? 'U' : UNMERGED_STATUS_CODES.has(xy) ? xy : (xy[0] !== ' ' && xy[0] !== '?') ? (xy[0] ?? xy) : (xy[1] !== ' ' ? (xy[1] ?? xy) : xy);
     entries.push(oldFile ? { mappedStatus, isUntracked, file, oldFile } : { mappedStatus, isUntracked, file });
   }
   return entries;
@@ -163,6 +165,7 @@ function buildFilesFromEntries(
   const files: FileStatus[] = [];
   let totalInsertions = 0;
   let totalDeletions = 0;
+  let isFilesTruncated = false;
   for (const { mappedStatus, isUntracked, file, oldFile } of entries) {
     const stats: { insertions: number; deletions: number; isBinary?: boolean } = filesOnly
       ? { insertions: 0, deletions: 0 }
@@ -170,6 +173,10 @@ function buildFilesFromEntries(
     totalInsertions += stats.insertions;
     totalDeletions += stats.deletions;
     if (omitFiles) continue;
+    if (files.length >= MAX_PARSED_FILES) {
+      isFilesTruncated = true;
+      continue;
+    }
     const flatFile = flattenString(file);
     const lang = getLanguage(flatFile);
     const item: FileStatus = filesOnly
@@ -180,7 +187,7 @@ function buildFilesFromEntries(
     if (stats.isBinary) item.isBinary = true;
     files.push(item);
   }
-  return { files, fileCount: entries.length, totalInsertions, totalDeletions };
+  return { files, fileCount: entries.length, totalInsertions, totalDeletions, ...(isFilesTruncated ? { isFilesTruncated: true } : {}) };
 }
 
 export function parseUncommittedFiles(
@@ -213,7 +220,7 @@ export async function parseUncommittedFilesAsync(
       if (e.isUntracked && !numstatsMap.has(e.file)) untrackedFiles.push(e.file);
     }
     if (untrackedFiles.length > 0) {
-      const realCwd = fs.realpathSync(path.resolve(cwd));
+      const realCwd = await fs.promises.realpath(path.resolve(cwd));
       const nextIdxRef = { i: 0 };
       const drainWorker = async (): Promise<void> => {
         const buf = Buffer.allocUnsafe(STREAM_READ_CHUNK_BYTES);

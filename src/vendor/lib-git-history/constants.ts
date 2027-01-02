@@ -4,6 +4,7 @@ import type { CliArgs } from './cli.js';
 
 export const GIT_TIMEOUT_MS = 10000;
 export const GIT_CMD_MAX_BUFFER = 10 * 1024 * 1024;
+export const MAX_CONTAINED_FILE_BYTES = 1024 * 1024;
 export const GIT_STREAM_BUFFER_DEFAULT = 100 * 1024 * 1024;
 export const GIT_MAX_BYTES_LIMIT = 200 * 1024 * 1024;
 export const GIT_IDLE_TIMEOUT_MS = 300000;
@@ -18,6 +19,8 @@ export const MAX_STATUS_ITERATIONS = 500000;
 export const MAX_EMPTY_STATUS_COUNT = 10;
 export const MAX_PARSED_FILES = 500;
 export const MAX_ARRAY_LENGTH = 50;
+export const MAX_RECORD_KEYS = 256;
+export const MAX_RECORD_KEY_LEN = 128;
 export const DEFAULT_MAX_BODY_LEN = 10000;
 export const MAX_FILES_PER_COMMIT = 100;
 export const DEFAULT_MAX_PATCH_LEN = 20000;
@@ -39,12 +42,14 @@ export type NumstatEntry = { insertions: number; deletions: number; path: string
 export type NumstatCommitMap = Map<string, NumstatEntry>;
 export const NUMSTAT_MAPS_WITH_ALIASES = new WeakSet<NumstatCommitMap>();
 
+// [BOUNDARY]: -U/--diff-context implicitly enables patch output unless --summary, --no-body, --stats, or --files-only is set.
 export function wantsPatchOutput(args: CliArgs): boolean {
   return Boolean(
     (args['include-patch'] || args['diff-context'] !== undefined) &&
     !args.summary &&
     !args['no-body'] &&
-    !args.stats,
+    !args.stats &&
+    !args['files-only'],
   );
 }
 

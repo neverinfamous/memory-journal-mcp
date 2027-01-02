@@ -93,7 +93,7 @@ function parseSafeStringArg(raw: string | undefined, flagName: string): string |
 
 function parseNonBlankArg(raw: string | undefined, flagName = 'option'): string | undefined {
   const safe = parseSafeStringArg(raw, flagName);
-  if (safe !== undefined && safe.trim().length === 0) throw new Error('Flag value must not be blank');
+  if (safe !== undefined && safe.trim().length === 0) throw new Error(`Flag value must not be blank for --${flagName}`);
   return safe;
 }
 
@@ -223,8 +223,8 @@ export function parseArguments(): CliArgs {
 
     if (values.before !== undefined) parseSafeStringArg(values.before, 'before');
     if (values.after !== undefined) parseSafeStringArg(values.after, 'after');
-    if (values.before && !values.until) values.until = values.before;
-    if (values.after && !values.since) values.since = values.after;
+    if (values.before && values.until === undefined) values.until = values.before;
+    if (values.after && values.since === undefined) values.since = values.after;
     if (typeof values.format === 'string') {
       values.format = values.format.replace(/^["']|["']$/g, '');
     }
@@ -263,7 +263,7 @@ ${pc.bold('Agent Directives:')}
   This tool is the required mechanism for all history exploration.
 
 ${pc.bold('Filtering Options:')}
-  -n, --limit <n>          Maximum number of commits to process (defaults to 100 if no range/limit provided)
+  -n, --limit <n>          Maximum number of commits to process (unranged without --all: 100 unfiltered JSON; without --reverse/--all: 50000 git cap with TS filters or non-JSON)
   -r, --range <range>      Git commit range (e.g., HEAD~5..HEAD, tags/v1.0.0..tags/v1.1.0)
   --since, --after <date>  Show commits more recent than a specific date (--since wins if both set)
   --until, --before <date> Show commits older than a specific date (--until wins if both set)
@@ -274,13 +274,13 @@ ${pc.bold('Semantic Filtering Options:')}
   -c, --category <cat>     Filter by conventional commit category (e.g., feat, fix)
   -t, --type <type>        Filter by explicit conventional type
   -b, --breaking           Filter to only include breaking changes
-  --impact <impact>        Filter by minimum impact score (e.g., ">=0.5", "0.8")
-  --confidence <conf>      Filter by minimum confidence score (e.g., ">=0.5", "0.8")
+  --impact <impact>        Filter by impact score (bare "0.8" = exact ==; supports >=, >, <=, <, =, ==, high/medium/low)
+  --confidence <conf>      Filter by confidence score (bare "0.8" = exact ==; supports >=, >, <=, <, =, ==, high/medium/low)
   --changelog-only         Only include commits suitable for a changelog
 
 ${pc.bold('Search Options:')}
-  -s, --search <query>     Search within commit messages
-  -g, --grep <query>       Regex search within commit messages
+  -s, --search <query>     Case-insensitive fixed-string search within commit messages (mutually exclusive with --grep)
+  -g, --grep <query>       Case-insensitive regex search within commit messages (falls back to --fixed-strings on invalid/unsupported ERE; mutually exclusive with --search)
   -G, --patch-search <q>   Search within the actual patch diffs (git log -G)
   -S, --pickaxe <query>    Search for diffs changing occurrences of string (git log -S)
 
@@ -290,18 +290,18 @@ ${pc.bold('Content & Formatting Options:')}
   --summary                Output summary metadata only (omits bodies, files, patches)
   --stats                  Output summary metadata plus file stats (omits bodies, patches)
   --files-only             With --uncommitted, list changed/untracked file paths without numstat or untracked line counts
-  --no-body                Omit commit bodies from output
+  --no-body                Output minimal commit headers only (omits bodies, patches, files/stats, size, metadata, trailers, references, coAuthors, reviewers, truncation flags)
   --include-patch          Include full patch diff strings in output
   --jsonl                  Output as JSON Lines format
-  -U, --diff-context <n>   Lines of context for diffs (default: 1 for history, 3 for uncommitted)
-  --max-body-length <n>    Truncate commit bodies over this length
-  --max-patch-length <n>   Truncate patches over this length
+  -U, --diff-context <n>   Lines of context for diffs (default: 1 for history, 3 for uncommitted; implies patch unless --summary/--no-body/--stats/--files-only)
+  --max-body-length <n>    Truncate commit bodies over this length (default: 10000)
+  --max-patch-length <n>   Truncate patches over this length (default: 20000)
 
 ${pc.bold('Git Behavior Options:')}
   --first-parent           Follow only the first parent commit upon seeing a merge
   --include-merges         Include merge commits in the history
   --all                    Include all commits (removes the default implicit limit of 100)
-  --reverse                Output commits in reverse chronological order
+  --reverse                Output commits in chronological (oldest-first) order
   --diff-filter <filter>   Filter by diff type (e.g., 'A' for Added, 'M' for Modified)
 
 ${pc.bold('Integration Options:')}
@@ -310,7 +310,7 @@ ${pc.bold('Integration Options:')}
   --mailmap <file>         Use a specific mailmap file for author normalization
   --slack-map <file>       Path to JSON map translating authors to Slack IDs
   --package-version        Include the package.json version in the output metadata
-  --cwd <path>             Target repository working directory (repeatable with --uncommitted for concurrent multi-repo checks)
+  --cwd <path>             Target repository working directory (repeatable with --uncommitted for concurrent multi-repo checks, max 64)
   --stream-to-file <file>  Stream JSON output directly to a file instead of stdout
   --cache                  Enable local SQLite caching of processed commits
   -h, --help               Show this help message

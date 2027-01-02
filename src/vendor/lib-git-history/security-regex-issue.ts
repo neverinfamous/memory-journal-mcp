@@ -1,7 +1,4 @@
 // @ts-nocheck
-/**
- * [INTENT]: Guard custom `--issue-pattern` wrapped inside `(?:^|[^\w])(${pattern})\b` against quadratic leading loops.
- */
 import { isSafeRegexPattern, parseBraceQuantifier, parseEscapeAtom, scanCharClass } from './security-regex.js';
 
 const isAsciiWordCode = (c: number): boolean =>
@@ -118,7 +115,7 @@ function inspectLeadingSlice(
   return { unsafe: false, nullable, wordBarrier: allWordBarrier, anchored: allAnchored && !nullable, wordOnly: allWordOnly };
 }
 
-// [INVARIANT]: hasBarrier requires a non-nullable ASCII-word atom before unbounded non-word loops to prevent O(N^2) leading-branch ReDoS.
+// [INVARIANT]: A leading ^ anchor or a non-nullable ASCII-word atom (hasBarrier) is required before unbounded non-word loops to prevent O(N^2) leading-branch ReDoS.
 function inspectLeadingBranch(
   pattern: string,
   start: number,

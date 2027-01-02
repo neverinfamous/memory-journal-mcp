@@ -3,6 +3,7 @@
  * [INTENT]: Git child-process spawning, stderr collection, timeout/abort lifecycle, and stdin SHA streaming helpers.
  */
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import {
   GIT_ABSOLUTE_TIMEOUT_MS,
   GIT_IDLE_TIMEOUT_MS,
@@ -23,6 +24,13 @@ export function isErrnoException(err: unknown): err is ErrnoException {
   return err instanceof Error && 'code' in err;
 }
 
+export function isGitTimeoutError(err: Error): boolean {
+  const code = 'code' in err ? err.code : undefined;
+  const killed = 'killed' in err ? err.killed : undefined;
+  const signal = 'signal' in err ? err.signal : undefined;
+  return code === 'ETIMEDOUT' || (killed === true && (signal === 'SIGTERM' || signal === 'SIGKILL'));
+}
+
 export const activeProcesses = activeChildProcesses;
 export function cleanupProcesses(): void {
   cleanupActiveProcesses();
@@ -40,7 +48,7 @@ function attachStderrCollector(proc: ReturnType<typeof spawn>): {
     if (hasTruncatedErr) return;
     const s = Buffer.isBuffer(d) ? d.toString('utf-8') : String(d);
     if (errLength < MAX_STDERR_LENGTH) { errChunks.push(s); errLength += s.length; }
-    else if (!hasTruncatedErr) { errChunks.push('\n...[stderr truncated]'); hasTruncatedErr = true; }
+    else { errChunks.push('\n...[stderr truncated]'); hasTruncatedErr = true; }
   });
   // [INTENT]: In Bun on Windows, ChildProcess `'close'` can fire before `proc.stderr` flushes its final events.
   const stderrStream = proc.stderr;
@@ -65,24 +73,40 @@ function attachStderrCollector(proc: ReturnType<typeof spawn>): {
   return { getErrText: () => errChunks.join(''), isStderrEnded: () => stderrEnded, stderrSettled };
 }
 
+type AbortReason = 'idle' | 'absolute' | null;
+
+function formatAbortErrorMessage(reason: AbortReason, stderrText: string): string {
+  const scrubbed = scrubCredentialUrls(stderrText);
+  if (reason === 'absolute') {
+    return `Git process timed out after ${Math.round(GIT_ABSOLUTE_TIMEOUT_MS / 1000)}s (absolute timeout) and was aborted: ${scrubbed}`;
+  }
+  if (reason === 'idle') {
+    return `Git process timed out after ${Math.round(GIT_IDLE_TIMEOUT_MS / 1000)}s of inactivity and was aborted: ${scrubbed}`;
+  }
+  return `Git process timed out and was aborted: ${scrubbed}`;
+}
+
 function createProcessCompletionPromise(
   proc: ReturnType<typeof spawn>,
   ac: AbortController,
   stderr: ReturnType<typeof attachStderrCollector>,
+  getAbortReason: () => AbortReason,
   onError: (err: Error) => void,
+  cwd?: string,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     let resolved = false;
     const rejectWith = (err: Error): void => { onError(err); reject(err); };
     const finalizeFailure = (code: number | null, signal: NodeJS.Signals | null): void => {
       const errText = scrubCredentialUrls(stderr.getErrText());
+      // [BOUNDARY]: Resolve unborn-HEAD failures as empty output for repositories with no commits yet.
       if (errText.includes("ambiguous argument 'HEAD': unknown revision") || errText.includes("bad default revision 'HEAD'")) resolve();
       else rejectWith(new Error(`Git failed with code ${code} and signal ${signal}: ${errText}`));
     };
     proc.on('close', (code, signal) => {
       if (resolved) return;
       resolved = true;
-      if (ac.signal.aborted) { rejectWith(new Error(`Git process timed out and was aborted: ${scrubCredentialUrls(stderr.getErrText())}`)); return; }
+      if (ac.signal.aborted) { rejectWith(new Error(formatAbortErrorMessage(getAbortReason(), stderr.getErrText()))); return; }
       if (signal === 'SIGKILL' || signal === 'SIGTERM') { rejectWith(new Error(`Git process was killed with signal ${signal}`)); return; }
       if ((code !== 0 && code !== null && code !== SIGPIPE_EXIT_CODE) || (signal && signal !== 'SIGPIPE')) {
         if (stderr.isStderrEnded()) { finalizeFailure(code, signal); return; }
@@ -95,27 +119,30 @@ function createProcessCompletionPromise(
       if (resolved) return;
       resolved = true;
       if (ac.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
-        rejectWith(new Error(`Git process timed out after ${Math.round(GIT_IDLE_TIMEOUT_MS / 1000)}s of inactivity and was aborted: ${scrubCredentialUrls(stderr.getErrText())}`));
-      } else if (isErrnoException(err) && err.code === 'ENOENT') {
+        rejectWith(new Error(formatAbortErrorMessage(getAbortReason(), stderr.getErrText())));
+      } else if (isErrnoException(err) && err.code === 'ENOENT' && (cwd === undefined || existsSync(cwd))) {
         rejectWith(new Error(JSON.stringify({ error: 'GitExecutableNotFound', message: 'The git binary is missing from the environment PATH.' }), { cause: err }));
       } else { rejectWith(err); }
     });
   });
 }
 
-export function setupGitProcessLifecycle(proc: ReturnType<typeof spawn>, ac: AbortController, functionName: string): {
+export function setupGitProcessLifecycle(proc: ReturnType<typeof spawn>, ac: AbortController, functionName: string, cwd?: string): {
   resetTimeout: () => void;
   processComplete: Promise<void>;
   getStreamError: () => Error | null;
   clearTimeouts: () => void;
   cleanup: () => void;
 } {
-  let idleTimeout = setTimeout(() => ac.abort(), GIT_IDLE_TIMEOUT_MS);
-  idleTimeout.unref();
-  const absoluteTimeout = setTimeout(() => {
-    console.warn(`Warning: ${functionName} exceeded absolute timeout. Aborting.`);
+  let abortReason: AbortReason = null;
+  const triggerAbort = (reason: 'idle' | 'absolute'): void => {
+    if (abortReason === null) abortReason = reason;
+    if (reason === 'absolute') console.warn(`Warning: ${functionName} exceeded absolute timeout. Aborting.`);
     ac.abort();
-  }, GIT_ABSOLUTE_TIMEOUT_MS);
+  };
+  let idleTimeout = setTimeout(() => triggerAbort('idle'), GIT_IDLE_TIMEOUT_MS);
+  idleTimeout.unref();
+  const absoluteTimeout = setTimeout(() => triggerAbort('absolute'), GIT_ABSOLUTE_TIMEOUT_MS);
   absoluteTimeout.unref();
 
   const clearTimeouts = (): void => {
@@ -129,15 +156,15 @@ export function setupGitProcessLifecycle(proc: ReturnType<typeof spawn>, ac: Abo
     if (now - lastResetMs < 1000) return;
     lastResetMs = now;
     clearTimeout(idleTimeout);
-    idleTimeout = setTimeout(() => ac.abort(), GIT_IDLE_TIMEOUT_MS);
+    idleTimeout = setTimeout(() => triggerAbort('idle'), GIT_IDLE_TIMEOUT_MS);
     idleTimeout.unref();
   };
 
   const stderr = attachStderrCollector(proc);
   let streamError: Error | null = null;
-  const processComplete = createProcessCompletionPromise(proc, ac, stderr, (err) => {
+  const processComplete = createProcessCompletionPromise(proc, ac, stderr, () => abortReason, (err) => {
     streamError = err;
-  });
+  }, cwd);
   // [INVARIANT]: Attach no-op handler so early generator exit or abort before awaiting processComplete cannot cause UnhandledPromiseRejection.
   processComplete.catch(() => {});
 
@@ -163,7 +190,7 @@ export function spawnGitWithEnoentGuard(args: string[], cwd: string, signal: Abo
     activeProcesses.add(proc);
     return proc;
   } catch (err: unknown) {
-    if (isErrnoException(err) && err.code === 'ENOENT') {
+    if (isErrnoException(err) && err.code === 'ENOENT' && existsSync(cwd)) {
       throw new Error(JSON.stringify({ error: 'GitExecutableNotFound', message: 'The git binary is missing from the environment PATH.' }), { cause: err });
     }
     throw err;

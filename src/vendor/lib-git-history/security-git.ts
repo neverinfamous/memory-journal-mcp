@@ -71,6 +71,7 @@ export function parseGitConfigOutput(raw: string): ParsedGitConfig {
     }
     if (keyLower === 'core.worktree') { worktree = val; continue; }
     if (keyLower === 'core.excludesfile') {
+      // [BOUNDARY]: Always clear repo-controlled local/worktree excludesfile; clear global/system only on unsafe Win32 path syntax.
       if (scope === 'local' || scope === 'worktree' || hasUnsafeWin32PathSyntax(val)) clearExcludesFile = true;
       continue;
     }
@@ -136,9 +137,12 @@ function applyDisabledFilterEnv(raw: string, cwd: string, baseEnv?: NodeJS.Proce
 
   const nextEnv: NodeJS.ProcessEnv = { ...srcEnv };
   const rawCount = typeof srcEnv['GIT_CONFIG_COUNT'] === 'string' ? srcEnv['GIT_CONFIG_COUNT'].trim() : '';
-  let count = NON_NEG_INT_RE.test(rawCount) ? Number.parseInt(rawCount, 10) : 0;
+  if (rawCount !== '' && !NON_NEG_INT_RE.test(rawCount)) {
+    throw new Error(`Invalid inherited GIT_CONFIG_COUNT value: ${sanitizeLogText(rawCount)}`);
+  }
+  let count = rawCount === '' ? 0 : Number.parseInt(rawCount, 10);
   if (!Number.isSafeInteger(count) || count > 1024) {
-    throw new Error(`Invalid inherited GIT_CONFIG_COUNT value: ${rawCount}`);
+    throw new Error(`Invalid inherited GIT_CONFIG_COUNT value: ${sanitizeLogText(rawCount)}`);
   }
   if (clearExcludesFile) {
     nextEnv[`GIT_CONFIG_KEY_${count}`] = 'core.excludesFile';
@@ -200,16 +204,16 @@ export function buildSafeUncommittedGitContext(cwd: string, baseEnv?: NodeJS.Pro
 
 /** [INTENT]: Async counterpart of `buildSafeUncommittedGitContext` for `getUncommittedStateAsync`. */
 export async function buildSafeUncommittedGitContextAsync(cwd: string, baseEnv?: NodeJS.ProcessEnv): Promise<SafeUncommittedGitContext> {
+  let stdout: string;
   try {
-    const { stdout } = await execFileAsync('git', FILTER_CONFIG_ARGS, {
+    ({ stdout } = await execFileAsync('git', FILTER_CONFIG_ARGS, {
       cwd,
       encoding: 'utf-8',
       maxBuffer: GIT_CMD_MAX_BUFFER,
       timeout: GIT_TIMEOUT_MS,
       windowsHide: true,
       ...(baseEnv ? { env: baseEnv } : {}),
-    });
-    return applyDisabledFilterEnv(stdout, cwd, baseEnv);
+    }));
   } catch (err: unknown) {
     if (err instanceof Error && 'code' in err && (err.code === 1 || err.code === 'ENOENT')) {
       assertContainedWorktree(cwd, undefined, baseEnv);
@@ -218,10 +222,5 @@ export async function buildSafeUncommittedGitContextAsync(cwd: string, baseEnv?:
     const stderr = err instanceof Error && 'stderr' in err && typeof err.stderr === 'string' ? err.stderr : '';
     throw formatConfigFailure(err, undefined, stderr);
   }
+  return applyDisabledFilterEnv(stdout, cwd, baseEnv);
 }
-
-export const buildFilterSafeGitEnv = (cwd: string, baseEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
-  buildSafeUncommittedGitContext(cwd, baseEnv).env;
-
-export const buildFilterSafeGitEnvAsync = async (cwd: string, baseEnv?: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> =>
-  (await buildSafeUncommittedGitContextAsync(cwd, baseEnv)).env;

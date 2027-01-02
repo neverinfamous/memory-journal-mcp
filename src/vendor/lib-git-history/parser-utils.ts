@@ -2,7 +2,7 @@
 import path from 'node:path';
 import type { CommitEntry } from './schema.js';
 import type { CliArgs } from './cli.js';
-import { MAX_ARRAY_LENGTH, MAX_ISSUE_TEXT_LENGTH, createNullProtoRecord, flattenString, truncateSafely, getLanguage } from './constants.js';
+import { MAX_ARRAY_LENGTH, MAX_CONTAINED_FILE_BYTES, MAX_ISSUE_TEXT_LENGTH, createNullProtoRecord, flattenString, truncateSafely, getLanguage } from './constants.js';
 import { isSafeCustomIssuePattern } from './security-regex-issue.js';
 import {
   encodeTrackerIssueToken, isSafeHttpUrl, isSafeRepoHost, readContainedTextFileSync,
@@ -46,7 +46,7 @@ export function getSlackMap(args: CliArgs, cwd: string = process.cwd()): Record<
   const cached = SLACK_MAP_CACHE.get(cacheKey);
   if (cached !== undefined) return cached;
 
-  const res = readContainedTextFileSync(cwd, rawPath, 1024 * 1024);
+  const res = readContainedTextFileSync(cwd, rawPath, MAX_CONTAINED_FILE_BYTES);
   if (!res.ok) console.warn(`[lib-git-history] Warning: Failed to load slack-map JSON: ${sanitizeLogText(res.reason)}`);
   const resultMap = Object.freeze(res.ok ? parseSlackMapJson(res.content, res.realPath) : createNullProtoRecord<string>());
   if (SLACK_MAP_CACHE.size >= MAX_SLACK_MAP_CACHE) SLACK_MAP_CACHE.clear();

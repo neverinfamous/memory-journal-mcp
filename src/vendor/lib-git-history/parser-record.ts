@@ -89,7 +89,7 @@ function extractRecordParts(commitBlock: string): string[] | null {
     endPos = idx;
   }
 
-  parts.push(commitBlock.slice(startPos, endPos));
+  if (endPos >= startPos) parts.push(commitBlock.slice(startPos, endPos));
   for (let i = RECORD_END_FIELDS - endCount; i < RECORD_END_FIELDS; i++) {
     const part = endParts[i];
     if (part !== undefined) parts.push(part);
@@ -124,9 +124,7 @@ function parseStatusMeta(
   return similarityScore !== undefined ? { status, hasOldFile, similarityScore } : { status, hasOldFile };
 }
 
-interface FilePartCursor {
-  idx: number;
-}
+type FilePartCursor = { idx: number };
 
 function readFilePart(filesBlock: string, cursor: FilePartCursor): string | null {
   if (cursor.idx >= filesBlock.length) return null;
@@ -291,7 +289,12 @@ function applyIssueTrackerUrls(issuesMap: Map<string, string | null>, tracker: s
     const finalIssue = expandIssueTrackerUrl(issue, tracker);
     if (finalIssue !== issue) {
       issuesMap.delete(issue);
-      if (finalIssue) issuesMap.set(finalIssue, action);
+      if (finalIssue) {
+        const existingAction = issuesMap.get(finalIssue);
+        if (existingAction === undefined || (existingAction === null && action !== null)) {
+          issuesMap.set(finalIssue, action);
+        }
+      }
     }
   }
 }
@@ -400,7 +403,7 @@ export function parseGitRecord(
     return skipWithTags(sha, rawRefs, onSkippedTags);
   }
 
-  const rawBody = bodyEndIdx === 10 ? (parts[9] ?? '') : parts.slice(9, bodyEndIdx).join(FIELD_SEPARATOR);
+  const rawBody = parts[9] ?? '';
   const initialBody = normalizeBody(rawBody);
   const exactTrailerBlock = (parts[bodyEndIdx] ?? '').trim();
   const strippedBody = stripExactTrailerBlock(initialBody, exactTrailerBlock);
@@ -429,7 +432,8 @@ export function parseGitRecord(
   const isRevert = ((subject.charCodeAt(0) | 32) === 114 && REGEX_REVERT_SUBJECT.test(subject)) || Boolean(revertMatch);
   const revertedCommit = revertMatch ? revertMatch[1] : undefined;
 
-  const issuesMap = extractCommitIssues(subject, strippedBody, args);
+  // [INVARIANT]: Scan initialBody (pre-trailer-strip) so issue refs inside commit trailers are still extracted into associatedIssues.
+  const issuesMap = extractCommitIssues(subject, initialBody, args);
   const omitBody = omitFiles || (args.stats && !args.cache) || omitBodyOverride;
   const body = omitBody || !strippedBody ? '' : flattenString(strippedBody);
   const flatSubject = flattenString(subject);

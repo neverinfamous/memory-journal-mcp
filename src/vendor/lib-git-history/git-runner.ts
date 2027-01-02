@@ -31,6 +31,8 @@ import {
   drainBinaryChunks,
   captureChunksPrefixAndDrop,
   retainBoundaryTailFromChunks,
+  MAX_BINARY_BOUNDARY_BYTES,
+  shouldTruncateBinaryTail,
   type TextStreamState,
   type BinaryStreamState,
 } from './git-stream-buffers.js';
@@ -214,7 +216,7 @@ export async function* streamGitRecords(
   if (stdinShas !== undefined && proc.stdin) writeStdinShas(proc.stdin, stdinShas);
   stdout.setEncoding('utf-8');
   proc.stderr.setEncoding('utf-8');
-  const { resetTimeout, processComplete, getStreamError, cleanup } = setupGitProcessLifecycle(proc, ac, 'streamGitRecords');
+  const { resetTimeout, processComplete, getStreamError, cleanup } = setupGitProcessLifecycle(proc, ac, 'streamGitRecords', cwd);
   const state: TextStreamState = { chunks: [], chunksLength: 0, droppingMassiveCommit: false };
 
   try {
@@ -251,11 +253,11 @@ function consumeBinaryChunk(
   const hasBoundary = buf.indexOf(boundary) !== -1 || (state.chunksLength > buf.length && hasCrossChunkBoundary(state.chunks, buf, boundary));
   if (hasBoundary) return drainBinaryChunks(state, boundary, maxBufferLimit, truncateAtBytes);
   if (state.droppingMassiveRecord) { retainBoundaryTailFromChunks(state, boundary.length); return null; }
-  if (truncateAtBytes !== undefined && state.chunksLength > 0 && state.chunksLength >= truncateAtBytes) {
+  if (truncateAtBytes !== undefined && shouldTruncateBinaryTail(state.chunksLength, boundary.length, truncateAtBytes)) {
     captureChunksPrefixAndDrop(state, boundary.length, truncateAtBytes);
     return null;
   }
-  if (state.chunksLength >= maxBufferLimit) {
+  if (state.chunksLength >= maxBufferLimit && (truncateAtBytes === undefined || truncateAtBytes > maxBufferLimit)) {
     console.warn(`Warning: Git binary buffer exceeded ${Math.round(maxBufferLimit / 1024 / 1024)}MB. Dropping buffer to prevent memory exhaustion.`);
     state.droppingMassiveRecord = true;
     retainBoundaryTailFromChunks(state, boundary.length);
@@ -268,7 +270,10 @@ export async function* spawnGitBinaryStream(
   maxBufferLimit: number = GIT_STREAM_BUFFER_DEFAULT, cwd: string = process.cwd(), truncateAtBytes?: number,
 ): AsyncGenerator<Buffer, void, unknown> {
   assertValidStreamLimits(maxBufferLimit, truncateAtBytes);
-  if (boundaryStr.length === 0) throw new Error('spawnGitBinaryStream boundaryStr must not be empty');
+  const boundaryByteLen = Buffer.byteLength(boundaryStr);
+  if (boundaryByteLen === 0 || boundaryByteLen > MAX_BINARY_BOUNDARY_BYTES) {
+    throw new Error(`spawnGitBinaryStream boundaryStr length must be between 1 and ${MAX_BINARY_BOUNDARY_BYTES} bytes`);
+  }
   const ac = new AbortController();
   const hasStdin = Boolean(stdinShas);
   const proc = spawnGitWithEnoentGuard(args, cwd, ac.signal, hasStdin);
@@ -278,7 +283,7 @@ export async function* spawnGitBinaryStream(
     throw new Error('Missing stdio');
   }
   if (stdinShas && proc.stdin) writeStdinShas(proc.stdin, stdinShas);
-  const { resetTimeout, processComplete, getStreamError, cleanup } = setupGitProcessLifecycle(proc, ac, 'spawnGitBinaryStream');
+  const { resetTimeout, processComplete, getStreamError, cleanup } = setupGitProcessLifecycle(proc, ac, 'spawnGitBinaryStream', cwd);
   const state: BinaryStreamState = { chunks: [], chunksLength: 0, droppingMassiveRecord: false, cappedPrefix: null };
   const boundary = Buffer.from(boundaryStr);
   try {
@@ -298,6 +303,14 @@ export async function* spawnGitBinaryStream(
     }
     await processComplete;
     if (state.droppingMassiveRecord) { if (state.cappedPrefix) { yield state.cappedPrefix; state.cappedPrefix = null; } }
-    else if (state.chunksLength > 0) yield state.chunks.length === 1 && state.chunks[0] !== undefined ? state.chunks[0] : Buffer.concat(state.chunks, state.chunksLength);
+    else if (state.chunksLength > 0) {
+      const finalBuf = state.chunks.length === 1 && state.chunks[0] !== undefined ? state.chunks[0] : Buffer.concat(state.chunks, state.chunksLength);
+      if (truncateAtBytes !== undefined && finalBuf.length > truncateAtBytes) {
+        const sliced = finalBuf.subarray(0, truncateAtBytes);
+        yield finalBuf.buffer.byteLength > truncateAtBytes * 2 ? Buffer.from(sliced) : sliced;
+      } else {
+        yield finalBuf;
+      }
+    }
   } finally { cleanup(); }
 }

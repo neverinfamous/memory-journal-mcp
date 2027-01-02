@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { execFile, spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 import type { CommitEntry } from './schema.js';
 import type { CliArgs } from './cli.js';
@@ -7,6 +8,7 @@ import {
   DEFAULT_MAX_PATCH_LEN, GIT_CMD_MAX_BUFFER, GIT_TIMEOUT_MS,
   flattenString, truncateSafely, wantsPatchOutput,
 } from './constants.js';
+import { isGitTimeoutError } from './git-process-lifecycle.js';
 import { buildSafeUncommittedGitContext, buildSafeUncommittedGitContextAsync } from './security-git.js';
 import {
   assertValidDiffContext, registerActiveProcess,
@@ -18,20 +20,22 @@ import {
 } from './uncommitted-files.js';
 
 const execFileAsync = promisify(execFile);
-const MULTI_REPO_CONCURRENCY = 4;
+// [INTENT]: 8 workers keeps a typical 6–8 repo multi-repo scan in a single wave; each worker steps through repos sequentially while getUncommittedStateAsync bounds per-repo git/file concurrency.
+export const MULTI_REPO_CONCURRENCY = 8;
 const UNBORN_HEAD_REGEX = /unknown revision|ambiguous argument 'HEAD'|bad revision 'HEAD'|needed a single revision/i;
 const UNCOMMITTED_STATUS_PREFIX = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.attributesFile=', '-c', 'color.ui=false', '-c', 'color.status=false', '-c', 'status.submoduleSummary=false', '-c', 'diff.ignoreSubmodules=all', 'status', '-z', '--porcelain', '--ignore-submodules=all'] as const;
 const UNCOMMITTED_DIFF_PREFIX = ['--no-optional-locks', '--no-pager', '-c', 'core.fsmonitor=false', '-c', 'core.attributesFile=', '-c', 'diff.orderFile=/dev/null', '-c', 'diff.external=', '-c', 'diff.submodule=short', '-c', 'diff.ignoreSubmodules=all', '-c', 'color.ui=false', '-c', 'color.diff=false', 'diff', '--submodule=short', '--ignore-submodules=all', '--no-ext-diff', '--no-textconv', '--no-color'] as const;
 
-function isGitTimeoutError(err: Error): boolean {
-  const code = 'code' in err ? err.code : undefined;
-  const killed = 'killed' in err ? err.killed : undefined;
-  const signal = 'signal' in err ? err.signal : undefined;
-  return code === 'ETIMEDOUT' || (killed === true && (signal === 'SIGTERM' || signal === 'SIGKILL'));
-}
-
-export function formatGitStatusFailure(err: unknown, status?: number | null, stderr?: string): Error {
-  if (err instanceof Error && 'code' in err && err.code === 'ENOENT') {
+export function formatGitStatusFailure(err: unknown, status?: number | null, stderr?: string, cwd?: string): Error {
+  // [BOUNDARY]: Gate GitExecutableNotFound on spawn/spawnSync git syscall and existsSync(cwd) so non-spawn or missing-cwd ENOENT is not misreported as missing git.
+  const syscall: unknown = err instanceof Error ? Reflect.get(err, 'syscall') : undefined;
+  if (
+    err instanceof Error &&
+    'code' in err &&
+    err.code === 'ENOENT' &&
+    (syscall === 'spawn git' || syscall === 'spawnSync git') &&
+    (cwd === undefined || existsSync(cwd))
+  ) {
     return new Error(JSON.stringify({ error: 'GitExecutableNotFound', message: 'The git binary is missing from the environment PATH.' }), { cause: err });
   }
   if (err instanceof Error) {
@@ -43,7 +47,7 @@ export function formatGitStatusFailure(err: unknown, status?: number | null, std
   }
   const errDetail = typeof err === 'string' || typeof err === 'number' || typeof err === 'boolean'
     ? String(err)
-    : (JSON.stringify(err) ?? 'unknown error');
+    : (err !== undefined && err !== null ? (JSON.stringify(err) ?? 'unknown error') : 'unknown error');
   const detail = stderr?.trim() || (err !== undefined && err !== null ? errDetail : 'unknown error');
   return new Error(`Git status failed with code ${status ?? 'unknown'}: ${sanitizeLogText(scrubCredentialUrls(detail))}`);
 }
@@ -90,6 +94,7 @@ function finalizeUncommittedEntry(
     commit: 'UNCOMMITTED', author: flattenString(author), email: flattenString(email),
     date: new Date().toISOString(), subject: 'Uncommitted Changes', cleanSubject: 'Uncommitted Changes',
     ...(filesResult.files.length > 0 ? { files: filesResult.files } : {}),
+    ...(filesResult.isFilesTruncated ? { isFilesTruncated: true } : {}),
     fileCount: filesResult.fileCount, totalInsertions: filesResult.totalInsertions, totalDeletions: filesResult.totalDeletions,
     ...(boundedPatch !== undefined ? { patch: boundedPatch } : {}),
     ...(isPatchTruncated ? { isPatchTruncated: true } : {}),
@@ -122,7 +127,7 @@ export function getUncommittedState(args: CliArgs, cwd: string = process.cwd()):
   const untrackedFlag = args['no-body'] ? '-uno' : '-uall';
   const statusRes = spawnSync('git', [...UNCOMMITTED_STATUS_PREFIX, untrackedFlag, ...pathFilter], execOpts);
   if (statusRes.error || statusRes.status !== 0) {
-    throw formatGitStatusFailure(statusRes.error, statusRes.status, typeof statusRes.stderr === 'string' ? statusRes.stderr : '');
+    throw formatGitStatusFailure(statusRes.error, statusRes.status, typeof statusRes.stderr === 'string' ? statusRes.stderr : '', cwd);
   }
   const nameStatus = statusRes.stdout;
   const filesOnly = Boolean(args['files-only']);
@@ -218,7 +223,7 @@ export async function getUncommittedStateAsync(args: CliArgs, cwd: string = proc
     skipNumstat ? Promise.resolve('') : runGit([...UNCOMMITTED_DIFF_PREFIX, '--numstat', '-z', 'HEAD', ...pathFilter]),
     wantPatch ? runGitDiffBoundedAsync([...UNCOMMITTED_DIFF_PREFIX, ...diffCtx, 'HEAD', ...pathFilter], cwd, maxPatchLen, env) : Promise.resolve<BoundedDiffResult | undefined>(undefined),
   ]);
-  if (statusRes.status === 'rejected') throw formatGitStatusFailure(statusRes.reason);
+  if (statusRes.status === 'rejected') throw formatGitStatusFailure(statusRes.reason, undefined, undefined, cwd);
 
   const warnDiff = (op: string, r: unknown): void => console.warn(`[lib-git-history] Warning: ${op} failed: ${sanitizeLogText(extractSettledRejectionText(r).trim())}`);
   const needsNumstatFallback = !skipNumstat && numstatRes.status === 'rejected' && isUnbornHeadError(extractSettledRejectionText(numstatRes.reason));

@@ -5,6 +5,7 @@
       "upstreamHint": "lib-git-history",
       "files": [
         "AGENT_README.md",
+        "cache-hydrate.ts",
         "cache.ts",
         "cli.ts",
         "constants.ts",
@@ -29,8 +30,8 @@
         "uncommitted-files.ts",
         "uncommitted.ts"
       ],
-      "syncedAt": "2026-12-23T13:07:37.742Z",
-      "syncedFromCommit": "33ebb13956679def346221db6ac9d09eff49c104"
+      "syncedAt": "2027-01-02T13:45:27.063Z",
+      "syncedFromCommit": "1228d29427158dfe2cdca8d5c8aabea8dac71d50"
     },
     "lib-agent-exec": {
       "source": "src",

@@ -181,7 +181,7 @@ interface ScanCounters {
   totalWildcards: number;
 }
 
-function handleEscapeStep(pattern: string, i: number, top: GroupFrame, c: ScanCounters): number | 'skip' | 'fail' {
+function handleEscapeStep(pattern: string, i: number, top: GroupFrame, c: ScanCounters): number | 'fail' {
   const esc = parseEscapeAtom(pattern, i);
   if (!esc.ok) return 'fail';
   if (esc.zeroWidth) return isQuantifierChar(pattern[esc.nextIdx] ?? '') ? 'fail' : esc.nextIdx;
@@ -220,7 +220,7 @@ function handleLiteralOrDotStep(pattern: string, i: number, ch: string, top: Gro
   return i + 1;
 }
 
-/** [INTENT]: Linear O(N) static validator rejecting nested, overlapping, backreferencing, lookaround, or unbounded ReDoS regexes. */
+/** [INTENT]: Linear O(N) static validator capping quantifier/alternation/wildcard counts and rejecting nested, overlapping, backreferencing, or lookaround ReDoS regexes (leading unbounded loops require `isSafeCustomIssuePattern`). */
 export function isSafeRegexPattern(pattern: string, maxLen = 500): boolean {
   if (!pattern || pattern.length > maxLen) return false;
   const stack: GroupFrame[] = [newGroupFrame([])];
@@ -235,7 +235,7 @@ export function isSafeRegexPattern(pattern: string, maxLen = 500): boolean {
       case '\\': {
         const next = handleEscapeStep(pattern, i, top, counters);
         if (next === 'fail') return false;
-        if (next !== 'skip') i = next;
+        i = next;
         break;
       }
       case '[': {
@@ -281,7 +281,8 @@ export function isSafeRegexPattern(pattern: string, maxLen = 500): boolean {
       top.activeTags = top.activeTags.filter((t) => tagsOverlap(t, atom));
     }
   }
-  return stack.length === 1;
+  const root = stack[0];
+  return stack.length === 1 && root !== undefined && (!root.hasAlternation || root.sawAtomSinceSep);
 }
 
 const MAX_ERE_PATTERN_LEN = 4096;
@@ -355,6 +356,7 @@ export function isValidExtendedRegex(pattern: string): boolean {
     }
   }
   try {
+    // [BOUNDARY]: Intentional non-/u compile avoids JS Unicode-mode rejections when syntax-checking git -E patterns (Annex B differs from POSIX ERE on identity escapes).
     new RegExp(pattern);
     return true;
   } catch {

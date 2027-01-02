@@ -5,7 +5,8 @@ import { isNoiseFile, getSlackMap, getLanguage, truncateSafely, flattenString, h
 import { sanitizeLogText } from './security-utils.js';
 import {
   DEFAULT_MAX_BODY_LEN, MAX_ARRAY_LENGTH, MAX_FILES_PER_COMMIT, MAX_PARSED_FILES,
-  MS_PER_DAY, NUMSTAT_MAPS_WITH_ALIASES, createNullProtoRecord, wantsPatchOutput, type NumstatCommitMap,
+  MAX_RECORD_KEYS, MAX_RECORD_KEY_LEN, MS_PER_DAY, NUMSTAT_MAPS_WITH_ALIASES,
+  createNullProtoRecord, wantsPatchOutput, type NumstatCommitMap,
 } from './constants.js';
 import type { RawCommitBatchItem } from './parser-record.js';
 
@@ -19,25 +20,26 @@ const MULTI_NEWLINE_RE = /(?:\r?\n){3,}/g;
 const CODE_FENCE_BACKTICK_RE = /```/g;
 const CODE_FENCE_TILDE_RE = /~~~/g;
 
+// [INVARIANT]: Hand-validated *_KEYS allowlists and collectCommitEntryIssues must stay in lockstep with src/schema.ts entrySchema.
 const COMMIT_SIZE_SET = new Set(['XS', 'S', 'M', 'L', 'XL']);
-const REQUIRED_STRING_KEYS = ['commit', 'author', 'date', 'subject'] as const;
+const REQUIRED_STRING_KEYS = ['commit', 'author', 'date'] as const;
 const OPTIONAL_STRING_KEYS = ['email', 'committer', 'committerEmail', 'committerDate', 'type', 'scope', 'breakingChangeDescription', 'revertedCommit', 'cleanSubject', 'body', 'patch', 'slackId'] as const;
 const OPTIONAL_BOOL_KEYS = ['isBreaking', 'isRevert', 'isRebased', 'isBodyTruncated', 'isFilesTruncated', 'isPatchTruncated', 'isCorrupted'] as const;
 const OPTIONAL_INT_KEYS = ['fileCount', 'totalInsertions', 'totalDeletions'] as const;
 const OPTIONAL_STR_ARRAY_KEYS = ['parents', 'refs', 'tags', 'references', 'coAuthors', 'reviewers'] as const;
 const FILE_INT_KEYS = ['similarityScore', 'insertions', 'deletions'] as const;
+const ALLOWED_FILE_KEYS = new Set<string>(['status', 'file', 'oldFile', 'language', 'isBinary', ...FILE_INT_KEYS]);
+const ALLOWED_ISSUE_KEYS = new Set<string>(['issue', 'action']);
 const META_STR_ARRAY_KEYS = ['category', 'entry'] as const;
 const META_STR_KEYS = ['significance', 'validation'] as const;
 const META_NUM_OR_STR_KEYS = ['impact', 'trust', 'confidence'] as const;
 const ALLOWED_META_KEYS = new Set<string>([...META_STR_ARRAY_KEYS, ...META_STR_KEYS, ...META_NUM_OR_STR_KEYS, 'customTrailers']);
+const ALLOWED_ENTRY_KEYS = new Set<string>([...REQUIRED_STRING_KEYS, 'subject', ...OPTIONAL_STRING_KEYS, ...OPTIONAL_BOOL_KEYS, ...OPTIONAL_INT_KEYS, ...OPTIONAL_STR_ARRAY_KEYS, 'size', 'files', 'metadata', 'trailersObj', 'associatedIssues', 'validationErrors']);
 
 interface ValidationIssue {
   path: (string | number)[];
   message: string;
 }
-
-const MAX_RECORD_KEYS = 256;
-const MAX_RECORD_KEY_LEN = 128;
 
 const isPlainObj = (v: unknown): v is Record<string, unknown> => {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
@@ -48,7 +50,6 @@ const isFiniteNumOrStr = (v: unknown): boolean => (typeof v === 'number' && Numb
 const isNonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 const isUnknownArray = (v: unknown): v is unknown[] => Array.isArray(v);
-// [INVARIANT]: Hand-validated *_KEYS allowlists and collectCommitEntryIssues must stay in lockstep with src/schema.ts entrySchema.
 const isValidatedEntry = (_obj: Record<string, unknown>, issues: ValidationIssue[] | null): _obj is CommitEntry => issues === null;
 
 function isStringArray(v: unknown, maxLen = MAX_ARRAY_LENGTH): boolean {
@@ -56,7 +57,6 @@ function isStringArray(v: unknown, maxLen = MAX_ARRAY_LENGTH): boolean {
   for (let i = 0; i < v.length; i++) if (typeof v[i] !== 'string') return false;
   return true;
 }
-
 function pushIssue(list: ValidationIssue[] | null, path: (string | number)[], message: string): ValidationIssue[] {
   if (list === null) return [{ path, message }];
   list.push({ path, message });
@@ -70,10 +70,16 @@ function validateBoundedRecord(
   if (!isPlainObj(rec)) return pushIssue(out, pathPrefix, 'Expected object');
   let count = 0;
   for (const k of Object.getOwnPropertyNames(rec)) {
-    if (FORBIDDEN_KEYS.has(k) || k.length > MAX_RECORD_KEY_LEN) { out = pushIssue(out, [...pathPrefix, k], 'Invalid record key'); continue; }
     if (++count > MAX_RECORD_KEYS) { out = pushIssue(out, pathPrefix, 'Record exceeds key limit'); break; }
+    if (FORBIDDEN_KEYS.has(k) || k.length > MAX_RECORD_KEY_LEN) { out = pushIssue(out, [...pathPrefix, k], 'Invalid record key'); continue; }
     if (!checkVal(rec[k])) out = pushIssue(out, [...pathPrefix, k], expectedMsg);
   }
+  return out;
+}
+
+function checkAllowedKeys(obj: Record<string, unknown>, allowed: ReadonlySet<string>, pathPrefix: (string | number)[], msg: string, list: ValidationIssue[] | null): ValidationIssue[] | null {
+  let out = list;
+  for (const k of Object.getOwnPropertyNames(obj)) if (FORBIDDEN_KEYS.has(k) || !allowed.has(k)) out = pushIssue(out, [...pathPrefix, k], msg);
   return out;
 }
 
@@ -84,6 +90,7 @@ function validateFileStatusArray(files: unknown, list: ValidationIssue[] | null)
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
     if (!isPlainObj(f)) { out = pushIssue(out, ['files', i], 'Expected object'); continue; }
+    out = checkAllowedKeys(f, ALLOWED_FILE_KEYS, ['files', i], 'Unexpected file key', out);
     if (!isNonEmptyString(f['status'])) out = pushIssue(out, ['files', i, 'status'], 'Expected non-empty string');
     if (!isNonEmptyString(f['file'])) out = pushIssue(out, ['files', i, 'file'], 'Expected non-empty string');
     if (f['oldFile'] !== undefined && typeof f['oldFile'] !== 'string') out = pushIssue(out, ['files', i, 'oldFile'], 'Expected string');
@@ -91,9 +98,7 @@ function validateFileStatusArray(files: unknown, list: ValidationIssue[] | null)
     if (f['isBinary'] !== undefined && typeof f['isBinary'] !== 'boolean') out = pushIssue(out, ['files', i, 'isBinary'], 'Expected boolean');
     for (const k of FILE_INT_KEYS) {
       const val = f[k];
-      if (val !== undefined && (!isNonNegInt(val) || (k === 'similarityScore' && val > 100))) {
-        out = pushIssue(out, ['files', i, k], 'Expected bounded non-negative safe integer');
-      }
+      if (val !== undefined && (!isNonNegInt(val) || (k === 'similarityScore' && val > 100))) out = pushIssue(out, ['files', i, k], 'Expected bounded non-negative safe integer');
     }
   }
   return out;
@@ -102,17 +107,11 @@ function validateFileStatusArray(files: unknown, list: ValidationIssue[] | null)
 function validateMetadataObj(meta: unknown, list: ValidationIssue[] | null): ValidationIssue[] | null {
   let out = list;
   if (!isPlainObj(meta)) return pushIssue(out, ['metadata'], 'Expected object');
-  let keyCount = 0;
-  for (const k of Object.getOwnPropertyNames(meta)) {
-    if (FORBIDDEN_KEYS.has(k) || !ALLOWED_META_KEYS.has(k)) out = pushIssue(out, ['metadata', k], 'Unexpected metadata key');
-    else if (++keyCount > MAX_RECORD_KEYS) { out = pushIssue(out, ['metadata'], 'Metadata exceeds key limit'); break; }
-  }
+  out = checkAllowedKeys(meta, ALLOWED_META_KEYS, ['metadata'], 'Unexpected metadata key', out);
   for (const k of META_STR_ARRAY_KEYS) if (meta[k] !== undefined && !isStringArray(meta[k])) out = pushIssue(out, ['metadata', k], 'Expected string array');
   for (const k of META_STR_KEYS) if (meta[k] !== undefined && typeof meta[k] !== 'string') out = pushIssue(out, ['metadata', k], 'Expected string');
   for (const k of META_NUM_OR_STR_KEYS) if (meta[k] !== undefined && !isFiniteNumOrStr(meta[k])) out = pushIssue(out, ['metadata', k], 'Expected finite number or string');
-  if (meta['customTrailers'] !== undefined) {
-    out = validateBoundedRecord(meta['customTrailers'], ['metadata', 'customTrailers'], (v) => isStringArray(v), 'Expected bounded string array', out);
-  }
+  if (meta['customTrailers'] !== undefined) out = validateBoundedRecord(meta['customTrailers'], ['metadata', 'customTrailers'], (v) => isStringArray(v), 'Expected bounded string array', out);
   return out;
 }
 
@@ -128,25 +127,21 @@ function validateExtraFields(obj: Record<string, unknown>, list: ValidationIssue
     if (!isUnknownArray(assoc) || assoc.length > MAX_ARRAY_LENGTH) out = pushIssue(out, ['associatedIssues'], 'Expected bounded array');
     else for (let i = 0; i < assoc.length; i++) {
       const item = assoc[i];
-      if (!isPlainObj(item) || !isNonEmptyString(item['issue']) || (item['action'] !== null && typeof item['action'] !== 'string')) {
-        out = pushIssue(out, ['associatedIssues', i], 'Expected issue object');
-      }
+      if (!isPlainObj(item) || !isNonEmptyString(item['issue']) || (item['action'] !== null && typeof item['action'] !== 'string')) out = pushIssue(out, ['associatedIssues', i], 'Expected issue object');
+      else out = checkAllowedKeys(item, ALLOWED_ISSUE_KEYS, ['associatedIssues', i], 'Unexpected issue key', out);
     }
   }
-  if (obj['validationErrors'] !== undefined && (!Array.isArray(obj['validationErrors']) || obj['validationErrors'].length > MAX_ARRAY_LENGTH)) {
-    out = pushIssue(out, ['validationErrors'], 'Expected bounded array');
-  }
+  if (obj['validationErrors'] !== undefined && (!Array.isArray(obj['validationErrors']) || obj['validationErrors'].length > MAX_ARRAY_LENGTH)) out = pushIssue(out, ['validationErrors'], 'Expected bounded array');
   return out;
 }
 
 function collectCommitEntryIssues(obj: Record<string, unknown>): ValidationIssue[] | null {
-  let out: ValidationIssue[] | null = null;
+  let out = checkAllowedKeys(obj, ALLOWED_ENTRY_KEYS, [], 'Unexpected entry key', null);
   for (const k of REQUIRED_STRING_KEYS) if (!isNonEmptyString(obj[k])) out = pushIssue(out, [k], 'Expected non-empty string');
+  if (typeof obj['subject'] !== 'string') out = pushIssue(out, ['subject'], 'Expected string');
   for (const k of OPTIONAL_STRING_KEYS) if (obj[k] !== undefined && typeof obj[k] !== 'string') out = pushIssue(out, [k], 'Expected string');
   for (const k of OPTIONAL_BOOL_KEYS) if (obj[k] !== undefined && typeof obj[k] !== 'boolean') out = pushIssue(out, [k], 'Expected boolean');
-  for (const k of OPTIONAL_INT_KEYS) {
-    if (obj[k] !== undefined && !isNonNegInt(obj[k])) out = pushIssue(out, [k], 'Expected non-negative safe integer');
-  }
+  for (const k of OPTIONAL_INT_KEYS) if (obj[k] !== undefined && !isNonNegInt(obj[k])) out = pushIssue(out, [k], 'Expected non-negative safe integer');
   for (const k of OPTIONAL_STR_ARRAY_KEYS) if (obj[k] !== undefined && !isStringArray(obj[k])) out = pushIssue(out, [k], 'Expected bounded string array');
   return validateExtraFields(obj, out);
 }
@@ -239,6 +234,7 @@ function aggregateCommitFileStats(
   let uniqueStatsCount = 0;
 
   if (statsForCommit && statsForCommit.size > 0) {
+    // [INVARIANT]: Renames/copies alias old and new paths to the same NumstatEntry; deduplicate via Set when marked to avoid double-counting totals and file counts.
     const statsIterable = NUMSTAT_MAPS_WITH_ALIASES.has(statsForCommit)
       ? new Set(statsForCommit.values())
       : statsForCommit.values();
@@ -253,7 +249,7 @@ function aggregateCommitFileStats(
     }
   }
 
-  const trueFileCount = b.trueFileCount !== undefined ? Math.max(b.trueFileCount, uniqueStatsCount) : Math.max(b.rawFiles.length, uniqueStatsCount);
+  const trueFileCount = Math.max(b.trueFileCount, uniqueStatsCount);
 
   const parsedFiles: FileStatus[] = [];
   if (!omitFiles) {
