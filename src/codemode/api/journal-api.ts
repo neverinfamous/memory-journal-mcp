@@ -9,6 +9,7 @@ import type { ToolDefinition } from '../../types/index.js'
 import type { ToolGroup } from '../../types/filtering.js'
 import type { ProgressContext } from '../../utils/progress-utils.js'
 import { METHOD_ALIASES } from '../api-constants.js'
+import { formatReadResourceError } from '../proxy-helpers.js'
 import { getZodTypeString } from '../type-generator.js'
 import type {
     ToolDispatcher,
@@ -205,7 +206,7 @@ export class JournalApi {
                 category: 'validation',
                 recoverable: false,
             })
-        const readResource = (): Promise<{
+        const readResource = (uri?: unknown): Promise<{
             success: false
             error: string
             code: string
@@ -214,7 +215,7 @@ export class JournalApi {
         }> =>
             Promise.resolve({
                 success: false,
-                error: 'Code Mode cannot directly read MCP resources (e.g., memory://briefing) using readResource(). Use the appropriate mj.* tools to query data, or read the resource via standard MCP client requests outside of Code Mode.',
+                error: formatReadResourceError(typeof uri === 'string' ? uri : undefined),
                 code: 'VALIDATION_ERROR',
                 category: 'validation',
                 recoverable: true,

@@ -4,6 +4,7 @@
 
 import { sendProgress, type ProgressContext } from '../../utils/progress-utils.js'
 import { getRequestContext } from '../../utils/request-context.js'
+import { formatReadResourceError } from '../proxy-helpers.js'
 import type { GroupApiRecord } from './types.js'
 import { JOURNAL_TABLES, getSchemaHelp, listJournalTables } from './schema-help.js'
 
@@ -61,23 +62,7 @@ function createHandleReadResource(api: SandboxBindingsSource): (uri?: string) =>
                 return api.analytics['getCrossProjectInsights']()
             }
         }
-        const suggestions: Record<string, string> = {
-            'memory://recent': 'mj.core.getRecentEntries()',
-            'memory://statistics': 'mj.analytics.getStatistics()',
-            'memory://tags': 'mj.core.listTags()',
-            'memory://significant': 'mj.search.searchEntries({ sort_by: "importance" })',
-            'memory://insights': 'mj.analytics.getCrossProjectInsights()',
-        }
-        let hint = ''
-        if (typeof uri === 'string') {
-            const match = Object.entries(suggestions).find(([k]) => isResourceUri(uri, k))
-            if (match !== undefined) hint = ` Try: ${match[1]}`
-        }
-        return Promise.reject(
-            new Error(
-                `Code Mode cannot directly read MCP resources (e.g., memory://briefing) using readResource().${hint} Use the appropriate mj.* tools to query data, or read the resource via standard MCP client requests outside of Code Mode.`
-            )
-        )
+        return Promise.reject(new Error(formatReadResourceError(uri)))
     }
 }
 

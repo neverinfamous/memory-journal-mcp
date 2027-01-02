@@ -108,26 +108,33 @@ const RESOURCE_SUGGESTIONS: Record<string, string> = {
 }
 
 /**
+ * Build URI-aware guidance error message for `readResource()` calls in Code Mode.
+ */
+export function formatReadResourceError(uri?: string): string {
+    let hint = ''
+    if (typeof uri === 'string') {
+        const match = Object.entries(RESOURCE_SUGGESTIONS).find(
+            ([k]) =>
+                uri === k ||
+                uri.startsWith(`${k}/`) ||
+                uri.startsWith(`${k}?`) ||
+                uri.startsWith(`${k}#`)
+        )
+        if (match !== undefined) hint = ` Try: ${match[1]}`
+    }
+    return `Code Mode cannot directly read MCP resources (e.g., memory://briefing) using readResource().${hint} Use the appropriate mj.* tools to query data, or read the resource via standard MCP client requests outside of Code Mode.`
+}
+
+/**
  * Interceptor for `readResource()` hallucination with URI-aware suggestions.
  */
 export function createReadResourceInterceptor(): (uri?: string) => Promise<unknown> {
-    return (uri?: string) => {
-        let hint = ''
-        if (typeof uri === 'string') {
-            const match = Object.entries(RESOURCE_SUGGESTIONS).find(
-                ([k]) =>
-                    uri === k ||
-                    uri.startsWith(`${k}/`) ||
-                    uri.startsWith(`${k}?`) ||
-                    uri.startsWith(`${k}#`)
-            )
-            if (match !== undefined) hint = ` Try: ${match[1]}`
-        }
-        return wrapPromise(
+    return (uri?: string) =>
+        wrapPromise(
             Promise.resolve(
                 wrapResult({
                     success: false,
-                    error: `Code Mode cannot directly read MCP resources (e.g., memory://briefing) using readResource().${hint} Use the appropriate mj.* tools to query data, or read the resource via standard MCP client requests outside of Code Mode.`,
+                    error: formatReadResourceError(uri),
                     code: 'VALIDATION_ERROR',
                     category: 'validation',
                     recoverable: true,
@@ -135,7 +142,6 @@ export function createReadResourceInterceptor(): (uri?: string) => Promise<unkno
             ),
             'readResource'
         )
-    }
 }
 
 const FORBIDDEN_FACTORY_KEYS = new Set(['__proto__', 'constructor', 'prototype'])

@@ -582,6 +582,18 @@ describe('METHOD_ALIASES and GROUP_EXAMPLES parity', () => {
             category: 'validation',
             recoverable: true,
         })
+        const recentRes = await fullApi.core['readResource']!('memory://recent')
+        expect(recentRes).toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            error: expect.stringContaining('mj.core.getRecentEntries()'),
+        })
+        const sigRes = await fullApi.core['readResource']!('memory://significant')
+        expect(sigRes).toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            error: expect.stringContaining('mj.search.searchEntries({ sort_by: "importance" })'),
+        })
     })
 
     it('resolves every METHOD_ALIASES target to a function on JournalApi', () => {

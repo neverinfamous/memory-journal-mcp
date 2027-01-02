@@ -249,6 +249,7 @@ function exposeApiMethodsOnSandbox(
     const isCustomRootKeys = Array.isArray(apiOwnKeysRaw)
     const rootKeys: readonly unknown[] = isCustomRootKeys ? apiOwnKeysRaw : Object.keys(mjApi)
     const rootKeySet = isCustomRootKeys ? getCachedRootKeySet(apiOwnKeysRaw) : undefined
+    exposeLazyTopLevelMethods(sandbox, mjApi, rootKeySet, lazyDescriptors, bareFilter)
     for (const key of rootKeys) {
         if (typeof key !== 'string') continue
         const isTeamGroup = key === 'team'
@@ -298,7 +299,6 @@ function exposeApiMethodsOnSandbox(
         }
     }
 
-    exposeLazyTopLevelMethods(sandbox, mjApi, rootKeySet, lazyDescriptors, bareFilter)
     Object.defineProperties(sandbox, lazyDescriptors)
 }
 
