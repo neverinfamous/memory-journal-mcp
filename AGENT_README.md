@@ -143,7 +143,7 @@ memory-journal-mcp/
 │   ├── oauth-keycloak/ (3 files)            # Local Keycloak OAuth 2.1 Compose stack and realm export
 │   ├── observability/ (15 files)            # Prometheus, Grafana, Loki, Alloy, and Datadog AD templates
 │   └── README.md                            # Examples index and deployment cross-links
-├── releases/ (52 files)                     # Release notes archive
+├── releases/ (53 files)                     # Release notes archive
 ├── scripts/                                 # Codegen, vendor sync, DB encryption, and QA automation scripts
 │   ├── backfill-audit-runs-helpers.ts       # Pure CLI parsing and candidate-extraction helpers for backfill-audit-runs.ts
 │   ├── backfill-audit-runs.ts               # Dry-run / --apply historical audit_runs backfill from SHA-anchored entries
@@ -188,7 +188,7 @@ memory-journal-mcp/
 │   ├── types/ (9 files)                     # Core journal, relationship, and protocol TypeScript types
 │   ├── utils/ (53 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (12 files)                   # Embedding provider and hybrid vector similarity index
-│   ├── vendor/ (207 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
+│   ├── vendor/ (253 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
 │   └── version.ts                           # Runtime package.json version loader
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
