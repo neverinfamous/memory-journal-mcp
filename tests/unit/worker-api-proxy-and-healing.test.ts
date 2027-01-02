@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { buildApiProxy } from '../../src/codemode/worker-api-proxy.js'
+import { formatAvailableMethodsPreview } from '../../src/codemode/proxy-helpers.js'
+import { buildActiveSandboxStatusResponse } from '../../src/handlers/tools/codemode/context-payload-recovery.js'
 import { getDummyHealingTools, searchDirectory } from '../../src/handlers/tools/core/dummy-healing.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import type { ToolContext, ToolDefinition } from '../../src/types/index.js'
@@ -274,6 +276,34 @@ describe('Worker API Proxy (buildApiProxy)', () => {
 
         const writeRes = await github['createGithubIssueWithEntry']!()
         expect(writeRes['error']).toContain("Operation 'createGithubIssueWithEntry' is blocked in readonly mode")
+    })
+
+    it('bounds, deduplicates, and relevance-ranks unknown-method previews and emits namespaced status hints', () => {
+        const methods = [
+            'alpha_one', 'alphaOne',
+            'beta_two', 'betaTwo',
+            'gamma_three', 'gammaThree',
+            'delta_four', 'deltaFour',
+            'epsilon_five', 'epsilonFive',
+            'zeta_six', 'zetaSix',
+            'eta_seven', 'etaSeven',
+            'theta_eight', 'thetaEight',
+            'iota_nine', 'iotaNine',
+            'kappa_ten', 'kappaTen',
+            'lambda_eleven', 'lambdaEleven',
+            'mu_twelve', 'muTwelve',
+            'nu_thirteen', 'nuThirteen',
+            'get_github_issues', 'getGithubIssues',
+        ]
+        const preview = formatAvailableMethodsPreview(methods, 'github', 'getGitHubIssues')
+        expect(preview).toContain('(+2 more; call mj.github.help())')
+        expect(preview.startsWith('getGithubIssues')).toBe(true)
+        expect(preview).not.toContain('get_github_issues')
+
+        const status = buildActiveSandboxStatusResponse(0).earlyReturn
+        const result = status['result'] as Record<string, unknown>
+        expect(result['example']).toBe('return await mj.search.searchEntries({ query: "example" })')
+        expect(result['discovery']).toContain('mj.search.searchEntries.schema()')
     })
 
     it('blocks FORBIDDEN_PROXY_KEYS on group namespace proxies regardless of healingEnabled', () => {

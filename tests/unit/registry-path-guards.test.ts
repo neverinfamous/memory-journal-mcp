@@ -9,6 +9,8 @@ import { createRegisterProjectFn, createUpdateProjectFn } from '../../src/codemo
 import { resolveRegistryConfigPath } from '../../src/utils/registry-config-file.js'
 import { serializeAuditMatchersCacheKey } from '../../src/utils/audit-profile-guards.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
+import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
+import { RegisterProjectSchemaMcp, UpdateProjectSchemaMcp } from '../../src/handlers/tools/admin/schemas/project-schemas.js'
 
 describe('registry and additional team db guards', () => {
     let tmpDir = ''
@@ -191,5 +193,47 @@ describe('registry and additional team db guards', () => {
         } finally {
             fs.rmSync(localTmpDir, { recursive: true, force: true })
         }
+    })
+
+    it('returns recoverable VALIDATION_ERROR for empty audit_matchers while enforcing <= 32 cap at schema ingress', async () => {
+        tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-matchers-'))
+        process.env['MEMORY_JOURNAL_CONFIG'] = path.join(tmpDir, 'config.json')
+        const parsedEmpty = RegisterProjectSchemaMcp.safeParse({
+            name: 'demo',
+            absolute_path: tmpDir,
+            audit_matchers: {},
+        })
+        expect(parsedEmpty.success).toBe(true)
+
+        const parsedEmptyUpdate = UpdateProjectSchemaMcp.safeParse({
+            name: 'demo',
+            audit_matchers: {},
+        })
+        expect(parsedEmptyUpdate.success).toBe(true)
+
+        const overCap: Record<string, string[]> = {}
+        for (let i = 0; i < 33; i++) overCap[`slug-${String(i)}`] = ['src']
+        expect(RegisterProjectSchemaMcp.safeParse({
+            name: 'demo',
+            absolute_path: tmpDir,
+            audit_matchers: overCap,
+        }).success).toBe(false)
+        expect(UpdateProjectSchemaMcp.safeParse({
+            name: 'demo',
+            audit_matchers: overCap,
+        }).success).toBe(false)
+
+        const tools = getProjectTools()
+        const regTool = tools.find((t) => t.name === 'register_project')
+        expect(regTool).toBeDefined()
+        const regRes = (await regTool?.handler({
+            name: '__test-empty-matchers__',
+            absolute_path: tmpDir,
+            audit_matchers: {},
+        }, {} as never)) as Record<string, unknown>
+        expect(regRes['success']).toBe(false)
+        expect(regRes['code']).toBe('VALIDATION_ERROR')
+        expect(regRes['recoverable']).toBe(true)
+        expect(String(regRes['error'] ?? '')).toMatch(/audit_matchers/i)
     })
 })

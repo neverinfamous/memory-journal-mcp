@@ -170,8 +170,8 @@ export function buildActiveSandboxStatusResponse(start: number): { earlyReturn: 
                     'mj.core', 'mj.search', 'mj.admin', 'mj.analytics', 'mj.relationships',
                     'mj.io', 'mj.git', 'mj.team', 'mj.backup', 'mj.github',
                 ],
-                example: 'return await mj.searchEntries({ query: "example" })',
-                discovery: 'Use mj.help() or return await mj.core.searchEntries.schema() to inspect parameters.',
+                example: 'return await mj.search.searchEntries({ query: "example" })',
+                discovery: 'Use mj.help() or return await mj.search.searchEntries.schema() to inspect parameters.',
             },
             _healing_note:
                 '🛠️ AUTONOMOUS HEALING: `mj_execute_code` was called without a `code` parameter or with an empty payload. Returned active sandbox status, available namespaces, and execution examples.',

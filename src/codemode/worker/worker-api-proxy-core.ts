@@ -18,6 +18,7 @@ import {
     type CachedGroupMeta,
     getCanonicalHelpGroups,
     getOrBuildWorkerMethodsMeta,
+    formatAvailableMethodsPreview,
     wrapPromise,
     attachMethodIntrospection,
     createGetConfigInterceptor,
@@ -95,7 +96,7 @@ function createUnknownGroupMethodFallback(
     resolvedKey: string
 ): (...args: unknown[]) => Promise<unknown> {
     const { group, methodNames, schemas, readonlyMode } = ctx
-    const available = methodNames.join(', ') || 'none'
+    const available = formatAvailableMethodsPreview(methodNames, group, key)
     const fallbackSchema = resolveFallbackSchema(schemas, group, key, resolvedKey)
     const hasSchemaCatalog = schemas !== undefined && Object.keys(schemas).length > 0
     // [INTENT] Only claim readonly-blocked when the operation exists in the schema catalog (or no catalog was supplied);
@@ -286,7 +287,7 @@ function createGroupNamespaceProxy(ctx: GroupProxyContext, meta: CachedGroupMeta
         apply(_target, _thisArg, _args: unknown[]): Promise<unknown> {
             const errPayload = {
                 success: false,
-                error: `Group '${group}' is a tool namespace, not a function. Available methods in '${group}': ${frozenMethods.join(', ')}.`,
+                error: `Group '${group}' is a tool namespace, not a function. Available methods in '${group}': ${formatAvailableMethodsPreview(frozenMethods, group)}.`,
                 code: 'VALIDATION_ERROR',
                 category: 'validation',
                 recoverable: true,

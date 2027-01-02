@@ -49,7 +49,7 @@ const results = await mj.search.searchEntries({
   workspace_id: "test-ws",
   project_number: 999,
   query: 'auth*',
-  limit: 20,
+  limit: 100,
 })
 const mirrored = await mj.search.searchEntries({
   workspace_id: "test-ws",

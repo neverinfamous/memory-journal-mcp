@@ -395,3 +395,71 @@ export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): 
     WORKER_METHODS_META_CACHE.set(methods, built)
     return built
 }
+
+const DEFAULT_AVAILABLE_PREVIEW_LIMIT = 12
+const SNAKE_SEGMENT_RE = /_([a-z0-9])/g
+const UNDERSCORE_RE = /_/g
+const toUpperChar = (_: string, ch: string): string => ch.toUpperCase()
+
+/**
+ * [INTENT] Build a concise, deduplicated, relevance-ranked preview of available
+ * method names in a Code Mode group so unknown-method healing errors stay compact
+ * while preserving likely typo matches.
+ */
+export function formatAvailableMethodsPreview(
+    methodNames: readonly string[],
+    group: string,
+    queryKey?: string,
+    maxItems = DEFAULT_AVAILABLE_PREVIEW_LIMIT
+): string {
+    if (methodNames.length === 0) return 'none'
+    const camelSet = new Set<string>()
+    for (const name of methodNames) {
+        if (!name.includes('_')) camelSet.add(name)
+    }
+    const deduped: string[] = []
+    const seen = new Set<string>()
+    for (const name of methodNames) {
+        if (seen.has(name)) continue
+        if (name.includes('_')) {
+            const camel = name.replace(SNAKE_SEGMENT_RE, toUpperChar)
+            if (camelSet.has(camel)) continue
+        }
+        seen.add(name)
+        deduped.push(name)
+    }
+    const ranked = queryKey !== undefined && queryKey.length > 0
+        ? rankMethodCandidates(deduped, queryKey.toLowerCase())
+        : deduped
+    const limit = Number.isFinite(maxItems)
+        ? Math.max(1, Math.trunc(maxItems))
+        : DEFAULT_AVAILABLE_PREVIEW_LIMIT
+    const shown = ranked.slice(0, limit)
+    const remaining = ranked.length - shown.length
+    return remaining > 0
+        ? `${shown.join(', ')} (+${String(remaining)} more; call mj.${group}.help())`
+        : shown.join(', ')
+}
+
+function rankMethodCandidates(candidates: readonly string[], lowerQuery: string): string[] {
+    const exact: string[] = []
+    const partial: string[] = []
+    const rest: string[] = []
+    const flatQuery = lowerQuery.replace(UNDERSCORE_RE, '')
+    for (const name of candidates) {
+        const lower = name.toLowerCase()
+        const flat = lower.replace(UNDERSCORE_RE, '')
+        if (lower === lowerQuery || (flatQuery.length > 0 && flat === flatQuery)) {
+            exact.push(name)
+        } else if (
+            lower.includes(lowerQuery) ||
+            (lower.length > 0 && lowerQuery.includes(lower)) ||
+            (flatQuery.length > 0 && flat.includes(flatQuery))
+        ) {
+            partial.push(name)
+        } else {
+            rest.push(name)
+        }
+    }
+    return [...exact, ...partial, ...rest]
+}

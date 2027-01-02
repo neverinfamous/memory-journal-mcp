@@ -3,7 +3,8 @@
  * [INTENT] Enforce explicit `workspace_id: "test-ws"` (and `project_number: 999`
  * where applicable) across inner `mj.core.*`, `mj.admin.*`, `mj.relationships.*`,
  * and `mj.search.semanticSearch` calls, outer `mj_execute_code` header hints
- * (`test-cm-relationships.md`), and the `(e.isPersonal || e.isPersonal)` cleanup.
+ * (`test-cm-relationships.md`), `test-cm-error-matrix-part-4a.md` `teamBackup`
+ * isolated-dir note, and the `(e.isPersonal || e.isPersonal)` cleanup.
  */
 
 export function applyCodemodeFixes5(file, fixedContent) {
@@ -202,6 +203,12 @@ export function applyCodemodeFixes5(file, fixedContent) {
     fixedContent = fixedContent.replace(
       'await mj.admin.deleteEntry({ entry_id: createResult.id, permanent: true })',
       'await mj.admin.deleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: createResult.id, permanent: true })'
+    );
+  }
+  if (file === 'test-cm-error-matrix-part-4a.md') {
+    fixedContent = fixedContent.replace(
+      '// Note: `mj.team.teamBackup({})` creates an auto-named `.db` backup if Team DB is configured — delete created test backup files afterward.',
+      '// Note: `mj.team.teamBackup({})` creates an auto-named `.db` backup in the isolated test backup directory under `use_test_db: true` — no manual shell deletion needed.'
     );
   }
   return fixedContent;

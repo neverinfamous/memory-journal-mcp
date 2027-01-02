@@ -45,7 +45,7 @@ const linkEmpty = await mj.team.teamLinkEntries({ workspace_id: "test-ws" })
 const unlinkEmpty = await mj.team.teamUnlinkEntries({ workspace_id: "test-ws" })
 const vizEmpty = await mj.team.teamVisualizeRelationships({ workspace_id: "test-ws" })
 const exportEmpty = await mj.team.teamExportEntries({ workspace_id: "test-ws" })
-// Note: `mj.team.teamBackup({})` creates an auto-named `.db` backup if Team DB is configured — delete created test backup files afterward.
+// Note: `mj.team.teamBackup({})` creates an auto-named `.db` backup in the isolated test backup directory under `use_test_db: true` — no manual shell deletion needed.
 const backupEmpty = await mj.team.teamBackup({})
 const listBackupsEmpty = await mj.team.teamListBackups({})
 const semanticEmpty = await mj.team.teamSemanticSearch({ workspace_id: "test-ws" })

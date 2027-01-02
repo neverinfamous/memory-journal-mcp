@@ -20,25 +20,37 @@ export function findForbiddenRawAuditMatcherKey(params: unknown): string | undef
     return undefined
 }
 
+/**
+ * [INTENT] Empty `{}` is intentionally deferred to handler-side `validateOptionalAuditMatchers`
+ * so both empty and invalid matchers return structured recoverable `VALIDATION_ERROR` responses.
+ * [INVARIANT] Bounded `<= 32` own-key cap runs in `AuditMatchersSchemaMcp` preprocess *before*
+ * Zod v4 `z.record()` clones/validates arbitrary entries.
+ */
+const MAX_AUDIT_MATCHERS_KEYS = 32
 const AuditMatchersRecordSchemaMcp = z
     .record(z.string().max(64), z.array(z.string().max(512)).max(32))
     .refine(
-        (obj) => {
-            const n = Object.keys(obj).length
-            return n >= 1 && n <= 32
-        },
-        { error: 'audit_matchers must contain between 1 and 32 entries.' }
+        (obj) => Object.keys(obj).length <= MAX_AUDIT_MATCHERS_KEYS,
+        { error: 'audit_matchers must contain at most 32 entries.' }
     )
 
 /**
- * [INVARIANT] Reject own `__proto__`/`constructor`/`prototype` keys before Zod v4
- * `z.record()` silently strips `'__proto__'` during MCP SDK pre-handler validation.
+ * [INVARIANT] Reject own `__proto__`/`constructor`/`prototype` keys and oversized maps before
+ * Zod v4 `z.record()` silently strips `'__proto__'` or clones excess keys during pre-handler validation.
  */
 const AuditMatchersSchemaMcp = z.preprocess((val: unknown) => {
     if (isRecord(val)) {
         for (const key of FORBIDDEN_RAW_MATCHER_KEY_LIST) {
             if (Object.hasOwn(val, key)) {
                 return `Forbidden audit_matchers key: '${key}'`
+            }
+        }
+        let keyCount = 0
+        for (const key in val) {
+            if (!Object.hasOwn(val, key)) continue
+            keyCount++
+            if (keyCount > MAX_AUDIT_MATCHERS_KEYS) {
+                return 'audit_matchers must contain at most 32 entries.'
             }
         }
     }
