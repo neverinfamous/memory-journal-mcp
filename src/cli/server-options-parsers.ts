@@ -297,17 +297,22 @@ export function parseAllowedIoRootsOption(
             }
             const validPaths: string[] = []
             for (const p of parsed) {
-                if (typeof p !== 'string' || p.length === 0 || p.length > 4096 || !path.isAbsolute(p)) {
+                if (typeof p !== 'string' || p.length === 0 || p.length > 4096) {
                     throw new Error('All paths must be absolute and at most 4096 characters')
                 }
                 if (
                     !isSafeCliPath(p) ||
-                    p.split(/[\\/]/).includes('..') ||
                     hasUncOrWinDevicePrefix(p, []) ||
                     hasUnsafeAdsColon(p) ||
                     hasWinReservedDeviceSegment(p) ||
                     hasTrailingDotOrSpaceSegment(p)
                 ) {
+                    throw new Error('Invalid path syntax in ALLOWED_IO_ROOTS')
+                }
+                if (!path.isAbsolute(p)) {
+                    throw new Error('All paths must be absolute and at most 4096 characters')
+                }
+                if (p.split(/[\\/]/).includes('..')) {
                     throw new Error('Invalid path syntax in ALLOWED_IO_ROOTS')
                 }
                 validPaths.push(p)

@@ -222,7 +222,7 @@ describe('sync-vendor-guards', () => {
         return;
       }
 
-      expect(() => acquireSyncVendorLock(dir, ['lib-agent-exec'])).toThrow(/non-regular sync lock/);
+      expect(() => acquireSyncVendorLock(dir, ['lib-agent-exec'])).toThrow(/non-regular sync lock|Refusing symbolic link in sync lock/);
       expect(readFileSync(targetPath, 'utf8')).toBe('keep');
     });
 

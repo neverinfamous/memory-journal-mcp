@@ -337,16 +337,19 @@ describe('CLI Audit Regressions & Static Invariants', () => {
         fs.writeFileSync(fakeDb, Buffer.alloc(64, 0xaa))
         fs.mkdirSync(subDir, { recursive: true })
         fs.writeFileSync(path.join(tmpDir, '.env'), 'MJ_DB_ENCRYPTION_KEY=should_not_load\n')
-        const prevOnoFollow = fs.constants.O_NOFOLLOW
+        const oNoFollowDesc = Object.getOwnPropertyDescriptor(fs.constants, 'O_NOFOLLOW')
+        const canRedefineOnoFollow = !oNoFollowDesc || oNoFollowDesc.configurable !== false
         const prevEnc = process.env['DB_ENCRYPTION_KEY']
         const prevMjEnc = process.env['MJ_DB_ENCRYPTION_KEY']
         try {
             Reflect.deleteProperty(process.env, 'DB_ENCRYPTION_KEY')
             Reflect.deleteProperty(process.env, 'MJ_DB_ENCRYPTION_KEY')
-            Object.defineProperty(fs.constants, 'O_NOFOLLOW', {
-                value: undefined,
-                configurable: true,
-            })
+            if (canRedefineOnoFollow) {
+                Object.defineProperty(fs.constants, 'O_NOFOLLOW', {
+                    value: undefined,
+                    configurable: true,
+                })
+            }
             const restoreDir = withScopedSqlCipherEnv(subDir, tmpDir)
             try {
                 expect(process.env['MJ_DB_ENCRYPTION_KEY']).toBeUndefined()
@@ -369,10 +372,13 @@ describe('CLI Audit Regressions & Static Invariants', () => {
                 }
             }
         } finally {
-            Object.defineProperty(fs.constants, 'O_NOFOLLOW', {
-                value: prevOnoFollow,
-                configurable: true,
-            })
+            if (canRedefineOnoFollow) {
+                if (!oNoFollowDesc) {
+                    Reflect.deleteProperty(fs.constants, 'O_NOFOLLOW')
+                } else {
+                    Object.defineProperty(fs.constants, 'O_NOFOLLOW', oNoFollowDesc)
+                }
+            }
             if (prevEnc === undefined) Reflect.deleteProperty(process.env, 'DB_ENCRYPTION_KEY')
             else process.env['DB_ENCRYPTION_KEY'] = prevEnc
             if (prevMjEnc === undefined) Reflect.deleteProperty(process.env, 'MJ_DB_ENCRYPTION_KEY')

@@ -30,7 +30,6 @@ const MAX_FEEDBACK_REASON_CHARS = 500
 
 const FNV64_OFFSET_BASIS = 0xcbf29ce484222325n
 const FNV64_PRIME = 0x100000001b3n
-const FNV64_MASK = 0xffffffffffffffffn
 
 /**
  * [INTENT] Compute a deterministic, zero-memory 16-hex recall correlation ID (64-bit FNV-1a)
@@ -43,7 +42,7 @@ export function computeStatelessQueryId(wsId: string, query: string, mode: strin
     let hash = FNV64_OFFSET_BASIS
     for (const byte of bytes) {
         hash ^= BigInt(byte)
-        hash = (hash * FNV64_PRIME) & FNV64_MASK
+        hash = BigInt.asUintN(64, hash * FNV64_PRIME)
     }
     return hash.toString(16).padStart(16, '0')
 }
