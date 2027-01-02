@@ -1,3 +1,9 @@
+/**
+ * GitHub and backup argument interceptions for Code Mode normalization.
+ * [INVARIANT] `conflictAwareAliases` deletes only `Object.is`-matching aliases so mismatched keys fail strict Zod checks;
+ * `splitOwnerRepoSlug` rejects Windows drive prefixes and backslashes.
+ */
+
 import { isRecord } from './shared-utils.js'
 import { applyBackupInterceptions } from './backup-interceptions.js'
 
@@ -292,10 +298,19 @@ function splitOwnerRepoSlug(obj: Record<string, unknown>): void {
         Boolean(parts[1]) &&
         parts[0] !== '.' &&
         parts[0] !== '..' &&
+        parts[1] !== '.' &&
+        parts[1] !== '..' &&
         !/^[a-zA-Z]:$/.test(parts[0] ?? '')
     if (isSlug && parts[0] && parts[1]) {
-        if (obj['owner'] === undefined) obj['owner'] = parts[0]
-        obj['repo'] = parts[1].replace(/\.git$/i, '')
+        if (obj['owner'] === undefined) {
+            obj['owner'] = parts[0]
+            obj['repo'] = parts[1].replace(/\.git$/i, '')
+        } else if (
+            typeof obj['owner'] === 'string' &&
+            obj['owner'].trim().toLowerCase() === parts[0].toLowerCase()
+        ) {
+            obj['repo'] = parts[1].replace(/\.git$/i, '')
+        }
     }
 }
 
@@ -384,10 +399,16 @@ function applyGithubInterceptions(
 
     const hasStateParam = leafEquals(methodName, STATE_PARAM_LEAVES)
     if (hasStateParam && obj['keep'] !== undefined && obj['state'] === undefined) {
-        if (obj['keep'] === true) obj['state'] = 'open'
-        else if (obj['keep'] === false) obj['state'] = 'closed'
-        else if (typeof obj['keep'] === 'string') obj['state'] = obj['keep']
-        delete obj['keep']
+        if (obj['keep'] === true) {
+            obj['state'] = 'open'
+            delete obj['keep']
+        } else if (obj['keep'] === false) {
+            obj['state'] = 'closed'
+            delete obj['keep']
+        } else if (typeof obj['keep'] === 'string') {
+            obj['state'] = obj['keep']
+            delete obj['keep']
+        }
     }
 
     mapKanbanAndMilestoneKeepAliases(methodName, obj)

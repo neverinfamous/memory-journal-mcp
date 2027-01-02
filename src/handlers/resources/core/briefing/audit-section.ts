@@ -1,4 +1,3 @@
-import * as fsPromises from 'node:fs/promises'
 import * as path from 'node:path'
 import type { IDatabaseAdapter } from '../../../../database/core/interfaces.js'
 import { readFastGitHeadTokenAsync } from '../../../tools/audit-trust-git.js'
@@ -16,9 +15,14 @@ import { serializeAuditMatchersCacheKey } from '../../../../utils/project-regist
 import { getRequestContext } from '../../../../utils/request-context.js'
 import {
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
 } from '../../../../utils/workspace-resolver.js'
-import { resolveProjectRootAsync } from './system-section-helpers.js'
+import { resolveSafeLocalGitRootAsync } from '../../repo-map/git-files.js'
+import {
+    resolveNetworkRootWithinAllowedRootsAsync,
+    resolveProjectRootAsync,
+} from './system-section-helpers.js'
 
 export interface BriefingAuditAssurance {
     trustScore: number
@@ -32,11 +36,14 @@ export interface BriefingAuditAssurance {
 
 interface TtlEntry {
     value: BriefingAuditAssurance
+    cachedAt: number
     expiresAt: number
 }
 
 const ASSURANCE_CACHE_TTL_MS = 60_000
 const ASSURANCE_CACHE_MAX = 32
+const NATIVE_ABS_PATH_RE = process.platform === 'win32' ? /^[A-Za-z]:[\\/]/ : /^\//
+let cacheEpoch = 0
 let assuranceCacheByDb = new WeakMap<object, Map<string, TtlEntry>>()
 let assuranceInflightByDb = new WeakMap<object, Map<string, Promise<BriefingAuditAssurance>>>()
 
@@ -64,19 +71,12 @@ function normalizeRootKey(root: string | null | undefined): string {
     return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
-async function hasGitDirAsync(root: string): Promise<boolean> {
-    if (root.trim() === '') return false
-    return fsPromises.access(path.join(root, '.git')).then(
-        () => true,
-        () => false
-    )
-}
-
 function getCachedAssurance(db: object, key: string): BriefingAuditAssurance | undefined {
     const map = getDbCacheMap(db)
     const entry = map.get(key)
     if (entry === undefined) return undefined
-    if (Date.now() > entry.expiresAt) {
+    const now = Date.now()
+    if (now < entry.cachedAt || now > entry.expiresAt) {
         map.delete(key)
         return undefined
     }
@@ -95,7 +95,7 @@ function setCachedAssurance(
     map.delete(key)
     if (map.size >= ASSURANCE_CACHE_MAX) {
         for (const [k, v] of map) {
-            if (now > v.expiresAt) map.delete(k)
+            if (now < v.cachedAt || now > v.expiresAt) map.delete(k)
         }
         while (map.size >= ASSURANCE_CACHE_MAX) {
             const oldest = map.keys().next()
@@ -103,11 +103,12 @@ function setCachedAssurance(
             map.delete(oldest.value)
         }
     }
-    map.set(key, { value, expiresAt: now + ASSURANCE_CACHE_TTL_MS })
+    map.set(key, { value, cachedAt: now, expiresAt: now + ASSURANCE_CACHE_TTL_MS })
     return value
 }
 
 export function clearBriefingAssuranceCache(): void {
+    cacheEpoch += 1
     assuranceCacheByDb = new WeakMap<object, Map<string, TtlEntry>>()
     assuranceInflightByDb = new WeakMap<object, Map<string, Promise<BriefingAuditAssurance>>>()
 }
@@ -120,36 +121,59 @@ function resolveConfiguredAuditSettings(
 ): {
     configuredProfile: readonly string[] | undefined
     auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
+    canonicalWorkspaceId: string
 } {
     const reg = resolveEffectiveProjectRegistry(
         registryOverride ?? config?.projectRegistry,
-        networkTransport === true ? { networkTransport: true } : undefined,
+        isEffectiveNetworkTransport(networkTransport === true ? { networkTransport: true } : undefined)
+            ? { networkTransport: true }
+            : undefined,
         config?.allowedIoRoots
     )
-    if (reg === undefined) return { configuredProfile: undefined, auditMatchers: undefined }
+    if (reg === undefined) {
+        return {
+            configuredProfile: undefined,
+            auditMatchers: undefined,
+            canonicalWorkspaceId: workspaceId,
+        }
+    }
     const canonical = findCanonicalRegistryKey(workspaceId, reg)
-    if (canonical === undefined) return { configuredProfile: undefined, auditMatchers: undefined }
+    if (canonical === undefined) {
+        return {
+            configuredProfile: undefined,
+            auditMatchers: undefined,
+            canonicalWorkspaceId: workspaceId,
+        }
+    }
     return {
         configuredProfile: reg[canonical]?.audit_profile,
         auditMatchers: reg[canonical]?.audit_matchers,
+        canonicalWorkspaceId: canonical,
     }
 }
 
 async function computeBriefingAuditAssuranceAsync(
     db: IDatabaseAdapter,
     ws: string,
-    effectiveRoot: string | null,
+    safeGitRoot: string | null,
     configuredProfile: readonly string[] | undefined,
     effectiveProfile: readonly string[],
     auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
-): Promise<BriefingAuditAssurance> {
+): Promise<{ assurance: BriefingAuditAssurance; gitProbeFailed: boolean }> {
     const runs = db.getRecentAuditRunsByKind?.(ws, 16) ?? []
-    const canUseGit = effectiveRoot !== null && (await hasGitDirAsync(effectiveRoot))
     let snapshot: Awaited<ReturnType<typeof buildGitAncestrySnapshotAsync>> | null = null
-    if (canUseGit && effectiveRoot !== null) {
+    let gitProbeFailed = false
+    if (safeGitRoot !== null) {
         try {
-            snapshot = await buildGitAncestrySnapshotAsync(effectiveRoot, runs)
+            snapshot = await buildGitAncestrySnapshotAsync(
+                safeGitRoot,
+                runs,
+                undefined,
+                undefined,
+                path.dirname(safeGitRoot)
+            )
         } catch (err: unknown) {
+            gitProbeFailed = true
             logger.warning('Briefing Assurance git ancestry probe failed; degrading to db_only', {
                 module: 'BRIEFING',
                 operation: 'audit-assurance-git',
@@ -180,24 +204,46 @@ async function computeBriefingAuditAssuranceAsync(
     const suppActive = effectiveProfile.filter(isKindActive).length
 
     return {
-        trustScore: evalRes.trustScore,
-        coreActive,
-        suppActive,
-        suppTotal: effectiveProfile.length,
-        driftedFilesCount: evalRes.driftedFilesCount,
-        criticalBlocker: evalRes.criticalBlocker,
-        mode: evalRes.mode,
+        assurance: {
+            trustScore: evalRes.trustScore,
+            coreActive,
+            suppActive,
+            suppTotal: effectiveProfile.length,
+            driftedFilesCount: evalRes.driftedFilesCount,
+            criticalBlocker: evalRes.criticalBlocker,
+            mode: evalRes.mode,
+        },
+        gitProbeFailed,
     }
 }
 
 async function resolveEffectiveAssuranceRootAsync(
     repoRoot: string | null | undefined,
-    networkTransport: boolean | undefined
+    networkTransport: boolean | undefined,
+    allowedIoRoots: readonly string[] | undefined
 ): Promise<string | null> {
     if (repoRoot === null) return null
-    if (repoRoot !== undefined && repoRoot !== '') return repoRoot
-    if (networkTransport === true) return null
-    return resolveProjectRootAsync().catch(() => null)
+    const isNetwork = isEffectiveNetworkTransport(
+        networkTransport === true ? { networkTransport: true } : undefined
+    )
+    if (repoRoot !== undefined && repoRoot !== '') {
+        if (isNetwork) {
+            if (!NATIVE_ABS_PATH_RE.test(repoRoot)) return null
+            return resolveNetworkRootWithinAllowedRootsAsync(repoRoot, allowedIoRoots)
+        }
+        return repoRoot
+    }
+    if (isNetwork) {
+        return null
+    }
+    return resolveProjectRootAsync().catch((err: unknown) => {
+        logger.debug('Briefing Assurance project root resolution failed', {
+            module: 'BRIEFING',
+            operation: 'audit-assurance-root',
+            error: err instanceof Error ? err.message : String(err),
+        })
+        return null
+    })
 }
 
 async function resolveCachedOrComputeAssuranceAsync(params: {
@@ -208,22 +254,29 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
     effectiveProfile: readonly string[]
     auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
     repoRoot: string | null | undefined
+    allowedIoRoots: readonly string[] | undefined
     headHashHint: string | undefined
     networkTransport: boolean | undefined
     signalStarted: () => void
 }): Promise<BriefingAuditAssurance> {
     const effectiveRoot = await resolveEffectiveAssuranceRootAsync(
         params.repoRoot,
-        params.networkTransport
+        params.networkTransport,
+        params.allowedIoRoots
     )
-    const headToken =
+    // [BOUNDARY] Gate git HEAD and ancestry subprocess probes behind canonical `.git` containment.
+    const safeGitRoot =
         effectiveRoot !== null
-            ? (await readFastGitHeadTokenAsync(effectiveRoot)) || (params.headHashHint ?? '')
+            ? await resolveSafeLocalGitRootAsync(effectiveRoot, params.allowedIoRoots)
+            : null
+    const headToken =
+        safeGitRoot !== null
+            ? await readFastGitHeadTokenAsync(safeGitRoot, path.dirname(safeGitRoot))
             : (params.headHashHint ?? '')
     const lane = getRequestContext()?.useTestDb === true ? 'test' : 'primary'
     const dbPathKey = params.db.getDbPath?.() ?? ''
     const matchersKey = serializeAuditMatchersCacheKey(params.auditMatchers)
-    const cacheKey = `${lane}\0${dbPathKey}\0${normalizeRootKey(effectiveRoot)}\0${params.ws}\0${String(params.latestRunId)}\0${params.effectiveProfile.join(',')}\0${matchersKey}\0${headToken}`
+    const cacheKey = `${lane}\0${dbPathKey}\0${normalizeRootKey(safeGitRoot)}\0${params.ws}\0${String(params.latestRunId)}\0${params.effectiveProfile.join(',')}\0${matchersKey}\0${headToken}`
     const cached = getCachedAssurance(params.db, cacheKey)
     if (cached !== undefined) {
         params.signalStarted()
@@ -236,15 +289,24 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
         return inflight
     }
     params.signalStarted()
+    // [INVARIANT] Skip caching if clearBriefingAssuranceCache() bumps cacheEpoch in flight, the git probe degrades,
+    // or readFastGitHeadTokenAsync returns '' for a valid safeGitRoot (headHashHint is only used when safeGitRoot === null).
+    const requestEpoch = cacheEpoch
     const loader = computeBriefingAuditAssuranceAsync(
         params.db,
         params.ws,
-        effectiveRoot,
+        safeGitRoot,
         params.configuredProfile,
         params.effectiveProfile,
         params.auditMatchers
     )
-        .then((res) => setCachedAssurance(params.db, cacheKey, res))
+        .then((res) =>
+            res.gitProbeFailed ||
+            requestEpoch !== cacheEpoch ||
+            (safeGitRoot !== null && headToken === '')
+                ? res.assurance
+                : setCachedAssurance(params.db, cacheKey, res.assurance)
+        )
         .finally(() => {
             inflightMap.delete(cacheKey)
         })
@@ -262,7 +324,10 @@ export async function loadBriefingAuditAssuranceAsync(params: {
     networkTransport?: boolean | undefined
     onFanOutStarted?: (() => void) | undefined
 }): Promise<BriefingAuditAssurance | undefined> {
+    let fanOutSignaled = false
     const signalStarted = (): void => {
+        if (fanOutSignaled) return
+        fanOutSignaled = true
         params.onFanOutStarted?.()
     }
     const ws = params.workspaceId.trim()
@@ -273,14 +338,15 @@ export async function loadBriefingAuditAssuranceAsync(params: {
     const db = params.db
 
     try {
-        // [INVARIANT] O(1) synchronous SQLite fast-path BEFORE any registry/FS/git probe when 0 audit runs exist.
-        const latestRunId = db.getLatestAuditRunId?.(ws) ?? null
-        const { configuredProfile, auditMatchers } = resolveConfiguredAuditSettings(
-            ws,
-            params.config,
-            params.registry,
-            params.networkTransport
-        )
+        // [INVARIANT] Resolve canonical registry key before querying audit_runs (binary equality on workspace_id); skip async FS/git probes when 0 runs exist.
+        const { configuredProfile, auditMatchers, canonicalWorkspaceId } =
+            resolveConfiguredAuditSettings(
+                ws,
+                params.config,
+                params.registry,
+                params.networkTransport
+            )
+        const latestRunId = db.getLatestAuditRunId?.(canonicalWorkspaceId) ?? null
         const effectiveProfile = resolveEffectiveAuditProfile(configuredProfile)
         if (latestRunId === null) {
             signalStarted()
@@ -296,12 +362,13 @@ export async function loadBriefingAuditAssuranceAsync(params: {
         }
         return await resolveCachedOrComputeAssuranceAsync({
             db,
-            ws,
+            ws: canonicalWorkspaceId,
             latestRunId,
             configuredProfile,
             effectiveProfile,
             auditMatchers,
             repoRoot: params.repoRoot,
+            allowedIoRoots: params.config?.allowedIoRoots,
             headHashHint: params.headHashHint,
             networkTransport: params.networkTransport,
             signalStarted,

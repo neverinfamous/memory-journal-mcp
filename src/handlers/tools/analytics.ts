@@ -4,24 +4,24 @@
  * Tools: get_statistics, get_cross_project_insights
  */
 
-import { z } from 'zod'
 import type { ErrorResponse } from '../../types/error-types.js'
 import type { ToolDefinition, ToolContext } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
-import { isRecord } from '../../utils/type-guards.js'
+import { getRequestContext } from '../../utils/request-context.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
+import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { resolveWorkspaceId } from '../../utils/workspace-resolver.js'
 import { activeProjectRegistry, alignedProjectFilter } from '../../utils/write-scope.js'
-import {
-    DATE_FORMAT_MESSAGE,
-    isValidCalendarDate,
-    TagOutputSchema,
-    coerceIntString,
-    relaxedNumber,
-    StrictWorkspaceIdSchema,
-} from './schemas.js'
-import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { READ_ONLY } from '../../utils/annotations.js'
+import {
+    StatisticsOutputSchema,
+    CrossProjectInsightsOutputSchema,
+    GetStatisticsSchema,
+    GetStatisticsSchemaMcp,
+    CrossProjectInsightsInputSchema,
+    CrossProjectInsightsInputSchemaMcp,
+} from './analytics-schemas.js'
 
 const INACTIVE_THRESHOLD_DAYS = 7
 
@@ -52,19 +52,91 @@ function coerceAnalyticsProjectNumber(projectNumber: unknown): number | undefine
     throw new ValidationError(PROJECT_NUMBER_ERROR)
 }
 
+function fenceRelationshipTypesRecord(raw: Record<string, number>): Record<string, number> {
+    const out = createNullProtoRecord<number>()
+    for (const k of Object.keys(raw)) {
+        const count = raw[k]
+        if (typeof count === 'number') {
+            const safeKey = fenceNonCanonicalRefOrKey(k)
+            out[safeKey] = (out[safeKey] ?? 0) + count
+        }
+    }
+    return out
+}
+
+function fenceProjectSummaryItem(p: Record<string, unknown>): Record<string, unknown> {
+    let next = p
+    if (typeof p['workspace_id'] === 'string') {
+        const safeWs = fenceNonCanonicalRefOrKey(p['workspace_id'])
+        if (safeWs !== p['workspace_id']) next = { ...next, workspace_id: safeWs }
+    }
+    if (Array.isArray(p['top_tags'])) {
+        const safeTopTags = p['top_tags'].map((t: unknown) =>
+            isRecord(t) && typeof t['name'] === 'string'
+                ? { ...t, name: fenceNonCanonicalRefOrKey(t['name'], true) }
+                : t
+        )
+        next = { ...next, top_tags: safeTopTags }
+    }
+    return next
+}
+
+function buildFencedCrossSignalFields(
+    results: ReturnType<ToolContext['db']['getCrossProjectInsights']>
+): Record<string, unknown> {
+    return {
+        ...(results.crossProjectBridges !== undefined
+            ? {
+                  cross_project_bridges: results.crossProjectBridges.map((b) => ({
+                      ...b,
+                      from_workspace: fenceNonCanonicalRefOrKey(b.from_workspace),
+                      to_workspace: fenceNonCanonicalRefOrKey(b.to_workspace),
+                      relationship_types: fenceRelationshipTypesRecord(b.relationship_types),
+                      sample_edges: b.sample_edges.map((e) => ({
+                          ...e,
+                          from_workspace: fenceNonCanonicalRefOrKey(e.from_workspace),
+                          to_workspace: fenceNonCanonicalRefOrKey(e.to_workspace),
+                          relationship_type: fenceNonCanonicalRefOrKey(e.relationship_type),
+                      })),
+                  })),
+              }
+            : {}),
+        ...(results.crossSessionBridges !== undefined
+            ? {
+                  cross_session_bridges: results.crossSessionBridges.map((s) => ({
+                      ...s,
+                      from_workspace: fenceNonCanonicalRefOrKey(s.from_workspace),
+                      to_workspace: fenceNonCanonicalRefOrKey(s.to_workspace),
+                  })),
+              }
+            : {}),
+        ...(results.sharedTags !== undefined
+            ? {
+                  shared_tags: results.sharedTags.map((t) => ({
+                      ...t,
+                      name: fenceNonCanonicalRefOrKey(t.name, true),
+                  })),
+              }
+            : {}),
+    }
+}
+
 function formatCrossProjectInsightsResponse(
     results: ReturnType<ToolContext['db']['getCrossProjectInsights']>,
     minEntries: number
 ): Record<string, unknown> {
+    const crossSignals = buildFencedCrossSignalFields(results)
+    const safeInactive = results.inactiveProjects.map(fenceProjectSummaryItem)
     if (results.projects.length === 0) {
         return {
             success: true,
             project_count: 0,
             total_entries: 0,
             projects: [],
-            inactive_projects: [],
+            inactive_projects: safeInactive,
             inactiveThresholdDays: INACTIVE_THRESHOLD_DAYS,
             time_distribution: [],
+            ...crossSignals,
             message: `No projects found with at least ${String(minEntries)} entries`,
         }
     }
@@ -74,11 +146,9 @@ function formatCrossProjectInsightsResponse(
         return sum + (typeof count === 'number' ? count : Number(count ?? 0))
     }, 0)
 
-    const distribution = results.projects.slice(0, 5).map((p: Record<string, unknown>) => {
-        const rawProjNum = p['project_number']
-        const rawCount = p['entry_count']
-        const projNum = typeof rawProjNum === 'number' ? rawProjNum : Number(rawProjNum ?? 0)
-        const entryCount = typeof rawCount === 'number' ? rawCount : Number(rawCount ?? 0)
+    const distribution = results.projects.slice(0, 5).map((p) => {
+        const projNum = typeof p['project_number'] === 'number' ? p['project_number'] : Number(p['project_number'] ?? 0)
+        const entryCount = typeof p['entry_count'] === 'number' ? p['entry_count'] : Number(p['entry_count'] ?? 0)
         return {
             project_number: projNum,
             percentage: (totalEntries > 0 ? (entryCount / totalEntries) * 100 : 0).toFixed(1),
@@ -89,132 +159,13 @@ function formatCrossProjectInsightsResponse(
         success: true,
         project_count: results.projects.length,
         total_entries: totalEntries,
-        projects: results.projects,
-        inactive_projects: results.inactiveProjects,
+        projects: results.projects.map(fenceProjectSummaryItem),
+        inactive_projects: safeInactive,
         inactiveThresholdDays: INACTIVE_THRESHOLD_DAYS,
         time_distribution: distribution,
+        ...crossSignals,
     }
 }
-
-const StatisticsOutputSchema = z
-    .object({
-        groupBy: z.string().optional(),
-        totalEntries: z.number().optional(),
-        entriesByType: z.record(z.string(), z.number()).optional(),
-        entriesByPeriod: z
-            .array(
-                z.object({
-                    period: z.string(),
-                    count: z.number(),
-                })
-            )
-            .optional(),
-        decisionDensity: z
-            .array(
-                z.object({
-                    period: z.string(),
-                    significantCount: z.number(),
-                })
-            )
-            .optional(),
-        relationshipComplexity: z
-            .object({
-                totalRelationships: z.number(),
-                avgPerEntry: z
-                    .number()
-                    .describe('Mean directed relationships per active entry (totalRelationships / totalEntries)'),
-                density: z
-                    .number()
-                    .optional()
-                    .describe('Linkage ratio in [0, 1] (linkedEntries / totalEntries)'),
-            })
-            .optional(),
-        activityTrend: z
-            .object({
-                currentPeriod: z.string(),
-                previousPeriod: z.string(),
-                growthPercent: z.number().nullable(),
-            })
-            .optional(),
-        causalMetrics: z
-            .object({
-                blocked_by: z.number(),
-                resolved: z.number(),
-                caused: z.number(),
-            })
-            .optional(),
-        relationshipBreakdown: z.record(z.string(), z.number()).optional(),
-        dateRange: z
-            .object({
-                startDate: z.string(),
-                endDate: z.string(),
-            })
-            .optional(),
-        projectBreakdown: z
-            .array(
-                z.object({
-                    project_number: z.number(),
-                    projectName: z.string().optional(),
-                    name: z.string().optional(),
-                    entry_count: z.number(),
-                })
-            )
-            .optional(),
-        success: z.boolean().optional(),
-        error: z.string().optional(),
-    })
-    .extend(ErrorFieldsMixin.shape)
-
-const ProjectSummaryOutputSchema = z
-    .object({
-        project_number: z.number(),
-        projectName: z.string().optional(),
-        entry_count: z.number(),
-        first_entry: z.string(),
-        last_entry: z.string(),
-        active_days: z.number(),
-        top_tags: z.array(TagOutputSchema),
-    })
-    .extend(ErrorFieldsMixin.shape)
-
-const CrossProjectInsightsOutputSchema = z
-    .object({
-        project_count: z.number().optional(),
-        total_entries: z.number().optional(),
-        projects: z.array(ProjectSummaryOutputSchema).optional(),
-        inactive_projects: z
-            .array(
-                z.object({
-                    project_number: z.number(),
-                    projectName: z.string().optional(),
-                    last_entry_date: z.string(),
-                })
-            )
-            .optional(),
-        inactiveThresholdDays: z.number().optional(),
-        time_distribution: z
-            .array(
-                z.object({
-                    project_number: z.number(),
-                    projectName: z.string().optional(),
-                    percentage: z.string(),
-                })
-            )
-            .optional(),
-        message: z.string().optional(),
-        success: z.boolean().optional(),
-        error: z.string().optional(),
-    })
-    .extend(ErrorFieldsMixin.shape)
-
-const GetStatisticsSchema = z.object({
-    group_by: z.enum(['day', 'week', 'month']).optional().default('week'),
-    start_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
-    end_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
-    project_breakdown: z.boolean().optional().default(false),
-    workspace_id: StrictWorkspaceIdSchema.optional(),
-    project_number: z.unknown().optional(),
-}).strict()
 
 const STATISTICS_HINT_KEYS = ['timeframe', 'period', 'time'] as const
 
@@ -224,6 +175,8 @@ function isStatisticsArgRecord(params: unknown): params is Record<string, unknow
 
 /** Map documented hint keys (timeframe, period, time) onto group_by before the strict parse. */
 function omitNonStrictStatisticsKeys(params: unknown): unknown {
+    // [BOUNDARY] Preserve alias/hint keys for strict rejection when agent healing is disabled.
+    if (getRequestContext()?.agentHealing === false) return params
     if (!isStatisticsArgRecord(params)) return params
     let hasDefinedHint = false
     const definedHintVals: string[] = []
@@ -241,7 +194,7 @@ function omitNonStrictStatisticsKeys(params: unknown): unknown {
     if (existingGroupBy !== undefined && typeof existingGroupBy !== 'string') return params
     if (typeof existingGroupBy === 'string' && existingGroupBy.trim() !== targetGroupBy) return params
 
-    const cleaned: Record<string, unknown> = {}
+    const cleaned: Record<string, unknown> = createNullProtoRecord()
     for (const [k, v] of Object.entries(params)) {
         if (k !== 'timeframe' && k !== 'period' && k !== 'time') cleaned[k] = v
     }
@@ -249,52 +202,17 @@ function omitNonStrictStatisticsKeys(params: unknown): unknown {
     return cleaned
 }
 
-const GetStatisticsSchemaMcp = z.object({
-    group_by: z
-        .string()
-        .optional()
-        .describe(
-            'Time-bucket granularity: "day", "week" (default), or "month". Anti-Hallucination Hint: entriesByType is always included automatically; do not pass "type" or "entry_type" as group_by.'
-        ),
-    start_date: z.string().optional().describe('Filter statistics on or after this date (YYYY-MM-DD)'),
-    end_date: z.string().optional().describe('Filter statistics on or before this date (YYYY-MM-DD)'),
-    project_breakdown: z.boolean().optional().default(false).describe('Set to true to return multi-project entry breakdown across all registered projects (workspace_id: "*").'),
-    workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
-    project_number: z.unknown().optional().describe('Numeric project ID (or registered project name) used to resolve the workspace and filter statistics to that project. Use project_breakdown: true for a per-project breakdown.'),
-    timeframe: z.unknown().optional().describe('Anti-Hallucination Hint: Use group_by instead of timeframe or period.'),
-    period: z.unknown().optional().describe('Anti-Hallucination Hint: Use group_by instead of timeframe or period.'),
-    time: z.unknown().optional().describe('Anti-Hallucination Hint: Use group_by instead of timeframe or time.'),
-})
-
-const CrossProjectInsightsInputSchema = z.object({
-    start_date: z
-        .string()
-        .refine(isValidCalendarDate, DATE_FORMAT_MESSAGE)
-        .optional()
-        .describe('Start date (YYYY-MM-DD)'),
-    end_date: z
-        .string()
-        .refine(isValidCalendarDate, DATE_FORMAT_MESSAGE)
-        .optional()
-        .describe('End date (YYYY-MM-DD)'),
-    min_entries: z
-        .preprocess(coerceIntString, z.number().int().min(1))
-        .optional()
-        .default(3)
-        .describe('Minimum entries to include project'),
-    workspace_id: StrictWorkspaceIdSchema.optional(),
-    project_number: z.unknown().optional(),
-}).strict()
-
 /** Strip anti-hallucination hint fields before strict cross-project schema parsing. */
 export function omitNonStrictCrossProjectKeys(params: unknown): unknown {
+    // [BOUNDARY] Preserve noise keys for strict rejection when agent healing is disabled.
+    if (getRequestContext()?.agentHealing === false) return params
     if (typeof params !== 'object' || params === null || Array.isArray(params)) {
         return params
     }
     if (!('query' in params) && !('limit' in params)) {
         return params
     }
-    const cleaned: Record<string, unknown> = {}
+    const cleaned: Record<string, unknown> = createNullProtoRecord()
     for (const k in params) {
         if (!Object.hasOwn(params, k)) continue
         if (k !== 'query' && k !== 'limit') {
@@ -303,19 +221,6 @@ export function omitNonStrictCrossProjectKeys(params: unknown): unknown {
     }
     return cleaned
 }
-
-const CrossProjectInsightsInputSchemaMcp = z.object({
-    start_date: z.string().optional().describe('Start date (YYYY-MM-DD)'),
-    end_date: z.string().optional().describe('End date (YYYY-MM-DD)'),
-    min_entries: relaxedNumber()
-        .optional()
-        .default(3)
-        .describe('Minimum entries to include project'),
-    workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'),
-    project_number: z.unknown().optional().describe('Optional GitHub project number to resolve workspace or narrow insights to a specific project.'),
-    query: z.unknown().optional().describe('Anti-Hallucination Hint: get_cross_project_insights does not take a query. It analyzes all entries.'),
-    limit: z.unknown().optional().describe('Anti-Hallucination Hint: get_cross_project_insights does not take a limit.'),
-})
 
 function executeGetStatistics(
     params: unknown,
@@ -357,7 +262,15 @@ function executeGetStatistics(
             wsId,
             ...(effectiveProjectFilter !== undefined ? [effectiveProjectFilter] : [])
         )
-        return { success: true, ...(isRecord(stats) ? stats : {}), groupBy: group_by }
+        const safeStats: Record<string, unknown> = isRecord(stats) ? { ...stats } : {}
+        if (Array.isArray(safeStats['projectBreakdown'])) {
+            safeStats['projectBreakdown'] = safeStats['projectBreakdown'].map((item: unknown) =>
+                isRecord(item) && typeof item['name'] === 'string'
+                    ? { ...item, name: fenceNonCanonicalRefOrKey(item['name'], true) }
+                    : item
+            )
+        }
+        return { success: true, ...safeStats, groupBy: group_by }
     } catch (err) {
         return formatHandlerError(err)
     }
@@ -400,6 +313,7 @@ function executeGetCrossProjectInsights(
             minEntries: input.min_entries,
             inactiveThresholdDays: INACTIVE_THRESHOLD_DAYS,
             workspaceId: wsId,
+            includeCrossWorkspaceSignals: wsId === '*' && effectiveProjectFilter === undefined,
             ...(effectiveProjectFilter !== undefined
                 ? { projectNumber: effectiveProjectFilter }
                 : {}),
@@ -417,7 +331,7 @@ export function getAnalyticsTools(context: ToolContext): ToolDefinition[] {
             name: 'get_statistics',
             title: 'Get Statistics',
             description:
-                'Get journal statistics and analytics (Phase 2: includes project breakdown)',
+                'Get journal statistics and analytics, including optional project breakdown',
             group: 'analytics',
             inputSchema: GetStatisticsSchemaMcp,
             outputSchema: StatisticsOutputSchema,

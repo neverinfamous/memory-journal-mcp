@@ -9,6 +9,7 @@
 import { DEFAULT_SECURITY_CONFIG, type SecurityConfig, type ValidationResult } from './types.js'
 import * as v8 from 'node:v8'
 import { stripCommentsAndStrings } from './security-stripper.js'
+import { MAX_ESTIMATE_DEPTH, estimateSerializedByteBounds } from './serialized-byte-bounds.js'
 
 export { stripCommentsAndStrings }
 
@@ -30,16 +31,20 @@ const DEFAULT_MAX_CODE_LENGTH = CACHED_DEFAULT_SECURITY_CONFIG.maxCodeLength
 const DEFAULT_BLOCKED_PATTERNS = CACHED_DEFAULT_SECURITY_CONFIG.blockedPatterns
 const VALIDATE_CODE_CACHE = new Map<string, ValidationResult>()
 
-// Security Manager
-
 /**
- * Stateless code validation against Code Mode security policies (allocates no rate-limit timers).
+ * Timer-free code validation against Code Mode security policies (allocates no rate-limit timers; caches default-config results in a bounded LRU map).
+ * @param healingEnabled - When `true` (default), prefixes blocked-pattern errors with `🛠️ AUTONOMOUS HEALING: `.
  */
 export function validateSandboxCode(
     code: string,
-    config?: SecurityConfig
+    config?: SecurityConfig,
+    healingEnabled = true
 ): ValidationResult {
     const resolvedConfig = config ?? CACHED_DEFAULT_SECURITY_CONFIG
+    const formatErrors = (rawErrors: readonly string[]): string[] =>
+        healingEnabled
+            ? rawErrors.map((e) => (e.startsWith('Code contains blocked pattern:') ? `🛠️ AUTONOMOUS HEALING: ${e}` : e))
+            : [...rawErrors]
     const useCache =
         (config === undefined ||
             (resolvedConfig.maxCodeLength === DEFAULT_MAX_CODE_LENGTH &&
@@ -52,7 +57,7 @@ export function validateSandboxCode(
             VALIDATE_CODE_CACHE.set(code, cached)
             return {
                 valid: cached.valid,
-                errors: [...cached.errors],
+                errors: formatErrors(cached.errors),
                 ...(cached.strippedCode !== undefined ? { strippedCode: cached.strippedCode } : {}),
             }
         }
@@ -92,28 +97,27 @@ export function validateSandboxCode(
                 } else if (pattern.source.includes('process')) {
                     hint = ' Process access is disabled in sandboxed Code Mode.'
                 }
-                errors.push(`🛠️ AUTONOMOUS HEALING: Code contains blocked pattern: ${pattern.source}.${hint}`)
+                errors.push(`Code contains blocked pattern: ${pattern.source}.${hint}`)
             }
         }
     }
 
-    const result: ValidationResult = {
-        valid: errors.length === 0,
-        errors,
-        strippedCode,
-    }
     if (useCache) {
         if (VALIDATE_CODE_CACHE.size >= MAX_VALIDATE_CODE_CACHE) {
             const oldestKey = VALIDATE_CODE_CACHE.keys().next().value
             if (oldestKey !== undefined) VALIDATE_CODE_CACHE.delete(oldestKey)
         }
         VALIDATE_CODE_CACHE.set(code, {
-            valid: result.valid,
-            errors: [...result.errors],
+            valid: errors.length === 0,
+            errors: [...errors],
             strippedCode,
         })
     }
-    return result
+    return {
+        valid: errors.length === 0,
+        errors: formatErrors(errors),
+        strippedCode,
+    }
 }
 
 const MAX_CODEMODE_RATE_LIMIT_ENTRIES = 10_000
@@ -132,7 +136,7 @@ export class CodeModeSecurityManager {
         this.cleanupInterval = setInterval(() => {
             this.cleanupRateLimits()
         }, RATE_LIMIT_WINDOW_MS)
-        this.cleanupInterval.unref() // Don't block process exit
+        this.cleanupInterval.unref()
     }
 
     /**
@@ -142,17 +146,14 @@ export class CodeModeSecurityManager {
         clearInterval(this.cleanupInterval)
     }
 
-    // Code Validation
-
     /**
      * Validate code against all security policies.
      * Returns a ValidationResult with any violations found.
+     * @param healingEnabled - When `true` (default), prefixes blocked-pattern errors with `🛠️ AUTONOMOUS HEALING: `.
      */
-    validateCode(code: string): ValidationResult {
-        return validateSandboxCode(code, this.config)
+    validateCode(code: string, healingEnabled = true): ValidationResult {
+        return validateSandboxCode(code, this.config, healingEnabled)
     }
-
-    // Rate Limiting
 
     /**
      * Check if a client has exceeded the rate limit.
@@ -160,10 +161,10 @@ export class CodeModeSecurityManager {
      */
     checkRateLimit(clientId: string): boolean {
         const now = Date.now()
-        const windowMs = 60_000 // 1 minute window
+        const windowMs = RATE_LIMIT_WINDOW_MS
         const entry = this.rateLimits.get(clientId)
 
-        if (!entry || now > entry.resetTime) {
+        if (!entry || now > entry.resetTime || entry.resetTime - now > windowMs) {
             if (entry) {
                 this.rateLimits.delete(clientId)
             } else if (this.rateLimits.size >= MAX_CODEMODE_RATE_LIMIT_ENTRIES) {
@@ -201,18 +202,64 @@ export class CodeModeSecurityManager {
     cleanupRateLimits(): void {
         const now = Date.now()
         for (const [clientId, entry] of this.rateLimits) {
-            if (now > entry.resetTime) {
+            if (now > entry.resetTime || entry.resetTime - now > RATE_LIMIT_WINDOW_MS) {
                 this.rateLimits.delete(clientId)
             }
         }
     }
 
-    // Result Validation
+    private formatResultSizeError(actualBytes: number, healingEnabled = true): string {
+        const actualKb = Math.ceil(actualBytes / 1024)
+        const limitKb = Math.ceil(this.config.maxResultSize / 1024)
+        const prefix = healingEnabled ? '🛠️ AUTONOMOUS HEALING: ' : ''
+        return (
+            `${prefix}Result exceeds maximum size of ${String(limitKb)} KB (${String(actualKb)} KB returned). ` +
+            `Extract specific fields or aggregate data before returning, or pass max_result_size in mj_execute_code parameters. ` +
+            `Example: instead of \`return await mj.github.getKanbanBoard(5)\`, use ` +
+            `\`const b = await mj.github.getKanbanBoard(5); return { columns: b.columns?.length ?? 0, totalItems: b.totalItems }\``
+        )
+    }
+
+    private checkPreSerializedBounds(
+        result: unknown,
+        healingEnabled = true
+    ): {
+        error?: string
+        bounds?: ReturnType<typeof estimateSerializedByteBounds>
+    } {
+        const preBounds = estimateSerializedByteBounds(
+            result,
+            this.config.maxResultSize + 1,
+            new Set(),
+            0,
+            { count: 0, max: 25_000 }
+        )
+        if (preBounds.overDepth === true) {
+            return {
+                error: `Result exceeds maximum nesting depth of ${String(MAX_ESTIMATE_DEPTH)}. Flatten the returned object.`,
+            }
+        }
+        if (preBounds.overElements === true) {
+            const prefix = healingEnabled ? '🛠️ AUTONOMOUS HEALING: ' : ''
+            return {
+                error:
+                    `${prefix}Result exceeds maximum structural element count (25,000 elements). ` +
+                    'Aggregate, flatten, or slice data before returning (raising max_result_size will not lift the element cap).',
+            }
+        }
+        if (preBounds.lowerBytes > this.config.maxResultSize) {
+            const approxBytes = Math.max(preBounds.lowerBytes, this.config.maxResultSize + 1)
+            return {
+                error: this.formatResultSizeError(approxBytes, healingEnabled),
+            }
+        }
+        return { bounds: preBounds }
+    }
 
     /**
      * Validate that a result does not exceed size limits.
      */
-    validateResultSize(result: unknown): ValidationResult {
+    validateResultSize(result: unknown, healingEnabled = true): ValidationResult {
         const errors: string[] = []
 
         // Pre-flight checks to prevent OOM / V8 crashes on massive explicit arrays/strings
@@ -232,13 +279,20 @@ export class CodeModeSecurityManager {
         }
 
         try {
+            // Enforce serialized depth/byte bound BEFORE v8.serialize so DAG-shared objects or
+            // oversized typed arrays cannot bypass maxResultSize or allocate huge buffers first.
+            const preCheck = this.checkPreSerializedBounds(result, healingEnabled)
+            if (preCheck.error !== undefined) {
+                errors.push(preCheck.error)
+                return { valid: false, errors }
+            }
             // Use v8.serialize for high-performance memory footprint calculation
             // without triggering V8 cross-thread string allocation limits.
             let actualBytes = 0
             try {
                 actualBytes = v8.serialize(result).length
             } catch {
-                // Fallback to safe JSON serialization if v8 encounters uncloneable data or cyclic references
+                // Fallback to safe JSON serialization if v8 encounters uncloneable values (e.g. functions, symbols, proxies).
                 const ancestors: object[] = []
                 actualBytes = Buffer.byteLength(
                     JSON.stringify(result, function (this: unknown, _key: string, value: unknown): unknown {
@@ -258,14 +312,7 @@ export class CodeModeSecurityManager {
             }
 
             if (actualBytes > this.config.maxResultSize) {
-                const actualKb = Math.ceil(actualBytes / 1024)
-                const limitKb = Math.ceil(this.config.maxResultSize / 1024)
-                errors.push(
-                    `🛠️ AUTONOMOUS HEALING: Result exceeds maximum size of ${String(limitKb)} KB (${String(actualKb)} KB returned). ` +
-                        `Extract specific fields or aggregate data before returning, or pass max_result_size in mj_execute_code parameters. ` +
-                        `Example: instead of \`return await mj.github.getKanbanBoard(5)\`, use ` +
-                        `\`const b = await mj.github.getKanbanBoard(5); return { columns: b.columns?.length ?? 0, totalItems: b.totalItems }\``
-                )
+                errors.push(this.formatResultSizeError(actualBytes, healingEnabled))
             }
         } catch (error) {
             if (error instanceof RangeError || String(error).includes('Invalid string length')) {
@@ -281,8 +328,6 @@ export class CodeModeSecurityManager {
             errors,
         }
     }
-
-    // Accessors
 
     /** Get the current security configuration */
     getConfig(): Readonly<SecurityConfig> {

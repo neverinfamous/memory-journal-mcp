@@ -4,7 +4,7 @@
 
 import { sliceUntrustedInline, type BriefingConfig, type ResourceContext } from '../../shared.js'
 import { logger } from '../../../../utils/logger.js'
-import { isRecord } from '../../../../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../../../../utils/type-guards.js'
 import { resolveEffectiveProjectRegistry } from '../../../../utils/workspace-resolver.js'
 import { canAccessTeamSilently, isTeamFilterAllowed } from '../../../tools/search/helpers.js'
 import type { JournalEntry } from '../../../../types/index.js'
@@ -17,7 +17,6 @@ import { cleanPreview, extractEntries } from './context-section.js'
 import { previewLabel } from './graph-pivots-section.js'
 import { hasCodemodeFullAccess } from '../instructions.js'
 
-/** Team DB preview length */
 const TEAM_PREVIEW_LENGTH = 60
 
 export interface TeamContext {
@@ -42,7 +41,10 @@ function hydratePersonalMirrorCandidates(
     let hasUnstampedTeamRow = false
     for (const e of teamCandidates) {
         const explicitOrigin =
-            'originPersonalId' in e && typeof e.originPersonalId === 'number'
+            'originPersonalId' in e &&
+            typeof e.originPersonalId === 'number' &&
+            Number.isSafeInteger(e.originPersonalId) &&
+            e.originPersonalId > 0
                 ? e.originPersonalId
                 : undefined
         const originId = origins?.get(e.id) ?? explicitOrigin
@@ -137,7 +139,10 @@ function fetchDistinctTeamBriefingEntries(
 
     return teamCandidates.filter((e) => {
         const explicitOrigin =
-            'originPersonalId' in e && typeof e.originPersonalId === 'number'
+            'originPersonalId' in e &&
+            typeof e.originPersonalId === 'number' &&
+            Number.isSafeInteger(e.originPersonalId) &&
+            e.originPersonalId > 0
                 ? e.originPersonalId
                 : undefined
         const originId = origins?.get(e.id) ?? explicitOrigin
@@ -154,6 +159,7 @@ function fetchDistinctTeamBriefingEntries(
     })
 }
 
+// [BOUNDARY] Fails closed silently (returns false to omit team section) when team_search is filtered out, projectNumber is missing under an active registry, or canAccessTeamSilently denies access.
 function canBuildScopedTeamContext(
     teamDb: NonNullable<ResourceContext['teamDb']>,
     config: BriefingConfig,
@@ -176,6 +182,11 @@ function canBuildScopedTeamContext(
         runtime,
         config.allowedIoRoots
     )
+    const hasActiveRegistry =
+        resolvedRegistry !== undefined && Object.keys(resolvedRegistry).length > 0
+    if (typeof projectNumber !== 'number' && hasActiveRegistry) {
+        return false
+    }
     const accessAllowed = canAccessTeamSilently(
         'search_entries',
         {
@@ -197,11 +208,7 @@ function canBuildScopedTeamContext(
         },
         teamWorkspace
     )
-    if (!accessAllowed) return false
-
-    const hasActiveRegistry =
-        resolvedRegistry !== undefined && Object.keys(resolvedRegistry).length > 0
-    return !(typeof projectNumber !== 'number' && hasActiveRegistry)
+    return accessAllowed
 }
 
 export function buildTeamContext(
@@ -259,7 +266,7 @@ export function buildTeamContext(
         }
 
         const teamLatestEntries = config.includeTeam
-            ? distinctTeam.slice(0, config.entryCount).map((e) => ({
+            ? distinctTeam.slice(0, config.entryCount ?? 3).map((e) => ({
                   id: e.id,
                   timestamp: e.timestamp,
                   type: e.entryType,
@@ -302,7 +309,7 @@ function parseRelationshipComplexity(
 
 function parseCausalMetrics(val: unknown): Record<string, number> | undefined {
     if (!isRecord(val)) return undefined
-    const out: Record<string, number> = {}
+    const out = createNullProtoRecord<number>()
     for (const [k, v] of Object.entries(val)) {
         if (typeof v === 'number') {
             out[k] = v
@@ -332,6 +339,16 @@ function loadGraphSummaryMetrics(
     return comp && causal ? { comp, causal } : undefined
 }
 
+function buildEmptyGraphSummary(): GraphSummary {
+    return {
+        totalRelationships: 0,
+        density: 0,
+        causalMetrics: { blocked_by: 0, resolved: 0, caused: 0 },
+        topHubs: [],
+        orphanRatio: undefined,
+    }
+}
+
 export function buildGraphContext(
     context: ResourceContext,
     workspaceId?: string,
@@ -342,6 +359,7 @@ export function buildGraphContext(
         const targetWs = workspaceId ?? 'default'
         const totalActiveEntries =
             precomputedActiveCount ?? context.db.getActiveEntryCount(targetWs)
+        if (totalActiveEntries <= 0) return buildEmptyGraphSummary()
         const metrics = loadGraphSummaryMetrics(context.db, targetWs, totalActiveEntries)
         if (!metrics) return undefined
         const { comp, causal } = metrics

@@ -19,11 +19,11 @@ const PAIRED_FLAGS: readonly FlagRule[] = [
 export const HISTORY_VALUE_FLAG_SET: ReadonlySet<string> = new Set([
   '-n', '--max-count', '--skip', '--author', '--committer', '--grep', '--grep-reflog',
   '--since', '--after', '--until', '--before', '-S', '--pickaxe', '-G', '--patch-search',
-  '-L', '--format', '--pretty', '-U', '--diff-context', '--diff-filter',
+  '-L', '--format', '-U', '--diff-context', '--diff-filter',
   '--date', '--exclude', '--encoding', '-O', '--output', '--inter-hunk-context',
   '--pathspec-from-file', '--find-object', '--src-prefix', '--dst-prefix',
   '--line-prefix', '--diff-algorithm', '--decorate-refs', '--decorate-refs-exclude',
-  '--min-parents', '--max-parents',
+  '--min-parents', '--max-parents', '--word-diff-regex',
 ]);
 
 const PAIRED_FLAG_NAME_SET: ReadonlySet<string> = new Set(PAIRED_FLAGS.flatMap(rule => rule.names));
@@ -124,8 +124,12 @@ function isAsciiLetterCode(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 }
 
-function isGitShortValueCode(code: number, isLog: boolean): boolean {
-  return isLog ? (code === 83 || code === 71 || code === 110 || code === 79) : code === 83;
+export type GitShortValueMode = boolean | 'log' | 'diff' | 'blame';
+
+function isGitShortValueCode(code: number, mode: GitShortValueMode): boolean {
+  if (mode === true || mode === 'log') return code === 83 || code === 71 || code === 110 || code === 79 || code === 85;
+  if (mode === 'diff') return code === 83 || code === 71 || code === 79 || code === 85;
+  return code === 83;
 }
 
 function findGitShortLineRangeLIndex(arg: string, isLog: boolean): number {
@@ -147,12 +151,16 @@ export function isGitLogLineRangeFlag(arg: string): boolean {
   return findGitShortLineRangeLIndex(arg, true) !== -1;
 }
 
-export function isClusteredGitShortValueFlag(arg: string, isLog: boolean): boolean {
+export function isSeparateGitLogLineRangeFlag(arg: string): boolean {
+  return findGitShortLineRangeLIndex(arg, true) === arg.length - 1;
+}
+
+export function isClusteredGitShortValueFlag(arg: string, mode: GitShortValueMode): boolean {
   if (arg.length < 3 || arg.charCodeAt(0) !== 45 || arg.charCodeAt(1) === 45) return false;
   for (let k = 1; k < arg.length; k++) {
     const code = arg.charCodeAt(k);
     if (!isAsciiLetterCode(code)) return false;
-    if (isGitShortValueCode(code, isLog)) return k === arg.length - 1;
+    if (isGitShortValueCode(code, mode)) return k === arg.length - 1;
   }
   return false;
 }
@@ -213,6 +221,71 @@ export function healGitLineRangeArgs(args: string[], cmd: string, subcmdIdx: num
   return healed;
 }
 
+function applyClusteredBoolFlags(
+  arg: string,
+  endExclusive: number,
+  state: { sawPatchFlag: boolean; sawFixedStrings: boolean },
+): void {
+  for (let j = 1; j < endExclusive; j++) {
+    const ch = arg.charAt(j);
+    if (ch === 'p' || ch === 'u') state.sawPatchFlag = true;
+    else if (ch === 'F') state.sawFixedStrings = true;
+    else if (ch === 'E' || ch === 'P') state.sawFixedStrings = false;
+  }
+}
+
+function applyClusteredValueTail(
+  args: string[],
+  index: number,
+  tailCh: string,
+  attached: string,
+  out: string[],
+  state: { sawDiffContextFlag: boolean; limit: string; hasExplicitLimit: boolean },
+): number {
+  const val = attached.length > 0 ? attached : args[index + 1];
+  if (tailCh === 'n') {
+    if (val !== undefined && GIT_DIGITS_RE.test(val)) { state.limit = val; state.hasExplicitLimit = true; }
+  } else if (tailCh === 'S' || tailCh === 'G' || tailCh === 'U') {
+    const dest = tailCh === 'S' ? '--pickaxe' : (tailCh === 'G' ? '--patch-search' : '--diff-context');
+    if (tailCh === 'U') state.sawDiffContextFlag = true;
+    if (val !== undefined) pushFlagValue(out, dest, val);
+  }
+  return attached.length > 0 ? index : (index + 1 < args.length ? index + 1 : index);
+}
+
+function consumeClusteredHistoryShortFlag(
+  args: string[],
+  index: number,
+  arg: string,
+  cmd: string,
+  out: string[],
+  state: { sawPatchFlag: boolean; sawDiffContextFlag: boolean; sawFixedStrings: boolean; limit: string; hasExplicitLimit: boolean },
+): number | undefined {
+  if (arg.length < 3 || arg.charCodeAt(0) !== 45 || arg.charCodeAt(1) === 45) return undefined;
+  const isLog = cmd === 'log' || cmd === 'shortlog';
+  for (let k = 1; k < arg.length; k++) {
+    const code = arg.charCodeAt(k);
+    if (!isAsciiLetterCode(code)) return undefined;
+    if (code === 83 || code === 71 || code === 85 || code === 79 || (isLog && code === 110)) {
+      applyClusteredBoolFlags(arg, k, state);
+      return applyClusteredValueTail(args, index, arg.charAt(k), arg.slice(k + 1), out, state);
+    }
+  }
+  applyClusteredBoolFlags(arg, arg.length, state);
+  return undefined;
+}
+
+function applyFixedStringsToGrepFlags(forwardedFlags: string[], grepFlagIndices: number[] | null): void {
+  if (grepFlagIndices === null) return;
+  for (const idx of grepFlagIndices) {
+    const entry = forwardedFlags[idx];
+    if (entry === '--grep') forwardedFlags[idx] = '--search';
+    else if (entry !== undefined && entry.startsWith('--grep=')) {
+      forwardedFlags[idx] = `--search=${entry.slice('--grep='.length)}`;
+    }
+  }
+}
+
 /**
  * [INTENT]: Translate git history/diff/show flags into mutually-exclusive `get-git-history-json.ts`
  * flags so `--stats` is never combined with `--include-patch` (which silently suppresses patches).
@@ -223,13 +296,9 @@ export function processHistoryArgs(
   cmd: string,
   knownPath: (value: string) => boolean,
   startIdx: number,
+  hasDoubleDash = false,
 ): { rangeArg?: string; pathArg?: string } {
-  let limit = cmd === 'show' ? '1' : '10';
-  let hasExplicitLimit = false;
-  let sawPatchFlag = false;
-  let sawStatFlag = false;
-  let sawDiffContextFlag = false;
-  let sawFixedStrings = false;
+  const state = { limit: cmd === 'show' ? '1' : '10', hasExplicitLimit: false, sawPatchFlag: false, sawStatFlag: false, sawDiffContextFlag: false, sawFixedStrings: false };
   const forwardedFlags: string[] = [];
   let grepFlagIndices: number[] | null = null;
   let rangeArg: string | undefined;
@@ -245,54 +314,85 @@ export function processHistoryArgs(
     if (arg.startsWith('-')) {
       if (arg === '-n' || arg === '--max-count') {
         const next = args[i + 1];
-        if (next !== undefined && GIT_DIGITS_RE.test(next)) { limit = next; hasExplicitLimit = true; }
+        if (next !== undefined && GIT_DIGITS_RE.test(next)) { state.limit = next; state.hasExplicitLimit = true; }
         i += 1;
         continue;
       }
-      if (arg === '-p' || arg === '--patch' || arg === '-u') { sawPatchFlag = true; continue; }
-      if (arg === '-F' || arg === '--fixed-strings') { sawFixedStrings = true; continue; }
-      if (arg === '-E' || arg === '--extended-regexp' || arg === '--basic-regexp' || arg === '-P' || arg === '--perl-regexp') {
-        sawFixedStrings = false;
-        continue;
-      }
-      if (isGitStatFlag(arg)) { sawStatFlag = true; continue; }
+      if (arg === '-p' || arg === '--patch' || arg === '-u') { state.sawPatchFlag = true; continue; }
+      if (arg === '-F' || arg === '--fixed-strings') { state.sawFixedStrings = true; continue; }
+      if (arg === '-E' || arg === '--extended-regexp' || arg === '--basic-regexp' || arg === '-P' || arg === '--perl-regexp') { state.sawFixedStrings = false; continue; }
+      if (isGitStatFlag(arg)) { state.sawStatFlag = true; continue; }
       const beforeLen = forwardedFlags.length;
       const consumed = consumePairedFlag(args, i, forwardedFlags);
       if (consumed !== undefined) {
-        if (consumed.dest === '--diff-context') sawDiffContextFlag = true;
-        if (consumed.dest === '--grep' && forwardedFlags.length > beforeLen) {
-          grepFlagIndices ??= [];
-          grepFlagIndices.push(beforeLen);
-        }
+        if (consumed.dest === '--diff-context') state.sawDiffContextFlag = true;
+        if (consumed.dest === '--grep' && forwardedFlags.length > beforeLen) { grepFlagIndices ??= []; grepFlagIndices.push(beforeLen); }
         i = consumed.nextIdx;
         continue;
       }
+      const clusteredNextIdx = consumeClusteredHistoryShortFlag(args, i, arg, cmd, forwardedFlags, state);
+      if (clusteredNextIdx !== undefined) { i = clusteredNextIdx; continue; }
       if (arg === '--first-parent' || arg === '--all' || arg === '--reverse') { forwardedFlags.push(arg); continue; }
       if (HISTORY_VALUE_FLAG_SET.has(arg)) { i += 1; continue; }
       const attached = parseAttachedHistoryLimit(arg);
-      if (attached !== undefined) { limit = attached; hasExplicitLimit = true; }
+      if (attached !== undefined) { state.limit = attached; state.hasExplicitLimit = true; }
       continue;
     }
-    const kind = classifyPositional(arg, knownPath);
+    const kind = hasDoubleDash ? 'range' : classifyPositional(arg, knownPath);
     if (kind === 'range') {
       if (rangeArg === undefined) rangeArg = arg;
       else if (cmd === 'diff' && !rangeArg.includes('..') && !arg.includes('..')) rangeArg = `${rangeArg}..${arg}`;
     } else if (kind === 'path') pathArg = arg;
   }
-  if (sawFixedStrings && grepFlagIndices !== null) {
-    for (const idx of grepFlagIndices) {
-      const entry = forwardedFlags[idx];
-      if (entry === '--grep') forwardedFlags[idx] = '--search';
-      else if (entry !== undefined && entry.startsWith('--grep=')) {
-        forwardedFlags[idx] = `--search=${entry.slice('--grep='.length)}`;
-      }
-    }
-  }
-  const wantPatch = sawPatchFlag || sawDiffContextFlag || (cmd === 'diff' && !sawStatFlag);
-  const wantStats = !wantPatch && (sawStatFlag || cmd === 'show');
+  if (state.sawFixedStrings) applyFixedStringsToGrepFlags(forwardedFlags, grepFlagIndices);
+  const wantPatch = state.sawPatchFlag || state.sawDiffContextFlag || (cmd === 'diff' && !state.sawStatFlag);
+  const wantStats = !wantPatch && (state.sawStatFlag || cmd === 'show');
   if (wantStats) ctx.args.push('--stats');
-  if (cmd !== 'diff' || hasExplicitLimit) ctx.args.push('--limit', limit);
+  if (cmd !== 'diff' || state.hasExplicitLimit) ctx.args.push('--limit', state.limit);
   if (wantPatch) ctx.args.push('--include-patch');
   if (forwardedFlags.length > 0) ctx.args.push(...forwardedFlags);
   return { ...(rangeArg !== undefined ? { rangeArg } : {}), ...(pathArg !== undefined ? { pathArg } : {}) };
+}
+
+const MAX_PROXIED_GIT_JSON_CHARS = 262_144;
+const PROXIED_GIT_SHA_RE = /^[0-9a-f]{7,64}$/i;
+
+export type ProxiedGitLogJsonResult =
+  | { kind: 'none' }
+  | { kind: 'sha'; sha: string }
+  | { kind: 'ambiguous'; commitCount: number | null };
+
+/**
+ * [INTENT]: Detect proxied `get-git-history-json` payloads accidentally interpolated as a git revision
+ * (e.g. `git show $(git log -1)`). Recovers the bare SHA when exactly one commit is present;
+ * otherwise flags the argument as ambiguous so callers get an actionable `git rev-parse HEAD` hint.
+ */
+export function parseProxiedGitLogJsonRev(rawArg: string): ProxiedGitLogJsonResult {
+  // [INVARIANT]: Cheap literal prefilter runs before trimming or JSON.parse to keep normal git args zero-allocation.
+  if (!rawArg.includes('"commits"')) return { kind: 'none' };
+  const trimmed = rawArg.trim();
+  if (!trimmed.startsWith('{')) return { kind: 'none' };
+  if (trimmed.length > MAX_PROXIED_GIT_JSON_CHARS) {
+    return trimmed.includes('"metadata"') ? { kind: 'ambiguous', commitCount: null } : { kind: 'none' };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return trimmed.includes('"metadata"') ? { kind: 'ambiguous', commitCount: null } : { kind: 'none' };
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { kind: 'none' };
+  const commitsDesc = Object.getOwnPropertyDescriptor(parsed, 'commits');
+  if (commitsDesc === undefined || !Array.isArray(commitsDesc.value)) return { kind: 'none' };
+  const commits: readonly unknown[] = commitsDesc.value;
+  if (commits.length === 1) {
+    const first = commits[0];
+    if (first !== null && typeof first === 'object' && !Array.isArray(first)) {
+      const shaDesc = Object.getOwnPropertyDescriptor(first, 'commit');
+      if (shaDesc !== undefined && typeof shaDesc.value === 'string' && PROXIED_GIT_SHA_RE.test(shaDesc.value)) {
+        return { kind: 'sha', sha: shaDesc.value };
+      }
+    }
+  }
+  return { kind: 'ambiguous', commitCount: commits.length };
 }

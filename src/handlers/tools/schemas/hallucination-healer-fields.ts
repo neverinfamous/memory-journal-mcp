@@ -1,5 +1,6 @@
 /**
- * Title and auto_context healers used by the shared hallucination healer.
+ * Field-level payload healers (`title`, `auto_context`, `session-summary`, `relationships`,
+ * `sort_by`, `include_archived`, `cursor`/`offset`, and `include_relationships`) plus `anchors` re-exports.
  */
 
 import {
@@ -140,7 +141,7 @@ function healAutoContextField(obj: Record<string, unknown>): boolean {
     return modified
 }
 
-/** Promote `session-summary` entry_type and normalize its 4-header structure for direct MCP calls. */
+/** Set `entry_type` to `'retrospective'` and normalize 4-header structure for `session-summary`-tagged direct MCP calls (stripping the tag on consolidation summaries). */
 export function healSessionSummaryPayload(obj: Record<string, unknown>): boolean {
     if ('query' in obj || !Array.isArray(obj['tags']) || !obj['tags'].includes('session-summary')) {
         return false
@@ -187,6 +188,7 @@ const RELATION_KEY_MAP: Record<string, string> = {
     continues: 'evolves_from',
     evolves: 'evolves_from',
     supersedes: 'evolves_from',
+    follows: 'evolves_from',
     references: 'references',
     implements: 'implements',
     clarifies: 'clarifies',
@@ -263,8 +265,8 @@ function pushUniqueRelationship(
     relType: string
 ): void {
     const existing = obj['relationships']
-    const relList: unknown[] = isUnknownArray(existing) ? existing : []
-    if (!isUnknownArray(existing)) obj['relationships'] = relList
+    const relList: unknown[] = isUnknownArray(existing) ? [...existing] : []
+    obj['relationships'] = relList
     const alreadyExists = relList.some(
         (r) =>
             isRecord(r) &&
@@ -304,6 +306,9 @@ export function healRelationshipFields(obj: Record<string, unknown>): boolean {
 
         const items = Array.isArray(val) ? val : [val]
         if (items.length === 0) continue
+        if (obj['relationships'] !== undefined && !isUnknownArray(obj['relationships'])) {
+            continue
+        }
         let hasInvalidItem = false
         for (const item of items) {
             const parsed = readRelationshipItem(item, canonicalType)
@@ -363,15 +368,48 @@ export function normalizeEntrySortByValue(raw: unknown): 'timestamp' | 'importan
     return Object.hasOwn(SORT_BY_ALIAS_MAP, cleaned) ? SORT_BY_ALIAS_MAP[cleaned] : undefined
 }
 
-/** Normalise common `sort_by` aliases (`date`, `created_at`, `score`, `relevance`) to `'timestamp' | 'importance'`. */
+const SORT_BY_ALIAS_KEYS = ['sortBy', 'order_by', 'sort', 'order'] as const
+
+type CanonicalSortMode = 'timestamp' | 'importance' | 'blended'
+
+function resolveCanonicalSortMode(raw: unknown): CanonicalSortMode | undefined {
+    if (typeof raw !== 'string') return undefined
+    if (raw.trim().toLowerCase() === 'blended') return 'blended'
+    return normalizeEntrySortByValue(raw)
+}
+
+/** Normalise common `sort_by` values and unambiguous `sortBy`/`order_by`/`sort`/`order` aliases while preserving conflicts fail-closed. */
 export function healSortByField(obj: Record<string, unknown>): boolean {
-    if (!('sort_by' in obj) || typeof obj['sort_by'] !== 'string') return false
-    const mapped = normalizeEntrySortByValue(obj['sort_by'])
-    if (mapped !== undefined && mapped !== obj['sort_by']) {
-        obj['sort_by'] = mapped
-        return true
+    let modified = false
+    if (Object.hasOwn(obj, 'sort_by') && typeof obj['sort_by'] === 'string') {
+        const mapped = normalizeEntrySortByValue(obj['sort_by'])
+        if (mapped !== undefined && mapped !== obj['sort_by']) {
+            obj['sort_by'] = mapped
+            modified = true
+        }
     }
-    return false
+    const matched: [string, CanonicalSortMode][] = []
+    for (const key of SORT_BY_ALIAS_KEYS) {
+        if (!Object.hasOwn(obj, key)) continue
+        const mode = resolveCanonicalSortMode(obj[key])
+        if (mode !== undefined) matched.push([key, mode])
+    }
+    if (matched.length === 0) return modified
+    const hasCanonical = Object.hasOwn(obj, 'sort_by') && obj['sort_by'] !== undefined
+    const target = hasCanonical ? resolveCanonicalSortMode(obj['sort_by']) : matched[0]?.[1]
+    if (target === undefined) return modified
+    if (!hasCanonical) {
+        if (matched.some(([, m]) => m !== target)) return modified
+        obj['sort_by'] = target
+        modified = true
+    }
+    for (const [key, mode] of matched) {
+        if (mode === target) {
+            Reflect.deleteProperty(obj, key)
+            modified = true
+        }
+    }
+    return modified
 }
 
 /** Normalise `is_archived`, `isArchived`, `archived`, and `includeArchived` into `include_archived` on read/search payloads. */

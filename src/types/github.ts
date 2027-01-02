@@ -102,6 +102,8 @@ export interface CopilotReviewSummary {
     state: 'approved' | 'changes_requested' | 'commented' | 'none'
     commentCount: number
     comments: GitHubReviewComment[]
+    /** True when reviews or review comments hit the single-page cap (100). */
+    truncated?: boolean
 }
 
 /**

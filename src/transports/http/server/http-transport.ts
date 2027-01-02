@@ -5,9 +5,11 @@ import express from 'express'
 import type { Express, Request, Response, RequestHandler, NextFunction } from 'express'
 import { logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { extractSafeHostHeader } from '../../../utils/network-safety.js'
 import type { HttpTransportConfig, RateLimitEntry } from '../types.js'
 import {
     DEFAULT_MAX_BODY_BYTES,
+    DEFAULT_RATE_LIMIT_WINDOW_MS,
     HTTP_REQUEST_TIMEOUT_MS,
     HTTP_KEEP_ALIVE_TIMEOUT_MS,
     HTTP_HEADERS_TIMEOUT_MS,
@@ -16,6 +18,7 @@ import {
     setSecurityHeaders,
     setCorsHeaders,
     checkRateLimit,
+    isRateLimitWindowExpired,
     buildAllowedHostHeaders,
     isLoopbackHost,
     formatHostForUrl,
@@ -43,22 +46,7 @@ function isWildcardBindHost(host: string): boolean {
 }
 
 function isValidWildcardHostHeader(rawHost: string | string[] | undefined): boolean {
-    if (typeof rawHost !== 'string') return false
-    const trimmed = rawHost.trim()
-    if (trimmed.length === 0 || /\s/.test(trimmed) || /[@/?#\\]/.test(trimmed)) return false
-    try {
-        const parsed = new URL(`http://${trimmed}`)
-        return (
-            parsed.username === '' &&
-            parsed.password === '' &&
-            parsed.pathname === '/' &&
-            parsed.search === '' &&
-            parsed.hash === '' &&
-            parsed.hostname.length > 0
-        )
-    } catch {
-        return false
-    }
+    return extractSafeHostHeader(rawHost) !== null
 }
 
 const WILDCARD_HOST_CACHE_MAX = 128
@@ -97,7 +85,7 @@ function createWildcardHostValidationMiddleware(): RequestHandler {
  * HTTP Transport for Memory Journal MCP Server
  *
  * Supports two transport protocols simultaneously:
- * 1. Streamable HTTP (MCP 2025-03-26) via `/mcp` — preferred for modern clients
+ * 1. Streamable HTTP (MCP 2025-03-26 / 2025-11-25 / 2026-07-28) via `/mcp` — preferred for modern clients
  * 2. Legacy SSE (MCP 2024-11-05) via `/sse` + `/messages` — backward compatibility
  */
 export class HttpTransport {
@@ -116,9 +104,13 @@ export class HttpTransport {
     private stopSessionSweep: (() => Promise<void>) | null = null
 
     constructor(config: HttpTransportConfig) {
+        const frozenCorsOrigins =
+            config.corsOrigins !== undefined ? [...config.corsOrigins] : undefined
+        if (frozenCorsOrigins !== undefined) Object.freeze(frozenCorsOrigins)
         this.config = {
             ...config,
             enableRateLimit: config.enableRateLimit ?? true,
+            ...(frozenCorsOrigins !== undefined ? { corsOrigins: frozenCorsOrigins } : {}),
         }
         this.app = express()
         this.app.disable?.('x-powered-by')
@@ -176,10 +168,13 @@ export class HttpTransport {
         const hasAuth =
             (typeof authToken === 'string' && authToken.trim() !== '') ||
             this.config.oauthEnabled === true
+        this.app.use((_req: Request, res: Response, next: () => void) => {
+            setSecurityHeaders(res, this.config)
+            next()
+        })
         this.installHostValidation(host, isLocalhost, hasAuth)
 
         this.app.use((req: Request, res: Response, next: () => void) => {
-            setSecurityHeaders(res, this.config)
             const allowed = setCorsHeaders(req, res, this.config)
             if (!allowed) {
                 res.status(403).json({ error: 'CORS policy violation' })
@@ -192,6 +187,7 @@ export class HttpTransport {
             // [INVARIANT] Rate limiting and authentication run before body parsing so
             // rate-limited (429) and unauthenticated (401) requests never parse JSON bodies.
             this.installRateLimiting()
+            // [INVARIANT] Handle OPTIONS after CORS/rate-limiting and before auth so preflights succeed unauthenticated.
             this.app.use((req: Request, res: Response, next: () => void) => {
                 if (req.method === 'OPTIONS') {
                     res.status(204).end()
@@ -216,7 +212,12 @@ export class HttpTransport {
                 clearInterval(this.rateLimitCleanupTimer)
                 this.rateLimitCleanupTimer = null
             }
-            await this.stopSessionSweep?.().catch(() => undefined)
+            await this.stopSessionSweep?.().catch((sweepError: unknown) => {
+                logger.error('Error closing protocol handlers during startup rollback', {
+                    module: 'HTTP',
+                    error: sweepError instanceof Error ? sweepError.message : String(sweepError),
+                })
+            })
             this.stopSessionSweep = null
             throw error
         }
@@ -306,10 +307,11 @@ export class HttpTransport {
                 next()
             })
 
+            const windowMs = this.config.rateLimitWindowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS
             this.rateLimitCleanupTimer = setInterval(() => {
                 const now = Date.now()
                 for (const [key, entry] of this.rateLimitMap) {
-                    if (now > entry.resetTime) {
+                    if (isRateLimitWindowExpired(entry, now, windowMs)) {
                         this.rateLimitMap.delete(key)
                     }
                 }
@@ -327,7 +329,7 @@ export class HttpTransport {
         runtime: ServerRuntime,
         oauthInstalled = false
     ): void {
-        /* codeql[js/missing-rate-limiting] */ this.app.use(
+        /* codeql[js/missing-rate-limiting] -- installRateLimiting() mounts per-IP checkRateLimit earlier in start() */ this.app.use(
             createPropagateContextMiddleware(this.config.stateless, this.config.getDefaultRequestContext)
         )
 
@@ -401,6 +403,9 @@ export class HttpTransport {
             server.headersTimeout = HTTP_HEADERS_TIMEOUT_MS
 
             server.on('error', (err: Error) => {
+                if (this.httpServer === server && !server.listening) {
+                    this.httpServer = null
+                }
                 logger.error('HTTP server failed to bind', {
                     module: 'HTTP',
                     error: err.message,

@@ -8,6 +8,7 @@ import { RELATIONSHIP_TYPES } from '../../../types/index.js'
 import { MAX_TAG_LENGTH, TAG_CONTROL_CHAR_RE } from '../../../types/entities.js'
 import { hasAccomplishedLikeHeader } from '../../../codemode/normalizers/shared-utils.js'
 import { ENTRY_TYPES, SIGNIFICANCE_TYPES } from './constants-and-primitives.js'
+import { RELATIONSHIP_TARGET_KEYS, RELATIONSHIP_TYPE_KEYS } from './entry-constants.js'
 import { mapKnownEntryTypeAlias } from './hallucination-healer-search.js'
 
 const ENTRY_TYPE_SET = new Set<string>(ENTRY_TYPES)
@@ -16,6 +17,7 @@ const RELATIONSHIP_TYPE_SET = new Set<string>(RELATIONSHIP_TYPES)
 const ANCHOR_TYPE_SET = new Set<string>(['file', 'symbol', 'line_range', 'url', 'commit'])
 const ANCHOR_STATUS_SET = new Set<string>(['pending', 'valid', 'stale', 'invalidated', 'unresolvable'])
 const VALIDATION_STATUS_CANONICAL_SET = new Set(['none', 'passed', 'failed'])
+const HAS_NON_WHITESPACE_RE = /\S/
 
 const CANONICAL_AGENT_ENTRY_KEYS = new Set([
     'content',
@@ -55,16 +57,18 @@ const CANONICAL_AGENT_ENTRY_KEYS = new Set([
     'project_owner',
     'is_archived',
     'author',
+    'auto_index',
 ])
 
 const ANCHOR_ALIAS_KEYS_FOR_FAST_PATH = new Set([
     'anchorPath', 'path', 'file', 'file_path', 'filepath', 'filePath', 'value', 'target', 'uri', 'location',
-    'anchorType', 'type',
+    'anchorType', 'type', 'kind', 'symbol_name', 'symbolName', 'symbol', 'role',
 ])
-const RELATIONSHIP_ALIAS_KEYS_FOR_FAST_PATH = new Set([
-    'targetId', 'target_id', 'entry_id', 'entryId', 'toId', 'to', 'id',
-    'relationType', 'relation_type', 'type', 'rel',
-])
+const RELATIONSHIP_ALIAS_KEYS_FOR_FAST_PATH = new Set<string>([
+    ...RELATIONSHIP_TARGET_KEYS,
+    ...RELATIONSHIP_TYPE_KEYS,
+    'rel',
+].filter((k) => k !== 'to_entry_id' && k !== 'relationship_type'))
 
 function isCanonicalAutoContextValue(ac: unknown): boolean {
     if (ac === undefined) return true
@@ -72,21 +76,30 @@ function isCanonicalAutoContextValue(ac: unknown): boolean {
     const trimmed = ac.trim()
     if (trimmed === '' || trimmed.includes("'")) return false
     const lower = trimmed.toLowerCase()
-    if (lower === 'none' || /^\{\s*(?:"commits"\s*:\s*\[\s*\]\s*)?\}$/.test(trimmed)) return false
+    if (lower === 'none' || /^\{\s*(?:"?commits"?\s*:\s*\[\s*\]\s*)?\}$/.test(trimmed)) return false
     if (
         trimmed.startsWith('{') &&
-        (trimmed.includes('commit_sha') || trimmed.includes('"shas"') || trimmed.includes('commitShas') || /"commits"\s*:\s*"/.test(trimmed))
+        (trimmed.includes('commit_sha') ||
+            /"?shas"?\s*:/.test(trimmed) ||
+            trimmed.includes('commitShas') ||
+            /"?commits"?\s*:\s*"/.test(trimmed))
     ) {
         return false
     }
     return true
 }
 
+function isPlainRecordObject(val: unknown): val is Record<string, unknown> {
+    if (!isRecord(val)) return false
+    const proto: unknown = Object.getPrototypeOf(val)
+    return proto === Object.prototype || proto === null
+}
+
 function isCanonicalAnchorList(anchors: unknown): boolean {
     if (anchors === undefined) return true
     if (!Array.isArray(anchors)) return false
     for (const item of anchors) {
-        if (!isRecord(item)) return false
+        if (!isPlainRecordObject(item)) return false
         const anchorPath = item['anchor_path']
         const anchorType = item['anchor_type']
         const status = item['status']
@@ -103,7 +116,15 @@ function isCanonicalAnchorList(anchors: unknown): boolean {
             return false
         }
         for (const k in item) {
-            if (Object.hasOwn(item, k) && ANCHOR_ALIAS_KEYS_FOR_FAST_PATH.has(k)) return false
+            if (!Object.hasOwn(item, k)) continue
+            if (
+                k === '__proto__' ||
+                k === 'constructor' ||
+                k === 'prototype' ||
+                ANCHOR_ALIAS_KEYS_FOR_FAST_PATH.has(k)
+            ) {
+                return false
+            }
         }
     }
     return true
@@ -113,13 +134,21 @@ function isCanonicalRelationshipList(rels: unknown): boolean {
     if (rels === undefined) return true
     if (!Array.isArray(rels)) return false
     for (const item of rels) {
-        if (!isRecord(item)) return false
+        if (!isPlainRecordObject(item)) return false
         const toId = item['to_entry_id']
         const relType = item['relationship_type']
         if (typeof toId !== 'number' || !Number.isSafeInteger(toId) || toId <= 0) return false
         if (typeof relType !== 'string' || !RELATIONSHIP_TYPE_SET.has(relType)) return false
         for (const k in item) {
-            if (Object.hasOwn(item, k) && RELATIONSHIP_ALIAS_KEYS_FOR_FAST_PATH.has(k)) return false
+            if (!Object.hasOwn(item, k)) continue
+            if (
+                k === '__proto__' ||
+                k === 'constructor' ||
+                k === 'prototype' ||
+                RELATIONSHIP_ALIAS_KEYS_FOR_FAST_PATH.has(k)
+            ) {
+                return false
+            }
         }
     }
     return true
@@ -133,7 +162,14 @@ function hasCleanTagList(tags: unknown): boolean {
             return false
         }
         const trimmed = t.trim().toLowerCase()
-        if (trimmed !== t || trimmed === 'session-summary' || mapKnownEntryTypeAlias(trimmed) !== undefined) {
+        // [INTENT] Special tags and entry-type aliases bail out of fast path so healAgentHallucinations runs normalization/routing.
+        if (
+            trimmed !== t ||
+            trimmed === 'session-summary' ||
+            trimmed === 'commit_narrative' ||
+            trimmed === 'commit narrative' ||
+            mapKnownEntryTypeAlias(trimmed) !== undefined
+        ) {
             return false
         }
     }
@@ -153,6 +189,8 @@ export function isCanonicalDirectAgentRecord(
     obj: Record<string, unknown>,
     hasRegistry: boolean
 ): boolean {
+    const proto: unknown = Object.getPrototypeOf(obj)
+    if (proto !== Object.prototype && proto !== null) return false
     for (const k in obj) {
         if (!Object.hasOwn(obj, k)) continue
         if (!CANONICAL_AGENT_ENTRY_KEYS.has(k)) return false
@@ -164,6 +202,7 @@ export function isCanonicalDirectAgentRecord(
     const hasEntryIds = rawEntryIds !== undefined
     if (hasEntryIds && !hasValidPositiveIntArray(rawEntryIds)) return false
     if (obj['permanent'] !== undefined && typeof obj['permanent'] !== 'boolean') return false
+    if (obj['auto_index'] !== undefined && typeof obj['auto_index'] !== 'boolean') return false
     const srcTag = obj['source_tag']
     const dstTag = obj['target_tag']
     if (srcTag !== undefined && (typeof srcTag !== 'string' || srcTag.trim() === '')) return false
@@ -176,13 +215,14 @@ export function isCanonicalDirectAgentRecord(
         if (!hasNonCreateId || obj['anchors'] !== undefined) return false
     } else if (
         typeof rawContent !== 'string' ||
-        rawContent.trim() === '' ||
+        !HAS_NON_WHITESPACE_RE.test(rawContent) ||
         hasAccomplishedLikeHeader(rawContent)
     ) {
         return false
     }
 
     const rawWs = obj['workspace_id']
+    // [INVARIANT] Omitting workspace_id bypasses healing only for ID-scoped calls when project_number and MCP_WORKSPACE_ID are both unset so scope injection/reconciliation is never skipped.
     if (rawWs === undefined) {
         if (
             !(hasEntryId || hasEntryIds) ||
@@ -191,7 +231,22 @@ export function isCanonicalDirectAgentRecord(
         ) {
             return false
         }
-    } else if (typeof rawWs !== 'string' || rawWs.trim() === '') {
+    } else if (
+        typeof rawWs !== 'string' ||
+        rawWs.trim() === '' ||
+        rawWs !== rawWs.trim() ||
+        TAG_CONTROL_CHAR_RE.test(rawWs)
+    ) {
+        return false
+    }
+    const rawTargetWs = obj['target_workspace_id']
+    if (
+        rawTargetWs !== undefined &&
+        (typeof rawTargetWs !== 'string' ||
+            rawTargetWs.trim() === '' ||
+            rawTargetWs !== rawTargetWs.trim() ||
+            TAG_CONTROL_CHAR_RE.test(rawTargetWs))
+    ) {
         return false
     }
     const pNum = obj['project_number']

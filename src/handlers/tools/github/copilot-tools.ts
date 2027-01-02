@@ -53,6 +53,7 @@ export function getCopilotReviewTools(context: ToolContext): ToolDefinition[] {
                     const resolved = await resolveOwnerRepo(context, input)
                     if ('error' in resolved) return resolved.response
 
+                    // [INTENT] Defer summary rejections so !pullRequest returns RESOURCE_NOT_FOUND instead of short-circuiting Promise.all.
                     const [pullRequest, summaryOutcome] = await Promise.all([
                         resolved.github.getPullRequest(
                             resolved.owner,
@@ -87,6 +88,7 @@ export function getCopilotReviewTools(context: ToolContext): ToolDefinition[] {
                         prNumber: summary.prNumber,
                         state: summary.state,
                         commentCount: summary.commentCount,
+                        ...(summary.truncated === true ? { truncated: true } : {}),
                         comments: summary.comments.map((c) => ({
                             body: ensureBlockFenced(truncateCopilotCommentBody(c.body)),
                             path: ensureInlineFenced(c.path),

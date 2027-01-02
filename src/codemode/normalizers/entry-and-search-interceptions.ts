@@ -1,5 +1,11 @@
+/**
+ * Entry and search argument interceptions for Code Mode normalization.
+ * [INVARIANT] Preserves `deferTeamProjectCheck` ordering, enforces cross-project team flag-search restrictions,
+ * and copies on write before delegating to `applyBatchAndMutationInterceptions`.
+ */
+
 import { healIncludeArchivedField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
-import { isRecord } from './shared-utils.js'
+import { isRecord, sanitizeValidationToken } from './shared-utils.js'
 import {
     applyBatchAndMutationInterceptions,
     batchValidationError as validationError,
@@ -100,19 +106,19 @@ function applyExactMatchSearchInterception(
     obj: Record<string, unknown>,
     options?: { deferTeamProjectCheck?: boolean }
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
-    if (obj['exact_match'] !== undefined) {
-        const isFuzzy = obj['exact_match'] === false
+    if (typeof obj['exact_match'] === 'boolean') {
+        const isFuzzy = !obj['exact_match']
         obj['fuzzy_match'] = isFuzzy
         if (methodName !== 'cross_team_search' && methodName !== 'crossTeamSearch') obj['auto_correct'] = isFuzzy
         if (
             !(
                 (methodName === 'search_entries' || methodName === 'searchEntries') &&
-                obj['exact_match'] === true
+                obj['exact_match']
             )
         ) {
             delete obj['exact_match']
         }
-    } else {
+    } else if (obj['exact_match'] === undefined) {
         if ('exact_match' in obj) delete obj['exact_match']
         if (obj['fuzzy_match'] === true && obj['auto_correct'] === undefined) {
             if (methodName !== 'cross_team_search' && methodName !== 'crossTeamSearch') obj['auto_correct'] = true
@@ -158,6 +164,36 @@ function applyExactMatchSearchInterception(
     return { obj }
 }
 
+function checkTwoArgIdConflict(
+    obj: Record<string, unknown>,
+    positionalId: number,
+    methodName: string
+): { error: Record<string, unknown> } | undefined {
+    for (const key of ['entry_id', 'entryId', 'id'] as const) {
+        if (!Object.hasOwn(obj, key) || obj[key] === undefined) continue
+        const val = obj[key]
+        const numeric =
+            typeof val === 'number'
+                ? val
+                : typeof val === 'string' && /^[1-9]\d*$/.test(val.trim())
+                  ? Number(val.trim())
+                  : NaN
+        if (!Number.isSafeInteger(numeric) || numeric !== positionalId) {
+            const displayVal =
+                typeof val === 'string'
+                    ? sanitizeValidationToken(val)
+                    : typeof val === 'number'
+                      ? String(val)
+                      : typeof val
+            return validationError(
+                `${methodName} received conflicting entry_id values (${String(positionalId)} vs ${displayVal}).`,
+                'Remove the duplicate ID field from the second argument or ensure it matches the first argument.'
+            )
+        }
+    }
+    return undefined
+}
+
 function normalizeTwoArgUpdateEntry(
     methodName: string,
     args: unknown[]
@@ -175,22 +211,28 @@ function normalizeTwoArgUpdateEntry(
             const trimmed = args[0].trim()
             const digits = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed
             if (!/^[1-9]\d*$/.test(digits)) {
+                const safeToken = sanitizeValidationToken(args[0])
                 return validationError(
-                    `${methodName} requires a numeric entry_id, but received a non-numeric string ('${args[0]}'). Journal entries use auto-incrementing integer IDs.`,
+                    `${methodName} requires a numeric entry_id, but received a non-numeric string ('${safeToken}'). Journal entries use auto-incrementing integer IDs.`,
                     'Provide a positive integer ID.'
                 )
             }
             const parsed = Number(digits)
             if (!Number.isSafeInteger(parsed) || String(parsed) !== digits) {
+                const safeToken = sanitizeValidationToken(args[0])
                 return validationError(
-                    `${methodName} received an out-of-range entry_id ('${args[0]}').`,
+                    `${methodName} received an out-of-range entry_id ('${safeToken}').`,
                     'Provide a safe positive integer ID.'
                 )
             }
-            return { args: [{ entry_id: parsed, ...args[1] }] }
+            const conflict = checkTwoArgIdConflict(args[1], parsed, methodName)
+            if (conflict !== undefined) return conflict
+            return { args: [{ ...args[1], entry_id: parsed }] }
         }
         if (Number.isSafeInteger(args[0]) && args[0] > 0) {
-            return { args: [{ entry_id: args[0], ...args[1] }] }
+            const conflict = checkTwoArgIdConflict(args[1], args[0], methodName)
+            if (conflict !== undefined) return conflict
+            return { args: [{ ...args[1], entry_id: args[0] }] }
         }
         return validationError(
             `${methodName} requires a finite safe integer entry_id.`,
@@ -347,7 +389,7 @@ function interceptRecordSingleId(
         const parsedId = /^[1-9]\d*$/.test(trimmedId) ? Number(trimmedId) : Number.NaN
         if (!Number.isSafeInteger(parsedId) || String(parsedId) !== trimmedId) {
             return validationError(
-                `${methodName} requires a numeric entry_id, but received a non-numeric or unsafe ID ('${idVal}'). Journal entries use auto-incrementing integer IDs.`,
+                `${methodName} requires a numeric entry_id, but received a non-numeric or unsafe ID ('${sanitizeValidationToken(idVal)}'). Journal entries use auto-incrementing integer IDs.`,
                 'Provide a canonical positive integer ID.'
             )
         }
@@ -374,7 +416,7 @@ function interceptPrimitiveSingleId(
         return { entry_id: parsedArg }
     }
     return validationError(
-        `${methodName} requires a numeric entry_id, but received an invalid ID ('${String(raw)}'). Journal entries use auto-incrementing integer IDs.`,
+        `${methodName} requires a numeric entry_id, but received an invalid ID ('${sanitizeValidationToken(String(raw))}'). Journal entries use auto-incrementing integer IDs.`,
         'Provide a canonical positive integer ID.'
     )
 }
@@ -399,9 +441,6 @@ function applySingleIdInterception(
         const raw = args[0]
         const needsClone =
             alreadyCloned ||
-            typeof raw['entry_id'] === 'string' ||
-            typeof raw['entryId'] === 'string' ||
-            typeof raw['id'] === 'string' ||
             (!UPDATE_ENTRY_METHODS.has(methodName) &&
                 raw['entry_id'] === undefined &&
                 raw['entryId'] === undefined &&

@@ -1,25 +1,42 @@
 /**
  * Input and output schemas for `unlink_entries`.
+ * [AGENT-HINT] Keep UnlinkEntriesSchemaMcp alias lists, conflict checks, and coercions
+ * in lockstep with normalizeUnlinkEntriesInput in src/handlers/tools/relationship-normalizers.ts.
  */
 
 import { z } from 'zod'
 import {
+    coerceIntString,
     relaxedNumber,
+    strictNonBlankString,
     StrictProjectNumberSchema,
     StrictWorkspaceIdSchema,
     relationshipTypeEnumError,
 } from './schemas.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
+import { getRequestContext } from '../../utils/request-context.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
+import { normalizeRelationshipTypeInput } from './schemas/entry-constants.js'
+
+export const StrictTargetWorkspaceIdSchema = strictNonBlankString('target_workspace_id', 255)
+export const StrictTargetProjectNumberSchema = z
+    .preprocess(
+        coerceIntString,
+        z
+            .number({
+                error: 'Invalid target_project_number. Expected a positive integer (e.g., 1).',
+            })
+            .int({
+                error: 'Invalid target_project_number. Expected a positive integer (e.g., 1).',
+            })
+            .positive({
+                error: 'Invalid target_project_number. Expected a positive integer (e.g., 1).',
+            })
+    )
+    .optional()
 
 export function normalizeLinkRelationship(raw: string): string {
-    if (raw === 'resolves') return 'resolved'
-    if (raw === 'relates_to' || raw === 'related_to' || raw === 'duplicates') return 'references'
-    if (raw === 'depends_on') return 'blocked_by'
-    if (raw === 'builds_on' || raw === 'continues' || raw === 'evolves' || raw === 'supersedes') {
-        return 'evolves_from'
-    }
-    return raw
+    return normalizeRelationshipTypeInput(raw)
 }
 
 function coerceUnlinkId(v: number | string | undefined): number | undefined {
@@ -62,6 +79,8 @@ export const UnlinkEntriesSchema = z
             .optional(),
         project_number: StrictProjectNumberSchema.optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
+        target_workspace_id: StrictTargetWorkspaceIdSchema.optional(),
+        target_project_number: StrictTargetProjectNumberSchema,
     })
     .strict()
 
@@ -75,11 +94,20 @@ export const UnlinkEntriesSchemaMcp = z
         to_id: relaxedNumber().optional().describe('Alias for to_entry_id (target entry ID)'),
         source_id: relaxedNumber().optional().describe('Alias for from_entry_id (source entry ID)'),
         target_id: relaxedNumber().optional().describe('Alias for to_entry_id (target entry ID)'),
-        project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the relationship'),
+        project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the source entry'),
         workspace_id: z
             .string()
             .optional()
-            .describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use blank strings or "*".'),
+            .describe('Optional source workspace isolation identifier (e.g. "alpha"). Do not use blank strings or "*".'),
+        target_workspace_id: z
+            .string()
+            .optional()
+            .describe(
+                'Optional explicit target workspace identifier when unlinking a cross-workspace relationship (Personal DB only; "*" rejected).'
+            ),
+        target_project_number: relaxedNumber()
+            .optional()
+            .describe('Optional numeric project ID for target_workspace_id (requires target_workspace_id).'),
         relationship_type: z
             .string()
             .optional()
@@ -91,6 +119,8 @@ export const UnlinkEntriesSchemaMcp = z
     })
     .strict()
     .superRefine((data, ctx) => {
+        // [BOUNDARY] Preserve alias/noise keys intact for strict rejection when agent healing is disabled.
+        if (getRequestContext()?.agentHealing === false) return
         if (data.from_id !== undefined || data.from !== undefined || data.source_id !== undefined) {
             addUnlinkConflictIfDifferent(
                 [data.from_entry_id, data.from_id, data.from, data.source_id].map(coerceUnlinkId),
@@ -118,7 +148,9 @@ export const UnlinkEntriesSchemaMcp = z
             )
         }
     })
-    .transform(({ from, to, from_id, to_id, source_id, target_id, type, rel, ...data }) => {
+    .transform((raw) => {
+        if (getRequestContext()?.agentHealing === false) return raw
+        const { from, to, from_id, to_id, source_id, target_id, type, rel, ...data } = raw
         const rawRel = data.relationship_type ?? type ?? rel
         return {
             ...data,
@@ -126,6 +158,9 @@ export const UnlinkEntriesSchemaMcp = z
             to_entry_id: coerceUnlinkId(data.to_entry_id ?? to_id ?? to ?? target_id),
             ...(rawRel !== undefined ? { relationship_type: normalizeLinkRelationship(rawRel) } : {}),
             project_number: coerceUnlinkId(data.project_number),
+            ...(data.target_project_number !== undefined
+                ? { target_project_number: coerceUnlinkId(data.target_project_number) }
+                : {}),
             workspace_id: data.workspace_id,
         }
     })

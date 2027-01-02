@@ -16,7 +16,7 @@ export interface VersionDiff {
 }
 
 /**
- * List revisions for an entry. Scoped to `workspaceId` when provided (unless `'*'` is passed).
+ * List revisions for an entry. Omitted or blank `workspaceId` defaults to `'default'` via `effectiveWorkspace`; only explicit `'*'` skips workspace scoping.
  */
 export function getEntryRevisions(
     context: EntriesSharedContext,
@@ -24,6 +24,9 @@ export function getEntryRevisions(
     workspaceId?: string
 ): EntryRevision[] {
     const { db } = context
+    if (!Number.isSafeInteger(id) || id <= 0) {
+        return []
+    }
 
     const scopeId = effectiveWorkspace(workspaceId)
     const existsSql =

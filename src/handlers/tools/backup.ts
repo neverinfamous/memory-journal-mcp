@@ -2,6 +2,8 @@
  * Backup Tool Group - 4 tools
  *
  * Tools: backup_journal, list_backups, restore_backup, cleanup_backups
+ * [SIDE-EFFECT] `restore_backup` clears the three briefing caches after restore and degrades post-restore vector rebuild failures into a warning suffix rather than failing restore.
+ * [BOUNDARY] `backup_journal` and `list_backups` mask host filesystem paths via `path.basename`.
  */
 
 import { z } from 'zod'
@@ -151,7 +153,6 @@ async function rebuildVectorAfterRestore(vectorManager: ToolContext['vectorManag
 const RestoreBackupSchema = z.object({
     filename: z
         .string()
-        .min(1, 'filename cannot be empty')
         .max(255)
         .refine((v) => v.trim().length > 0, { error: 'filename cannot be empty' }),
     confirm: z.boolean().optional(),
@@ -212,7 +213,6 @@ async function executeRestoreBackup(
         }
     }
 
-    // Capture progress context BEFORE any async operations (db.restoreFromFile reinitializes DB)
     const capturedProgress = progress
 
     await sendProgress(capturedProgress, 0, 3, 'Validating backup...')

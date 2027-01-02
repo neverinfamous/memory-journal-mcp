@@ -24,8 +24,7 @@ import {
 
 export { verifyVecTableSchema }
 
-// Allow mocking in tests
-export const setTimeoutFn = globalThis.setTimeout
+const setTimeoutFn = globalThis.setTimeout
 
 function isManagerDisposed(manager: VectorSearchManager): boolean {
     return typeof manager.isDisposed === 'function' && manager.isDisposed()
@@ -55,7 +54,7 @@ function shouldSkipEntry(
         return existingVectorIds.has(entry.id)
     }
 
-    // Check if already indexed unless forced or vector table is known empty
+    // Fallback single-entry lookup when batch getExistingVectorIds is unavailable.
     try {
         return Boolean(dbAdapter.getVector(entry.id))
     } catch (err) {
@@ -398,7 +397,10 @@ export async function rebuildIndex(
     }
 
     if (totalEntries === 0) {
-        const cleanupError = !isManagerDisposed(manager) ? cleanupStaleVectorsSafely(dbAdapter) : undefined
+        if (isManagerDisposed(manager)) {
+            return { success: false, indexed: 0, failed: 0, firstError: DISPOSED_MANAGER_ERROR }
+        }
+        const cleanupError = cleanupStaleVectorsSafely(dbAdapter)
         return {
             success: cleanupError === undefined,
             indexed: 0,
@@ -439,6 +441,7 @@ export async function rebuildIndex(
 
     const cleanupError = cleanupStaleVectorsSafely(dbAdapter)
     const cleanSuccess = stats.errorsCount === 0 && cleanupError === undefined
+    // [INVARIANT] Stamp embedding_format_version only on unscoped clean rebuilds so partial/failed runs cannot mask stale vectors.
     const canStampFormatVersion = !formatStale || effectiveForce || skipExistenceCheck
     if (isUnscoped && cleanSuccess && canStampFormatVersion && typeof dbAdapter.setVectorMetadata === 'function') {
         dbAdapter.setVectorMetadata('embedding_format_version', EMBEDDING_FORMAT_VERSION)

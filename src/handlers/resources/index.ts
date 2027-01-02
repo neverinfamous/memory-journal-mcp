@@ -1,7 +1,7 @@
 /**
  * Memory Journal MCP Server - Resource Handlers
  *
- * Barrel file composing resource definitions from sub-modules.
+ * Composes and dispatches resource definitions from sub-modules.
  * Exports all MCP resources with annotations following the MCP spec.
  */
 
@@ -12,6 +12,7 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { enforceAccessBoundary } from '../../auth/validation.js'
+import { RESOURCE_URI_ALIASES } from './uri-and-fencing.js'
 
 export { getBaseUri } from './shared.js'
 export type { ResourceContext, ResourceResult, InternalResourceDef } from './shared.js'
@@ -56,7 +57,7 @@ import {
 
 const templateRegexCache = new Map<string, RegExp>()
 
-function getTemplateRegex(uriTemplate: string): RegExp {
+export function getTemplateRegex(uriTemplate: string): RegExp {
     let regex = templateRegexCache.get(uriTemplate)
     if (regex === undefined) {
         const escapedUri = uriTemplate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -112,7 +113,6 @@ export function getResources(): object[] {
     return cachedPublicResources
 }
 
-/** Check if a result is a ResourceResult wrapper object (`data !== undefined`). */
 function isResourceResult(result: unknown): result is ResourceResult {
     return isRecord(result) && result['data'] !== undefined
 }
@@ -135,17 +135,25 @@ export async function readResource(
     mimeType?: string | undefined
     annotations?: { lastModified?: string | undefined } | undefined
 }> {
-    if (Buffer.byteLength(uri, 'utf8') > 8192) {
+    if (uri.length * 3 > 8192 && Buffer.byteLength(uri, 'utf8') > 8192) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Resource URI exceeds maximum length of 8192 bytes'
         )
     }
     if (hasRawUriTraversalSegments(uri)) {
+        // [BOUNDARY] Enforce access boundary before throwing InvalidParams/ResourceNotFoundError so unauthenticated callers cannot probe URI existence or traversal errors.
         enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Invalid resource URI path segments'
+        )
+    }
+    if (uri !== uri.trim()) {
+        enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Resource URI must not contain leading or trailing whitespace'
         )
     }
     const { all: resources, exactMap, templates } = getAllResourceDefinitions(runtime)
@@ -166,8 +174,9 @@ export async function readResource(
     // Strip query parameters for matching, but pass full URI to handler
     const baseUri = getBaseUri(uri)
 
+    const exactMatch = exactMap.get(baseUri)
     const matched =
-        exactMap.get(baseUri) ??
+        (exactMatch !== undefined && !exactMatch.uri.includes('{') ? exactMatch : undefined) ??
         templates.find((resource) => getTemplateRegex(resource.uri).test(baseUri))
     if (matched !== undefined) {
         enforceAccessBoundary(baseUri, 'resource', matched.capabilities, runtime?.auditLogger)
@@ -183,27 +192,8 @@ export async function readResource(
         return { data: result }
     }
 
+    enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
     throw new ResourceNotFoundError('Resource', uri)
-}
-
-/**
- * Common hallucinated resource URIs mapped to their canonical equivalents.
- * Agents frequently prefix paths with 'journal/' or 'entries/' when the
- * actual URIs are flat (e.g., 'memory://recent', not 'memory://journal/recent').
- */
-const RESOURCE_URI_ALIASES: Record<string, string> = {
-    'memory://journal/recent': 'memory://recent',
-    'memory://journal/briefing': 'memory://briefing',
-    'memory://journal/repo-map': 'memory://repo-map',
-    'memory://journal/graph': 'memory://graph',
-    'memory://journal/agent-id': 'memory://agent-context/default',
-    'memory://journal/agent-context': 'memory://agent-context/default',
-    'memory://entries/recent': 'memory://recent',
-    'memory://status': 'memory://health',
-    'memory://server': 'memory://health',
-    'memory://tools': 'memory://help',
-    'memory://agent-id': 'memory://agent-context/default',
-    'memory://agent-context': 'memory://agent-context/default',
 }
 
 /**
@@ -238,9 +228,6 @@ function generateResourceAliases(resources: InternalResourceDef[]): InternalReso
     return aliases
 }
 
-/**
- * Get all resource definitions by composing sub-module definitions
- */
 function getAllResourceDefinitions(runtime?: ServerRuntime): IndexedResourceSet {
     if (runtime !== undefined) {
         const cached = runtimeResourcesCache.get(runtime)
@@ -312,14 +299,22 @@ function validateSubscriptionTemplateMatch(uriTemplate: string, match: RegExpExe
     }
 }
 
+// [INVARIANT] resources/subscribe does not invoke resource handlers, so any resource accepting query parameters must be mirrored here or subscriptions fail closed via EMPTY_SUB_QUERY_KEYS.
 function validateSubscriptionQueryParams(uri: string, baseUri: string): void {
     if (
         (baseUri === 'memory://help' || baseUri.startsWith('memory://help/') || baseUri === 'memory://tools') &&
         (uri.includes('?') || uri.includes('#'))
     ) {
+        const label = baseUri === 'memory://tools' ? 'memory://tools' : 'memory://help'
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            'memory://help resources do not accept query parameters or fragments'
+            `${label} resources do not accept query parameters or fragments`
+        )
+    }
+    if (uri.includes('#')) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            `${baseUri} resources do not accept URI fragments`
         )
     }
     if (!uri.includes('?')) return
@@ -380,17 +375,25 @@ export function validateResourceSubscription(
     teamDb?: IDatabaseAdapter | null,
     briefingConfig?: BriefingConfig
 ): void {
-    if (Buffer.byteLength(uri, 'utf8') > 8192) {
+    if (uri.length * 3 > 8192 && Buffer.byteLength(uri, 'utf8') > 8192) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Resource URI exceeds maximum length of 8192 bytes'
         )
     }
     if (hasRawUriTraversalSegments(uri)) {
+        // [BOUNDARY] Enforce access boundary before throwing InvalidParams/ResourceNotFoundError so unauthenticated callers cannot probe URI existence or traversal errors.
         enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Invalid resource URI path segments'
+        )
+    }
+    if (uri !== uri.trim()) {
+        enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Resource URI must not contain leading or trailing whitespace'
         )
     }
     const { exactMap, templates } = getAllResourceDefinitions(runtime)

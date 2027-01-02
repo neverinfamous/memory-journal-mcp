@@ -1,9 +1,4 @@
-/**
- * Team Admin Batch Create Helpers
- *
- * Author/RBAC validation and batch creation workflow for `team_create_entry`
- * and `team_batch_create_entries`.
- */
+/** Batch creation workflow for `team_batch_create_entries` (plus `resolveTeamCreateAuthor` re-export). */
 
 import type { z } from 'zod'
 import type { ToolContext, ToolHandlerConfig } from '../../../../types/index.js'
@@ -115,7 +110,7 @@ function resolveTeamBatchItemScope(
         input.project_number
     )
     const effectiveProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
-    const scopeKey = `${namedWorkspace ?? '\x01'}\0${effectiveProject !== undefined ? String(effectiveProject) : ''}`
+    const scopeKey = JSON.stringify([namedWorkspace ?? null, effectiveProject ?? null])
     const cachedScope = scopeCache.get(scopeKey)
     if (cachedScope !== undefined) return cachedScope
 
@@ -179,7 +174,7 @@ function validateTeamBatchCreateEntries(
         const scopeRes = resolveTeamBatchItemScope(e, input, config, registry, scopeCache)
         if ('errorResponse' in scopeRes) return scopeRes
         const { targetWorkspaceId, projectNumber: resolvedProjectNumber } = scopeRes
-        const authorCacheKey = `${e.author ?? ''}\0${targetWorkspaceId}`
+        const authorCacheKey = JSON.stringify([e.author ?? null, targetWorkspaceId])
         let authorResult = authorCache.get(authorCacheKey)
         if (authorResult === undefined) {
             authorResult = resolveTeamCreateAuthor(e.author, teamDb, config, targetWorkspaceId)
@@ -363,7 +358,10 @@ function applyTeamBatchLinksInTx(
     return relationshipWarnings
 }
 
-/** Validate and execute `team_batch_create_entries` with shallow control flow. */
+/**
+ * [INVARIANT] Gate links pre-write (`assertTeamBatchCreateLinksAllowed`) and align `createdSourceIndices` across partial failures.
+ * [SIDE-EFFECT] Notify subscribers before throwing `AggregateError`.
+ */
 export async function executeTeamBatchCreate(
     context: ToolContext,
     teamDb: TeamDbInstance,
@@ -396,6 +394,15 @@ export async function executeTeamBatchCreate(
     })
     await sendProgress(context.progress, 1, 2, `Created ${String(entries.length)} team entries...`)
 
+    const skipIndexIds = new Set<number>()
+    for (let i = 0; i < entries.length; i++) {
+        const created = entries[i]
+        const sourceIdx = createdSourceIndices[i] ?? i
+        if (created !== undefined && input.entries[sourceIdx]?.auto_index === false) {
+            skipIndexIds.add(created.id)
+        }
+    }
+
     const { indexStatuses, indexErrors } = await indexBatchEntries({
         progress: context.progress,
         vectorManager: context.teamVectorManager,
@@ -405,6 +412,7 @@ export async function executeTeamBatchCreate(
         entries,
         errorPrefix: 'Team entry',
         doneMessage: 'Team batch create complete',
+        ...(skipIndexIds.size > 0 ? { shouldIndex: (id: number) => !skipIndexIds.has(id) } : {}),
         workspaceByEntryId: collectIndexWorkspaces(entries),
     })
 
@@ -412,6 +420,9 @@ export async function executeTeamBatchCreate(
         ...errors.map((e) => new Error(`Item at index ${String(e.index)} failed: ${e.error.message}`)),
         ...indexErrors,
     ]
+    if (entries.length > 0) {
+        triggerTeamNotifications(context)
+    }
     if (allErrors.length > 0) {
         throw new AggregateError(
             allErrors,
@@ -419,7 +430,6 @@ export async function executeTeamBatchCreate(
         )
     }
 
-    triggerTeamNotifications(context)
     const failedVectorCount = indexStatuses.filter((s) => s === 'failed').length
     const warnings: string[] = [
         ...(failedVectorCount > 0

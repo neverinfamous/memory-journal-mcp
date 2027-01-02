@@ -6,7 +6,7 @@
  * registration and server initialization flows.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 
 // ============================================================================
 // Hoisted mocks
@@ -90,9 +90,11 @@ vi.mock('../../src/auth/scope-map.js', async (importOriginal: any) => {
             'project-setup',
             'optimize-journal',
             'cms-rem-supervisor',
+            'onboard-audit',
             'project_setup',
             'optimize_journal',
             'cms_rem_supervisor',
+            'onboard_audit',
         ]),
         getRequiredScope: vi.fn().mockImplementation((toolName: string) => {
             if (toolName.startsWith('fake_')) return 'core'
@@ -302,6 +304,16 @@ import { z } from 'zod'
 import { createServer } from '../../src/server/mcp-server/index.js'
 
 describe('McpServer', function () {
+    beforeAll(function () {
+        // Bundled SEP-2640 skills are covered in tests/server/bundled-skills.test.ts;
+        // skipping disk catalog loading avoids re-reading 68 skill files across 43 createServer() calls.
+        vi.stubEnv('DISABLE_BUNDLED_SKILLS', 'true')
+    })
+
+    afterAll(function () {
+        vi.unstubAllEnvs()
+    })
+
     beforeEach(function () {
         // Reset call counts but preserve mock implementations
         // (vi.clearAllMocks() would wipe .mockImplementation() on express mock)
@@ -848,8 +860,9 @@ describe('McpServer', function () {
             const handler = mockSigintHandlers[mockSigintHandlers.length - 1]
             if (handler) {
                 handler()
-                await new Promise((resolve) => setTimeout(resolve, 50))
-                expect(mockDbClose).toHaveBeenCalled()
+                await vi.waitFor(() => {
+                    expect(mockDbClose).toHaveBeenCalled()
+                })
             }
         })
 
@@ -870,10 +883,11 @@ describe('McpServer', function () {
             })
             const handler = mockSigintHandlers[mockSigintHandlers.length - 1]
             if (handler) {
-                // handler is async void, we just call it and wait a tick
+                // handler is async void, wait deterministically for close
                 handler()
-                await new Promise((resolve) => setTimeout(resolve, 50))
-                expect(mockDbClose).toHaveBeenCalled()
+                await vi.waitFor(() => {
+                    expect(mockDbClose).toHaveBeenCalled()
+                })
             }
         })
     })
@@ -1241,7 +1255,7 @@ describe('McpServer', function () {
 
             if (postHandler) {
                 await postHandler(mockReq, mockRes)
-                await new Promise((r) => setTimeout(r, 50))
+                await new Promise<void>((r) => setImmediate(r))
             }
 
             // Restore original
@@ -1517,8 +1531,9 @@ describe('McpServer', function () {
             const sigintHandler = mockSigintHandlers[0]
             if (sigintHandler) {
                 sigintHandler()
-                // Wait for async void
-                await new Promise((r) => setTimeout(r, 50))
+                await vi.waitFor(() => {
+                    expect(mockDbClose).toHaveBeenCalled()
+                })
             }
 
             expect(mockDbClose).toHaveBeenCalled()
@@ -1538,7 +1553,9 @@ describe('McpServer', function () {
             const sigintHandler = mockSigintHandlers[0]
             if (sigintHandler) {
                 sigintHandler()
-                await new Promise((r) => setTimeout(r, 50))
+                await vi.waitFor(() => {
+                    expect(mockDbClose).toHaveBeenCalled()
+                })
             }
 
             expect(mockDbClose).toHaveBeenCalled()

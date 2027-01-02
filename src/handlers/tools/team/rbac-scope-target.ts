@@ -7,6 +7,7 @@ import {
     sanitizeScopeConfigForNetwork,
 } from '../../../utils/workspace-resolver.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
+import { logger } from '../../../utils/logger.js'
 import { normalizeProjectFields } from '../schemas/hallucination-healer-scope.js'
 
 const WORKSPACE_SCOPE_KEYS = [
@@ -157,11 +158,16 @@ function resolveWorkspaceFromContainers(
     }
     try {
         return resolveWorkspaceId(rawWs !== '' ? rawWs : undefined, numProj, config)
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('RBAC workspace pre-resolution failed; deferring to handler', {
+            module: 'TeamRbac',
+            error: err instanceof Error ? err.message : String(err),
+        })
         return rawWs !== undefined && rawWs !== '' ? rawWs : undefined
     }
 }
 
+// [INVARIANT] Scan destination (target_workspace_id) and unmerged alias keys separately so conflicting multi-workspace payloads cannot hide behind a primary workspace_id.
 function collectUnmergedAliasWorkspaces(
     containers: Record<string, unknown>[],
     config: ToolContext['config'],
@@ -177,7 +183,16 @@ function collectUnmergedAliasWorkspaces(
         if (typeof destRaw === 'string' && destRaw.trim() !== '') {
             addCandidate(destRaw.trim())
         }
-        for (const aliasKey of ['project_name', 'projectName', 'project'] as const) {
+        for (const aliasKey of [
+            'project_name',
+            'projectName',
+            'project',
+            'workspace',
+            'repo',
+            'repo_name',
+            'repoName',
+            'repository',
+        ] as const) {
             const aliasVal = container[aliasKey]
             if (typeof aliasVal === 'string' && aliasVal.trim() !== '') {
                 const matched = findCanonicalRegistryKey(aliasVal.trim(), registry)
@@ -217,7 +232,11 @@ function tryFastItemCanonicalWorkspace(
         let resolved: string | undefined
         try {
             resolved = resolveWorkspaceId(rawWs !== '' ? rawWs : undefined, numProj, config)
-        } catch {
+        } catch (err: unknown) {
+            logger.debug('RBAC fast-path workspace resolution failed; deferring to handler', {
+                module: 'TeamRbac',
+                error: err instanceof Error ? err.message : String(err),
+            })
             resolved = rawWs !== undefined && rawWs !== '' ? rawWs : undefined
         }
         resolvedCache.set(cacheKey, resolved)
@@ -227,6 +246,7 @@ function tryFastItemCanonicalWorkspace(
     return true
 }
 
+// [BOUNDARY] `tryFastItemCanonicalWorkspace` bails out on aliases, repo keys, nested containers, or IO path keys so mixed-workspace batches fail closed into full scanning.
 function appendArrayItemWorkspaces(
     items: readonly unknown[],
     config: ToolContext['config'],
@@ -318,7 +338,7 @@ export function extractTargetWorkspaceId(
 
 /**
  * Collects additional destination, nested-container, conflicting alias, or batch-item
- * workspace IDs so `enforceTeamRbac` checks every workspace referenced in a payload.
+ * workspace IDs beyond `primaryWs` so callers can check every workspace referenced in a payload (see `collectAllTargetWorkspaces` for `enforceTeamToolRbac`).
  */
 export function collectExtraTargetWorkspaces(
     params: unknown,

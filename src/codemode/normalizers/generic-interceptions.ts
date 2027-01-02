@@ -13,7 +13,10 @@ import {
 } from './generic-field-aliases.js'
 import { synthesizeEntryMutationFields } from './entry-mutation-synthesis.js'
 import { CONFIG_METHODS } from './domain-tool-method-sets.js'
-import { isProjectRegistryMethodName } from './project-alias-helpers.js'
+import {
+    isProjectRegistryMethodName,
+    WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS,
+} from './project-alias-helpers.js'
 import { GITHUB_METHODS } from './github-and-backup-interceptions.js'
 import {
     BATCH_CREATE_ENTRY_METHODS,
@@ -39,7 +42,15 @@ function toCamelMethod(methodName: string): string {
 }
 
 function firstPositionalKey(methodName: string): string | undefined {
-    const mapped = POSITIONAL_PARAM_MAP[methodName] ?? POSITIONAL_PARAM_MAP[toCamelMethod(methodName)]
+    let mapped: string | string[] | undefined
+    if (Object.hasOwn(POSITIONAL_PARAM_MAP, methodName)) {
+        mapped = POSITIONAL_PARAM_MAP[methodName]
+    } else {
+        const camelMethod = toCamelMethod(methodName)
+        if (Object.hasOwn(POSITIONAL_PARAM_MAP, camelMethod)) {
+            mapped = POSITIONAL_PARAM_MAP[camelMethod]
+        }
+    }
     if (typeof mapped === 'string') return mapped
     if (Array.isArray(mapped)) return mapped[0]
     return undefined
@@ -52,17 +63,46 @@ function firstPositionalKey(methodName: string): string | undefined {
  */
 function mergePositionalStringAndOptions(methodName: string, args: unknown[]): unknown[] {
     if (args.length !== 2 || typeof args[0] !== 'string' || !isRecord(args[1])) return args
+    if (
+        methodName === 'update_entry' ||
+        methodName === 'updateEntry' ||
+        methodName === 'team_update_entry' ||
+        methodName === 'teamUpdateEntry'
+    ) {
+        return args
+    }
     const firstKey = firstPositionalKey(methodName)
     const firstStr = args[0].trim()
     const mergedObj: Record<string, unknown> = { ...args[1] }
     if (firstKey !== undefined && !WORKSPACE_POSITIONAL_KEYS.has(firstKey)) {
-        if (mergedObj[firstKey] === undefined) mergedObj[firstKey] = firstStr
+        if (mergedObj[firstKey] === undefined) {
+            mergedObj[firstKey] = firstStr
+        } else {
+            const existing = mergedObj[firstKey]
+            const existingStr =
+                typeof existing === 'string' || typeof existing === 'number'
+                    ? String(existing).trim()
+                    : undefined
+            if (existingStr !== firstStr) {
+                mergedObj[`positional_${firstKey}`] = firstStr
+            }
+        }
         return [mergedObj]
     }
     if (mergedObj['workspace_id'] === undefined && mergedObj['workspaceId'] === undefined) {
         mergedObj['workspace_id'] = firstStr
     } else if (mergedObj['title'] === undefined && mergedObj['content'] === undefined) {
         mergedObj['title'] = firstStr
+    } else {
+        const existingWs = mergedObj['workspace_id'] ?? mergedObj['workspaceId']
+        const existingWsStr =
+            typeof existingWs === 'string' || typeof existingWs === 'number'
+                ? String(existingWs).trim()
+                : undefined
+        // [INTENT] Preserve conflicting positional vs. option workspace identifiers so downstream strict Zod validation fails closed.
+        if (existingWsStr?.toLowerCase() !== firstStr.toLowerCase()) {
+            mergedObj['positional_workspace_id'] = firstStr
+        }
     }
     return [mergedObj]
 }
@@ -190,13 +230,21 @@ function normalizePostGenericFields(methodName: string, obj: Record<string, unkn
 
     if (EXECUTE_METHODS.has(methodName)) {
         if (obj['query'] === undefined) {
-            const qAlias = obj['search'] ?? obj['q'] ?? obj['term'] ?? obj['keyword']
-            if (typeof qAlias === 'string') {
-                obj['query'] = qAlias
-                delete obj['search']
-                delete obj['q']
-                delete obj['term']
-                delete obj['keyword']
+            for (const aliasKey of ['search', 'q', 'term', 'keyword'] as const) {
+                const aliasVal = obj[aliasKey]
+                if (aliasVal === undefined) continue
+                if (typeof aliasVal === 'string') {
+                    obj['query'] = aliasVal
+                    Reflect.deleteProperty(obj, aliasKey)
+                    break
+                }
+            }
+        }
+        if (typeof obj['query'] === 'string') {
+            for (const aliasKey of ['search', 'q', 'term', 'keyword'] as const) {
+                if (obj[aliasKey] === obj['query']) {
+                    Reflect.deleteProperty(obj, aliasKey)
+                }
             }
         }
         normalizeExecuteCodeAliases(obj)
@@ -205,7 +253,11 @@ function normalizePostGenericFields(methodName: string, obj: Record<string, unkn
             obj['repo'] = obj['repo_name']
             delete obj['repo_name']
         }
-    } else if (obj['repo'] !== undefined && obj['repo_name'] === undefined) {
+    } else if (
+        !WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS.has(methodName) &&
+        obj['repo'] !== undefined &&
+        obj['repo_name'] === undefined
+    ) {
         obj['repo_name'] = obj['repo']
         delete obj['repo']
     }
@@ -224,7 +276,7 @@ function normalizePostGenericFields(methodName: string, obj: Record<string, unkn
     } else if (UPDATE_ENTRY_METHODS.has(methodName)) {
         synthesizeEntryMutationFields(obj, true)
     }
-    if (obj['search'] !== undefined && obj['query'] === undefined) {
+    if (!EXECUTE_METHODS.has(methodName) && obj['search'] !== undefined && obj['query'] === undefined) {
         obj['query'] = obj['search']
         delete obj['search']
     }
@@ -244,6 +296,7 @@ const GENERIC_CONTEXT_KEY_REMAPS = [
     ['metadata', 'context'],
 ] as const
 
+// [INVARIANT] Keep order in lockstep with isCleanCanonicalGenericRecord fast path: metadata -> search/grep -> context -> numeric coercion -> field aliases -> project context -> post-generic fields.
 export function applyGenericInterceptions(
     methodName: string,
     args: unknown[]
@@ -257,6 +310,16 @@ export function applyGenericInterceptions(
 
     args = mergePositionalStringAndOptions(methodName, args)
 
+    if (BATCH_CREATE_ENTRY_METHODS.has(methodName) && args.length === 1) {
+        if (Array.isArray(args[0])) {
+            args = [{ entries: args[0] }]
+        } else if (isRecord(args[0]) && args[0]['entries'] === undefined && Array.isArray(args[0]['items'])) {
+            const cloned = { ...args[0], entries: args[0]['items'] }
+            Reflect.deleteProperty(cloned, 'items')
+            args = [cloned]
+        }
+    }
+
     if (args.length !== 1 || !isRecord(args[0])) return { args }
     if (isCleanCanonicalGenericRecord(args[0], methodName)) return { args }
     const obj = { ...args[0] }
@@ -269,7 +332,11 @@ export function applyGenericInterceptions(
             !GIT_METHODS.has(methodName) &&
             !GITHUB_METHODS.has(methodName) &&
             !isProjectRegistryMethodName(methodName)
-        extractMetadataContextAliases(obj, allowWorkspaceHoist)
+        extractMetadataContextAliases(
+            obj,
+            allowWorkspaceHoist,
+            WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS.has(methodName)
+        )
     }
 
     const idError = coerceNumericStringIds(obj, methodName)

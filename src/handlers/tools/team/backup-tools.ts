@@ -56,6 +56,7 @@ async function executeTeamBackup(
         success: true,
         message: 'Team database backup created successfully',
         filename: result.filename,
+        // [BOUNDARY] Mask absolute filesystem paths to basenames to avoid disclosing host directories.
         path: path.basename(result.path),
         sizeBytes: result.sizeBytes,
         ...(input.project_number !== undefined || input.workspace_id !== undefined
@@ -123,6 +124,9 @@ export function getTeamBackupTools(context: ToolContext): ToolDefinition[] {
             inputSchema: TeamListBackupsSchemaMcp,
             outputSchema: TeamBackupsListOutputSchema,
             annotations: READ_ONLY_SENSITIVE,
+            capabilities: {
+                requiresAdminScope: true,
+            },
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

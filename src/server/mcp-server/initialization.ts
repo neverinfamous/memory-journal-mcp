@@ -86,7 +86,12 @@ async function configureMetricsPersistence(
     const configuredPath = options.metricsPath ?? dbPath.replace(/\.db$/, '') + '_metrics.json'
     await runtime.metrics.loadFromFile(configuredPath)
     const metricsTimer = setInterval(() => {
-        void runtime.metrics.saveToFile(configuredPath)
+        void runtime.metrics.saveToFile(configuredPath).catch((err: unknown) => {
+            logger.debug('Periodic metrics save failed', {
+                module: 'Metrics',
+                error: err instanceof Error ? err.message : String(err),
+            })
+        })
     }, 5 * 60 * 1000)
     metricsTimer.unref()
     const previousStop = runtime.stopBackgroundTasks
@@ -195,7 +200,7 @@ async function initializeGitHubIntegration(
     options: ServerOptions,
     runtime: ServerRuntime
 ): Promise<ReturnType<typeof getGitHubIntegration>> {
-    let githubPath = '.'
+    let githubPath: string | undefined = runtime.networkTransport ? undefined : '.'
     if (options.projectRegistry && Object.keys(options.projectRegistry).length > 0) {
         if (options.defaultProjectNumber !== undefined) {
             const matches = Object.values(options.projectRegistry).filter(
@@ -209,16 +214,18 @@ async function initializeGitHubIntegration(
     }
     const github = getGitHubIntegration(githubPath, runtime)
 
-    try {
-        // Pre-populate repository cache so synchronous tools (e.g. create_entry) can resolve GitHub URLs.
-        // A stuck local git process must not keep the HTTP server from listening.
-        await readStartupRepoInfo(github)
-    } catch (error: unknown) {
-        logger.warning('Failed to pre-populate GitHub repository cache', {
-            module: 'McpServer',
-            path: githubPath,
-            error: error instanceof Error ? error.message : 'Unknown error',
-        })
+    if (githubPath !== undefined) {
+        try {
+            // Pre-populate repository cache so callers using getCachedRepoInfo() can resolve GitHub metadata without spawning git.
+            // A stuck local git process must not keep the HTTP server from listening.
+            await readStartupRepoInfo(github)
+        } catch (error: unknown) {
+            logger.warning('Failed to pre-populate GitHub repository cache', {
+                module: 'McpServer',
+                path: githubPath,
+                error: error instanceof Error ? error.message : 'Unknown error',
+            })
+        }
     }
 
     logger.info('GitHub integration initialized', {
@@ -398,6 +405,7 @@ export async function initializeDependencies(options: ServerOptions): Promise<Se
             allowedIoRoots,
         })
         configManager = configAndJobs.configManager
+        // [INVARIANT] Mutate dbScopeConfig in place (never reassign) because primaryDb/teamDb adapters hold a direct reference to it.
         dbScopeConfig.projectRegistry = configAndJobs.effectiveOptions.projectRegistry
         dbScopeConfig.defaultWorkspaceId = configAndJobs.effectiveOptions.defaultWorkspaceId
         dbScopeConfig.defaultProjectNumber = configAndJobs.effectiveOptions.defaultProjectNumber

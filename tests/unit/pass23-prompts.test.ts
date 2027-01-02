@@ -15,6 +15,7 @@ import {
     validateAdversarialPromptScope,
 } from '../../src/handlers/prompts/adversarial-args.js'
 import { ValidationError } from '../../src/types/errors.js'
+import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
 
 async function createMemoryDb(): Promise<DatabaseAdapter> {
     const db = new DatabaseAdapter(':memory:')
@@ -35,15 +36,15 @@ describe('P1-P7: adversarial prompt hardening, schemas, sanitizer, and scope val
 
             const cqResult = await Promise.resolve(codeQuality?.handler({}, db))
             const cqText = cqResult?.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+            expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
             expect(cqText).toContain('This prompt is shared by every project')
-            expect(cqText).toContain('Audit executable tool calls')
+            expect(cqText).toContain('Stay read-only')
             expect(cqText).toContain('.wrangler')
             expect(cqText).toContain('*.d.ts')
 
             const secResult = await Promise.resolve(security?.handler({}, db))
             const secText = secResult?.messages[0]?.content.text ?? ''
-            expect(secText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+            expect(secText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
             expect(secText).toContain('This prompt is shared by every project')
             expect(secText).toContain('ORDER BY')
         } finally {

@@ -2,9 +2,13 @@
  * memory-journal-mcp — Audit Log Types
  *
  * Types and configuration for the JSONL audit trail.
- * Records write/admin tool invocations with optional OAuth identity,
- * timing, and outcome for forensic-grade visibility.
+ * Records read (when auditReads is enabled or targeting sensitive URIs/prompts),
+ * write, admin, team, and audit operations across tools, resources, and prompts.
  */
+
+import type { SandboxAuditMetrics } from '../observability/sandbox-metrics.js'
+
+export type { SandboxAuditMetrics }
 
 /** Category of the audited operation */
 export type AuditCategory = 'read' | 'write' | 'admin' | 'team' | 'audit'
@@ -16,7 +20,7 @@ export interface AuditEntry {
     /** ISO 8601 timestamp */
     timestamp: string
 
-    /** Correlates with RequestContext.requestId (or generated UUID) */
+    /** Correlation ID (`aud-<timestamp-base36>-<random-hex>` from generateRequestId(), `denied-<timestamp-ms>`, or caller-supplied `context.requestId`) */
     requestId: string
 
     /** The transport session ID */
@@ -46,7 +50,7 @@ export interface AuditEntry {
     /** Error message when success is false */
     error?: string | undefined
 
-    /** Tool input arguments (omitted in redact mode) */
+    /** Tool input arguments (omitted in redact mode and for read-scoped operations) */
     args?: Record<string, unknown> | undefined
 
     /** Estimated token count of the tool response (~2.8 bytes per token via estimatePayloadTokens) */
@@ -57,6 +61,12 @@ export interface AuditEntry {
 
     /** Optional project number associated with the audited operation */
     projectNumber?: number | undefined
+
+    /** Optional host-sanitized Code Mode sandbox execution telemetry (mj_execute_code and aliases matching `isExecuteCodeAuditToolName()`) */
+    sandboxMetrics?: SandboxAuditMetrics | undefined
+
+    /** True when executed under `use_test_db: true` isolation (omitted on production requests) */
+    useTestDb?: boolean | undefined
 }
 
 /** Filters for searching the audit log */
@@ -88,8 +98,6 @@ export interface AuditConfig {
     /** Maximum log file size in bytes before rotation (default: 10MB). 0 = no rotation. */
     maxSizeBytes: number
 }
-
-// Default configuration constants
 
 /** Default maximum JSONL audit log size before rotation (10 MB). */
 export const DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES = 10 * 1024 * 1024

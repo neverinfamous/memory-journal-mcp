@@ -136,12 +136,16 @@ describe('Code Mode Worker Proxies & Globals', () => {
         await expect(createMaintenanceUnavailableFn('listTables')()).resolves.toEqual({
             success: false,
             code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: false,
             error: "Schema operation 'listTables' did not run",
         })
         expect(isDbMaintenanceCall('describeTable')).toBe(true)
         await expect(createMaintenanceUnavailableFn('describeTable')()).resolves.toEqual({
             success: false,
             code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: false,
             error: "Schema operation 'describeTable' did not run",
         })
         const sHelp = (await schemaHelpFn()) as { group: string }
@@ -303,6 +307,8 @@ describe('Code Mode Worker Proxies & Globals', () => {
         await expect(listTables()).resolves.toEqual({
             success: false,
             code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: false,
             error: "Schema operation 'listTables' did not run",
         })
 
@@ -354,6 +360,9 @@ describe('Code Mode Worker Proxies & Globals', () => {
             exited: false,
             exitCode: 0,
             error: 'process.exit is disabled in the sandbox',
+            code: 'PERMISSION_DENIED',
+            category: 'permission',
+            recoverable: false,
         })
     })
 
@@ -387,5 +396,51 @@ describe('Code Mode Worker Proxies & Globals', () => {
         const res = await (globals['unlinkEntries'] as (a: number, b: number) => Promise<unknown>)(1, 2)
         expect(unlinkFn).toHaveBeenCalledWith(1, 2)
         expect(res).toEqual({ success: true, deleted: true, deleted_count: 1 })
+    })
+
+    it('blocks __proto__, constructor, and prototype reads across worker virtual and domain shim proxies', () => {
+        const coreFn = vi.fn().mockResolvedValue({ success: true })
+        const shimMj: Record<string, unknown> = {
+            core: {
+                createEntry: coreFn,
+                create_entry: coreFn,
+                getEntryById: coreFn,
+                get_entry_by_id: coreFn,
+                getRecentEntries: coreFn,
+                get_recent_entries: coreFn,
+            },
+            search: {
+                searchEntries: coreFn,
+                search_entries: coreFn,
+            },
+            analytics: {
+                getStatistics: coreFn,
+            },
+        }
+        const proxies: Array<[string, Record<string, unknown>]> = [
+            ['createCallableShim', createCallableShim(shimMj) as Record<string, unknown>],
+            ['createSchemaShim', createSchemaShim(shimMj) as Record<string, unknown>],
+            ['createEntriesDomainProxy', createEntriesDomainProxy(shimMj) as Record<string, unknown>],
+            ['createSearchDomainProxy', createSearchDomainProxy(shimMj) as Record<string, unknown>],
+            ['createAdaptersShim', createAdaptersShim('adapters') as Record<string, unknown>],
+            ['createDbDomainProxy', createDbDomainProxy(shimMj, shimMj) as Record<string, unknown>],
+            ['createSystemDatabaseDomainProxy', createSystemDatabaseDomainProxy(shimMj, shimMj) as Record<string, unknown>],
+        ]
+        for (const [label, proxy] of proxies) {
+            for (const key of ['__proto__', 'constructor', 'prototype'] as const) {
+                expect(Reflect.get(proxy, key), `${label}.${key}`).toBeUndefined()
+            }
+        }
+        const searchProxy = createSearchDomainProxy(shimMj) as Record<string, unknown>
+        expect('__proto__' in searchProxy).toBe(false)
+        expect('constructor' in searchProxy).toBe(false)
+        expect('prototype' in searchProxy).toBe(false)
+        expect(Object.getOwnPropertyDescriptor(searchProxy, '__proto__')).toBeUndefined()
+        expect(Object.getOwnPropertyDescriptor(searchProxy, 'constructor')).toBeUndefined()
+        expect(Object.getOwnPropertyDescriptor(searchProxy, 'prototype')).toBeUndefined()
+        const ownKeys = Reflect.ownKeys(searchProxy)
+        expect(ownKeys).not.toContain('__proto__')
+        expect(ownKeys).not.toContain('constructor')
+        expect(ownKeys).not.toContain('prototype')
     })
 })

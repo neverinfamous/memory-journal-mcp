@@ -1,5 +1,5 @@
 /**
- * Prepared statement recovery helpers.
+ * [BOUNDARY] Single-prepare/single-exec linear-parser recovery (no `vm` execution) for Code Mode prepared SQL payloads.
  */
 
 import { parseSqlStatement } from '../../../codemode/sql-positional-binder.js'
@@ -96,7 +96,7 @@ function parseSingleArgToken(rawToken: string): unknown {
         try {
             const inner = trimmed.slice(15, -1).trim()
             const parsed: unknown = JSON.parse(inner)
-            return parsed
+            return JSON.stringify(parsed)
         } catch {
             return UNPARSEABLE_ARG
         }

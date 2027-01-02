@@ -51,6 +51,7 @@ import { getGitTools } from './git.js'
 import { injectTokenEstimate } from '../../observability/index.js'
 import { enforceAccessBoundary } from '../../auth/validation.js'
 import { ConfigurationError } from '../../types/errors.js'
+import { stripHealingBannerFromErrorObject } from '../../utils/error-helpers.js'
 import {
     applyArgInterceptions,
     injectProjectNames,
@@ -264,12 +265,13 @@ function hasValidToolCache(
             isBareRuntimeWrapperConfig(config) &&
             rt.toolMapCache !== null &&
             refs !== null &&
-            isCacheHit(refs, rt.toolMapCache, db, vectorManager, github, refs.config, teamDb, refs.teamVectorManager)
+            isCacheHit(refs, rt.toolMapCache, db, vectorManager, github, refs.config, teamDb, teamVectorManager)
         )
     }
     return isCacheHit(cachedContextRefs, toolMapCache, db, vectorManager, github, config, teamDb, teamVectorManager)
 }
 
+// [INVARIANT] Returned ToolContext is captured in cached tool closures across requests; progress and auth must stay dynamic ALS getters to prevent cross-request leakage.
 function createCachedToolContext(
     db: IDatabaseAdapter,
     vectorManager?: VectorSearchManager,
@@ -321,9 +323,7 @@ function ensureToolCache(
     }
 }
 
-/**
- * Call a tool by name
- */
+/** Dispatch a tool call through bounds check, healing/URI rewrite, filter/authz re-check, maintenance-job wrapping, and response enrichment. */
 export async function callTool(
     name: string,
     args: Record<string, unknown>,
@@ -402,7 +402,9 @@ export async function callTool(
             )
         )
     }
-    return injectTokenEstimate(result)
+    const healingEnabled =
+        config?.agentHealing !== false && getRequestContext()?.agentHealing !== false
+    return injectTokenEstimate(stripHealingBannerFromErrorObject(result, healingEnabled))
 }
 
 function getAllToolDefinitions(context: ToolContext): ToolDefinition[] {

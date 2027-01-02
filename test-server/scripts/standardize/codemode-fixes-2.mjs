@@ -32,15 +32,19 @@ export function applyCodemodeFixes2(file, fixedContent) {
     );
     fixedContent = fixedContent.replace(
       /### 21\.3 Cross-DB Search\r?\n\r?\n```javascript\r?\n\/\/ Test code:\r?\nconst results = await mj\.search\.searchEntries\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}query: 'architecture',\r?\n {2}limit: 20,\r?\n\}\)\r?\nconst sources = results\.entries\.map\(\(e\) => e\.source\)\r?\nreturn \{\r?\n {2}totalResults: results\.entries\.length,\r?\n {2}hasPersonal: sources\.includes\('personal'\),\r?\n {2}hasTeam: sources\.includes\('team'\),\r?\n\}\r?\n```\r?\n\r?\n\| Check {10}\| Expected {5}\|\r?\n\| -------------- \| ------------ \|\r?\n\| `totalResults` \| ≥ 2 {10}\|\r?\n\| `hasPersonal` {2}\| `true` \(S1\) {2}\|\r?\n\| `hasTeam` {6}\| `true` \(S11\) \|/,
-      '### 21.3 Cross-DB Search\n\n```javascript\n// Test code (pass project_number: 999 so active projectRegistry unlocks team DB merging):\nconst results = await mj.search.searchEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  query: \'auth*\',\n  limit: 20,\n})\nconst mirrored = await mj.search.searchEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  query: \'architecture\',\n  limit: 20,\n})\nconst sources = results.entries.map((e) => e.source)\nreturn {\n  totalResults: results.entries.length,\n  hasPersonal: sources.includes(\'personal\'),\n  hasTeam: sources.includes(\'team\'),\n  mirroredResults: mirrored.entries.length,\n  hasAlsoInTeam: mirrored.entries.some((e) => typeof e.alsoInTeam === \'number\'),\n}\n```\n\n| Check             | Expected                                                                              |\n| ----------------- | ------------------------------------------------------------------------------------- |\n| `totalResults`    | ≥ 2                                                                                   |\n| `hasPersonal`     | `true` (S1, S8)                                                                       |\n| `hasTeam`         | `true` (S12, S16 — non-mirrored team hits)                                            |\n| `mirroredResults` | ≥ 2 (S1, S11)                                                                         |\n| `hasAlsoInTeam`   | `true` (S11 `share_with_team: true` mirror collapses onto personal with `alsoInTeam`) |'
+      '### 21.3 Cross-DB Search\n\n```javascript\n// Test code (pass project_number: 999 so active projectRegistry unlocks team DB merging):\nconst results = await mj.search.searchEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  query: \'auth*\',\n  limit: 100,\n})\nconst mirrored = await mj.search.searchEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n  query: \'architecture\',\n  limit: 20,\n})\nconst sources = results.entries.map((e) => e.source)\nreturn {\n  totalResults: results.entries.length,\n  hasPersonal: sources.includes(\'personal\'),\n  hasTeam: sources.includes(\'team\'),\n  mirroredResults: mirrored.entries.length,\n  hasAlsoInTeam: mirrored.entries.some((e) => typeof e.alsoInTeam === \'number\'),\n}\n```\n\n| Check             | Expected                                                                              |\n| ----------------- | ------------------------------------------------------------------------------------- |\n| `totalResults`    | ≥ 2                                                                                   |\n| `hasPersonal`     | `true` (S1, S8)                                                                       |\n| `hasTeam`         | `true` (S12, S16 — non-mirrored team hits)                                            |\n| `mirroredResults` | ≥ 2 (S1, S11)                                                                         |\n| `hasAlsoInTeam`   | `true` (S11 `share_with_team: true` mirror collapses onto personal with `alsoInTeam`) |'
     );
     fixedContent = fixedContent.replace(
-      /const withProject = await mj\.search\.searchByDateRange\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}start_date: '2026-01-01',\r?\n {2}end_date: '2026-12-31',\r?\n\}\)/,
-      'const withProject = await mj.search.searchByDateRange({\n  workspace_id: "test-ws",\n  project_number: 999,\n  start_date: \'2026-01-01\',\n  end_date: \'2026-12-31\',\n})'
+      /const withProject = await mj\.search\.searchByDateRange\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}start_date: '2026-01-01',\r?\n {2}end_date: '202[67]-12-31',\r?\n\}\)/,
+      'const withProject = await mj.search.searchByDateRange({\n  workspace_id: "test-ws",\n  project_number: 999,\n  start_date: \'2026-01-01\',\n  end_date: \'2027-12-31\',\n})'
     );
     fixedContent = fixedContent.replace(
       /\| `projectCount`[ \t]*\| ≥ 0 \(entries linked to workspace test-ws\)[ \t]*\|/,
       '| `projectCount`    | ≥ 1 (entries linked to workspace test-ws / project 999, including team) |'
+    );
+    fixedContent = fixedContent.replace(
+      /query: 'auth\*',\r?\n {2}limit: 20,\r?\n\}\)\r?\nconst mirrored/,
+      "query: 'auth*',\n  limit: 100,\n})\nconst mirrored"
     );
     fixedContent = fixedContent.replace(
       /^- search_entries supports compact, max_content_chars(?:, max_content_bytes)?, include_neighbors/m,
@@ -84,6 +88,10 @@ export function applyCodemodeFixes2(file, fixedContent) {
       /const issues = await mj\.github\.getGithubIssues\(\{ limit: 3 \}\)/,
       "const issues = await mj.github.getGithubIssues({ repo: 'memory-journal-mcp', limit: 3 })"
     );
+    fixedContent = fixedContent.replace(
+      /const entry = await mj\.core\.createEntry\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}content: 'Code Mode pipeline test/,
+      "const entry = await mj.core.createEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  content: 'Code Mode pipeline test"
+    );
   }
   if (file === 'test-cm-relationships.md') {
     fixedContent = fixedContent.replace(
@@ -110,6 +118,15 @@ export function applyCodemodeFixes2(file, fixedContent) {
       /const del = await mj\.admin\.deleteEntry\(\{\s*entry_id:\s*e\.id,\s*permanent:\s*true\s*\}\)/,
       'const del = await mj.admin.deleteEntry({ entry_id: e.id, workspace_id: "test-ws", project_number: 999, permanent: true })'
     );
+    fixedContent = fixedContent
+      .replace(
+        /const a = await mj\.core\.createEntry\(\{ content: 'CM24 unlink source' \}\)/,
+        "const a = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM24 unlink source' })"
+      )
+      .replace(
+        /const b = await mj\.core\.createEntry\(\{ content: 'CM24 unlink target' \}\)/,
+        "const b = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM24 unlink target' })"
+      );
   }
 
   if (file === 'test-cm-io.md') {
@@ -127,6 +144,7 @@ export function applyCodemodeFixes2(file, fixedContent) {
     );
   }
   if (file === 'test-cm-admin-projects.md') {
+    // [INVARIANT] Must run before the next replace, which matches the normalized register.project?.name assignment.
     fixedContent = fixedContent.replace(/const pNum = register\.projectNumber/g, "const pNum = register.project?.name");
     fixedContent = fixedContent.replace(
       /\/\/ Test code \(if ALLOWED_IO_ROOTS excludes \/tmp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root\):\r?\n\/\/ 1\. Register project\r?\nconst register = await mj\.admin\.registerProject\(\{\r?\n {2}name: 'test-codemode-project',\r?\n {2}absolute_path: '\/tmp\/test-codemode-project',\r?\n {2}project_number: 99991\r?\n\}\)\r?\nconst pNum = register\.project\?\.name/,
@@ -170,6 +188,19 @@ export function applyCodemodeFixes2(file, fixedContent) {
       /\| `contentUpdated`[ \t]*\| `true`[ \t]*\|\r?\n\| `mergeSuccess`[ \t]*\| `true`[ \t]*\|/,
       "| `contentUpdated`    | `true`   |\n| `typeUpdated`       | `true`   |\n| `mergeSuccess`      | `true`   |"
     );
+    fixedContent = fixedContent.replace(
+      /const toDelete = await mj\.team\.teamCreateEntry\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+      'const toDelete = await mj.team.teamCreateEntry({\n  workspace_id: "test-ws",\n  project_number: 999,'
+    );
+    fixedContent = fixedContent.replace(
+      'const pag1 = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 2 })',
+      'const pag1 = await mj.team.teamGetRecent({ workspace_id: "test-ws", project_number: 999, limit: 2 })'
+    );
+    fixedContent = fixedContent
+      .replaceAll('mj.team.teamListDeletedEntries({\n  workspace_id: "test-ws",\n})', 'mj.team.teamListDeletedEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n})')
+      .replaceAll('mj.team.teamListDeletedEntries({\r\n  workspace_id: "test-ws",\r\n})', 'mj.team.teamListDeletedEntries({\n  workspace_id: "test-ws",\n  project_number: 999,\n})')
+      .replace(/const merged = await mj\.team\.teamMergeTags\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/, 'const merged = await mj.team.teamMergeTags({\n  workspace_id: "test-ws",\n  project_number: 999,')
+      .replace('const afterTags = await mj.team.teamListTags({})', 'const afterTags = await mj.team.teamListTags({ workspace_id: "test-ws", project_number: 999 })');
   }
   if (file === 'test-cm-team-admin-part-2.md') {
     fixedContent = fixedContent.replace(
@@ -185,8 +216,27 @@ export function applyCodemodeFixes2(file, fixedContent) {
       'const matrix = await mj.team.teamGetCollaborationMatrix({\n  workspace_id: "test-ws",\n  project_number: 999,\n})'
     );
     fixedContent = fixedContent.replace(
-      /- `team_export_entries\(workspace_id: "test-ws"\)` exports JSON and markdown with filters\r?\n- `team_backup` creates named and auto-named backups/,
-      "- `team_export_entries(workspace_id: \"test-ws\")` exports JSON and markdown with filters\n- `team_export_markdown`, `team_import_markdown`, and `team_import_external` complete markdown round-trips within `ALLOWED_IO_ROOTS` for caller-owned workspaces\n- `team_backup` creates named and auto-named backups"
+      'Test team administration (update, delete, merge tags), analytics, relationships, export, and backup through Code Mode.',
+      'Test team IO/export, backup, and collaboration matrix analytics through Code Mode.'
+    );
+    fixedContent = fixedContent.replace(
+      /\*\*Scope:\*\* 1 tool \(`mj_execute_code`\), Phase 28\.4–28\.9 — ~12 test cases covering team admin, analytics, relationships, IO, and backup via Code Mode\./,
+      '**Scope:** 1 tool (`mj_execute_code`), Phase 28.7–28.9 — ~6 test cases covering team IO, backup, and collaboration matrix analytics via Code Mode.'
+    );
+    fixedContent = fixedContent.replace(
+      /## Success Criteria\r?\n\r?\n> \*\*Important:\*\* Copy these success criteria into your internal task artifact and track your progress there\. Do not check off items in this file\.\r?\n\r?\n[\s\S]*?(?=\r?\n#{1,3}\s|$)/,
+      [
+        '## Success Criteria',
+        '',
+        '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
+        '',
+        '- `team_export_entries(workspace_id: "test-ws")` exports JSON and markdown with filters',
+        '- `team_export_markdown`, `team_import_markdown`, and `team_import_external` complete markdown round-trips within `ALLOWED_IO_ROOTS` for caller-owned workspaces',
+        '- `team_backup` creates named and auto-named backups',
+        '- `team_list_backups` returns backup metadata',
+        '- `team_get_collaboration_matrix` correctly streams analytics through Code Mode bindings',
+        '',
+      ].join('\n')
     );
   }
   if (file === 'test-cm-team-aliases.md') {
@@ -220,75 +270,14 @@ export function applyCodemodeFixes2(file, fixedContent) {
       /- `mj\.team\.teamGetMember` rejects nonexistent usernames by throwing an error\./,
       '- `mj.team.teamGetMember` rejects nonexistent usernames with a structured error (`success: false`).'
     );
-  }
-  if (file === 'test-cm-team-crud-part-2.md') {
     fixedContent = fixedContent.replace(
-      /^- `team_search\(workspace_id: "test-ws"\)` filters by text, tags, and combined(?: \(including `max_content_bytes`\))?$/m,
-      '- `team_search(workspace_id: "test-ws")` filters by text, tags, and combined (including `max_content_bytes`)'
+      /\r?\n- `mj\.team\.teamUnlinkEntries` enforces directed-edge author ownership \([^\r\n]+\)/,
+      ''
     );
     fixedContent = fixedContent.replace(
-      /^- `cross_team_search` successfully aggregates entries across databases(?: \(supporting `max_content_bytes`\))?$/m,
-      '- `cross_team_search` successfully aggregates entries across databases (supporting `max_content_bytes`)'
+      '- `mj.team.teamGetMember` rejects nonexistent usernames with a structured error (`success: false`)..',
+      '- `mj.team.teamGetMember` rejects nonexistent usernames with a structured error (`success: false`).'
     );
-  }
-  if (file === 'test-cm-config-reload.md') {
-    fixedContent = fixedContent.replace(
-      /graph pivots \(`↔N` entry degrees, `→#id` commit refs, `Unlinked`, `Active threads`,(?: `Decision conflicts`,)? `Stale anchors`\)/,
-      'graph pivots (`↔N` entry degrees, `→#id` commit refs, `Unlinked`, `Active threads`, `Decision conflicts`, `Stale anchors`)'
-    );
-  }
-  if (file === 'test-cm-admin-core.md') {
-    fixedContent = fixedContent.replace(
-      /^- `markAnchorsStale` successfully marks anchors as stale[^\n]*$/m,
-      '- `markAnchorsStale` successfully marks anchors as stale/invalidated (returning 1-hop `impacted_entries` on `invalidated` transitions) or safely ignores missing entries'
-    );
-  }
-  if (file === 'test-git.md') {
-    fixedContent = fixedContent
-      .replace(/\*\*Scope:\*\* (?:6|9) git [^\n]+/, '**Scope:** 9 git history, staleness, and audit-trust tools executed exclusively through `mj_execute_code`.')
-      .replace(/All 6 git tools function correctly/g, 'All 9 git tools function correctly')
-      .replace(/across all 6 tools\./g, 'across all 9 tools.')
-      .replace(
-        /\| Record audit run\s*\|[^\n]+/,
-        '| Record audit run      | Fetch `headSha = (await mj.git.getCommitHistory({ maxCount: 1 })).commits[0].commit`, then `mj.git.recordAuditRun({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", head_sha: headSha, pass_count: 2, outcome: "converged", model: "Gemini 4 Neon (Medium)" })` | Persists verified `audit_runs` row (`id`, canonical 40-char `head_sha`, `tier: "core"`, `scope_paths: ["*"]`, `model: "Gemini 4 Neon (Medium)"`) in isolated `use_test_db: true` SQLite DB |'
-      )
-      .replace(
-        /\| Get audit trust\s*\|[^\n]+/,
-        '| Get audit trust       | `mj.git.getAuditTrust({ workspace_id: "memory-journal-mcp", project_number: 5, paths: ["package.json"] })` | Computes deterministic SHA-ancestry trust score (`trust_score`, `baseline_score: 0.25`, `by_audit_kind.*.latest_model`, `file_scores`) |'
-      )
-      .replace(
-        /\| List audit runs\s*\|[^\n]+/,
-        '| List audit runs       | `mj.git.listAuditRuns({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", model: "Gemini 4 Neon (Medium)", limit: 5 })` | Lists recorded audit runs matching `model` sorted `audited_at DESC, id DESC` (`runs`, `total`) |'
-      )
-      .replace(
-        /- \*\*String & git safety guards:\*\* [^\n]+/,
-        '- **String & git safety guards:** `searchCommits` rejects empty or missing `query` (`>= 1` char); `getCommitHistory` / `getReleaseInfo` reject leading-hyphen `ref` values (`--exec=...`, `--help`) and path traversal (`../../etc/passwd`); `recordAuditRun` / `listAuditRuns` reject invalid `model` (control chars, blank/whitespace, `> 128` chars); `recordAuditRun` / `getAuditTrust` reject unresolvable `head_sha` and unsafe `scope_paths`/`paths` (`../etc`, `//server/share`, `file:ads`); unregistered `workspace_id: "test-ws"` rejects instead of falling back to `process.cwd()`.'
-      );
-  }
-  if (file === 'test-cm-team-vector-errors-part-2.md') {
-    fixedContent = fixedContent.replace(
-      /\/\/ Test code — batch error path testing \(Execute with mj_execute_code repo parameter: 'memory-journal-mcp'\):/,
-      '// Test code — batch error path testing (Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):'
-    );
-    fixedContent = fixedContent.replace(
-      /\/\/ GitHub errors\r?\nerrors\.issueNotFound = await mj\.github\.getGithubIssue\(\{ issue_number: 999999 \}\)\r?\nerrors\.prNotFound = await mj\.github\.getGithubPr\(\{ pr_number: 999999 \}\)\r?\nerrors\.msNotFound = await mj\.github\.getGithubMilestone\(\{ milestone_number: 999999 \}\)/,
-      "// GitHub errors\nerrors.issueNotFound = await mj.github.getGithubIssue({ repo: 'memory-journal-mcp', issue_number: 999999 })\nerrors.prNotFound = await mj.github.getGithubPr({ repo: 'memory-journal-mcp', pr_number: 999999 })\nerrors.msNotFound = await mj.github.getGithubMilestone({ repo: 'memory-journal-mcp', milestone_number: 999999 })"
-    );
-    fixedContent = fixedContent.replace(
-      /const entries = await mj\.search\.searchEntries\(\{ workspace_id: "test-ws", query: 'CM4', limit: 50 \}\)\r?\nconst cm4Entries = entries\.entries\.filter\(\r?\n {2}\(e\) => e\.content\?\.includes\('CM4'\) \|\| e\.tags\?\.some\(\(t\) => t\.startsWith\('codemode4'\)\)\r?\n\)\r?\nconst results = \[\]\r?\nfor \(const e of cm4Entries\) \{\r?\n {2}const getVersion = await mj\.core\.getEntryById\(\{ entry_id: e\.id \}\)\r?\n {2}const del = await mj\.admin\.deleteEntry\(\{ entry_id: e\.id, permanent: true, expected_version: getVersion\.entry\?\.version \?\? 1 \}\)\r?\n {2}results\.push\(\{ id: e\.id, deleted: del\.success \}\)\r?\n\}\r?\n\r?\n\/\/ Clean up team entries created during Phase 28\r?\nconst teamEntries = await mj\.team\.teamSearch\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}query: 'CM4',\r?\n {2}limit: 50,\r?\n\}\)\r?\nif \(teamEntries\.success\) \{\r?\n {2}for \(const e of teamEntries\.entries \?\? \[\]\) \{\r?\n {4}if \(e\.content\?\.includes\('CM4'\)\) \{\r?\n {6}const getVersion = await mj\.team\.teamGetEntryById\(\{ workspace_id: "test-ws", entry_id: e\.id \}\)\r?\n {6}const del = await mj\.team\.teamDeleteEntry\(\{\r?\n {8}workspace_id: "test-ws",\r?\n {8}entry_id: e\.id,\r?\n {8}expected_version: getVersion\.entry\?\.version \?\? 1,\r?\n {6}\}\)\r?\n {6}results\.push\(\{ id: e\.id, source: 'team', deleted: del\.success \}\)\r?\n {4}\}\r?\n {2}\}\r?\n\}/,
-      "const entries = await mj.search.searchEntries({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  query: 'CM4',\n  include_team: false,\n  limit: 50,\n})\nconst cm4Entries = (entries.entries ?? []).filter(\n  (e) => e.source !== 'team' && (e.content?.includes('CM4') || e.tags?.some((t) => t.startsWith('codemode4')))\n)\nconst results = []\nfor (const e of cm4Entries) {\n  const getVersion = await mj.core.getEntryById({ workspace_id: \"test-ws\", project_number: 999, entry_id: e.id })\n  const del = await mj.admin.deleteEntry({\n    workspace_id: \"test-ws\",\n    project_number: 999,\n    entry_id: e.id,\n    permanent: true,\n    expected_version: getVersion.entry?.version ?? 1,\n  })\n  results.push({ id: e.id, deleted: del.success })\n}\n\n// Clean up team entries created during Phase 28\nconst teamEntries = await mj.team.teamSearch({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  query: 'CM4',\n  limit: 50,\n})\nif (teamEntries.success) {\n  for (const e of teamEntries.entries ?? []) {\n    if (e.content?.includes('CM4')) {\n      const getVersion = await mj.team.teamGetEntryById({ workspace_id: \"test-ws\", project_number: 999, entry_id: e.id })\n      const del = await mj.team.teamDeleteEntry({\n        workspace_id: \"test-ws\",\n        project_number: 999,\n        entry_id: e.id,\n        expected_version: getVersion.entry?.version ?? 1,\n      })\n      results.push({ id: e.id, source: 'team', deleted: del.success })\n    }\n  }\n}"
-    );
-  }
-  if (file === 'test-cm-api-discovery.md') {
-    fixedContent = fixedContent
-      .replace(
-        /\| mj\.help\(\) returns groups \| `return await mj\.help\(\);`\s*\| `groups` array with 10 entries, `totalMethods` === 114 \(115 tools excl\. `mj_execute_code`\), `usage` string \|/,
-        '| mj.help() returns groups | `return await mj.help();`                            | `groups` array with 10 entries, `totalMethods` >= 746 (all callable bindings incl. aliases & `help`), `usage` string |'
-      )
-      .replace(
-        /\| git\.help\(\)\s*\| `return await mj\.git\.help\(\);`\s*\| `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns` \(9 methods\) \|/,
-        '| git.help()       | `return await mj.git.help();`       | `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns`, `markAnchorsStale` (35 bindings) |'
-      );
   }
   return fixedContent;
 }

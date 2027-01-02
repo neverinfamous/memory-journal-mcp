@@ -1,6 +1,7 @@
 import type { CliCommandLike, ConfigResolver } from '../utils/config-resolver.js'
 import { logger } from '../utils/logger.js'
 import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
     filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
     mergeLiveAndDiskRegistry,
@@ -10,6 +11,7 @@ import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { activeProjectRegistry, pairStoredScope } from '../utils/write-scope.js'
 import type { ServerOptions } from '../server/mcp-server/types.js'
 import type { CatchConfig } from './server-options-groups.js'
+import { resolveRawWithWhitespaceEnvGuard } from './server-options-paths.js'
 import {
     resolveUnconflictedDefaultProject,
     resolveUnconflictedDefaultWorkspace,
@@ -151,6 +153,7 @@ function pairConfiguredScope(
     return { defaultWorkspaceId: nextWs, defaultProjectNumber: nextProj }
 }
 
+// [INVARIANT] Ranks cli=3 > env=2 > config=1 > unset=0 and strips HTTP-filtered default scopes before conflict clearing and pairStoredScope().
 export function resolveConfiguredDefaultScope(
     resolver: ConfigResolver,
     command: CliCommandLike,
@@ -228,7 +231,11 @@ export function resolveStartupProjectRegistry(
     if (buildOptions?.preValidatedProjectRegistry !== undefined) {
         const rawPre = buildOptions.preValidatedProjectRegistry
         const filteredPre = filterHttp(rawPre)
-        if (filteredPre !== undefined) envUpdates['PROJECT_REGISTRY'] = JSON.stringify(filteredPre)
+        if (filteredPre !== undefined) {
+            envUpdates['PROJECT_REGISTRY'] = JSON.stringify(filteredPre)
+        } else if (isHttp) {
+            envUpdates['PROJECT_REGISTRY'] = '{}'
+        }
         return {
             projectRegistry: filteredPre,
             cliEnvProjectRegistry: rawPre,
@@ -236,15 +243,23 @@ export function resolveStartupProjectRegistry(
         }
     }
     let cliEnvRegistry: ServerOptions['projectRegistry']
+    const rejectBlankProjectRegistry =
+        resolver.isCliProvided('projectRegistry') ||
+        (resolver.hasConfigFileKey('projectRegistry') &&
+            ((resolver.env ?? process.env)['PROJECT_REGISTRY']?.trim() ?? '') === '')
     const rawProjectRegistry = catchConfig(() => {
         if (hasCliOrEnvReg) {
             cliEnvRegistry = validateProjectRegistryObject(
-                resolver.resolve('projectRegistry', 'PROJECT_REGISTRY')
+                resolver.resolve('projectRegistry', 'PROJECT_REGISTRY'),
+                { rejectBlank: resolver.isCliProvided('projectRegistry') }
             )
             let fileReg: ServerOptions['projectRegistry']
             if (resolver.hasConfigFileKey('projectRegistry')) {
                 try {
-                    fileReg = validateProjectRegistryObject(resolver.getConfigFileValue('projectRegistry'))
+                    fileReg = validateProjectRegistryObject(
+                        resolver.getConfigFileValue('projectRegistry'),
+                        { rejectBlank: true }
+                    )
                 } catch (err) {
                     logger.warning('Ignoring invalid projectRegistry in startup config file', {
                         module: 'ServerOptions',
@@ -256,12 +271,16 @@ export function resolveStartupProjectRegistry(
                 ? mergeLiveAndDiskRegistry(cliEnvRegistry, fileReg)
                 : (cliEnvRegistry ?? fileReg)
         }
-        return validateProjectRegistryObject(resolver.resolve('projectRegistry', 'PROJECT_REGISTRY'))
+        return validateProjectRegistryObject(
+            resolveRawWithWhitespaceEnvGuard(resolver, 'projectRegistry', 'PROJECT_REGISTRY'),
+            { rejectBlank: rejectBlankProjectRegistry }
+        )
     }, undefined)
     const projectRegistry = filterHttp(rawProjectRegistry)
     if (projectRegistry !== undefined) {
         envUpdates['PROJECT_REGISTRY'] = JSON.stringify(projectRegistry)
-    } else if (isHttp && rawProjectRegistry !== undefined) {
+    // [INVARIANT] Persist '{}' when HTTP filtering drops every entry or parsing fails so ambient env/config fallback cannot re-expose projects.
+    } else if (isHttp) {
         envUpdates['PROJECT_REGISTRY'] = '{}'
     }
     return {
@@ -271,35 +290,56 @@ export function resolveStartupProjectRegistry(
     }
 }
 
+const MAX_SERVER_HOST_LENGTH = 255
+const SERVER_HOST_BIDI_RE = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/
+
+function validateServerHostValue(raw: string, label: string): string {
+    if (raw.length > MAX_SERVER_HOST_LENGTH) {
+        throw new Error(
+            `Invalid ${label}: exceeds maximum length of ${String(MAX_SERVER_HOST_LENGTH)} characters.`
+        )
+    }
+    if (PROJECT_KEY_CONTROL_CHAR_RE.test(raw) || SERVER_HOST_BIDI_RE.test(raw)) {
+        throw new Error(`Invalid ${label}: contains control characters.`)
+    }
+    const trimmed = raw.replace(/^ +| +$/g, '')
+    if (trimmed === '') {
+        throw new Error(`Invalid blank ${label}.`)
+    }
+    if (/\s/.test(trimmed)) {
+        throw new Error(`Invalid ${label}: contains whitespace.`)
+    }
+    return trimmed
+}
+
+// [INVARIANT] Precedence: --server-host > MCP_HOST > config serverHost > ambient HOST.
+// Ambient HOST is only consulted on network transports so stdio / --dump-config stays loopback-clean.
 export function resolveServerHostOption(
     resolver: ConfigResolver,
-    catchConfig: CatchConfig
+    catchConfig: CatchConfig,
+    isNetworkTransport = false
 ): string | undefined {
     return catchConfig(() => {
         if (resolver.isCliProvided('serverHost')) {
             const explicitHost = resolver.resolveString('serverHost')
             if (explicitHost !== undefined) {
-                const trimmed = explicitHost.trim()
-                if (trimmed === '') throw new Error('Invalid blank --server-host.')
-                return trimmed
+                return validateServerHostValue(explicitHost, '--server-host')
             }
         }
         const rawMcpHost = (resolver.env ?? process.env)['MCP_HOST']
-        if (rawMcpHost !== undefined && rawMcpHost.trim() !== '') {
-            return rawMcpHost.trim()
-        }
-        const rawHostEnv = (resolver.env ?? process.env)['HOST']
-        if (rawHostEnv !== undefined && rawHostEnv.trim() !== '') {
-            return rawHostEnv.trim()
+        if (rawMcpHost !== undefined && rawMcpHost !== '') {
+            return validateServerHostValue(rawMcpHost, 'MCP_HOST')
         }
         if (resolver.hasConfigFileKey('serverHost')) {
             const configHost = resolver.resolveString('serverHost')
             if (configHost !== undefined) {
-                const trimmed = configHost.trim()
-                if (trimmed === '') {
-                    throw new Error('Invalid blank serverHost in configuration file.')
-                }
-                return trimmed
+                return validateServerHostValue(configHost, 'serverHost in configuration file')
+            }
+        }
+        if (isNetworkTransport) {
+            const rawHostEnv = (resolver.env ?? process.env)['HOST']
+            if (rawHostEnv !== undefined && rawHostEnv !== '' && !/^ +$/.test(rawHostEnv)) {
+                return validateServerHostValue(rawHostEnv, 'HOST')
             }
         }
         return undefined
@@ -339,90 +379,4 @@ export function resolveToolFilterOption(
     }, undefined)
 }
 
-export function resolveOAuthJwksUriOption(resolver: ConfigResolver): string | undefined {
-    if (resolver.isCliProvided('oauthJwksUri')) {
-        const cliVal = resolver.resolveString('oauthJwksUri')
-        if (cliVal !== undefined) {
-            const trimmed = cliVal.trim()
-            if (trimmed === '') throw new Error('Invalid blank --oauth-jwks-uri.')
-            return trimmed
-        }
-    }
-    const rawEnv = (resolver.env ?? process.env)['OAUTH_JWKS_URI']
-    if (rawEnv !== undefined && rawEnv !== '') {
-        const trimmed = rawEnv.trim()
-        if (trimmed === '') {
-            throw new Error('Invalid blank OAUTH_JWKS_URI environment variable.')
-        }
-        return trimmed
-    }
-    if (typeof resolver.hasConfigFileKey === 'function' && resolver.hasConfigFileKey('oauthJwksUri')) {
-        const cfgVal = resolver.resolveString('oauthJwksUri')
-        if (cfgVal !== undefined) {
-            const trimmed = cfgVal.trim()
-            if (trimmed === '') throw new Error('Invalid blank oauthJwksUri in configuration file.')
-            return trimmed
-        }
-    }
-    const fallbackVal = resolver.resolveString('oauthJwksUri', 'OAUTH_JWKS_URI')
-    return fallbackVal !== undefined && fallbackVal.trim() !== '' ? fallbackVal.trim() : undefined
-}
-
-function parseCorsOriginsValue(
-    raw: unknown,
-    label: string,
-    allowEmptyAsEmptyArray: boolean
-): string[] {
-    if (typeof raw === 'string') {
-        if (raw === '' && allowEmptyAsEmptyArray) return []
-        if (raw.trim() === '') {
-            throw new Error(`Invalid ${label}: value cannot be empty or whitespace.`)
-        }
-        const list = raw
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        if (list.length === 0) {
-            throw new Error(`Invalid ${label}: value cannot be empty or whitespace.`)
-        }
-        return list
-    }
-    if (Array.isArray(raw)) {
-        if (raw.length === 0 && allowEmptyAsEmptyArray) return []
-        const list = raw
-            .map((item) => {
-                if (typeof item !== 'string') {
-                    throw new Error(`Invalid ${label}: entries must be strings.`)
-                }
-                return item.trim()
-            })
-            .filter(Boolean)
-        if (list.length === 0) {
-            throw new Error(`Invalid ${label}: value cannot be empty or whitespace.`)
-        }
-        return list
-    }
-    throw new Error(`Invalid ${label}: expected string or string array.`)
-}
-
-export function resolveCorsOriginsOption(resolver: ConfigResolver): string[] | undefined {
-    if (resolver.isCliProvided('corsOrigin')) {
-        const cliVal = resolver.resolve('corsOrigin')
-        if (cliVal !== undefined) return parseCorsOriginsValue(cliVal, '--cors-origin', false)
-    }
-    const rawCorsEnv = (resolver.env ?? process.env)['CORS_ORIGIN']
-    if (rawCorsEnv !== undefined && rawCorsEnv !== '') {
-        return parseCorsOriginsValue(rawCorsEnv, 'CORS_ORIGIN', false)
-    }
-    if (typeof resolver.hasConfigFileKey === 'function' && resolver.hasConfigFileKey('corsOrigin')) {
-        const cfgVal = resolver.resolve('corsOrigin')
-        if (cfgVal !== undefined) {
-            return parseCorsOriginsValue(cfgVal, 'corsOrigin in configuration file', true)
-        }
-    }
-    const rawAmbientEnv = (resolver.env ?? process.env)['MCP_CORS_ORIGIN']
-    if (rawAmbientEnv !== undefined && rawAmbientEnv !== '') {
-        return parseCorsOriginsValue(rawAmbientEnv, 'MCP_CORS_ORIGIN', false)
-    }
-    return undefined
-}
+export { resolveCorsOriginsOption, resolveOAuthJwksUriOption } from './server-options-paths.js'

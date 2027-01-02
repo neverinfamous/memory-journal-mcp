@@ -1,3 +1,8 @@
+/**
+ * [INTENT] Read-only CLI check for journal entries missing workspace/project scoping.
+ * [BOUNDARY] Rejects symlinks via `lstatSync` before opening SQLite readonly; sets `trusted_schema = OFF`.
+ */
+import fs from 'node:fs'
 import Database from 'better-sqlite3'
 import { resolve } from 'node:path'
 
@@ -21,9 +26,31 @@ const ORPHAN_ENTRIES_SQL = `
       )
 `
 
+function stripControlChars(raw) {
+    // eslint-disable-next-line no-control-regex -- strip ANSI/C0/C1 controls before console output
+    return raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '')
+}
+
+function openCheckedDatabase(dbPath) {
+    const dbStat = fs.lstatSync(dbPath, { throwIfNoEntry: false })
+    if (dbStat === undefined || dbStat.isSymbolicLink() || !dbStat.isFile()) {
+        throw new Error('Database path must be an existing regular file (symlinks are not allowed).')
+    }
+    return new Database(dbPath, { readonly: true, fileMustExist: true })
+}
+
 function checkOrphans() {
     const defaultDbPath = resolve(process.cwd(), 'data', 'memory_journal.db')
-    const cliArg = process.argv[2]
+    const rawArgs = process.argv.slice(2)
+    if (rawArgs.length > 1) {
+        console.error('Usage: node scripts/check-orphans.mjs [dbPath]')
+        process.exit(1)
+    }
+    const cliArg = rawArgs[0]
+    if (cliArg !== undefined && cliArg.startsWith('-')) {
+        console.error(`Error: Unknown flag '${stripControlChars(cliArg)}'. Usage: node scripts/check-orphans.mjs [dbPath]`)
+        process.exit(1)
+    }
     if (cliArg !== undefined && cliArg.trim() === '') {
         console.error('Error: Database path argument must not be blank.')
         process.exit(1)
@@ -34,9 +61,9 @@ function checkOrphans() {
     let db
     let rawKey
     try {
-        console.log(`Checking for orphaned entries in: ${dbPath}`)
-        db = new Database(dbPath, { readonly: true, fileMustExist: true })
-        rawKey = process.env['MJ_DB_ENCRYPTION_KEY'] ?? process.env['DB_ENCRYPTION_KEY']
+        console.log(`Checking for orphaned entries in: ${stripControlChars(dbPath)}`)
+        db = openCheckedDatabase(dbPath)
+        rawKey = process.env['MJ_DB_ENCRYPTION_KEY'] || process.env['DB_ENCRYPTION_KEY']
         if (rawKey !== undefined && rawKey !== '') {
             if (rawKey.includes('\0')) {
                 throw new Error('Invalid encryption key: NUL bytes are not allowed')
@@ -85,7 +112,7 @@ function checkOrphans() {
                 msg = msg.split(escaped).join('[REDACTED]')
             }
         }
-        console.error(`\n❌ Error accessing database: ${msg}`)
+        console.error(`\n❌ Error accessing database: ${stripControlChars(msg)}`)
         console.log('Usage: node scripts/check-orphans.mjs [path/to/database.db]')
         process.exitCode = 1
     } finally {

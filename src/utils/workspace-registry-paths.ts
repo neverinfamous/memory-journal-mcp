@@ -1,9 +1,10 @@
 /**
  * [BOUNDARY] Pure in-memory registry path matching helpers.
- * Worker-safe (`node:path` only).
+ * Worker-safe (`node:path` and zero-dependency `./type-guards.js`).
  */
 
 import * as path from 'node:path'
+import { PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 
 export interface RegistryPathEntry {
     path?: string | undefined
@@ -18,6 +19,9 @@ export interface ResolvedPathContext {
 const WIN_DRIVE_PATH_RE = /^[a-zA-Z]:[\\/]/
 
 function getMatchedRootLength(registryPath: string, cwd: string): number {
+    if (registryPath.trim() === '' || cwd.trim() === '') {
+        return -1
+    }
     const regIsWinDrive = WIN_DRIVE_PATH_RE.test(registryPath)
     const cwdIsWinDrive = WIN_DRIVE_PATH_RE.test(cwd)
     if (
@@ -59,10 +63,13 @@ export function findBestMatchingPathEntry(
     targetPath: string,
     registry: Record<string, RegistryPathEntry>
 ): ResolvedPathContext | undefined {
+    if (targetPath.trim() === '') {
+        return undefined
+    }
     let bestMatchLength = -1
     let bestMatch: ResolvedPathContext | undefined = undefined
     for (const key in registry) {
-        if (!Object.hasOwn(registry, key)) continue
+        if (!Object.hasOwn(registry, key) || PROTOTYPE_POLLUTION_KEYS.has(key)) continue
         const entry = registry[key]
         if (entry === undefined) continue
         const entryPath = entry.path

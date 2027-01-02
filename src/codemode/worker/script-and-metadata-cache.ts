@@ -122,12 +122,13 @@ export function formatVmErrorResult(
             `🛠️ AUTONOMOUS HEALING: '${missingIdent}' is not a top-level global — it was passed inside the \`context\` parameter. Reference it as \`context.${missingIdent}\` (or destructure \`const { ${missingIdent} } = context\`).`
         )
     } else if (
-        message.includes('missing ) after argument list') ||
-        message.includes('is not a function') ||
-        message.includes('Invalid or unexpected token') ||
-        message.includes('Unexpected token') ||
-        message.includes('Unexpected identifier') ||
-        message.includes('Cannot use import statement')
+        healingEnabled !== false &&
+        (message.includes('missing ) after argument list') ||
+            message.includes('is not a function') ||
+            message.includes('Invalid or unexpected token') ||
+            message.includes('Unexpected token') ||
+            message.includes('Unexpected identifier') ||
+            message.includes('Cannot use import statement'))
     ) {
         message = boundErrorText(
             `🛠️ AUTONOMOUS HEALING: Syntax error in Code Mode execution (${message}). Code Mode requires valid JavaScript code (e.g., 'return await mj.core.getRecentEntries({ limit: 10 })' or 'return await mj.core.createEntry(...)'), not raw SQL statements or unquoted text.\n\n💡 Tip: When querying the journal, use Code Mode methods like 'return await mj.core.getRecentEntries({ limit: 10 })' or 'return await mj.search.searchEntries({ query: "..." })'. When passing long multi-line strings or markdown with embedded quotes/backticks, pass them safely via the \`context\` parameter and reference them as \`context.myParam\`.`
@@ -182,7 +183,10 @@ export function setCachedRawSandboxScript(rawCode: string, entry: RawSandboxCach
     rawSandboxCache.set(rawCode, entry)
 }
 
-/** Resolve a compiled `vm.Script` or cached validation error for raw Code Mode input. */
+/**
+ * Resolve a compiled `vm.Script` or cached validation error for raw Code Mode input.
+ * [INVARIANT] `rawSandboxCache` is keyed solely by `code`; `prepareFn` must be pure and deterministic across all callers.
+ */
 export function resolveCompiledSandboxEntry(
     code: string,
     prepareFn: (raw: string) => { transformed: string } | { error: string }
@@ -292,6 +296,7 @@ export function resolveWorkerMetadata(msg: WorkerExecuteMetadataMsg): {
     if ('methodList' in msg && msg.methodList !== undefined) {
         cachedMethodList = freezeMethodList(msg.methodList)
     }
+    // [INVARIANT] Check property presence (`in msg`) so explicit `undefined` clears warm-worker caches while omitted keys retain prior metadata.
     if ('schemaList' in msg) {
         cachedSchemaList = freezeSchemaList(msg.schemaList)
     }
@@ -313,19 +318,29 @@ type NestedValidationResult =
     | { ok: false; errorResult: Record<string, unknown> }
 const validatedNestedCodeCache = new Map<string, NestedValidationResult>()
 
-function getNestedValidationCacheKey(codeToExec: string, isQueryOnlyArg: boolean): string {
-    const prefix = isQueryOnlyArg ? '1:' : '0:'
+function getNestedValidationCacheKey(
+    codeToExec: string,
+    isQueryOnlyArg: boolean,
+    healingEnabled: boolean
+): string {
+    const prefix = `${isQueryOnlyArg ? '1' : '0'}:${healingEnabled ? '1' : '0'}:`
     if (codeToExec.length <= DIRECT_NESTED_CACHE_KEY_LIMIT) return `${prefix}${codeToExec}`
     return `${prefix}sha256:${createHash('sha256').update(codeToExec).digest('hex')}`
 }
 
-/** Validate and wrap nested `executeCode` source with bounded LRU+hash memoization. */
+/**
+ * Validate and wrap nested `executeCode` source with bounded LRU+hash memoization.
+ * The cache key partitions on `(isQueryOnlyArg, healingEnabled)` so autonomous-healing
+ * error prefixes never bleed between cached results.
+ * @param healingEnabled - When `true` (default), prefixes blocked-pattern errors with `🛠️ AUTONOMOUS HEALING: `.
+ */
 export function validateAndWrapNestedCode(
     codeToExec: string,
-    isQueryOnlyArg: boolean
+    isQueryOnlyArg: boolean,
+    healingEnabled = true
 ): NestedValidationResult {
     const cacheable = codeToExec.length <= MAX_NESTED_CACHE_SOURCE_CHARS
-    const cacheKey = cacheable ? getNestedValidationCacheKey(codeToExec, isQueryOnlyArg) : ''
+    const cacheKey = cacheable ? getNestedValidationCacheKey(codeToExec, isQueryOnlyArg, healingEnabled) : ''
     if (cacheable) {
         const cached = validatedNestedCodeCache.get(cacheKey)
         if (cached !== undefined) {
@@ -335,22 +350,47 @@ export function validateAndWrapNestedCode(
         }
     }
     const transformedCode = transformAutoReturn(codeToExec)
-    const validation = validateSandboxCode(transformedCode, {
-        ...DEFAULT_SECURITY_CONFIG,
-        maxCodeLength: DEFAULT_SECURITY_CONFIG.maxCodeLength + 32,
-    })
+    const validation = validateSandboxCode(
+        transformedCode,
+        {
+            ...DEFAULT_SECURITY_CONFIG,
+            maxCodeLength: DEFAULT_SECURITY_CONFIG.maxCodeLength + 32,
+        },
+        healingEnabled
+    )
     let outcome: NestedValidationResult
     if (!validation.valid) {
-        outcome = { ok: false, errorResult: { success: false, error: validation.errors.join('; '), code: 'SECURITY_VIOLATION' } }
+        outcome = {
+            ok: false,
+            errorResult: {
+                success: false,
+                error: validation.errors.join('; '),
+                code: 'SECURITY_VIOLATION',
+                category: 'validation',
+                recoverable: false,
+            },
+        }
     } else if (hasUnbalancedClosingDelimiter(validation.strippedCode ?? stripCommentsAndStrings(transformedCode))) {
         outcome = {
             ok: false,
-            errorResult: { success: false, error: 'Security validation failed: unbalanced closing delimiter', code: 'SECURITY_VIOLATION' },
+            errorResult: {
+                success: false,
+                error: 'Security validation failed: unbalanced closing delimiter',
+                code: 'SECURITY_VIOLATION',
+                category: 'validation',
+                recoverable: false,
+            },
         }
     } else if (isQueryOnlyArg && !/^(?:return\s+|await\s+mj\.)/.test(codeToExec.trim())) {
         outcome = {
             ok: false,
-            errorResult: { success: false, error: 'Nested executeCode query could not be executed as a read-only search.', code: 'VALIDATION_ERROR' },
+            errorResult: {
+                success: false,
+                error: 'Nested executeCode query could not be executed as a read-only search.',
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: true,
+            },
         }
     } else {
         outcome = { ok: true, wrapped: `"use strict";\n(async () => {\n${transformedCode}\n})()` }

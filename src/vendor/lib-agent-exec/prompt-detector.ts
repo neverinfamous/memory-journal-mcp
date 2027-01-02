@@ -15,8 +15,9 @@ function hasInquirerPromptLine(text: string): boolean {
   return false;
 }
 
-const PROMPT_PREFILTER_SYMBOLS_RE = /(?:(?:[:>?#$%›»\]]|\((?:pdb|gdb|lldb|cmd)\))[ \t]*(?:\r?\n|$)|(?:^|\n)[ \t]*[?✔]|(?:^|\n)[ \t]*(?:(?:~|\/[^/\r\n]*)[ \t]*)?\.\.\.[ \t]*(?:\r?\n|$)|[:?\]][ \t]*\(|…|\d+%\))/;
-const PROMPT_PREFILTER_WORDS_RE = /(?:enter|press|hit|type|choose|select|provide|input|password|passphrase|username|login|email|token|y\/n|yes|no|editor|vi|nano|vim|emacs|notepad|code|wait|continue|abort|quit|exit|override|overwrite|replace|sure|accept|proceed|would you like to|shall we|\b[yn]\b)/;
+// [INVARIANT]: Every pattern in `PROMPT_PATTERNS_DEFAULT_RE` / `PROMPT_PATTERNS_MULTILINE_RE` (and Inquirer prompts) must match `PROMPT_PREFILTER_SYMBOLS_RE` or `PROMPT_PREFILTER_WORDS_RE`, or `checkPrompt()` short-circuits before testing it.
+const PROMPT_PREFILTER_SYMBOLS_RE = /(?:(?:[:>?#$%›»\]]|\((?:pdb|gdb|lldb|cmd)\))[ \t]*(?:\r?\n|$)|(?:^|\n)[ \t]*[?✔]|(?:^|\n)[ \t]*(?:(?:~|\/[^/\r\n]*)[ \t]*)?\.\.\.[ \t]*(?:\r?\n|$)|[:?\]][ \t]*\(|…|\d+%\)|\[[ynsal](?:es|o|ll)?\])/;
+const PROMPT_PREFILTER_WORDS_RE = /(?:enter|press|hit|type|choose|select|provide|input|password|passphrase|username|login|email|token|y\/n|yes|no|editor|vi|nano|vim|emacs|notepad|code|wait|continue|abort|quit|exit|override|overwrite|replace|sure|accept|proceed|would you like to|shall we|do you want to|pick an option|\b[yn]\b)/;
 
 const PROMPT_PATTERNS_DEFAULT_RE = new RegExp([
   // Structured Prompts
@@ -117,10 +118,10 @@ function extractLastThreeNonEmptyLines(clean: string): string {
   return sliceStart < sliceEnd ? clean.slice(sliceStart, sliceEnd) : '';
 }
 
-const INQUIRER_Q_RE = /(?:^|[\r\n])[ \t]*\?[ \t]/;
-// [INTENT]: On Windows non-UTF8 consoles, CLI progress spinners (e.g. pnpm v12 lockfile verification)
-// render as `? Verifying lockfile against supply-chain policies (0/316 entries)...` (often with CRLF or `\r` frames) and can pause > 2s.
-const NON_INTERACTIVE_SPINNER_LINE_RE = /^[ \t]*\?[ \t]+(?:verifying|resolving|downloading|fetching|installing|updating|loading|checking|building|compiling|linking|extracting|preparing|scanning|analyzing|syncing|connecting|migrating)\b[^\r\n?[\]]*(?:…|\.\.\.)[ \t]*$/;
+const INQUIRER_Q_RE = /(?:^|[\r\n])[ \t]*[?✔][ \t]/;
+// [INTENT]: On Windows consoles, CLI progress spinners (e.g. pnpm v12 lockfile verification)
+// render as `? Verifying lockfile...` or UTF-8 `✔ Building...` (often with CRLF or `\r` frames) and can pause > 2s.
+const NON_INTERACTIVE_SPINNER_LINE_RE = /^[ \t]*[?✔][ \t]+(?:verifying|resolving|downloading|fetching|installing|updating|loading|checking|building|compiling|linking|extracting|preparing|scanning|analyzing|syncing|connecting|migrating)\b[^\r\n?[\]]*(?:…|\.\.\.)[ \t]*$/;
 const SPINNER_INTERACTIVE_CHOICE_RE = /\(\s*(?:yes|y)\s*\/\s*(?:no|n)\s*\)/;
 
 function isNonInteractiveSpinnerFrame(frame: string): boolean {
@@ -155,7 +156,7 @@ function stripSpinnerFramesInLine(line: string): string | null {
 }
 
 function stripNonInteractiveSpinnerLines(text: string): string {
-  if (!text.includes('?') || (!text.includes('...') && !text.includes('…'))) return text;
+  if ((!text.includes('?') && !text.includes('✔')) || (!text.includes('...') && !text.includes('…'))) return text;
   if (!INQUIRER_Q_RE.test(text)) return text;
   const lines = text.split('\n');
   let kept: string[] | null = null;

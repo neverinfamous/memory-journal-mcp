@@ -44,9 +44,15 @@ describe('AliasManager', () => {
 
     it('prevents duplicate aliases', () => {
         aliasMgr.addAlias('alex', 'alexander')
-        expect(() => {
+        let thrown: unknown
+        try {
             aliasMgr.addAlias('alex', 'other')
-        }).toThrow(/already exists/)
+        } catch (err) {
+            thrown = err
+        }
+        expect(thrown).toBeInstanceOf(Error)
+        expect((thrown as { message?: string }).message).toMatch(/already exists/)
+        expect(thrown).toMatchObject({ code: 'CONFLICT', category: 'conflict' })
     })
 
     it('allows multiple aliases to same canonical', () => {

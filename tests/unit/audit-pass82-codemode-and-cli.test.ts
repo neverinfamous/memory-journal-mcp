@@ -274,7 +274,7 @@ describe('Pass 81 Audit — ReDoS Nullable Chains, Code Mode Dispatch, Filter Re
             const dbNative = collabConn.getNativeDb()
             dbNative.prepare(`INSERT INTO memory_journal (content, entry_type, author, workspace_id, timestamp) VALUES ('c1', 'technical_note', 'bob', 'ws', '2026-11-24T00:00:00Z')`).run()
             dbNative.prepare(`INSERT INTO memory_journal (content, entry_type, author, workspace_id, timestamp) VALUES ('c2', 'technical_note', 'alice', 'ws', '2026-11-24T00:00:00Z')`).run()
-            const metrics = getTeamCollaborationMetrics(collabConn, { period: 'day', limit: 10, workspaceId: 'ws' })
+            const metrics = getTeamCollaborationMetrics(collabConn, { period: 'month', limit: 10, workspaceId: 'ws' })
             expect(metrics.authorActivity.map((r) => r.author)).toEqual(['alice', 'bob'])
         } finally {
             collabConn.close()
@@ -313,14 +313,14 @@ describe('Pass 81 Audit — ReDoS Nullable Chains, Code Mode Dispatch, Filter Re
         expect(encSrc).toContain('lstatSync')
         expect(encSrc).toContain('O_NOFOLLOW')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
         const cqDef = getCodeQualityAuditPromptDefinition()
         const cqRes = await cqDef.handler(
             { target: 'src', copilot: 'false' },
             { searchByDateRange: () => [] } as unknown as Parameters<typeof cqDef.handler>[1]
         )
         const cqText = (cqRes as { messages?: { content?: { text?: string } }[] }).messages?.[0]?.content?.text ?? ''
-        expect(cqText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
     })
 })

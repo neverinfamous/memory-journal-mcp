@@ -107,7 +107,7 @@ export interface SqlRecordBindIndex {
     unconsumedEntries(consumedIds: ReadonlySet<number>): { snakeCol: string; value: unknown }[]
 }
 
-const COLUMN_SYNONYMS: Record<string, readonly string[]> = createNullProtoRecord<readonly string[]>({
+const COLUMN_SYNONYMS = createNullProtoRecord<readonly string[]>({
     id: ['id', 'entry_id'],
     entry_id: ['entry_id', 'id'],
     project_number: ['project_number', 'project_id'],

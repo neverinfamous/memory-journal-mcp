@@ -54,9 +54,9 @@ export function applyStandardFixes2(file, fixedContent) {
       '| Check               | Expected                                                             |',
       '| ------------------- | -------------------------------------------------------------------- |',
       '| Instruction levels  | `essential` (~1.4K) < `detailed` (~3.7K) < `full` (~7.0K tokens) via `--instruction-level` |',
-      '| Tool annotations    | 115 tools, all with `annotations`                                    |',
+      '| Tool annotations    | 117 tools, all with `annotations`                                    |',
       '| Filter instructions | Output confirms correct filtering of config sections                 |',
-      '| Prompts API         | Successfully fetches and parses all 31 prompts                       |',
+      '| Prompts API         | Successfully fetches and parses all registered prompts               |',
       '| Progress            | Both native and code-mode progress APIs successfully complete        |',
       '| Team DB Fallback    | Graceful rejection when TEAM_DB_PATH is missing                      |',
       '| Subscriptions       | Subscriptions are authorized via scope checks and emit notifications upon mutation |',
@@ -83,7 +83,7 @@ export function applyStandardFixes2(file, fixedContent) {
       '- `memory://health` shows DB stats, vector index health, and `teamDatabase` block.',
       '- `memory://briefing` returns complete `text/markdown` table with expected context (respecting `BRIEFING_*` flags), while `memory://rules` and `memory://skills` serve rules/skills metadata.',
       '- Server instructions length respects `--instruction-level`: `essential` (~1.4K tokens) < `detailed` (~3.7K) < `full` (~7.0K).',
-      '- 115 tools total registered and annotated correctly.',
+      '- 117 tools total registered and annotated correctly.',
       '- `get_statistics` returns all 4 enhanced analytics metrics (`decisionDensity`, `relationshipComplexity`, `activityTrend`, `causalMetrics`).',
       '- `memory://github/status` returns compact JSON with CI, issues, PRs, Kanban summary, and milestones.',
       '- Verified that active composite and partial performance indexes exist (`idx_memory_journal_recent`, `idx_memory_journal_ws_active_recent`, `idx_memory_journal_type_timestamp`, etc.) and legacy shadowed indexes remain pruned.',
@@ -168,11 +168,11 @@ export function applyStandardFixes2(file, fixedContent) {
       '',
       '## Step 2: Dynamic Configuration Update & Validation',
       '',
-      '1. Call `update_configuration` directly with `{ use_test_db: true, briefing_graph: false, tool_filter: "full,-admin", briefing_entries: 5 }`.',
+      '1. Call `update_configuration` directly with `{ use_test_db: true, briefing_graph: false, briefing_insights: false, tool_filter: "full,-admin", briefing_entries: 5 }`.',
       '',
       '**Expected Result**:',
       '- `success: true`',
-      '- `updated` contains `tool_filter`, `briefing_entries`, and `briefing_graph`.',
+      '- `updated` contains `tool_filter`, `briefing_entries`, `briefing_graph`, and `briefing_insights`.',
       '- The server emits `notifications/resources/updated` for `memory://briefing` and `notifications/tools/list_changed` / `notifications/resources/list_changed`.',
       '',
       '2. Validate strict Zod & boundary rejections on `update_configuration`:',
@@ -187,7 +187,7 @@ export function applyStandardFixes2(file, fixedContent) {
       '1. Read `memory://briefing` again:',
       '   - `Latest:` shows up to 5 entries (`briefing_entries: 5`), and graph pivots (`↔N` entry degrees, `Unlinked (14d)`, `Active threads`, `Decision conflicts`, `Stale anchors`) are omitted in favor of the legacy `Graph` row (`briefing_graph: false`).',
       '2. Read `memory://health` (and re-inspect `tools/list` where supported):',
-      '   - Confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 98` out of `115`, since `update_configuration` stays always enabled).',
+      '   - Confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 99` out of `117`, since `update_configuration` stays always enabled).',
       '3. Call an excluded `-admin` tool directly (e.g. `list_projects({ use_test_db: true })`):',
       '   - Fails with `TOOL_DISABLED` (`Tool \'list_projects\' is disabled by the active --tool-filter configuration.`).',
       '',
@@ -198,8 +198,8 @@ export function applyStandardFixes2(file, fixedContent) {
       '',
       '## Step 5: Restore Baseline Configuration',
       '',
-      '1. Restore the live server back to baseline by calling `update_configuration({ use_test_db: true, briefing_graph: true, tool_filter: "full", briefing_entries: 10 })`.',
-      '2. Read `memory://health` (`toolFilter.filterString === "full"`, `enabledCount: 115`) and `memory://briefing` (10 entries, graph pivots active), and call `list_projects({ use_test_db: true })` to confirm `-admin` tools are re-enabled.',
+      '1. Restore the live server back to baseline by calling `update_configuration({ use_test_db: true, briefing_graph: true, briefing_insights: true, tool_filter: "full", briefing_entries: 10 })`.',
+      '2. Read `memory://health` (`toolFilter.filterString === "full"`, `enabledCount: 117`) and `memory://briefing` (10 entries, graph pivots active), and call `list_projects({ use_test_db: true })` to confirm `-admin` tools are re-enabled.',
       '',
       '---',
       '',
@@ -207,11 +207,11 @@ export function applyStandardFixes2(file, fixedContent) {
       '',
       '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
       '',
-      '- `update_configuration` applies `tool_filter`, `briefing_entries`, and `briefing_graph` dynamically and rejects invalid/out-of-range inputs with `VALIDATION_ERROR`',
+      '- `update_configuration` applies `tool_filter`, `briefing_entries`, `briefing_graph`, and `briefing_insights` dynamically and rejects invalid/out-of-range inputs with `VALIDATION_ERROR`',
       '- `memory://briefing` reflects `briefing_entries: 5` and legacy `Graph` row when `briefing_graph: false`',
-      '- `memory://health` confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 98`) and excluded admin tools fail with `TOOL_DISABLED`',
+      '- `memory://health` confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 99`) and excluded admin tools fail with `TOOL_DISABLED`',
       '- Disk persistence and file-watcher hot-reload verified safely (via isolated temp `--config` or `tests/unit/config-and-project-tools.test.ts` + `tests/e2e/config-parsing.spec.ts`, without touching host config files)',
-      '- Baseline configuration (`tool_filter: "full"`, `briefing_graph: true`, `briefing_entries: 10`) restored and verified via `memory://health` (`enabledCount: 115`)'
+      '- Baseline configuration (`tool_filter: "full"`, `briefing_graph: true`, `briefing_insights: true`, `briefing_entries: 10`) restored and verified via `memory://health` (`enabledCount: 117`)'
     ].join('\n');
     fixedContent = fixedContent.replace(/## Verification Requirements[\s\S]*$/, body);
   }
@@ -323,16 +323,16 @@ export function applyStandardFixes2(file, fixedContent) {
       );
     }
     fixedContent = fixedContent.replace(
-      /\| Date range \+ tags\s*\| `search_by_date_range\(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", tags: \["test"\]\)`\s*\| Only entries with "test" tag in date range\s*\|/,
-      '| Date range + tags     | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", tags: ["testing"])`      | Only entries with "testing" tag in date range (S6, S9)                                                                                                                                        |'
+      /\| Date range \+ tags\s*\| `search_by_date_range\(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "202[67]-12-31", tags: \["test"\]\)`\s*\| Only entries with "test" tag in date range\s*\|/,
+      '| Date range + tags     | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2027-12-31", tags: ["testing"])`      | Only entries with "testing" tag in date range (S6, S9)                                                                                                                                        |'
     );
     fixedContent = fixedContent.replace(
       /\| Default no overhead\s*\| `search_entries\(workspace_id: "test-ws", query: "architecture"\)`\s*\| No `importanceScore` field present on entries \(default `sort_by: 'timestamp'`\)\s*\|/,
-      '| Default no overhead   | `get_recent_entries(workspace_id: "test-ws", limit: 5)` / `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31")` | No `importanceScore` field present on entries (default `sort_by: \'timestamp\'`; `search_entries` always attaches `importanceScore`)                                                        |'
+      '| Default no overhead   | `get_recent_entries(workspace_id: "test-ws", limit: 5)` / `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2027-12-31")` | No `importanceScore` field present on entries (default `sort_by: \'timestamp\'`; `search_entries` always attaches `importanceScore`)                                                        |'
     );
     fixedContent = fixedContent.replace(
       /^- `search_entries` with `mode: 'auto'` correctly identifies conversational prompts and bridges keyword \+ semantic via Reciprocal Rank Fusion$/m,
-      "- `search_entries` with `mode: 'auto'` routes questions to `semantic (auto)` and 3+ word multi-term queries to `hybrid (auto)` via Reciprocal Rank Fusion"
+      "- `search_entries` with `mode: 'auto'` routes questions and 3+ word multi-term queries to `hybrid (auto)` via Reciprocal Rank Fusion"
     );
     fixedContent = fixedContent.replace(
       /^- Default `sort_by` \(timestamp\) produces zero overhead — no `importanceScore` field present$/m,
@@ -350,6 +350,11 @@ export function applyStandardFixes2(file, fixedContent) {
       /^- `search_entries` supports `compact`, `max_content_chars`(?:, `max_content_bytes`)? \(`truncated` \/ `contentLength`\), and `include_neighbors` \(tenant-isolated 1-hop summaries\)$/m,
       '- `search_entries` supports `compact`, `max_content_chars`, `max_content_bytes` (`truncated` / `contentLength`), and `include_neighbors` (tenant-isolated 1-hop summaries)'
     );
+    fixedContent = fixedContent.replace(
+      /\(case-insensitive, backslash-normalized prefix match\)/g,
+      '(case-sensitive BINARY, backslash-normalized prefix match)'
+    );
+    fixedContent = fixedContent.replace(/end_date: "2026-12-31"/g, 'end_date: "2027-12-31"');
   }
   if (file === 'test-core-search-fts.md') {
     const searchFtsBody = [
@@ -357,7 +362,7 @@ export function applyStandardFixes2(file, fixedContent) {
       '',
       '> [!NOTE]',
       '> - **Test DB & Seed Isolation**: Pass `use_test_db: true` on EVERY live Direct MCP call (`search_entries`, `search_by_date_range`, `get_recent_entries`, `list_tags`) so production/team DBs remain untouched and `S1–S17` + baseline `18` tags in `"test-ws"` stay intact.',
-      '> - **Cross-DB Team Merging**: When `projectRegistry` is active, pass `project_number: 999` alongside `workspace_id: "test-ws"` on `search_entries` / `search_by_date_range` (and `limit: 50` on `"test"` / `"auth*"`) so accumulated personal runs do not crowd out `source: \'team\'` hits or `alsoInTeam` on mirrored S11.',
+      '> - **Cross-DB Team Merging**: When `projectRegistry` is active, pass `project_number: 999` alongside `workspace_id: "test-ws"` on `search_entries` / `search_by_date_range` (and `limit: 200` on `"test"` / `limit: 50` on `"auth*"`) so accumulated personal runs do not crowd out `source: \'team\'` hits or `alsoInTeam` on mirrored S11.',
       '> - **Client / `PreToolUse` Pre-Validation**: Verify omitted/blank/`"*"` `workspace_id` and non-matching JSON schema types blocked before transport via `tests/e2e/zod-sweep.spec.ts`, `tests/e2e/numeric-coercion.spec.ts`, `tests/e2e/stdio-transport.spec.ts`, `tests/e2e/errors-extended.spec.ts`, `tests/e2e/boundary.spec.ts`, `tests/e2e/payloads-search.spec.ts`, `tests/handlers/search-tool-handlers.test.ts`, and `tests/handlers/search-fts-validation.test.ts`.',
       '',
       '| Test                            | Command/Action                                                                                                     | Expected Result                                                                                                                                                                                 |',
@@ -376,8 +381,8 @@ export function applyStandardFixes2(file, fixedContent) {
       '| Hybrid auto-mode                | `search_entries(workspace_id: "test-ws", query: "performance architecture fix")`                                   | Auto-mode 3+ word non-question query triggers `hybrid (auto)` RRF bridging FTS+Vector, returning S14/S7                                                                                         |',
       '| Forced semantic mode            | `search_entries(workspace_id: "test-ws", query: "improving performance", mode: "semantic")`                        | Bypasses FTS5, running `searchMode: "semantic"` pure vector similarity, returning S7/S10                                                                                                        |',
       '| Date range                      | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-01-31")`                  | Returns `{ success: true, entries: [...] }` array (`count: 0` when seed fixtures are outside Jan 2026)                                                                                          |',
-      '| Cross-DB search                 | `search_entries(workspace_id: "test-ws", project_number: 999, query: "test", limit: 50)`                           | Results merge `source: \'personal\'` + `source: \'team\'` entries (and `alsoInTeam` on mirrored S11 via `query: "architecture", limit: 50`)                                                      |',
-      '| Cross-DB date                   | `search_by_date_range(workspace_id: "test-ws", project_number: 999, start_date: "2026-01-01", end_date: "2026-12-31")` | Results merge `source: \'personal\'` + `source: \'team\'` entries (with `alsoInTeam` on mirrored S11)                                                                                            |',
+      '| Cross-DB search                 | `search_entries(workspace_id: "test-ws", project_number: 999, query: "test", limit: 200)`                          | Results merge `source: \'personal\'` + `source: \'team\'` entries (and `alsoInTeam` on mirrored S11 via `query: "architecture", limit: 50`)                                                      |',
+      '| Cross-DB date                   | `search_by_date_range(workspace_id: "test-ws", project_number: 999, start_date: "2026-01-01", end_date: "2027-12-31")` | Results merge `source: \'personal\'` + `source: \'team\'` entries (with `alsoInTeam` on mirrored S11)                                                                                            |',
       '| Invalid date fmt                | `search_by_date_range(workspace_id: "test-ws", start_date: "Jan 1", end_date: "Jan 31")`                           | Structured error: `{ success: false, code: "VALIDATION_ERROR", error: "..." }` with `YYYY-MM-DD` hint                                                                                          |',
       '',
       '### Strict Schema & Boundary Validation',
@@ -385,7 +390,7 @@ export function applyStandardFixes2(file, fixedContent) {
       '| Test                              | Command/Action                                                                                                     | Expected Result                                                                                                                                                                                 |',
       '| --------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |',
       '| Blank / strict workspace & keys   | `search_entries` & `search_by_date_range` with `workspace_id: "   "` / `""`, `unknown_key_xyz: 123` (`SearchEntriesSchema` / `SearchByDateRangeSchema` via Vitest/E2E if blocked pre-transport) | Fails closed with structured `VALIDATION_ERROR` (`StrictWorkspaceIdSchema` / `.strict()`) instead of silent CWD/default fallback                                                                |',
-      '| Empty / whitespace / semantic req | `search_entries({})`, `search_entries(query: "   ")`, `search_entries(query: "", mode: "semantic")`, `search_by_date_range({})` | Structured `VALIDATION_ERROR` (query/filter required, semantic requires query, `start_date`/`end_date` required healing hint)                                                                   |',
+      '| Empty / whitespace / semantic req | `search_entries(query: "   ")`, `search_entries(query: "", mode: "semantic")`, `search_by_date_range({})` | Structured `VALIDATION_ERROR` (whitespace query rejected, semantic requires query, `start_date`/`end_date` required healing hint; `search_entries({})` fails closed requiring a query or filter with `get_recent_entries` healing hint) |',
       '| Bounds & enums                    | `search_entries` with `query` > 250 chars, `limit: 0` / `501` / `"abc"`, `project_number: 0` / `"abc"`, `fts_weight: 101`, invalid `mode`/`sort_by`/`entry_type`/`pr_status`, `cursor: "bad-cursor"`; `search_by_date_range` with `limit: 501`/`"abc"`, `sort_by: "blended"`, `start_date: "2026-02-30"`, inverted dates | Every invalid call returns structured `VALIDATION_ERROR` (never raw `-32602`; non-string JSON schema mismatches like `query: 123` verified in `tests/e2e/stdio-transport.spec.ts`)              |',
       '',
       '---',
@@ -402,6 +407,33 @@ export function applyStandardFixes2(file, fixedContent) {
       '- Strict mode (`.strict()`), `StrictWorkspaceIdSchema`, numeric bounds, enum checks, calendar date validation, and cursor validation reject invalid inputs with structured `VALIDATION_ERROR` (never raw `-32602`).',
     ].join('\n');
     fixedContent = fixedContent.replace(/## Phase 3: Text Search[\s\S]*$/, searchFtsBody);
+  }
+  if (file === 'test-errors-boundaries.md') {
+    fixedContent = fixedContent
+      .replace(
+        /\| Boolean where string\s*\|\s*`create_entry\(workspace_id: "test-ws", content: true\)`\s*\|\s*⚠️ SDK coerces to string `"true"` — accepted \(expected SDK behavior\)\s*\|/,
+        '| Boolean where string  | `create_entry(workspace_id: "test-ws", content: true)`              | `VALIDATION_ERROR`: structured, not raw `-32602`                     |'
+      )
+      .replace(
+        /\| Array where string\s*\|\s*`create_entry\(workspace_id: "test-ws", content: \["array"\]\)`\s*\|\s*⚠️ SDK coerces to `'?\["array"\]'?` — accepted \(expected SDK behavior\)\s*\|/,
+        '| Array where string    | `create_entry(workspace_id: "test-ws", content: ["array"])`         | `VALIDATION_ERROR`: structured, not raw `-32602`                     |'
+      )
+      .replace(
+        '| Empty search | `search_entries` (no arguments) | `VALIDATION_ERROR`: query required |',
+        '| Empty search | `search_entries` (no arguments) | `VALIDATION_ERROR`: requires either a query string or at least one filter (e.g. `workspace_id: "test-ws"` succeeds with defaults `limit: 10`; `limit: 0` returns `VALIDATION_ERROR`) |'
+      )
+      .replace(
+        '| Empty search | `search_entries` (no arguments) | Succeeds with defaults (`limit: 10`, `query` optional; test `VALIDATION_ERROR` via `limit: 0` or `query` > 250 chars) |',
+        '| Empty search | `search_entries` (no arguments) | `VALIDATION_ERROR`: requires either a query string or at least one filter (e.g. `workspace_id: "test-ws"` succeeds with defaults `limit: 10`; `limit: 0` returns `VALIDATION_ERROR`) |'
+      )
+      .replace(
+        '| Empty update | `update_entry` (no arguments) | `VALIDATION_ERROR`: id required |',
+        '| Empty update | `update_entry` (no arguments) | `VALIDATION_ERROR`: entry_id required |'
+      )
+      .replace(
+        '| Empty delete | `delete_entry` (no arguments) | `VALIDATION_ERROR`: id required |',
+        '| Empty delete | `delete_entry` (no arguments) | `VALIDATION_ERROR`: entry_id required |'
+      );
   }
   return fixedContent;
 }

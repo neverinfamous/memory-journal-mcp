@@ -19,13 +19,13 @@ export const Migration005AddEntryRevisions: Migration = {
 
             CREATE INDEX IF NOT EXISTS idx_entry_revisions_entry_id ON entry_revisions(entry_id, revision_number DESC);
 
-            -- Composite covering index for getRecentEntries (WHERE deleted_at IS NULL ORDER BY timestamp DESC, id DESC)
+            -- Composite index for active entries ordered by timestamp (used by unscoped timestamp-sorted queries)
             CREATE INDEX IF NOT EXISTS idx_memory_journal_recent ON memory_journal(deleted_at, timestamp DESC, id DESC);
 
             -- Partial index on active entries to speed up timestamp queries without indexing deleted rows
             CREATE INDEX IF NOT EXISTS idx_memory_journal_active_timestamp ON memory_journal(timestamp DESC) WHERE deleted_at IS NULL;
 
-            -- Partial covering index for the most common query pattern (active & non-archived sorted by timestamp)
+            -- Partial composite index for the most common query pattern (active & non-archived sorted by timestamp)
             CREATE INDEX IF NOT EXISTS idx_memory_journal_active_recent ON memory_journal(timestamp DESC, id DESC) WHERE deleted_at IS NULL AND is_archived = 0;
 
             -- Composite partial index for entry type searches sorted/grouped by timestamp

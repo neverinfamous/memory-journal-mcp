@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 import { fileURLToPath } from 'url'
@@ -115,5 +115,67 @@ describe('logAgentIssue Environment Filtering', () => {
 
         const finalSize = getLogSize()
         expect(finalSize).toBe(initialSize)
+    })
+
+    it('should chmod 0o600 before writeFile on non-win32 when log mode is loose', async () => {
+        delete process.env['NODE_ENV']
+        delete process.env['VITEST']
+        delete process.env['VITEST_WORKER_ID']
+        delete process.env['PLAYWRIGHT_TEST']
+        delete process.env['E2E_TEST']
+        delete process.env['DISABLE_ISSUE_LOGGING']
+
+        const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')
+        Object.defineProperty(process, 'platform', { value: 'linux', configurable: true })
+
+        const callOrder: string[] = []
+        const mockStat = {
+            isSymbolicLink: () => false,
+            isFile: () => true,
+            size: 100n,
+            dev: 1n,
+            ino: 2n,
+            mode: 0o100644n,
+        }
+        const mockHandle = {
+            stat: vi.fn(async () => mockStat),
+            chmod: vi.fn(async (mode: number) => {
+                callOrder.push(`chmod:${String(mode)}`)
+            }),
+            writeFile: vi.fn(async () => {
+                callOrder.push('writeFile')
+            }),
+            close: vi.fn(async () => undefined),
+        }
+
+        vi.resetModules()
+        vi.doMock('node:fs/promises', async (importOriginal) => {
+            const actual = await importOriginal<typeof import('node:fs/promises')>()
+            return {
+                ...actual,
+                mkdir: vi.fn(async () => undefined),
+                lstat: vi.fn(async () => mockStat),
+                open: vi.fn(async () => mockHandle),
+            }
+        })
+
+        try {
+            const isolatedLogger = await import('../../src/utils/issue-logger.js')
+            isolatedLogger.logAgentIssue({
+                source: 'MCP',
+                action: 'chmod_order_test',
+                input: {},
+                error: 'test',
+            })
+            await isolatedLogger.flushAgentIssues()
+            expect(callOrder).toEqual(['chmod:384', 'writeFile'])
+        } finally {
+            vi.doUnmock('node:fs/promises')
+            vi.resetModules()
+            vi.restoreAllMocks()
+            if (originalPlatform) {
+                Object.defineProperty(process, 'platform', originalPlatform)
+            }
+        }
     })
 })

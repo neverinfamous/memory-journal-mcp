@@ -1,13 +1,61 @@
 import { z } from 'zod'
 import { PROJECT_KEY_CONTROL_CHAR_RE } from '../../../../utils/project-registry-guards.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
+import { isRecord } from '../../../../utils/type-guards.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { relaxedNumber } from '../../schemas.js'
 
-const AuditMatchersSchemaMcp = z.record(
-    z.string().max(64),
-    z.array(z.string().max(512)).max(32)
-)
+const FORBIDDEN_RAW_MATCHER_KEY_LIST = ['__proto__', 'constructor', 'prototype'] as const
+
+/**
+ * [INVARIANT] Inspect raw `audit_matchers` keys before Zod v4 `z.record()` silently drops own `'__proto__'`.
+ */
+export function findForbiddenRawAuditMatcherKey(params: unknown): string | undefined {
+    if (!isRecord(params)) return undefined
+    const rawMatchers = params['audit_matchers']
+    if (!isRecord(rawMatchers)) return undefined
+    for (const key of FORBIDDEN_RAW_MATCHER_KEY_LIST) {
+        if (Object.hasOwn(rawMatchers, key)) return key
+    }
+    return undefined
+}
+
+/**
+ * [INTENT] Empty `{}` is intentionally deferred to handler-side `validateOptionalAuditMatchers`
+ * so both empty and invalid matchers return structured recoverable `VALIDATION_ERROR` responses.
+ * [INVARIANT] Bounded `<= 32` own-key cap runs in `AuditMatchersSchemaMcp` preprocess *before*
+ * Zod v4 `z.record()` clones/validates arbitrary entries.
+ */
+const MAX_AUDIT_MATCHERS_KEYS = 32
+const AuditMatchersRecordSchemaMcp = z
+    .record(z.string().max(64), z.array(z.string().max(512)).max(32))
+    .refine(
+        (obj) => Object.keys(obj).length <= MAX_AUDIT_MATCHERS_KEYS,
+        { error: 'audit_matchers must contain at most 32 entries.' }
+    )
+
+/**
+ * [INVARIANT] Reject own `__proto__`/`constructor`/`prototype` keys and oversized maps before
+ * Zod v4 `z.record()` silently strips `'__proto__'` or clones excess keys during pre-handler validation.
+ */
+const AuditMatchersSchemaMcp = z.preprocess((val: unknown) => {
+    if (isRecord(val)) {
+        for (const key of FORBIDDEN_RAW_MATCHER_KEY_LIST) {
+            if (Object.hasOwn(val, key)) {
+                return `Forbidden audit_matchers key: '${key}'`
+            }
+        }
+        let keyCount = 0
+        for (const key in val) {
+            if (!Object.hasOwn(val, key)) continue
+            keyCount++
+            if (keyCount > MAX_AUDIT_MATCHERS_KEYS) {
+                return 'audit_matchers must contain at most 32 entries.'
+            }
+        }
+    }
+    return val
+}, AuditMatchersRecordSchemaMcp)
 
 export const RegisterProjectSchemaMcp = z
     .object({
@@ -42,9 +90,10 @@ export const UpdateProjectSchemaMcp = z
         audit_profile: z
             .array(z.string().max(64))
             .max(32)
+            .nullable()
             .optional()
             .describe(
-                'Optional supplementary/domain audit slugs (1..32 lowercase slugs matching /^[a-z][a-z0-9-]{1,63}$/). When omitted, existing audit_profile is preserved.'
+                'Optional supplementary/domain audit slugs (1..32 lowercase slugs matching /^[a-z][a-z0-9-]{1,63}$/). Omit to preserve existing audit_profile; pass null to clear back to default.'
             ),
         audit_matchers: AuditMatchersSchemaMcp.nullable()
             .optional()
@@ -60,43 +109,43 @@ export const DeleteProjectSchemaMcp = z
     })
     .strict()
 
+const PROJECT_NAME_ALIAS_KEYS = [
+    'project_name',
+    'project',
+    'repo',
+    'repo_name',
+    'workspace_id',
+    'workspaceId',
+    'workspace',
+] as const
+
+const PROJECT_ALIAS_CLEANUP_KEYS = [...PROJECT_NAME_ALIAS_KEYS, 'id'] as const
+
+function resolveProjectNameAlias(obj: Record<string, unknown>): string | undefined {
+    for (const key of PROJECT_NAME_ALIAS_KEYS) {
+        if (Object.hasOwn(obj, key) && typeof obj[key] === 'string') return obj[key]
+    }
+    for (const key of ['project_number', 'id'] as const) {
+        const val = Object.hasOwn(obj, key) ? obj[key] : undefined
+        if (typeof val === 'string' || typeof val === 'number') return String(val)
+    }
+    return undefined
+}
+
 export const GetProjectSchemaMcp = z.preprocess(
     (val: unknown) => {
         if (getRequestContext()?.agentHealing === false) return val
-        if (typeof val === 'object' && val !== null) {
+        if (isRecord(val)) {
             if (
-                !Array.isArray(val) &&
                 typeof Reflect.get(val, 'name') === 'string' &&
-                !Object.hasOwn(val, 'project_name') &&
-                !Object.hasOwn(val, 'project') &&
-                !Object.hasOwn(val, 'repo') &&
-                !Object.hasOwn(val, 'repo_name') &&
-                !Object.hasOwn(val, 'id')
+                !PROJECT_ALIAS_CLEANUP_KEYS.some((key) => Object.hasOwn(val, key))
             ) {
                 return val
             }
             const obj: Record<string, unknown> = { ...val }
             if (obj['name'] === undefined) {
-                if ('project_name' in obj && typeof obj['project_name'] === 'string') {
-                    obj['name'] = obj['project_name']
-                } else if ('project' in obj && typeof obj['project'] === 'string') {
-                    obj['name'] = obj['project']
-                } else if ('repo' in obj && typeof obj['repo'] === 'string') {
-                    obj['name'] = obj['repo']
-                } else if ('repo_name' in obj && typeof obj['repo_name'] === 'string') {
-                    obj['name'] = obj['repo_name']
-                } else if (
-                    'project_number' in obj &&
-                    (typeof obj['project_number'] === 'string' ||
-                        typeof obj['project_number'] === 'number')
-                ) {
-                    obj['name'] = String(obj['project_number'])
-                } else if (
-                    'id' in obj &&
-                    (typeof obj['id'] === 'string' || typeof obj['id'] === 'number')
-                ) {
-                    obj['name'] = String(obj['id'])
-                }
+                const resolved = resolveProjectNameAlias(obj)
+                if (resolved !== undefined) obj['name'] = resolved
             }
             // [INVARIANT] Preserve conflicting or tainted aliases so .strict() fails closed instead of dropping them.
             if (
@@ -105,7 +154,7 @@ export const GetProjectSchemaMcp = z.preprocess(
                 !PROJECT_KEY_CONTROL_CHAR_RE.test(obj['name'])
             ) {
                 const canonicalNorm = obj['name'].trim().toLowerCase()
-                for (const aliasKey of ['project_name', 'project', 'repo', 'repo_name', 'id'] as const) {
+                for (const aliasKey of PROJECT_ALIAS_CLEANUP_KEYS) {
                     const aliasVal = obj[aliasKey]
                     const isUntaintedAlias =
                         typeof aliasVal === 'number' ||

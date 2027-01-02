@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
     ENTRY_TYPES,
+    FeedbackSummaryOutputSchema,
     relaxedNumber,
     coerceFiniteNumberString,
     coerceIntString,
@@ -10,6 +11,7 @@ import {
     StrictTagNameSchema,
     StrictWorkspaceIdSchema,
 } from '../../schemas.js'
+import { StrictSearchSessionIdSchema } from '../../search/schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { TeamEntryOutputSchema } from './core-search-schemas.js'
 import { preprocessSemanticSearchQuery } from './search-preprocessors.js'
@@ -29,7 +31,7 @@ export {
 export const TeamGetStatisticsSchema = z
     .object({
         group_by: z.enum(['day', 'week', 'month']).optional().default('week'),
-        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+        project_number: StrictProjectNumberSchema,
         workspace_id: StrictWorkspaceIdSchema.optional().describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
@@ -48,8 +50,12 @@ export const TeamGetStatisticsSchemaMcp = z
             .describe(
                 'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
             ),
-        session_id: z.string().optional().describe('Agent session ID for thread isolation'),
+        session_id: z
+        .string()
+        .optional()
+        .describe('Optional agent session ID accepted for schema/interceptor parity (does not filter results)'),
     })
+    // [INVARIANT] Preserve unknown keys so strict handler parsing fails closed.
     .loose()
 
 export const TeamStatisticsOutputSchema = z
@@ -100,6 +106,7 @@ export const TeamStatisticsOutputSchema = z
             })
             .optional(),
         relationshipBreakdown: z.record(z.string(), z.number()).optional(),
+        feedbackSummary: FeedbackSummaryOutputSchema.optional(),
         authors: z.array(z.object({ author: z.string(), count: z.number() })).optional(),
         warning: z.string().optional(),
         error: z.string().optional(),
@@ -130,7 +137,7 @@ export const TeamSemanticSearchSchema = z.preprocess(
                 .optional()
                 .default(true)
                 .describe('Include hint when no results found (default: true)'),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+            project_number: StrictProjectNumberSchema,
             workspace_id: StrictWorkspaceIdSchema.optional(),
             issue_number: z
                 .preprocess(coerceIntString, z.number().int().positive())
@@ -145,7 +152,7 @@ export const TeamSemanticSearchSchema = z.preprocess(
                 .optional()
                 .describe('Filter results by GitHub Actions workflow run ID'),
             include_archived: z.boolean().optional().default(false),
-            session_id: z.string().max(255).optional(),
+            session_id: StrictSearchSessionIdSchema.optional(),
         })
         .strict()
 )
@@ -181,15 +188,19 @@ export const TeamSemanticSearchSchemaMcp = z.preprocess(
             .optional()
             .describe('Filter results by GitHub Actions workflow run ID'),
         include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
-        session_id: z.string().optional().describe('Optional agent session ID for thread isolation'),
-    })
+        session_id: z
+            .string()
+            .optional()
+            .describe('Filter results by originating agent session_id'),
+    // [INVARIANT] Preserve unknown/conflicting alias keys so strict handler parsing fails closed.
+    }).loose()
 )
 
 /** team_add_to_vector_index — strict */
 export const TeamAddToVectorIndexSchema = z
     .object({
         entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
-        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+        project_number: StrictProjectNumberSchema,
         workspace_id: StrictWorkspaceIdSchema.optional(),
         session_id: z.string().max(255).optional(),
     })
@@ -209,7 +220,10 @@ export const TeamAddToVectorIndexSchemaMcp = z.object({
         .describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
-    session_id: z.string().optional().describe('Optional agent session ID for thread isolation'),
+    session_id: z
+        .string()
+        .optional()
+        .describe('Optional agent session ID accepted for schema/interceptor parity (does not filter results)'),
 })
 
 const TeamSemanticEntryOutputSchema = TeamEntryOutputSchema.extend({
@@ -300,7 +314,7 @@ export const TeamCrossProjectInsightsSchema = z
             .optional()
             .default(100)
             .describe('Max projects to return'),
-        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+        project_number: StrictProjectNumberSchema,
         workspace_id: StrictWorkspaceIdSchema.optional().describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
@@ -321,7 +335,10 @@ export const TeamCrossProjectInsightsSchemaMcp = z.object({
         .describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
-    session_id: z.string().optional().describe('Agent session ID for thread isolation'),
+    session_id: z
+        .string()
+        .optional()
+        .describe('Optional agent session ID accepted for schema/interceptor parity (does not filter results)'),
 })
 
 export {

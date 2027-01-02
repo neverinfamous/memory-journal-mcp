@@ -17,7 +17,7 @@
  */
 
 import { logger } from '../utils/logger.js'
-import { isRecord } from '../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
 
 export type ContentType = 'prose' | 'json' | 'code'
 
@@ -26,13 +26,12 @@ const BYTES_PER_TOKEN_JSON = 2.8
 const BYTES_PER_TOKEN_CODE = 3.2
 
 const payloadTokenCache = new WeakMap<object, number>()
+// [INVARIANT] Any post-estimation mutation of a cached payload requires calling invalidateSerializedPayload(payload).
 const serializedPayloadCache = new WeakMap<object, string>()
 const TOKEN_ESTIMATE_SENTINEL = '__MJ_TOKEN_EST__'
 const TOKEN_SENTINEL_META_SUFFIX = `,"_meta":{"tokenEstimate":"${TOKEN_ESTIMATE_SENTINEL}"}}`
 const TOKEN_SENTINEL_OVERHEAD_BYTES = Buffer.byteLength(TOKEN_SENTINEL_META_SUFFIX, 'utf8') - 1
 const TOKEN_SENTINEL_TAIL = `"${TOKEN_ESTIMATE_SENTINEL}"}}`
-
-// Core Estimator
 
 const CODE_INDICATORS = ['function', 'const', 'let', 'class', 'import', 'export', '=>', ';'] as const
 
@@ -104,7 +103,7 @@ export function estimatePayloadTokens(payload: unknown): number {
             const meta = payload['_meta']
             if (isRecord(meta)) {
                 const existing = meta['tokenEstimate']
-                if (typeof existing === 'number') {
+                if (typeof existing === 'number' && Number.isFinite(existing) && existing >= 0) {
                     payloadTokenCache.set(payload, existing)
                     return existing
                 }
@@ -148,16 +147,16 @@ function stringifyWithBigintFallback(value: unknown): string {
 }
 
 /** Fast-path native `JSON.stringify` avoiding V8 JS-replacer deopt; falls back to `safeJsonStringify` on error. */
-function fastJsonStringify(payload: unknown): string {
+function fastJsonStringify(payload: unknown, fallbackOnError = false): string {
     try {
         const json = JSON.stringify(payload)
         return typeof json === 'string' ? json : 'null'
     } catch {
-        return safeJsonStringify(payload, 32, false)
+        return safeJsonStringify(payload, 32, fallbackOnError)
     }
 }
 
-/** Cycle-safe, depth-bounded, bigint-coercing JSON serializer with optional `toJSON()` fallback. */
+/** Cycle-safe, depth-bounded, bigint-coercing JSON serializer with optional error-placeholder fallback (`fallbackOnError`). */
 export function safeJsonStringify(
     payload: unknown,
     maxDepth = 32,
@@ -199,36 +198,47 @@ export function invalidateSerializedPayload(payload: unknown): void {
 }
 
 /** Return the JSON string for `payload`, reusing cached serialization from token estimation/injection. */
-export function getSerializedPayloadJson(payload: unknown): string {
+export function getSerializedPayloadJson(payload: unknown, fallbackOnError = true): string {
     if (typeof payload === 'string') return payload
     if (typeof payload === 'object' && payload !== null) {
         const cached = serializedPayloadCache.get(payload)
         if (cached !== undefined) return cached
-        const json = fastJsonStringify(payload)
-        serializedPayloadCache.set(payload, json)
-        return json
+        try {
+            const json = fastJsonStringify(payload, false)
+            serializedPayloadCache.set(payload, json)
+            return json
+        } catch (err) {
+            if (!fallbackOnError) throw err
+            logger.debug('Payload JSON serialization fell back after error', {
+                module: 'token-estimator',
+                error: err instanceof Error ? err.message : String(err),
+            })
+            return JSON.stringify({ _serializationError: 'unserializable payload' })
+        }
     }
-    return fastJsonStringify(payload)
+    return fastJsonStringify(payload, fallbackOnError)
 }
 
-// Injection Helper
-
 const TOKEN_EMPTY_META_ESTIMATE = Math.ceil(
-    Buffer.byteLength('{"_meta":{"tokenEstimate":0}}', 'utf8') / BYTES_PER_TOKEN_JSON
+    Buffer.byteLength('{}', 'utf8') / BYTES_PER_TOKEN_JSON
 )
 const TOKEN_EMPTY_META_JSON = `{"_meta":{"tokenEstimate":${String(TOKEN_EMPTY_META_ESTIMATE)}}}`
 const TOKEN_EXISTING_META_NEEDLE = `"tokenEstimate":"${TOKEN_ESTIMATE_SENTINEL}"`
-const TOKEN_EXISTING_META_PREFIX_OVERHEAD_BYTES =
-    Buffer.byteLength(`,"tokenEstimate":"${TOKEN_ESTIMATE_SENTINEL}"`, 'utf8') - 1
-const TOKEN_EXISTING_META_BARE_OVERHEAD_BYTES =
-    Buffer.byteLength(TOKEN_EXISTING_META_NEEDLE, 'utf8') - 1
+const TOKEN_EXISTING_META_PREFIX_OVERHEAD_BYTES = Buffer.byteLength(
+    `,"tokenEstimate":"${TOKEN_ESTIMATE_SENTINEL}"`,
+    'utf8'
+)
+const TOKEN_EXISTING_META_BARE_OVERHEAD_BYTES = Buffer.byteLength(
+    TOKEN_EXISTING_META_NEEDLE,
+    'utf8'
+)
 
 function injectIntoExistingMeta(
     payload: unknown,
     obj: Record<string, unknown>,
     existingMeta: Record<string, unknown>
 ): unknown {
-    const cleanMeta: Record<string, unknown> = {}
+    const cleanMeta = createNullProtoRecord()
     for (const k of Object.keys(existingMeta)) {
         if (k !== 'tokenEstimate') cleanMeta[k] = existingMeta[k]
     }
@@ -237,19 +247,19 @@ function injectIntoExistingMeta(
         typeof payload === 'object' && payload !== null
             ? serializedPayloadCache.get(payload)
             : undefined
-    if (cachedRawJson !== undefined && !cachedRawJson.includes('"tokenEstimate":')) {
+    if (cachedRawJson?.endsWith('}}')) {
         const keys = Object.keys(obj)
         const metaNeedle = '"_meta":{'
-        const metaIdx = cachedRawJson.lastIndexOf(metaNeedle)
+        const metaIdx =
+            keys[keys.length - 1] === '_meta' ? cachedRawJson.lastIndexOf(metaNeedle) : -1
         if (
-            keys[keys.length - 1] === '_meta' &&
             metaIdx !== -1 &&
-            cachedRawJson.indexOf(metaNeedle) === metaIdx &&
-            cachedRawJson.endsWith('}}') &&
+            (metaIdx === 0 || cachedRawJson.lastIndexOf(metaNeedle, metaIdx - 1) === -1) &&
+            !cachedRawJson.includes('"tokenEstimate":') &&
             !cachedRawJson.includes('{', metaIdx + metaNeedle.length) &&
             cachedRawJson.indexOf('}', metaIdx + metaNeedle.length) === cachedRawJson.length - 2
         ) {
-            const rawBytes = Buffer.byteLength(cachedRawJson, 'utf8') + 1
+            const rawBytes = Buffer.byteLength(cachedRawJson, 'utf8')
             const tokenEstimate =
                 rawBytes <= 0 ? 0 : Math.ceil(rawBytes / BYTES_PER_TOKEN_JSON)
             const finalJson =
@@ -322,7 +332,11 @@ export function injectTokenEstimate(payload: unknown): unknown {
     const rawMeta = payload['_meta']
     const existingMeta = isRecord(rawMeta) ? rawMeta : {}
 
-    if (typeof existingMeta['tokenEstimate'] === 'number') {
+    if (
+        typeof existingMeta['tokenEstimate'] === 'number' &&
+        Number.isFinite(existingMeta['tokenEstimate']) &&
+        existingMeta['tokenEstimate'] >= 0
+    ) {
         const est = existingMeta['tokenEstimate']
         const enriched = { ...payload, _meta: { ...existingMeta, tokenEstimate: est } }
         payloadTokenCache.set(enriched, est)
@@ -371,7 +385,7 @@ export function injectTokenEstimate(payload: unknown): unknown {
                 return enriched
             }
         } catch {
-            // Fall through to standard estimatePayloadTokens error handling below.
+            // Fall through to injectIntoExistingMeta (retries the sentinel fast-path before estimatePayloadTokens).
         }
     }
 

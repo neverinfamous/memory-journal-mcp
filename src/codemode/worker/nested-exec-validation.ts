@@ -9,7 +9,10 @@ import { readProjectRegistryPayload } from './registry-state.js'
 import { parseStringContextPayload } from '../shared-context-parsers.js'
 
 export function isPlainRecord(val: unknown): val is Record<string, unknown> {
-    return typeof val === 'object' && val !== null && !Array.isArray(val)
+    if (typeof val !== 'object' || val === null || Array.isArray(val)) return false
+    const proto: unknown = Object.getPrototypeOf(val)
+    // Support both null-prototype and cross-realm VM plain objects (whose Object.prototype has prototype null).
+    return proto === null || Object.getPrototypeOf(proto) === null
 }
 
 function getRegistryEntryPathBasename(entry: ProjectRegistryEntry | undefined): string {
@@ -335,6 +338,7 @@ function validateUnpinnedScopeAliases(
 /**
  * Validates that nested `mj.executeCode` / `executeCode` arguments do not drift outside the
  * outer session's pinned `workspace_id` or `project_number`.
+ * [BOUNDARY] Traverses nested alias containers and cross-realm plain objects against the pinned session scope.
  */
 export function validateNestedExecScope(
     argRec: Record<string, unknown> | undefined,

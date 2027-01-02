@@ -7,6 +7,7 @@ import {
 import { validateDateFormatPattern } from '../../../utils/security-utils.js'
 import { logger } from '../../../utils/logger.js'
 import { createNullProtoRecord } from '../../../utils/type-guards.js'
+import { EMPTY_FEEDBACK_SUMMARY, getFeedbackSummary } from './feedback.js'
 
 /** Maximum number of period rows returned in the activity timeline */
 const MAX_PERIOD_ROWS = 52
@@ -99,6 +100,7 @@ function getRelationshipCounts(
     linkedCount: number
     relTypeRows: { relationship_type: string; count: number }[]
 } {
+    // [INVARIANT] Coupled to the unqualified column names emitted by `buildDateFilter` (also rewritten via `mDateFilter`).
     const peerWsClause = dateFilter.includes('workspace_id')
         ? ' AND p.workspace_id = m.workspace_id'
         : ''
@@ -304,6 +306,31 @@ export function getGraphSummaryStats(
     return { totalRelationships, avgPerEntry, causalMetrics }
 }
 
+function buildEmptyStatisticsResult(
+    startDate: string | undefined,
+    endDate: string | undefined,
+    projectBreakdown?: boolean
+): Record<string, unknown> {
+    const empty: Record<string, unknown> = {
+        totalEntries: 0,
+        entriesByType: createNullProtoRecord<number>(),
+        entriesByPeriod: [],
+        decisionDensity: [],
+        relationshipComplexity: { totalRelationships: 0, avgPerEntry: 0, density: 0 },
+        activityTrend: { currentPeriod: '', previousPeriod: '', growthPercent: null },
+        causalMetrics: { blocked_by: 0, resolved: 0, caused: 0 },
+        relationshipBreakdown: createNullProtoRecord<number>(),
+        feedbackSummary: { ...EMPTY_FEEDBACK_SUMMARY },
+    }
+    if (startDate || endDate) {
+        empty['dateRange'] = { startDate: startDate ?? '', endDate: endDate ?? '' }
+    }
+    if (projectBreakdown) {
+        empty['projectBreakdown'] = []
+    }
+    return empty
+}
+
 export function getStatistics(
     context: EntriesSharedContext,
     groupBy: 'day' | 'week' | 'month' | 'year' = 'week',
@@ -317,31 +344,18 @@ export function getStatistics(
         projectNumber !== undefined &&
         (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)
     ) {
-        const empty: Record<string, unknown> = {
-            totalEntries: 0,
-            entriesByType: createNullProtoRecord<number>(),
-            entriesByPeriod: [],
-            decisionDensity: [],
-            relationshipComplexity: { totalRelationships: 0, avgPerEntry: 0, density: 0 },
-            activityTrend: { currentPeriod: '', previousPeriod: '', growthPercent: null },
-            causalMetrics: { blocked_by: 0, resolved: 0, caused: 0 },
-            relationshipBreakdown: createNullProtoRecord<number>(),
-        }
-        if (startDate || endDate) {
-            empty['dateRange'] = { startDate: startDate ?? '', endDate: endDate ?? '' }
-        }
-        if (projectBreakdown) {
-            empty['projectBreakdown'] = []
-        }
-        return empty
+        return buildEmptyStatisticsResult(startDate, endDate, projectBreakdown)
     }
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
 
+    const dateFormat = validateDateFormatPattern(groupBy)
     const { dateFilter, dateParams } = buildDateFilter(scopeId, startDate, endDate, projectNumber)
     const { totalEntries, entriesByType } = getTypeCounts(db, dateFilter, dateParams)
+    if (totalEntries === 0) {
+        return buildEmptyStatisticsResult(startDate, endDate, projectBreakdown)
+    }
 
-    const dateFormat = validateDateFormatPattern(groupBy)
     const periodRows = getPeriodRows(db, dateFormat, dateFilter, dateParams)
     const { totalRelationships, linkedCount, relTypeRows } = getRelationshipCounts(
         db,
@@ -351,6 +365,7 @@ export function getStatistics(
     const { entriesByPeriod, decisionDensity, relationshipComplexity, activityTrend } =
         buildSummaryMetrics(periodRows, totalEntries, totalRelationships, linkedCount)
     const { causalMetrics, relationshipBreakdown } = buildRelationshipBreakdown(relTypeRows)
+    const feedbackSummary = getFeedbackSummary(db, scopeId, startDate, endDate, projectNumber)
 
     const result: Record<string, unknown> = {
         totalEntries,
@@ -361,6 +376,7 @@ export function getStatistics(
         activityTrend,
         causalMetrics,
         relationshipBreakdown,
+        feedbackSummary,
     }
 
     if (startDate || endDate) {
@@ -415,7 +431,7 @@ function buildProjectBreakdown(
     }
 
     return projRows.map((r) => {
-        let name: string | undefined = registryNameByProject.get(r.project_number)
+        let name = registryNameByProject.get(r.project_number)
 
         if (!name) {
             const url =

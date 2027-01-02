@@ -1,6 +1,6 @@
 // @ts-nocheck
 const GIT_TOP_VALUE_FLAGS = new Set([
-  '-C', '-c', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix',
+  '-C', '-c', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix',
 ]);
 const SHORT_BOOL_FLAGS = new Set(['a', 's', 'n', 'q', 'v', 'o', 'i', 'e', 'p', 'z']);
 const SHORT_REQ_VALUE_FLAGS = new Set(['m', 'F', 'C', 'c', 't', 'U']);
@@ -34,6 +34,24 @@ export interface GitTopLevelPrefix {
   commitStartIdx: number;
   gitDir: string | undefined;
   workTree: string | undefined;
+  workTreeFromEnvConfig?: boolean;
+}
+
+const UNFORWARDED_LONG_COMMIT_OPTIONS: readonly LongOptionSpec[] = [
+  { full: '--no-verify', minPrefix: '--no-v' },
+  { full: '--allow-empty', minPrefix: '--allow-e' },
+  { full: '--signoff', minPrefix: '--si' },
+  { full: '--gpg-sign', minPrefix: '--gp' },
+  { full: '--no-gpg-sign', minPrefix: '--no-g' },
+  { full: '--author', minPrefix: '--au' },
+  { full: '--date', minPrefix: '--da' },
+];
+
+function resolveUnforwardedLongCommitFlag(flag: string): string | null {
+  for (const spec of UNFORWARDED_LONG_COMMIT_OPTIONS) {
+    if (matchesLongPrefix(flag, spec.full, spec.minPrefix)) return spec.full;
+  }
+  return null;
 }
 
 export interface ParsedGitCommitArgs {
@@ -46,13 +64,16 @@ export interface ParsedGitCommitArgs {
   isDryRun: boolean;
   hasPathspecFromFile: boolean;
   pathspecs: string[];
+  unforwardedFlags: string[];
   gitDir: string | undefined;
   workTree: string | undefined;
+  workTreeFromEnvConfig?: boolean;
 }
 
 interface CommitParseState {
   messages: string[];
   pathspecs: string[];
+  unforwardedFlags: string[];
   hasAll: boolean;
   hasMessageFile: boolean;
   hasInteractiveOrPatch: boolean;
@@ -63,8 +84,19 @@ function matchesLongPrefix(flag: string, full: string, minPrefix: string): boole
   return flag.startsWith(minPrefix) && full.startsWith(flag);
 }
 
+const LONG_VALUE_OPTIONS_BY_PREFIX = new Map<string, typeof LONG_VALUE_OPTIONS[number][]>();
+for (const spec of LONG_VALUE_OPTIONS) {
+  const key = spec.full.slice(0, 3);
+  const bucket = LONG_VALUE_OPTIONS_BY_PREFIX.get(key);
+  if (bucket !== undefined) bucket.push(spec);
+  else LONG_VALUE_OPTIONS_BY_PREFIX.set(key, [spec]);
+}
+
 function resolveLongValueFlag(flag: string): string | null {
-  for (const spec of LONG_VALUE_OPTIONS) {
+  if (flag.length < 3) return null;
+  const bucket = LONG_VALUE_OPTIONS_BY_PREFIX.get(flag.slice(0, 3));
+  if (bucket === undefined) return null;
+  for (const spec of bucket) {
     if (matchesLongPrefix(flag, spec.full, spec.minPrefix)) {
       return spec.full;
     }
@@ -130,12 +162,26 @@ function isLongInteractiveOrPatchFlag(arg: string): boolean {
   );
 }
 
+function extractWorktreeConfigValue(cfg: string): string | undefined {
+  const eq = cfg.indexOf('=');
+  if (eq > 0 && cfg.slice(0, eq).trim().toLowerCase() === 'core.worktree') {
+    return cfg.slice(eq + 1);
+  }
+  return undefined;
+}
+
 function parseGitTopLevelPrefix(args: readonly string[]): GitTopLevelPrefix {
   let gitDir: string | undefined;
   let workTree: string | undefined;
+  let workTreeFromEnvConfig = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === undefined || arg === '--') return { commitStartIdx: 0, gitDir: undefined, workTree: undefined };
+    if (arg === undefined) return { commitStartIdx: 0, gitDir: undefined, workTree: undefined };
+    if (arg === '--') {
+      return args[i + 1] === 'commit'
+        ? { commitStartIdx: i + 2, gitDir, workTree, ...(workTreeFromEnvConfig ? { workTreeFromEnvConfig } : {}) }
+        : { commitStartIdx: 0, gitDir, workTree, ...(workTreeFromEnvConfig ? { workTreeFromEnvConfig } : {}) };
+    }
     if (arg === '--git-dir' && args[i + 1] !== undefined) {
       gitDir = args[i + 1];
       i += 1;
@@ -147,11 +193,29 @@ function parseGitTopLevelPrefix(args: readonly string[]): GitTopLevelPrefix {
     }
     if (arg === '--work-tree' && args[i + 1] !== undefined) {
       workTree = args[i + 1];
+      workTreeFromEnvConfig = false;
       i += 1;
       continue;
     }
     if (arg.startsWith('--work-tree=')) {
       workTree = arg.slice(12);
+      workTreeFromEnvConfig = false;
+      continue;
+    }
+    if ((arg === '-c' || arg === '--config-env') && args[i + 1] !== undefined) {
+      const wt = extractWorktreeConfigValue(args[i + 1] ?? '');
+      if (wt !== undefined) { workTree = wt; workTreeFromEnvConfig = arg === '--config-env'; }
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('-c') && arg.length > 2) {
+      const wt = extractWorktreeConfigValue(arg.slice(2));
+      if (wt !== undefined) { workTree = wt; workTreeFromEnvConfig = false; }
+      continue;
+    }
+    if (arg.startsWith('--config-env=')) {
+      const wt = extractWorktreeConfigValue(arg.slice(13));
+      if (wt !== undefined) { workTree = wt; workTreeFromEnvConfig = true; }
       continue;
     }
     if (GIT_TOP_VALUE_FLAGS.has(arg)) {
@@ -160,7 +224,7 @@ function parseGitTopLevelPrefix(args: readonly string[]): GitTopLevelPrefix {
     }
     if (arg.startsWith('-')) continue;
     return arg === 'commit'
-      ? { commitStartIdx: i + 1, gitDir, workTree }
+      ? { commitStartIdx: i + 1, gitDir, workTree, ...(workTreeFromEnvConfig ? { workTreeFromEnvConfig } : {}) }
       : { commitStartIdx: 0, gitDir: undefined, workTree: undefined };
   }
   return { commitStartIdx: 0, gitDir: undefined, workTree: undefined };
@@ -191,9 +255,11 @@ function parseShortCluster(
     if (SHORT_BOOL_FLAGS.has(ch)) {
       if (ch === 'a') state.hasAll = true;
       else if (ch === 'p' || ch === 'i') state.hasInteractiveOrPatch = true;
+      else if (ch === 'n' || ch === 's') state.unforwardedFlags.push(`-${ch}`);
       continue;
     }
     if (SHORT_OPT_ATTACHED_FLAGS.has(ch)) {
+      if (ch === 'S') state.unforwardedFlags.push(`-${arg.slice(c)}`);
       return idx;
     }
     if (SHORT_REQ_VALUE_FLAGS.has(ch)) {
@@ -232,20 +298,18 @@ function parseCommitMessageOrValueFlag(
     state.messages.push(longMsgVal);
     return idx;
   }
-  if (!arg.startsWith('--')) {
-    if (arg.startsWith('-') && arg.length > 1) {
-      return parseShortCluster(arg, args, idx, state);
-    }
-    state.pathspecs.push(arg);
-    return idx;
-  }
   const eqIdx = arg.indexOf('=');
   if (eqIdx !== -1) {
-    const canonical = resolveLongValueFlag(arg.slice(0, eqIdx));
+    const flagPart = arg.slice(0, eqIdx);
+    const canonical = resolveLongValueFlag(flagPart);
+    const unforwarded = resolveUnforwardedLongCommitFlag(canonical ?? flagPart);
+    if (unforwarded !== null) state.unforwardedFlags.push(unforwarded);
     if (canonical !== null) markNonInteractiveReuse(canonical, arg.slice(eqIdx + 1), state);
     return idx;
   }
   const canonical = resolveLongValueFlag(arg);
+  const unforwarded = resolveUnforwardedLongCommitFlag(canonical ?? arg);
+  if (unforwarded !== null) state.unforwardedFlags.push(unforwarded);
   if (canonical !== null) {
     markNonInteractiveReuse(canonical, args[idx + 1] ?? '', state);
     return idx + 1;
@@ -258,6 +322,7 @@ export function parseGitCommitArgs(args: readonly string[]): ParsedGitCommitArgs
   const state: CommitParseState = {
     messages: [],
     pathspecs: [],
+    unforwardedFlags: [],
     hasAll: false,
     hasMessageFile: false,
     hasInteractiveOrPatch: false,
@@ -279,11 +344,19 @@ export function parseGitCommitArgs(args: readonly string[]): ParsedGitCommitArgs
       pastDoubleDash = true;
       continue;
     }
+    if (!arg.startsWith('--')) {
+      if (arg.startsWith('-') && arg.length > 1) {
+        i = parseShortCluster(arg, args, i, state);
+      } else {
+        state.pathspecs.push(arg);
+      }
+      continue;
+    }
     if (isLongInteractiveOrPatchFlag(arg)) {
       state.hasInteractiveOrPatch = true;
     } else if (matchesLongPrefix(arg, '--amend', '--am')) {
       hasAmend = true;
-    } else if (arg === '--all') {
+    } else if (matchesLongPrefix(arg, '--all', '--al')) {
       state.hasAll = true;
     } else if (isDryRunFlag(arg)) {
       hasDryRunFlag = true;
@@ -317,8 +390,10 @@ export function parseGitCommitArgs(args: readonly string[]): ParsedGitCommitArgs
     isDryRun: hasDryRunFlag || hasStatusFormatFlag,
     hasPathspecFromFile,
     pathspecs: state.pathspecs,
+    unforwardedFlags: state.unforwardedFlags,
     gitDir: prefix.gitDir,
     workTree: prefix.workTree,
+    ...(prefix.workTreeFromEnvConfig ? { workTreeFromEnvConfig: true } : {}),
   };
 }
 

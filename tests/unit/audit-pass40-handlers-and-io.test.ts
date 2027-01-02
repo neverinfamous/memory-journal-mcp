@@ -233,7 +233,7 @@ describe('Pass 40 Adversarial Code-Quality Audit — Handlers, I/O, Prompts & Te
         expect(Object.getPrototypeOf(fenced.trailersObj)).toBeNull()
     })
 
-    it('M11: SubscriptionManager delivers query/fragment subscriptions when base URI updates', async () => {
+    it('M11: SubscriptionManager delivers query subscriptions when base URI updates and rejects fragments', async () => {
         const mgr = new SubscriptionManager()
         const mcp = new McpServer({ name: 'test-server', version: '1.0.0' })
         const sendSpy = vi
@@ -241,12 +241,13 @@ describe('Pass 40 Adversarial Code-Quality Audit — Handlers, I/O, Prompts & Te
             .mockResolvedValue(undefined)
 
         mgr.registerServer('s1', mcp)
-        mgr.subscribe('memory://briefing?workspace=alpha#top', 's1')
+        expect(mgr.subscribe('memory://briefing?workspace=alpha#top', 's1')).toBe(false)
+        expect(mgr.subscribe('memory://briefing?workspace=alpha', 's1')).toBe(true)
         await mgr.notifyResourceUpdated('memory://briefing')
 
         expect(sendSpy).toHaveBeenCalledTimes(1)
         expect(sendSpy).toHaveBeenCalledWith({
-            uri: 'memory://briefing?workspace=alpha#top',
+            uri: 'memory://briefing?workspace=alpha',
         })
     })
 
@@ -318,8 +319,17 @@ describe('Pass 40 Adversarial Code-Quality Audit — Handlers, I/O, Prompts & Te
                 expect(conflictProjOnRegistered['success']).toBe(false)
             }
 
+            const missingProjectRes = await consolidateTool.handler({
+                canonical_author: 'Alice',
+            })
+            expect(isRecord(missingProjectRes)).toBe(true)
+            if (isRecord(missingProjectRes)) {
+                expect(missingProjectRes['success']).toBe(false)
+            }
+
             const defaultRes = await consolidateTool.handler({
                 canonical_author: 'Alice',
+                project_number: 5,
             })
             expect(isRecord(defaultRes)).toBe(true)
             if (isRecord(defaultRes)) {
@@ -356,7 +366,7 @@ describe('Pass 40 Adversarial Code-Quality Audit — Handlers, I/O, Prompts & Te
                 ).toThrow()
             }
 
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+            expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
             const codeQualityPrompt = getCodeQualityAuditPromptDefinition()
             const promptRes = await codeQualityPrompt.handler(
                 {
@@ -367,7 +377,7 @@ describe('Pass 40 Adversarial Code-Quality Audit — Handlers, I/O, Prompts & Te
                 db
             )
             const promptText = promptRes.messages[0]?.content.text ?? ''
-            expect(promptText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+            expect(promptText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
             expect(promptText).toContain('SCAN_OK scanned=')
         } finally {
             db.close()

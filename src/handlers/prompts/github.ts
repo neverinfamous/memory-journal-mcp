@@ -8,6 +8,8 @@
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
+import { ValidationError } from '../../types/errors.js'
+import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import type { InternalPromptDef } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
 import {
@@ -85,11 +87,15 @@ function buildPrPromptDef(spec: {
         icons: [ICON_PROMPT],
         arguments: [{ name: 'pr_number', description: 'Pull Request Number', required: true }],
         handler: (args: Record<string, string> | undefined, _db: IDatabaseAdapter) => {
-            const prNumber = requirePositiveIntOrPlaceholder(
-                args?.['pr_number'],
-                '{pr_number}',
-                'pr_number'
-            )
+            const rawPrNumber = args?.['pr_number']?.trim()
+            const parsedPrNumber =
+                rawPrNumber !== undefined && rawPrNumber !== ''
+                    ? parseCanonicalPositiveInt(rawPrNumber)
+                    : undefined
+            if (parsedPrNumber === undefined) {
+                throw new ValidationError('Invalid pr_number: expected a positive integer')
+            }
+            const prNumber = String(parsedPrNumber)
             return {
                 messages: [
                     {
@@ -111,9 +117,6 @@ ${spec.items}`,
     }
 }
 
-/**
- * Get GitHub prompt definitions
- */
 export function getGitHubPromptDefinitions(): InternalPromptDef[] {
     return [
         ...getGitHubCommanderPromptDefinitions(),

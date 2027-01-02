@@ -1,13 +1,21 @@
 // @ts-nocheck
 import { FLAGS_WITH_ARG_BY_TOOL, RG_VALUE_FLAGS, extractLeadingShortFlags, inspectCombinedShortFlag } from '../command-utils.js';
 import type { ExecPayload } from '../schema.js';
-import { isKnownRgEncoding, splitRgExtendedCluster } from './ripgrep-flag-normalize.js';
+import { isGrepExtendedBeforeFlag, isKnownRgEncoding, shouldKeepBareRipgrepR, splitRgExtendedCluster } from './ripgrep-flag-normalize.js';
 import { GREP_EXCLUDE_DIRS, collectTargetPathSegments } from './grep-exclusions.js';
 import { splitFirstShellSegment } from './utils.js';
 import { isLikelyDirectoryArg, isSecondExistingTargetOnly } from './search-path-utils.js';
-import { unbundleQuotedSearchFlags } from './system-eval-search-unbundle.js';
+import {
+  isRedirectionToken,
+  rebuildSegmentWithTokenReplacement,
+  shellTokens,
+  stripTokenQuotes,
+  tokenizeShellSpansStrict,
+  unbundleQuotedSearchFlags,
+} from './system-eval-search-unbundle.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
-export { unbundleQuotedSearchFlags };
+export { shellTokens, tokenizeShellSpansStrict, unbundleQuotedSearchFlags };
 
 type EvalPayload = Extract<ExecPayload, { type: 'eval' }>;
 const RG_VALUE_FLAG_SET: ReadonlySet<string> = new Set(RG_VALUE_FLAGS);
@@ -15,46 +23,11 @@ const GREP_VALUE_FLAG_SET: ReadonlySet<string> = new Set(FLAGS_WITH_ARG_BY_TOOL[
 const PATTERN_FLAG_SET: ReadonlySet<string> = new Set(['-e', '--regexp', '-f', '--file']);
 const STANDALONE_REDIR_RE = /^(?:\d*>>?|\d*<<?|<&|>&|&>|&>>)$/;
 
-function findStrictQuotedEnd(input: string, openIdx: number, quote: string): number {
-  let i = openIdx + 1;
-  while (i < input.length) {
-    const inner = input[i];
-    if (inner === '\\' && quote !== "'" && i + 1 < input.length) { i += 2; continue; }
-    if (inner === quote) return i + 1;
-    i++;
-  }
-  return -1;
-}
-
-function isAsciiWs(code: number): boolean {
-  return code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12;
-}
-
-/**
- * [INTENT]: Escape-aware quote-strict shell segment tokenizer so \" and nested quotes never lose delimiters across rewrites.
- */
-export function tokenizeShellSpansStrict(input: string): Array<{ raw: string; start: number; end: number }> | null {
-  const spans: Array<{ raw: string; start: number; end: number }> = [];
-  let i = 0;
-  const len = input.length;
-  while (i < len) {
-    while (i < len && isAsciiWs(input.charCodeAt(i))) i++;
-    if (i >= len) break;
-    const start = i;
-    while (i < len && !isAsciiWs(input.charCodeAt(i))) {
-      const ch = input[i];
-      if (ch === '"' || ch === "'" || ch === '`') {
-        const end = findStrictQuotedEnd(input, i, ch);
-        if (end === -1) return null;
-        i = end;
-        continue;
-      }
-      if (ch === '\\' && i + 1 < len) { i += 2; continue; }
-      i++;
-    }
-    spans.push({ raw: input.slice(start, i), start, end: i });
-  }
-  return spans;
+function skipFlagOperand(tokens: readonly string[], i: number): number {
+  const nextTok = tokens[i + 1];
+  if (nextTok === undefined) return i;
+  if (nextTok.startsWith('#')) return tokens.length;
+  return isRedirectionToken(nextTok) ? i + (STANDALONE_REDIR_RE.test(nextTok) ? 2 : 1) : i + 1;
 }
 
 function extractEvalSearchPositionals(
@@ -71,6 +44,7 @@ function extractEvalSearchPositionals(
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     if (tok === undefined) continue;
+    if (tok.startsWith('#')) break;
     if (isRedirectionToken(tok)) {
       if (STANDALONE_REDIR_RE.test(tok)) i++;
       continue;
@@ -82,16 +56,18 @@ function extractEvalSearchPositionals(
         hasRecursiveFlag = true;
       }
       const lastShort = shortPrefix.length > 1 ? `-${shortPrefix[shortPrefix.length - 1]}` : '';
-      const consumesNext = valueFlags.has(tok) || (tok.length === shortPrefix.length && lastShort !== '' && valueFlags.has(lastShort));
+      const consumesNext = !(isRg && isGrepExtendedBeforeFlag(tok, tokens[i + 1]))
+        && (valueFlags.has(tok) || (tok.length === shortPrefix.length && lastShort !== '' && valueFlags.has(lastShort)));
       if (
         PATTERN_FLAG_SET.has(tok)
+        || (isRg && tok === '--files')
         || tok.startsWith('--regexp=')
         || tok.startsWith('--file=')
         || (!tok.startsWith('--') && (/^-[a-zA-Z]*[ef]/.test(shortPrefix) && (tok.length > shortPrefix.length || shortPrefix.endsWith('e') || shortPrefix.endsWith('f'))))
       ) {
         hasPatternFlag = true;
       }
-      if (consumesNext) i++;
+      if (consumesNext) i = skipFlagOperand(tokens, i);
       continue;
     }
     nonFlagTokens.push(tok);
@@ -108,6 +84,7 @@ function resolveEvalSearchCwd(payload: EvalPayload, baseCwd?: string | (() => st
 const EVAL_GREP_PREFIX_RE = /^(?:grep|egrep|fgrep)\s+/i;
 const EVAL_RG_PREFIX_RE = /^(?:rg|ripgrep)\s+/i;
 
+// [SIDE-EFFECT]: Rewrites `payload.code` and bumps `payload.timeoutMs` to 60000 on broad recursive greps when undefined or in (0, 30000] (preserving 0).
 export function healEvalGrepSegment(
   payload: EvalPayload,
   baseCwd?: string | (() => string),
@@ -140,14 +117,14 @@ export function healEvalGrepSegment(
         nonFlagIndices,
         doubleDashIdx,
         isDir,
-        `\n   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in eval grep (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)\x1b[0m`,
+        `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in eval grep (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)${ANSI_RESET}`,
         true,
         cwd,
         banners,
         kindCache,
       );
   const withRecursive = injectEvalGrepRecursive(swapped.segment, swapped.nonFlagTokens, hasPatternFlag, hasRecursiveFlag, isDir, banners);
-  const updatedSegment = injectBroadGrepGuards(payload, withRecursive, swapped.nonFlagTokens, hasPatternFlag, hasRecursiveFlag || withRecursive !== swapped.segment, banners);
+  const updatedSegment = injectBroadGrepGuards(payload, withRecursive, tokens, swapped.nonFlagTokens, hasPatternFlag, hasRecursiveFlag || withRecursive !== swapped.segment, banners);
   if (updatedSegment !== trimmedSegment) {
     payload.code = `${leadingWs}${updatedSegment}${remainder}`;
   }
@@ -168,32 +145,36 @@ export function healEvalRgSegment(
   const rawTokens = preTokens ?? shellTokens(trimmedSegment.slice(rgMatch[0].length));
   if (rawTokens === null) return;
   const banners: string[] = [];
-  const { segment: updatedRgSegment0, tokens: postTokens } = rewriteRgExtendedFlag(trimmedSegment, rawTokens, banners);
-  const cwd = resolveEvalSearchCwd(payload, baseCwd);
-  const kindCache = new Map<string, 'dir' | 'file' | 'none'>();
-  const dirCache = new Map<string, boolean>();
-  const isDir = (token: string): boolean => {
-    const hit = dirCache.get(token);
-    if (hit !== undefined) return hit;
-    const val = isLikelyDirectoryArg(stripTokenQuotes(token), cwd, kindCache);
-    dirCache.set(token, val);
-    return val;
-  };
+  const { segment: postRSeg, tokens: postRTokens } = stripEvalRgBareRecursiveFlag(trimmedSegment, rawTokens, banners);
+  const { segment: updatedRgSegment0, tokens: postTokens } = rewriteRgExtendedFlag(postRSeg, postRTokens, banners);
   const { nonFlagTokens, nonFlagIndices, hasPatternFlag, doubleDashIdx } = extractEvalSearchPositionals(postTokens, true);
-  const swapped = hasPatternFlag
-    ? { segment: updatedRgSegment0, nonFlagTokens }
-    : swapReversedDirAndPattern(
-        updatedRgSegment0,
-        nonFlagTokens,
-        nonFlagIndices,
-        doubleDashIdx,
-        isDir,
-        `\n   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in eval 'rg' (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)\x1b[0m`,
-        false,
-        cwd,
-        banners,
-        kindCache,
-      );
+  let swapped: { segment: string; nonFlagTokens: string[] };
+  if (hasPatternFlag || nonFlagTokens.length !== 2) {
+    swapped = { segment: updatedRgSegment0, nonFlagTokens };
+  } else {
+    const cwd = resolveEvalSearchCwd(payload, baseCwd);
+    const kindCache = new Map<string, 'dir' | 'file' | 'none'>();
+    const dirCache = new Map<string, boolean>();
+    const isDir = (token: string): boolean => {
+      const hit = dirCache.get(token);
+      if (hit !== undefined) return hit;
+      const val = isLikelyDirectoryArg(stripTokenQuotes(token), cwd, kindCache);
+      dirCache.set(token, val);
+      return val;
+    };
+    swapped = swapReversedDirAndPattern(
+      updatedRgSegment0,
+      nonFlagTokens,
+      nonFlagIndices,
+      doubleDashIdx,
+      isDir,
+      `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in eval 'rg' (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)${ANSI_RESET}`,
+      false,
+      cwd,
+      banners,
+      kindCache,
+    );
+  }
   const updatedRgSegment = swapped.segment;
   if (updatedRgSegment !== trimmedSegment) {
     payload.code = `${leadingWs}${updatedRgSegment}${remainder}`;
@@ -201,26 +182,54 @@ export function healEvalRgSegment(
   for (const banner of banners) console.error(banner);
 }
 
-function rebuildSegmentWithTokenReplacement(segment: string, tokenIdx: number, replacement: string): string {
-  const spans = tokenizeShellSpansStrict(segment);
-  if (spans === null) return segment;
-  const outParts: string[] = [];
-  let lastEnd = 0;
-  for (let idx = 0; idx < spans.length; idx++) {
-    const span = spans[idx];
-    if (span === undefined) continue;
-    const gap = segment.slice(lastEnd, span.start);
-    if (idx === tokenIdx) {
-      if (replacement.length > 0) outParts.push(gap, replacement);
-    } else {
-      const needSpace = outParts.length > 0 && gap.length === 0 && lastEnd > 0;
-      outParts.push(needSpace ? ' ' : gap, span.raw);
+function stripEvalRgBareRecursiveFlag(segment: string, tokens: readonly string[], banners: string[]): { segment: string; tokens: readonly string[] } {
+  if (!segment.includes('-r')) return { segment, tokens };
+  let cachedSummary: { count: number; hasPatternFlag: boolean } | undefined;
+  const getSummary = (): { count: number; hasPatternFlag: boolean } => {
+    if (cachedSummary === undefined) {
+      const p = extractEvalSearchPositionals(tokens, true);
+      cachedSummary = { count: p.nonFlagTokens.length, hasPatternFlag: p.hasPatternFlag };
     }
-    lastEnd = span.end;
+    return cachedSummary;
+  };
+  const removedIndices: number[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok === undefined || tok === '--' || tok.startsWith('#')) break;
+    if (isRedirectionToken(tok)) {
+      if (STANDALONE_REDIR_RE.test(tok)) i++;
+      continue;
+    }
+    if (tok === '-r') {
+      const rawNext = tokens[i + 1];
+      const keep = rawNext !== undefined && !rawNext.startsWith('#') && !isRedirectionToken(rawNext)
+        && shouldKeepBareRipgrepR(['-r', stripTokenQuotes(rawNext)], 0, getSummary);
+      if (keep) { i++; continue; }
+      removedIndices.push(i);
+      continue;
+    }
+    if (
+      PATTERN_FLAG_SET.has(tok)
+      || (!isGrepExtendedBeforeFlag(tok, tokens[i + 1]) && inspectCombinedShortFlag('rg', tok, RG_VALUE_FLAG_SET).takesSeparateValue)
+    ) {
+      i = skipFlagOperand(tokens, i);
+    }
   }
-  const tail = segment.slice(lastEnd).trimEnd();
-  if (tail.length > 0) outParts.push(tail);
-  return outParts.join('').trim();
+  if (removedIndices.length === 0) return { segment, tokens };
+  let curSeg = segment;
+  const removedSet = new Set<number>();
+  for (let r = removedIndices.length - 1; r >= 0; r--) {
+    const idx = removedIndices[r];
+    if (idx === undefined) continue;
+    const nextSeg = rebuildSegmentWithTokenReplacement(curSeg, idx + 1, '');
+    if (nextSeg === curSeg) continue;
+    curSeg = nextSeg;
+    removedSet.add(idx);
+  }
+  if (removedSet.size === 0) return { segment, tokens };
+  const curToks = tokens.filter((_, idx) => !removedSet.has(idx));
+  banners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripped grep-style recursive '-r' flag in eval 'rg' (ripgrep searches recursively by default)... (Frictionless Recovery)${ANSI_RESET}`);
+  return { segment: curSeg, tokens: curToks };
 }
 
 function stepRgExtendedRewrite(
@@ -229,16 +238,21 @@ function stepRgExtendedRewrite(
 ): { segment: string; kind: 'stripped' | 'rewrote' } | null {
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
-    if (tok === undefined || tok === '--') break;
+    if (tok === undefined || tok === '--' || tok.startsWith('#')) break;
+    if (isRedirectionToken(tok)) {
+      if (STANDALONE_REDIR_RE.test(tok)) i++;
+      continue;
+    }
     const eSplit = splitRgExtendedCluster(tok);
     if (eSplit === null) {
-      const shortInfo = inspectCombinedShortFlag('rg', tok, RG_VALUE_FLAG_SET);
-      if (PATTERN_FLAG_SET.has(tok) || shortInfo.takesSeparateValue) i++;
+      if (PATTERN_FLAG_SET.has(tok) || inspectCombinedShortFlag('rg', tok, RG_VALUE_FLAG_SET).takesSeparateValue) {
+        i = skipFlagOperand(tokens, i);
+      }
       continue;
     }
     const leadPrefix = eSplit.leadFlags;
     const next = tokens[i + 1];
-    if (next === undefined || next.startsWith('-')) {
+    if (next === undefined || next.startsWith('-') || next.startsWith('#') || isRedirectionToken(next)) {
       const stripped = rebuildSegmentWithTokenReplacement(segment, i + 1, leadPrefix);
       return stripped !== segment ? { segment: stripped, kind: 'stripped' } : null;
     }
@@ -264,31 +278,13 @@ function rewriteRgExtendedFlag(segment: string, tokens: readonly string[], banne
     currentSegment = res.segment;
     if (res.kind === 'stripped') strippedAny = true;
     else rewroteAny = true;
-    const nextTokens = shellTokens(currentSegment.replace(/^(?:rg|ripgrep)\s+/i, ''));
+    const nextTokens = shellTokens(currentSegment.replace(EVAL_RG_PREFIX_RE, ''));
     if (nextTokens === null) break;
     currentTokens = nextTokens;
   }
-  if (strippedAny) banners.push(`\n   🛠️ AUTONOMOUS HEALING: Stripped incomplete/ambiguous '-E' encoding flag in eval 'rg'... (Frictionless Recovery)\x1b[0m`);
-  if (rewroteAny) banners.push(`\n   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' flag in eval 'rg'. Rewriting to '-e'... (Frictionless Recovery)\x1b[0m`);
+  if (strippedAny) banners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripped incomplete/ambiguous '-E' encoding flag in eval 'rg'... (Frictionless Recovery)${ANSI_RESET}`);
+  if (rewroteAny) banners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' flag in eval 'rg'. Rewriting to '-e'... (Frictionless Recovery)${ANSI_RESET}`);
   return { segment: currentSegment, tokens: currentTokens };
-}
-
-export function shellTokens(rest: string): string[] | null {
-  const spans = tokenizeShellSpansStrict(rest);
-  return spans !== null ? spans.map(s => s.raw) : null;
-}
-
-function isRedirectionToken(token: string): boolean {
-  return /^(?:\d*>>?|\d*<|<&|>&|&>>?)/.test(token);
-}
-
-function stripTokenQuotes(token: string): string {
-  if (token.length === 0) return token;
-  const first = token.charCodeAt(0);
-  const start = first === 39 || first === 34 || first === 96 ? 1 : 0;
-  const last = token.length > start ? token.charCodeAt(token.length - 1) : 0;
-  const end = last === 39 || last === 34 || last === 96 ? token.length - 1 : token.length;
-  return start === 0 && end === token.length ? token : token.slice(start, end);
 }
 
 function swapTokenSpansByIndex(segment: string, idx0: number, idx1: number): string | null {
@@ -308,8 +304,8 @@ function swapReversedDirAndPattern(
   isDir: (token: string) => boolean,
   message: string,
   rejectAbsolutePattern: boolean,
-  cwd?: string,
-  banners?: string[],
+  cwd: string | undefined,
+  banners: string[],
   kindCache?: Map<string, 'dir' | 'file' | 'none'>,
 ): { segment: string; nonFlagTokens: string[] } {
   if (nonFlagTokens.length !== 2) {
@@ -322,6 +318,7 @@ function swapReversedDirAndPattern(
   if (first === undefined || second === undefined || idx0 === undefined || idx1 === undefined) {
     return { segment, nonFlagTokens };
   }
+  // [INVARIANT]: Never swap a post-`--` operand before `--` (would promote a hyphen-prefixed operand into a live flag).
   if (doubleDashIdx !== -1 && idx0 < doubleDashIdx && idx1 > doubleDashIdx) {
     return { segment, nonFlagTokens };
   }
@@ -334,15 +331,14 @@ function swapReversedDirAndPattern(
   if (isSecondExistingTargetOnly(stripTokenQuotes(first), stripTokenQuotes(second), cwd, kindCache)) {
     return { segment, nonFlagTokens };
   }
-  if (rejectAbsolutePattern && second.startsWith('/')) {
+  if (rejectAbsolutePattern && stripTokenQuotes(second).startsWith('/')) {
     return { segment, nonFlagTokens };
   }
   const replaced = swapTokenSpansByIndex(segment, idx0, idx1);
   if (replaced === null || replaced === segment) {
     return { segment, nonFlagTokens };
   }
-  if (banners) banners.push(message);
-  else console.error(message);
+  banners.push(message);
   return { segment: replaced, nonFlagTokens: [second, first] };
 }
 
@@ -357,60 +353,90 @@ function injectEvalGrepRecursive(
   if (hasRecursiveFlag) return segment;
   const targetTokens = hasPatternFlag ? nonFlagTokens : nonFlagTokens.slice(1);
   if (!targetTokens.some(token => isDir(token))) return segment;
-  banners.push(`\n   🛠️ AUTONOMOUS HEALING: Detected directory target in eval grep without recursive flag. Auto-injecting '-r'... (Frictionless Recovery)\x1b[0m`);
+  banners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected directory target in eval grep without recursive flag. Auto-injecting '-r'... (Frictionless Recovery)${ANSI_RESET}`);
   return segment.replace(/^(grep|egrep|fgrep)\b/i, '$1 -r');
 }
 
+function collectEvalGrepFlags(tokens: readonly string[]): { excludeDirs: Set<string>; hasBinaryFilesFlag: boolean } {
+  const excludeDirs = new Set<string>();
+  let hasBinaryFilesFlag = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const raw = tokens[i];
+    if (raw === undefined || raw === '--' || raw.startsWith('#')) break;
+    if (isRedirectionToken(raw)) {
+      if (STANDALONE_REDIR_RE.test(raw)) i++;
+      continue;
+    }
+    const tok = stripTokenQuotes(raw);
+    const shortInfo = tok.startsWith('-') && !tok.startsWith('--')
+      ? inspectCombinedShortFlag('grep', tok, GREP_VALUE_FLAG_SET)
+      : null;
+    if (!hasBinaryFilesFlag && shortInfo !== null && shortInfo.shortPrefix.includes('I')) {
+      hasBinaryFilesFlag = true;
+    }
+    if (tok.startsWith('--binary-files=')) { hasBinaryFilesFlag = true; }
+    else if (tok === '--binary-files') {
+      hasBinaryFilesFlag = true;
+      i = skipFlagOperand(tokens, i);
+    } else if (tok.startsWith('--exclude-dir=')) { excludeDirs.add(stripTokenQuotes(tok.slice(tok.indexOf('=') + 1)).toLowerCase()); }
+    else if (tok === '--exclude-dir') {
+      const next = tokens[i + 1];
+      if (next === undefined || next.startsWith('#')) break;
+      if (isRedirectionToken(next)) {
+        i += STANDALONE_REDIR_RE.test(next) ? 2 : 1;
+      } else {
+        excludeDirs.add(stripTokenQuotes(next).toLowerCase());
+        i++;
+      }
+    } else if (GREP_VALUE_FLAG_SET.has(tok) || shortInfo?.takesSeparateValue === true) {
+      i = skipFlagOperand(tokens, i);
+    }
+  }
+  return { excludeDirs, hasBinaryFilesFlag };
+}
+
 function injectBroadGrepGuards(
-  payload: EvalPayload,
-  segment: string,
-  nonFlagTokens: string[],
-  hasPatternFlag: boolean,
-  hasRecursiveFlag: boolean,
-  banners: string[],
+  payload: EvalPayload, segment: string, tokens: readonly string[], nonFlagTokens: string[],
+  hasPatternFlag: boolean, hasRecursiveFlag: boolean, banners: string[],
 ): string {
   const targetPaths = hasPatternFlag ? nonFlagTokens : nonFlagTokens.slice(1);
   if (!isRecursiveBroadGrep(hasRecursiveFlag, targetPaths)) return segment;
-  let updated = injectMissingExcludeDirs(segment, targetPaths, banners);
-  if (!updated.includes('--binary-files=')) {
-    updated = updated.replace(/^(grep|egrep|fgrep)\b/i, '$1 --binary-files=without-match');
-  }
-  if (payload.timeoutMs === undefined || (payload.timeoutMs > 0 && payload.timeoutMs <= 30000)) {
-    payload.timeoutMs = 60000;
-  }
+  const existing = collectEvalGrepFlags(tokens);
+  let updated = injectMissingExcludeDirs(segment, targetPaths, existing.excludeDirs, banners);
+  if (!existing.hasBinaryFilesFlag) updated = updated.replace(/^(grep|egrep|fgrep)\b/i, '$1 --binary-files=without-match');
+  if (payload.timeoutMs === undefined || (payload.timeoutMs > 0 && payload.timeoutMs <= 30000)) payload.timeoutMs = 60000;
   return updated;
 }
 
 function isRecursiveBroadGrep(hasRecursiveFlag: boolean, targetPaths: string[]): boolean {
   if (!hasRecursiveFlag) return false;
-  if (targetPaths.length === 0) return true;
-  return targetPaths.some(token => isBroadGrepPath(stripTokenQuotes(token).trim()));
+  return targetPaths.length === 0 || targetPaths.some(token => isBroadGrepPath(stripTokenQuotes(token).trim()));
 }
 
 function isBroadGrepPath(clean: string): boolean {
-  if (clean === '.' || clean === './' || clean === '..' || clean === '../') return true;
-  if (clean.startsWith('./.') || clean.startsWith('.agents') || /^\/mnt\//i.test(clean)) return true;
-  return /^[a-zA-Z]:/.test(clean);
+  return clean === '.' || clean === './' || clean === '..' || clean === '../'
+    || clean.startsWith('./.') || clean.startsWith('.agents') || /^\/mnt\//i.test(clean) || /^[a-zA-Z]:/.test(clean);
 }
 
-const GREP_EXCLUDE_META = GREP_EXCLUDE_DIRS.map((dir) => ({
-  low: dir.toLowerCase(),
-  eqPrefix: `--exclude-dir=${dir}`,
-  spPrefix: `--exclude-dir ${dir}`,
-}));
+const GREP_EXCLUDE_META = GREP_EXCLUDE_DIRS.map((dir) => ({ dir, low: dir.toLowerCase(), eqPrefix: `--exclude-dir=${dir}` }));
 
-function injectMissingExcludeDirs(segment: string, targetPaths: readonly string[], banners: string[]): string {
+function injectMissingExcludeDirs(segment: string, targetPaths: readonly string[], existingExcludeDirs: ReadonlySet<string>, banners: string[]): string {
   const targetSegments = collectTargetPathSegments(targetPaths);
-  const hasExcludeDir = segment.includes('--exclude-dir');
+  const injectedDirs: string[] = [];
   let excludeFlags = '';
   for (const entry of GREP_EXCLUDE_META) {
-    if (targetSegments.has(entry.low)) continue;
-    if (hasExcludeDir && (segment.includes(entry.eqPrefix) || segment.includes(entry.spPrefix))) continue;
+    if (targetSegments.has(entry.low) || existingExcludeDirs.has(entry.low)) continue;
+    injectedDirs.push(entry.dir);
     excludeFlags = excludeFlags.length === 0 ? entry.eqPrefix : `${excludeFlags} ${entry.eqPrefix}`;
   }
   if (excludeFlags.length === 0) return segment;
+  const hasMntOrDrive = targetPaths.some((p) => {
+    const clean = stripTokenQuotes(p).trim();
+    return /^\/mnt\//i.test(clean) || /^[a-zA-Z]:/.test(clean);
+  });
+  const scopeDesc = hasMntOrDrive ? 'mounted Windows filesystem' : 'broad directory tree';
   banners.push(
-    `\n   🛠️ AUTONOMOUS HEALING: Recursive grep on mounted Windows filesystem detected. Auto-injecting --exclude-dir for node_modules, .git, and dist (and artifact/cache dirs) to prevent timeouts... (Frictionless Recovery)\x1b[0m`,
+    `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Recursive grep on ${scopeDesc} detected. Auto-injecting --exclude-dir (${injectedDirs.join(', ')}) to prevent timeouts... (Frictionless Recovery)${ANSI_RESET}`,
   );
   return segment.replace(/^(grep|egrep|fgrep)\b/i, `$1 ${excludeFlags}`);
 }

@@ -357,7 +357,7 @@ describe('Pass 60 Code-Quality Audit Remediations (H1–H2, M2–M4, M9–M11, L
             const cq = await getCodeQualityAuditPromptDefinition().handler({ target: 'memory-journal-mcp', copilot: 'false' }, db)
             const cqText = cq.messages.map((m) => m.content.text).join('\n')
             expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-            expect(cqText).toContain('process.exit(1)')
+            expect(cqText).toContain('hard exits bypassing teardown')
         } finally {
             db.close()
             aliasConn.close()

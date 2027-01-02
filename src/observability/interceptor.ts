@@ -8,13 +8,14 @@
  *   - Error detection ({success: false} shape or thrown exceptions)
  *
  * Design rules:
- *   - NEVER throws — all interceptor errors are swallowed silently
+ *   - NEVER throws from metrics recording — accumulator/recorder errors are caught and logged via logger.error/logger.debug (handler exceptions re-throw unchanged)
  *   - ALWAYS returns the original handler result unchanged
  *   - Does NOT mutate the result (token injection happens separately in callTool)
  */
 
 import { performance } from 'node:perf_hooks'
 import { estimatePayloadTokens } from './token-estimator.js'
+import { extractSandboxMetricsFromResult } from './sandbox-metrics.js'
 import type { MetricsAccumulator } from './metrics.js'
 import { logger } from '../utils/logger.js'
 import { logAgentIssue } from '../utils/issue-logger.js'
@@ -22,12 +23,8 @@ import { getAuthContext } from '../auth/auth-context.js'
 import { isSilentTeamProbeActive } from '../codemode/rpc-context.js'
 import { isRecord } from '../utils/type-guards.js'
 
-// Types
-
 /** Handler function signature that the interceptor wraps */
 export type ToolHandlerFn = (args: Record<string, unknown>) => Promise<unknown>
-
-// Guard Helpers
 
 /**
  * Detect whether a tool result is a structured error response.
@@ -55,7 +52,7 @@ function recordInvocationMetrics(
     toolName: string,
     durationMs: number,
     args: Record<string, unknown>,
-    outputTokens: number,
+    getOutputTokens: () => number,
     isError: boolean,
     errorContext: 'error' | 'result'
 ): void {
@@ -64,7 +61,7 @@ function recordInvocationMetrics(
             toolName,
             durationMs,
             inputTokens: estimatePayloadTokens(args),
-            outputTokens,
+            outputTokens: getOutputTokens(),
             isError,
         })
     } catch (err) {
@@ -109,18 +106,23 @@ function reportToolErrorIssue(
     args: Record<string, unknown>,
     result: unknown
 ): void {
-    if (shouldThrottleNotFoundIssue(toolName, result)) return
-    const errField = isRecord(result) ? result['error'] : undefined
-    const errorMessage = typeof errField === 'string' ? errField : JSON.stringify(errField)
-    logAgentIssue({
-        source: 'MCP',
-        action: toolName,
-        input: args,
-        error: errorMessage,
-    })
+    try {
+        if (shouldThrottleNotFoundIssue(toolName, result)) return
+        const errField = isRecord(result) ? result['error'] : undefined
+        const errorMessage = typeof errField === 'string' ? errField : JSON.stringify(errField)
+        logAgentIssue({
+            source: 'MCP',
+            action: toolName,
+            input: args,
+            error: errorMessage,
+        })
+    } catch (err) {
+        logger.debug('Failed to log agent error issue', {
+            module: 'Metrics',
+            error: err instanceof Error ? err.message : String(err),
+        })
+    }
 }
-
-// Interceptor Factory
 
 /**
  * Wrap a tool handler with metrics collection.
@@ -129,6 +131,7 @@ function reportToolErrorIssue(
  * @param handler   - The original tool handler function
  * @param accumulator - The MetricsAccumulator to record into
  * @returns A new async function with identical signature that records metrics
+ * [SIDE-EFFECT] Persists `logAgentIssue` errors with a 3-per-60s `RESOURCE_NOT_FOUND` throttle on `get_entry_by_id`/`team_get_entry_by_id`; `isSilentTeamProbeActive()` suppresses error metrics and `reportToolErrorIssue` only for returned `RESOURCE_NOT_FOUND` results (not thrown exceptions or other tool errors).
  */
 export function wrapWithMetrics(
     toolName: string,
@@ -146,16 +149,23 @@ export function wrapWithMetrics(
             isError = isErrorResult(result)
         } catch (err) {
             const durationMs = Math.round(performance.now() - start)
-            recordInvocationMetrics(accumulator, toolName, durationMs, args, 0, true, 'error')
-            logAgentIssue(
-                {
-                    source: 'MCP',
-                    action: toolName,
-                    input: args,
-                    error: err instanceof Error ? err.message : String(err),
-                },
-                err
-            )
+            recordInvocationMetrics(accumulator, toolName, durationMs, args, () => 0, true, 'error')
+            try {
+                logAgentIssue(
+                    {
+                        source: 'MCP',
+                        action: toolName,
+                        input: args,
+                        error: err instanceof Error ? err.message : String(err),
+                    },
+                    err
+                )
+            } catch (logErr) {
+                logger.debug('Failed to log agent exception issue', {
+                    module: 'Metrics',
+                    error: logErr instanceof Error ? logErr.message : String(logErr),
+                })
+            }
             throw err
         }
 
@@ -167,10 +177,23 @@ export function wrapWithMetrics(
             toolName,
             durationMs,
             args,
-            estimatePayloadTokens(result),
+            () => estimatePayloadTokens(result),
             suppressSilentProbe ? false : isError,
             'result'
         )
+        if (toolName === 'mj_execute_code') {
+            try {
+                const sandboxMetrics = extractSandboxMetricsFromResult(result)
+                if (sandboxMetrics !== undefined) {
+                    accumulator.recordSandboxExecution(sandboxMetrics)
+                }
+            } catch (err) {
+                logger.error('Accumulator failed to record sandbox metrics', {
+                    module: 'Metrics',
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            }
+        }
         if (isError && !suppressSilentProbe) {
             reportToolErrorIssue(toolName, args, result)
         }

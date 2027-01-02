@@ -24,7 +24,10 @@ function restoreEnvSnapshot(snapshot: Record<string, string | undefined>): void 
     }
 }
 
-// Capture once at worker boot before any test file runs
+// [INVARIANT] Restores process.env snapshots between tests. Note that deleting
+// process.env['ALLOWED_IO_ROOTS'] allows ConfigResolver.loadEnvFiles() to refill it
+// from host .env/secrets.env; CLI config tests targeting os.tmpdir() must explicitly set
+// process.env['ALLOWED_IO_ROOTS'] = tmpDir (which afterEach restores automatically).
 const baselineEnv = getBaselineEnv()
 let testEnvSnapshot: Record<string, string | undefined> = baselineEnv
 

@@ -5,6 +5,7 @@ import { resolveEnvAuthScopes } from '../../auth/scopes.js'
 import { getResources } from '../../handlers/resources/index.js'
 import { getPrompts } from '../../handlers/prompts/index.js'
 import { sanitizeDefaultWorkspaceId } from '../../utils/workspace-registry-match.js'
+import { isEffectiveNetworkTransport } from '../../utils/workspace-resolver.js'
 import type { ToolHandlerConfig } from '../../types/index.js'
 import { toPromptDefinitions, toResourceDefinitions } from '../definition-parsers.js'
 
@@ -44,7 +45,7 @@ export function startConfiguredMetricsServer(
         rawAuthToken !== undefined && rawAuthToken !== '' ? rawAuthToken : undefined
     if (options.oauthEnabled === true && effectiveAuthToken === undefined) {
         logger.warning(
-            'Standalone metrics server (:9465) skipped because OAuth 2.1 is enabled without a static --auth-token / MCP_AUTH_TOKEN; scrape OAuth-protected /metrics on the HTTP transport instead.',
+            `Standalone metrics server (:${String(options.metricsPort ?? 9465)}) skipped because OAuth 2.1 is enabled without a static --auth-token / MCP_AUTH_TOKEN; scrape OAuth-protected /metrics on the HTTP transport instead.`,
             { module: 'MetricsServer' }
         )
         return undefined
@@ -73,13 +74,14 @@ function buildServerToolConfigs(
         allowedIoRoots,
         initialDynamicConfig.toolFilterConfig
     )
-    const isNetwork = options.transport === 'http' || runtime.networkTransport
+    const isNetwork = options.transport === 'http' || isEffectiveNetworkTransport(runtime)
     baseConfig.briefingConfig = resolveActiveBriefingConfig(
         initialDynamicConfig.briefingConfig,
         allowedIoRoots,
         undefined,
         isNetwork
     )
+    // [BOUNDARY] Network/HTTP transport must unconditionally overwrite options-derived registry and default scope with sandbox-filtered briefingConfig values.
     if (isNetwork) {
         baseConfig.projectRegistry = baseConfig.briefingConfig.projectRegistry
         baseConfig.defaultWorkspaceId = sanitizeDefaultWorkspaceId(

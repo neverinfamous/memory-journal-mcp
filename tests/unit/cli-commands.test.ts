@@ -80,10 +80,16 @@ describe('CLI Program & Commands', () => {
         stderrOutput = []
         stdoutSpy = vi
             .spyOn(process.stdout, 'write')
-            .mockImplementation((chunk: string | Uint8Array) => {
+            .mockImplementation(((
+                chunk: string | Uint8Array,
+                encodingOrCb?: unknown,
+                cb?: unknown
+            ) => {
                 stdoutOutput.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString())
+                const done = typeof encodingOrCb === 'function' ? encodingOrCb : typeof cb === 'function' ? cb : undefined
+                if (typeof done === 'function') (done as () => void)()
                 return true
-            })
+            }) as typeof process.stdout.write)
         stderrSpy = vi
             .spyOn(process.stderr, 'write')
             .mockImplementation((chunk: string | Uint8Array) => {
@@ -98,6 +104,7 @@ describe('CLI Program & Commands', () => {
     })
 
     afterEach(() => {
+        process.exitCode = undefined
         if (savedDbEnv !== undefined) process.env['DB_PATH'] = savedDbEnv
         else delete process.env['DB_PATH']
         if (savedTeamDbEnv !== undefined) process.env['TEAM_DB_PATH'] = savedTeamDbEnv
@@ -117,7 +124,7 @@ describe('CLI Program & Commands', () => {
     })
 
     describe('src/cli/program.ts (createProgram, withGroup, addAgentInstructions, withValidation)', () => {
-        it('should format text help and JSON help with option groups and AI instructions', () => {
+        it('should format text help and JSON help with option groups and AI instructions', async () => {
             const prog = createProgram()
             addAgentInstructions(prog, '\n🤖 AI AGENT INSTRUCTIONS:\n- Follow test instructions')
 
@@ -148,26 +155,23 @@ describe('CLI Program & Commands', () => {
             expect(parentHelp).toContain('Commands:')
             expect(parentHelp).toContain('Follow test instructions')
 
-            // 2. JSON help mode
-            const origArgv = [...process.argv]
-            process.argv.push('--json')
-            try {
-                const jsonHelpRaw = prog.helpInformation()
-                const parsed = JSON.parse(jsonHelpRaw) as {
-                    status: string
-                    data: {
-                        name: string
-                        commands: { name: string; options: { group: string }[] }[]
-                        aiInstructions: string[]
-                    }
+            // 2. JSON help mode (deterministic programmatic parseAsync argv, independent of process.argv)
+            stdoutOutput = []
+            prog.exitOverride()
+            await expect(prog.parseAsync(['--json', '--help'], { from: 'user' })).rejects.toThrow()
+            const jsonHelpRaw = stdoutOutput.join('')
+            const parsed = JSON.parse(jsonHelpRaw) as {
+                status: string
+                data: {
+                    name: string
+                    commands: { name: string; options: { group: string }[] }[]
+                    aiInstructions: string[]
                 }
-                expect(parsed.status).toBe('success')
-                expect(parsed.data.name).toBe('memory-journal-mcp')
-                expect(parsed.data.aiInstructions).toContain('Follow test instructions')
-                expect(parsed.data.commands[0]?.name).toBe('sub')
-            } finally {
-                process.argv = origArgv
             }
+            expect(parsed.status).toBe('success')
+            expect(parsed.data.name).toBe('memory-journal-mcp')
+            expect(parsed.data.aiInstructions).toContain('Follow test instructions')
+            expect(parsed.data.commands[0]?.name).toBe('sub')
         })
 
         it('should validate options via withValidation and handle ZodError vs generic Error', async () => {
@@ -192,6 +196,22 @@ describe('CLI Program & Commands', () => {
                 throw new Error('Boom')
             })
             await expect(errWrapped({ count: 1 }, dummyCmd)).rejects.toThrow('Boom')
+        })
+
+        it('should propagate runtime ZodError thrown by action without invoking command.help', async () => {
+            const schema = z.object({ count: z.coerce.number().int().positive() })
+            const helpSpy = vi.spyOn(dummyCmd, 'help').mockImplementation((() => {
+                throw new Error('HELP_SHOULD_NOT_BE_CALLED')
+            }) as never)
+            const actionZodWrapped = withValidation(schema, () => {
+                z.object({ inner: z.string() }).parse({ inner: 123 })
+                return Promise.resolve()
+            })
+
+            await expect(actionZodWrapped({ count: '2' }, dummyCmd)).rejects.toThrow(z.ZodError)
+            expect(helpSpy).not.toHaveBeenCalled()
+            expect(stderrOutput.join('')).not.toContain('Validation Error:')
+            helpSpy.mockRestore()
         })
     })
 
@@ -304,15 +324,36 @@ describe('CLI Program & Commands', () => {
             expect(results).toHaveLength(1)
             expect(results[0]?.tool).toBe('create_entry')
 
-            // Missing auditLog should exit(1)
+            // Missing auditLog should set process.exitCode = 1 (draining stderr cleanly)
+            const envCmd = new Command('test-cmd')
+            vi.spyOn(envCmd, 'getOptionValueSource').mockImplementation((key: string) =>
+                key === 'auditLog' ? 'default' : 'cli'
+            )
             const origEnv = process.env['MEMORY_JOURNAL_AUDIT_LOG']
+            const origAuditLogPath = process.env['AUDIT_LOG_PATH']
+            const origExitCode = process.exitCode
             delete process.env['MEMORY_JOURNAL_AUDIT_LOG']
+            delete process.env['AUDIT_LOG_PATH']
             try {
-                await expect(auditAction({ db: dbPath }, dummyCmd)).rejects.toThrow(
-                    'PROCESS_EXIT_1'
-                )
+                stderrOutput = []
+                await auditAction({ db: dbPath }, envCmd)
+                expect(process.exitCode).toBe(1)
+                expect(stderrOutput.join('')).toContain('Audit log path not configured')
+
+                // Leading/trailing control characters in AUDIT_LOG_PATH must fail closed
+                stderrOutput = []
+                process.exitCode = undefined
+                process.env['AUDIT_LOG_PATH'] = `\t${auditFile}`
+                await auditAction({ db: dbPath }, envCmd)
+                expect(process.exitCode).toBe(1)
+                expect(stderrOutput.join('')).toMatch(/control characters|Invalid unsafe --audit-log path/i)
             } finally {
+                process.exitCode = origExitCode
                 if (origEnv !== undefined) process.env['MEMORY_JOURNAL_AUDIT_LOG'] = origEnv
+                else delete process.env['MEMORY_JOURNAL_AUDIT_LOG']
+                if (origAuditLogPath !== undefined)
+                    process.env['AUDIT_LOG_PATH'] = origAuditLogPath
+                else delete process.env['AUDIT_LOG_PATH']
             }
         })
 
@@ -359,11 +400,13 @@ describe('CLI Program & Commands', () => {
             const searchRes = JSON.parse(stdoutOutput.join('')) as { entries: { content: string }[] }
             expect(searchRes.entries.length).toBeGreaterThanOrEqual(1)
 
-            // Missing query triggers exit(1)
-            await expect(searchAction(undefined, { db: dbPath }, dummyCmd)).rejects.toThrow(
-                'PROCESS_EXIT_1'
-            )
+            // Missing query sets process.exitCode = 1 without immediate process.exit()
+            process.exitCode = undefined
+            await searchAction(undefined, { db: dbPath }, dummyCmd)
+            expect(process.exitCode).toBe(1)
+            process.exitCode = undefined
             expect(stderrOutput.join('')).toContain('Missing search query')
+            expect(stderrOutput.join('')).toContain('memory-journal-mcp search')
         })
 
         it('should run visualizeAction to stdout and to --out file', async () => {
@@ -454,16 +497,17 @@ describe('CLI Program & Commands', () => {
             const logseqImport = JSON.parse(stdoutOutput.join('')) as { created: number }
             expect(logseqImport.created).toBe(1)
 
-            // Missing --dir error path
-            await expect(exportMarkdownAction({ db: dbPath }, dummyCmd)).rejects.toThrow(
-                'PROCESS_EXIT_1'
-            )
-            await expect(importMarkdownAction({ db: dbPath }, dummyCmd)).rejects.toThrow(
-                'PROCESS_EXIT_1'
-            )
-            await expect(importExternalAction({ db: dbPath }, dummyCmd)).rejects.toThrow(
-                'PROCESS_EXIT_1'
-            )
+            // Missing --dir error path sets process.exitCode = 1 without calling process.exit
+            process.exitCode = undefined
+            await exportMarkdownAction({ db: dbPath }, dummyCmd)
+            expect(process.exitCode).toBe(1)
+            process.exitCode = undefined
+            await importMarkdownAction({ db: dbPath }, dummyCmd)
+            expect(process.exitCode).toBe(1)
+            process.exitCode = undefined
+            await importExternalAction({ db: dbPath }, dummyCmd)
+            expect(process.exitCode).toBe(1)
+            process.exitCode = undefined
         })
     })
 
@@ -490,6 +534,7 @@ describe('CLI Program & Commands', () => {
             expect(mockCreateServer).toHaveBeenCalledTimes(1)
 
             // Placeholder secret detection should exit(1)
+            const origAuthToken = process.env['MCP_AUTH_TOKEN']
             process.env['MCP_AUTH_TOKEN'] = 'CHANGEME_DEFAULT'
             try {
                 await expect(serveAction({ db: dbPath }, dummyCmd)).rejects.toThrow(
@@ -497,7 +542,8 @@ describe('CLI Program & Commands', () => {
                 )
                 expect(stderrOutput.join('')).toContain('Insecure configuration detected')
             } finally {
-                delete process.env['MCP_AUTH_TOKEN']
+                if (origAuthToken !== undefined) process.env['MCP_AUTH_TOKEN'] = origAuthToken
+                else delete process.env['MCP_AUTH_TOKEN']
             }
         })
     })

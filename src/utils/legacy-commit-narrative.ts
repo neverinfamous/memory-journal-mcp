@@ -52,7 +52,7 @@ export function isLegacyCommitNarrative(row: {
 
 /**
  * SQL predicate that drops session-commits rows (read-side fallback for untagged legacy rows).
- * [BOUNDARY] Literal-only SQL; safe to inline because it binds no user input.
+ * [BOUNDARY] Literal-only SQL; callers must pass only a trusted literal SQL table alias (no user input).
  */
 export function legacyCommitExclusionSql(alias = 'e'): string {
     const prefix = alias !== '' ? `${alias}.` : ''

@@ -68,17 +68,18 @@ export function getAuthorsForEntries(
     entryIds: number[]
 ): Map<number, string | null> {
     const authorMap = new Map<number, string | null>()
-    if (entryIds.length === 0) return authorMap
+    const safeIds = [...new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0))]
+    if (safeIds.length === 0) return authorMap
 
     const db = connection.getNativeDb()
     const authorExpr = canonicalAuthorExpr('mj.author', 'mj.workspace_id', '')
     try {
-        for (const { placeholders, params } of bucketInParams(entryIds)) {
+        for (const { placeholders, params } of bucketInParams(safeIds)) {
             const rows = db
                 .prepare<unknown[], { id: number; author: string | null }>(
                     `SELECT mj.id as id, ${authorExpr} as author
                      FROM memory_journal mj
-                     WHERE mj.id IN (${placeholders})`
+                     WHERE mj.id IN (${placeholders}) AND mj.deleted_at IS NULL`
                 )
                 .all(...params)
             for (const row of rows) {
@@ -103,7 +104,7 @@ interface CollabScope {
     projectNumber: number | undefined
 }
 
-/** [INTENT] Build `AND alias.workspace_id = ? AND alias.project_number = ?` fragments for a scope. */
+/** [INVARIANT] Non-positive or non-safe-integer `projectNumber` emits `AND 1 = 0` to fail closed rather than broadening query scope. */
 function scopeClause(alias: string, scope: CollabScope): { sql: string; params: unknown[] } {
     let sql = ''
     const params: unknown[] = []
@@ -136,12 +137,16 @@ function queryAuthorActivityAndTotals(
     const clause = scopeClause('mj', scope)
     const authorExpr = canonicalAuthorExpr('raw.author', 'raw.workspace_id')
 
-    const dateExpression =
-        period === 'week'
-            ? `strftime('%Y-W%W', mj.timestamp)`
-            : period === 'quarter'
-              ? `strftime('%Y-Q', mj.timestamp) || CAST(((CAST(strftime('%m', mj.timestamp) AS INTEGER) + 2) / 3) AS INTEGER)`
-              : `SUBSTR(mj.timestamp, 1, 7)`
+    let dateExpression: string
+    if (period === 'week') {
+        dateExpression = `strftime('%Y-W%W', mj.timestamp)`
+    } else if (period === 'quarter') {
+        dateExpression = `strftime('%Y-Q', mj.timestamp) || CAST(((CAST(strftime('%m', mj.timestamp) AS INTEGER) + 2) / 3) AS INTEGER)`
+    } else if (period === 'month') {
+        dateExpression = `SUBSTR(mj.timestamp, 1, 7)`
+    } else {
+        throw new Error(`Unsupported collaboration matrix period: ${period}`)
+    }
 
     const sql = `SELECT ${authorExpr} AS author, raw.period, SUM(raw.cnt) AS entryCount
         FROM (
@@ -153,19 +158,23 @@ function queryAuthorActivityAndTotals(
         GROUP BY author, raw.period
         ORDER BY raw.period DESC, entryCount DESC, author ASC`
 
-    const rows = connection
+    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 0
+    const maxActivityRows = Math.min(safeLimit * 10, 5000)
+    const stmt = connection
         .getNativeDb()
         .prepare<unknown[], { author: string; period: string; entryCount: number }>(sql)
-        .all(...clause.params)
+    const authorActivity: { author: string; period: string; entryCount: number }[] = []
     const distinctAuthors = new Set<string>()
     let totalEntries = 0
-    for (const row of rows) {
+    for (const row of stmt.iterate(...clause.params)) {
         distinctAuthors.add(row.author)
         totalEntries += row.entryCount
+        if (authorActivity.length < maxActivityRows) {
+            authorActivity.push(row)
+        }
     }
-    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 0
     return {
-        authorActivity: rows.slice(0, safeLimit * 10),
+        authorActivity,
         totalAuthors: distinctAuthors.size,
         totalEntries,
     }
@@ -199,20 +208,19 @@ function queryRelationshipMetrics(
         GROUP BY fromAuthor, toAuthor
         ORDER BY linkCount DESC, fromAuthor ASC, toAuthor ASC`
 
-    const rows = connection
+    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 0
+    const stmt = connection
         .getNativeDb()
         .prepare<unknown[], { fromAuthor: string; toAuthor: string; linkCount: number }>(sql)
-        .all(...c1.params, ...c2.params)
 
     const crossAuthorLinks: { fromAuthor: string; toAuthor: string; linkCount: number }[] = []
     const inboundTotals = new Map<string, number>()
-    for (const row of rows) {
+    for (const row of stmt.iterate(...c1.params, ...c2.params)) {
         inboundTotals.set(row.toAuthor, (inboundTotals.get(row.toAuthor) ?? 0) + row.linkCount)
-        if (row.fromAuthor !== row.toAuthor) {
+        if (row.fromAuthor !== row.toAuthor && crossAuthorLinks.length < safeLimit) {
             crossAuthorLinks.push(row)
         }
     }
-    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 0
     const impactFactor = Array.from(inboundTotals, ([author, inboundLinks]) => ({
         author,
         inboundLinks,
@@ -221,7 +229,7 @@ function queryRelationshipMetrics(
         .slice(0, safeLimit)
 
     return {
-        crossAuthorLinks: crossAuthorLinks.slice(0, safeLimit),
+        crossAuthorLinks,
         impactFactor,
     }
 }

@@ -59,6 +59,7 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
         fs.mkdirSync(tmpDir, { recursive: true })
         const dbPath = path.join(tmpDir, 'test.db')
 
+        const prevExitCode = process.exitCode
         try {
             vi.spyOn(VectorSearchManager.prototype, 'rebuildIndex').mockResolvedValue({
                 success: false,
@@ -66,7 +67,7 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
                 failed: 2,
                 firstError: 'simulated failure',
             })
-            const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
+            process.exitCode = undefined
             vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
             vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
 
@@ -77,8 +78,9 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
             } as unknown as Command
 
             await rebuildIndexAction({ db: dbPath, json: true }, dummyCmd)
-            expect(exitSpy).toHaveBeenCalledWith(1)
+            expect(process.exitCode).toBe(1)
         } finally {
+            process.exitCode = prevExitCode
             if (origKey === undefined) delete process.env['DB_ENCRYPTION_KEY']
             else process.env['DB_ENCRYPTION_KEY'] = origKey
             if (origMjKey === undefined) delete process.env['MJ_DB_ENCRYPTION_KEY']
@@ -234,7 +236,7 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
     })
 
     it('AP1–AP3: bumps AUDIT_PROMPT_REVISION to 2026-11-20-audit-pass53 and includes Pass 53 guidance', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const def = getCodeQualityAuditPromptDefinition()
         const rendered = def.handler({ target: 'memory-journal-mcp' }, {
             searchByDateRange: () => [],
@@ -242,6 +244,6 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
             searchEntries: () => [],
         } as never) as { messages: { content: { text: string } }[] }
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
     })
 })

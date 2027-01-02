@@ -123,7 +123,7 @@ function createLazyRegistryGetter(
     projectRegistry?: Record<string, ProjectRegistryEntry>
 ): () => Record<string, ProjectRegistryEntry> | undefined {
     let loaded = false
-    let cached: Record<string, ProjectRegistryEntry> | undefined = projectRegistry
+    let cached = projectRegistry
     if (projectRegistry !== undefined) loaded = true
     return () => {
         if (!loaded) {

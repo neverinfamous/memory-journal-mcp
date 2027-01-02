@@ -94,6 +94,7 @@ function quoteKindBit(kind: QuoteKind): number {
   return kind === 'escaped-double' ? 1 : (kind === 'plain-double' ? 2 : 4);
 }
 
+// [INVARIANT]: 3-bit `unclosedMask` skips quote kinds already known to have no closing token, preventing quadratic rescans.
 function mergeSplitQuotes(inputArgs: string[]): string[] {
   let unclosedMask = 0;
   let out: string[] | null = null;
@@ -212,10 +213,17 @@ function reassembleKnownFragment(first: string, rawMiddle: string[], lastArg: st
   if (match.matchedType === 'slash-paren') {
     rawMiddle.push(lastArg.slice(0, -2));
     const healedTokens = healSqlTokenList(rawMiddle);
-    return `${first}"${healedTokens.join(' ')}/)`;
+    return `${first}"${healedTokens.join(' ')}/")`;
   }
   if (match.matchedType === 'leading-slash') {
-    const last = healTrailingEmptyQuoteRemnants(lastArg.slice(1));
+    const rawTail = lastArg.slice(1);
+    const hasLeadingEscapedLeftDelim = rawTail.length > 0
+      && MANGLED_QUOTE_LEFT_DELIMS.has(rawTail[0] ?? '')
+      && hasOddPrecedingBackslashes(lastArg, 1);
+    const healedTail = hasLeadingEscapedLeftDelim
+      ? healInternalMangledQuotes(lastArg).slice(1)
+      : healInternalMangledQuotes(rawTail);
+    const last = healTrailingEmptyQuoteRemnants(healedTail);
     const healedTokens = healSqlTokenList(rawMiddle);
     return `${first}"${healedTokens.join(' ')}"${last}`;
   }
@@ -320,6 +328,7 @@ function healBackslashFragments(inputArgs: string[], cwd?: string): string[] {
   return out ?? inputArgs;
 }
 
+// [INVARIANT]: O(N) quote/backslash prefilter skips clean argv; `mergeSplitQuotes` must precede backslash-fragment reassembly.
 export function healFragmentedQuotes(args: string[], cwd?: string): string[] {
   let hasQuoteStart = false;
   let hasTrailingBackslash = false;

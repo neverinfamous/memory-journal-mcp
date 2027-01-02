@@ -5,7 +5,8 @@
 #
 # Quick Start:
 #   TOKEN=$(openssl rand -hex 32)
-#   printf 'MCP_AUTH_TOKEN=%s\nGF_ADMIN_PASSWORD=admin\nDD_REPORTED_HOSTNAME=memory-journal-mcp-host\n' "$TOKEN" > examples/observability/.env
+#   GF_PASS=$(openssl rand -hex 16)
+#   printf 'MCP_AUTH_TOKEN=%s\nGF_ADMIN_PASSWORD=%s\nDD_REPORTED_HOSTNAME=memory-journal-mcp-host\n' "$TOKEN" "$GF_PASS" > examples/observability/.env
 #   printf '%s' "$TOKEN" > examples/observability/metrics.token
 #   docker compose -f examples/observability/docker-compose.monitoring.yml up -d
 #
@@ -23,6 +24,13 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 512m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:uid=1001,gid=1001,mode=0700
     logging:
       driver: json-file
       options:
@@ -53,7 +61,7 @@ services:
     volumes:
       - mj_data:/app/data
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000'
       - '127.0.0.1:9465:9465'
     healthcheck:
       test: ['CMD', 'curl', '-f', 'http://localhost:3000/health']
@@ -70,6 +78,13 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 256m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
     logging:
       driver: json-file
       options:
@@ -80,7 +95,7 @@ services:
       - ./metrics.token:/etc/prometheus/metrics.token:ro
       - prometheus_data:/prometheus
     ports:
-      - '9090:9090'
+      - '127.0.0.1:9090:9090'
     healthcheck:
       test: ['CMD', 'wget', '--spider', '-q', 'http://localhost:9090/-/healthy']
       interval: 15s
@@ -99,6 +114,13 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 512m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
     logging:
       driver: json-file
       options:
@@ -109,7 +131,7 @@ services:
     volumes:
       - loki_data:/loki
     ports:
-      - '3100:3100'
+      - '127.0.0.1:3100:3100'
     # grafana/loki:3.7+ is a distroless image without wget/curl; probe http://localhost:3100/ready externally.
     healthcheck:
       disable: true
@@ -119,10 +141,19 @@ services:
   alloy:
     image: grafana/alloy:v1.23.0
     container_name: mj-monitoring-alloy
-    command: run --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.alloy
+    user: '1001:1001'
+    command: run --server.http.listen-addr=0.0.0.0:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
     restart: unless-stopped
     stop_grace_period: 30s
-    mem_limit: 128m
+    mem_limit: 192m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:uid=1001,gid=1001,mode=0700
+      - /var/lib/alloy:uid=1001,gid=1001,mode=0700
     logging:
       driver: json-file
       options:
@@ -144,18 +175,25 @@ services:
       - mj-monitoring-net
 
   grafana:
-    image: grafana/grafana:13.4.0
+    image: grafana/grafana:13.4.1
     container_name: mj-monitoring-grafana
     restart: unless-stopped
     stop_grace_period: 30s
-    mem_limit: 512m
+    mem_limit: 768m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
     logging:
       driver: json-file
       options:
         max-size: '10m'
         max-file: '3'
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=${GF_ADMIN_PASSWORD:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_ADMIN_PASSWORD:?Set GF_ADMIN_PASSWORD in .env before starting Grafana}
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana_data:/var/lib/grafana
@@ -163,7 +201,7 @@ services:
       - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
-      - '3001:3000'
+      - '127.0.0.1:3001:3000'
     healthcheck:
       test: ['CMD', 'curl', '-s', '--fail', 'http://localhost:3000/api/health']
       interval: 15s

@@ -8,6 +8,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const REPO_ROOT = join(__dirname, '..');
 
+// [SIDE-EFFECT] Parsed `.env` entries overwrite existing `process.env` keys; `DD_API_KEY/u` is appended to `WSLENV` for WSL2 propagation.
 const secretsEnvPath = process.env.SECRETS_ENV_PATH || join(REPO_ROOT, '.env');
 if (fs.existsSync(secretsEnvPath)) {
     const envConfig = fs.readFileSync(secretsEnvPath, 'utf-8');
@@ -17,7 +18,13 @@ if (fs.existsSync(secretsEnvPath)) {
             process.env[match[1]] = (match[2] || '').trim().replace(/^['"](.*)['"]$/, '$1');
         }
     });
-    process.env.WSLENV = process.env.WSLENV ? `${process.env.WSLENV}:DD_API_KEY/u` : 'DD_API_KEY/u';
+}
+if (process.env.DD_API_KEY?.trim()) {
+    const wslenvParts = (process.env.WSLENV || '').split(':').filter(Boolean);
+    if (!wslenvParts.some((part) => part.split('/')[0] === 'DD_API_KEY')) {
+        wslenvParts.push('DD_API_KEY/u');
+        process.env.WSLENV = wslenvParts.join(':');
+    }
 }
 
 function resolveDockerCommand() {
@@ -25,7 +32,7 @@ function resolveDockerCommand() {
         return { cmd: 'docker', prefixArgs: [], shellPrefix: 'docker' };
     }
     try {
-        execFileSync('docker', ['info'], { stdio: 'pipe' });
+        execFileSync('docker', ['info'], { stdio: 'pipe', timeout: 5000 });
         return { cmd: 'docker', prefixArgs: [], shellPrefix: 'docker' };
     } catch {
         return { cmd: 'wsl', prefixArgs: ['--exec', 'docker'], shellPrefix: 'wsl --exec docker' };
@@ -52,7 +59,7 @@ function runDockerQuiet(args) {
 }
 
 function parseExpectedContainers() {
-    const jsonRaw = runDockerQuiet(['compose', 'config', '--format', 'json']);
+    const jsonRaw = runDockerQuiet(['compose', '--profile', '*', 'config', '--format', 'json']);
     if (jsonRaw) {
         try {
             const parsed = JSON.parse(jsonRaw);
@@ -130,7 +137,7 @@ try {
 
     // [INVARIANT] Only target explicit `mj-*` containerName values (and `*_mj-*` rename-prefix orphans).
     // NEVER remove bare Compose service keys (`dozzle`, `prometheus`, `grafana`, `loki`, `alloy`,
-    // `datadog-unified`), which belong to the sibling `unified-database-ecosystem` stack!
+    // `datadog-unified`), which belong to sibling monitoring stacks!
     const expectedContainerSet = new Set(targets.map((t) => t.containerName));
     const toRemove = new Set();
     for (const { containerName } of targets) {
@@ -148,12 +155,13 @@ try {
     }
 
     // [INVARIANT] Omit `-v` so `mj-dozzle-data` (UI users & preferences) persists across stack recreates.
-    runDocker(['compose', 'down', '--remove-orphans']);
+    runDocker(['compose', '--profile', '*', 'down', '--remove-orphans']);
     runDockerQuiet(['volume', 'rm', '-f', 'mj-infrastructure_prometheus_data']);
     console.log('  Giving Docker daemon time to flush networks...');
     await setTimeout(3000);
 
     // ── Phase 2.5: Ensure WSL2 -> Windows 127.0.0.1:9465 metrics relay ─
+    // [SIDE-EFFECT] Overwrites ~/.local/share/memory-journal-mcp/wsl-metrics-relay.mjs and installs/restarts systemd --user unit mj-metrics-relay.service.
     if (dockerCmd === 'wsl' || fs.existsSync('/mnt/c/Windows/System32/curl.exe')) {
         console.log('\n[2.5/4] Ensuring WSL2 loopback metrics relay (mj-metrics-relay.service)...');
         const relaySource = fs.readFileSync(join(__dirname, 'wsl-metrics-relay.mjs'), 'utf-8');
@@ -161,7 +169,7 @@ try {
             'set -e',
             'mkdir -p ~/.local/share/memory-journal-mcp ~/.config/systemd/user',
             'cat > ~/.local/share/memory-journal-mcp/wsl-metrics-relay.mjs << \'EOF_RELAY\'',
-            relaySource.trimEnd(),
+            relaySource.replace(/\r\n/g, '\n').trimEnd(),
             'EOF_RELAY',
             'DOCKER0_IP=$(ip -4 addr show docker0 2>/dev/null | awk \'/inet / {split($2,a,"/"); print a[1]; exit}\')',
             'RELAY_HOST=${DOCKER0_IP:-172.17.0.1}',
@@ -191,19 +199,24 @@ try {
                 input: installScript,
                 stdio: ['pipe', 'inherit', 'inherit'],
                 cwd: REPO_ROOT,
+                timeout: 30_000,
             });
         } else {
             execFileSync('bash', ['-s'], {
                 input: installScript,
                 stdio: ['pipe', 'inherit', 'inherit'],
                 cwd: REPO_ROOT,
+                timeout: 30_000,
             });
         }
     }
 
     // ── Phase 3: Start ecosystem ──────────────────────────────────────
     console.log('\n[3/4] Starting ecosystem containers...');
-    runDocker(['compose', 'up', '-d', '--remove-orphans']);
+    const upArgs = process.env.DD_API_KEY?.trim()
+        ? ['compose', '--profile', 'datadog', 'up', '-d', '--remove-orphans']
+        : ['compose', 'up', '-d', '--remove-orphans'];
+    runDocker(upArgs);
 
     // ── Phase 4: Verify health via check-status.mjs ───────────────────
     console.log('\n[4/4] Waiting for container healthchecks...');

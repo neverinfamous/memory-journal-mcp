@@ -98,6 +98,33 @@ function formatPatchEntry(
   return truncatedRes;
 }
 
+function mergePatchEntry(
+  existing: { patch: string; truncated: boolean },
+  next: { patch: string; truncated: boolean },
+  maxPatchLen: number,
+): { patch: string; truncated: boolean } {
+  if (!next.patch) {
+    return { patch: existing.patch, truncated: existing.truncated || next.truncated };
+  }
+  if (!existing.patch) {
+    return { patch: next.patch, truncated: existing.truncated || next.truncated };
+  }
+  if (existing.truncated) {
+    return existing;
+  }
+  const remaining = maxPatchLen - existing.patch.length - 1;
+  if (remaining <= 0) {
+    return { patch: `${existing.patch}\n...[remaining file patches truncated due to length]`, truncated: true };
+  }
+  if (next.patch.length > remaining) {
+    return {
+      patch: `${existing.patch}\n${flattenString(truncateSafely(next.patch, remaining, '\n...[patch truncated due to length]'))}`,
+      truncated: true,
+    };
+  }
+  return { patch: `${existing.patch}\n${next.patch}`, truncated: next.truncated };
+}
+
 export async function getPatchMap(
   lockedArgs: string[],
   args: CliArgs,
@@ -133,7 +160,9 @@ export async function getPatchMap(
   for await (const recordBuf of spawnGitBinaryStream(patchArgs, PATCH_BOUNDARY_STR, stdinShas, GIT_STREAM_BUFFER_DEFAULT, cwd, truncateAtBytes)) {
     const { sha: hash, shaEnd: hashEnd } = extractShaFromBuffer(recordBuf);
     if (!hash) continue;
-    map.set(hash, formatPatchEntry(recordBuf, hashEnd + 1, maxPatchLen, recordBuf.length >= truncateAtBytes));
+    const nextEntry = formatPatchEntry(recordBuf, hashEnd + 1, maxPatchLen, recordBuf.length >= truncateAtBytes);
+    const existing = map.get(hash);
+    map.set(hash, existing ? mergePatchEntry(existing, nextEntry, maxPatchLen) : nextEntry);
   }
 
   return map;

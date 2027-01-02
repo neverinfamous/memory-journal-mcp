@@ -3,12 +3,26 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { z } from 'zod';
 import {
-  getDefaultConfigPath, normalizeRegistryPath, readMemoryJournalRegistry, readNormalizedMemoryJournalRegistry,
-  type NormalizedRegistryEntry, type ProjectRegistry, type ProjectRegistryEntry,
+  getDefaultConfigPath,
+  normalizeRegistryPath,
+  readMemoryJournalRegistry,
+  readMemoryJournalRegistryWithDir,
+  readNormalizedMemoryJournalRegistry,
+  resolveConfigPathSelection,
+  type NormalizedRegistryEntry,
+  type ProjectRegistry,
+  type ProjectRegistryEntry,
 } from './commit-journal-config.js';
-import { redactSensitiveText } from './commit-security.js';
+import {
+  findCliInNodeModules,
+  isMemoryJournalPackageDir,
+  isNonSymlinkDir,
+  isPathWithinRealDir,
+  isTrustedPackageCli,
+  resolveCachedDirRealpath,
+} from './commit-journal-trust.js';
+import { isRegularNonSymlinkFile, redactSensitiveText, tryRealpath } from './commit-security.js';
 import {
   buildWinCmdExeLine,
   findGlobalStoreCli,
@@ -20,156 +34,33 @@ import {
 export {
   buildWinCmdExeLine,
   getDefaultConfigPath, normalizeRegistryPath, readMemoryJournalRegistry, readNormalizedMemoryJournalRegistry,
+  resolveCachedDirRealpath,
   type NormalizedRegistryEntry, type ProjectRegistry, type ProjectRegistryEntry,
 };
 
-const packageJsonNameSchema = z.object({
-  name: z.string().optional(),
-});
-
-const MEMORY_JOURNAL_PACKAGE_NAMES: ReadonlySet<string> = new Set([
-  'memory-journal-mcp',
-  '@neverinfamous/memory-journal-mcp',
-]);
-
-function isRegularNonSymlinkFile(filePath: string): boolean {
-  const stats = fs.lstatSync(filePath, { throwIfNoEntry: false });
-  return stats !== undefined && !stats.isSymbolicLink() && stats.isFile();
+interface CachedResolvedCli {
+  cliPath: string;
+  pkgDir: string;
 }
 
-interface CachedPackageCheck {
-  mtimeMs: number;
-  size: number;
-  isMemoryJournal: boolean;
-}
-
-interface CachedTrustedCli {
-  cliMtimeMs: number;
-  cliSize: number;
-  distMtimeMs: number;
-  pkgMtimeMs: number;
-  trusted: boolean;
-}
-
-interface CachedRealpath {
-  mtimeMs: number;
-  ino: number;
-  realPath: string;
-}
-
-const MAX_PKG_CACHE_ENTRIES = 32;
-const MAX_PACKAGE_JSON_BYTES = 1 * 1024 * 1024;
-const packageDirCache = new Map<string, CachedPackageCheck>();
-const trustedCliCache = new Map<string, CachedTrustedCli>();
-const dirRealpathCache = new Map<string, CachedRealpath>();
-
-const MEMORY_JOURNAL_CLI_SEGMENTS: readonly (readonly string[])[] = [
-  ['memory-journal-mcp', 'dist', 'cli.js'],
-  ['@neverinfamous', 'memory-journal-mcp', 'dist', 'cli.js'],
-];
-
-function isNonSymlinkDir(dirPath: string): boolean {
-  const stats = fs.lstatSync(dirPath, { throwIfNoEntry: false });
-  return stats !== undefined && !stats.isSymbolicLink() && stats.isDirectory();
-}
-
-function isTrustedPackageCli(cliPath: string, pkgDir: string): boolean {
-  const cliStat = fs.lstatSync(cliPath, { throwIfNoEntry: false });
-  if (cliStat === undefined || cliStat.isSymbolicLink() || !cliStat.isFile()) return false;
-  const distStat = fs.lstatSync(path.dirname(cliPath), { throwIfNoEntry: false });
-  if (distStat === undefined || distStat.isSymbolicLink() || !distStat.isDirectory()) return false;
-  const pkgStat = fs.lstatSync(pkgDir, { throwIfNoEntry: false });
-  if (pkgStat === undefined) return false;
-  if (!isMemoryJournalPackageDir(pkgDir)) return false;
-
-  const cacheKey = `${pkgDir}\0${cliPath}`;
-  if (!pkgStat.isSymbolicLink()) {
-    const hit = trustedCliCache.get(cacheKey);
-    if (
-      hit !== undefined &&
-      hit.cliMtimeMs === cliStat.mtimeMs &&
-      hit.cliSize === cliStat.size &&
-      hit.distMtimeMs === distStat.mtimeMs &&
-      hit.pkgMtimeMs === pkgStat.mtimeMs
-    ) {
-      return hit.trusted;
-    }
-  }
-  const trusted = isContainedInRealDir(cliPath, pkgDir);
-  if (!pkgStat.isSymbolicLink()) {
-    if (trustedCliCache.size >= MAX_PKG_CACHE_ENTRIES && !trustedCliCache.has(cacheKey)) {
-      const oldest = trustedCliCache.keys().next().value;
-      if (oldest !== undefined) trustedCliCache.delete(oldest);
-    }
-    trustedCliCache.set(cacheKey, {
-      cliMtimeMs: cliStat.mtimeMs,
-      cliSize: cliStat.size,
-      distMtimeMs: distStat.mtimeMs,
-      pkgMtimeMs: pkgStat.mtimeMs,
-      trusted,
-    });
-  }
-  return trusted;
-}
-
-function findCliInNodeModules(nodeModulesDir: string): string | null {
-  for (const segments of MEMORY_JOURNAL_CLI_SEGMENTS) {
-    const candidate = path.join(nodeModulesDir, ...segments);
-    const pkgDir = path.dirname(path.dirname(candidate));
-    if (isTrustedPackageCli(candidate, pkgDir)) {
-      return candidate;
-    }
-  }
-  return null;
-}
-
-function isMemoryJournalPackageDir(dirPath: string): boolean {
-  const pkgPath = path.join(dirPath, 'package.json');
-  const stats = fs.lstatSync(pkgPath, { throwIfNoEntry: false });
-  if (stats === undefined || stats.isSymbolicLink() || !stats.isFile() || stats.size > MAX_PACKAGE_JSON_BYTES) {
-    packageDirCache.delete(pkgPath);
-    return false;
-  }
-  const cached = packageDirCache.get(pkgPath);
-  if (cached !== undefined && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) {
-    return cached.isMemoryJournal;
-  }
-  let isMemoryJournal: boolean;
-  try {
-    const rawContent = fs.readFileSync(pkgPath, 'utf-8');
-    const cleanContent = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
-    const parsedJson: unknown = JSON.parse(cleanContent);
-    const parsedPkg = packageJsonNameSchema.safeParse(parsedJson);
-    isMemoryJournal =
-      parsedPkg.success &&
-      parsedPkg.data.name !== undefined &&
-      MEMORY_JOURNAL_PACKAGE_NAMES.has(parsedPkg.data.name);
-  } catch {
-    packageDirCache.delete(pkgPath);
-    return false;
-  }
-  if (packageDirCache.size >= MAX_PKG_CACHE_ENTRIES && !packageDirCache.has(pkgPath)) {
-    const oldestKey = packageDirCache.keys().next().value;
-    if (oldestKey !== undefined) packageDirCache.delete(oldestKey);
-  }
-  packageDirCache.set(pkgPath, { mtimeMs: stats.mtimeMs, size: stats.size, isMemoryJournal });
-  return isMemoryJournal;
-}
+const MAX_CLI_CACHE_ENTRIES = 16;
+const resolvedCliCache = new Map<string, CachedResolvedCli>();
 
 function resolveRegistryMemoryJournalCli(configPath?: string): string | null {
-  const registry = readMemoryJournalRegistry(configPath);
+  const resolved = readMemoryJournalRegistryWithDir(configPath);
   const mjEntry =
-    registry !== undefined && Object.hasOwn(registry, 'memory-journal-mcp')
-      ? registry['memory-journal-mcp']
+    resolved !== undefined && Object.hasOwn(resolved.registry, 'memory-journal-mcp')
+      ? resolved.registry['memory-journal-mcp']
       : undefined;
-  if (mjEntry === undefined) {
+  if (resolved === undefined || mjEntry === undefined) {
     return null;
   }
-  const mjDir = path.resolve(mjEntry.path);
+  const mjDir = path.resolve(resolved.configDir, mjEntry.path);
   const cliPath = path.join(mjDir, 'dist', 'cli.js');
   return isTrustedPackageCli(cliPath, mjDir) ? cliPath : null;
 }
 
+// [BOUNDARY]: Vendored layout depth contract — <pkgDir>/{dist,src}/vendor/commit/ resolves ../../cli.js for built vendoring or <pkgDir>/dist/cli.js for source vendoring.
 function resolveSelfPackagedCli(): string | null {
   const selfDir = path.dirname(fileURLToPath(import.meta.url));
   const selfBase = path.basename(selfDir).toLowerCase();
@@ -203,85 +94,74 @@ function isDirectChildOfSystemTmp(cwd: string): boolean {
   return realParent !== null && realTmp !== null && isSameFoldedPath(realParent, realTmp);
 }
 
+function buildCliCacheKey(cwd: string, configPath?: string): string {
+  const trimmedCfg = configPath?.trim();
+  const normalizedCfg = trimmedCfg !== undefined && trimmedCfg.length > 0 ? path.resolve(trimmedCfg) : '';
+  return [
+    path.resolve(cwd),
+    normalizedCfg,
+    process.env['PATH'] ?? '',
+    process.env['MEMORY_JOURNAL_CONFIG'] ?? '',
+    process.env['PROJECT_REGISTRY'] ?? '',
+    process.env['APPDATA'] ?? '',
+    process.env['PNPM_HOME'] ?? '',
+    process.env['LOCALAPPDATA'] ?? '',
+  ].join('\0');
+}
+
+function cacheResolvedNodeCli(key: string, cliPath: string): { command: string; prefixArgs: string[] } {
+  const pkgDir = path.dirname(path.dirname(cliPath));
+  const pkgStat = fs.lstatSync(pkgDir, { throwIfNoEntry: false });
+  if (pkgStat !== undefined && !pkgStat.isSymbolicLink() && pkgStat.isDirectory()) {
+    if (resolvedCliCache.size >= MAX_CLI_CACHE_ENTRIES && !resolvedCliCache.has(key)) {
+      const oldest = resolvedCliCache.keys().next().value;
+      if (oldest !== undefined) resolvedCliCache.delete(oldest);
+    }
+    resolvedCliCache.set(key, { cliPath, pkgDir });
+  }
+  return { command: 'node', prefixArgs: [cliPath] };
+}
+
 /**
- * [INTENT]: Trusted-first CLI resolver prioritizing `projectRegistry['memory-journal-mcp']` and
- * vendored self-package roots ahead of `cwd`/sibling/global-store/absolute-`PATH` probing to block untrusted repo hijacking.
+ * [INTENT]: Trusted-first CLI resolver prioritizing `projectRegistry['memory-journal-mcp']`,
+ * vendored self-package roots, global stores, and absolute `PATH` binaries ahead of `cwd`/sibling
+ * probing to block untrusted repo hijacking.
  */
 export function resolveMemoryJournalCli(
   cwd: string,
   configPath?: string
 ): { command: string; prefixArgs: string[] } {
+  // [INVARIANT]: Check registry config first so in-place config edits never shadow behind resolvedCliCache.
   const registryCli = resolveRegistryMemoryJournalCli(configPath);
   if (registryCli !== null) return { command: 'node', prefixArgs: [registryCli] };
+  const cacheKey = buildCliCacheKey(cwd, configPath);
+  const cached = resolvedCliCache.get(cacheKey);
+  if (cached !== undefined) {
+    if (isTrustedPackageCli(cached.cliPath, cached.pkgDir)) {
+      return { command: 'node', prefixArgs: [cached.cliPath] };
+    }
+    resolvedCliCache.delete(cacheKey);
+  }
   const selfCli = resolveSelfPackagedCli();
-  if (selfCli !== null) return { command: 'node', prefixArgs: [selfCli] };
+  if (selfCli !== null) return cacheResolvedNodeCli(cacheKey, selfCli);
+  const globalCli = findGlobalStoreCli(findCliInNodeModules);
+  if (globalCli !== null) return cacheResolvedNodeCli(cacheKey, globalCli);
+  const pathCli = findPathEnvCli(findCliInNodeModules);
+  if (pathCli !== null) return cacheResolvedNodeCli(cacheKey, pathCli);
+  const winBin = findWin32PathBinary(isRegularNonSymlinkFile);
+  if (winBin !== null) return { command: winBin, prefixArgs: [] };
   const localCli = path.join(cwd, 'dist', 'cli.js');
-  if (isTrustedPackageCli(localCli, cwd)) return { command: 'node', prefixArgs: [localCli] };
+  if (isTrustedPackageCli(localCli, cwd)) return cacheResolvedNodeCli(cacheKey, localCli);
   // [BOUNDARY]: Block sibling ../memory-journal-mcp hijacking when cwd is a direct child of shared os.tmpdir().
   if (!isDirectChildOfSystemTmp(cwd)) {
     const siblingMjDir = path.resolve(cwd, '..', 'memory-journal-mcp');
     const siblingCli = path.join(siblingMjDir, 'dist', 'cli.js');
-    if (isTrustedPackageCli(siblingCli, siblingMjDir)) return { command: 'node', prefixArgs: [siblingCli] };
+    if (isTrustedPackageCli(siblingCli, siblingMjDir)) return cacheResolvedNodeCli(cacheKey, siblingCli);
   }
-  const globalCli = findGlobalStoreCli(findCliInNodeModules);
-  if (globalCli !== null) return { command: 'node', prefixArgs: [globalCli] };
-  const pathCli = findPathEnvCli(findCliInNodeModules);
-  if (pathCli !== null) return { command: 'node', prefixArgs: [pathCli] };
-  const winBin = findWin32PathBinary(isRegularNonSymlinkFile);
-  if (winBin !== null) return { command: winBin, prefixArgs: [] };
   return { command: 'memory-journal-mcp', prefixArgs: [] };
 }
 
-function tryRealpath(p: string): string | null {
-  try {
-    return fs.realpathSync.native(p);
-  } catch {
-    return null;
-  }
-}
-
-export function resolveCachedDirRealpath(dirPath: string): string | null {
-  const abs = path.resolve(dirPath);
-  const st = fs.lstatSync(abs, { throwIfNoEntry: false });
-  if (st === undefined) {
-    dirRealpathCache.delete(abs);
-    return null;
-  }
-  if (st.isSymbolicLink() || !st.isDirectory() || st.ino <= 0) {
-    dirRealpathCache.delete(abs);
-    return tryRealpath(abs);
-  }
-  const hit = dirRealpathCache.get(abs);
-  if (hit !== undefined && hit.mtimeMs === st.mtimeMs && hit.ino === st.ino) {
-    return hit.realPath;
-  }
-  const realPath = tryRealpath(abs);
-  if (realPath === null) {
-    dirRealpathCache.delete(abs);
-    return null;
-  }
-  if (dirRealpathCache.size >= MAX_PKG_CACHE_ENTRIES && !dirRealpathCache.has(abs)) {
-    const oldest = dirRealpathCache.keys().next().value;
-    if (oldest !== undefined) dirRealpathCache.delete(oldest);
-  }
-  dirRealpathCache.set(abs, { mtimeMs: st.mtimeMs, ino: st.ino, realPath });
-  return realPath;
-}
-
-function isPathWithinRealDir(realTarget: string, realBase: string): boolean {
-  const foldBase = process.platform === 'win32' ? realBase.toLowerCase() : realBase;
-  const foldTarget = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget;
-  const rel = path.relative(foldBase, foldTarget);
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-}
-
-function isContainedInRealDir(targetPath: string, baseDir: string): boolean {
-  const realBase = tryRealpath(baseDir);
-  const realTarget = tryRealpath(targetPath);
-  if (realBase === null || realTarget === null) return false;
-  return isPathWithinRealDir(realTarget, realBase);
-}
-
+// [BOUNDARY]: Dynamic import() requires non-symlink intermediate dirs (dist/cli/commands), verified memory-journal package ownership, and triple realpath containment.
 function resolveInProcessCommandModule(
   resolvedCli: { command: string; prefixArgs: string[] },
   scriptFilename: string
@@ -308,8 +188,8 @@ function resolveInProcessCommandModule(
   if (!isRegularNonSymlinkFile(candidate) || !isNonSymlinkDir(cliDir) || !isNonSymlinkDir(commandsDir)) {
     return null;
   }
-  const realPkgDir = tryRealpath(pkgDir);
-  const realDistDir = tryRealpath(distDir);
+  const realPkgDir = resolveCachedDirRealpath(pkgDir);
+  const realDistDir = resolveCachedDirRealpath(distDir);
   const realCandidate = tryRealpath(candidate);
   if (realPkgDir === null || realDistDir === null || realCandidate === null) {
     return null;
@@ -331,6 +211,12 @@ export function resolveInProcessAuditTrustModule(
   resolvedCli: { command: string; prefixArgs: string[] }
 ): string | null {
   return resolveInProcessCommandModule(resolvedCli, 'audit-trust.js');
+}
+
+export function resolveInProcessCommitRemapModule(
+  resolvedCli: { command: string; prefixArgs: string[] }
+): string | null {
+  return resolveInProcessCommandModule(resolvedCli, 'commit-remap.js');
 }
 
 type InProcessEntryCreator = (options: {
@@ -357,6 +243,10 @@ export async function tryCreateJournalEntryInProcess(
   dryRunLinks?: boolean,
   configPath?: string
 ): Promise<boolean> {
+  const configSelection = resolveConfigPathSelection(configPath);
+  if (configSelection.status === 'invalid') {
+    throw new Error(`Unsafe memory-journal config path: ${configSelection.message}`);
+  }
   // [INVARIANT]: Never import Node's native SQLCipher/sqlite-vec addon inside Bun runtime.
   if (typeof process.versions['bun'] !== 'undefined') {
     return false;
@@ -380,8 +270,7 @@ export async function tryCreateJournalEntryInProcess(
   // [SIDE-EFFECT]: Non-reentrant process-global chdir/env/exitCode mutation held across await createInProcess; delete PROJECT_REGISTRY so explicit configPath wins.
   const prevCwd = process.cwd();
   const prevExitCode = process.exitCode;
-  const trimmedConfig = configPath?.trim();
-  const hasExplicitConfig = trimmedConfig !== undefined && trimmedConfig.length > 0;
+  const resolvedConfigPath = configSelection.status === 'ok' ? configSelection.path : undefined;
   const prevConfigEnv = process.env['MEMORY_JOURNAL_CONFIG'];
   const prevRegistryEnv = process.env['PROJECT_REGISTRY'];
   const targetCwd = path.resolve(cwd);
@@ -395,8 +284,8 @@ export async function tryCreateJournalEntryInProcess(
   if (shouldChdir) {
     process.chdir(targetCwd);
   }
-  if (hasExplicitConfig) {
-    process.env['MEMORY_JOURNAL_CONFIG'] = path.resolve(trimmedConfig);
+  if (resolvedConfigPath !== undefined) {
+    process.env['MEMORY_JOURNAL_CONFIG'] = resolvedConfigPath;
     delete process.env['PROJECT_REGISTRY'];
   }
   try {
@@ -410,7 +299,7 @@ export async function tryCreateJournalEntryInProcess(
     return true;
   } finally {
     process.exitCode = prevExitCode;
-    if (hasExplicitConfig) {
+    if (resolvedConfigPath !== undefined) {
       if (prevConfigEnv !== undefined) process.env['MEMORY_JOURNAL_CONFIG'] = prevConfigEnv;
       else delete process.env['MEMORY_JOURNAL_CONFIG'];
       if (prevRegistryEnv !== undefined) process.env['PROJECT_REGISTRY'] = prevRegistryEnv;
@@ -419,8 +308,10 @@ export async function tryCreateJournalEntryInProcess(
     if (shouldChdir) {
       try {
         process.chdir(prevCwd);
-      } catch {
-        // Ignore restore failure if directory was removed
+      } catch (err: unknown) {
+        console.warn(
+          `⚠️ Failed to restore working directory after in-process journal write: ${redactSensitiveText(err instanceof Error ? err.message : String(err))}`
+        );
       }
     }
   }
@@ -432,14 +323,18 @@ export async function persistJournalEntryFile(
   dryRunLinks?: boolean,
   configPath?: string
 ): Promise<void> {
-  const trimmedConfig = configPath?.trim();
-  const effectiveConfig = trimmedConfig !== undefined && trimmedConfig.length > 0 ? path.resolve(trimmedConfig) : undefined;
+  const configSelection = resolveConfigPathSelection(configPath);
+  if (configSelection.status === 'invalid') {
+    throw new Error(`Unsafe memory-journal config path: ${configSelection.message}`);
+  }
+  const effectiveConfig = configSelection.status === 'ok' ? configSelection.path : undefined;
   const resolvedCli = resolveMemoryJournalCli(cwd, effectiveConfig);
   const inProcessModule = typeof process.versions['bun'] === 'undefined' ? resolveInProcessEntryModule(resolvedCli) : null;
   const ranInProcess =
     inProcessModule !== null
       ? await tryCreateJournalEntryInProcess(inProcessModule, journalFile, cwd, dryRunLinks, effectiveConfig)
       : false;
+  // [INVARIANT]: Subprocess fallback runs only when in-process loading is unavailable (Bun runtime or import/export unavailable), never re-running after createInProcess executes to prevent duplicate journal entries.
   if (!ranInProcess) {
     spawnJournalCliSubprocess(resolvedCli, journalFile, cwd, dryRunLinks, effectiveConfig);
   }

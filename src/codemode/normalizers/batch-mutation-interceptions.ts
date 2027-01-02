@@ -1,5 +1,13 @@
-import { classifyUseTestDbKey } from '../../utils/use-test-db-key.js'
-import { isRecord, healSessionSummaryContent, hasAccomplishedLikeHeader } from './shared-utils.js'
+import {
+    classifyControlFlagAlias,
+    classifyUseTestDbKey,
+} from '../../utils/use-test-db-key.js'
+import {
+    isRecord,
+    healSessionSummaryContent,
+    hasAccomplishedLikeHeader,
+    sanitizeValidationToken,
+} from './shared-utils.js'
 
 const CREATE_METHODS = new Set([
     'create_entry', 'createEntry', 'team_create_entry', 'teamCreateEntry',
@@ -106,6 +114,8 @@ function normalizeBatchCreateAndUpdateArgs(
     return undefined
 }
 
+const MAX_BATCH_DELETE_STRING_TOKENS = 1000
+
 function normalizeBatchDeleteArgs(
     methodName: string,
     args: unknown[],
@@ -116,8 +126,14 @@ function normalizeBatchDeleteArgs(
     }
     const multiCoerced = args.length > 1 ? args.map(parseNumericBatchId) : []
     if (args.length === 1 && typeof args[0] === 'string') {
-        const tokens = args[0]
-            .split(',')
+        const rawParts = args[0].split(',', MAX_BATCH_DELETE_STRING_TOKENS + 2)
+        if (rawParts.length > MAX_BATCH_DELETE_STRING_TOKENS) {
+            return batchValidationError(
+                `${methodName} exceeds maximum comma-separated ID count (${String(MAX_BATCH_DELETE_STRING_TOKENS)}).`,
+                'Provide an array of positive integer entry IDs within the batch limit.'
+            )
+        }
+        const tokens = rawParts
             .map((s) => s.trim())
             .filter((s) => s.length > 0)
         const validIds = tokens
@@ -125,7 +141,7 @@ function normalizeBatchDeleteArgs(
             .filter((n): n is number => n !== undefined)
         if (tokens.length === 0 || validIds.length !== tokens.length) {
             return batchValidationError(
-                `${methodName} expects positive integer entry IDs, but received invalid value ('${args[0]}').`,
+                `${methodName} expects positive integer entry IDs, but received invalid value ('${sanitizeValidationToken(args[0])}').`,
                 'Provide comma-separated positive integer IDs (e.g., "1, 2, 3") or { entry_ids: [1, 2, 3] }.'
             )
         }
@@ -157,7 +173,7 @@ function normalizeBatchDeleteArgs(
         }
         if (Array.isArray(obj['entry_ids'])) {
             obj['entry_ids'] = (obj['entry_ids'] as unknown[]).map(
-                (item: unknown): unknown => parseNumericBatchId(item) ?? item
+                (item): unknown => parseNumericBatchId(item) ?? item
             )
         }
         args[0] = obj
@@ -190,8 +206,8 @@ function normalizeUpdateAndDeleteEntryArgs(
             obj['expected_version'] = obj['version']
             delete obj['version']
         }
-        if (obj['keep'] !== undefined && obj['is_archived'] === undefined) {
-            obj['is_archived'] = obj['keep'] === false || obj['keep'] === 0 || obj['keep'] === ''
+        if (typeof obj['keep'] === 'boolean' && obj['is_archived'] === undefined) {
+            obj['is_archived'] = !obj['keep']
             delete obj['keep']
         }
         for (const alias of UPDATE_CONTENT_ALIASES) {
@@ -219,12 +235,14 @@ function normalizeUpdateAndDeleteEntryArgs(
     return { cloned: alreadyCloned }
 }
 
+// [INVARIANT] Spills conflicting use_test_db/control/duplicate keys to useTestDb/entry_<k> so strict validation fails closed; skips prototype keys.
 function unwrapNestedEntryObject(obj: Record<string, unknown>): void {
     if (!isRecord(obj['entry'])) return
     const nested = obj['entry']
     delete obj['entry']
     for (const [k, v] of Object.entries(nested)) {
         if (v === undefined) continue
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
         const testDbKind = classifyUseTestDbKey(k)
         if (testDbKind === 'overpadded') {
             obj[k] = v
@@ -241,7 +259,25 @@ function unwrapNestedEntryObject(obj: Record<string, unknown>): void {
             }
             continue
         }
-        if (obj[k] === undefined) obj[k] = v
+        const controlKind = classifyControlFlagAlias(k)
+        if (controlKind === 'overpadded') {
+            obj[k] = v
+            continue
+        }
+        if (controlKind !== 'none') {
+            const canonical = controlKind.canonical
+            if (obj[canonical] === undefined) {
+                obj[canonical] = v
+            } else if (obj[canonical] !== v) {
+                obj[`entry_${k}`] = v
+            }
+            continue
+        }
+        if (obj[k] === undefined) {
+            obj[k] = v
+        } else if (obj[k] !== v && !Object.hasOwn(obj, `entry_${k}`)) {
+            obj[`entry_${k}`] = v
+        }
     }
 }
 
@@ -303,6 +339,8 @@ function normalizeCreateArgs(
     return { cloned: true }
 }
 
+// [INVARIANT] Semantic compaction tags strip `session-summary` and bypass `healSessionSummaryContent`;
+// `update_entry` also skips heading healing when markdown headings lack an Accomplished-like section.
 function normalizeCreateAndSummaryArgs(
     methodName: string,
     args: unknown[],
@@ -344,6 +382,7 @@ function normalizeCreateAndSummaryArgs(
     return undefined
 }
 
+// [INVARIANT] Run normalizeUpdateAndDeleteEntryArgs before normalizeCreateAndSummaryArgs (propagating cloned) so promoted update content aliases feed session-summary healing without mutating caller inputs.
 export function applyBatchAndMutationInterceptions(
     methodName: string,
     args: unknown[],

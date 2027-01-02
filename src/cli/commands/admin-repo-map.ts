@@ -30,6 +30,7 @@ import {
     workspacesForProject,
 } from '../../utils/write-scope.js'
 import type { adminRepoMapOptionsSchema } from '../schemas.js'
+import { assertRawCliPathBounds } from './cli-input-reader.js'
 import { formatCliError } from './cli-output.js'
 import { getCliCommandDb as getDb, resolveCliServerOptions } from './db-helper.js'
 
@@ -58,6 +59,7 @@ function resolveDefaultCliRepoTarget(
             if (entry?.path === undefined || entry.path.trim() === '') {
                 throw new Error(`Registered project '${uniqueWs}' has no local 'path' configured.`)
             }
+            assertMatchingDefaultProject(explicitDefaultProject, uniqueWs, defaultProj, registry)
             return { workspaceId: uniqueWs, projectNumber: defaultProj, repoPath: entry.path }
         }
     }
@@ -132,7 +134,6 @@ export function assertMatchingDefaultProject(
 function normalizeCliRepoAndWorkspaceOptions(options: RepoMapCliOptions): {
     repoArg: string | undefined
     wsArg: string | undefined
-    rawRequested: string | undefined
     requested: string | undefined
 } {
     if (options.repo !== undefined && (options.repo.length > 255 || PROJECT_KEY_CONTROL_CHAR_RE.test(options.repo))) {
@@ -145,7 +146,6 @@ function normalizeCliRepoAndWorkspaceOptions(options: RepoMapCliOptions): {
     const wsArg = options.workspace?.trim()
     if (repoArg === '') throw new Error("Invalid --repo '': expected a non-empty repository name.")
     if (wsArg === '') throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
-    const rawRequested = options.repo ?? options.workspace
     const requested = repoArg ?? wsArg
     for (const [label, rawVal, trimmedVal] of [
         ['repository name', options.repo, repoArg],
@@ -164,9 +164,10 @@ function normalizeCliRepoAndWorkspaceOptions(options: RepoMapCliOptions): {
             )
         }
     }
-    return { repoArg, wsArg, rawRequested, requested }
+    return { repoArg, wsArg, requested }
 }
 
+// [INVARIANT] Precedence: `--repo` vs `--workspace` (conflicting targets fail closed), exact registry key before unique `#<num>` lookup, `'default'`/empty-registry CWD fallback, and `assertMatchingDefaultProject` conflict rejection.
 export function resolveCliRepoTarget(
     options: RepoMapCliOptions,
     serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
@@ -230,47 +231,45 @@ function validateCliRepoMapBounds(options: RepoMapCliOptions): {
 } {
     let subpath: string | undefined
     if (options.path !== undefined) {
+        assertRawCliPathBounds(options.path, '--path')
         if (options.path.trim() === '') {
-            process.stderr.write("Repo map failed: Invalid --path '': expected a non-empty relative subpath.\n")
-            process.exit(1)
+            throw new Error("Invalid --path '': expected a non-empty relative subpath.")
         }
         const pathCheck = validateRelativeSegments(options.path)
         if (pathCheck.kind === 'error') {
-            process.stderr.write(`Repo map failed: ${formatCliError(pathCheck.error)}\n`)
-            process.exit(1)
+            throw new Error(formatCliError(pathCheck.error))
         }
         subpath = pathCheck.kind === 'segments' ? pathCheck.normalized : undefined
     }
     const depth = options.depth ?? DEFAULT_REPO_MAP_DEPTH
     if (!Number.isSafeInteger(depth) || depth < MIN_REPO_MAP_DEPTH || depth > MAX_REPO_MAP_DEPTH) {
-        process.stderr.write(
-            `Repo map failed: Invalid --depth '${String(depth)}'. Expected integer between ${String(MIN_REPO_MAP_DEPTH)} and ${String(MAX_REPO_MAP_DEPTH)}.\n`
+        throw new Error(
+            `Invalid --depth '${String(depth)}'. Expected integer between ${String(MIN_REPO_MAP_DEPTH)} and ${String(MAX_REPO_MAP_DEPTH)}.`
         )
-        process.exit(1)
     }
     const maxEntries = options.maxEntries ?? DEFAULT_REPO_MAP_MAX_ENTRIES
     if (!Number.isSafeInteger(maxEntries) || maxEntries < MIN_REPO_MAP_MAX_ENTRIES || maxEntries > MAX_REPO_MAP_MAX_ENTRIES) {
-        process.stderr.write(
-            `Repo map failed: Invalid --max-entries '${String(maxEntries)}'. Expected integer between ${String(MIN_REPO_MAP_MAX_ENTRIES)} and ${String(MAX_REPO_MAP_MAX_ENTRIES)}.\n`
+        throw new Error(
+            `Invalid --max-entries '${String(maxEntries)}'. Expected integer between ${String(MIN_REPO_MAP_MAX_ENTRIES)} and ${String(MAX_REPO_MAP_MAX_ENTRIES)}.`
         )
-        process.exit(1)
     }
     return { depth, maxEntries, subpath }
 }
 
 export async function repoMapAction(options: RepoMapCliOptions, command: Command): Promise<void> {
-    const { depth, maxEntries, subpath } = validateCliRepoMapBounds(options)
-
-    const includeGit = options.git !== false
-    const includeAnchors = options.anchors !== false
     const { serverOptions, dumpConfigPayload, teamDb } = resolveCliServerOptions(options, command)
     if (options.dumpConfig === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
-        dumpConfigAndExit(dumpConfigPayload ?? serverOptions)
+        await dumpConfigAndExit(dumpConfigPayload ?? serverOptions)
+        return
     }
+
+    const includeGit = options.git !== false
+    const includeAnchors = options.anchors !== false
     let db: Awaited<ReturnType<typeof getDb>>['db'] | undefined
     let exitCode = 0
     try {
+        const { depth, maxEntries, subpath } = validateCliRepoMapBounds(options)
         const target = resolveCliRepoTarget(options, serverOptions)
         if (includeAnchors) {
             const opened = await getDb(options, command, { preResolved: { serverOptions, teamDb } })
@@ -298,7 +297,11 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
                 : {}),
         })
 
-        if (options.json === true) {
+        const jsonOutput =
+            options.json === true ||
+            (options.json === undefined &&
+                command.optsWithGlobals<Record<string, unknown>>()['json'] === true)
+        if (jsonOutput) {
             process.stdout.write(
                 JSON.stringify({
                     workspaceId: target.workspaceId,
@@ -315,6 +318,6 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
         db?.close()
     }
     if (exitCode !== 0) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }

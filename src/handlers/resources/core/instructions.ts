@@ -16,6 +16,8 @@ import type { ToolGroup } from '../../../types/index.js'
 import { getPrompts } from '../../prompts/index.js'
 import { ICON_BRIEFING } from '../../../constants/icons.js'
 import { logger } from '../../../utils/logger.js'
+import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
+import { sanitizeScopeConfigForNetwork } from '../../../utils/workspace-resolver.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
@@ -57,7 +59,7 @@ async function filterReadonlyTools(
     } catch (err: unknown) {
         logger.warning('Failed to load tool definitions for readonly instructions filter', {
             module: 'InstructionsResource',
-            error: err instanceof Error ? err.message : String(err),
+            error: sanitizeErrorForLogging(err instanceof Error ? err.message : String(err)),
         })
         throw new ProtocolError(
             ProtocolErrorCode.InternalError,
@@ -91,7 +93,7 @@ export function hasCodemodeFullAccess(context: ResourceContext | undefined): boo
     if (!hasGetConfigMethod(rawMgr)) {
         return false
     }
-    const currentConfig: unknown = rawMgr.getConfig()
+    const currentConfig = rawMgr.getConfig()
     return isRecord(currentConfig) && currentConfig['codemodeInternalFullAccess'] === true
 }
 
@@ -105,7 +107,7 @@ export function resolveHintCodemodeAccess(context: ResourceContext | undefined):
     if (!hasGetConfigMethod(rawMgr)) {
         return true
     }
-    const currentConfig: unknown = rawMgr.getConfig()
+    const currentConfig = rawMgr.getConfig()
     return isRecord(currentConfig) && currentConfig['codemodeInternalFullAccess'] === true
 }
 
@@ -174,7 +176,7 @@ async function handleInstructionsResource(
         prompts,
         undefined,
         finalEnabledGroups,
-        context.briefingConfig
+        sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime)
     )
     return { data: instructions }
 }

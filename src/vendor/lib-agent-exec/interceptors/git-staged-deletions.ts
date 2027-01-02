@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import type { ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 import {
   PATHSPEC_FROM_FILE_RE,
   extractGitDirWorkTreeFlags,
@@ -29,7 +30,7 @@ const PATHSPEC_MODE_ENV_SET: ReadonlySet<string> = new Set([
  * [INTENT]: Keep `ctx.payload.args` synchronized with mutated `ctx.args` ahead of any AUTONOMOUS HEALING log.
  */
 export function syncGitPayloadArgs(ctx: ExecutionContext): void {
-  if ('args' in ctx.payload && Array.isArray(ctx.payload.args)) {
+  if (ctx.payload.type === 'command') {
     ctx.payload.args = ctx.args;
   }
 }
@@ -52,7 +53,6 @@ export function collectGitPathspecs(afterArgs: readonly string[]): Array<{ offse
 }
 
 const STAGED_DEL_GLOB_META_RE = /[*?[\]]/;
-const STAGED_DEL_QUOTES_RE = /^['"]|['"]$/g;
 const STAGED_DEL_BSLASH_RE = /\\/g;
 
 function probeCachedTargetLstat(
@@ -68,7 +68,7 @@ function probeCachedTargetLstat(
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'EINVAL' && code !== 'ENAMETOOLONG') {
-      console.error(`⚠️ git staged-deletion lstat warning (${absPath}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ git staged-deletion lstat warning (${sanitizeBannerToken(absPath)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return 'error';
   }
@@ -88,8 +88,8 @@ export function findAlreadyStagedGitDeletions(
   let missingTargets: Array<{ original: string; relPosix: string }> | undefined;
   for (const rawPathspec of rawPathspecs) {
     const trimmed = rawPathspec.trim();
-    const hasEdgeQuote = trimmed.length > 0 && (trimmed[0] === "'" || trimmed[0] === '"' || trimmed[trimmed.length - 1] === "'" || trimmed[trimmed.length - 1] === '"');
-    const cleaned = hasEdgeQuote ? trimmed.replace(STAGED_DEL_QUOTES_RE, '') : trimmed;
+    const hasBalancedEdgeQuote = trimmed.length >= 2 && trimmed[0] === trimmed[trimmed.length - 1] && (trimmed[0] === "'" || trimmed[0] === '"');
+    const cleaned = hasBalancedEdgeQuote ? trimmed.slice(1, -1) : trimmed;
     if (cleaned.length === 0 || cleaned.includes('\0') || hasUnsafeWin32PathSyntax(cleaned) || cleaned === '.' || cleaned === '..' || cleaned.startsWith(':') || STAGED_DEL_GLOB_META_RE.test(cleaned)) continue;
     const absPath = path.resolve(gitCwd, cleaned);
     if (hasUnsafeWin32PathSyntax(absPath)) continue;
@@ -113,7 +113,7 @@ export function findAlreadyStagedGitDeletions(
   try {
     const cachedDelRes = spawnSync(
       'git',
-      [...safeOverrideFlags, 'diff', '--cached', '--relative', '--name-only', '--diff-filter=D', '--no-renames', '-z', '--', ...missingTargets.map(m => `${specPrefix}${m.relPosix}`)],
+      ['--no-pager', '-c', 'core.fsmonitor=false', ...safeOverrideFlags, 'diff', '--cached', '--relative', '--name-only', '--diff-filter=D', '--no-renames', '-z', '--', ...missingTargets.map(m => `${specPrefix}${m.relPosix}`)],
       {
         cwd: gitCwd,
         encoding: 'utf8',
@@ -122,6 +122,10 @@ export function findAlreadyStagedGitDeletions(
         env: probeEnv,
       },
     );
+    if (cachedDelRes.error !== undefined) {
+      console.error(`WARN: failed spawning staged-deletion check in '${sanitizeBannerToken(gitCwd)}': ${sanitizeBannerToken(cachedDelRes.error.message)}`);
+      return stagedDeletions;
+    }
     if (cachedDelRes.status !== 0 || typeof cachedDelRes.stdout !== 'string') return stagedDeletions;
     const cachedDeletedSet = new Set(cachedDelRes.stdout.split('\0').filter(Boolean).map(fold));
     for (const item of missingTargets) {
@@ -129,7 +133,7 @@ export function findAlreadyStagedGitDeletions(
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(`WARN: failed checking staged deletions in '${gitCwd}': ${msg}`);
+    console.error(`WARN: failed checking staged deletions in '${sanitizeBannerToken(gitCwd)}': ${sanitizeBannerToken(msg)}`);
     return stagedDeletions;
   }
   return stagedDeletions;
@@ -144,13 +148,16 @@ export function isAlreadyStagedGitDeletion(gitCwd: string, rawPathspec: string):
  */
 export function healGitRmStagedDeletions(ctx: ExecutionContext, gitCwd: string, rmIdx: number): void {
   const afterRm = ctx.args.slice(rmIdx + 1);
-  if (afterRm.includes('--ignore-unmatch') || afterRm.some(a => PATHSPEC_FROM_FILE_RE.test(a))) return;
+  const ddIdx = afterRm.indexOf('--');
+  const flagsBeforeDd = ddIdx === -1 ? afterRm : afterRm.slice(0, ddIdx);
+  if (flagsBeforeDd.includes('--ignore-unmatch') || flagsBeforeDd.some(a => PATHSPEC_FROM_FILE_RE.test(a))) return;
   const paths = collectGitPathspecs(afterRm).map(s => s.value);
-  const { flags: gitOverrideFlags } = extractGitDirWorkTreeFlags(ctx.args.slice(0, rmIdx), ctx.payload.env);
-  if (paths.length > 0 && findAlreadyStagedGitDeletions(gitCwd, paths, gitOverrideFlags, ctx.payload.env).size > 0) {
+  if (paths.length === 0) return;
+  const gitOverrideFlags = rmIdx === 0 ? [] : extractGitDirWorkTreeFlags(ctx.args.slice(0, rmIdx), ctx.payload.env).flags;
+  if (findAlreadyStagedGitDeletions(gitCwd, paths, gitOverrideFlags, ctx.payload.env).size > 0) {
     ctx.args.splice(rmIdx + 1, 0, '--ignore-unmatch');
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Injecting '--ignore-unmatch' into 'git rm' for already-staged deletion(s)... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Injecting '--ignore-unmatch' into 'git rm' for already-staged deletion(s)... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 
@@ -201,12 +208,12 @@ export function healGitAddStagedDeletions(
       if (item !== undefined) ctx.args.splice(item.argIndex, 1);
     }
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Omitting already-staged deletion(s) from 'git add' pathspecs to prevent exit 128... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Omitting already-staged deletion(s) from 'git add' pathspecs to prevent exit 128... (Frictionless Recovery)${ANSI_RESET}`);
     return false;
   }
   const prefixFlags = ctx.args.slice(0, addIdx);
   ctx.args.splice(0, ctx.args.length, ...prefixFlags, 'ls-files', '--stage', '--', ...stagedDeleted.map(s => s.value));
   syncGitPayloadArgs(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Pathspec(s) passed to 'git add' are already staged as deleted; treating as idempotent no-op to prevent exit 128... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Pathspec(s) passed to 'git add' are already staged as deleted; treating as idempotent no-op to prevent exit 128... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }

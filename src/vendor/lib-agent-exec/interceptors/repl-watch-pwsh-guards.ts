@@ -5,15 +5,17 @@ import {
   isPwshNoProfileFlag,
   isPwshNonInteractiveFlag,
   normalizePwshFlagToken,
+  normalizeToolBasename,
   shouldSkipPwshValueOperand,
 } from '../argv/tool-specs.js';
 import { escapePwshSingleQuoted } from '../command-utils.js';
-import { isHelpOrVersion } from './repl-help-flags.js';
-import { NODE_VALUE_FLAGS, PWSH_UI_REGEX, findPwshCommandIndex } from './repl-tui-constants.js';
+import { PWSH_CLI_SET, isHelpOrVersion } from './repl-help-flags.js';
+import { NODE_VALUE_FLAGS, PWSH_UI_REGEX, findPwshCommandIndex, isPrePositionalWatchHelp } from './repl-tui-constants.js';
 import { isNodeShortEvalCluster, stripPwshBacktickEscapes } from './repl-runtime-parsers.js';
 import { stripCommentAndQuoteSpansForShellScan } from './repl-script-scanner.js';
 import type { ExecutionContext } from './types.js';
-import { getAgentExecReadmeUrl, hasTailFollowFlag } from './utils.js';
+import { exitBlockedInterceptor, getAgentExecReadmeUrl, hasTailFollowFlag } from './utils.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
 
 const WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 const WATCH_NODE_BIN_SET: ReadonlySet<string> = new Set([
@@ -27,7 +29,6 @@ const PKG_RUNNER_BASES_SET: ReadonlySet<string> = new Set(['npx', 'pnpx', 'bunx'
 const TEST_FWD_POS_SET: ReadonlySet<string> = new Set(['test', 'vitest', 'jest']);
 const PM_DELEGATE_SUBCMD_SET: ReadonlySet<string> = new Set(['exec', 'dlx', 'x']);
 const PM2_BLOCKED_SUBCMD_SET: ReadonlySet<string> = new Set(['logs', 'monit', 'dash']);
-const PWSH_CLI_SET: ReadonlySet<string> = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe']);
 const RUNNER_PRE_FLAGS: ReadonlySet<string> = new Set([
   ...NODE_VALUE_FLAGS,
   '-r', '--require', '--import', '--loader', '--experimental-loader', '--preload',
@@ -43,10 +44,11 @@ const RUNNER_PRE_FLAGS: ReadonlySet<string> = new Set([
   '--root', '-t', '--test-name-pattern', '--testnamepattern', '--mode', '--environment', '--pool', '--project', '--outputfile', '--output-file',
 ]);
 
+// [SIDE-EFFECT]: Routes fatal exit through scoped `onSilentExit` (`CliExitError`) when active, else `process.exit(1)`.
 function blockWatchExecution(hint: string, details: readonly string[] = []): never {
-  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
-  for (const line of details) console.error(`   ${line}`);
-  process.exit(1);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for diagnostics). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+  for (const line of details) logWarn(`   ${line}`);
+  exitBlockedInterceptor(1);
 }
 
 const PWSH_EVAL_EQ_RE = /^--(?:eval|print)=/;
@@ -66,9 +68,12 @@ function isJsRuntimeEvalFlag(norm: string, raw: string, isBunOrDeno = false): bo
   return norm === '-e' || norm === '--eval' || norm === '-p' || norm === '--print' || isNodeShortEvalCluster(raw, isBunOrDeno) || PWSH_EVAL_EQ_RE.test(norm);
 }
 
-function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { pos0: string | undefined; pos1: string | undefined; sawPreWatch: boolean } {
+// [INVARIANT]: Tracks pre/post-`--` runner positionals, resetting `pos0` after eval flags and stopping on single `node` positional.
+function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { pos0: string | undefined; pos0Idx: number; pos1: string | undefined; pos1Idx: number; sawPreWatch: boolean } {
   let pos0: string | undefined;
+  let pos0Idx = -1;
   let pos1: string | undefined;
+  let pos1Idx = -1;
   let posCount = 0;
   let hasTestFwd = false;
   let sawPreWatch = false;
@@ -100,14 +105,14 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
           watchToolExpectFlagVal = eq === -1 && (a === '-c' || RUNNER_PRE_FLAGS.has(a) || RUNNER_PRE_FLAGS.has(rawPostFlag));
           continue;
         }
-        if (posCount === 0) pos0 = a;
-        else if (posCount === 1) pos1 = a;
+        if (posCount === 0) { pos0 = a; pos0Idx = i; }
+        else if (posCount === 1) { pos1 = a; pos1Idx = i; }
         posCount++;
         if (lowPost === 'watch') { sawPreWatch = true; break; }
         watchToolFirstPosConsumed = true;
       } else if (!a.startsWith('-')) {
-        if (posCount === 0) pos0 = a;
-        else if (posCount === 1) pos1 = a;
+        if (posCount === 0) { pos0 = a; pos0Idx = i; }
+        else if (posCount === 1) { pos1 = a; pos1Idx = i; }
         posCount++;
         if (!sawWatchToolPos && WATCH_SUBCMD_TOOLS.has(lowPost.replace(WIN_EXT_RE, ''))) {
           sawWatchToolPos = true;
@@ -122,11 +127,11 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
       if (isJsRuntime && isJsRuntimeEvalFlag(norm, a, baseNoExt === 'bun' || baseNoExt === 'deno')) { sawEvalFlag = true; if (!a.includes('=')) i++; continue; }
       const eq = norm.indexOf('=');
       const rawFlag = eq === -1 ? norm : norm.slice(0, eq);
-      if (eq === -1 && ((a === '-c' && baseNoExt !== 'pnpm' && baseNoExt !== 'pnpx') || RUNNER_PRE_FLAGS.has(a) || RUNNER_PRE_FLAGS.has(rawFlag) || (isPkgRunner && (a === '-p' || a === '--package')))) i++;
+      if (eq === -1 && ((a === '-c' && baseNoExt !== 'pnpm' && baseNoExt !== 'pnpx') || (baseNoExt === 'node' && a === '--run') || RUNNER_PRE_FLAGS.has(a) || RUNNER_PRE_FLAGS.has(rawFlag) || (isPkgRunner && (a === '-p' || a === '--package')))) i++;
       continue;
     }
-    if (posCount === 0) pos0 = a;
-    else if (posCount === 1) pos1 = a;
+    if (posCount === 0) { pos0 = a; pos0Idx = i; }
+    else if (posCount === 1) { pos1 = a; pos1Idx = i; }
     posCount++;
     const lowArg = a.toLowerCase();
     const argToolBase = lowArg.replace(WIN_EXT_RE, '');
@@ -141,56 +146,75 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
     }
     if (baseNoExt === 'node' && posCount === 1) break;
   }
-  return { pos0: sawEvalFlag ? undefined : pos0, pos1, sawPreWatch };
+  return { pos0: sawEvalFlag ? undefined : pos0, pos0Idx: sawEvalFlag ? -1 : pos0Idx, pos1, pos1Idx, sawPreWatch };
 }
 
 const RUNNER_WATCH_FAST_RE = /watch|--hot|nodemon|ts-node-dev|\brepl\b/i;
 
+function guardPm2Invocation(args: readonly string[]): void {
+  const ddIdx = args.indexOf('--');
+  const pre = ddIdx === -1 ? args : args.slice(0, ddIdx);
+  let firstPm2Sub: string | undefined;
+  let subIdx = -1;
+  for (let i = 0; i < pre.length; i++) {
+    const a = pre[i] ?? '';
+    if (a === '-h' || a === '--help') return;
+    if (a.startsWith('-')) {
+      if (!a.includes('=') && PM2_VALUE_FLAGS.has(a)) i++;
+      continue;
+    }
+    firstPm2Sub = a;
+    subIdx = i;
+    break;
+  }
+  if (firstPm2Sub === undefined) return;
+  const subLow = firstPm2Sub.toLowerCase();
+  if (!PM2_BLOCKED_SUBCMD_SET.has(subLow)) return;
+  for (let j = subIdx + 1; j < pre.length; j++) {
+    const b = pre[j];
+    if (b === undefined) break;
+    if (b === '-h' || b === '--help') return;
+    if (subLow === 'logs' && b === '--nostream') return;
+    if (b.startsWith('-') && !b.includes('=') && PM2_VALUE_FLAGS.has(b)) j += 1;
+  }
+  blockWatchExecution(`'pm2 ${firstPm2Sub}' is interactive/runs indefinitely. Blocking execution.`);
+}
+
+/** [SIDE-EFFECT]: Exits via `blockWatchExecution` on indefinite/UI invocations and sets telemetry opt-out keys on `ctx.envOverrides` for `pwsh`/`powershell`. */
 export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
   const { cmdBasename, args, envOverrides, payload } = ctx;
   const lower = cmdBasename.toLowerCase();
   const baseNoExt = lower.replace(WIN_EXT_RE, '');
 
-  if (WATCH_NODE_BIN_SET.has(lower)) {
+  if (WATCH_NODE_BIN_SET.has(lower) && !isPrePositionalWatchHelp(args)) {
     blockWatchExecution(`'${cmdBasename}' runs indefinitely in watch mode. Blocking execution.`);
   }
   if (RUNNER_CMDS_FOR_WATCH.has(baseNoExt) && args.some((a) => RUNNER_WATCH_FAST_RE.test(a))) {
-    const { pos0, pos1, sawPreWatch } = scanRunnerWatchContext(baseNoExt, args);
+    const { pos0, pos0Idx, pos1, pos1Idx, sawPreWatch } = scanRunnerWatchContext(baseNoExt, args);
     if (WATCH_SUBCMD_TOOLS.has(baseNoExt) && (pos0 === 'watch' || sawPreWatch)) {
       blockWatchExecution(`'${baseNoExt} ${sawPreWatch && pos0 !== 'watch' ? '--watch' : 'watch'}' runs indefinitely. Blocking execution.`);
     }
     if (payload.type === 'command') {
       const delegated = EXEC_RUNNER_BASES_SET.has(baseNoExt) ? pos0 : (pos0 !== undefined && PM_DELEGATE_SUBCMD_SET.has(pos0) ? pos1 : pos0);
-      if (delegated === 'nodemon' || delegated === 'ts-node-dev') {
-        blockWatchExecution(`'${delegated}' runs indefinitely in watch mode. Blocking execution to prevent hanging.`);
+      const delegatedIdx = EXEC_RUNNER_BASES_SET.has(baseNoExt) ? pos0Idx : (pos0 !== undefined && PM_DELEGATE_SUBCMD_SET.has(pos0) ? pos1Idx : pos0Idx);
+      const normDelegated = delegated !== undefined ? normalizeToolBasename(delegated) : undefined;
+      if (normDelegated === 'nodemon' || normDelegated === 'ts-node-dev') {
+        const delegatedArgs = delegatedIdx >= 0 ? args.slice(delegatedIdx + 1) : [];
+        if (!isPrePositionalWatchHelp(delegatedArgs)) {
+          blockWatchExecution(`'${normDelegated}' runs indefinitely in watch mode. Blocking execution to prevent hanging.`);
+        }
       }
       if (sawPreWatch) {
         blockWatchExecution(`'${cmdBasename} --watch' runs indefinitely.`, ['Because \'agent-exec.ts\' is non-interactive, this will hang until timeout.', 'Please use standard execution without watch mode.']);
       }
     }
-    if ((baseNoExt === 'bun' || baseNoExt === 'deno') && pos0 === 'repl' && !isHelpOrVersion(cmdBasename, args)) {
+    if ((baseNoExt === 'bun' || baseNoExt === 'deno') && pos0?.toLowerCase() === 'repl' && !isHelpOrVersion(cmdBasename, args)) {
       blockWatchExecution(`'${baseNoExt} repl' is interactive and will hang indefinitely. Blocking execution.`);
     }
   }
-  if (baseNoExt === 'pm2') {
-    const ddIdx = args.indexOf('--');
-    const pre = ddIdx === -1 ? args : args.slice(0, ddIdx);
-    let firstPm2Sub: string | undefined;
-    for (let i = 0; i < pre.length; i++) {
-      const a = pre[i] ?? '';
-      if (a.startsWith('-')) {
-        if (!a.includes('=') && PM2_VALUE_FLAGS.has(a)) i++;
-        continue;
-      }
-      firstPm2Sub = a;
-      break;
-    }
-    if (firstPm2Sub !== undefined && PM2_BLOCKED_SUBCMD_SET.has(firstPm2Sub)) {
-      blockWatchExecution(`'pm2 ${firstPm2Sub}' is interactive/runs indefinitely. Blocking execution.`);
-    }
-  }
-  if (lower === 'watch' || lower === 'watch.exe') blockWatchExecution(`'watch' runs indefinitely. Blocking execution.`);
-  if ((lower === 'tail' || lower === 'tail.exe') && hasTailFollowFlag(args)) {
+  if (baseNoExt === 'pm2') guardPm2Invocation(args);
+  if (baseNoExt === 'watch' && !isPrePositionalWatchHelp(args)) blockWatchExecution(`'watch' runs indefinitely. Blocking execution.`);
+  if (baseNoExt === 'tail' && hasTailFollowFlag(args)) {
     blockWatchExecution(`'tail -f' runs indefinitely. Blocking execution.`);
   }
   if (PWSH_CLI_SET.has(lower)) {
@@ -218,10 +242,12 @@ export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
   }
 }
 
+/** [SIDE-EFFECT]: Mutates `ctx.args`/`payload.args` in place to UTF-16LE `-EncodedCommand` with UTF-8/`Stop` preamble and non-interactive flags (skipping `-cwa`/`-`). */
 export function encodeInlinePwshInvocation(ctx: ExecutionContext): void {
   const { cmdBasename, args, payload } = ctx;
   if (payload.type !== 'command' || payload.target === 'wsl2') return;
   if (!PWSH_CLI_SET.has(cmdBasename.toLowerCase())) return;
+  if (isHelpOrVersion(cmdBasename, args)) return;
 
   const { cmdIdx: cIndex, boundary: initialBoundary } = findPwshCommandIndex(args);
   let flagBoundary = initialBoundary;
@@ -229,17 +255,19 @@ export function encodeInlinePwshInvocation(ctx: ExecutionContext): void {
   const cmdHead = normalizePwshFlagToken((cmdTok.includes(':') ? cmdTok.slice(0, cmdTok.indexOf(':')) : cmdTok).toLowerCase());
   const isCwaFlag = cmdHead === '-cwa' || (cmdHead.length >= 9 && '-commandwithargs'.startsWith(cmdHead));
   const colonBody = cmdTok.includes(':') ? cmdTok.slice(cmdTok.indexOf(':') + 1) : '';
-  const isStdinDashCommand = colonBody.length === 0 && args[cIndex + 1] === '-' && cIndex + 2 === args.length;
+  const isStdinDashCommand = (colonBody === '-' && cIndex + 1 === args.length)
+    || (colonBody.length === 0 && args[cIndex + 1] === '-' && cIndex + 2 === args.length);
   if (cIndex !== -1 && !isCwaFlag && !isStdinDashCommand && (colonBody.length > 0 || cIndex + 1 < args.length)) {
     const scriptArgs = colonBody.length > 0 ? [colonBody, ...args.slice(cIndex + 1)] : args.slice(cIndex + 1);
-    const safeArgs = scriptArgs.map((a) => (!SPACE_OR_TAB_RE.test(a) || (a.startsWith("'") && a.endsWith("'")) || (a.startsWith('"') && a.endsWith('"')) || a.startsWith('$(') || a.startsWith('@(') ? a : `'${escapePwshSingleQuoted(a)}'`));
-    const scriptBody = scriptArgs.length === 1 ? (scriptArgs[0] ?? '') : safeArgs.join(' ');
+    const scriptBody = scriptArgs.length === 1
+      ? (scriptArgs[0] ?? '')
+      : scriptArgs.map((a) => (a.length === 0 ? "''" : (!SPACE_OR_TAB_RE.test(a) || (a.startsWith("'") && a.endsWith("'")) || (a.startsWith('"') && a.endsWith('"')) || a.startsWith('$(') || a.startsWith('@(') ? a : `'${escapePwshSingleQuoted(a)}'`))).join(' ');
     const scriptContent = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n$OutputEncoding = [System.Text.Encoding]::UTF8;\n$ErrorActionPreference = 'Stop';\n$ProgressPreference = 'SilentlyContinue';\n$ConfirmPreference = 'None';\n` + scriptBody;
     const encoded = Buffer.from(scriptContent, 'utf16le').toString('base64');
     args.splice(cIndex, args.length - cIndex, '-EncodedCommand', encoded);
     payload.args = args;
     flagBoundary = cIndex;
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Intercepted inline PowerShell command. Converting to Base64 -EncodedCommand to prevent quote parsing failures... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Intercepted inline PowerShell command. Converting to Base64 -EncodedCommand to prevent quote parsing failures... (Frictionless Recovery)${ANSI_RESET}`);
   }
   let hasEp = false;
   let hasNonInteractive = false;
@@ -263,6 +291,6 @@ export function encodeInlinePwshInvocation(ctx: ExecutionContext): void {
   if (newArgs.length > 0) {
     args.unshift(...newArgs);
     payload.args = args;
-    console.error(`\n   💡 AGENT HINT: Automatically injected [${newArgs.join(', ')}] into ${cmdBasename} command to prevent hanging.`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Automatically injected [${newArgs.join(', ')}] into ${cmdBasename} command to prevent hanging.${ANSI_RESET}`);
   }
 }

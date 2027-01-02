@@ -24,9 +24,11 @@ import {
     loadProjectRegistryFromConfig,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
-import { isRecord, isUnknownArray } from '../../utils/type-guards.js'
+import { isRegistryDeeplyFrozen } from '../../utils/workspace-registry-match.js'
+import { createNullProtoRecord, isRecord, isUnknownArray } from '../../utils/type-guards.js'
 import { SDK_PREPROCESSED_ARGS } from '../../server/mcp-server/tool-registration/healed-args-marker.js'
 
+// [SIDE-EFFECT] Module-init registration wires fallback config loader and ALS reader into generic-field-aliases to break circular imports.
 setFallbackProjectRegistryLoader(loadProjectRegistryFromConfig)
 setScopedProjectRegistryReader(() => {
     const reqCtx = getRequestContext()
@@ -66,7 +68,7 @@ function stripInternalNormalizerMarkers(val: unknown): unknown {
     ) {
         return val
     }
-    const obj: Record<string, unknown> = {}
+    const obj: Record<string, unknown> = createNullProtoRecord()
     for (const k of Object.keys(record)) {
         if (k !== '_alias_derived_workspace') obj[k] = record[k]
     }
@@ -98,7 +100,8 @@ const projectNumberToNameCache = new WeakMap<
 function getReverseProjectMap(
     registry: Record<string, ProjectRegistryEntry>
 ): Map<number, string> {
-    let reverseMap = projectNumberToNameCache.get(registry)
+    const canCache = isRegistryDeeplyFrozen(registry)
+    let reverseMap = canCache ? projectNumberToNameCache.get(registry) : undefined
     if (reverseMap === undefined) {
         reverseMap = new Map<number, string>()
         for (const [name, entry] of Object.entries(registry)) {
@@ -106,7 +109,9 @@ function getReverseProjectMap(
                 reverseMap.set(entry.project_number, name)
             }
         }
-        projectNumberToNameCache.set(registry, reverseMap)
+        if (canCache) {
+            projectNumberToNameCache.set(registry, reverseMap)
+        }
     }
     return reverseMap
 }
@@ -162,7 +167,11 @@ function injectProjectNamesRecursive(
               ? record['project_number']
               : undefined
 
-    if (pNum !== undefined && typeof record['projectName'] === 'undefined') {
+    if (
+        pNum !== undefined &&
+        typeof record['projectName'] === 'undefined' &&
+        Object.isExtensible(record)
+    ) {
         const projectName = reverseMap.get(pNum)
         if (projectName !== undefined) {
             record['projectName'] = projectName
@@ -252,13 +261,14 @@ function extractSafeUseTestDb(
         }
         seenBool = val
     }
+    // [INVARIANT] mj_execute_code retains use_test_db; other tools strip control keys and preserve SDK_PREPROCESSED_ARGS WeakSet membership.
     if (toolName === 'mj_execute_code') {
         return { cleanArgs: params, useTest: seenBool === true }
     }
     if (!hasMatchedKey) {
         return { cleanArgs: params, useTest: false }
     }
-    const rest: Record<string, unknown> = {}
+    const rest: Record<string, unknown> = createNullProtoRecord()
     for (const key in params) {
         if (Object.hasOwn(params, key) && !isUseTestDbKey(key)) rest[key] = params[key]
     }
@@ -334,7 +344,7 @@ export function wrapToolHandlerWithInterceptors(
         metricsInstance !== undefined
             ? wrapWithMetrics(
                   toolName,
-                  (args: Record<string, unknown>) => innerHandler(args),
+                  (args) => innerHandler(args),
                   metricsInstance
               )
             : innerHandler
@@ -363,6 +373,7 @@ export function wrapToolHandlerWithInterceptors(
 const USE_TEST_DB_EXTEND_SHAPE = { use_test_db: z.boolean().optional() }
 const EXTENDED_TEST_DB_SCHEMA_CACHE = new WeakMap<object, z.ZodType>()
 
+// [INVARIANT] ZodPipe schemas with a ZodObject input wrap origOut in preserveTestDbOut so use_test_db survives transforms.
 function extendSchemaWithUseTestDb(rawSchema: z.ZodType): z.ZodType
 function extendSchemaWithUseTestDb(rawSchema: unknown): unknown
 function extendSchemaWithUseTestDb(rawSchema: unknown): unknown {
@@ -381,7 +392,7 @@ function extendSchemaWithUseTestDb(rawSchema: unknown): unknown {
     } else if (rawSchema instanceof z.ZodPipe && rawSchema.in instanceof z.ZodObject) {
         const extendedIn: z.ZodType = rawSchema.in.extend(USE_TEST_DB_EXTEND_SHAPE)
         const origOut = rawSchema.out
-        const preserveTestDbOut = z.unknown().transform((val: unknown, ctx) => {
+        const preserveTestDbOut = z.unknown().transform((val, ctx) => {
             const hasTestDb = isRecord(val) && Object.hasOwn(val, 'use_test_db')
             const testDbVal: unknown = hasTestDb ? val['use_test_db'] : undefined
             const parsed = z.safeParse(origOut, val)

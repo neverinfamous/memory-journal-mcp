@@ -6,6 +6,7 @@
 #
 # Important: Use Docker AD v2 labels as your single Datadog collection source — never
 # pair them with a duplicate static openmetrics.d/conf.yaml check pointing at the same target.
+# Do not set DD_EXTRA_PERFORMANCE_METRICS on Datadog Agent 7.x (logged as an unknown environment variable).
 
 services:
   memory-journal-mcp:

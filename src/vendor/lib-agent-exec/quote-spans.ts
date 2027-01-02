@@ -31,6 +31,8 @@ function isAsciiLetter(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 }
 
+const REGEX_PREV_DELIMS: ReadonlySet<string> = new Set(['(', '=', ',', '[', '!', '&', '|', '?', ':', ';', '~', '^', '*', '/', '{']);
+
 function looksLikeRegexStart(source: string, index: number): boolean {
   const prevIdx = skipWhitespaceBackwardsIndex(source, index);
   const prev = prevIdx >= 0 ? (source[prevIdx] ?? '') : '';
@@ -38,7 +40,7 @@ function looksLikeRegexStart(source: string, index: number): boolean {
     const beforePrev = prevIdx > 0 ? source[prevIdx - 1] : '';
     return beforePrev !== prev;
   }
-  if (prev === '' || '(=,[!&|?:;~^*/{(\n'.includes(prev)) return true;
+  if (prev === '' || REGEX_PREV_DELIMS.has(prev)) return true;
   const prevCode = source.charCodeAt(prevIdx);
   if (prevCode < 97 || prevCode > 122) return false;
   const before = source.slice(Math.max(0, prevIdx - 11), prevIdx + 1);
@@ -50,7 +52,12 @@ function findClosingRegexSlashEnd(source: string, index: number): { end: number;
   let i = index;
   while (i < source.length) {
     const ch = source[i];
-    if (ch === '\\') { i += 2; continue; }
+    if (ch === '\\') {
+      const next = source[i + 1];
+      if (next === '\n' || next === '\r') return { end: -1, failedEol: i + 1 };
+      i += 2;
+      continue;
+    }
     if (ch === '\n' || ch === '\r') return { end: -1, failedEol: i };
     if (ch === '[' && !inClass) { inClass = true; i += 1; continue; }
     if (ch === ']' && inClass) { inClass = false; i += 1; continue; }
@@ -280,7 +287,8 @@ function closeQuote(source: string, index: number, quote: string, options: NonCo
       nlIdx = cursor.nextNlIdx;
     }
     if (nlIdx !== -1 && (qIdx === -1 || nlIdx < qIdx)) {
-      if (escapes && hasOddBackslashesBefore(source, nlIdx, index, escCode)) { pos = nlIdx + 1; continue; }
+      const escTargetIdx = nlIdx > index && source.charCodeAt(nlIdx - 1) === 13 ? nlIdx - 1 : nlIdx;
+      if (escapes && hasOddBackslashesBefore(source, escTargetIdx, index, escCode)) { pos = nlIdx + 1; continue; }
       return nlIdx;
     }
     if (qIdx === -1) return source.length;
@@ -340,13 +348,8 @@ export function replaceOutsideQuotes(
 }
 
 export interface CodeScanState {
-  inSingle: boolean;
-  inDouble: boolean;
   inBacktick: boolean;
-  inLineComment: boolean;
   inBlockComment: boolean;
-  inRegex: boolean;
-  inRegexClass: boolean;
   failedRegexEolOffset: number;
   nextExprIdx: number;
   templateExprDepths: number[];
@@ -354,13 +357,8 @@ export interface CodeScanState {
 
 export function createCodeScanState(): CodeScanState {
   return {
-    inSingle: false,
-    inDouble: false,
     inBacktick: false,
-    inLineComment: false,
     inBlockComment: false,
-    inRegex: false,
-    inRegexClass: false,
     failedRegexEolOffset: -1,
     nextExprIdx: -2,
     templateExprDepths: [],
@@ -399,7 +397,7 @@ function skipBacktickEnd(code: string, start: number, state: CodeScanState): num
 
 // [INTENT]: Shared jump-index string/comment/regex/template-expr scanner returning the span end index to skip (or null for active code).
 export function stepCodeScanState(code: string, i: number, state: CodeScanState): number | null {
-  if (!state.inBlockComment && !state.inBacktick && !state.inLineComment && !state.inRegex && !state.inSingle && !state.inDouble) {
+  if (!state.inBlockComment && !state.inBacktick) {
     const c = code.charCodeAt(i);
     if (c !== 47 && c !== 39 && c !== 34 && c !== 96 && (state.templateExprDepths.length === 0 || (c !== 123 && c !== 125))) {
       return null;
@@ -407,27 +405,12 @@ export function stepCodeScanState(code: string, i: number, state: CodeScanState)
   }
   const ch = code[i];
   const next = code[i + 1];
-  if (state.inLineComment) {
-    state.inLineComment = false;
-    const nl = code.indexOf('\n', i);
-    return nl === -1 ? code.length - 1 : nl;
-  }
   if (state.inBlockComment) {
     const close = code.indexOf('*/', i);
     if (close === -1) return code.length - 1;
     state.inBlockComment = false;
     return close + 1;
   }
-  if (state.inRegex) {
-    if (ch === '\\') return i + 1;
-    if (ch === '\n' || ch === '\r') { state.inRegex = false; state.inRegexClass = false; return i; }
-    if (ch === '[' && !state.inRegexClass) { state.inRegexClass = true; return i; }
-    if (ch === ']' && state.inRegexClass) { state.inRegexClass = false; return i; }
-    if (ch === '/' && !state.inRegexClass) { state.inRegex = false; return i; }
-    return i;
-  }
-  if (state.inSingle) { state.inSingle = false; return skipQuotedEnd(code, i, "'"); }
-  if (state.inDouble) { state.inDouble = false; return skipQuotedEnd(code, i, '"'); }
   if (state.inBacktick) return skipBacktickEnd(code, i, state);
   if (state.templateExprDepths.length > 0) {
     if (ch === '{') {
@@ -437,6 +420,7 @@ export function stepCodeScanState(code: string, i: number, state: CodeScanState)
       const top = (state.templateExprDepths[state.templateExprDepths.length - 1] ?? 1) - 1;
       if (top <= 0) {
         state.templateExprDepths.pop();
+        state.inBacktick = true;
         return skipBacktickEnd(code, i + 1, state);
       }
       state.templateExprDepths[state.templateExprDepths.length - 1] = top;

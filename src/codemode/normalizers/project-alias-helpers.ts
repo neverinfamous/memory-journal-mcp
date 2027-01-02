@@ -3,6 +3,7 @@
  */
 
 import type { ProjectRegistryEntry } from '../../types/index.js'
+import { ValidationError } from '../../types/errors.js'
 import { resolveProjectContextWithRegistry } from '../../utils/workspace-resolver-pure.js'
 import {
     findCanonicalRegistryKey,
@@ -81,12 +82,18 @@ function matchRegistryKeyOrLeaf(
 
 export function applyProjectNameAlias(
     rawVal: unknown,
-    obj: Record<string, unknown>
+    obj: Record<string, unknown>,
+    skipProjectNumberInjection = false
 ): ProjectNameAliasResult {
     const existingProj = obj['project_number'] ?? obj['projectNumber'] ?? obj['project_id'] ?? obj['projectId']
     const num = canonicalAliasProject(rawVal)
     const strVal = typeof rawVal === 'string' || typeof rawVal === 'number' ? String(rawVal) : ''
     if (num !== undefined && strVal.trim() !== '') {
+        if (skipProjectNumberInjection) {
+            return {
+                conflict: `Project alias '${strVal.trim()}' cannot be used as a numeric project_number for this tool. Pass workspace_id instead.`,
+            }
+        }
         if (existingProj !== undefined) {
             const existingNum = canonicalAliasProject(existingProj)
             if (existingNum !== num) {
@@ -130,11 +137,12 @@ export function applyProjectNameAlias(
             conflict: `Project alias '${name}' (project #${String(projectNumber)}) conflicts with project_number '${formatScalarOrJson(existingProj)}'`,
         }
     }
-    if (projectNumber !== undefined && obj['project_number'] === undefined) {
+    if (!skipProjectNumberInjection && projectNumber !== undefined && obj['project_number'] === undefined) {
         obj['project_number'] = projectNumber
     }
     if (obj['workspace_id'] === undefined) {
         obj['workspace_id'] = matchedKey
+        // [SIDE-EFFECT] Sets _alias_derived_workspace for dispatch-scope/dispatch-batch-scope; boundary cleaners must strip it before strict Zod.
         obj['_alias_derived_workspace'] = true
     }
     return 'applied'
@@ -238,7 +246,10 @@ function reconcileWorkspaceAliases(
         }
     }
     let rawWs = obj['workspace_id']
-    if (typeof rawWs === 'number' && Number.isFinite(rawWs)) {
+    const hasNonBlankStringWsAlias =
+        (typeof obj['workspaceId'] === 'string' && obj['workspaceId'].trim() !== '') ||
+        (typeof obj['workspace'] === 'string' && obj['workspace'].trim() !== '')
+    if (hasNonBlankStringWsAlias && typeof rawWs === 'number' && Number.isFinite(rawWs)) {
         rawWs = String(rawWs)
         obj['workspace_id'] = rawWs
     }
@@ -276,6 +287,7 @@ function parseComparableProjectNumber(val: unknown): number | undefined {
     return Number.isSafeInteger(parsed) ? parsed : undefined
 }
 
+// [INVARIANT] Only source scope keys (workspace_id, project_number) treat blanks as non-conflicting; destination target_* keys require strict equality.
 export function sameScopeFieldValue(
     snakeKey: string,
     canonicalVal: unknown,
@@ -284,27 +296,30 @@ export function sameScopeFieldValue(
     if (canonicalVal === undefined || aliasVal === undefined || Object.is(canonicalVal, aliasVal)) {
         return true
     }
-    if (snakeKey === 'workspace_id') {
+    if (snakeKey === 'workspace_id' || snakeKey === 'target_workspace_id') {
         const cComp = toComparableWsAlias(canonicalVal)
         const aComp = toComparableWsAlias(aliasVal)
         if (!cComp.ok || !aComp.ok) return false
+        if (snakeKey === 'target_workspace_id') {
+            return cComp.value === aComp.value
+        }
         return cComp.value === '' || aComp.value === '' || cComp.value === aComp.value
     }
-    if (snakeKey === 'project_number') {
+    if (snakeKey === 'project_number' || snakeKey === 'target_project_number') {
         if (
             (typeof canonicalVal === 'string' || typeof canonicalVal === 'number') &&
-            (typeof aliasVal === 'string' || typeof aliasVal === 'number') &&
-            (String(canonicalVal).trim() === '' ||
-                String(aliasVal).trim() === '' ||
-                String(canonicalVal).trim() === String(aliasVal).trim())
+            (typeof aliasVal === 'string' || typeof aliasVal === 'number')
         ) {
-            return true
+            const cTrim = String(canonicalVal).trim()
+            const aTrim = String(aliasVal).trim()
+            if (cTrim === aTrim) return true
+            if (snakeKey === 'project_number' && (cTrim === '' || aTrim === '')) return true
         }
         const leftNum = parseComparableProjectNumber(canonicalVal)
         const rightNum = parseComparableProjectNumber(aliasVal)
         return leftNum !== undefined && leftNum === rightNum
     }
-    return true
+    return Object.is(canonicalVal, aliasVal)
 }
 
 function reconcileProjectNumberAliases(
@@ -334,9 +349,15 @@ function reconcileProjectNumberAliases(
     return undefined
 }
 
+export const WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS: ReadonlySet<string> = new Set([
+    'get_consolidation_plan',
+    'getConsolidationPlan',
+])
+
 export function normalizeProjectAliases(
     obj: Record<string, unknown>,
-    allowProjectAlias = true
+    allowProjectAlias = true,
+    skipProjectNumberInjection = false
 ): { error: Record<string, unknown> } | undefined {
     const wsErr = reconcileWorkspaceAliases(obj)
     if (wsErr !== undefined) return wsErr
@@ -345,7 +366,7 @@ export function normalizeProjectAliases(
     if (!allowProjectAlias) return undefined
     for (const projAlias of ['project_name', 'projectName', 'project'] as const) {
         if (obj[projAlias] === undefined) continue
-        const res = applyProjectNameAlias(obj[projAlias], obj)
+        const res = applyProjectNameAlias(obj[projAlias], obj, skipProjectNumberInjection)
         if (typeof res === 'object') return aliasValidationError(res.conflict)
         if (res === 'applied') Reflect.deleteProperty(obj, projAlias)
     }
@@ -383,8 +404,12 @@ export function resolveCreateEntryProjectContext(obj: Record<string, unknown>): 
         } else if (cleaned !== '') {
             const preserved = obj['project_number']
             Reflect.deleteProperty(obj, 'project_number')
-            if (applyProjectNameAlias(cleaned, obj) === 'applied') {
-                projNum = typeof obj['project_number'] === 'number' ? obj['project_number'] : undefined
+            const aliasRes = applyProjectNameAlias(cleaned, obj)
+            if (aliasRes === 'applied') {
+                const appliedVal: unknown = Object.getOwnPropertyDescriptor(obj, 'project_number')?.value
+                projNum = typeof appliedVal === 'number' ? appliedVal : undefined
+            } else if (typeof aliasRes === 'object') {
+                throw new ValidationError(aliasRes.conflict)
             } else {
                 obj['project_number'] = preserved
             }

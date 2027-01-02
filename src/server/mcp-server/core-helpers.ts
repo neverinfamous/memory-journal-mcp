@@ -22,6 +22,7 @@ export function buildBaseToolConfig(
     return {
         defaultProjectNumber: options.defaultProjectNumber,
         defaultWorkspaceId: sanitizeDefaultWorkspaceId(options.defaultWorkspaceId),
+        ...(options.defaultOrg !== undefined ? { defaultOrg: options.defaultOrg } : {}),
         projectRegistry: options.projectRegistry,
         additionalTeamDbs: options.additionalTeamDbs,
 
@@ -80,15 +81,6 @@ export function logShutdownError(step: string, error: unknown): void {
         module: 'McpServer',
         error: error instanceof Error ? error.message : String(error),
     })
-}
-
-/** Run a shutdown step; failures are logged so later steps (DB close, exit) still run. */
-export async function runShutdownStep(step: string, fn: () => Promise<void>): Promise<void> {
-    try {
-        await fn()
-    } catch (error: unknown) {
-        logShutdownError(step, error)
-    }
 }
 
 /**

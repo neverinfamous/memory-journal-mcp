@@ -41,7 +41,7 @@ const GetKanbanBoardInputSchema = z.object({
         .optional()
         .default(false)
         .describe(
-            'Return column summaries only (name + itemCount), omitting individual items. Saves ~80% tokens.'
+            'Return column summaries (status + itemCount with empty items) plus a compact itemDirectory (id, title, status). Saves ~80% tokens.'
         ),
     item_limit: relaxedNumber()
         .optional()

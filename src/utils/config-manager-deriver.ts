@@ -5,12 +5,12 @@
  */
 
 import { parseToolFilter } from '../filtering/tool-filter.js'
+import { logger } from './logger.js'
 import { DEFAULT_BRIEFING_CONFIG, type BriefingConfig } from '../handlers/resources/briefing-config.js'
 import type { ProjectRegistryEntry } from '../types/index.js'
 import {
     areProjectRegistriesEqual,
     BRIEFING_CONFIG_KEY_MAP,
-    type BriefingConfigurableKey,
     type ConfigState,
     type DynamicConfig,
     type FieldSource,
@@ -20,16 +20,17 @@ import {
 
 export { areProjectRegistriesEqual }
 import {
+    applyRemovedNetworkScopeIndex,
+    buildRemovedNetworkScopeIndex,
+    deepFreezeProjectRegistry,
     filterRegistryForNetworkTransport,
-    findCaseInsensitiveKeyConflict,
-    findProjectNumberConflict,
+    findSlugEquivalentKeyConflict,
     mergeLiveAndDiskRegistry,
-    stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
-import { createNullProtoRecord } from './type-guards.js'
+import { createNullProtoRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 
-const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const PROTO_KEYS = PROTOTYPE_POLLUTION_KEYS
 
 export interface DerivedConfigSnapshot {
     readonly dynamicConfig: DynamicConfig
@@ -102,6 +103,7 @@ function partitionCliRegistry(
     }
 }
 
+// [INVARIANT] Layer precedence: runtimeVisibleRegistry > survivingVisibleCli > disk > hiddenCli; keeping hiddenCli below disk prevents out-of-sandbox CLI entries from shadowing in-sandbox entries while retaining them for conflict detection.
 function mergeRegistryLayers(
     state: ConfigState,
     isNetwork: boolean
@@ -121,7 +123,10 @@ function mergeRegistryLayers(
     ].filter((r): r is Record<string, StructuralRegistryEntry> => r !== undefined)
     const first = layers[0]
     if (first === undefined) return undefined
-    let acc: Record<string, StructuralRegistryEntry> = first
+    let acc: Record<string, StructuralRegistryEntry> =
+        layers.length === 1 && first === state.runtime.runtimeVisibleRegistry
+            ? mergeLiveAndDiskRegistry(first, createNullProtoRecord<StructuralRegistryEntry>())
+            : first
     for (let i = 1; i < layers.length; i++) {
         const nextLayer = layers[i]
         if (nextLayer !== undefined) {
@@ -159,12 +164,16 @@ function resolveEffectiveScopePair(
     state: ConfigState,
     unfilteredMerged: Record<string, StructuralRegistryEntry> | undefined,
     visibleReg: Record<string, ProjectRegistryEntry> | undefined,
-    isNetwork: boolean
+    isNetwork: boolean,
+    suppressScopeWarning = false
 ): ScopePair {
+    const removedScopeIndex =
+        isNetwork && unfilteredMerged !== undefined
+            ? buildRemovedNetworkScopeIndex(unfilteredMerged, visibleReg)
+            : undefined
     const strippedCli = isNetwork
-        ? stripRemovedNetworkDefaultScope(
-              unfilteredMerged,
-              visibleReg,
+        ? applyRemovedNetworkScopeIndex(
+              removedScopeIndex,
               state.cliEnv.unfilteredScope.workspaceId,
               state.cliEnv.unfilteredScope.projectNumber
           )
@@ -173,9 +182,8 @@ function resolveEffectiveScopePair(
               defaultProjectNumber: state.cliEnv.unfilteredScope.projectNumber,
           }
     const strippedDisk = isNetwork
-        ? stripRemovedNetworkDefaultScope(
-              unfilteredMerged,
-              visibleReg,
+        ? applyRemovedNetworkScopeIndex(
+              removedScopeIndex,
               state.disk.rawScope.workspaceId,
               state.disk.rawScope.projectNumber
           )
@@ -194,7 +202,7 @@ function resolveEffectiveScopePair(
         strippedDisk.defaultProjectNumber
     )
     const strippedCandidate = isNetwork
-        ? stripRemovedNetworkDefaultScope(unfilteredMerged, visibleReg, rawWs, rawProj)
+        ? applyRemovedNetworkScopeIndex(removedScopeIndex, rawWs, rawProj)
         : { defaultWorkspaceId: rawWs, defaultProjectNumber: rawProj }
     try {
         const paired = pairStoredScope(
@@ -206,7 +214,13 @@ function resolveEffectiveScopePair(
             workspaceId: paired.workspaceId,
             projectNumber: typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
         }
-    } catch {
+    } catch (err: unknown) {
+        if (!suppressScopeWarning) {
+            logger.warning('Failed to pair derived default scope; retaining unvalidated candidate', {
+                module: 'ConfigManager',
+                error: err instanceof Error ? err.message : String(err),
+            })
+        }
         return {
             workspaceId: strippedCandidate.defaultWorkspaceId,
             projectNumber: strippedCandidate.defaultProjectNumber,
@@ -215,7 +229,10 @@ function resolveEffectiveScopePair(
 }
 
 /** Pure selector computing effective `DynamicConfig`, visible registry, and private hidden network registry. */
-export function deriveEffectiveConfig(state: ConfigState): DerivedConfigSnapshot {
+export function deriveEffectiveConfig(
+    state: ConfigState,
+    options?: { suppressScopeWarning?: boolean }
+): DerivedConfigSnapshot {
     const roots = state.cliEnv.registryAllowedRoots
     const isNetwork = roots !== undefined
     const unfilteredMergedRegistry = mergeRegistryLayers(state, isNetwork)
@@ -223,8 +240,8 @@ export function deriveEffectiveConfig(state: ConfigState): DerivedConfigSnapshot
         ? filterRegistryForNetworkTransport(unfilteredMergedRegistry, true, roots)
         : unfilteredMergedRegistry
     const visibleProjectRegistry =
-        rawVisibleRegistry !== undefined && !Object.isFrozen(rawVisibleRegistry)
-            ? Object.freeze(rawVisibleRegistry)
+        rawVisibleRegistry !== undefined
+            ? deepFreezeProjectRegistry(rawVisibleRegistry)
             : rawVisibleRegistry
     const hiddenNetworkRegistry = buildHiddenRegistry(unfilteredMergedRegistry, visibleProjectRegistry, isNetwork)
 
@@ -234,13 +251,18 @@ export function deriveEffectiveConfig(state: ConfigState): DerivedConfigSnapshot
         state.disk.toolFilter
     )
     const trimmedFilter = rawToolFilter?.trim()
+    // [INVARIANT] Reuse toolFilterConfigOverride when .raw matches (WeakMap identity) and keep omitted undefined distinct from cleared null.
     const toolFilterConfig =
         trimmedFilter !== undefined && trimmedFilter !== ''
             ? state.runtime.toolFilterConfigOverride !== undefined &&
               state.runtime.toolFilterConfigOverride?.raw === trimmedFilter
                 ? state.runtime.toolFilterConfigOverride
                 : parseToolFilter(trimmedFilter)
-            : state.runtime.toolFilterConfigOverride
+            : state.runtime.toolFilterConfigOverride !== undefined &&
+                state.runtime.toolFilterConfigOverride !== null &&
+                state.runtime.toolFilterConfigOverride.raw.trim() !== ''
+              ? null
+              : state.runtime.toolFilterConfigOverride
 
     const codemodeInternalFullAccess = resolveScalarSource(
         state.active.codemode,
@@ -256,7 +278,13 @@ export function deriveEffectiveConfig(state: ConfigState): DerivedConfigSnapshot
         briefingValues[target] = resolved ?? baselineVal
     }
 
-    const scope = resolveEffectiveScopePair(state, unfilteredMergedRegistry, visibleProjectRegistry, isNetwork)
+    const scope = resolveEffectiveScopePair(
+        state,
+        unfilteredMergedRegistry,
+        visibleProjectRegistry,
+        isNetwork,
+        options?.suppressScopeWarning === true
+    )
     const briefingConfig: BriefingConfig = {
         ...DEFAULT_BRIEFING_CONFIG,
         ...state.runtime.baseBriefingExtras,
@@ -290,7 +318,7 @@ export function hasRestrictedNetworkProjectKey(
     if (trimmed === '') return false
     return (
         Object.hasOwn(snapshot.hiddenNetworkRegistry, trimmed) ||
-        findCaseInsensitiveKeyConflict(snapshot.hiddenNetworkRegistry, trimmed) !== undefined
+        findSlugEquivalentKeyConflict(snapshot.hiddenNetworkRegistry, trimmed) !== undefined
     )
 }
 
@@ -305,9 +333,6 @@ export function findHiddenNetworkScopeConflict(
         return { kind: 'workspace_id' }
     }
     if (typeof projectNumber === 'number' && Number.isSafeInteger(projectNumber) && projectNumber > 0) {
-        if (findProjectNumberConflict(hidden, projectNumber, []) !== undefined) {
-            return { kind: 'project_number', projectNumber }
-        }
         for (const key in hidden) {
             if (!Object.hasOwn(hidden, key) || PROTO_KEYS.has(key)) continue
             const entry = hidden[key]
@@ -318,5 +343,3 @@ export function findHiddenNetworkScopeConflict(
     }
     return undefined
 }
-
-export type BriefingKeyCheck = BriefingConfigurableKey

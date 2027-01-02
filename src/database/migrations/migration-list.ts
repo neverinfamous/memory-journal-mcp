@@ -1,3 +1,6 @@
+/**
+ * [INVARIANT] `MIGRATIONS` must stay strictly ascending by `version` with shipped entries immutable; `migration-manager.ts` derives `LATEST_MIGRATION_VERSION` from `MIGRATIONS.at(-1)?.version`.
+ */
 import { Migration001Init } from './001-init.js'
 import { Migration002AddSignificanceAndContext } from './002-add-significance-and-context.js'
 import { Migration003AddDeletedAndArchived } from './003-add-deleted-and-archived.js'
@@ -36,6 +39,9 @@ import { Migration035CanonicalizeRelationshipsAndCoveringIndexes } from './035-c
 import { Migration036AddAuditRuns } from './036-add-audit-runs.js'
 import { Migration037AddAuditRunsEntryIdIndex } from './037-add-audit-runs-entry-id-index.js'
 import { Migration038AddAuditRunsModel } from './038-add-audit-runs-model.js'
+import { Migration039AddEntryFeedback } from './039-add-entry-feedback.js'
+import { Migration040NonPartialAuditRunsEntryIdIndex } from './040-non-partial-audit-runs-entry-id-index.js'
+import { Migration041AddEntryAnchorsPendingIndex } from './041-add-entry-anchors-pending-index.js'
 import type { Migration } from './migration.js'
 
 export const MIGRATIONS: Migration[] = [
@@ -77,4 +83,7 @@ export const MIGRATIONS: Migration[] = [
     Migration036AddAuditRuns,
     Migration037AddAuditRunsEntryIdIndex,
     Migration038AddAuditRunsModel,
+    Migration039AddEntryFeedback,
+    Migration040NonPartialAuditRunsEntryIdIndex,
+    Migration041AddEntryAnchorsPendingIndex,
 ]

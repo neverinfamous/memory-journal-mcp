@@ -14,20 +14,17 @@ export const serveSchema = serverOptionsSchema
 
 export async function serveAction(options: z.infer<typeof serveSchema>, command: Command): Promise<void> {
     let resolver: ConfigResolver
-    const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-    const configPath = options.config ?? (envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
     const configErrors: string[] = []
 
     try {
-        resolver = new ConfigResolver(command, options, configPath)
+        resolver = new ConfigResolver(command, options, options.config)
     } catch (err) {
         configErrors.push(err instanceof Error ? err.message : String(err))
-        // We cannot continue without a resolver, so create a dummy one that just returns defaults
+        // Fallback resolver skips config file loading so buildServerOptions can report remaining errors.
         resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
     }
 
-    // Set log level early using the same parser as buildServerOptions so whitespace/blank
-    // handling matches --dump-config (errors are recorded once by buildServerOptions).
+    // [INTENT] Set log level early via parseLogLevelOption so whitespace/blank handling matches --dump-config.
     try {
         const earlyLogLevel = parseLogLevelOption(resolver.resolve('logLevel', 'LOG_LEVEL'))
         if (options.dumpConfig !== true) {
@@ -61,7 +58,8 @@ export async function serveAction(options: z.infer<typeof serveSchema>, command:
     }
 
     if (options.dumpConfig === true) {
-        dumpConfigAndExit(dumpConfigPayload)
+        await dumpConfigAndExit(dumpConfigPayload)
+        return
     }
 
     logger.info('Starting Memory Journal MCP Server', {
@@ -77,10 +75,8 @@ export async function serveAction(options: z.infer<typeof serveSchema>, command:
         const { createServer } = await import('../../server/mcp-server/index.js')
         await createServer(serverOptions)
     } catch (error) {
-        logger.error('Failed to start server', {
-            module: 'CLI',
-            error: error instanceof Error ? error.message : String(error),
-        })
+        // [INTENT] Bypass logger.setLevel() gating so severe levels (e.g. critical) cannot swallow fatal startup diagnostics.
+        process.stderr.write(`Failed to start server: ${formatCliError(error)}\n`)
         process.exit(1)
     }
 }

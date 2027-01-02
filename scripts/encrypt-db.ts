@@ -24,23 +24,23 @@ if (key.includes('\0')) {
     process.exit(1)
 }
 
-const inStat = fs.lstatSync(inPath, { throwIfNoEntry: false })
+const inStat = fs.lstatSync(inPath, { throwIfNoEntry: false, bigint: true })
 if (inStat === undefined) {
-    console.error(`Input database not found: ${inPath}`)
+    console.error(`Input database not found: ${stripScriptControlChars(inPath)}`)
     process.exit(1)
 }
 if (inStat.isSymbolicLink() || !inStat.isFile()) {
-    console.error(`Refusing symlink or non-regular input database: ${inPath}`)
+    console.error(`Refusing symlink or non-regular input database: ${stripScriptControlChars(inPath)}`)
     process.exit(1)
 }
 
 const outStat = fs.lstatSync(outPath, { throwIfNoEntry: false })
 if (outStat !== undefined) {
-    console.error(`Output database already exists (or is a symlink): ${outPath}`)
+    console.error(`Output database already exists (or is a symlink): ${stripScriptControlChars(outPath)}`)
     process.exit(1)
 }
 
-console.log(`Encrypting ${inPath} -> ${outPath}...`)
+console.log(`Encrypting ${stripScriptControlChars(inPath)} -> ${stripScriptControlChars(outPath)}...`)
 
 const SQLITE_PLAIN_HEADER = 'SQLite format 3\u0000'
 
@@ -55,6 +55,11 @@ function applyKey(db: Database.Database, pragma: 'key' | 'rekey', secret: string
     }
 }
 
+function stripScriptControlChars(raw: string): string {
+    // eslint-disable-next-line no-control-regex -- strip ANSI/C0/C1 controls before console output
+    return raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '')
+}
+
 function sanitizeScriptError(err: unknown, secret?: string): string {
     const raw = err instanceof Error ? err.message : String(err)
     let safe = raw
@@ -67,12 +72,13 @@ function sanitizeScriptError(err: unknown, secret?: string): string {
             safe = safe.replaceAll(escaped, '[REDACTED]')
         }
     }
-    return safe
+    return stripScriptControlChars(safe)
 }
 
 const tmpPath = `${outPath}.tmp-${String(process.pid)}-${crypto.randomBytes(6).toString('hex')}`
 
-function copyPlaintextSecurely(srcPath: string, destPath: string): void {
+// [BOUNDARY] Copies plaintext via O_NOFOLLOW|O_EXCL 0o600 temp file and verifies source (dev, ino) matches expectedStat to block TOCTOU swaps.
+function copyPlaintextSecurely(srcPath: string, destPath: string, expectedStat: fs.BigIntStats): void {
     const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0)
     const dstFd = fs.openSync(destPath, flags, 0o600)
     let srcFd: number | undefined
@@ -80,6 +86,10 @@ function copyPlaintextSecurely(srcPath: string, destPath: string): void {
     try {
         const srcFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
         srcFd = fs.openSync(srcPath, srcFlags)
+        const openedStat = fs.fstatSync(srcFd, { bigint: true })
+        if (!openedStat.isFile() || openedStat.dev !== expectedStat.dev || openedStat.ino !== expectedStat.ino) {
+            throw new Error('Source database changed during open (TOCTOU symlink/file swap)')
+        }
         for (;;) {
             const bytesRead = fs.readSync(srcFd, buf, 0, buf.length, null)
             if (bytesRead === 0) break
@@ -99,7 +109,7 @@ function removeIfExists(filePath: string): void {
     try {
         fs.unlinkSync(filePath)
     } catch (e) {
-        console.warn(`Warning: Failed to clean up temporary file ${filePath}: ${sanitizeScriptError(e, key)}`)
+        console.warn(`Warning: Failed to clean up temporary file ${stripScriptControlChars(filePath)}: ${sanitizeScriptError(e, key)}`)
     }
 }
 
@@ -126,9 +136,8 @@ try {
         source.close()
     }
 
-    // SQLite3 Multiple Ciphers uses PRAGMA rekey for in-place encryption
-    // Stage into an exclusively created temp file with 0600 mode and swap atomically only after verification.
-    copyPlaintextSecurely(inPath, tmpPath)
+    // Stage plaintext into an exclusively created 0600 temp file, run PRAGMA rekey on the copy, and swap atomically only after verification.
+    copyPlaintextSecurely(inPath, tmpPath, inStat)
 
     const db = new Database(tmpPath)
     try {
@@ -144,7 +153,10 @@ try {
     const header = Buffer.alloc(16)
     const fd = fs.openSync(tmpPath, 'r')
     try {
-        fs.readSync(fd, header, 0, 16, 0)
+        const bytesRead = fs.readSync(fd, header, 0, 16, 0)
+        if (bytesRead !== 16) {
+            throw new Error(`Encrypted output truncated: expected 16-byte header, read ${String(bytesRead)} bytes.`)
+        }
     } finally {
         fs.closeSync(fd)
     }
@@ -169,8 +181,46 @@ try {
         verify.close()
     }
 
-    fs.renameSync(tmpPath, outPath)
-    renamedToOut = true
+    if (fs.lstatSync(outPath, { throwIfNoEntry: false }) !== undefined) {
+        throw new Error(`Output file already exists at '${outPath}'. Refusing to overwrite.`)
+    }
+    let linked = false
+    try {
+        fs.linkSync(tmpPath, outPath)
+        linked = true
+        renamedToOut = true
+    } catch (linkErr: unknown) {
+        const code =
+            typeof linkErr === 'object' && linkErr !== null && 'code' in linkErr && typeof linkErr.code === 'string'
+                ? linkErr.code
+                : undefined
+        if (code === 'EEXIST') {
+            throw new Error(`Output file already exists at '${outPath}'. Refusing to overwrite.`, {
+                cause: linkErr,
+            })
+        }
+        if (code !== 'EXDEV' && code !== 'EPERM' && code !== 'ENOTSUP') {
+            throw linkErr
+        }
+        // Fallback only when hard-links are unsupported across devices/filesystems.
+        if (fs.lstatSync(outPath, { throwIfNoEntry: false }) !== undefined) {
+            throw new Error(`Output file already exists at '${outPath}'. Refusing to overwrite.`, {
+                cause: linkErr,
+            })
+        }
+        fs.renameSync(tmpPath, outPath)
+        renamedToOut = true
+    }
+    if (linked) {
+        try {
+            fs.unlinkSync(tmpPath)
+        } catch (unlinkErr) {
+            console.warn(
+                `⚠️ Warning: failed to remove temporary file '${stripScriptControlChars(tmpPath)}':`,
+                sanitizeScriptError(unlinkErr, key)
+            )
+        }
+    }
     try {
         fs.chmodSync(outPath, 0o600)
     } catch {
@@ -179,7 +229,7 @@ try {
 
     console.log('✅ Database encrypted and verified successfully.')
     console.log('To use it, start the server with DB_ENCRYPTION_KEY=<your-key>')
-    console.log(`and point the database configuration to ${outPath}.`)
+    console.log(`and point the database configuration to ${stripScriptControlChars(outPath)}.`)
 } catch (error) {
     console.error('❌ Failed to encrypt database:', sanitizeScriptError(error, key))
     removeIfExists(tmpPath)

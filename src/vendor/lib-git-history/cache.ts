@@ -2,15 +2,15 @@
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { MAX_ARRAY_LENGTH, MAX_PARSED_FILES, type CacheProjection } from './constants.js';
-import type { CommitEntry, FileStatus } from './schema.js';
+import {
+  hydrateCachedRow, isNonEmptyString, isRecord, isString, parseJsonArray, parseValidatedMetadata,
+} from './cache-hydrate.js';
+import type { CacheProjection } from './constants.js';
+import type { CommitEntry } from './schema.js';
 import {
   assertSafeSqlitePath, CREATE_COMMITS_TABLE_SQL, dropPoisonedSchemaObjects,
   isValidSqliteCommitsSchema, safeChmodSqliteFiles,
 } from './security-sqlite.js';
-import {
-  copySafePlainValue, copySafeStringArrayRecord, copySafeStringRecord, sanitizeLogText,
-} from './security-utils.js';
 
 export type { CacheProjection };
 
@@ -60,17 +60,6 @@ const INSERT_COMMIT_SQL =
   'validationErrors, isCorrupted, files, body, patch) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)';
 
 const CACHE_SCHEMA_VERSION = 4;
-const PARSE_FAIL = Symbol('parse_fail');
-
-function parseJsonCol(raw: unknown, columnName: string, commitHash: string): unknown {
-  if (raw === null || raw === undefined || raw === '') return undefined;
-  if (typeof raw !== 'string') return PARSE_FAIL;
-  try { return JSON.parse(raw) as unknown; }
-  catch (err: unknown) {
-    console.warn(`[lib-git-history] Warning: Failed to parse cached JSON column '${columnName}' for commit ${sanitizeLogText(commitHash)}: ${sanitizeLogText(err instanceof Error ? err.message : String(err))}`);
-    return PARSE_FAIL;
-  }
-}
 
 const BASE_NO_BODY_COLS =
   'c.commit_hash, c.parents, c.refs, c.tags, c.author, c.email, c.committer, c.committerEmail, c.committerDate, ' +
@@ -89,141 +78,6 @@ const CACHE_PROJECTION_COLUMNS: ReadonlyMap<CacheProjection, string> = new Map([
   ['no-body', BASE_NO_BODY_COLS],
 ]);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-const isString = (v: unknown): v is string => typeof v === 'string';
-const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
-const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
-function isStringRecord(v: unknown): v is Record<string, string> {
-  if (!isRecord(v)) return false;
-  for (const k in v) { if (Object.hasOwn(v, k) && typeof v[k] !== 'string') return false; }
-  return true;
-}
-const isAnyValue = (_v: unknown): _v is unknown => true;
-const isFiniteNumOrStr = (v: unknown): v is number | string => (typeof v === 'number' ? Number.isFinite(v) : typeof v === 'string');
-
-const checkNonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
-
-function isFileStatus(v: unknown): v is FileStatus {
-  if (!isRecord(v) || !isNonEmptyString(v['status']) || !isNonEmptyString(v['file'])) return false;
-  if (v['oldFile'] !== undefined && typeof v['oldFile'] !== 'string') return false;
-  if (v['similarityScore'] !== undefined && (!checkNonNegInt(v['similarityScore']) || v['similarityScore'] > 100)) return false;
-  if (v['insertions'] !== undefined && !checkNonNegInt(v['insertions'])) return false;
-  if (v['deletions'] !== undefined && !checkNonNegInt(v['deletions'])) return false;
-  if (v['isBinary'] !== undefined && typeof v['isBinary'] !== 'boolean') return false;
-  return v['language'] === undefined || typeof v['language'] === 'string';
-}
-
-const isAssociatedIssue = (v: unknown): v is { issue: string; action: string | null } =>
-  isRecord(v) && typeof v['issue'] === 'string' && (v['action'] === null || typeof v['action'] === 'string');
-
-function sanitizeFileStatus(f: FileStatus): FileStatus {
-  const out: FileStatus = { status: f.status, file: f.file };
-  if (f.oldFile !== undefined) out.oldFile = f.oldFile;
-  if (f.similarityScore !== undefined) out.similarityScore = f.similarityScore;
-  if (f.insertions !== undefined) out.insertions = f.insertions;
-  if (f.deletions !== undefined) out.deletions = f.deletions;
-  if (f.isBinary !== undefined) out.isBinary = f.isBinary;
-  if (f.language !== undefined) out.language = f.language;
-  return out;
-}
-
-function parseCommitSize(raw: unknown): CommitEntry['size'] | undefined | null {
-  if (raw === null || raw === undefined) return undefined;
-  return raw === 'XS' || raw === 'S' || raw === 'M' || raw === 'L' || raw === 'XL' ? raw : null;
-}
-
-function parseJsonArray<T>(raw: unknown, col: string, hash: string, guard: (v: unknown) => v is T): T[] | undefined | null {
-  const parsed = parseJsonCol(raw, col, hash);
-  if (parsed === undefined) return undefined;
-  const maxItems = col === 'files' ? MAX_PARSED_FILES : MAX_ARRAY_LENGTH;
-  if (parsed === PARSE_FAIL || !Array.isArray(parsed) || parsed.length > maxItems || !parsed.every(guard)) return null;
-  return parsed;
-}
-
-function parseValidatedMetadata(rawMeta: unknown, hash: string): CommitEntry['metadata'] | undefined | null {
-  const parsed = parseJsonCol(rawMeta, 'metadata', hash);
-  if (parsed === undefined) return undefined;
-  if (parsed === PARSE_FAIL || !isRecord(parsed)) return null;
-  const meta: NonNullable<CommitEntry['metadata']> = {};
-  if (parsed['category'] !== undefined) { if (!isStringArray(parsed['category']) || parsed['category'].length > MAX_ARRAY_LENGTH) return null; meta.category = parsed['category']; }
-  if (parsed['entry'] !== undefined) { if (!isStringArray(parsed['entry']) || parsed['entry'].length > MAX_ARRAY_LENGTH) return null; meta.entry = parsed['entry']; }
-  if (parsed['significance'] !== undefined) { if (typeof parsed['significance'] !== 'string') return null; meta.significance = parsed['significance']; }
-  if (parsed['impact'] !== undefined) { if (!isFiniteNumOrStr(parsed['impact'])) return null; meta.impact = parsed['impact']; }
-  if (parsed['trust'] !== undefined) { if (!isFiniteNumOrStr(parsed['trust'])) return null; meta.trust = parsed['trust']; }
-  if (parsed['confidence'] !== undefined) { if (!isFiniteNumOrStr(parsed['confidence'])) return null; meta.confidence = parsed['confidence']; }
-  if (parsed['validation'] !== undefined) { if (typeof parsed['validation'] !== 'string') return null; meta.validation = parsed['validation']; }
-  if (parsed['customTrailers'] !== undefined) {
-    if (!isRecord(parsed['customTrailers'])) return null;
-    const trailers = copySafeStringArrayRecord(parsed['customTrailers']);
-    if (!trailers) return null;
-    meta.customTrailers = trailers;
-  }
-  return meta;
-}
-
-const checkInt = checkNonNegInt;
-
-const SCALAR_STR_FIELDS = [
-  'email', 'committer', 'committerEmail', 'committerDate', 'type', 'scope',
-  'breakingChangeDescription', 'revertedCommit', 'cleanSubject', 'body', 'patch', 'slackId',
-] as const;
-const SCALAR_INT_FIELDS = ['fileCount', 'totalInsertions', 'totalDeletions'] as const;
-
-function hydrateScalarFields(row: Record<string, unknown>, entry: CommitEntry): boolean {
-  for (const k of SCALAR_STR_FIELDS) { const v = row[k]; if (typeof v === 'string') entry[k] = v; }
-  const sz = parseCommitSize(row['size']);
-  if (sz === null) return false;
-  if (sz !== undefined) entry.size = sz;
-  for (const k of SCALAR_INT_FIELDS) { const v = row[k]; if (v !== null && v !== undefined) { if (!checkInt(v)) return false; entry[k] = v; } }
-  if (row['isBreaking'] === 1) entry.isBreaking = true; if (row['isRevert'] === 1) entry.isRevert = true; if (row['isRebased'] === 1) entry.isRebased = true;
-  if (row['isBodyTruncated'] === 1) entry.isBodyTruncated = true; if (row['isFilesTruncated'] === 1) entry.isFilesTruncated = true; if (row['isPatchTruncated'] === 1) entry.isPatchTruncated = true; if (row['isCorrupted'] === 1) entry.isCorrupted = true;
-  return true;
-}
-
-function hydrateJsonFields(row: Record<string, unknown>, entry: CommitEntry, hash: string): boolean {
-  const parents = parseJsonArray(row['parents'], 'parents', hash, isString);
-  const refs = parseJsonArray(row['refs'], 'refs', hash, isString);
-  const tags = parseJsonArray(row['tags'], 'tags', hash, isString);
-  const files = parseJsonArray(row['files'], 'files', hash, isFileStatus);
-  const metadata = parseValidatedMetadata(row['metadata'], hash);
-  const references = parseJsonArray(row['references'], 'references', hash, isString);
-  const coAuthors = parseJsonArray(row['coAuthors'], 'coAuthors', hash, isString);
-  const reviewers = parseJsonArray(row['reviewers'], 'reviewers', hash, isString);
-  const associatedIssues = parseJsonArray(row['associatedIssues'], 'associatedIssues', hash, isAssociatedIssue);
-  const validationErrors = parseJsonArray(row['validationErrors'], 'validationErrors', hash, isAnyValue);
-  if (parents === null || refs === null || tags === null || files === null || metadata === null ||
-      references === null || coAuthors === null || reviewers === null || associatedIssues === null || validationErrors === null) return false;
-  const rawTrailers = parseJsonCol(row['trailersObj'], 'trailersObj', hash);
-  if (rawTrailers !== undefined) {
-    if (rawTrailers === PARSE_FAIL || !isStringRecord(rawTrailers)) return false;
-    entry.trailersObj = copySafeStringRecord(rawTrailers);
-  }
-  if (parents !== undefined) entry.parents = parents; if (refs !== undefined) entry.refs = refs;
-  if (tags !== undefined) entry.tags = tags; if (files !== undefined) entry.files = files.map(sanitizeFileStatus);
-  if (metadata !== undefined) entry.metadata = metadata; if (references !== undefined) entry.references = references;
-  if (coAuthors !== undefined) entry.coAuthors = coAuthors; if (reviewers !== undefined) entry.reviewers = reviewers;
-  if (associatedIssues !== undefined) entry.associatedIssues = associatedIssues.map((a) => ({ issue: a.issue, action: a.action }));
-  if (validationErrors !== undefined) entry.validationErrors = validationErrors.map((e) => copySafePlainValue(e));
-  return true;
-}
-
-function hydrateCachedRow(rawRow: unknown): CommitEntry | null {
-  if (!isRecord(rawRow) || !isNonEmptyString(rawRow['commit_hash']) || !isNonEmptyString(rawRow['author']) || !isNonEmptyString(rawRow['date']) || typeof rawRow['subject'] !== 'string') {
-    console.warn('[lib-git-history] Warning: Failed to validate cached SQLite row shape');
-    return null;
-  }
-  const hash = rawRow['commit_hash'];
-  const entry: CommitEntry = { commit: hash, author: rawRow['author'], date: rawRow['date'], subject: rawRow['subject'] };
-  if (!hydrateScalarFields(rawRow, entry) || !hydrateJsonFields(rawRow, entry, hash)) {
-    console.warn(`[lib-git-history] Warning: Failed to parse cached commit ${sanitizeLogText(hash)}`);
-    return null;
-  }
-  return entry;
-}
-
 const isErrnoException = (e: unknown): e is NodeJS.ErrnoException => e instanceof Error && 'code' in e;
 
 function readUserVersion(database: Database): number {
@@ -237,6 +91,7 @@ const hasValidCommitsSchema = (nextDb: Database): boolean => isValidSqliteCommit
 );
 
 function initializeSchema(nextDb: Database): void {
+  // [INVARIANT]: Set trusted_schema=OFF and busy_timeout before journal_mode=WAL so WAL transitions honor timeout and block untrusted DDL/triggers.
   nextDb.exec('PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384; PRAGMA foreign_keys = OFF;');
   // [INVARIANT]: Double-check schema version before and inside BEGIN IMMEDIATE to skip warm-read write locks while preventing concurrent DDL races.
   if (readUserVersion(nextDb) === CACHE_SCHEMA_VERSION && hasValidCommitsSchema(nextDb)) return;
@@ -366,6 +221,7 @@ export function updateCommitPatches(updates: PatchUpdateRow[], targetDb?: Databa
   if (updates.length === 0) return;
   const currentDb = targetDb ?? db ?? initCache();
   const state = getOrCreateDbState(currentDb);
+  // [BOUNDARY]: Readonly cache handles intentionally no-op on writes instead of throwing.
   if (state.readonly) return;
   if (!state.patchUpdateTx) {
     const stmt = currentDb.prepare('UPDATE commits SET patch = ?, isPatchTruncated = ? WHERE commit_hash = ?');

@@ -10,7 +10,10 @@ import {
     findCanonicalRegistryKey,
     findWorkspaceByProjectNumber,
     isForbiddenProjectKey,
+    isRegistryDeeplyFrozen,
+    MAX_WORKSPACE_ID_LENGTH,
     matchRegistryByTagsOrContent,
+    PROJECT_KEY_CONTROL_CHAR_RE,
     findBestMatchingPathEntry,
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
@@ -280,7 +283,7 @@ function getCachedCwdMatch(
     registry: Record<string, RegistryEntry> | undefined
 ): ReturnType<typeof findBestMatchingPathEntry> {
     if (registry === undefined) return undefined
-    if (!Object.isFrozen(registry)) {
+    if (!isRegistryDeeplyFrozen(registry)) {
         return findBestMatchingPathEntry(cwd, registry)
     }
     let byCwd = CWD_REGISTRY_MATCH_CACHE.get(registry)
@@ -337,10 +340,11 @@ export function resolveProjectContextWithRegistry(
     const rawWorkspaceId = input.workspace_id
     if (
         typeof rawWorkspaceId === 'string' &&
-        (rawWorkspaceId.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(rawWorkspaceId))
+        (rawWorkspaceId.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(rawWorkspaceId))
     ) {
-        throw new ValidationError(`Invalid workspace_id '${rawWorkspaceId.trim()}'.`, {
-            workspaceId: rawWorkspaceId,
+        const safeWs = rawWorkspaceId.replace(/[\p{Cc}\u2028\u2029]+/gu, '').trim().slice(0, 64)
+        throw new ValidationError(`Invalid workspace_id '${safeWs}'.`, {
+            workspaceId: safeWs,
         })
     }
     const trimmedWorkspaceId =

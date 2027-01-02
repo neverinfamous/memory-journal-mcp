@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runSyncVendor } from '../../scripts/sync-vendor.js';
+import { validateVendorLibraries } from '../../scripts/sync-vendor-validate.js';
 
 function runGit(cwd: string, args: string[]): string {
   return execFileSync('git', args, {
@@ -262,7 +263,7 @@ describe('sync-vendor workflow enhancements', () => {
     expect(manifest.libs['demo-lib']?.files).toEqual(['README.md', 'index.ts', 'sub/transitive.ts', 'sub/used.ts']);
 
     runSyncVendor(['--drift', '--upstream-root', upstream, '--json'], downstream);
-  });
+  }, 60_000);
 
   it('syncs and checks drift across multiple sibling upstream repositories independently', () => {
     const parent = makeTempDir('sync-multi-root-');
@@ -321,5 +322,96 @@ describe('sync-vendor workflow enhancements', () => {
     };
     expect(driftOut.drifted).toBe(false);
     expect(driftOut.libs.every((l) => l.commitMatches)).toBe(true);
+  });
+
+  it('--metadata-only refreshes VENDOR.json HEAD alongside unrelated foreign WIP and fails closed on actual content drift or invalid flag combos', () => {
+    const { upstream, downstream } = cloneSeededRepos(makeTempDir);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((msg: unknown) => logs.push(String(msg)));
+
+    // Initial full sync so vendored files match upstream
+    runSyncVendor(['--upstream-root', upstream, '--json'], downstream);
+    commitAll(downstream, 'chore: sync vendor');
+
+    // Create a metadata-only upstream commit (outside src-lib)
+    writeFileSync(path.join(upstream, 'NOTES.md'), 'unrelated upstream change\n', 'utf8');
+    commitAll(upstream, 'docs: unrelated note');
+
+    // Dirty an unrelated file in downstream outside src/vendor/
+    writeFileSync(path.join(downstream, 'README.md'), '# unrelated foreign wip\n', 'utf8');
+
+    // Invalid flag combos must fail closed
+    expect(() => runSyncVendor(['--upstream-root', upstream, '--metadata-only', '--verify'], downstream)).toThrow(
+      /Cannot combine --metadata-only/i
+    );
+    expect(() => runSyncVendor(['--upstream-root', upstream, '--metadata-only', '--stage'], downstream)).toThrow(
+      /Cannot combine --metadata-only/i
+    );
+    expect(() => runSyncVendor(['--upstream-root', upstream, '--metadata-only', '--allow-dirty'], downstream)).toThrow(
+      /Cannot combine --metadata-only/i
+    );
+
+    // Metadata-only refresh succeeds cleanly alongside unrelated foreign WIP
+    runSyncVendor(['--upstream-root', upstream, '--lib', 'demo-lib', '--metadata-only', '--json'], downstream);
+    const metaOut = JSON.parse(logs[logs.length - 1] ?? '{}') as { writtenCount: number; manifestUpdated: boolean };
+    expect(metaOut.writtenCount).toBe(0);
+    expect(metaOut.manifestUpdated).toBe(true);
+
+    // Now introduce actual content drift in upstream src-lib and verify --metadata-only fails closed
+    writeFileSync(path.join(upstream, 'src-lib', 'index.ts'), 'export const val = 2;\n', 'utf8');
+    commitAll(upstream, 'feat: bump val');
+    expect(() =>
+      runSyncVendor(['--upstream-root', upstream, '--lib', 'demo-lib', '--metadata-only'], downstream)
+    ).toThrow(/Refusing --metadata-only sync: vendored file content drift detected/i);
+  });
+
+  it('rejects VENDOR.json path traversal in --check mode', () => {
+    const { upstream, downstream } = cloneSeededRepos(makeTempDir);
+    writeFileSync(path.join(downstream, 'src', 'vendor', 'escape.ts'), 'export const bad = true;\n', 'utf8');
+    writeFileSync(
+      path.join(downstream, 'src', 'vendor', 'VENDOR.json'),
+      JSON.stringify(
+        { libs: { 'demo-lib': { source: 'src-lib', files: ['../escape.ts'] } } },
+        null,
+        2
+      ) + '\n',
+      'utf8'
+    );
+    expect(() => runSyncVendor(['--check', '--upstream-root', upstream], downstream)).toThrow(
+      /escapes|containment|traversal/i
+    );
+  });
+
+  it('validateVendorLibraries ignores orphan disk files in staged write mode and rejects symlinked subdirs in check mode', () => {
+    const root = makeTempDir('sync-wf-val-');
+    const libRoot = path.join(root, 'src', 'vendor', 'demo-lib');
+    mkdirSync(libRoot, { recursive: true });
+    const entryPath = path.join(libRoot, 'index.ts');
+    const orphanPath = path.join(libRoot, 'orphan.ts');
+    writeFileSync(entryPath, "import './orphan.js';\n", 'utf8');
+    writeFileSync(orphanPath, 'export const orphan = true;\n', 'utf8');
+
+    const manifest = { libs: { 'demo-lib': { files: ['index.ts'] } } };
+    const stagedTsSources = new Map([[entryPath, "import './orphan.js';\n"]]);
+    const stagedPaths = new Set([entryPath]);
+    const stagedResult = validateVendorLibraries(
+      root,
+      ['demo-lib'],
+      manifest,
+      new Set<string>(),
+      stagedTsSources,
+      stagedPaths
+    );
+    expect(stagedResult.unresolved.has('demo-lib/./orphan.js')).toBe(true);
+
+    // Intermediate symlinked subdirectory check in --check mode (stagedPaths === undefined)
+    const outsideDir = makeTempDir('sync-wf-outside-');
+    writeFileSync(path.join(outsideDir, 'sub.ts'), 'export const x = 1;\n', 'utf8');
+    const linkDir = path.join(libRoot, 'linked');
+    symlinkSync(outsideDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+    writeFileSync(entryPath, "import './linked/sub.js';\n", 'utf8');
+    expect(() =>
+      validateVendorLibraries(root, ['demo-lib'], manifest, new Set<string>())
+    ).toThrow(/symbolic link|symlink|junction/i);
   });
 });

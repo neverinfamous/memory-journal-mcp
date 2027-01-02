@@ -1,4 +1,5 @@
 import { logger } from '../../utils/logger.js'
+import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import type { GitHubClient } from './client.js'
 import type {
     GitHubPullRequest,
@@ -8,6 +9,7 @@ import type {
 } from '../../types/index.js'
 import type { PullRequestDetails } from './types.js'
 import {
+    clampPositiveLimit,
     extractCachedLimitedSlice,
     isCachedGitHubPullRequests,
     isCachedGitHubReviewComments,
@@ -51,8 +53,9 @@ export class PullRequestsManager {
         if (!this.client.octokit) {
             throw new Error('GitHub API not available')
         }
+        if (Number.isFinite(limit) && limit <= 0) return []
 
-        const cappedLimit = Math.min(Math.max(1, limit), 100)
+        const cappedLimit = clampPositiveLimit(limit, 20, 100)
         const cacheKey = `prs:${owner}:${repo}:${state}`
         const cached = extractCachedLimitedSlice(
             this.client.getCached(cacheKey),
@@ -93,7 +96,9 @@ export class PullRequestsManager {
         } catch (error) {
             logger.error('Failed to get pull requests', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorMessageForResponse(
+                    error instanceof Error ? error.message : String(error)
+                ),
             })
             throw error
         }
@@ -145,19 +150,23 @@ export class PullRequestsManager {
             return details
         } catch (error) {
             if (error instanceof Error && 'status' in error && error.status === 404) {
+                // [SIDE-EFFECT] Negative-caches 404 responses as null for CACHE_TTL_MS.
                 this.client.setCache(cacheKey, null)
                 return null
             }
             logger.error('Failed to get PR details', {
                 module: 'GitHub',
                 entityId: prNumber,
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorMessageForResponse(
+                    error instanceof Error ? error.message : String(error)
+                ),
             })
             throw error
         }
     }
 
     private static isCopilotAuthor(login: string, userType?: string | null): boolean {
+        // [BOUNDARY] Reject non-'bot' `userType` values so human logins matching `COPILOT_BOT_PATTERNS` are not misclassified.
         if (userType !== undefined && userType !== null && userType.toLowerCase() !== 'bot') {
             return false
         }
@@ -184,7 +193,7 @@ export class PullRequestsManager {
                 author: r.user?.login ?? 'unknown',
                 state: normalizeReviewState(r.state),
                 body: r.body ?? '',
-                submittedAt: r.submitted_at ?? r.commit_id ?? new Date().toISOString(),
+                submittedAt: r.submitted_at ?? new Date().toISOString(),
                 isCopilot: PullRequestsManager.isCopilotAuthor(
                     r.user?.login ?? '',
                     r.user?.type
@@ -197,7 +206,9 @@ export class PullRequestsManager {
             logger.error('Failed to get PR reviews', {
                 module: 'GitHub',
                 entityId: prNumber,
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorMessageForResponse(
+                    error instanceof Error ? error.message : String(error)
+                ),
             })
             throw error
         }
@@ -242,7 +253,9 @@ export class PullRequestsManager {
             logger.error('Failed to get review comments', {
                 module: 'GitHub',
                 entityId: prNumber,
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorMessageForResponse(
+                    error instanceof Error ? error.message : String(error)
+                ),
             })
             throw error
         }
@@ -257,6 +270,18 @@ export class PullRequestsManager {
             this.getReviews(owner, repo, prNumber),
             this.getReviewComments(owner, repo, prNumber),
         ])
+        if (reviews.length >= 100) {
+            logger.warning('PR reviews reached single-page cap (100); Copilot review summary may be truncated', {
+                module: 'GitHub',
+                entityId: prNumber,
+            })
+        }
+        if (comments.length >= 100) {
+            logger.warning('PR review comments reached single-page cap (100); Copilot review summary may be truncated', {
+                module: 'GitHub',
+                entityId: prNumber,
+            })
+        }
 
         const copilotReviews = reviews.filter((r) => r.isCopilot)
         const copilotComments = comments.filter((c) => c.isCopilot)
@@ -274,11 +299,13 @@ export class PullRequestsManager {
             state = 'commented'
         }
 
+        const truncated = reviews.length >= 100 || comments.length >= 100
         return {
             prNumber,
             state,
             commentCount: copilotComments.length,
             comments: copilotComments,
+            ...(truncated ? { truncated: true } : {}),
         }
     }
 }

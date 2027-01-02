@@ -2,6 +2,7 @@
  * Root `mj.*` Proxy `get` trap helpers.
  */
 
+import { toSnakeCaseKey } from '../../utils/snake-case-key.js'
 import { METHOD_ALIASES } from '../api-constants.js'
 import {
     API_GROUP_METHODS,
@@ -28,16 +29,28 @@ export const FACTORY_METHOD_NAMES = new Set([
     'connect', 'open', 'default',
 ])
 
-const KNOWN_PROMPTS = [
-    'session-summary', 'plan-draft', 'adversarial-review',
-    'copilot-validation', 'plan-refinement', 'team-session-summary',
-]
+// [INVARIANT] Kept in parity with canonical kebab-case prompt names in `src/auth/scope-map.ts`
+// (verified by `tests/unit/prompt-scope-registry-parity.test.ts`). Must stay zero-dep for `dist/worker-script.js`.
+export const KNOWN_PROMPT_NAMES: ReadonlySet<string> = new Set([
+    // READ prompts (+ 'briefing' alias)
+    'load-briefing', 'briefing', 'session-summary', 'create-entry', 'update-entry',
+    'prepare-standup', 'prepare-retro', 'weekly-digest', 'goal-tracker',
+    'commit', 'quickcommit', 'issue-commander', 'pr-commander', 'actions-failure-digest',
+    'project-status-summary', 'project-milestone-tracker', 'pr-summary',
+    'code-review-prep', 'pr-retrospective', 'adversarial-plan-review',
+    'adversarial-audit-code-quality', 'adversarial-audit-comments',
+    'adversarial-audit-security', 'adversarial-audit-performance',
+    'adversarial-audit-seo', 'adversarial-audit-skill', 'adversarial-build-skill',
+    'maintain-code-map',
+    // TEAM prompts
+    'team-session-summary', 'create-team-entry', 'update-team-entry',
+    // ADMIN prompts
+    'project-setup', 'optimize-journal', 'cms-rem-supervisor', 'onboard-audit',
+])
 
 export interface ApiRootTrapContext {
     api: Record<string, unknown>
     concreteApiKeys?: readonly string[] | undefined
-    rootOwnKeys?: readonly string[] | undefined
-    rootOwnKeySet?: ReadonlySet<string> | undefined
     methods: Record<string, string[]>
     schemas: Record<string, Record<string, string>> | undefined
     readonlyMode: boolean | undefined
@@ -84,22 +97,22 @@ function resolveStaticRootAlias(
     if (prop === 'context') return { hit: true, value: getVirtual('context') }
     if (prop === 'getContext' || prop === 'get_context') return { hit: true, value: getVirtual('getContext') }
     if (prop === 'sqlite' || prop === 'sqlite3' || prop === 'db') return { hit: true, value: rootObj }
+    // [INVARIANT] Returning undefined prevents Promise/async-return thenable assimilation from falling through to unknown-group rejection.
     if (prop === 'then') return { hit: true, value: undefined }
     return { hit: false }
 }
 
 function resolveDynamicMethodAlias(ctx: ApiRootTrapContext, prop: string): unknown {
+    // [BOUNDARY] Restrict 'team' group resolution to explicit `team_`/`team[A-Z]` prefixes so unprefixed aliases cannot silently route to the team DB.
     const isExplicitTeamProp = prop.startsWith('team_') || /^team[A-Z]/.test(prop)
-    const snakeKey = /[A-Z]/.test(prop)
-        ? prop.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
-        : prop
+    const snakeKey = toSnakeCaseKey(prop)
 
     for (const [g, groupAliases] of Object.entries(METHOD_ALIASES)) {
         if (g === 'team' && !isExplicitTeamProp) continue
         if (groupAliases !== undefined && Object.hasOwn(groupAliases, prop)) {
             const canonicalCamel = groupAliases[prop]
             if (canonicalCamel === undefined) continue
-            const canonicalSnake = canonicalCamel.replace(/[A-Z]/g, (l) => `_${l.toLowerCase()}`)
+            const canonicalSnake = toSnakeCaseKey(canonicalCamel)
             if (Object.hasOwn(ctx.methods, g) && ctx.methods[g]?.includes(canonicalSnake) === true) {
                 return ctx.createMethodProxyFn(g, canonicalSnake)
             }
@@ -139,9 +152,9 @@ function resolveReadonlyOrUnknownRoot(ctx: ApiRootTrapContext, prop: string): un
     let reason = `Group or property '${prop}' is not found on 'mj'. Available groups: ${available}. Use mj.help() for more info.`
     const normalized = prop.replace(/^mj_/, '').replace(/_/g, '-')
     const isPrompt =
-        KNOWN_PROMPTS.includes(normalized) ||
-        KNOWN_PROMPTS.includes(prop) ||
-        KNOWN_PROMPTS.includes(prop.replace(/^mj_/, ''))
+        KNOWN_PROMPT_NAMES.has(normalized) ||
+        KNOWN_PROMPT_NAMES.has(prop) ||
+        KNOWN_PROMPT_NAMES.has(prop.replace(/^mj_/, ''))
     if (isPrompt) {
         reason = `'${prop}' is an MCP Prompt, not an MCP Tool. Code Mode cannot invoke MCP Prompts directly. Please use the 'get_prompt' tool (or your native MCP Prompts integration) outside of Code Mode to evaluate it, then use 'mj.core.createEntry' to save the result.`
     } else if (prop.startsWith('mj_')) {
@@ -166,9 +179,7 @@ export function resolveFallbackSchema(
             return groupSchemas[resolvedKey]
         }
     }
-    const snakeKey = /[A-Z]/.test(resolvedKey)
-        ? resolvedKey.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
-        : resolvedKey
+    const snakeKey = toSnakeCaseKey(resolvedKey)
     if (
         groupSchemas !== undefined &&
         Object.hasOwn(groupSchemas, snakeKey) &&
@@ -233,10 +244,14 @@ export function createApiRootGetTrap(
             const built = getGroup(prop)
             if (built !== undefined) return built
         }
-        if (ctx.healingEnabled === false) return undefined
-        if (ctx.topLevelSet?.has(prop) === true && ctx.resolveLazyTopLevel !== undefined) {
+        if (
+            ctx.topLevelSet?.has(prop) === true &&
+            ctx.resolveLazyTopLevel !== undefined &&
+            (ctx.healingEnabled !== false || prop === 'reportProgress')
+        ) {
             return ctx.resolveLazyTopLevel(prop)
         }
+        if (ctx.healingEnabled === false) return undefined
         const staticHit = resolveStaticRootAlias(target, prop, getGroup, getVirtual, ctx.rootRef?.current ?? target)
         if (staticHit.hit) return staticHit.value
         if (FACTORY_METHOD_NAMES.has(prop)) return createFactoryFnProxy(ctx.rootRef?.current ?? ctx.api)
@@ -265,6 +280,7 @@ function buildRootProxyHandler(
             return [...rootOwnKeys]
         },
         preventExtensions(target): boolean {
+            // [INVARIANT] Materialize missing `rootOwnKeys` before `Object.freeze(target)` to satisfy ES Proxy `preventExtensions`/`ownKeys` invariants.
             for (const key of rootOwnKeys) {
                 if (!Object.hasOwn(target, key)) {
                     Object.defineProperty(target, key, {
@@ -282,7 +298,7 @@ function buildRootProxyHandler(
             if (typeof prop === 'symbol') return Reflect.getOwnPropertyDescriptor(target, prop)
             if (!Object.isExtensible(target)) return Reflect.getOwnPropertyDescriptor(target, prop)
             if (!rootOwnKeysSet.has(prop)) return undefined
-            if (healingEnabled && topLevelSet.has(prop)) {
+            if (topLevelSet.has(prop) && (healingEnabled || prop === 'reportProgress')) {
                 return {
                     configurable: true,
                     enumerable: true,
@@ -331,8 +347,8 @@ export function wrapRootApiProxy(
     } else {
         concreteApiKeys = Array.from(new Set([...apiKeys, ...variant.concreteApiKeys]))
         const mutableOwnKeys = new Set<string>(concreteApiKeys)
-        if (healingEnabled) {
-            for (const topMethod of topLevelMethods) mutableOwnKeys.add(topMethod)
+        for (const topMethod of topLevelMethods) {
+            if (healingEnabled || topMethod === 'reportProgress') mutableOwnKeys.add(topMethod)
         }
         rootOwnKeysSet = mutableOwnKeys
         rootOwnKeys = Array.from(mutableOwnKeys)
@@ -349,8 +365,6 @@ export function wrapRootApiProxy(
     const getTrap = createApiRootGetTrap({
         api,
         concreteApiKeys,
-        rootOwnKeys,
-        rootOwnKeySet: rootOwnKeysSet,
         methods,
         schemas,
         readonlyMode,

@@ -108,26 +108,33 @@ const RESOURCE_SUGGESTIONS: Record<string, string> = {
 }
 
 /**
+ * Build URI-aware guidance error message for `readResource()` calls in Code Mode.
+ */
+export function formatReadResourceError(uri?: string): string {
+    let hint = ''
+    if (typeof uri === 'string') {
+        const match = Object.entries(RESOURCE_SUGGESTIONS).find(
+            ([k]) =>
+                uri === k ||
+                uri.startsWith(`${k}/`) ||
+                uri.startsWith(`${k}?`) ||
+                uri.startsWith(`${k}#`)
+        )
+        if (match !== undefined) hint = ` Try: ${match[1]}`
+    }
+    return `Code Mode cannot directly read MCP resources (e.g., memory://briefing) using readResource().${hint} Use the appropriate mj.* tools to query data, or read the resource via standard MCP client requests outside of Code Mode.`
+}
+
+/**
  * Interceptor for `readResource()` hallucination with URI-aware suggestions.
  */
 export function createReadResourceInterceptor(): (uri?: string) => Promise<unknown> {
-    return (uri?: string) => {
-        let hint = ''
-        if (typeof uri === 'string') {
-            const match = Object.entries(RESOURCE_SUGGESTIONS).find(
-                ([k]) =>
-                    uri === k ||
-                    uri.startsWith(`${k}/`) ||
-                    uri.startsWith(`${k}?`) ||
-                    uri.startsWith(`${k}#`)
-            )
-            if (match !== undefined) hint = ` Try: ${match[1]}`
-        }
-        return wrapPromise(
+    return (uri?: string) =>
+        wrapPromise(
             Promise.resolve(
                 wrapResult({
                     success: false,
-                    error: `Code Mode cannot directly read MCP resources (e.g., memory://briefing) using readResource().${hint} Use the appropriate mj.* tools to query data, or read the resource via standard MCP client requests outside of Code Mode.`,
+                    error: formatReadResourceError(uri),
                     code: 'VALIDATION_ERROR',
                     category: 'validation',
                     recoverable: true,
@@ -135,8 +142,9 @@ export function createReadResourceInterceptor(): (uri?: string) => Promise<unkno
             ),
             'readResource'
         )
-    }
 }
+
+const FORBIDDEN_FACTORY_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 /**
  * Creates a factory function proxy (e.g. `mj.getInstance()`, `new mj.getClient()`) that returns `api`.
@@ -156,7 +164,8 @@ export function createFactoryFnProxy(api: Record<string, unknown>): object {
             if (p === 'bind' || p === 'call' || p === 'apply' || p === 'toString') {
                 return Function.prototype[p].bind(factoryFn)
             }
-            return typeof p === 'string' ? api[p] : undefined
+            if (typeof p !== 'string' || FORBIDDEN_FACTORY_KEYS.has(p)) return undefined
+            return api[p]
         },
     })
 }
@@ -212,7 +221,7 @@ export const API_GROUP_METHODS = Symbol('apiGroupMethods')
  * [INVARIANT] Non-canonical virtual/alias/interceptor keys in `methods` that remain
  * RPC-authorized for direct access (`mj.export`, `mj.gitApi`, `mj.memory`, `mj.entries`,
  * `mj.Agent`) but must be excluded from `mj.help()` and unknown-group hints.
- * Keep synchronized with non-canonical object properties in `sandbox-bindings.ts`.
+ * Keep synchronized with non-canonical object properties in `api/sandbox-bindings.ts`.
  */
 export const NON_CANONICAL_HELP_GROUPS: ReadonlySet<string> = new Set([
     '_topLevel',
@@ -296,8 +305,8 @@ function buildRootProxyKeyVariant(
     const concreteApiKeys = Object.freeze(Array.from(new Set(baseKeys)))
     const concreteKeySet: ReadonlySet<string> = new Set(concreteApiKeys)
     const rootOwnKeysSet = new Set<string>(concreteApiKeys)
-    if (healingEnabled) {
-        for (const topMethod of topLevelMethods) rootOwnKeysSet.add(topMethod)
+    for (const topMethod of topLevelMethods) {
+        if (healingEnabled || topMethod === 'reportProgress') rootOwnKeysSet.add(topMethod)
     }
     const rootOwnKeys = Object.freeze(Array.from(rootOwnKeysSet))
     return { concreteApiKeys, concreteKeySet, rootOwnKeysSet, rootOwnKeys }
@@ -331,8 +340,9 @@ const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
 
 const WORKER_METHODS_META_CACHE = new WeakMap<Record<string, string[]>, CachedWorkerMethodsMeta>()
 
+// [INVARIANT] Must mirror own properties on groupCallable in worker/worker-api-proxy-core.ts (incl. non-configurable LAZY_GROUP_METHOD_NAMES) for ES Proxy ownKeys.
 const BASE_CALLABLE_KEYS: readonly (string | symbol)[] = (() => {
-    const fn = function (): void {
+    const fn = (): void => {
         /* base callable keys template */
     }
     Object.defineProperty(fn, 'help', { value: undefined, enumerable: false, configurable: true, writable: true })
@@ -348,8 +358,8 @@ export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): 
     const methodToGroup = new Map<string, string>()
     const groups = new Map<string, CachedGroupMeta>()
     const groupNames: string[] = []
-    let topLevelMethods: readonly string[] = EMPTY_FROZEN_METHODS
-    let topLevelSet: ReadonlySet<string> = EMPTY_STRING_SET
+    let topLevelMethods = EMPTY_FROZEN_METHODS
+    let topLevelSet = EMPTY_STRING_SET
     for (const [gName, mList] of Object.entries(methods)) {
         if (!Array.isArray(mList)) continue
         for (const mName of mList) {
@@ -361,7 +371,9 @@ export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): 
         } else {
             groupNames.push(gName)
             const frozenMethods = Object.isFrozen(mList) ? mList : Object.freeze([...mList])
-            const domainMethods = frozenMethods.filter((m) => m !== 'help' && m !== 'describe')
+            const domainMethods = frozenMethods.filter(
+                (m) => m !== 'help' && m !== 'describe' && !FORBIDDEN_FACTORY_KEYS.has(m)
+            )
             groups.set(gName, {
                 frozenMethods,
                 domainMethods,
@@ -382,4 +394,72 @@ export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): 
     }
     WORKER_METHODS_META_CACHE.set(methods, built)
     return built
+}
+
+const DEFAULT_AVAILABLE_PREVIEW_LIMIT = 12
+const SNAKE_SEGMENT_RE = /_([a-z0-9])/g
+const UNDERSCORE_RE = /_/g
+const toUpperChar = (_: string, ch: string): string => ch.toUpperCase()
+
+/**
+ * [INTENT] Build a concise, deduplicated, relevance-ranked preview of available
+ * method names in a Code Mode group so unknown-method healing errors stay compact
+ * while preserving likely typo matches.
+ */
+export function formatAvailableMethodsPreview(
+    methodNames: readonly string[],
+    group: string,
+    queryKey?: string,
+    maxItems = DEFAULT_AVAILABLE_PREVIEW_LIMIT
+): string {
+    if (methodNames.length === 0) return 'none'
+    const camelSet = new Set<string>()
+    for (const name of methodNames) {
+        if (!name.includes('_')) camelSet.add(name)
+    }
+    const deduped: string[] = []
+    const seen = new Set<string>()
+    for (const name of methodNames) {
+        if (seen.has(name)) continue
+        if (name.includes('_')) {
+            const camel = name.replace(SNAKE_SEGMENT_RE, toUpperChar)
+            if (camelSet.has(camel)) continue
+        }
+        seen.add(name)
+        deduped.push(name)
+    }
+    const ranked = queryKey !== undefined && queryKey.length > 0
+        ? rankMethodCandidates(deduped, queryKey.toLowerCase())
+        : deduped
+    const limit = Number.isFinite(maxItems)
+        ? Math.max(1, Math.trunc(maxItems))
+        : DEFAULT_AVAILABLE_PREVIEW_LIMIT
+    const shown = ranked.slice(0, limit)
+    const remaining = ranked.length - shown.length
+    return remaining > 0
+        ? `${shown.join(', ')} (+${String(remaining)} more; call mj.${group}.help())`
+        : shown.join(', ')
+}
+
+function rankMethodCandidates(candidates: readonly string[], lowerQuery: string): string[] {
+    const exact: string[] = []
+    const partial: string[] = []
+    const rest: string[] = []
+    const flatQuery = lowerQuery.replace(UNDERSCORE_RE, '')
+    for (const name of candidates) {
+        const lower = name.toLowerCase()
+        const flat = lower.replace(UNDERSCORE_RE, '')
+        if (lower === lowerQuery || (flatQuery.length > 0 && flat === flatQuery)) {
+            exact.push(name)
+        } else if (
+            lower.includes(lowerQuery) ||
+            (lower.length > 0 && lowerQuery.includes(lower)) ||
+            (flatQuery.length > 0 && flat.includes(flatQuery))
+        ) {
+            partial.push(name)
+        } else {
+            rest.push(name)
+        }
+    }
+    return [...exact, ...partial, ...rest]
 }

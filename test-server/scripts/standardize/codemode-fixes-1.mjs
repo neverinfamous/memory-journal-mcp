@@ -58,6 +58,14 @@ export function applyCodemodeFixes1(file, fixedContent) {
         '- `createGithubProject` passes live creation, template cloning (`template_project_number: 5`), method/param aliases, and boundary error checks\n- Disposable test projects recorded for GitHub UI deletion (`title`, `#projectNumber`, `url`) and surfaced to the user in the final summary\n- All other test artifacts cleaned up'
       );
     }
+    fixedContent = fixedContent.replace(
+      '  allSections: !!all,',
+      "  allSections: all.success !== false && typeof all.stars === 'number',"
+    );
+    fixedContent = fixedContent.replace(
+      'query: "CM4 Test: Code Mode Issue", mode: "fts", is_personal: true, include_team: false, limit: 10',
+      'query: "CM4 Test: Code Mode Issue", mode: "fts", include_team: false, limit: 10'
+    );
   }
   if (file === 'test-cm-kanban-lifecycle.md') {
     fixedContent = fixedContent.replace(
@@ -136,12 +144,58 @@ export function applyCodemodeFixes1(file, fixedContent) {
   }
 
   if (file === 'test-cm-error-matrix-part-3.md') {
-    fixedContent = fixedContent.replace(
-      /mj\.github\.getKanbanBoard\(\{\s*workspace_id:\s*99999\s*\}\)/g,
-      'mj.github.getKanbanBoard({ project_number: 99999 })'
-    );
+    fixedContent = fixedContent
+      .replace(
+        '# Re-Test memory-journal-mcp — Code Mode: Error Matrix & Zod Sweeps (Part 2)',
+        '# Re-Test memory-journal-mcp — Code Mode: Error Matrix & Zod Sweeps (Part 3)'
+      )
+      .replace(
+        /mj\.github\.getKanbanBoard\(\{\s*workspace_id:\s*99999\s*\}\)/g,
+        'mj.github.getKanbanBoard({ project_number: 99999 })'
+      );
+  }
+  if (file === 'test-cm-hallucination-smoothing-part-1.md') {
+    fixedContent = fixedContent
+      .replace(
+        /mj\.team\.teamSearch\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}sort: 'priority'/g,
+        "mj.team.teamSearch({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  sort: 'priority'"
+      )
+      .replace(
+        /mj\.core\.createEntry\(\{ workspace_id: "test-ws", text: 'Alias entry' \}\)/g,
+        'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, text: \'Alias entry\' })'
+      )
+      .replace(
+        /mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: 'Confidence alias', confidence: 0\.9 \}\)/g,
+        'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: \'Confidence alias\', confidence: 0.9 })'
+      )
+      .replace(
+        /mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: 'History test' \}\)/g,
+        'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: \'History test\' })'
+      )
+      .replace(
+        /const c2 = await mj\.admin\.config\(\{ briefing_entries: 4 \}\)/g,
+        'const c2 = await mj.admin.config({ briefing_entries: 10 })'
+      );
+    const fullAccessNote = '> [!NOTE]\n> `mj.admin.config(...)` aliases to `update_configuration`, which requires `--codemode-internal-full-access` inside `mj_execute_code`: expect `success === true` when enabled, and structured `PERMISSION_DENIED` referencing `update_configuration` when disabled.';
+    const configAliasLine = "  configAlias: (c1.success === true && c2.success === true) || (c1.code === 'PERMISSION_DENIED' && c2.code === 'PERMISSION_DENIED' && c1.error?.includes('update_configuration') === true && c2.error?.includes('update_configuration') === true),";
+    if (!fixedContent.includes('--codemode-internal-full-access')) {
+      fixedContent = fixedContent.replace(
+        '### 31.2 Method Aliases & read_query Wrapper\n\n```javascript',
+        `### 31.2 Method Aliases & read_query Wrapper\n\n${fullAccessNote}\n\n\`\`\`javascript`
+      );
+    } else {
+      fixedContent = fixedContent.replace(
+        /> \[!NOTE\]\n> `mj\.admin\.config\(\.\.\.\)` aliases to `update_configuration`[^\n]*/,
+        fullAccessNote
+      );
+    }
+    fixedContent = fixedContent.replace(/ {2}configAlias:[^\n]+/, configAliasLine);
   }
   if (file === 'test-cm-hallucination-smoothing-part-2.md') {
+    fixedContent = fixedContent.replace(
+      /mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: 'x' \}\)/g,
+      'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: \'x\' })'
+    );
     fixedContent = fixedContent.replace(
       /await mj\.admin\.deleteEntry\(\{\s*id:\s*createResult\.id,\s*permanent:\s*true\s*\}\)/g,
       'await mj.admin.deleteEntry({ entry_id: createResult.id, permanent: true })'
@@ -157,6 +211,10 @@ export function applyCodemodeFixes1(file, fixedContent) {
     fixedContent = fixedContent.replace(
       /\| `uriErrorHandled`[ \t]*\| `true` \(intercepted URI read\)[ \t]*\|/,
       '| `uriErrorHandled`      | `true` (delegated known URI & structured guidance error on `mj.core.readResource` / unmapped URI) |'
+    );
+    fixedContent = fixedContent.replace(
+      /`mode` → `instruction_level`/g,
+      '`confidence` → `trust_score`'
     );
     fixedContent = fixedContent.replace(
       /^- `readResource\("memory:\/\/\.\.\."\)` throws a structured guidance error pointing to tools$/m,
@@ -178,6 +236,14 @@ export function applyCodemodeFixes1(file, fixedContent) {
     fixedContent = fixedContent.replace(
       /^- Verified index schema via `_executeRawQueryUnsafe` check returning all three new composite and partial indexes\r?\n/gm,
       ''
+    );
+    fixedContent = fixedContent.replace(
+      '| Graceful empty          | Read `memory://metrics/latency` on a fresh server with no prior tool calls                                                                    | Returns `note: No latency data recorded yet.` (graceful empty state)                                                                         |',
+      '| Graceful empty          | Read `memory://metrics/latency` on a fresh server with no prior tool calls *(fresh-server / unit-test only — N/A on a warm shared MCP server)* | Returns `note: No latency data recorded yet.` (graceful empty state)                                                                         |'
+    );
+    fixedContent = fixedContent.replace(
+      '| Resources empty         | Read `memory://metrics/resources` on a fresh server with no prior reads | Returns `note: No resource reads recorded yet.` (graceful empty state) |',
+      '| Resources empty         | Read `memory://metrics/resources` on a fresh server with no prior reads *(fresh-server / unit-test only — N/A on a warm shared MCP server)* | Returns `note: No resource reads recorded yet.` (graceful empty state) |'
     );
   }
   if (file === 'test-cm-security.md') {

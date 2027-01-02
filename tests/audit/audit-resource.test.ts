@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
-import { getAuditResourceDef } from '../../src/audit/audit-resource.js'
+import { getAuditResourceDef, sanitizeAuditEntryForEgress } from '../../src/audit/audit-resource.js'
+import { scrubAuditArgs } from '../../src/audit/audit-arg-scrubber.js'
 import type { AuditLogger } from '../../src/audit/audit-logger.js'
 import { ValidationError } from '../../src/types/errors.js'
 
@@ -24,7 +25,7 @@ describe('Audit Resource', () => {
 
         expect(result.data).toContain('audit_log: /tmp/audit.jsonl')
         expect(result.data).toContain('entries: 0')
-        expect(result.data).toContain('No write/admin operations have been audited yet')
+        expect(result.data).toContain('No audited operations have been recorded yet')
     })
 
     it('returns formatted entries with session summary', async () => {
@@ -158,5 +159,54 @@ describe('Audit Resource', () => {
         expect(result.data).toContain('audit_log: stderr')
         expect(result.data).toContain('entries: 0')
         expect(result.data).toContain('AUDIT_LOG_PATH=stderr is write-only')
+    })
+
+    it('redacts split CLI secret flags in arrays and non-allowlisted URL passwords on write and egress', () => {
+        const rawArgs = {
+            cmd: [
+                '--token',
+                'raw-secret-123',
+                '--api-key=inline-secret',
+                '--private-key=line1\nline2',
+                'safe',
+            ],
+            endpoint: new URL('wss://alice:s3cr3t@example.com/socket'),
+            bearerUrl: new URL('https://secret-token-only@example.com/api'),
+        }
+
+        const scrubbed = scrubAuditArgs(rawArgs) as Record<string, unknown>
+        expect(scrubbed['cmd']).toEqual([
+            '--token',
+            '[REDACTED]',
+            '--api-key=[REDACTED]',
+            '--private-key=[REDACTED]',
+            'safe',
+        ])
+        expect(String(scrubbed['endpoint'])).not.toContain('s3cr3t')
+        expect(String(scrubbed['endpoint'])).toContain('REDACTED')
+        expect(String(scrubbed['bearerUrl'])).not.toContain('secret-token-only')
+        expect(String(scrubbed['bearerUrl'])).toContain('REDACTED')
+
+        const egress = sanitizeAuditEntryForEgress({
+            timestamp: '2026-12-24T00:00:00.000Z',
+            requestId: 'req-1',
+            tool: 'test_tool',
+            category: 'write',
+            scope: 'write',
+            durationMs: 1,
+            tokenEstimate: 1,
+            success: true,
+            args: rawArgs,
+        })
+        const egressArgs = egress.args as Record<string, unknown>
+        const egressCmd = egressArgs['cmd'] as string[]
+        expect(egressCmd[1]).toBe('[REDACTED]')
+        expect(egressCmd[2]).toBe('--api-key=[REDACTED]')
+        expect(egressCmd[3]).toBe('--private-key=[REDACTED]')
+        expect(egressCmd.join(' ')).not.toContain('raw-secret-123')
+        expect(egressCmd.join(' ')).not.toContain('inline-secret')
+        expect(egressCmd.join(' ')).not.toContain('line2')
+        expect(String(egressArgs['endpoint'])).not.toContain('s3cr3t')
+        expect(String(egressArgs['bearerUrl'])).not.toContain('secret-token-only')
     })
 })

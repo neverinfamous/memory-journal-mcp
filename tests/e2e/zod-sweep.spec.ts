@@ -108,7 +108,12 @@ test.describe('Zod Sweep: Core', () => {
 // =============================================================================
 
 test.describe('Zod Sweep: Search', () => {
-    const tools = ['search_by_date_range', 'semantic_search', 'cross_team_search']
+    const tools = [
+        'search_by_date_range',
+        'semantic_search',
+        'cross_team_search',
+        'record_search_feedback',
+    ]
 
     for (const tool of tools) {
         test(`${tool}({}) → handler error`, async () => {

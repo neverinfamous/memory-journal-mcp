@@ -10,6 +10,9 @@ import {
 } from './helpers.mjs';
 import { applyCodemodeFixes1 } from './codemode-fixes-1.mjs';
 import { applyCodemodeFixes2 } from './codemode-fixes-2.mjs';
+import { applyCodemodeFixes3 } from './codemode-fixes-3.mjs';
+import { applyCodemodeFixes4 } from './codemode-fixes-4.mjs';
+import { applyCodemodeFixes5 } from './codemode-fixes-5.mjs';
 
 const codemodeHallucinationFixes = {
   'mj.admin.bulkCreate': 'mj.admin.batchCreateEntries',
@@ -52,11 +55,13 @@ const CODEMODE_HALLUCINATION_RULES = Object.entries(codemodeHallucinationFixes).
   good,
 ]);
 
+// [INTENT] Suites that intentionally retain invalid method names to test hallucination smoothing/discovery.
 const HALLUCINATION_TEST_ALLOWLIST = new Set([
   'test-cm-admin-batch.md',
   'test-cm-api-discovery.md',
   'test-cm-hallucination-smoothing-part-1.md',
   'test-cm-hallucination-smoothing-part-2.md',
+  'test-cm-session-summary-healing.md',
 ]);
 
 export function standardizeCodemodePrompts(ctx) {
@@ -91,7 +96,7 @@ export function standardizeCodemodePrompts(ctx) {
     fixedContent = fixedContent.replace(/metadata: \{ framework: 'nextjs' \}/g, "new_name: 'test-codemode-project-updated'");
     fixedContent = applySharedProjectParamFixes(fixedContent);
     fixedContent = fixedContent.replace(/All (?:16|18) GitHub tools callable/g, 'All 19 GitHub tools callable');
-    if (file === 'test-cm-github-part-1.md' || file === 'test-cm-github-part-2a.md') {
+    if (file === 'test-cm-github-part-1.md') {
       fixedContent = fixedContent
         .replace(/Test all 18 GitHub tools/g, 'Test all 19 GitHub tools')
         .replace(/~18 test cases/g, '~19 test cases')
@@ -99,10 +104,23 @@ export function standardizeCodemodePrompts(ctx) {
     }
 
     fixedContent = stripLegacyUseTestDbCallouts(fixedContent);
-    fixedContent = fixedContent.replace(/project_number: pNum/g, 'name: pNum');
+    if (file === 'test-cm-admin-projects.md') {
+      fixedContent = fixedContent.replace(/project_number: pNum/g, 'name: pNum');
+    }
 
+    // [INVARIANT] Normalize CRLF to LF strictly around applyCodemodeFixes1..5 so LF regexes match, then restore original EOL.
+    const hadCrlf = content.includes('\r\n');
+    if (hadCrlf) {
+      fixedContent = fixedContent.replace(/\r\n/g, '\n');
+    }
     fixedContent = applyCodemodeFixes1(file, fixedContent);
     fixedContent = applyCodemodeFixes2(file, fixedContent);
+    fixedContent = applyCodemodeFixes3(file, fixedContent);
+    fixedContent = applyCodemodeFixes4(file, fixedContent);
+    fixedContent = applyCodemodeFixes5(file, fixedContent);
+    if (hadCrlf) {
+      fixedContent = fixedContent.replace(/\n/g, '\r\n');
+    }
 
     fixedContent = injectPromptBoilerplate(
       ctx,

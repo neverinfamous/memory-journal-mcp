@@ -11,7 +11,7 @@
 | [`usability/`](usability/README.md) | **Usability & Hallucination Tests** — Directory containing organic testing prompts to explicitly trigger agent hallucinations. See `usability/coordinator-workflow.md` for full list. | After standard tests  |
 | `test-preflight.md` | **Pre-flight check** — validates tiered instructions, resources, and tool-filter alignment in 5 steps | Before any test pass |
 | [`tool-reference.md`](tool-reference.md) | **Tool Reference** — Categorized list of all tools across 11 groups (`core`..`team` + `codemode`) | Reference |
-| [`prompts-reference.md`](prompts-reference.md) | **Prompts Reference** — All 31 built-in MCP prompts and their arguments | Reference |
+| [`prompts-reference.md`](prompts-reference.md) | **Prompts Reference** — All 34 built-in MCP prompts and their arguments | Reference |
 | [`code-map.md`](code-map.md) | **Source Code Map** — Directory tree, handler→tool mapping, type locations, error hierarchy, key constants, architecture patterns | When debugging source code or making changes |
 
 ## Automated Protocol & Transport Suites
@@ -26,8 +26,8 @@ These suites verify features that run at server startup or across transport/wiri
 | Suite / Command | Tests | Runner |
 | --- | --- | --- |
 | `tests/server/filter-instructions.test.ts` | Filter-aware instructions, `--codemode-internal-full-access`, and `memory://help` index across all 9 presets | Vitest |
-| `tests/handlers/tool-annotations.test.ts` | Full `115`-tool behavioral annotation hints, contradictions, and canonical allowlists | Vitest |
-| `pnpm run test:prompts` (`prompts.spec.ts` + `prompts-expanded.spec.ts`) | `prompts/list` + `prompts/get` for all 31 prompts (shape + error handling) | Playwright |
+| `tests/handlers/tool-annotations.test.ts` | Full `117`-tool behavioral annotation hints, contradictions, and canonical allowlists | Vitest |
+| `pnpm run test:prompts` (`prompts.spec.ts` + `prompts-expanded.spec.ts`) | `prompts/list` + `prompts/get` for all registered prompts (shape + error handling) | Playwright |
 | `pnpm test` & `pnpm run test:e2e` | Full Vitest + Playwright suite (schemas, CLI config dump/reload, subscriptions, progress, HTTP/stdio boundaries) | Vitest + Playwright |
 
 ### Quick Run
@@ -91,7 +91,7 @@ The server supports three transport modes:
 | **Error items in checklists** | Marked with 🔴 prefix                                                                                                |
 | **Post-test**                 | Clean up test databases/data → plan fixes → implement → lint+typecheck → changelog → commit (no push)                |
 
-> **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.
+> **Note**: When updating schemas or validation logic, follow Zod 4 Standard Schema and safe parsing best practices.
 
 ## Connection Details & Portability
 
@@ -132,7 +132,7 @@ When you run automated testing (e.g., `pnpm run test:e2e` or `vitest`), the test
 The `memory-journal-mcp` uses `better-sqlite3` (native SQLite) in WAL mode. Lock errors are uncommon but can occur if multiple processes access the same `.db` file:
 
 1. Stop all MCP server instances accessing the database
-2. Delete any `*.db-journal` or `*.db-wal` files alongside the database
+2. Ensure all instances are stopped and checkpoint cleanly with `PRAGMA wal_checkpoint(TRUNCATE)` (do **not** delete `*.db-wal` files, which can discard committed transactions or corrupt the database; restore from a backup if recovery fails)
 3. Restart a single server instance
 
 ### GitHub tools return "Could not auto-detect repository"

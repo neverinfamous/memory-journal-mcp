@@ -7,10 +7,7 @@ import * as fs from 'node:fs'
 import { EventEmitter } from 'node:events'
 import type { ProjectRegistryEntry } from '../types/index.js'
 import { logger } from './logger.js'
-import {
-    filterRegistryForNetworkTransport,
-    stripRemovedNetworkDefaultScope,
-} from './project-registry-guards.js'
+import { stripRemovedNetworkDefaultScope } from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import {
     createInitialConfigState,
@@ -66,6 +63,7 @@ export class ConfigManager extends EventEmitter {
     private configFilePath?: string | undefined
     private watcher: fs.FSWatcher | undefined
     private debounceTimer?: ReturnType<typeof setTimeout> | undefined
+    private pendingRename = false
     private lastPersistedContent: string | undefined
     private closed = false
 
@@ -181,17 +179,19 @@ export class ConfigManager extends EventEmitter {
         persist = false,
         options?: UpdateConfigOptions
     ): string | undefined {
+        const plan = planRuntimeUpdate(this.state, newConfig, persist, options)
+        // [INVARIANT] Run pre-mutation pairStoredScope validation against the planned candidate state so conflicts fail closed.
+        let candidateSnapshot: DerivedConfigSnapshot | undefined
         if ('briefingConfig' in newConfig && newConfig.briefingConfig !== undefined) {
-            const roots = this.state.cliEnv.registryAllowedRoots
-            const isNetwork = roots !== undefined
+            const isNetwork = this.state.cliEnv.registryAllowedRoots !== undefined
             const bc = newConfig.briefingConfig
-            const filteredReg = isNetwork
-                ? filterRegistryForNetworkTransport(bc.projectRegistry, true, roots)
-                : bc.projectRegistry
+            candidateSnapshot = deriveEffectiveConfig(plan.fallbackInMemoryState, {
+                suppressScopeWarning: true,
+            })
             const stripped = isNetwork
                 ? stripRemovedNetworkDefaultScope(
-                      bc.projectRegistry,
-                      filteredReg,
+                      candidateSnapshot.unfilteredMergedRegistry,
+                      candidateSnapshot.visibleProjectRegistry,
                       bc.defaultWorkspaceId,
                       bc.defaultProjectNumber
                   )
@@ -202,11 +202,10 @@ export class ConfigManager extends EventEmitter {
             pairStoredScope(
                 stripped.defaultWorkspaceId,
                 stripped.defaultProjectNumber,
-                activeProjectRegistry(filteredReg, isNetwork)
+                activeProjectRegistry(candidateSnapshot.visibleProjectRegistry, isNetwork)
             )
         }
         if (!persist) this.lastPersistedContent = undefined
-        const plan = planRuntimeUpdate(this.state, newConfig, persist, options)
 
         if (persist && this.configFilePath) {
             const optimisticDerived = deriveEffectiveConfig(plan.optimisticPersistedState)
@@ -219,7 +218,7 @@ export class ConfigManager extends EventEmitter {
                 }
             )
             if (persistError !== undefined) {
-                const nextSnapshot = deriveEffectiveConfig(plan.fallbackInMemoryState)
+                const nextSnapshot = candidateSnapshot ?? deriveEffectiveConfig(plan.fallbackInMemoryState)
                 this.state = plan.fallbackInMemoryState
                 this.currentSnapshot = nextSnapshot
                 this.emit('changed', this.currentSnapshot.dynamicConfig)
@@ -237,7 +236,7 @@ export class ConfigManager extends EventEmitter {
             return undefined
         }
 
-        const nextSnapshot = deriveEffectiveConfig(plan.fallbackInMemoryState)
+        const nextSnapshot = candidateSnapshot ?? deriveEffectiveConfig(plan.fallbackInMemoryState)
         this.state = plan.fallbackInMemoryState
         this.currentSnapshot = nextSnapshot
         this.emit('changed', this.currentSnapshot.dynamicConfig)
@@ -246,26 +245,33 @@ export class ConfigManager extends EventEmitter {
 
     public close(): void {
         this.closed = true
+        this.pendingRename = false
         if (this.debounceTimer !== undefined) {
             clearTimeout(this.debounceTimer)
             this.debounceTimer = undefined
         }
         this.watcher?.close()
         this.watcher = undefined
+        this.removeAllListeners()
     }
 
-    /** Flush any pending debounced file-watcher reload immediately before a read-modify-write update. */
+    /** Flush any pending debounced file-watcher reload immediately before reading or updating config. */
     public flushPendingReload(): void {
         if (this.closed || this.debounceTimer === undefined) return
         clearTimeout(this.debounceTimer)
         this.debounceTimer = undefined
+        const shouldRewatch = this.pendingRename
+        this.pendingRename = false
         this.reloadFromFile()
+        if (shouldRewatch) this.rewatchAfterRename()
     }
 
     private rewatchAfterRename(): void {
-        if (!this.closed && this.watcher !== undefined && this.configFilePath !== undefined) {
-            if (fs.lstatSync(this.configFilePath, { throwIfNoEntry: false }) !== undefined) {
-                this.watcher.close()
+        this.pendingRename = false
+        if (!this.closed && this.configFilePath !== undefined) {
+            const st = fs.lstatSync(this.configFilePath, { throwIfNoEntry: false })
+            if (st !== undefined && !st.isSymbolicLink() && st.isFile()) {
+                this.watcher?.close()
                 this.watcher = undefined
                 this.watchFile()
             }
@@ -278,10 +284,6 @@ export class ConfigManager extends EventEmitter {
         onProtectedNetworkScope?: (info: ProtectedNetworkDiskScopeInfo) => void
     ): string | undefined {
         if (!this.configFilePath) return undefined
-        if (this.debounceTimer !== undefined) {
-            clearTimeout(this.debounceTimer)
-            this.debounceTimer = undefined
-        }
         try {
             this.lastPersistedContent = persistDynamicConfigToFile(
                 this.configFilePath,
@@ -297,20 +299,27 @@ export class ConfigManager extends EventEmitter {
                 onProtectedNetworkScope,
                 this.state.cliEnv.unfilteredProjectRegistry
             )
+            // [SIDE-EFFECT] Clear any superseded reload timer only after persist succeeds so failures keep it armed.
+            if (this.debounceTimer !== undefined) {
+                clearTimeout(this.debounceTimer)
+                this.debounceTimer = undefined
+            }
             // [SIDE-EFFECT] rename replaces the inode, so re-arm the watcher on the new file.
             this.rewatchAfterRename()
         } catch (e: unknown) {
             const message = e instanceof Error ? e.message : String(e)
             logger.error('Failed to persist configuration to file', { module: 'ConfigManager', error: message })
+            if (this.pendingRename) this.rewatchAfterRename()
             return message
         }
         return undefined
     }
 
-    private runDebouncedReload(state: { pendingRename: boolean }): void {
+    private runDebouncedReload(): void {
+        this.debounceTimer = undefined
         if (this.closed) return
-        const shouldRewatch = state.pendingRename
-        state.pendingRename = false
+        const shouldRewatch = this.pendingRename
+        this.pendingRename = false
         try {
             this.reloadFromFile()
             if (shouldRewatch) this.rewatchAfterRename()
@@ -325,13 +334,12 @@ export class ConfigManager extends EventEmitter {
     private watchFile(): void {
         if (this.closed || !this.configFilePath) return
         try {
-            const state = { pendingRename: false }
             this.watcher = fs.watch(this.configFilePath, { persistent: false }, (eventType) => {
                 if ((eventType !== 'change' && eventType !== 'rename') || this.closed) return
-                if (eventType === 'rename') state.pendingRename = true
+                if (eventType === 'rename') this.pendingRename = true
                 if (this.debounceTimer !== undefined) clearTimeout(this.debounceTimer)
                 this.debounceTimer = setTimeout(() => {
-                    this.runDebouncedReload(state)
+                    this.runDebouncedReload()
                 }, CONFIG_RELOAD_DEBOUNCE_MS)
                 this.debounceTimer.unref()
             })

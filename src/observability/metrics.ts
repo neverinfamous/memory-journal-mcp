@@ -1,102 +1,54 @@
 /**
- * Metrics Accumulator
- *
- * In-memory, Map-based accumulator for tool call telemetry.
- * Managed per server instance via `ServerRuntime.metrics`.
- *
- * Per-tool data collected:
- *   - callCount      — total invocations
- *   - errorCount     — invocations that returned {success: false} or threw
- *   - totalDurationMs — sum of wall-clock durations
- *   - totalInputTokens — sum of estimated input token counts
- *   - totalOutputTokens — sum of estimated output token counts
- *   - lastCalledAt   — ISO timestamp of most recent call
- *   - latency percentiles (p50/p95/p99) via LatencyTracker
+ * In-memory, Map-based accumulator for tool call telemetry (managed per server via `ServerRuntime.metrics`).
  */
 
-import { z } from 'zod'
 import { LatencyTracker } from './latency-tracker.js'
 import type { LatencyPercentiles } from './latency-tracker.js'
 import { logger } from '../utils/logger.js'
+import { createNullProtoRecord } from '../utils/type-guards.js'
 import { readMetricsSnapshotFile, writeMetricsSnapshotFile } from './metrics-persistence.js'
+import {
+    SandboxMetricsTracker,
+    type SandboxAuditMetrics,
+    type SandboxMetricsSnapshot,
+} from './sandbox-metrics.js'
+import {
+    FORBIDDEN_KEYS,
+    MAX_DEPRECATION_WARNINGS,
+    MAX_METRIC_KEYS,
+    MetricsStateSchema,
+    normalizeResourceUri,
+    toIsoOrNull,
+    toResourceMetrics,
+    toToolMetrics,
+    type InternalResourceMetrics,
+    type InternalToolMetrics,
+    type MetricsSummary,
+    type ResourceCounters,
+    type ResourceMetrics,
+    type SystemMetrics,
+    type ToolCounters,
+    type ToolMetrics,
+} from './metrics-types.js'
 
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-
-const ToolMetricsSchema = z.object({
-    callCount: z.number().nonnegative(),
-    errorCount: z.number().nonnegative(),
-    totalDurationMs: z.number().nonnegative(),
-    totalInputTokens: z.number().nonnegative(),
-    totalOutputTokens: z.number().nonnegative(),
-    lastCalledAt: z.string().nullable(),
-})
-
-const ResourceMetricsSchema = z.object({
-    readCount: z.number().nonnegative(),
-    errorCount: z.number().nonnegative(),
-    lastReadAt: z.string().nullable(),
-})
-
-const MetricsStateSchema = z
-    .object({
-        toolData: z.array(z.tuple([z.string(), ToolMetricsSchema])).optional(),
-        resourceData: z.array(z.tuple([z.string(), ResourceMetricsSchema])).optional(),
-        userCounts: z.array(z.tuple([z.string(), z.number().nonnegative()])).optional(),
-    })
-    .loose()
-
-export interface ToolMetrics {
-    callCount: number
-    errorCount: number
-    totalDurationMs: number
-    totalInputTokens: number
-    totalOutputTokens: number
-    lastCalledAt: string | null
-}
-
-export interface ResourceMetrics {
-    readCount: number
-    errorCount: number
-    lastReadAt: string | null
-}
-
-export interface MetricsSummary {
-    totalCalls: number
-    totalErrors: number
-    totalDurationMs: number
-    totalInputTokens: number
-    totalOutputTokens: number
-    totalResourceReads: number
-    upSince: string
-    toolBreakdown: Record<string, ToolMetrics>
-    resourceBreakdown: Record<string, ResourceMetrics>
-}
-
-export interface SystemMetrics {
-    upSince: string
-    uptimeSeconds: number
-    processMemoryMb: number
-    nodeVersion: string
-    platform: string
-}
-
-const MAX_METRIC_KEYS = 1000
-const MAX_DEPRECATION_WARNINGS = 500
-
-function normalizeResourceUri(uri: string): string {
-    const queryIdx = uri.indexOf('?')
-    const hashIdx = uri.indexOf('#')
-    if (queryIdx === -1 && hashIdx === -1) return uri
-    const cutIdx =
-        queryIdx === -1 ? hashIdx : hashIdx === -1 ? queryIdx : Math.min(queryIdx, hashIdx)
-    return uri.slice(0, cutIdx)
-}
+export type {
+    ToolMetrics,
+    ResourceMetrics,
+    MetricsSummary,
+    SystemMetrics,
+    ToolCounters,
+    ResourceCounters,
+} from './metrics-types.js'
 
 export class MetricsAccumulator {
-    private readonly toolData = new Map<string, ToolMetrics>()
-    private readonly resourceData = new Map<string, ResourceMetrics>()
+    private readonly toolData = new Map<string, InternalToolMetrics>()
+    private readonly resourceData = new Map<string, InternalResourceMetrics>()
+    private readonly userCounts = new Map<string, number>()
     private readonly deprecationWarnings = new Set<string>()
     private readonly latencyTracker: LatencyTracker
+    private readonly sandboxMetrics = new SandboxMetricsTracker()
+    private inFlightSave: Promise<void> | null = null
+    private readonly pendingSavePaths = new Set<string>()
     readonly upSince: string = new Date().toISOString()
     private readonly startTime: number = Date.now()
 
@@ -130,61 +82,54 @@ export class MetricsAccumulator {
         outputTokens: number
         isError: boolean
     }): void {
-        if (FORBIDDEN_KEYS.has(opts.toolName)) return
         let metricKey = opts.toolName
         let m = this.toolData.get(metricKey)
         if (m === undefined) {
-            if (this.toolData.size >= MAX_METRIC_KEYS) {
+            if (FORBIDDEN_KEYS.has(metricKey)) return
+            if (metricKey.length > 256 || this.toolData.size >= MAX_METRIC_KEYS) {
                 metricKey = 'other'
                 m = this.toolData.get('other')
             }
             if (m === undefined) {
                 m = {
-                    callCount: 0,
-                    errorCount: 0,
-                    totalDurationMs: 0,
-                    totalInputTokens: 0,
-                    totalOutputTokens: 0,
-                    lastCalledAt: null,
+                    callCount: 0, errorCount: 0, totalDurationMs: 0,
+                    totalInputTokens: 0, totalOutputTokens: 0, lastCalledAtMs: null,
                 }
                 this.toolData.set(metricKey, m)
             }
         }
 
+        const dMs = Number.isFinite(opts.durationMs) && opts.durationMs >= 0 ? opts.durationMs : 0
+        const inTok = Number.isFinite(opts.inputTokens) && opts.inputTokens >= 0 ? opts.inputTokens : 0
+        const outTok = Number.isFinite(opts.outputTokens) && opts.outputTokens >= 0 ? opts.outputTokens : 0
         m.callCount++
-        m.totalDurationMs += opts.durationMs
-        m.totalInputTokens += opts.inputTokens
-        m.totalOutputTokens += opts.outputTokens
+        m.totalDurationMs += dMs
+        m.totalInputTokens += inTok
+        m.totalOutputTokens += outTok
         if (opts.isError) m.errorCount++
-        m.lastCalledAt = new Date().toISOString()
-
-        this.latencyTracker.record(metricKey, opts.durationMs)
+        m.lastCalledAtMs = Date.now()
+        this.latencyTracker.record(metricKey, dMs)
     }
 
     /** Record a single resource read. */
     recordResourceRead(uri: string, isError = false): void {
-        const normalizedUri = normalizeResourceUri(uri)
-        if (FORBIDDEN_KEYS.has(normalizedUri)) return
-        let metricUri = normalizedUri
+        let metricUri = normalizeResourceUri(uri)
         let m = this.resourceData.get(metricUri)
         if (m === undefined) {
-            if (this.resourceData.size >= MAX_METRIC_KEYS) {
+            if (FORBIDDEN_KEYS.has(metricUri)) return
+            if (metricUri.length > 256 || this.resourceData.size >= MAX_METRIC_KEYS) {
                 metricUri = 'other'
                 m = this.resourceData.get('other')
             }
             if (m === undefined) {
-                m = {
-                    readCount: 0,
-                    errorCount: 0,
-                    lastReadAt: null,
-                }
+                m = { readCount: 0, errorCount: 0, lastReadAtMs: null }
                 this.resourceData.set(metricUri, m)
             }
         }
 
         m.readCount++
         if (isError) m.errorCount++
-        m.lastReadAt = new Date().toISOString()
+        m.lastReadAtMs = Date.now()
     }
 
     getAggregateTotals(): {
@@ -215,16 +160,13 @@ export class MetricsAccumulator {
         }
     }
 
-    forEachToolMetric(cb: (toolName: string, data: ToolMetrics) => void): void {
-        this.toolData.forEach((data, toolName) => {
-            cb(toolName, data)
-        })
+    /** Zero-allocation read-only tool counter iteration for Prometheus scrapes (omits ISO timestamp formatting). */
+    forEachToolCounters(cb: (toolName: string, data: Readonly<ToolCounters>) => void): void {
+        this.toolData.forEach((data, toolName) => { cb(toolName, data) })
     }
-
-    forEachResourceMetric(cb: (uri: string, data: ResourceMetrics) => void): void {
-        this.resourceData.forEach((data, uri) => {
-            cb(uri, data)
-        })
+    /** Zero-allocation read-only resource counter iteration for Prometheus scrapes (omits ISO timestamp formatting). */
+    forEachResourceCounters(cb: (uri: string, data: Readonly<ResourceCounters>) => void): void {
+        this.resourceData.forEach((data, uri) => { cb(uri, data) })
     }
 
     forEachUserCount(cb: (user: string, count: number) => void): void {
@@ -242,12 +184,21 @@ export class MetricsAccumulator {
             totalResourceReads += m.readCount
         }
 
+        const toolBreakdown = createNullProtoRecord<ToolMetrics>()
+        this.toolData.forEach((m, k) => {
+            toolBreakdown[k] = toToolMetrics(m)
+        })
+        const resourceBreakdown = createNullProtoRecord<ResourceMetrics>()
+        this.resourceData.forEach((m, k) => {
+            resourceBreakdown[k] = toResourceMetrics(m)
+        })
+
         return {
             ...totals,
             totalResourceReads,
             upSince: this.upSince,
-            toolBreakdown: Object.fromEntries(this.toolData),
-            resourceBreakdown: Object.fromEntries(this.resourceData),
+            toolBreakdown,
+            resourceBreakdown,
         }
     }
 
@@ -287,7 +238,7 @@ export class MetricsAccumulator {
                 uri,
                 readCount: m.readCount,
                 errorCount: m.errorCount,
-                lastReadAt: m.lastReadAt,
+                lastReadAt: toIsoOrNull(m.lastReadAtMs),
             }))
             .sort((a, b) => b.readCount - a.readCount)
     }
@@ -297,10 +248,20 @@ export class MetricsAccumulator {
      * When no user tracking is configured this returns an empty breakdown.
      */
     getUserBreakdown(): Record<string, number> {
-        return Object.fromEntries(this.userCounts)
+        const out = createNullProtoRecord<number>()
+        for (const [user, count] of this.userCounts) out[user] = count
+        return out
     }
 
-    private readonly userCounts = new Map<string, number>()
+    /** Record host-sanitized Code Mode sandbox execution telemetry. */
+    recordSandboxExecution(metrics: SandboxAuditMetrics): void {
+        this.sandboxMetrics.record(metrics)
+    }
+
+    /** Snapshot cumulative Code Mode sandbox metrics. */
+    getSandboxMetrics(): SandboxMetricsSnapshot {
+        return this.sandboxMetrics.getSnapshot()
+    }
 
     /**
      * Per-tool latency percentile summary, sorted by p99 descending.
@@ -310,22 +271,22 @@ export class MetricsAccumulator {
     }
 
     recordUser(user: string): void {
-        if (FORBIDDEN_KEYS.has(user)) return
-        if (this.userCounts.size >= 10000 && !this.userCounts.has(user)) {
-            const bucket = 'other'
-            this.userCounts.set(bucket, (this.userCounts.get(bucket) ?? 0) + 1)
+        const existing = this.userCounts.get(user)
+        if (existing !== undefined) {
+            this.userCounts.set(user, existing + 1)
             return
         }
-        this.userCounts.set(user, (this.userCounts.get(user) ?? 0) + 1)
+        if (FORBIDDEN_KEYS.has(user)) return
+        const bucket = user.length > 256 || this.userCounts.size >= 10000 ? 'other' : user
+        this.userCounts.set(bucket, (this.userCounts.get(bucket) ?? 0) + 1)
     }
 
     /** System-level metrics snapshot. */
     getSystemMetrics(): SystemMetrics {
-        const mem = process.memoryUsage()
         return {
             upSince: this.upSince,
-            uptimeSeconds: Math.round((Date.now() - this.startTime) / 1000),
-            processMemoryMb: Math.round(mem.rss / (1024 * 1024)),
+            uptimeSeconds: Math.max(0, Math.round((Date.now() - this.startTime) / 1000)),
+            processMemoryMb: Math.round(process.memoryUsage.rss() / (1024 * 1024)),
             nodeVersion: process.version,
             platform: process.platform,
         }
@@ -340,14 +301,16 @@ export class MetricsAccumulator {
         this.userCounts.clear()
         this.deprecationWarnings.clear()
         this.latencyTracker.reset()
+        this.sandboxMetrics.reset()
     }
 
     /** Export the current metrics state as a JSON string. */
     exportState(): string {
         return JSON.stringify({
-            toolData: Array.from(this.toolData.entries()),
-            resourceData: Array.from(this.resourceData.entries()),
+            toolData: Array.from(this.toolData.entries(), ([k, v]) => [k, toToolMetrics(v)]),
+            resourceData: Array.from(this.resourceData.entries(), ([k, v]) => [k, toResourceMetrics(v)]),
             userCounts: Array.from(this.userCounts.entries()),
+            sandboxMetrics: this.sandboxMetrics.getSnapshot(),
             upSince: this.upSince,
         })
     }
@@ -355,10 +318,18 @@ export class MetricsAccumulator {
     private mergeToolMetrics(entries: [string, ToolMetrics][]): void {
         for (const [key, val] of entries) {
             if (FORBIDDEN_KEYS.has(key)) continue
-            const metricKey = !this.toolData.has(key) && this.toolData.size >= MAX_METRIC_KEYS ? 'other' : key
+            const metricKey =
+                key.length > 256 || (!this.toolData.has(key) && this.toolData.size >= MAX_METRIC_KEYS)
+                    ? 'other'
+                    : key
             const existing = this.toolData.get(metricKey)
+            const valMs = val.lastCalledAt !== null ? Date.parse(val.lastCalledAt) : null
+            const safeValMs = valMs !== null && Number.isFinite(valMs) ? valMs : null
             if (!existing) {
-                this.toolData.set(metricKey, { ...val })
+                this.toolData.set(metricKey, {
+                    callCount: val.callCount, errorCount: val.errorCount, totalDurationMs: val.totalDurationMs,
+                    totalInputTokens: val.totalInputTokens, totalOutputTokens: val.totalOutputTokens, lastCalledAtMs: safeValMs,
+                })
                 continue
             }
             existing.callCount += val.callCount
@@ -366,8 +337,8 @@ export class MetricsAccumulator {
             existing.totalDurationMs += val.totalDurationMs
             existing.totalInputTokens += val.totalInputTokens
             existing.totalOutputTokens += val.totalOutputTokens
-            if (val.lastCalledAt && (!existing.lastCalledAt || new Date(val.lastCalledAt) > new Date(existing.lastCalledAt))) {
-                existing.lastCalledAt = val.lastCalledAt
+            if (safeValMs !== null && (existing.lastCalledAtMs === null || safeValMs > existing.lastCalledAtMs)) {
+                existing.lastCalledAtMs = safeValMs
             }
         }
     }
@@ -377,27 +348,29 @@ export class MetricsAccumulator {
             const key = normalizeResourceUri(rawKey)
             if (FORBIDDEN_KEYS.has(key)) continue
             const metricUri =
-                !this.resourceData.has(key) && this.resourceData.size >= MAX_METRIC_KEYS
+                key.length > 256 || (!this.resourceData.has(key) && this.resourceData.size >= MAX_METRIC_KEYS)
                     ? 'other'
                     : key
             const existing = this.resourceData.get(metricUri)
+            const valMs = val.lastReadAt !== null ? Date.parse(val.lastReadAt) : null
+            const safeValMs = valMs !== null && Number.isFinite(valMs) ? valMs : null
             if (!existing) {
-                this.resourceData.set(metricUri, { ...val })
+                this.resourceData.set(metricUri, { readCount: val.readCount, errorCount: val.errorCount, lastReadAtMs: safeValMs })
                 continue
             }
             existing.readCount += val.readCount
             existing.errorCount += val.errorCount
-            if (
-                val.lastReadAt &&
-                (!existing.lastReadAt || new Date(val.lastReadAt) > new Date(existing.lastReadAt))
-            ) {
-                existing.lastReadAt = val.lastReadAt
+            if (safeValMs !== null && (existing.lastReadAtMs === null || safeValMs > existing.lastReadAtMs)) {
+                existing.lastReadAtMs = safeValMs
             }
         }
     }
 
-    /** Import metrics state from a JSON string, merging with current state. */
-    importState(jsonState: string): void {
+    /**
+     * Import metrics state from a JSON string, merging with current state.
+     * [INVARIANT] Best-effort non-throwing persistence: drops `FORBIDDEN_KEYS`, rejects keys `> 256` chars/oversized arrays via Zod returning `false`, buckets key-count overflow (`MAX_METRIC_KEYS` tools/resources, `10000` users) into `'other'`, and logs/swallows parse errors.
+     */
+    importState(jsonState: string): boolean {
         try {
             const rawParsed: unknown = JSON.parse(jsonState)
             const parsed = MetricsStateSchema.parse(rawParsed)
@@ -406,41 +379,75 @@ export class MetricsAccumulator {
             if (parsed.userCounts) {
                 for (const [key, val] of parsed.userCounts) {
                     if (FORBIDDEN_KEYS.has(key)) continue
-                    const userKey = !this.userCounts.has(key) && this.userCounts.size >= 10000 ? 'other' : key
+                    const userKey =
+                        key.length > 256 || (!this.userCounts.has(key) && this.userCounts.size >= 10000)
+                            ? 'other'
+                            : key
                     this.userCounts.set(userKey, (this.userCounts.get(userKey) ?? 0) + val)
                 }
             }
+            if (parsed.sandboxMetrics) {
+                this.sandboxMetrics.mergeSnapshot(parsed.sandboxMetrics)
+            }
+            return true
         } catch (error) {
             logger.error('Failed to import metrics state', { module: 'Metrics', error: String(error) })
+            return false
         }
+    }
+
+    private async saveSnapshotSafe(path: string): Promise<void> {
+        try {
+            await writeMetricsSnapshotFile(path, this.exportState())
+            logger.debug('Metrics saved to disk', { module: 'Metrics', path })
+        } catch (error) {
+            logger.error('Failed to save metrics to disk', {
+                module: 'Metrics',
+                error: String(error),
+                path,
+            })
+        }
+    }
+
+    private async drainPendingSaves(): Promise<void> {
+        const batch = [...this.pendingSavePaths]
+        this.pendingSavePaths.clear()
+        if (batch.length === 0) {
+            this.inFlightSave = null
+            return
+        }
+        try {
+            await Promise.all(batch.map((p) => this.saveSnapshotSafe(p)))
+        } catch (err) {
+            this.inFlightSave = null
+            throw err
+        }
+        if (this.pendingSavePaths.size > 0) {
+            await this.drainPendingSaves()
+            return
+        }
+        this.inFlightSave = null
     }
 
     /**
-     * Save metrics to a file atomically via temp file + rename.
+     * Save metrics atomically via temp file + rename (coalesced per path while in flight).
+     * [INVARIANT] Best-effort non-throwing telemetry persistence: errors are logged and swallowed.
      */
     async saveToFile(path: string): Promise<void> {
-        try {
-            const state = this.exportState()
-            await writeMetricsSnapshotFile(path, state)
-            logger.debug('Metrics saved to disk', { module: 'Metrics', path })
-        } catch (error) {
-            logger.error('Failed to save metrics to disk', { module: 'Metrics', error: String(error), path })
-        }
+        this.pendingSavePaths.add(path)
+        if (this.inFlightSave !== null) return this.inFlightSave
+        const loop = this.drainPendingSaves()
+        this.inFlightSave = loop
+        return loop
     }
 
-    /** Load metrics from a file asynchronously. */
+    /** Load metrics from disk asynchronously (best-effort, non-throwing). */
     async loadFromFile(path: string): Promise<void> {
         try {
             const data = await readMetricsSnapshotFile(path)
-            if (data === undefined) return
-            this.importState(data)
-            logger.info('Metrics loaded from disk', { module: 'Metrics', path })
+            if (data !== undefined && this.importState(data)) logger.info('Metrics loaded from disk', { module: 'Metrics', path })
         } catch (error: unknown) {
-            logger.error('Failed to load metrics from disk', {
-                module: 'Metrics',
-                error: error instanceof Error ? error.message : String(error),
-                path,
-            })
+            logger.error('Failed to load metrics from disk', { module: 'Metrics', error: error instanceof Error ? error.message : String(error), path })
         }
     }
 }

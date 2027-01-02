@@ -1,3 +1,9 @@
+/**
+ * Control-flag and scope alias conflict checks for Code Mode session execution.
+ * [INVARIANT] `CANONICAL_MUTATING_METHODS` must stay synchronized with every `readOnlyHint: false` MCP tool;
+ * conflicting control-flag or scope aliases fail closed.
+ */
+
 import { ValidationError } from '../../../types/errors.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
@@ -13,7 +19,7 @@ function normalizeMethodKey(name: string): string {
     return name.replace(/_/g, '').toLowerCase()
 }
 
-/** Normalized (lowercase, underscore-stripped) set of every canonical `readOnlyHint: false` MCP tool. */
+/** Normalized (lowercase, underscore-stripped) set of every canonical `readOnlyHint: false` MCP tool plus mutating wrapper/alias names. */
 const CANONICAL_MUTATING_METHODS: ReadonlySet<string> = new Set([
     'createentry', 'createentryminimal', 'markanchorsstale', 'updateconfiguration',
     'updateentry', 'deleteentry', 'restoreentry', 'mergetags', 'runautoprune',
@@ -29,7 +35,7 @@ const CANONICAL_MUTATING_METHODS: ReadonlySet<string> = new Set([
     'teamimportexternal', 'teambackup', 'teamrebuildvectorindex', 'teamaddtovectorindex',
     'teamaddmember', 'teamremovemember', 'teamupdatememberrole', 'teamconsolidateauthors',
     'teamaddauthoralias', 'teamremoveauthoralias', 'executecode', 'mjexecutecode',
-    'recordauditrun', 'savememory', 'upsert', 'append',
+    'recordauditrun', 'recordsearchfeedback', 'savememory', 'upsert', 'append',
 ])
 
 const MUTATING_GROUP_METHODS: ReadonlyMap<string, ReadonlySet<string>> = (() => {
@@ -173,48 +179,6 @@ export function collectAndValidateCodeModeControlFlags(
     }
 }
 
-export function validateReadonlyAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
-    validateNormalizedBooleanFlagConflicts(
-        input,
-        rawParams,
-        'readonly',
-        CONTROL_FLAG_CONFLICT_MESSAGES.readonly
-    )
-}
-
-function hasNormalizedBooleanAliasTrue(
-    input: ExecuteCodeInput,
-    rawParams: unknown,
-    normalizedName: ControlFlagKind
-): boolean {
-    const hasTrue = (rec: Record<string, unknown>): boolean => {
-        for (const k in rec) {
-            if (!Object.hasOwn(rec, k)) continue
-            const kind = classifyControlFlagKey(k)
-            if (kind === 'overpadded' && rec[k] !== undefined) {
-                throw new ValidationError(`Invalid over-padded control flag key '${k.slice(0, 32)}…'.`)
-            }
-            if (kind === normalizedName && rec[k] === true) {
-                return true
-            }
-        }
-        return false
-    }
-    return hasTrue(input) || (isRecord(rawParams) && hasTrue(rawParams))
-}
-
-export function hasReadonlyAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
-    return hasNormalizedBooleanAliasTrue(input, rawParams, 'readonly')
-}
-
-export function hasDryRunAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
-    return hasNormalizedBooleanAliasTrue(input, rawParams, 'dryrun')
-}
-
-export function hasUseTestDbAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
-    return hasNormalizedBooleanAliasTrue(input, rawParams, 'usetestdb')
-}
-
 function validateNormalizedBooleanFlagConflicts(
     input: ExecuteCodeInput,
     rawParams: unknown,
@@ -247,22 +211,38 @@ function validateNormalizedBooleanFlagConflicts(
     check(input, rawRec)
 }
 
-export function validateDryRunAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
+export function validateReadonlyAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
     validateNormalizedBooleanFlagConflicts(
         input,
         rawParams,
-        'dryrun',
-        CONTROL_FLAG_CONFLICT_MESSAGES.dryrun
+        'readonly',
+        CONTROL_FLAG_CONFLICT_MESSAGES.readonly
     )
 }
 
-export function validateUseTestDbAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
-    validateNormalizedBooleanFlagConflicts(
-        input,
-        rawParams,
-        'usetestdb',
-        CONTROL_FLAG_CONFLICT_MESSAGES.usetestdb
-    )
+function hasNormalizedBooleanAliasTrue(
+    input: ExecuteCodeInput,
+    rawParams: unknown,
+    normalizedName: ControlFlagKind
+): boolean {
+    const hasTrue = (rec: Record<string, unknown>): boolean => {
+        for (const k in rec) {
+            if (!Object.hasOwn(rec, k)) continue
+            const kind = classifyControlFlagKey(k)
+            if (kind === 'overpadded' && rec[k] !== undefined) {
+                throw new ValidationError(`Invalid over-padded control flag key '${k.slice(0, 32)}…'.`)
+            }
+            if (kind === normalizedName && rec[k] === true) {
+                return true
+            }
+        }
+        return false
+    }
+    return hasTrue(input) || (isRecord(rawParams) && hasTrue(rawParams))
+}
+
+export function hasReadonlyAliasTrue(input: ExecuteCodeInput, rawParams?: unknown): boolean {
+    return hasNormalizedBooleanAliasTrue(input, rawParams, 'readonly')
 }
 
 function resolveNonConflictingStringAlias(
@@ -380,7 +360,7 @@ export function resolveTopLevelScopeAliases(
     const nameRes = resolveNonConflictingStringAlias(rec, nameKeys, "'project_name'")
     if ('errorResponse' in nameRes) return nameRes
 
-    let projectInput: number | string | undefined = numDefined[0]?.raw
+    let projectInput = numDefined[0]?.raw
     if (nameRes.value !== undefined) {
         const resolvedKey = findCanonicalRegistryKey(nameRes.value, effectiveRegistry)
         if (wsRes.value !== undefined && wsRes.value !== '*' && resolvedKey !== undefined) {
@@ -392,7 +372,12 @@ export function resolveTopLevelScopeAliases(
         const resolvedNum =
             resolveLookupProjectNum(effectiveRegistry, nameRes.value) ??
             parseCanonicalPositiveInt(nameRes.value.trim())
-        if (numDefined[0] !== undefined && resolvedNum !== undefined) {
+        if (numDefined[0] !== undefined) {
+            if (resolvedNum === undefined) {
+                return conflictError(
+                    `Project alias '${nameRes.value}' cannot be resolved alongside project_number '${numDefined[0].norm}'.`
+                )
+            }
             const firstNum = parseCanonicalPositiveInt(numDefined[0].norm)
             if (firstNum !== undefined && firstNum !== resolvedNum) {
                 return conflictError(

@@ -89,7 +89,7 @@ function extractRecordParts(commitBlock: string): string[] | null {
     endPos = idx;
   }
 
-  parts.push(commitBlock.slice(startPos, endPos));
+  if (endPos >= startPos) parts.push(commitBlock.slice(startPos, endPos));
   for (let i = RECORD_END_FIELDS - endCount; i < RECORD_END_FIELDS; i++) {
     const part = endParts[i];
     if (part !== undefined) parts.push(part);
@@ -104,18 +104,27 @@ function extractRecordParts(commitBlock: string): string[] | null {
 
 type RawFileItem = { status: string; file: string; oldFile?: string; similarityScore?: number };
 
-function statusConsumesOldFile(statusRaw: string, isCombined: boolean): boolean {
-  if (isCombined) return false;
-  if (statusRaw.length === 1) return statusRaw === 'R' || statusRaw === 'C';
+function parseStatusMeta(
+  statusRaw: string,
+  isCombined: boolean,
+): { status: string; hasOldFile: boolean; similarityScore?: number } {
+  if (statusRaw.length === 1) {
+    return { status: statusRaw, hasOldFile: !isCombined && (statusRaw === 'R' || statusRaw === 'C') };
+  }
+  let status = statusRaw;
+  let similarityScore: number | undefined;
   const digitsMatch = statusRaw.match(REGEX_TRAILING_DIGITS);
-  const status = digitsMatch && digitsMatch[1] ? statusRaw.slice(0, -digitsMatch[1].length) : statusRaw;
+  if (digitsMatch && digitsMatch[1]) {
+    const score = parseInt(digitsMatch[1], 10);
+    if (score >= 0 && score <= 100) similarityScore = score;
+    status = statusRaw.slice(0, -digitsMatch[1].length);
+  }
   const statusLetters = status.length === 1 ? status : status.replace(REGEX_DIGITS_GLOBAL, '');
-  return statusLetters.length === 1 && (statusLetters === 'R' || statusLetters === 'C');
+  const hasOldFile = !isCombined && statusLetters.length === 1 && (statusLetters === 'R' || statusLetters === 'C');
+  return similarityScore !== undefined ? { status, hasOldFile, similarityScore } : { status, hasOldFile };
 }
 
-interface FilePartCursor {
-  idx: number;
-}
+type FilePartCursor = { idx: number };
 
 function readFilePart(filesBlock: string, cursor: FilePartCursor): string | null {
   if (cursor.idx >= filesBlock.length) return null;
@@ -144,23 +153,7 @@ function parseSingleFileStatus(
   cursor: FilePartCursor,
   isCombined = false,
 ): RawFileItem | null {
-  let status = statusRaw;
-  let similarityScore: number | undefined;
-  let hasOldFile: boolean;
-
-  if (statusRaw.length === 1) {
-    hasOldFile = !isCombined && (statusRaw === 'R' || statusRaw === 'C');
-  } else {
-    const digitsMatch = statusRaw.match(REGEX_TRAILING_DIGITS);
-    if (digitsMatch && digitsMatch[1]) {
-      const score = parseInt(digitsMatch[1], 10);
-      if (score >= 0 && score <= 100) similarityScore = score;
-      status = statusRaw.slice(0, -digitsMatch[1].length);
-    }
-    const statusLetters = status.length === 1 ? status : status.replace(REGEX_DIGITS_GLOBAL, '');
-    hasOldFile = !isCombined && statusLetters.length === 1 && (statusLetters === 'R' || statusLetters === 'C');
-  }
-
+  const { status, hasOldFile, similarityScore } = parseStatusMeta(statusRaw, isCombined);
   const oldFile = hasOldFile ? (readFilePart(filesBlock, cursor) || undefined) : undefined;
   const file = readFilePart(filesBlock, cursor);
   if (!file) return null;
@@ -189,7 +182,7 @@ function consumeFileStatusToken(
   rawFiles: RawFileItem[], countOnly: boolean,
 ): boolean {
   if (countOnly || rawFiles.length >= MAX_PARSED_FILES) {
-    if (statusConsumesOldFile(statusRaw, isCombined)) skipFilePart(filesBlock, cursor);
+    if (parseStatusMeta(statusRaw, isCombined).hasOldFile) skipFilePart(filesBlock, cursor);
     return skipFilePart(filesBlock, cursor);
   }
   const parsedFile = parseSingleFileStatus(statusRaw, filesBlock, cursor, isCombined);
@@ -241,15 +234,18 @@ function parseFilesBlock(
         break;
       }
       if (consumeFileStatusToken(statusRaw, isCombined, filesBlock, cursor, rawFiles, countOnly)) trueFileCount++;
-    } else if (inlineNumstats !== undefined && token.includes('\t')) {
-      parseNumstatLineIntoMap(token, readNumstatPart ??= () => readFilePart(filesBlock, cursor), inlineNumstats);
-    } else if (isValidFileStatus(token)) {
-      if (consumeFileStatusToken(token, false, filesBlock, cursor, rawFiles, countOnly)) trueFileCount++;
-    } else {
-      console.warn(`[lib-git-history] Warning: Desynced or invalid file status "${previewStatus(token)}" in commit ${sanitizeLogText(sha)}. Stopping file parsing for this commit.`);
-      break;
+      token = readFilePart(filesBlock, cursor); continue;
     }
-    token = readFilePart(filesBlock, cursor);
+    if (inlineNumstats !== undefined && token.includes('\t')) {
+      parseNumstatLineIntoMap(token, readNumstatPart ??= () => readFilePart(filesBlock, cursor), inlineNumstats);
+      token = readFilePart(filesBlock, cursor); continue;
+    }
+    if (isValidFileStatus(token)) {
+      if (consumeFileStatusToken(token, false, filesBlock, cursor, rawFiles, countOnly)) trueFileCount++;
+      token = readFilePart(filesBlock, cursor); continue;
+    }
+    console.warn(`[lib-git-history] Warning: Desynced or invalid file status "${previewStatus(token)}" in commit ${sanitizeLogText(sha)}. Stopping file parsing for this commit.`);
+    break;
   }
   return { rawFiles, trueFileCount, ...(inlineNumstats ? { inlineNumstats } : {}) };
 }
@@ -293,7 +289,12 @@ function applyIssueTrackerUrls(issuesMap: Map<string, string | null>, tracker: s
     const finalIssue = expandIssueTrackerUrl(issue, tracker);
     if (finalIssue !== issue) {
       issuesMap.delete(issue);
-      if (finalIssue) issuesMap.set(finalIssue, action);
+      if (finalIssue) {
+        const existingAction = issuesMap.get(finalIssue);
+        if (existingAction === undefined || (existingAction === null && action !== null)) {
+          issuesMap.set(finalIssue, action);
+        }
+      }
     }
   }
 }
@@ -402,7 +403,7 @@ export function parseGitRecord(
     return skipWithTags(sha, rawRefs, onSkippedTags);
   }
 
-  const rawBody = bodyEndIdx === 10 ? (parts[9] ?? '') : parts.slice(9, bodyEndIdx).join(FIELD_SEPARATOR);
+  const rawBody = parts[9] ?? '';
   const initialBody = normalizeBody(rawBody);
   const exactTrailerBlock = (parts[bodyEndIdx] ?? '').trim();
   const strippedBody = stripExactTrailerBlock(initialBody, exactTrailerBlock);
@@ -431,7 +432,8 @@ export function parseGitRecord(
   const isRevert = ((subject.charCodeAt(0) | 32) === 114 && REGEX_REVERT_SUBJECT.test(subject)) || Boolean(revertMatch);
   const revertedCommit = revertMatch ? revertMatch[1] : undefined;
 
-  const issuesMap = extractCommitIssues(subject, strippedBody, args);
+  // [INVARIANT]: Scan initialBody (pre-trailer-strip) so issue refs inside commit trailers are still extracted into associatedIssues.
+  const issuesMap = extractCommitIssues(subject, initialBody, args);
   const omitBody = omitFiles || (args.stats && !args.cache) || omitBodyOverride;
   const body = omitBody || !strippedBody ? '' : flattenString(strippedBody);
   const flatSubject = flattenString(subject);

@@ -2,17 +2,12 @@ import { constants as fsConstants, promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { logger } from '../utils/logger.js'
+import { getErrnoCode as readErrCode } from '../utils/type-guards.js'
 
 export const MAX_METRICS_SNAPSHOT_BYTES = 10 * 1024 * 1024
 export const DEFAULT_STALE_TMP_AGE_MS = 5 * 60 * 1000
 const WINDOWS_RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
 const MAX_RENAME_RETRIES = 3
-
-function readErrCode(error: unknown): string | undefined {
-    return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
-        ? error.code
-        : undefined
-}
 
 function escapeRegexLiteral(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -29,14 +24,18 @@ function delayUnref(ms: number): Promise<void> {
     })
 }
 
-async function assertSafeMetricsTarget(filePath: string, allowMissing: boolean): Promise<void> {
+async function assertSafeMetricsTarget(
+    filePath: string,
+    allowMissing: boolean
+): Promise<{ dev: bigint; ino: bigint } | undefined> {
     try {
-        const info = await fs.lstat(filePath)
+        const info = await fs.lstat(filePath, { bigint: true })
         if (info.isSymbolicLink() || !info.isFile()) {
             throw new Error(`Refusing to access symlink or non-regular metrics file: ${filePath}`)
         }
+        return { dev: info.dev, ino: info.ino }
     } catch (err: unknown) {
-        if (allowMissing && readErrCode(err) === 'ENOENT') return
+        if (allowMissing && readErrCode(err) === 'ENOENT') return undefined
         throw err
     }
 }
@@ -69,6 +68,7 @@ export async function cleanupStaleMetricsTempFiles(
     maxAgeMs = DEFAULT_STALE_TMP_AGE_MS,
     nowMs = Date.now()
 ): Promise<number> {
+    if (filePath.trim() === '') return 0
     const dir = dirname(filePath)
     const pattern = buildMetricsTempFilePattern(basename(filePath))
     let entries: string[]
@@ -112,16 +112,32 @@ export async function cleanupStaleMetricsTempFiles(
 
 /** Atomically writes metrics state to `filePath` with `0o600` permissions and symlink protection. */
 export async function writeMetricsSnapshotFile(filePath: string, state: string): Promise<void> {
+    if (filePath.trim() === '') {
+        throw new Error('Metrics snapshot filePath must be a non-empty path')
+    }
     await assertSafeMetricsTarget(filePath, true)
     const tmpPath = `${filePath}.${String(process.pid)}.${String(Date.now())}.${randomUUID().slice(0, 8)}.tmp`
     let attemptedTempWrite = false
     try {
         await fs.mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
+        const fh = await fs.open(
+            tmpPath,
+            fsConstants.O_WRONLY |
+                fsConstants.O_CREAT |
+                fsConstants.O_EXCL |
+                (fsConstants.O_NOFOLLOW ?? 0),
+            0o600
+        )
         attemptedTempWrite = true
-        await fs.writeFile(tmpPath, state, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-        if (process.platform !== 'win32') {
-            await fs.chmod(tmpPath, 0o600)
+        try {
+            await fh.writeFile(state, 'utf8')
+            if (process.platform !== 'win32') {
+                await fh.chmod(0o600)
+            }
+        } finally {
+            await fh.close()
         }
+        await assertSafeMetricsTarget(filePath, true)
         await renameMetricsTempFile(tmpPath, filePath)
     } catch (error) {
         if (attemptedTempWrite) {
@@ -136,12 +152,20 @@ export async function writeMetricsSnapshotFile(filePath: string, state: string):
     }
 }
 
-/** Reads a metrics snapshot without following symlinks, sweeping stale temp files and enforcing a 10 MB cap. */
+/**
+ * Reads a metrics snapshot without following symlinks and enforces a 10 MB cap.
+ * [SIDE-EFFECT] Sweeps stale `.tmp` files on read.
+ * [INVARIANT] On Win32 (`O_NOFOLLOW === 0`), compares `lstat` pre-stat `dev`/`ino` against `fstat` post-open to guard against TOCTOU swaps.
+ */
 export async function readMetricsSnapshotFile(filePath: string): Promise<string | undefined> {
+    if (filePath.trim() === '') {
+        throw new Error('Metrics snapshot filePath must be a non-empty path')
+    }
     await cleanupStaleMetricsTempFiles(filePath)
-    if (fsConstants.O_NOFOLLOW === undefined) {
+    let preStat: { dev: bigint; ino: bigint } | undefined
+    if ((fsConstants.O_NOFOLLOW ?? 0) === 0) {
         try {
-            await assertSafeMetricsTarget(filePath, false)
+            preStat = await assertSafeMetricsTarget(filePath, false)
         } catch (err: unknown) {
             if (readErrCode(err) === 'ENOENT') return undefined
             throw err
@@ -149,11 +173,14 @@ export async function readMetricsSnapshotFile(filePath: string): Promise<string 
     }
     let handle: fs.FileHandle
     try {
-        handle = await fs.open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
+        handle = await fs.open(
+            filePath,
+            fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)
+        )
     } catch (err: unknown) {
         const code = readErrCode(err)
         if (code === 'ENOENT') return undefined
-        if (code === 'ELOOP') {
+        if (code === 'ELOOP' || code === 'ENXIO') {
             throw new Error(`Refusing to load symlink or non-regular metrics file: ${filePath}`, {
                 cause: err,
             })
@@ -161,9 +188,12 @@ export async function readMetricsSnapshotFile(filePath: string): Promise<string 
         throw err
     }
     try {
-        const stat = await handle.stat()
+        const stat = await handle.stat({ bigint: true })
         if (!stat.isFile()) {
             throw new Error(`Refusing to load non-regular metrics file: ${filePath}`)
+        }
+        if (preStat !== undefined && (preStat.dev !== stat.dev || preStat.ino !== stat.ino)) {
+            throw new Error(`Refusing to load metrics file replaced during open: ${filePath}`)
         }
         if (stat.size > MAX_METRICS_SNAPSHOT_BYTES) {
             throw new Error(
@@ -187,6 +217,11 @@ export async function readMetricsSnapshotFile(filePath: string): Promise<string 
         }
         return Buffer.concat(chunks, totalBytes).toString('utf8')
     } finally {
-        await handle.close().catch(() => undefined)
+        await handle.close().catch((err: unknown) => {
+            logger.debug('Failed to close metrics snapshot handle', {
+                module: 'Metrics',
+                error: err instanceof Error ? err.message : String(err),
+            })
+        })
     }
 }

@@ -2,18 +2,18 @@
  * Repo Map — Shared Containment Predicates, Secret Exclusions & Code-Map Parser
  *
  * [BOUNDARY] Shared containment predicates, secret-filename exclusions, and code-map
- * content parser used by `async-scanner.ts` and briefing helpers.
+ * content parser used by `async-scanner.ts`, `file-reader.ts`, `git-files.ts`,
+ * `query-options.ts`, and briefing helpers.
  */
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
+import { isWinReservedDeviceName } from '../../../utils/path-safety.js'
 import type { CodeMapSummary } from './types.js'
 
 const DISALLOWED_SUBPATH_CHAR_RE = /\p{Cc}|[^\S ]/u
 const WIN_DRIVE_RE = /^[A-Za-z]:/
-const WIN_RESERVED_DEVICE_RE =
-    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
 
 export const NAME_COLLATOR = new Intl.Collator('en')
 
@@ -65,6 +65,8 @@ const SECRET_EXACT_NAMES = new Set([
     'memory-journal.config.json',
     'memory-journal-config.json',
     'credentials.json',
+    'oauth_creds.json',
+    'google_accounts.json',
     '.npmrc',
     '.netrc',
     '.pypirc',
@@ -78,11 +80,11 @@ const SECRET_EXACT_NAMES = new Set([
     'id_dsa',
 ])
 
-const SAFE_ENV_TEMPLATE_RE = /^\.(?:env|dev\.vars)\.(?:example|sample|template)$/
+const SAFE_ENV_TEMPLATE_RE = /^(?:\.(?:env|dev\.vars)|secrets\.env)\.(?:example|sample|template)$/
 const SAFE_SECRET_CONFIG_TEMPLATE_RE =
-    /^(?:mcp_config|cursor-mcp|memory-journal[.-]config)[._-](?:example|sample|template)\.json$/
-const SECRET_CONFIG_JSON_RE =
-    /^(?:mcp_config|cursor-mcp|memory-journal[.-]config)(?:[._-][^/\\]+)?\.json$/
+    /^(?:(?:mcp_config|cursor-mcp)[._-](?:example|sample|template)\.json|memory-journal[.-]config[._-](?:example|sample|template)\.(?:json|ya?ml))$/
+const SECRET_CONFIG_FILE_RE =
+    /^(?:(?:mcp_config|cursor-mcp)(?:[._-][^/\\]+)?\.json|memory-journal[.-]config(?:[._-][^/\\]+)?\.(?:json|ya?ml))$/
 const SECRET_EXT_RE = /\.(?:pem|key|p12|pfx|jks|keystore|tfvars)$/
 const SECRET_KEY_PREFIX_RE = /^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)\./
 const CODE_MAP_UPDATED_RE = /Last updated:[ \t]*([^ \t\r\n][^\r\n]*)?/i
@@ -170,8 +172,8 @@ export function isSecretFileName(fileName: string): boolean {
     if (SAFE_SECRET_CONFIG_TEMPLATE_RE.test(lower)) return false
     if (SECRET_EXACT_NAMES.has(lower)) return true
     if (lower.startsWith('.env.') || lower.startsWith('.dev.vars.')) return true
-    if (lower.endsWith('.secrets.env')) return true
-    if (SECRET_CONFIG_JSON_RE.test(lower)) return true
+    if (lower.startsWith('secrets.env.') || lower.endsWith('.secrets.env')) return true
+    if (SECRET_CONFIG_FILE_RE.test(lower)) return true
     if (SECRET_EXT_RE.test(lower)) return true
     return SECRET_KEY_PREFIX_RE.test(lower)
 }
@@ -230,7 +232,7 @@ export function validateRelativeSegments(
                 error: 'Invalid path parameter: traversal or empty path segment rejected.',
             }
         }
-        if (/[. ]$/.test(seg) || WIN_RESERVED_DEVICE_RE.test(seg)) {
+        if (/[. ]$/.test(seg) || isWinReservedDeviceName(seg)) {
             return {
                 kind: 'error',
                 error: 'Invalid path parameter: reserved device name or trailing dot/space segment rejected.',
@@ -298,6 +300,7 @@ export function parseCodeMapSummaryContent(relPath: string, content: string): Co
         const heading = (match[1] ?? '').trim()
         if (heading !== '' && sections.length < 6) {
             sections.push(heading)
+            if (sections.length >= 6) break
         }
     }
     return { relPath, lastUpdated, sections }

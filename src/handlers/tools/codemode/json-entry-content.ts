@@ -58,7 +58,7 @@ export function collectEntryContent(
 
     let finalContent = contentSections.filter(Boolean).join('\n\n')
     if (!isUpdate && finalContent === '' && (signals.hasTask || signals.hasTitle)) {
-        finalContent = String(target['task'] ?? target['title'])
+        finalContent = String(signals.hasTask ? target['task'] : target['title'])
     }
     return finalContent
 }
@@ -117,6 +117,7 @@ export function collectAutoContext(target: Record<string, unknown>): Record<stri
     return autoContext
 }
 
+// [INVARIANT] `isUpdate` enables null clearing only for project_number/session_id/significance_type/auto_context; hasUseTestDbFlag fails closed on conflicts.
 export function copyOptionalEntryFields(
     target: Record<string, unknown>,
     entryParams: Record<string, unknown>,
@@ -128,17 +129,17 @@ export function copyOptionalEntryFields(
     const projNum = readProjectNumber(target)
     if (projNum !== undefined) entryParams['project_number'] = projNum
     else if (isUpdate && firstDefinedAlias(target, undefined, PROJECT_NUMBER_KEYS) === null) entryParams['project_number'] = null
-    for (const [outKey, aliases, nonBlank, nullableOnUpdate] of [
-        ['target_workspace_id', ['target_workspace_id', 'targetWorkspaceId'], true, false],
-        ['session_id', ['session_id', 'sessionId'], false, true],
-        ['validation_status', ['validation_status', 'validationStatus'], false, false],
-        ['significance_type', ['significance_type', 'significanceType'], false, true],
+    for (const [outKey, aliases, nullableOnUpdate] of [
+        ['target_workspace_id', ['target_workspace_id', 'targetWorkspaceId'], false],
+        ['session_id', ['session_id', 'sessionId'], true],
+        ['validation_status', ['validation_status', 'validationStatus'], false],
+        ['significance_type', ['significance_type', 'significanceType'], true],
     ] as const) {
         const raw = firstDefinedAlias(target, fallback, aliases)
         if (raw === null && isUpdate && nullableOnUpdate) {
             entryParams[outKey] = null
-        } else if (typeof raw === 'string' && (!nonBlank || raw.trim() !== '')) {
-            entryParams[outKey] = nonBlank ? raw.trim() : raw
+        } else if (typeof raw === 'string') {
+            entryParams[outKey] = raw
         }
     }
     for (const [outKey, aliases] of [
@@ -146,7 +147,7 @@ export function copyOptionalEntryFields(
         ['trust_score', ['trust_score', 'trustScore', 'trust']],
     ] as const) {
         const raw = firstDefinedAlias(target, fallback, aliases)
-        if (typeof raw === 'number') entryParams[outKey] = raw
+        if (typeof raw === 'number' && Number.isFinite(raw)) entryParams[outKey] = raw
     }
     for (const [outKey, aliases] of [
         ['is_personal', ['is_personal', 'isPersonal']],

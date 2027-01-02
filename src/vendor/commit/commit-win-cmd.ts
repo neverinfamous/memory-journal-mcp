@@ -1,8 +1,15 @@
 // @ts-nocheck
+// [INTENT]: Windows executable/shim discovery helper preferring native .exe before .cmd/.bat batch shims that require cmd.exe escaping.
+// [BOUNDARY]: Rejects relative PATH/env directories via path.isAbsolute to prevent repo-local binary hijacking.
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 
 const CMD_META_RE = /[\s&|<>^()%!;,=\r\n]/;
+const UNSAFE_WIN_ARG_RE = /["\0\r\n]/;
+const TRAILING_BS_RE = /(\\+)$/;
+const EDGE_QUOTES_RE = /^"|"$/g;
+const WIN32_BIN_EXTS = ['.exe', '.cmd', '.bat'] as const;
+const JOURNAL_CLI_TIMEOUT_MS = 60_000;
 
 export function findGlobalStoreCli(findInNodeModules: (nmDir: string) => string | null): string | null {
   const appData = process.env['APPDATA'];
@@ -28,15 +35,22 @@ export function findGlobalStoreCli(findInNodeModules: (nmDir: string) => string 
 export function findPathEnvCli(findInNodeModules: (nmDir: string) => string | null): string | null {
   const rawPath = process.env['PATH'] ?? '';
   if (rawPath.length === 0) return null;
+  const seen = new Set<string>();
+  const probe = (nmDir: string): string | null => {
+    const key = process.platform === 'win32' ? nmDir.toLowerCase() : nmDir;
+    if (seen.has(key)) return null;
+    seen.add(key);
+    return findInNodeModules(nmDir);
+  };
   for (const rawDir of rawPath.split(path.delimiter)) {
-    const dir = rawDir.trim().replace(/^"|"$/g, '');
+    const dir = rawDir.trim().replace(EDGE_QUOTES_RE, '');
     if (dir.length === 0 || !path.isAbsolute(dir)) continue;
     const parent = path.dirname(dir);
-    const direct = findInNodeModules(path.join(dir, 'node_modules'));
+    const direct = probe(path.join(dir, 'node_modules'));
     if (direct !== null) return direct;
-    const parentMod = findInNodeModules(path.join(parent, 'node_modules'));
+    const parentMod = probe(path.join(parent, 'node_modules'));
     if (parentMod !== null) return parentMod;
-    const libMod = findInNodeModules(path.join(parent, 'lib', 'node_modules'));
+    const libMod = probe(path.join(parent, 'lib', 'node_modules'));
     if (libMod !== null) return libMod;
   }
   return null;
@@ -46,12 +60,14 @@ export function findWin32PathBinary(isRegularFile: (filePath: string) => boolean
   if (process.platform !== 'win32') return null;
   const rawPath = process.env['PATH'] ?? '';
   if (rawPath.length === 0) return null;
-  const dirs = rawPath
-    .split(path.delimiter)
-    .map((d) => d.trim().replace(/^"|"$/g, ''))
-    .filter((d) => d.length > 0 && path.isAbsolute(d));
-  for (const dir of dirs) {
-    for (const ext of ['.exe', '.cmd', '.bat']) {
+  const seen = new Set<string>();
+  for (const rawDir of rawPath.split(path.delimiter)) {
+    const dir = rawDir.trim().replace(EDGE_QUOTES_RE, '');
+    if (dir.length === 0 || !path.isAbsolute(dir)) continue;
+    const key = dir.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const ext of WIN32_BIN_EXTS) {
       const candidate = path.join(dir, `memory-journal-mcp${ext}`);
       if (isRegularFile(candidate)) return candidate;
     }
@@ -67,26 +83,37 @@ function escapeCmdPercent(cmdLine: string, inQuotes: boolean): string {
 }
 
 // [INVARIANT]: cmd.exe expands %VAR% even inside quotes (escapeCmdPercent splits quotes + doubles trailing CRT backslashes), and /s /c strips the outer "..." wrapper.
+// [INVARIANT]: Every character in [&|<>^();!] is included in CMD_META_RE, so unquoted tokens cannot contain cmd metacharacters.
 export function buildWinCmdExeLine(command: string, cliArgs: readonly string[]): string {
   const tokens = [command, ...cliArgs];
   for (const raw of tokens) {
-    if (raw.includes('"') || raw.includes('\0') || raw.includes('\r') || raw.includes('\n')) {
+    if (UNSAFE_WIN_ARG_RE.test(raw)) {
       throw new Error('Unsafe quote or control character in Windows CLI argument.');
     }
   }
   const crtJoined = tokens.map((raw) => {
     if (raw.length === 0) return '""';
     if (!CMD_META_RE.test(raw)) return raw;
-    return `"${raw.replace(/(\\+)$/, '$1$1')}"`;
+    return `"${raw.replace(TRAILING_BS_RE, '$1$1')}"`;
   }).join(' ');
+  if (!crtJoined.includes('%')) {
+    return `"${crtJoined}"`;
+  }
   let cmdLine = '';
   let inQuotes = false;
+  let spanStart = 0;
   for (let i = 0; i < crtJoined.length; i++) {
-    const ch = crtJoined[i] ?? '';
-    if (ch === '"') { inQuotes = !inQuotes; cmdLine += ch; }
-    else if (ch === '%') { cmdLine = escapeCmdPercent(cmdLine, inQuotes); }
-    else if (!inQuotes && /[&|<>^();!]/.test(ch)) { cmdLine += `^${ch}`; }
-    else { cmdLine += ch; }
+    const ch = crtJoined[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === '%') {
+      cmdLine += crtJoined.slice(spanStart, i);
+      cmdLine = escapeCmdPercent(cmdLine, inQuotes);
+      spanStart = i + 1;
+    }
+  }
+  if (spanStart < crtJoined.length) {
+    cmdLine += crtJoined.slice(spanStart);
   }
   return `"${cmdLine}"`;
 }
@@ -107,20 +134,50 @@ export function spawnJournalCliSubprocess(
     ...(dryRunLinks === true ? ['--dry-run-links'] : []),
   ];
   let childEnv: NodeJS.ProcessEnv = process.env;
-  // [BOUNDARY]: Delete PROJECT_REGISTRY so explicit MEMORY_JOURNAL_CONFIG wins; route .cmd/.bat via cmd.exe /d /v:off /s /c + windowsVerbatimArguments (no shell: true or AutoRun/!VAR!).
+  // [BOUNDARY]: Delete PROJECT_REGISTRY (case-insensitively on win32) so explicit MEMORY_JOURNAL_CONFIG wins; route .cmd/.bat via cmd.exe /d /v:off /s /c + windowsVerbatimArguments (no shell: true or AutoRun/!VAR!).
   if (effectiveConfig !== undefined) {
-    childEnv = { ...process.env, MEMORY_JOURNAL_CONFIG: effectiveConfig };
-    delete childEnv['PROJECT_REGISTRY'];
+    childEnv = { ...process.env };
+    if (process.platform === 'win32') {
+      for (const key of Object.keys(childEnv)) {
+        if (/^(?:PROJECT_REGISTRY|MEMORY_JOURNAL_CONFIG)$/i.test(key)) {
+          delete childEnv[key];
+        }
+      }
+    } else {
+      delete childEnv['PROJECT_REGISTRY'];
+    }
+    childEnv['MEMORY_JOURNAL_CONFIG'] = effectiveConfig;
   }
   if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(resolvedCli.command)) {
     const rawComSpec = process.env['ComSpec']?.trim();
-    const cmdExe = rawComSpec !== undefined && rawComSpec.length > 0 ? rawComSpec : 'cmd.exe';
+    const rawSystemRoot = process.env['SystemRoot']?.trim();
+    let cmdExe: string;
+    if (rawComSpec !== undefined && path.isAbsolute(rawComSpec)) {
+      cmdExe = rawComSpec;
+    } else if (rawSystemRoot !== undefined && path.isAbsolute(rawSystemRoot)) {
+      cmdExe = path.join(rawSystemRoot, 'System32', 'cmd.exe');
+    } else {
+      throw new Error('Cannot spawn Windows batch runner: neither ComSpec nor SystemRoot is an absolute path.');
+    }
     const res = spawnSync(cmdExe, ['/d', '/v:off', '/s', '/c', buildWinCmdExeLine(resolvedCli.command, cliArgs)], {
-      stdio: 'inherit', shell: false, windowsVerbatimArguments: true, windowsHide: true, cwd, env: childEnv,
+      stdio: ['ignore', 'inherit', 'inherit'],
+      shell: false,
+      windowsVerbatimArguments: true,
+      windowsHide: true,
+      timeout: JOURNAL_CLI_TIMEOUT_MS,
+      cwd,
+      env: childEnv,
     });
     if (res.error !== undefined) throw res.error;
     if (res.status !== 0) throw new Error(`Windows batch runner exited with status ${String(res.status)}`);
     return;
   }
-  execFileSync(resolvedCli.command, cliArgs, { stdio: 'inherit', shell: false, windowsHide: true, cwd, env: childEnv });
+  execFileSync(resolvedCli.command, cliArgs, {
+    stdio: ['ignore', 'inherit', 'inherit'],
+    shell: false,
+    windowsHide: true,
+    timeout: JOURNAL_CLI_TIMEOUT_MS,
+    cwd,
+    env: childEnv,
+  });
 }

@@ -52,7 +52,7 @@ export interface AuthMiddlewareConfig {
  * Supports:
  * - Exact matches: '/health' matches '/health'
  * - Wildcard suffix: '/api/*' matches '/api/users', '/api/posts/1'
- * - Exact OAuth discovery and JWKS `/.well-known/*` paths are always public
+ * - Exact OAuth/JWKS discovery paths and `/.well-known/oauth-protected-resource/*` (RFC 9728) are always public
  */
 function isPublicPath(path: string, publicPaths: string[]): boolean {
     if (
@@ -138,7 +138,7 @@ async function handleAuthRequest(
     const authReq: AuthRequest = req
     authReq.requestId = crypto.randomUUID()
 
-    // [BOUNDARY]: Non-GET/HEAD requests never bypass auth on publicPaths (prevents unauthenticated mutations on wildcard prefixes).
+    // [BOUNDARY] Non-GET/HEAD requests never bypass auth on publicPaths (prevents unauthenticated mutations on wildcard prefixes).
     if ((req.method === 'GET' || req.method === 'HEAD') && isPublicPath(req.path, publicPaths)) {
         if (logger.isLevelEnabled('debug')) {
             logger.debug(`Public path accessed: ${req.path}`, {
@@ -183,10 +183,10 @@ async function handleAuthRequest(
  * Create the main authentication middleware
  *
  * This middleware:
- * 1. Skips authentication for GET/HEAD requests to exact OAuth/JWKS discovery endpoints and configured publicPaths
+ * 1. Skips authentication for GET/HEAD requests to OAuth/JWKS discovery endpoints (including `/.well-known/oauth-protected-resource/*`) and configured publicPaths
  * 2. Extracts Bearer token from Authorization header
  * 3. Validates the token using the TokenValidator
- * 4. Attaches validated claims to req.auth
+ * 4. Attaches `AuthInfo` to `req.auth` (raw claims and token go to `req.tokenClaims` and `req.accessToken`)
  * 5. Returns 401 with WWW-Authenticate header on failure
  */
 export function createAuthMiddleware(config: AuthMiddlewareConfig): RequestHandler {
@@ -299,8 +299,8 @@ export function requireToolScope(toolName: string): RequestHandler {
             return
         }
 
-        // Use scope hierarchy for tool access check
         const requiredScope = getRequiredScope(toolName)
+        // Use scope hierarchy for tool access check
         const hasAccess = checkScope(authReq.auth.scopes, requiredScope)
 
         if (!hasAccess) {
@@ -345,7 +345,8 @@ export function oauthErrorHandler(
 
         res.json({
             error: error.code,
-            error_description: error.message,
+            error_description:
+                error.httpStatus >= 500 ? 'Internal authentication error' : error.message,
         })
         return
     }

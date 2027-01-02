@@ -2,7 +2,8 @@ import { constants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { convertFile, type ParsedFile } from '../../markdown/index.js'
-import { assertSafeChildFileAsync, assertSafeDirectoryPathAsync } from '../../utils/security-utils.js'
+import { assertSafeDirectoryPathAsync } from '../../utils/security-utils.js'
+import { formatCliError } from './cli-output.js'
 
 const MAX_IMPORT_FILE_SIZE_BYTES = 5 * 1024 * 1024
 const MAX_DIRECTORY_SCAN_ENTRIES = 10_000
@@ -14,27 +15,32 @@ type ExternalImportFormat = 'notion' | 'obsidian' | 'logseq'
 
 async function readBoundedHandleUtf8(
     handle: fs.FileHandle,
-    maxBytes: number
+    maxBytes: number,
+    initialSizeHint: number
 ): Promise<string> {
-    const chunkBuf = Buffer.allocUnsafe(Math.min(65_536, maxBytes + 1))
-    const chunks: Buffer[] = []
+    let buf = Buffer.allocUnsafe(Math.min(Math.max(initialSizeHint + 1, 1024), maxBytes + 1))
     let totalRead = 0
     const readNext = async (): Promise<void> => {
-        const remaining = maxBytes + 1 - totalRead
-        const toRead = Math.min(chunkBuf.length, remaining)
-        const { bytesRead } = await handle.read(chunkBuf, 0, toRead, null)
+        const remaining = buf.length - totalRead
+        const { bytesRead } = await handle.read(buf, totalRead, remaining, null)
         if (bytesRead === 0) return
-        totalRead += bytesRead
-        if (totalRead > maxBytes) {
+        const nextTotal = totalRead + bytesRead
+        if (nextTotal > maxBytes) {
             throw new Error(
                 `File exceeds maximum allowed import size (${String(maxBytes)} bytes)`
             )
         }
-        chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)))
+        if (nextTotal === buf.length) {
+            const grownLen = Math.min(buf.length * 2, maxBytes + 1)
+            const nextBuf = Buffer.allocUnsafe(grownLen)
+            buf.copy(nextBuf, 0, 0, nextTotal)
+            buf = nextBuf
+        }
+        totalRead = nextTotal
         await readNext()
     }
     await readNext()
-    return Buffer.concat(chunks, totalRead).toString('utf-8').replace(/^\uFEFF/, '')
+    return buf.subarray(0, totalRead).toString('utf-8').replace(/^\uFEFF/, '')
 }
 
 async function readSingleExternalFile(
@@ -44,19 +50,46 @@ async function readSingleExternalFile(
 ): Promise<{ ok: true; file: ParsedFile | null } | { ok: false; error: string }> {
     let handle
     try {
-        const filepath = path.join(resolvedDir, filename)
-        await assertSafeChildFileAsync(resolvedDir, filename, filepath)
-        handle = await fs.open(filepath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-        const stats = await handle.stat()
+        if (
+            filename === '' ||
+            filename === '.' ||
+            filename === '..' ||
+            filename.includes('\0') ||
+            filename.includes('/') ||
+            filename.includes('\\')
+        ) {
+            throw new Error(`Unsafe import filename: ${filename}`)
+        }
+        const filepath = path.resolve(resolvedDir, filename)
+        const rel = path.relative(resolvedDir, filepath)
+        if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+            throw new Error(`Import file escapes source directory: ${filename}`)
+        }
+        handle = await fs.open(
+            filepath,
+            constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+        )
+        const stats = await handle.stat({ bigint: true })
         if (!stats.isFile()) {
             throw new Error(`Refusing to import non-regular file: ${filename}`)
         }
-        if (stats.size > MAX_IMPORT_FILE_SIZE_BYTES) {
+        const postLstat = await fs.lstat(filepath, { bigint: true })
+        if (postLstat.isSymbolicLink() || !postLstat.isFile()) {
+            throw new Error(`Refusing to import symlink or non-regular file: ${filename}`)
+        }
+        if (postLstat.dev !== stats.dev || postLstat.ino !== stats.ino) {
+            throw new Error(`File changed during open; aborting import: ${filename}`)
+        }
+        if (stats.size > BigInt(MAX_IMPORT_FILE_SIZE_BYTES)) {
             throw new Error(
                 `File exceeds maximum allowed import size (${String(MAX_IMPORT_FILE_SIZE_BYTES)} bytes)`
             )
         }
-        const content = await readBoundedHandleUtf8(handle, MAX_IMPORT_FILE_SIZE_BYTES)
+        const content = await readBoundedHandleUtf8(
+            handle,
+            MAX_IMPORT_FILE_SIZE_BYTES,
+            Number(stats.size)
+        )
         const converted = convertFile(content, filename, format)
         if (!converted.body.trim()) return { ok: true, file: null }
         return {
@@ -70,7 +103,7 @@ async function readSingleExternalFile(
     } catch (err) {
         return {
             ok: false,
-            error: err instanceof Error ? err.message : String(err),
+            error: formatCliError(err),
         }
     } finally {
         if (handle) await Promise.resolve(handle.close()).catch(() => undefined)
@@ -84,7 +117,8 @@ async function readSingleExternalFile(
 export async function collectExternalMarkdownFiles(
     resolvedDir: string,
     format: ExternalImportFormat,
-    limit = DEFAULT_EXTERNAL_IMPORT_LIMIT
+    limit = DEFAULT_EXTERNAL_IMPORT_LIMIT,
+    configuredAllowedRoots?: readonly string[]
 ): Promise<{ parsedFiles: ParsedFile[]; errors: { file: string; error: string }[] }> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_DIRECTORY_SCAN_ENTRIES) {
         throw new Error(
@@ -92,7 +126,10 @@ export async function collectExternalMarkdownFiles(
         )
     }
     const pinnedDir = await fs.realpath(resolvedDir)
-    const allowedRoots = [pinnedDir]
+    const allowedRoots =
+        configuredAllowedRoots !== undefined && configuredAllowedRoots.length > 0
+            ? [...configuredAllowedRoots]
+            : [pinnedDir]
     await assertSafeDirectoryPathAsync(pinnedDir, allowedRoots)
     const allMdFiles: string[] = []
     let scannedEntries = 0
@@ -122,6 +159,7 @@ export async function collectExternalMarkdownFiles(
 
     await batches.reduce<Promise<void>>(async (prev, batch) => {
         await prev
+        // [INVARIANT] Re-verify pinnedDir realpath before each read batch to defeat TOCTOU directory swaps during async import.
         if ((await fs.realpath(pinnedDir)) !== pinnedDir) {
             throw new Error('Source directory realpath changed during import scan.')
         }

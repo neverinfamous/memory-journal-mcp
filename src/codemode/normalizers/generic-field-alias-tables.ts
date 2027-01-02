@@ -4,7 +4,7 @@
 
 export const NUMERIC_ID_KEY_SET: ReadonlySet<string> = new Set([
     'entry_id', 'entryId', 'id', 'from_entry_id', 'fromEntryId', 'to_entry_id', 'toEntryId',
-    'project_number', 'projectNumber', 'project_id', 'projectId',
+    'project_number', 'projectNumber', 'project_id', 'projectId', 'target_project_number', 'targetProjectNumber',
     'issue_number', 'issueNumber', 'issue_id', 'issueId',
     'pr_number', 'prNumber', 'pr_id', 'prId', 'pull_number', 'pullNumber', 'pull_request_id', 'pullRequestId',
     'milestone_number', 'milestoneNumber', 'milestone_id', 'milestoneId', 'offset', 'limit', 'pass_count', 'passCount',

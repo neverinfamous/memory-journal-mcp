@@ -190,7 +190,7 @@ export const UpdateEntrySchemaMcp = z.preprocess(
             is_archived: z.boolean().optional(),
             expected_version: relaxedNumber().optional(),
             auto_context: z.string().nullable().optional(),
-            workspace_id: z.string().optional().describe(WORKSPACE_DESC),
+            workspace_id: z.string().max(255).optional().describe(WORKSPACE_DESC),
             target_workspace_id: z
                 .string()
                 .optional()
@@ -248,7 +248,7 @@ export const DeleteEntrySchema = z.preprocess(
             expected_version: z
                 .preprocess(coerceIntString, z.number().int().positive())
                 .optional()
-                .describe('REQUIRED for concurrency safety'),
+                .describe('Optional (recommended for optimistic concurrency safety)'),
             workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
@@ -274,10 +274,10 @@ export const DeleteEntrySchemaMcp = z.preprocess(
             expected_version: relaxedNumber()
                 .optional()
                 .describe(
-                    'REQUIRED for safe deletion to prevent optimistic concurrency gaps. Get this from get_entry_by_id.'
+                    'Optional (recommended for safe deletion to prevent optimistic concurrency gaps). Get this from get_entry_by_id.'
                 ),
             project_number: relaxedNumber().optional().describe('Project whose workspace owns the entry. Resolved with workspace_id.'),
-            workspace_id: z.string().optional().describe(WORKSPACE_DESC),
+            workspace_id: z.string().max(255).optional().describe(WORKSPACE_DESC),
         })
         .strict()
 )
@@ -303,7 +303,7 @@ export const BatchCreateEntriesSchemaMcp = z.preprocess(
             project_number: relaxedNumber()
                 .optional()
                 .describe('Numeric project ID applied to batch entries when omitted per item.'),
-            workspace_id: z.string().optional().describe(WORKSPACE_DESC),
+            workspace_id: z.string().max(255).optional().describe(WORKSPACE_DESC),
         })
         .strict()
 )
@@ -329,7 +329,7 @@ export const BatchUpdateEntriesSchemaMcp = z.preprocess(
             project_number: relaxedNumber()
                 .optional()
                 .describe('Numeric project ID applied to batch updates when omitted per item.'),
-            workspace_id: z.string().optional().describe(WORKSPACE_DESC),
+            workspace_id: z.string().max(255).optional().describe(WORKSPACE_DESC),
         })
         .strict()
 )
@@ -355,7 +355,7 @@ export const BatchDeleteEntriesSchemaMcp = z.preprocess(
             project_number: relaxedNumber()
                 .optional()
                 .describe('Optional project number for workspace resolution.'),
-            workspace_id: z.string().optional().describe(WORKSPACE_DESC),
+            workspace_id: z.string().max(255).optional().describe(WORKSPACE_DESC),
         })
         .strict()
 )

@@ -35,6 +35,7 @@ describe('Pass 20 prompt isolation fixes', () => {
         expect(names).toEqual([
             'adversarial-plan-review',
             'adversarial-audit-code-quality',
+            'adversarial-audit-comments',
             'adversarial-audit-security',
             'adversarial-audit-performance',
             'adversarial-audit-seo',

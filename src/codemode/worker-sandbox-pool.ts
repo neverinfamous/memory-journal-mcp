@@ -84,7 +84,7 @@ export class WorkerSandboxPool {
                 worker &&
                 !worker.isBusy &&
                 !this.reservedSandboxes.has(worker) &&
-                now - worker.createdAt > this.options.maxWorkerAgeMs
+                (now < worker.createdAt || now - worker.createdAt > this.options.maxWorkerAgeMs)
             ) {
                 worker.dispose()
                 this.pool.splice(i, 1)
@@ -92,16 +92,15 @@ export class WorkerSandboxPool {
         }
 
         const idleCandidates = this.pool
-            .map((w, idx) => ({ worker: w, idx }))
             .filter(
-                ({ worker }) =>
+                (worker) =>
                     !worker.isBusy &&
                     !this.reservedSandboxes.has(worker) &&
-                    now - worker.lastUsedAt > this.options.idleTimeoutMs
+                    (now < worker.lastUsedAt || now - worker.lastUsedAt > this.options.idleTimeoutMs)
             )
-            .sort((a, b) => a.worker.lastUsedAt - b.worker.lastUsedAt)
+            .sort((a, b) => a.lastUsedAt - b.lastUsedAt)
 
-        for (const { worker } of idleCandidates) {
+        for (const worker of idleCandidates) {
             if (this.pool.length <= this.options.minInstances) break
             worker.dispose()
             const poolIdx = this.pool.indexOf(worker)
@@ -124,6 +123,9 @@ export class WorkerSandboxPool {
                     return candidate
                 }
             }
+            // [INVARIANT] Fall back to an idle unreserved disposed slot (`worker === null`) so
+            // `WorkerSandbox.execute()` can lazily respawn it (`initWorker()` resets `createdAt`)
+            // instead of starving `maxInstances` capacity until the periodic `lifecycleSweep`.
             for (const candidate of this.pool) {
                 if (!candidate.isBusy && !this.reservedSandboxes.has(candidate)) {
                     return candidate

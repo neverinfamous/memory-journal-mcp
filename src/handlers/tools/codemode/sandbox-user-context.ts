@@ -8,6 +8,8 @@ import {
     resolveEffectiveProjectRegistry,
     sanitizeScopeConfigForNetwork,
 } from '../../../utils/workspace-resolver.js'
+import { deepFreezeProjectRegistry } from '../../../utils/project-registry-guards.js'
+import { isRegistryDeeplyFrozen } from '../../../utils/workspace-registry-match.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import {
     normalizeUserContextPayload,
@@ -87,6 +89,7 @@ const EGRESS_SANITIZED_REGISTRY_CACHE = new WeakMap<
     Record<string, ProjectRegistryEntry>
 >()
 
+// [INVARIANT] WeakMap cache is gated on isRegistryDeeplyFrozen and stores deep-frozen redacted copies so mutable registries cannot poison it.
 function getCachedEgressSanitizedRegistry(
     rawEffReg: Record<string, ProjectRegistryEntry>,
     runtime: NonNullable<ToolContext['config']>['runtime']
@@ -94,10 +97,10 @@ function getCachedEgressSanitizedRegistry(
     if (!shouldRedactNetworkProjectPaths(runtime)) {
         return rawEffReg
     }
-    if (Object.isFrozen(rawEffReg)) {
+    if (isRegistryDeeplyFrozen(rawEffReg)) {
         const cached = EGRESS_SANITIZED_REGISTRY_CACHE.get(rawEffReg)
         if (cached !== undefined) return cached
-        const sanitized = Object.freeze(sanitizeRegistryPathsForEgress(rawEffReg, runtime))
+        const sanitized = deepFreezeProjectRegistry(sanitizeRegistryPathsForEgress(rawEffReg, runtime))
         EGRESS_SANITIZED_REGISTRY_CACHE.set(rawEffReg, sanitized)
         return sanitized
     }
@@ -119,6 +122,7 @@ export function buildSandboxUserContext(
     requestedMaxResultSize: number | undefined
     pinnedWorkspace: string | undefined
     pinnedProject: number | undefined
+    rawProjectRegistry: Record<string, ProjectRegistryEntry> | undefined
     projectRegistry: Record<string, ProjectRegistryEntry> | undefined
 } {
     let userContext: Record<string, unknown>
@@ -183,6 +187,7 @@ export function buildSandboxUserContext(
         requestedMaxResultSize,
         pinnedWorkspace: pinnedWs,
         pinnedProject,
+        rawProjectRegistry: rawEffReg,
         projectRegistry: reg,
     }
 }

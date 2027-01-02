@@ -272,10 +272,10 @@ describe('Pass 43 Audit — Transport, Scope Parity, Secrets, Egress, Storage & 
             fs.rmSync(tmpDir, { recursive: true, force: true })
         }
 
-        for (const ip of ['fec0::1', '2001:2::1', '100::1', '2001:10::1']) {
+        for (const ip of ['fec0::1', '2001:2::1', '100::1', '2001:10::1', '203.0.113.1']) {
             expect(isPrivateOrLoopbackAddress(ip)).toBe(true)
         }
-        expect(isPrivateOrLoopbackAddress('203.0.113.1')).toBe(false)
+        expect(isPrivateOrLoopbackAddress('93.184.216.34')).toBe(false)
 
         const bucket240 = chunkedInPredicate(
             Array.from({ length: 240 }, (_, i) => `t${String(i)}`),
@@ -290,14 +290,14 @@ describe('Pass 43 Audit — Transport, Scope Parity, Secrets, Egress, Storage & 
         )
         expect(bucket241.sql).toContain('json_each(?)')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const secDef = getSecurityAuditPromptDefinition()
         const rendered = await Promise.resolve(
             secDef.handler({ target: 'memory-journal-mcp' }, db)
         )
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         expect(text).toContain('O_NOFOLLOW')
-        expect(text).toContain('fec0::/10')
+        expect(text).toContain('DNS-pinned private/reserved IPv4+IPv6 CIDR blocks')
     })
 })

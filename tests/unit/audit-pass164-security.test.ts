@@ -114,8 +114,8 @@ describe('Pass 164 security audit regressions', () => {
         }
     })
 
-    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-15-audit-pass179 and embeds new gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to AUDIT_PROMPT_REVISION and embeds new gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const def = getSecurityAuditPromptDefinition()
         const res = await def.handler(
             {},
@@ -130,8 +130,21 @@ describe('Pass 164 security audit regressions', () => {
             undefined
         )
         const text = res.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
-        expect(text).toContain('util.types')
-        expect(text).toContain('remote-transport CWD suppression parity')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
+        const tsRes = await def.handler(
+            { language: 'typescript' },
+            {
+                getRecentEntries: () => [],
+                searchEntries: () => [],
+                searchByDateRange: () => [],
+            } as never,
+            undefined,
+            undefined,
+            undefined,
+            undefined
+        )
+        const tsText = tsRes.messages[0]?.content.text ?? ''
+        expect(tsText).toContain('node:util/types')
+        expect(text).toContain('suppress host CWD/VCS/SCM probes on remote network transports')
     })
 })

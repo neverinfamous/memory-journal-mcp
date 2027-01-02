@@ -18,10 +18,14 @@ import {
 import { validateProjectRegistryObject } from '../server-options-parsers.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { isRecord } from '../../utils/type-guards.js'
-import { dumpConfigAndExit } from '../dump-config.js'
 import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 import {
+    assertRawCliPathBounds,
+    assertSyntacticallySafeCliPath,
+} from './cli-input-reader.js'
+import {
     assertValidCliProjectedFileScope,
+    handleLightweightDumpConfig,
     loadAndValidateProjectRegistry,
     parsePositiveCliProjectNumber,
     resolveProjectConfigPath,
@@ -34,28 +38,6 @@ function isJsonOutput(options: Record<string, unknown>, command: Command): boole
     if (options['json'] === false) return false
     const globals = command.optsWithGlobals<Record<string, unknown>>()
     return globals['json'] === true
-}
-
-function handleProjectDumpConfig(options: Record<string, unknown>, command: Command): void {
-    if (options['dumpConfig'] !== true) return
-    const { dumpConfigPayload, configErrors } = withIsolatedProjectConfigEnv(options, (cliConfigPath) => {
-        let resolver: ConfigResolver
-        const errors: string[] = []
-        try {
-            resolver = new ConfigResolver(command, options, cliConfigPath)
-        } catch (err) {
-            errors.push(err instanceof Error ? err.message : String(err))
-            resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
-        }
-        const { dumpConfigPayload: built } = buildServerOptions(resolver, options, command, errors)
-        return { dumpConfigPayload: built, configErrors: errors }
-    })
-    if (configErrors.length > 0) {
-        process.stderr.write('Startup Configuration Errors:\n')
-        configErrors.forEach((err) => process.stderr.write(` - ${formatCliError(err)}\n`))
-        process.exit(1)
-    }
-    dumpConfigAndExit(dumpConfigPayload)
 }
 
 function loadConfig(options?: Record<string, unknown>): Record<string, unknown> {
@@ -88,10 +70,9 @@ function runProjectSyncAction(label: string, fn: () => void): void {
 
 export function projectListAction(options: Record<string, unknown>, command: Command): void {
     runProjectSyncAction('Project list', () => {
-        handleProjectDumpConfig(options, command)
+        if (handleLightweightDumpConfig(options, command)) return
         const config = loadConfig(options)
-        const rawRegistry = config['projectRegistry']
-        const registry = isRecord(rawRegistry) ? rawRegistry : {}
+        const registry = loadAndValidateProjectRegistry(config)
 
         if (isJsonOutput(options, command)) {
             process.stdout.write(JSON.stringify(registry, null, 2) + '\n')
@@ -105,11 +86,11 @@ export function projectListAction(options: Record<string, unknown>, command: Com
 
         for (const [name, data] of Object.entries(registry)) {
             if (!isRecord(data)) continue
-            const projPath = typeof data['path'] === 'string' ? data['path'] : ''
+            const projPath = typeof data.path === 'string' ? data.path : ''
             const projNum =
-                typeof data['project_number'] === 'number' ? data['project_number'] : 'None'
+                typeof data.project_number === 'number' ? data.project_number : 'None'
             process.stdout.write(
-                `${stripAnsiAndControlChars(name)}: ${stripAnsiAndControlChars(projPath)} (Project Number: ${String(projNum)})\n`
+                `${stripAnsiAndControlChars(name, { preserveNewlines: false })}: ${stripAnsiAndControlChars(projPath, { preserveNewlines: false })} (Project Number: ${String(projNum)})\n`
             )
         }
     })
@@ -158,6 +139,28 @@ function isValidExplicitProjectName(name: string): boolean {
     return name !== '' && name.trim() !== '' && name === name.trim() && !isForbiddenProjectKey(name)
 }
 
+function resolveValidatedProjectPath(rawPath: unknown, missingMessage: string): string {
+    if (typeof rawPath !== 'string' || rawPath.trim() === '') {
+        process.stderr.write(missingMessage)
+        process.exit(1)
+    }
+    const trimmedPath = rawPath.trim()
+    try {
+        assertRawCliPathBounds(rawPath, '--path')
+        assertSyntacticallySafeCliPath(trimmedPath, '--path')
+    } catch (e) {
+        process.stderr.write(`Invalid project path: ${formatCliError(e)}\n`)
+        process.exit(1)
+    }
+    const absPath = path.resolve(process.cwd(), trimmedPath)
+    if (!isValidProjectPath(absPath)) {
+        process.stderr.write(`Invalid or unsafe project path: '${formatCliError(absPath)}'.\n`)
+        process.exit(1)
+    }
+    return absPath
+}
+
+// [INVARIANT] buildValidatedProjectServerOptions must run before saveConfig; mutates serverOptions/briefingConfig.projectRegistry in place for follow-up DB init.
 function validateAndRegisterProjectEntry(
     name: string,
     options: Record<string, unknown>,
@@ -167,17 +170,10 @@ function validateAndRegisterProjectEntry(
         process.stderr.write('Invalid project name.\n')
         process.exit(1)
     }
-    const rawPath = options['path']
-    if (typeof rawPath !== 'string' || rawPath.trim() === '') {
-        process.stderr.write('Project path is required (--path).\n')
-        process.exit(1)
-    }
-
-    const absPath = path.resolve(process.cwd(), rawPath)
-    if (!isValidProjectPath(absPath)) {
-        process.stderr.write(`Invalid or unsafe project path: '${formatCliError(absPath)}'.\n`)
-        process.exit(1)
-    }
+    const absPath = resolveValidatedProjectPath(
+        options['path'],
+        'Project path is required (--path).\n'
+    )
 
     const config = loadConfig(options)
     const registry = loadAndValidateProjectRegistry(config)
@@ -234,9 +230,9 @@ async function createProjectInitEntry(
             tags: ['project-initialization', 'setup'],
             workspaceId: name,
             projectNumber: effectiveProjNum,
-            trustScore: 1.0,
+            trustScore: 0.25,
             impactScore: 0.5,
-            validationStatus: 'passed',
+            validationStatus: 'none',
         })
 
         db.flushSave()
@@ -270,7 +266,7 @@ export async function projectCreateAction(
     options: Record<string, unknown>,
     command: Command
 ): Promise<void> {
-    handleProjectDumpConfig(options, command)
+    if (handleLightweightDumpConfig(options, command)) return
     const registered = validateAndRegisterProjectEntry(name, options, command)
     if (!registered) return
 
@@ -285,8 +281,13 @@ export async function projectCreateAction(
     if (options['skipInit'] === true || effectiveProjNum === undefined) {
         if (isJson) {
             process.stdout.write(
-                JSON.stringify({ status: 'success', name, path: absPath, initialized: false }) +
-                    '\n'
+                JSON.stringify({
+                    status: 'success',
+                    name,
+                    path: absPath,
+                    ...(effectiveProjNum !== undefined ? { project_number: effectiveProjNum } : {}),
+                    initialized: false,
+                }) + '\n'
             )
         } else {
             process.stdout.write(
@@ -309,29 +310,22 @@ function applyProjectUpdateFields(
 ): { targetName: string; modified: boolean } {
     let modified = false
     if (options['path'] != null) {
-        const rawPath = options['path']
-        if (typeof rawPath !== 'string' || rawPath.trim() === '') {
-            process.stderr.write('Invalid project path (--path must be a non-empty string).\n')
-            process.exit(1)
-        }
-        const absPath = path.resolve(process.cwd(), rawPath)
-        if (!isValidProjectPath(absPath)) {
-            process.stderr.write(`Invalid or unsafe project path: '${formatCliError(absPath)}'.\n`)
-            process.exit(1)
-        }
-        project.path = absPath
+        project.path = resolveValidatedProjectPath(
+            options['path'],
+            'Invalid project path (--path must be a non-empty string).\n'
+        )
         modified = true
     }
 
     const rawRename = options['rename']
     if (
         rawRename !== undefined &&
-        (typeof rawRename !== 'string' || !isValidExplicitProjectName(rawRename.trim()))
+        (typeof rawRename !== 'string' || !isValidExplicitProjectName(rawRename))
     ) {
         process.stderr.write('--rename requires a valid non-empty project name.\n')
         process.exit(1)
     }
-    const targetName = typeof rawRename === 'string' ? rawRename.trim() : name
+    const targetName = typeof rawRename === 'string' ? rawRename : name
     if (targetName !== name) {
         // [INVARIANT] Renaming must never silently overwrite another registered project.
         if (Object.hasOwn(registry, targetName)) {
@@ -366,7 +360,7 @@ function applyProjectUpdateFields(
 
 export function projectUpdateAction(name: string, options: Record<string, unknown>, command: Command): void {
     runProjectSyncAction('Project update', () => {
-        handleProjectDumpConfig(options, command)
+        if (handleLightweightDumpConfig(options, command)) return
         if (!isValidExplicitProjectName(name)) {
             process.stderr.write('Invalid project name.\n')
             process.exit(1)
@@ -430,7 +424,7 @@ export function projectUpdateAction(name: string, options: Record<string, unknow
 
 export function projectDeleteAction(name: string, options: Record<string, unknown>, command: Command): void {
     runProjectSyncAction('Project delete', () => {
-        handleProjectDumpConfig(options, command)
+        if (handleLightweightDumpConfig(options, command)) return
         if (!isValidExplicitProjectName(name)) {
             process.stderr.write('Project name is required.\n')
             process.exit(1)

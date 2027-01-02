@@ -7,6 +7,7 @@ import { ValidationError } from '../../../types/errors.js'
 import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import {
+    isDefaultWorkspaceName,
     isUntaintedBlankString,
     MAX_WORKSPACE_ID_LENGTH,
     pairStoredScope,
@@ -14,6 +15,7 @@ import {
 } from '../../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { sameWorkspaceScope } from '../../../utils/workspace-registry-match.js'
 import { lookupRegistryEntry } from './session-context.js'
 import {
@@ -23,6 +25,7 @@ import {
 import { checkSchemaAcceptsKey } from './dispatch-schema-introspection.js'
 import { autoPopulateGithubUrls } from './dispatch-github-urls.js'
 import { deepCamelToSnake } from './dispatch-key-normalizer.js'
+import { applyTargetWorkspaceScope } from './dispatch-target-scope.js'
 import { consumeFreshNormalizedRecord } from '../../../codemode/api/key-normalizer.js'
 
 export { checkSchemaAcceptsKey, deepCamelToSnake }
@@ -36,12 +39,12 @@ export interface DispatchParamContext {
     sessionId?: string | undefined
     rpcPinnedProject?: boolean | undefined
     deferSideEffects?: boolean | undefined
+    defaultOrg?: string | undefined
     effectiveRegistry?: NonNullable<ToolContext['config']>['projectRegistry']
+    agentHealingEnabled?: boolean | undefined
 }
 
-export function isDefaultWorkspaceName(value: unknown): boolean {
-    return typeof value === 'string' && value.trim().toLowerCase() === 'default'
-}
+export { isDefaultWorkspaceName }
 
 function invalidProjectNumberResult(raw: unknown): { errorResult: Record<string, unknown> } {
     return {
@@ -58,11 +61,13 @@ function invalidProjectNumberResult(raw: unknown): { errorResult: Record<string,
 function coerceProjectNumberField(
     obj: Record<string, unknown>,
     registry: NonNullable<ToolContext['config']>['projectRegistry'],
-    requirePositiveInt = false
+    requirePositiveInt = false,
+    agentHealingEnabled = true
 ): { errorResult: Record<string, unknown> } | undefined {
     const rawVal = obj['project_number']
     if (rawVal === undefined || rawVal === null) return undefined
     if (typeof rawVal === 'string') {
+        if (!agentHealingEnabled) return invalidProjectNumberResult(rawVal)
         const regEntry = lookupRegistryEntry(registry, rawVal)
         if (regEntry?.project_number !== undefined) {
             obj['project_number'] = regEntry.project_number
@@ -91,32 +96,47 @@ function coerceProjectNumberField(
     return undefined
 }
 
-function normalizeWorkspaceStringField(paramsObj: Record<string, unknown>): void {
-    for (const aliasKey of ['workspaceId', 'workspace'] as const) {
-        const aliasVal = paramsObj[aliasKey]
-        if (aliasVal === undefined) continue
-        const curWs = paramsObj['workspace_id']
-        const curBlank = isUntaintedBlankString(curWs)
-        const aliasBlank = isUntaintedBlankString(aliasVal)
-        const aliasTainted =
-            typeof aliasVal === 'string' &&
-            (aliasVal.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(aliasVal))
-        const aliasValidType =
-            typeof aliasVal === 'string' || (typeof aliasVal === 'number' && Number.isFinite(aliasVal))
-        if ((curWs === undefined || (curBlank && !aliasBlank)) && aliasValidType && !aliasTainted) {
-            paramsObj['workspace_id'] =
-                typeof aliasVal === 'number' ? String(aliasVal) : aliasVal
-            Reflect.deleteProperty(paramsObj, aliasKey)
-        } else if (
-            (curBlank && aliasBlank) ||
-            (aliasValidType && !aliasTainted && sameScopeFieldValue('workspace_id', curWs, aliasVal))
-        ) {
-            Reflect.deleteProperty(paramsObj, aliasKey)
+function coerceProjectNumberFieldStrict(
+    obj: Record<string, unknown>,
+    registry: NonNullable<ToolContext['config']>['projectRegistry'],
+    requirePositiveInt = false
+): { errorResult: Record<string, unknown> } | undefined {
+    return coerceProjectNumberField(obj, registry, requirePositiveInt, false)
+}
+
+function normalizeWorkspaceStringField(
+    paramsObj: Record<string, unknown>,
+    agentHealingEnabled: boolean
+): void {
+    if (agentHealingEnabled) {
+        for (const aliasKey of ['workspaceId', 'workspace'] as const) {
+            const aliasVal = paramsObj[aliasKey]
+            if (aliasVal === undefined) continue
+            const curWs = paramsObj['workspace_id']
+            const curBlank = isUntaintedBlankString(curWs)
+            const aliasBlank = isUntaintedBlankString(aliasVal)
+            const aliasTainted =
+                typeof aliasVal === 'string' &&
+                (aliasVal.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(aliasVal))
+            const aliasValidType =
+                typeof aliasVal === 'string' || (typeof aliasVal === 'number' && Number.isFinite(aliasVal))
+            if ((curWs === undefined || (curBlank && !aliasBlank)) && aliasValidType && !aliasTainted) {
+                paramsObj['workspace_id'] =
+                    typeof aliasVal === 'number' ? String(aliasVal) : aliasVal
+                Reflect.deleteProperty(paramsObj, aliasKey)
+            } else if (
+                (curBlank && aliasBlank) ||
+                (aliasValidType && !aliasTainted && sameScopeFieldValue('workspace_id', curWs, aliasVal))
+            ) {
+                Reflect.deleteProperty(paramsObj, aliasKey)
+            }
+        }
+        if (typeof paramsObj['workspace_id'] === 'number' && Number.isFinite(paramsObj['workspace_id'])) {
+            paramsObj['workspace_id'] = String(paramsObj['workspace_id'])
+            return
         }
     }
-    if (typeof paramsObj['workspace_id'] === 'number' && Number.isFinite(paramsObj['workspace_id'])) {
-        paramsObj['workspace_id'] = String(paramsObj['workspace_id'])
-    } else if (
+    if (
         typeof paramsObj['workspace_id'] === 'string' &&
         paramsObj['workspace_id'].length <= MAX_WORKSPACE_ID_LENGTH &&
         !PROJECT_KEY_CONTROL_CHAR_RE.test(paramsObj['workspace_id'])
@@ -128,6 +148,8 @@ function normalizeWorkspaceStringField(paramsObj: Record<string, unknown>): void
 interface RootScopeFlags {
     callerPassedProjectOnly: boolean
     hasCrossWorkspaceTarget: boolean
+    repoReg: ReturnType<typeof lookupRegistryEntry>
+    repoTargetsForeignProject: boolean
 }
 
 const SESSION_INHERITANCE_EXCLUDED_TOOLS = new Set([
@@ -143,11 +165,12 @@ const SESSION_INHERITANCE_EXCLUDED_TOOLS = new Set([
 // `session_id` acts as a narrow query filter (`search_entries`, `team_search`,
 // `cross_team_search`, `check_entry_staleness`) or overwrites historical entry
 // ownership (`update_entry`, `team_update_entry`), or as a defensive exclusion on
-// audit-trust tools (`record_audit_run` write tool, `get_audit_trust`, `list_audit_runs`,
-// whose schemas do not accept `session_id`). Explicit inner `session_id` values remain
+// audit-trust and search-feedback tools (`record_search_feedback`, `record_audit_run`,
+// `get_audit_trust`, `list_audit_runs`, whose schemas do not accept `session_id`). Explicit inner `session_id` values remain
 // honored, and request-context telemetry still carries `sessionId`.
 const SKIP_AUTO_SESSION_ID_TOOLS = new Set<string>([
     'search_entries',
+    'record_search_feedback',
     'team_search',
     'cross_team_search',
     'check_entry_staleness',
@@ -158,63 +181,14 @@ const SKIP_AUTO_SESSION_ID_TOOLS = new Set<string>([
     'team_update_entry',
 ])
 
-function applyTargetWorkspaceScope(
-    tool: ToolDefinition,
-    paramsObj: Record<string, unknown>,
-    reg: NonNullable<ToolContext['config']>['projectRegistry'],
-    workspaceId: string | undefined,
-    supplied: number | undefined,
-    sessionProjectId: number | string | undefined
-): { hasCrossWorkspaceTarget: boolean } | { errorResult: Record<string, unknown> } {
-    const callerTargetWs =
-        typeof paramsObj['target_workspace_id'] === 'string' && paramsObj['target_workspace_id'].trim() !== ''
-            ? paramsObj['target_workspace_id'].trim()
-            : undefined
-    if (callerTargetWs === '*') {
-        return {
-            errorResult: {
-                success: false,
-                error: "target_workspace_id cannot be '*'. Provide a concrete destination workspace.",
-                code: 'VALIDATION_ERROR',
-                category: 'validation',
-                recoverable: true,
-            },
-        }
-    }
-    const effectiveSourceWs =
-        typeof paramsObj['workspace_id'] === 'string' ? paramsObj['workspace_id'] : workspaceId
-    const hasCrossWorkspaceTarget =
-        callerTargetWs !== undefined &&
-        (typeof effectiveSourceWs !== 'string' ||
-            effectiveSourceWs === '*' ||
-            !sameWorkspaceScope(callerTargetWs, effectiveSourceWs, reg))
-
-    if (callerTargetWs !== undefined) {
-        const isWildcardMoveSource = paramsObj['workspace_id'] === '*' || workspaceId === '*'
-        if (supplied !== undefined) {
-            pairStoredScope(callerTargetWs, supplied, reg)
-        } else if (
-            !isWildcardMoveSource &&
-            typeof sessionProjectId !== 'number' &&
-            !isDefaultWorkspaceName(callerTargetWs) &&
-            checkSchemaAcceptsKey(tool.inputSchema, 'project_number')
-        ) {
-            const targetReg = lookupRegistryEntry(reg, callerTargetWs)
-            if (targetReg?.project_number !== undefined) {
-                paramsObj['project_number'] = targetReg.project_number
-            }
-        }
-    }
-    return { hasCrossWorkspaceTarget }
-}
-
 function resolveRootScopePairing(
     tool: ToolDefinition,
     paramsObj: Record<string, unknown>,
     reg: NonNullable<ToolContext['config']>['projectRegistry'],
     ctx: DispatchParamContext,
-    aliasDerivedWs: boolean
-): RootScopeFlags {
+    aliasDerivedWs: boolean,
+    agentHealingEnabled: boolean
+): RootScopeFlags | { errorResult: Record<string, unknown> } {
     const { workspaceId, explicitWorkspace, projectId } = ctx
     const callerHasExplicitWs = paramsObj['workspace_id'] !== undefined && !aliasDerivedWs
     const callerPassedProjectOnly = paramsObj['project_number'] !== undefined && !callerHasExplicitWs
@@ -223,7 +197,12 @@ function resolveRootScopePairing(
         SESSION_INHERITANCE_EXCLUDED_TOOLS.has(tool.name) &&
         (!callerHasExplicitWs || paramsObj['project_number'] === undefined)
     ) {
-        return { callerPassedProjectOnly: false, hasCrossWorkspaceTarget: false }
+        return {
+            callerPassedProjectOnly: false,
+            hasCrossWorkspaceTarget: false,
+            repoReg: undefined,
+            repoTargetsForeignProject: false,
+        }
     }
 
     if (
@@ -240,18 +219,24 @@ function resolveRootScopePairing(
     }
 
     const supplied = typeof paramsObj['project_number'] === 'number' ? paramsObj['project_number'] : undefined
-    const targetScopeRes = applyTargetWorkspaceScope(tool, paramsObj, reg, workspaceId, supplied, projectId)
-    if ('errorResult' in targetScopeRes) {
-        const rawErr = targetScopeRes.errorResult['error']
-        throw new ValidationError(
-            typeof rawErr === 'string' && rawErr.length > 0 ? rawErr : 'Invalid target_workspace_id'
-        )
-    }
+    const targetScopeRes = applyTargetWorkspaceScope(
+        tool,
+        paramsObj,
+        reg,
+        workspaceId,
+        supplied,
+        projectId,
+        ctx.rpcPinnedProject === true,
+        agentHealingEnabled
+    )
+    if ('errorResult' in targetScopeRes) return targetScopeRes
     const { hasCrossWorkspaceTarget } = targetScopeRes
 
+    const { repoReg, repoTargetsForeignProject } = resolveForeignRepoHint(paramsObj, ctx, reg)
     if (
         !callerHasExplicitWs &&
         callerPassedProjectOnly &&
+        !repoTargetsForeignProject &&
         explicitWorkspace === true &&
         workspaceId !== undefined &&
         workspaceId !== '*'
@@ -275,16 +260,69 @@ function resolveRootScopePairing(
         }
     }
 
-    return { callerPassedProjectOnly, hasCrossWorkspaceTarget }
+    return { callerPassedProjectOnly, hasCrossWorkspaceTarget, repoReg, repoTargetsForeignProject }
 }
 
-function repoMatchesSessionWs(hint: string, wsId: string): boolean {
+function repoMatchesSessionWs(
+    hint: string,
+    wsId: string,
+    reg?: NonNullable<ToolContext['config']>['projectRegistry'],
+    defaultOrg?: string
+): boolean {
     const h = hint.toLowerCase()
     const w = wsId.toLowerCase()
     if (h === w) return true
     const slug = (s: string): boolean => s.includes('/') && !s.includes('\\') && !/^[a-z]:/i.test(s) && !s.startsWith('/')
-    if (slug(h) && w.includes('/')) return false
+    if (slug(h)) {
+        if (w.includes('/')) return false
+        const parts = h.split('/')
+        if (parts.length !== 2) return false
+        const owner = parts[0]
+        const configuredOrg = defaultOrg?.trim().toLowerCase()
+        if (configuredOrg !== undefined && configuredOrg !== '') {
+            if (owner !== configuredOrg) return false
+        } else {
+            const regEntry = reg !== undefined ? lookupRegistryEntry(reg, wsId) : undefined
+            const regSegments = regEntry?.path?.toLowerCase().replace(/\\/g, '/').split('/').filter(Boolean)
+            const parentSegment = regSegments !== undefined && regSegments.length >= 2 ? regSegments[regSegments.length - 2] : undefined
+            if (parentSegment === undefined || owner === undefined || parentSegment !== owner) {
+                return false
+            }
+        }
+    }
     return h.split(/[/\\]/).filter(Boolean).pop() === w.split(/[/\\]/).filter(Boolean).pop()
+}
+
+function resolveForeignRepoHint(
+    paramsObj: Record<string, unknown>,
+    ctx: DispatchParamContext,
+    reg: NonNullable<ToolContext['config']>['projectRegistry']
+): {
+    callerRepoHint: string | undefined
+    repoReg: ReturnType<typeof lookupRegistryEntry>
+    repoTargetsForeignProject: boolean
+} {
+    const { projectId, workspaceId } = ctx
+    const rawRepoHint = paramsObj['repo'] ?? paramsObj['repo_name'] ?? paramsObj['repository']
+    const callerRepoHint =
+        typeof rawRepoHint === 'string' && rawRepoHint.trim() !== ''
+            ? rawRepoHint.trim()
+            : undefined
+    const repoReg = callerRepoHint !== undefined ? lookupRegistryEntry(reg, callerRepoHint) : undefined
+    const repoTargetsForeignProject =
+        callerRepoHint !== undefined &&
+        ((repoReg?.project_number !== undefined &&
+            typeof projectId === 'number' &&
+            repoReg.project_number !== projectId) ||
+            (typeof workspaceId === 'string' &&
+                workspaceId !== '*' &&
+                !repoMatchesSessionWs(
+                    callerRepoHint,
+                    workspaceId,
+                    reg,
+                    ctx.defaultOrg ?? ctx.sessionContext.config?.defaultOrg
+                )))
+    return { callerRepoHint, repoReg, repoTargetsForeignProject }
 }
 
 function applyRootSessionInheritance(
@@ -298,18 +336,7 @@ function applyRootSessionInheritance(
     const { projectId, workspaceId, explicitWorkspace } = ctx
     const callerWorkspaceId =
         typeof paramsObj['workspace_id'] === 'string' ? paramsObj['workspace_id'] : undefined
-    const rawRepoHint = paramsObj['repo'] ?? paramsObj['repo_name'] ?? paramsObj['repository']
-    const callerRepoHint =
-        typeof rawRepoHint === 'string' && rawRepoHint.trim() !== ''
-            ? rawRepoHint.trim()
-            : undefined
-    const repoReg = callerRepoHint !== undefined ? lookupRegistryEntry(reg, callerRepoHint) : undefined
-    const repoTargetsForeignProject =
-        callerRepoHint !== undefined &&
-        ((repoReg?.project_number !== undefined &&
-            typeof projectId === 'number' &&
-            repoReg.project_number !== projectId) ||
-            (typeof workspaceId === 'string' && workspaceId !== '*' && !repoMatchesSessionWs(callerRepoHint, workspaceId)))
+    const { repoReg, repoTargetsForeignProject } = flags
     if (
         repoTargetsForeignProject &&
         paramsObj['project_number'] === undefined &&
@@ -363,6 +390,10 @@ function applyRootSessionInheritance(
     }
 }
 
+/**
+ * [INVARIANT] Strips internal `_alias_derived_workspace` before strict Zod; skips shallow clone only when `consumeFreshNormalizedRecord` confirms ownership.
+ * [BOUNDARY] Returns `postRbacCheck` unexecuted when `deferSideEffects` is true.
+ */
 export async function normalizeDispatchParams(
     tool: ToolDefinition,
     toolParams: unknown,
@@ -372,23 +403,23 @@ export async function normalizeDispatchParams(
     | { errorResult: Record<string, unknown> }
 > {
     const { sessionContext, projectId, workspaceId, explicitWorkspace } = ctx
-    const finalParams = deepCamelToSnake(toolParams, 0, (key) => checkSchemaAcceptsKey(tool.inputSchema, key))
+    const agentHealingEnabled =
+        ctx.agentHealingEnabled ??
+        (sessionContext.config?.agentHealing !== false && getRequestContext()?.agentHealing !== false)
+    const finalParams = agentHealingEnabled
+        ? deepCamelToSnake(toolParams, 0, (key) => checkSchemaAcceptsKey(tool.inputSchema, key))
+        : toolParams
     if (!isRecord(finalParams)) return { params: finalParams }
 
     const cfg = sessionContext.config
-    const reg =
-        ctx.effectiveRegistry ?? resolveEffectiveProjectRegistry(cfg?.projectRegistry, cfg?.runtime, cfg?.allowedIoRoots)
-    const isFreshFromNormalizer = consumeFreshNormalizedRecord(toolParams)
-    const paramsObj =
-        finalParams === toolParams && !isFreshFromNormalizer ? { ...finalParams } : finalParams
+    const reg = ctx.effectiveRegistry ?? resolveEffectiveProjectRegistry(cfg?.projectRegistry, cfg?.runtime, cfg?.allowedIoRoots)
+    const paramsObj = finalParams === toolParams && !consumeFreshNormalizedRecord(toolParams) ? { ...finalParams } : finalParams
     const aliasDerivedWs = paramsObj['_alias_derived_workspace'] === true
-    if (Object.hasOwn(paramsObj, '_alias_derived_workspace')) {
-        delete paramsObj['_alias_derived_workspace']
-    }
+    if (Object.hasOwn(paramsObj, '_alias_derived_workspace')) delete paramsObj['_alias_derived_workspace']
 
-    normalizeWorkspaceStringField(paramsObj)
+    normalizeWorkspaceStringField(paramsObj, agentHealingEnabled)
     const requirePositiveInt = tool.annotations?.readOnlyHint !== true
-    const topProjError = coerceProjectNumberField(paramsObj, reg, requirePositiveInt)
+    const topProjError = coerceProjectNumberField(paramsObj, reg, requirePositiveInt, agentHealingEnabled)
     if (topProjError !== undefined) return topProjError
     if (typeof paramsObj['target_workspace_id'] === 'string' && paramsObj['target_workspace_id'].trim() === '*') {
         return {
@@ -402,7 +433,8 @@ export async function normalizeDispatchParams(
         }
     }
 
-    const flags = resolveRootScopePairing(tool, paramsObj, reg, ctx, aliasDerivedWs)
+    const flags = resolveRootScopePairing(tool, paramsObj, reg, ctx, aliasDerivedWs, agentHealingEnabled)
+    if ('errorResult' in flags) return flags
     const parentWorkspaceId = paramsObj['workspace_id']
     const batchPrep = prepareBatchDispatch(tool, paramsObj, reg, {
         projectId,
@@ -410,10 +442,10 @@ export async function normalizeDispatchParams(
         explicitWorkspace,
         ...(ctx.explicitProject !== undefined ? { explicitProject: ctx.explicitProject } : {}),
         ...(ctx.rpcPinnedProject !== undefined ? { rpcPinnedProject: ctx.rpcPinnedProject } : {}),
-        sessionId: ctx.sessionId,
-        sessionContext,
-        isDefaultWorkspaceName,
-        coerceProjectNumberField,
+        sessionId: ctx.sessionId, sessionContext, agentHealingEnabled, isDefaultWorkspaceName,
+        coerceProjectNumberField: agentHealingEnabled
+            ? coerceProjectNumberField
+            : coerceProjectNumberFieldStrict,
     })
     if ('errorResult' in batchPrep) return batchPrep
     if (batchPrep.batchArrayKey === undefined) {

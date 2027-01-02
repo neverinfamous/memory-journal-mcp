@@ -1,5 +1,5 @@
 # Core Operations
-- **Workspace & Project Isolation**: Always pass explicit `workspace_id` and `project_number` on writes (read `memory://briefing/{+repo}` at session start or `memory://agent-context/{+repo}` mid-task). `mj.core.createEntry` / `create_entry` indexes `sqlite-vec` (`vec0`) vector embeddings and `anchors` immediately; set `share_with_team: true` on reusable cross-repo patterns.
+- **Workspace & Project Isolation**: Always pass explicit `workspace_id` and `project_number` on writes (read `memory://briefing/{+repo}` at session start or `memory://agent-context/{+repo}` mid-task). `mj.core.createEntry` / `create_entry` indexes `sqlite-vec` (`vec0`) vector embeddings and `anchors` immediately (pass `auto_index: false` to skip vector indexing); set `share_with_team: true` on reusable cross-repo patterns.
 
 ### Session Summaries
 
@@ -43,7 +43,7 @@ Choose the correct `entry_type` — do NOT default everything to `personal_refle
 - `plan_refinement` — Refinements to plans based on reviews
 - `plan_finalized` — Finalized implementation plans after review
 - `copilot_validation` — Validation of copilot suggestions
-- `maintenance` — Scheduled or manual database optimization, CMS consolidation, and infrastructure healing reports
+- `maintenance` — Scheduled or manual database optimization, memory consolidation, and infrastructure healing reports
 - `other` — Anything that doesn't fit the above categories
 - `personal_reflection` — Only for genuinely personal notes that don't fit above
 

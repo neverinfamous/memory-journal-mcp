@@ -1,7 +1,6 @@
 /**
  * Pre-validation payload byte-size and nesting-depth bounds for Code Mode (`handler.ts`).
- * Uses active-ancestor DAG tracking so shared references count on every expansion and
- * rejects structures exceeding `MAX_ESTIMATE_DEPTH` without falling back to `JSON.stringify`.
+ * [BOUNDARY] Uses active-ancestor DAG tracking with a shared `SerializedElementBudget`, runs pre-parse structural-bounds checks on stringified JSON `context`, and rejects structures exceeding `MAX_ESTIMATE_DEPTH` without falling back to `JSON.stringify`.
  */
 
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'

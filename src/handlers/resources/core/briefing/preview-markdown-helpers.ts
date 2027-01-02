@@ -1,7 +1,8 @@
 /**
  * Briefing — Backtick-Safe Inline Markdown & Frontmatter Stripping Helpers
  *
- * [BOUNDARY] Every scanner function is linear `O(N)`.
+ * [BOUNDARY] Scanner functions are linear `O(N)`, except backtick masking (`failedRunLengths`
+ * bounds repeated unmatched runs of the same length: worst-case `O(N * sqrt(N))`).
  */
 
 const PAIRED_BOLD_RE =
@@ -10,12 +11,16 @@ const SESSION_SUMMARY_PREFIX_RE = /^Session Summary:\s*/i
 const LINK_PRECEDING_IDENT_RE = /[A-Za-z0-9_$\\)\]]/
 const YAML_KEY_LINE_RE = /^[A-Za-z0-9_-]+\s*:/
 const MAX_FRONTMATTER_LINES = 120
+const MAX_LINK_DEST_SCAN = 2048
+const MAX_LINK_TITLE_SCAN = 512
+const MAX_LINK_PAREN_DEPTH = 32
 
 /** Mask balanced CommonMark inline backtick spans with `\0` of equal length. */
 export function maskBacktickSpans(text: string): string {
     let masked = ''
     let i = 0
     let segStart = 0
+    let failedRunLengths: Set<number> | undefined
     while (i < text.length) {
         if (text[i] !== '`') {
             i++
@@ -23,6 +28,10 @@ export function maskBacktickSpans(text: string): string {
         }
         let run = 1
         while (i + run < text.length && text[i + run] === '`') run++
+        if (failedRunLengths?.has(run) === true) {
+            i += run
+            continue
+        }
         const tickSeq = '`'.repeat(run)
         let searchFrom = i + run
         let closeEnd = -1
@@ -38,6 +47,8 @@ export function maskBacktickSpans(text: string): string {
             searchFrom = end
         }
         if (closeEnd === -1) {
+            failedRunLengths ??= new Set()
+            failedRunLengths.add(run)
             i += run
             continue
         }
@@ -66,31 +77,33 @@ function stripBoldOutsideBackticks(text: string): string {
 }
 
 function findQuotedTitleClose(work: string, start: number): number {
+    const cap = Math.min(work.length, start + MAX_LINK_TITLE_SCAN)
     let i = start
-    while (i < work.length && (work[i] === ' ' || work[i] === '\t')) i++
+    while (i < cap && (work[i] === ' ' || work[i] === '\t')) i++
     const quote = work[i]
     if (quote !== '"' && quote !== "'") return -1
     i++
-    while (i < work.length && work[i] !== quote) {
+    while (i < cap && work[i] !== quote) {
         if (work[i] === '\0' || work[i] === '\r' || work[i] === '\n') return -1
-        if (work[i] === '\\' && i + 1 < work.length) i++
+        if (work[i] === '\\' && i + 1 < cap) i++
         i++
     }
-    if (work[i] !== quote) return -1
+    if (i >= cap || work[i] !== quote) return -1
     i++
-    while (i < work.length && (work[i] === ' ' || work[i] === '\t')) i++
-    return work[i] === ')' ? i : -1
+    while (i < cap && (work[i] === ' ' || work[i] === '\t')) i++
+    return i < cap && work[i] === ')' ? i : -1
 }
 
 function findLinkDestinationEnd(work: string, start: number): number {
+    const cap = Math.min(work.length, start + MAX_LINK_DEST_SCAN)
     let i = start
-    while (i < work.length && (work[i] === ' ' || work[i] === '\t')) i++
+    while (i < cap && (work[i] === ' ' || work[i] === '\t')) i++
     let depth = 1
     let sawUrlChar = false
-    while (i < work.length) {
+    while (i < cap) {
         const ch = work[i]
         if (ch === '\0' || ch === '\r' || ch === '\n') return -1
-        if (ch === '\\' && i + 1 < work.length) {
+        if (ch === '\\' && i + 1 < cap) {
             sawUrlChar = true
             i += 2
             continue
@@ -98,6 +111,7 @@ function findLinkDestinationEnd(work: string, start: number): number {
         if (ch === '(') {
             sawUrlChar = true
             depth++
+            if (depth > MAX_LINK_PAREN_DEPTH) return -1
             i++
             continue
         }
@@ -131,16 +145,18 @@ function findLabelCloseBracket(
     return { closeBracket: -1, nestedOpen: -1 }
 }
 
-/** Unwrap inline Markdown links `!?[label](url)` outside backtick spans in linear `O(N)` time. */
+/** Unwrap inline Markdown links `!?[label](url)` outside backtick spans (`O(N)` link scan; `O(N * sqrt(N))` worst-case with backtick masking). */
 export function stripMarkdownLinksOutsideBackticks(text: string): string {
     if (!text.includes('](')) return text
     const work = text.includes('`') ? maskBacktickSpans(text) : text
+    const lastCloseParen = work.lastIndexOf(')')
+    if (lastCloseParen === -1) return text
     let out = ''
     let segStart = 0
     let i = 0
     while (i < work.length) {
         const openBracket = work.indexOf('[', i)
-        if (openBracket === -1) break
+        if (openBracket === -1 || openBracket >= lastCloseParen) break
         const isImage = openBracket > 0 && work[openBracket - 1] === '!'
         const tokenStart = isImage ? openBracket - 1 : openBracket
         const prevChar = tokenStart > 0 ? work[tokenStart - 1] : undefined

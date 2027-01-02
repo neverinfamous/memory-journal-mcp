@@ -1,13 +1,20 @@
 import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { assertSafeConfigWriteTargetSync, readSafeRegularConfigTextSync } from './config-file-safety.js'
+import {
+    assertSafeConfigAncestorDirsSync,
+    assertSafeConfigWriteTargetSync,
+    readSafeRegularConfigTextSync,
+} from './config-file-safety.js'
 import { invalidateRegistryFileCache, RegistryConfigError } from './registry-config-file.js'
-import { createNullProtoRecord, isRecord } from './type-guards.js'
+import {
+    mergeNetworkAwareCliAndDiskRegistry,
+    parseStructuralDiskRegistry,
+} from './config-manager-layers.js'
+import { isRecord } from './type-guards.js'
 import {
     filterRegistryForNetworkTransport,
-    isForbiddenProjectKey,
-    mergeLiveAndDiskRegistry,
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
 import type { ProjectRegistryEntry } from '../types/index.js'
@@ -16,6 +23,7 @@ import {
     parseFileDefaultProjectNumber,
     readFileDefaultProjectEntry,
     readFileDefaultWorkspaceEntry,
+    sanitizeValidWorkspaceString,
     type DynamicConfig,
 } from './config-manager-types.js'
 import type {
@@ -24,23 +32,6 @@ import type {
 } from './config-manager-update-reducer.js'
 
 export type { PersistProvenanceFlags, ProtectedNetworkDiskScopeInfo }
-
-function extractRawDiskRegistryForGuard(
-    rawRegistry: unknown
-): Record<string, ProjectRegistryEntry> | undefined {
-    if (!isRecord(rawRegistry)) return undefined
-    const out = createNullProtoRecord<ProjectRegistryEntry>()
-    for (const [key, val] of Object.entries(rawRegistry)) {
-        if (isForbiddenProjectKey(key) || !isRecord(val)) continue
-        const entryPath = typeof val['path'] === 'string' ? val['path'] : ''
-        const projNum = parseFileDefaultProjectNumber(val['project_number'] ?? val['id'])
-        out[key] = {
-            path: entryPath,
-            ...(projNum !== undefined ? { project_number: projNum } : {}),
-        }
-    }
-    return out
-}
 
 /**
  * Inspect whether an on-disk config object currently holds an out-of-sandbox host default scope
@@ -52,18 +43,18 @@ export function inspectProtectedNetworkDiskScope(
     cliProjectRegistry?: Record<string, ProjectRegistryEntry>
 ): ProtectedNetworkDiskScopeInfo {
     const wsEntry = readFileDefaultWorkspaceEntry(parsed)
-    const rawWs = typeof wsEntry.value === 'string' ? wsEntry.value.trim() : ''
-    const diskWs =
-        rawWs !== '' && rawWs !== '*' && !isForbiddenProjectKey(rawWs) ? rawWs : undefined
+    const diskWs = sanitizeValidWorkspaceString(wsEntry.value)
     const diskProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(parsed).value)
     if (registryAllowedRoots === undefined) {
         return { protected: false, diskWs, diskProj }
     }
-    const rawDiskReg = extractRawDiskRegistryForGuard(parsed['projectRegistry'])
-    const combinedUnfilteredReg =
-        cliProjectRegistry !== undefined && rawDiskReg !== undefined
-            ? mergeLiveAndDiskRegistry(cliProjectRegistry, rawDiskReg)
-            : (cliProjectRegistry ?? rawDiskReg)
+    const rawDiskReg = parseStructuralDiskRegistry(parsed['projectRegistry'])
+    const combinedUnfilteredReg = mergeNetworkAwareCliAndDiskRegistry(
+        cliProjectRegistry,
+        rawDiskReg,
+        true,
+        registryAllowedRoots
+    )
     const visibleDiskReg = filterRegistryForNetworkTransport(
         combinedUnfilteredReg,
         true,
@@ -80,6 +71,9 @@ export function inspectProtectedNetworkDiskScope(
     return { protected: isProtected, diskWs, diskProj }
 }
 
+// [INVARIANT] Briefing aliases are preserved in-place when canonical keys are absent,
+// scope aliases (`workspace`/`defaultProject`) are always canonicalized, and `skipScopeWrite` leaves
+// protected host scopes untouched on network transport.
 export function applyPersistableConfigKeys(
     parsed: Record<string, unknown>,
     config: DynamicConfig,
@@ -90,7 +84,7 @@ export function applyPersistableConfigKeys(
         if (config.rawToolFilter !== undefined && config.rawToolFilter.trim() !== '') {
             parsed['toolFilter'] = config.rawToolFilter
         } else {
-            delete parsed['toolFilter']
+            Reflect.deleteProperty(parsed, 'toolFilter')
         }
     }
     if (provenance.codemode && config.codemodeInternalFullAccess !== undefined) {
@@ -115,17 +109,17 @@ export function applyPersistableConfigKeys(
         if (config.briefingConfig.defaultWorkspaceId !== undefined) {
             parsed['defaultWorkspaceId'] = config.briefingConfig.defaultWorkspaceId
         } else {
-            delete parsed['defaultWorkspaceId']
+            Reflect.deleteProperty(parsed, 'defaultWorkspaceId')
         }
-        delete parsed['workspace']
+        Reflect.deleteProperty(parsed, 'workspace')
     }
     if (provenance.defaultProjectNumber) {
         if (config.briefingConfig.defaultProjectNumber !== undefined) {
             parsed['defaultProjectNumber'] = config.briefingConfig.defaultProjectNumber
         } else {
-            delete parsed['defaultProjectNumber']
+            Reflect.deleteProperty(parsed, 'defaultProjectNumber')
         }
-        delete parsed['defaultProject']
+        Reflect.deleteProperty(parsed, 'defaultProject')
     }
 }
 
@@ -133,7 +127,7 @@ export function serializeConfigObject(
     parsed: Record<string, unknown>,
     isYaml: boolean
 ): string {
-    if (!isYaml) return JSON.stringify(parsed, null, 2)
+    if (!isYaml) return `${JSON.stringify(parsed, null, 2)}\n`
     return stringifyYaml(parsed)
 }
 
@@ -148,13 +142,19 @@ export function parseRawConfigFileWithContent(
     isYaml: boolean
 ): RawConfigFileReadResult {
     try {
+        assertSafeConfigAncestorDirsSync(path.resolve(configPath))
         const loaded = readSafeRegularConfigTextSync(configPath)
         if (loaded === undefined) {
             return { parsed: null, rawContent: undefined, missing: true }
         }
         const content = loaded.content
         const raw: unknown = isYaml
-            ? parseYaml(content)
+            ? parseYaml(content, {
+                  maxAliasCount: 0,
+                  uniqueKeys: true,
+                  schema: 'core',
+                  prettyErrors: false,
+              })
             : JSON.parse(content)
         if (!isRecord(raw)) {
             return { parsed: null, rawContent: content, missing: false }
@@ -173,21 +173,40 @@ export function parseRawConfigObjectFromFile(
     return parseRawConfigFileWithContent(configPath, isYaml).parsed
 }
 
+/**
+ * [INVARIANT] Re-runs ancestor/target safety checks immediately before `fs.renameSync` to guard against TOCTOU symlink swaps;
+ * invalidates registry cache prior to rename.
+ * [SIDE-EFFECT] Creates `0o600` temp file with `O_EXCL | O_NOFOLLOW`, fsyncs, renames atomically, and best-effort unlinks on failure.
+ */
 export function writeTempAndRenameConfig(
     targetPath: string,
     serialized: string
 ): void {
-    assertSafeConfigWriteTargetSync(targetPath)
-    const tmpPath = `${targetPath}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
+    const resolvedTarget = path.resolve(targetPath)
+    assertSafeConfigAncestorDirsSync(resolvedTarget)
+    assertSafeConfigWriteTargetSync(resolvedTarget)
+    const tmpPath = `${resolvedTarget}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
     let wroteTemp = false
     try {
-        fs.writeFileSync(tmpPath, serialized, { encoding: 'utf-8', flag: 'wx', mode: 0o600 })
+        const fd = fs.openSync(
+            tmpPath,
+            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0),
+            0o600
+        )
         wroteTemp = true
-        if (process.platform !== 'win32') {
-            fs.chmodSync(tmpPath, 0o600)
+        try {
+            fs.writeFileSync(fd, serialized, 'utf-8')
+            if (process.platform !== 'win32') {
+                fs.fchmodSync(fd, 0o600)
+            }
+            fs.fsyncSync(fd)
+        } finally {
+            fs.closeSync(fd)
         }
-        invalidateRegistryFileCache(targetPath)
-        fs.renameSync(tmpPath, targetPath)
+        assertSafeConfigAncestorDirsSync(resolvedTarget)
+        assertSafeConfigWriteTargetSync(resolvedTarget)
+        invalidateRegistryFileCache(resolvedTarget)
+        fs.renameSync(tmpPath, resolvedTarget)
     } catch (writeErr: unknown) {
         if (wroteTemp) {
             try {
@@ -210,12 +229,18 @@ export function persistDynamicConfigToFile(
     onProtectedNetworkScope?: (info: ProtectedNetworkDiskScopeInfo) => void,
     cliProjectRegistry?: Record<string, ProjectRegistryEntry>
 ): string {
+    assertSafeConfigAncestorDirsSync(path.resolve(configPath))
     const loaded = readSafeRegularConfigTextSync(configPath)
     if (loaded === undefined) {
         throw new Error('Configuration file not found')
     }
     const rawParsed: unknown = isYaml
-        ? parseYaml(loaded.content)
+        ? parseYaml(loaded.content, {
+              maxAliasCount: 0,
+              uniqueKeys: true,
+              schema: 'core',
+              prettyErrors: false,
+          })
         : JSON.parse(loaded.content)
     if (!isRecord(rawParsed)) {
         throw new Error('Configuration file root must be a JSON/YAML object')

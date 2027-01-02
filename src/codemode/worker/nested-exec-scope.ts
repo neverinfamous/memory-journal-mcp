@@ -119,6 +119,19 @@ interface ShortcutDispatchInput {
 
 const MAX_NESTED_FASTPATH_DEPTH = 4
 
+function makeNestedError(
+    error: string,
+    code: 'VALIDATION_ERROR' | 'SECURITY_VIOLATION' = 'VALIDATION_ERROR'
+): { success: false; error: string; code: 'VALIDATION_ERROR' | 'SECURITY_VIOLATION'; category: string; recoverable: boolean } {
+    return {
+        success: false,
+        error,
+        code,
+        category: 'validation',
+        recoverable: code === 'VALIDATION_ERROR',
+    }
+}
+
 function dispatchNestedEntryPayload(
     payload: unknown,
     opts: Pick<
@@ -168,7 +181,7 @@ async function tryDispatchNestedShortcut(
                   ? argRec['code'].trim()
                   : ''
         if (strictCode === '') {
-            return { handled: true, value: { success: false, error: 'No code was executed', code: 'VALIDATION_ERROR' } }
+            return { handled: true, value: makeNestedError('No code was executed') }
         }
         return { handled: false, codeToExec: strictCode, isQueryOnlyArg: false }
     }
@@ -205,7 +218,7 @@ async function tryDispatchNestedShortcut(
         }
     }
     if (codeToExec === '') {
-        return { handled: true, value: { success: false, error: 'No code was executed', code: 'VALIDATION_ERROR' } }
+        return { handled: true, value: makeNestedError('No code was executed') }
     }
     if (!isQueryOnlyArg) {
         const natural = naturalLanguageEntry(codeToExec)
@@ -276,39 +289,40 @@ function buildFastPathRpcOverrides(
     return Object.keys(raw).length > 0 ? raw : undefined
 }
 
+// [BOUNDARY] Reuses parent vm.Context only when no mode flag escalates and isolation is undefined; otherwise spawns isolated child vm.Context.
 async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<unknown> {
     const rawCtx = p.argRec?.['context']
     const parsedCtx = typeof rawCtx === 'string' ? parseNestedStringContextPayload(rawCtx) : undefined
     if (parsedCtx !== undefined && !parsedCtx.ok) {
-        return { success: false, error: parsedCtx.error, code: 'VALIDATION_ERROR' }
+        return makeNestedError(parsedCtx.error)
     }
     const preParsedContext = parsedCtx?.value
     const scopeErr = validateNestedExecScope(
         p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw, preParsedContext
     )
-    if (scopeErr !== null) return { success: false, error: scopeErr.error, code: 'VALIDATION_ERROR' }
+    if (scopeErr !== null) return makeNestedError(scopeErr.error)
 
     const roRes = resolveNestedBooleanFlag(
         p.argRec, 'readonly', "Conflicting values provided for 'readonly', 'readOnly', or 'read_only'."
     )
-    if ('error' in roRes) return { success: false, error: roRes.error, code: 'VALIDATION_ERROR' }
+    if ('error' in roRes) return makeNestedError(roRes.error)
     const dryRes = resolveNestedBooleanFlag(
         p.argRec, 'dryrun', "Conflicting values provided for 'dry_run' and 'dryRun'."
     )
-    if ('error' in dryRes) return { success: false, error: dryRes.error, code: 'VALIDATION_ERROR' }
+    if ('error' in dryRes) return makeNestedError(dryRes.error)
     const testDbRes = resolveNestedBooleanFlag(
         p.argRec, 'usetestdb', "Conflicting values provided for 'use_test_db' and 'useTestDb'."
     )
-    if ('error' in testDbRes) return { success: false, error: testDbRes.error, code: 'VALIDATION_ERROR' }
+    if ('error' in testDbRes) return makeNestedError(testDbRes.error)
     const autoVerRes = resolveOptionalNestedBooleanFlag(
         p.argRec, 'autoversion', "Conflicting values provided for 'auto_version' and 'autoVersion'."
     )
-    if ('error' in autoVerRes) return { success: false, error: autoVerRes.error, code: 'VALIDATION_ERROR' }
+    if ('error' in autoVerRes) return makeNestedError(autoVerRes.error)
     const effectiveReadonly = p.readonlyMode === true || roRes.value
     const effectiveDryRun = p.dryRunMode === true || dryRes.value
     const effectiveUseTestDb = p.useTestDbMode === true || testDbRes.value
     if (p.rawNestedCode !== null && p.rawNestedCode !== '' && Buffer.byteLength(p.rawNestedCode, 'utf-8') > 50 * 1024) {
-        return { success: false, error: 'Code exceeds maximum length of 51200 bytes', code: 'SECURITY_VIOLATION' }
+        return makeNestedError('Code exceeds maximum length of 51200 bytes', 'SECURITY_VIOLATION')
     }
     const narrowed = resolveNestedNarrowedScope(
         p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw, preParsedContext
@@ -334,12 +348,12 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
         )
     )
     assertLifecycleActive(p.executionLifecycle)
-    if (shortcut.handled) return enforceNestedResultLimit(shortcut.value, shortcutMaxResult)
+    if (shortcut.handled) return enforceNestedResultLimit(shortcut.value, shortcutMaxResult, p.healingEnabled !== false)
 
-    const compiled = validateAndWrapNestedCode(shortcut.codeToExec, shortcut.isQueryOnlyArg)
+    const compiled = validateAndWrapNestedCode(shortcut.codeToExec, shortcut.isQueryOnlyArg, p.healingEnabled !== false)
     if (!compiled.ok) return compiled.errorResult
     const currentVmCtx = p.vmContextRef.current
-    if (currentVmCtx === undefined) return { success: false, error: 'No code was executed', code: 'VALIDATION_ERROR' }
+    if (currentVmCtx === undefined) return makeNestedError('No code was executed')
 
     const escalates =
         (effectiveReadonly && p.readonlyMode !== true) ||
@@ -375,7 +389,7 @@ async function runFastPathNestedVm(
             )
         )
     )
-    return enforceNestedResultLimit(rawResult, p.maxResultSize)
+    return enforceNestedResultLimit(rawResult, p.maxResultSize, p.healingEnabled !== false)
 }
 
 /**
@@ -407,7 +421,7 @@ export function createSandboxExecutor(options: SandboxExecutorOptions): (...args
             )
         }
         const snap = resolveSnapshottedNestedArgs(rawArgs)
-        if ('error' in snap) return { success: false, error: snap.error, code: 'VALIDATION_ERROR' }
+        if ('error' in snap) return makeNestedError(snap.error)
         return runValidatedNestedCall({
             arg: snap.arg, argRec: snap.argRec, rawNestedCode: readExecutableCode(snap.arg),
             currentDepth, timeoutMs, maxResultSize, readonlyMode, dryRunMode, useTestDbMode,

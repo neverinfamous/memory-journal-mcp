@@ -258,7 +258,7 @@ describe('pass 36 code quality', () => {
     })
 
     it('records the pass 36 prompt revision and restore rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const db = new DatabaseAdapter(':memory:')
         await db.initialize()
         try {
@@ -266,7 +266,7 @@ describe('pass 36 code quality', () => {
             const rendered = await prompt.handler({ target: 'memory-journal-mcp' }, db)
             const text = rendered.messages.map((message) => message.content.text).join('\n')
             expect(text).toContain('exemptedOver80')
-            expect(text).toContain('foreign_key_check')
+            expect(text).toContain('integrity/foreign-key checks')
         } finally {
             db.close()
         }

@@ -85,8 +85,7 @@ export async function sendProgress(
 
         await effectiveCtx.server.notification(notification)
     } catch (err: unknown) {
-        // Non-critical: progress notifications are best-effort
-        // Don't let notification failures break the operation
+        // Best-effort: progress notification failures must not break the operation.
         logger.debug('Progress notification delivery failed', {
             module: 'PROGRESS',
             error: err instanceof Error ? err.message : String(err),
@@ -118,7 +117,6 @@ export function createBatchProgressReporter(
 
     return async (current: number, message?: string) => {
         if (!Number.isFinite(current) || current <= lastReported) return
-        // Report progress at throttle intervals or at completion
         if (current - lastReported >= safeThrottle || current >= total) {
             const isComplete = current >= total
             if (scale !== undefined) {

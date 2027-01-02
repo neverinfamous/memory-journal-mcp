@@ -2,6 +2,7 @@
 import { inspectCombinedShortFlag } from '../command-utils.js';
 import { RG_VALUE_FLAG_SET } from './ripgrep-hyphen-heal.js';
 import { type ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const POSIX_CLASS_STICKY_RE = /:\^?[a-zA-Z]{1,16}:]/y;
 
@@ -228,11 +229,15 @@ function scanRipgrepModeFlags(args: readonly string[]): RipgrepModeFlags {
     if (arg === '--fixed-strings') { fixedStrings = true; continue; }
     if (arg === '--no-fixed-strings') { fixedStrings = false; continue; }
     if (arg === '--pcre2') { pcre2 = true; continue; }
-    if (arg === '--no-pcre2' || arg === '--engine' || arg.startsWith('--engine=')) {
+    if (arg === '--no-pcre2') { pcre2 = false; engineOverride = true; continue; }
+    if (arg === '--engine' || arg.startsWith('--engine=')) {
+      const engineVal = arg === '--engine' ? (args[i + 1] ?? '') : arg.slice('--engine='.length);
+      pcre2 = engineVal === 'pcre2';
       engineOverride = true;
       if (arg === '--engine') i++;
       continue;
     }
+    // [INVARIANT]: Treat --no-multiline as explicit caller opt-out so auto-injection does not override it.
     if (arg === '--multiline' || arg === '--no-multiline') { multiline = true; continue; }
     const info = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET);
     if (!arg.startsWith('--')) {
@@ -270,6 +275,7 @@ function mayNeedFlatCharClassPcre2(pat: string): boolean {
   return first !== -1 && pat.indexOf('[', first + 1) !== -1;
 }
 
+// [SIDE-EFFECT]: Mutates `ctx.args` in place and syncs `ctx.payload.args` (`command` payloads) with `--pcre2`/`--multiline`, emits stderr banners, and returns index shift for `patternIdx`.
 export function healRipgrepPatternModes(
   ctx: ExecutionContext,
   hasPatternFlag: boolean,
@@ -323,13 +329,13 @@ export function healRipgrepPatternModes(
       : needsFlatClass
         ? "Detected PCRE2-style unescaped '[' inside character class in 'rg' pattern"
         : "Detected backslash-escaped non-ASCII character in 'rg' pattern";
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: ${reason}. Automatically injecting '--pcre2'... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: ${reason}. Automatically injecting '--pcre2'... (Frictionless Recovery)${ANSI_RESET}`);
   }
   if (mayNewline && !modeFlags.multiline && patterns.some((pat) => containsRipgrepLiteralNewline(pat, effectivePcre2))) {
     ctx.args.unshift('--multiline');
     shifted++;
     if (ctx.payload.type === 'command') ctx.payload.args = [...ctx.args];
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected literal newline in 'rg' regex pattern. Automatically injecting '--multiline'... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected literal newline in 'rg' regex pattern. Automatically injecting '--multiline'... (Frictionless Recovery)${ANSI_RESET}`);
   }
   return shifted;
 }

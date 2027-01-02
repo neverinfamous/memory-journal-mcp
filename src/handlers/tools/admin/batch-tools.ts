@@ -108,11 +108,19 @@ async function linkBatchEntries(
         const sourceIndex = createdIndexes[i]
         if (sourceIndex !== undefined) personalIdsByIndex.set(sourceIndex, created.id)
     })
+    const skipVectorIndexes = new Set<number>()
+    for (const sourceIndex of createdIndexes) {
+        if (input.entries[sourceIndex]?.auto_index === false) {
+            skipVectorIndexes.add(sourceIndex)
+        }
+    }
     const teamShare = await shareBatchEntriesWithTeam(
         context,
         prepared,
         createdIndexes,
-        personalIdsByIndex
+        personalIdsByIndex,
+        input.auto_index,
+        skipVectorIndexes
     )
     const relationshipWarnings = [...teamShare.warnings]
 
@@ -172,6 +180,7 @@ async function linkBatchEntries(
     return { warnings: relationshipWarnings, sharedCount: teamShare.sharedCount }
 }
 
+// [SIDE-EFFECT] Persists created entries, team mirrors, links, and embeddings before rejecting with AggregateError on partial item/vector errors.
 async function executeBatchCreateEntries(
     params: unknown,
     context: ToolContext
@@ -207,6 +216,15 @@ async function executeBatchCreateEntries(
 
     await sendProgress(progress, 1, 2, `Created ${String(results.length)} entries...`)
 
+    const skipIndexIds = new Set<number>()
+    for (let i = 0; i < results.length; i++) {
+        const created = results[i]
+        const sourceIdx = createdIndexes[i] ?? i
+        if (created !== undefined && input.entries[sourceIdx]?.auto_index === false) {
+            skipIndexIds.add(created.id)
+        }
+    }
+
     const { indexStatuses, indexErrors } = await indexBatchEntries({
         progress,
         vectorManager,
@@ -216,6 +234,7 @@ async function executeBatchCreateEntries(
         entries: results,
         errorPrefix: 'Entry',
         doneMessage: 'Batch create complete',
+        ...(skipIndexIds.size > 0 ? { shouldIndex: (id: number) => !skipIndexIds.has(id) } : {}),
         workspaceByEntryId: collectIndexWorkspaces(results),
     })
 
@@ -254,7 +273,7 @@ export function getBatchTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'batch_create_entries',
             title: 'Batch Create Entries',
-            description: 'Create multiple journal entries at once. Max 50 per batch. Use this for imports or bulk creation. Select the most accurate entry_type for each. REQUIRED: You MUST include project_number. Extract this by querying memory://agent-context/{+repo}. REQUIRED: You MUST include impact_score, trust_score, and validation_status. REQUIRED: Pass relationships: [{ targetId, relationType }] per entry to link entries to previous context.',
+            description: 'Create multiple journal entries at once. Max 50 per batch. Use this for imports or bulk creation. Select the most accurate entry_type for each. project_number is auto-resolved for registered workspaces (required only when unresolvable; extract via memory://agent-context/{+repo}). Recommended (optional): impact_score, trust_score, validation_status, and relationships: [{ targetId, relationType }] per entry.',
             group: 'admin',
             inputSchema: BatchCreateEntriesSchemaMcp,
             outputSchema: BatchCreateEntriesOutputSchema,
@@ -286,7 +305,7 @@ export function getBatchTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'batch_delete_entries',
             title: 'Batch Delete Entries',
-            description: 'Delete multiple existing journal entries in a single transaction. Max 50 per batch.',
+            description: 'Delete multiple existing journal entries (single transaction when scoped; sequential per workspace when unscoped). Max 50 per batch.',
             group: 'admin',
             inputSchema: BatchDeleteEntriesSchemaMcp,
             outputSchema: BatchDeleteEntriesOutputSchema,

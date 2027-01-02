@@ -1,5 +1,6 @@
 /**
  * Zod/JSON Schema field introspection helpers for Code Mode pre-dispatch parameter normalization.
+ * [INVARIANT] Dual Zod v3/v4 (`_zod.def` vs `_def`/`def`) + JSON Schema traversal with cycle-safe `visited` backtracking and a bounded per-schema `WeakMap` cache (512 positive insert-capped + 512 negative FIFO-evicted keys).
  */
 
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'

@@ -7,10 +7,17 @@ import type {
     ConfigCliEnvBaseline,
 } from '../utils/config-manager-helpers.js'
 import type { CliCommandLike, ConfigResolver } from '../utils/config-resolver.js'
+import { PROJECT_KEY_CONTROL_CHAR_RE } from '../utils/project-registry-guards.js'
 import { isPlaceholderAuthToken } from '../utils/security-utils.js'
 import { defaultDbPath, defaultTeamDbPath } from './default-paths.js'
+import { isSafeCliPath } from '../utils/config-file-safety.js'
 import { parseImportanceThresholdOption } from './server-options-parsers.js'
-import { resolveCorsOriginsOption, resolveOAuthJwksUriOption } from './server-options-scope.js'
+import {
+    resolveCorsOriginsOption,
+    resolveOAuthIssuerOption,
+    resolveOAuthJwksUriOption,
+    resolvePublicOriginOption,
+} from './server-options-paths.js'
 
 export type CatchConfig = <T>(fn: () => T, fallback: T) => T
 
@@ -34,6 +41,9 @@ function resolveValidatedDatabaseKey(
         if (val === undefined) return fallback
         if (typeof val !== 'string') {
             throw new Error(`Invalid ${label}: expected string path, got ${typeof val}.`)
+        }
+        if (val !== ':memory:' && val.trim() !== '' && !isSafeCliPath(val)) {
+            throw new Error(`Invalid unsafe ${label} database path.`)
         }
         const trimmed = val.trim()
         if (trimmed === '') {
@@ -59,6 +69,7 @@ function resolvePrimaryDatabasePath(
         return resolveValidatedDatabaseKey(resolver, catchConfig, aliasKey, undefined, defaultPath)
     }
     const rawEnv = (resolver.env ?? process.env)[envKey]
+    // [INVARIANT] Whitespace-only DB path env vars intentionally fall through to config/default.
     if (rawEnv !== undefined && rawEnv.trim() !== '') {
         return resolveValidatedDatabaseKey(resolver, catchConfig, primaryKey, envKey, defaultPath)
     }
@@ -85,6 +96,7 @@ function resolveOptionalDatabasePath(
         return resolveValidatedDatabaseKey(resolver, catchConfig, cliKey)
     }
     const rawEnv = (resolver.env ?? process.env)[envKey]
+    // [INVARIANT] Whitespace-only DB path env vars intentionally fall through to config/default.
     if (rawEnv !== undefined && rawEnv.trim() !== '') {
         return resolveValidatedDatabaseKey(resolver, catchConfig, cliKey, envKey)
     }
@@ -109,8 +121,21 @@ export function resolveDatabasePaths(
     }
 }
 
+function validateAuthTokenValue(raw: string, placeholderMessage: string): string {
+    if (raw.trim() === '') {
+        throw new Error('FATAL: Authentication token cannot be empty or whitespace-only.')
+    }
+    if (PROJECT_KEY_CONTROL_CHAR_RE.test(raw)) {
+        throw new Error('FATAL: Authentication token cannot contain control characters.')
+    }
+    if (isPlaceholderAuthToken(raw)) {
+        throw new Error(placeholderMessage)
+    }
+    return raw
+}
+
 /**
- * Resolves `authToken`, throwing directly on whitespace-only CLI/env/config tokens,
+ * Resolves `authToken`, throwing directly on whitespace-only/control-char CLI/env/config tokens,
  * empty CLI `--auth-token ""`, and placeholder tokens while treating exact `""` in
  * env/config as unset so downstream HTTP/metrics startup checks fail closed.
  */
@@ -118,42 +143,27 @@ export function resolveAuthTokenOption(resolver: ConfigResolver): string | undef
     if (resolver.isCliProvided('authToken')) {
         const cliVal = resolver.resolveString('authToken')
         if (cliVal !== undefined) {
-            if (cliVal.trim() === '') {
-                throw new Error('FATAL: Authentication token cannot be empty or whitespace-only.')
-            }
-            if (isPlaceholderAuthToken(cliVal)) {
-                throw new Error(
-                    'FATAL: Default or placeholder authentication token detected. Please configure a secure token.'
-                )
-            }
-            return cliVal
+            return validateAuthTokenValue(
+                cliVal,
+                'FATAL: Default or placeholder authentication token detected. Please configure a secure token.'
+            )
         }
     }
     const rawEnv = (resolver.env ?? process.env)['MCP_AUTH_TOKEN']
     if (rawEnv !== undefined && rawEnv !== '') {
-        if (rawEnv.trim() === '') {
-            throw new Error('FATAL: Authentication token cannot be whitespace-only.')
-        }
-        if (isPlaceholderAuthToken(rawEnv)) {
-            throw new Error(
-                'FATAL: Default or placeholder MCP_AUTH_TOKEN detected. Please configure a secure token.'
-            )
-        }
-        return rawEnv
+        return validateAuthTokenValue(
+            rawEnv,
+            'FATAL: Default or placeholder MCP_AUTH_TOKEN detected. Please configure a secure token.'
+        )
     }
     // [INVARIANT] Treat exact "" in config like unset MCP_AUTH_TOKEN for stdio/CLI/OAuth-only configs;
-    // whitespace-only values and placeholders still fail closed here, and unauthenticated HTTP binds fail in assertHttpBindIsSafe.
+    // whitespace-only values, control chars, and placeholders still fail closed here, and unauthenticated HTTP binds fail in assertHttpBindIsSafe.
     const cfgVal = resolver.resolveString('authToken')
     if (typeof cfgVal === 'string' && cfgVal !== '') {
-        if (cfgVal.trim() === '') {
-            throw new Error('FATAL: Authentication token cannot be empty or whitespace-only.')
-        }
-        if (isPlaceholderAuthToken(cfgVal)) {
-            throw new Error(
-                'FATAL: Default or placeholder authentication token detected in config. Please configure a secure token.'
-            )
-        }
-        return cfgVal
+        return validateAuthTokenValue(
+            cfgVal,
+            'FATAL: Default or placeholder authentication token detected in config. Please configure a secure token.'
+        )
     }
     return undefined
 }
@@ -178,6 +188,23 @@ export function resolveNonBlankStringOption(
     return trimmed
 }
 
+const GITHUB_OWNER_SLUG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/
+
+export function resolveDefaultOrgOption(
+    resolver: ConfigResolver,
+    catchConfig: CatchConfig
+): string | undefined {
+    return catchConfig(() => {
+        const val = resolveNonBlankStringOption(resolver, 'defaultOrg', 'DEFAULT_ORG')
+        if (val !== undefined && !GITHUB_OWNER_SLUG_RE.test(val)) {
+            throw new Error(
+                'Invalid defaultOrg: expected a valid GitHub owner or organization slug (1-39 alphanumeric/hyphen characters).'
+            )
+        }
+        return val
+    }, undefined)
+}
+
 export function buildOAuthOptionsGroup(resolver: ConfigResolver, catchConfig: CatchConfig): {
     corsOrigins: string[] | undefined
     enableHSTS: boolean
@@ -196,13 +223,13 @@ export function buildOAuthOptionsGroup(resolver: ConfigResolver, catchConfig: Ca
         enableHSTS: catchConfig(() => resolver.resolveBool('enableHsts', 'MCP_ENABLE_HSTS') ?? false, false),
         authToken: catchConfig(() => resolveAuthTokenOption(resolver), undefined),
         oauthEnabled: catchConfig(() => resolver.resolveBool('oauthEnabled', 'OAUTH_ENABLED') ?? false, false),
-        oauthIssuer: catchConfig(() => resolveNonBlankStringOption(resolver, 'oauthIssuer', 'OAUTH_ISSUER'), undefined),
+        oauthIssuer: catchConfig(() => resolveOAuthIssuerOption(resolver), undefined),
         oauthAudience: catchConfig(() => resolveNonBlankStringOption(resolver, 'oauthAudience', 'OAUTH_AUDIENCE'), undefined),
         oauthJwksUri: catchConfig(() => resolveOAuthJwksUriOption(resolver), undefined),
         oauthClockTolerance: catchConfig(() => resolver.resolveInt('oauthClockTolerance', 'OAUTH_CLOCK_TOLERANCE', 0, 3600) ?? 60, 60),
         allowPlaintextLoopbackOAuth: catchConfig(() => resolver.resolveBool('oauthAllowPlaintextLoopback', 'OAUTH_ALLOW_PLAINTEXT_LOOPBACK') ?? false, false),
         trustProxy: catchConfig(() => resolver.resolveBool('trustProxy', 'TRUST_PROXY') ?? false, false),
-        publicOrigin: catchConfig(() => resolveNonBlankStringOption(resolver, 'publicOrigin', 'PUBLIC_ORIGIN'), undefined),
+        publicOrigin: catchConfig(() => resolvePublicOriginOption(resolver), undefined),
     }
 }
 
@@ -343,9 +370,12 @@ function resolveMetricsPathOption(resolver: ConfigResolver): string | undefined 
     if (typeof val !== 'string') {
         throw new Error(`Invalid metricsPath: expected string, got ${typeof val}`)
     }
+    if (val !== '' && val.trim() !== '' && !isSafeCliPath(val)) {
+        throw new Error('Invalid unsafe metricsPath.')
+    }
     const trimmed = val.trim()
     if (trimmed === '') {
-        if (resolver.isCliProvided('metricsPath') || resolver.hasConfigFileKey('metricsPath')) {
+        if (val !== '' || resolver.isCliProvided('metricsPath') || resolver.hasConfigFileKey('metricsPath')) {
             throw new Error('Invalid blank metricsPath.')
         }
         return undefined
@@ -353,7 +383,11 @@ function resolveMetricsPathOption(resolver: ConfigResolver): string | undefined 
     return path.resolve(process.cwd(), trimmed)
 }
 
-export function buildLifecycleOptionsGroup(resolver: ConfigResolver, catchConfig: CatchConfig): {
+export function buildLifecycleOptionsGroup(
+    resolver: ConfigResolver,
+    catchConfig: CatchConfig,
+    preResolved?: { metricsPort: number | undefined }
+): {
     archiveOlderThanDays: number
     pruneOlderThanDays: number
     hardDeleteOlderThanDays: number
@@ -376,7 +410,10 @@ export function buildLifecycleOptionsGroup(resolver: ConfigResolver, catchConfig
         persistMetrics: catchConfig(() => resolver.resolveBool('persistMetrics', 'PERSIST_METRICS') ?? false, false),
         metricsPath: catchConfig(() => resolveMetricsPathOption(resolver), undefined),
         // [INTENT] Port 0 requests an OS-assigned ephemeral port.
-        metricsPort: catchConfig(() => resolver.resolveInt('metricsPort', 'MJ_METRICS_PORT', 0, 65535), undefined),
+        metricsPort:
+            preResolved !== undefined
+                ? preResolved.metricsPort
+                : catchConfig(() => resolver.resolveInt('metricsPort', 'MJ_METRICS_PORT', 0, 65535), undefined),
     }
 }
 

@@ -1,4 +1,5 @@
-import { QueryError } from '../../types/errors.js'
+import { MemoryJournalMcpError, QueryError } from '../../types/errors.js'
+import { logger } from '../../utils/logger.js'
 import { isMissingTableError } from './schema-errors.js'
 import { getSingleRow, runImmediateWriteTx } from './row-helpers.js'
 import type { IDatabaseConnection, TeamMember, TeamRole } from '../core/interfaces.js'
@@ -14,6 +15,18 @@ function parseTeamRole(raw: unknown): TeamRole {
     throw new QueryError(`Invalid team member role in database: ${String(raw)}`)
 }
 
+function duplicateMemberError(author: string): MemoryJournalMcpError {
+    return new MemoryJournalMcpError(
+        `Failed to add team member: Member already exists (${author})`,
+        'CONFLICT',
+        'conflict',
+        {
+            suggestion: 'Use team_update_member_role to change an existing member role.',
+            recoverable: false,
+        }
+    )
+}
+
 export class MembersManager {
     private db: IDatabaseConnection
     private rbacActiveCache: { db: object; active: boolean; dataVersion: number } | null = null
@@ -27,16 +40,17 @@ export class MembersManager {
     ): number | null {
         if (typeof nativeDb.pragma !== 'function') return null
         try {
-            const dv: unknown = nativeDb.pragma('data_version', { simple: true })
+            const dv = nativeDb.pragma('data_version', { simple: true })
             return typeof dv === 'number' && Number.isSafeInteger(dv) ? dv : null
-        } catch {
+        } catch (error: unknown) {
+            logger.debug('PRAGMA data_version unavailable; falling back to uncached RBAC check', {
+                module: 'MembersManager',
+                error: error instanceof Error ? error.message : String(error),
+            })
             return null
         }
     }
 
-    /**
-     * Map a raw DB row to the TeamMember interface
-     */
     private mapToTeamMember(row: Record<string, unknown>): TeamMember {
         return {
             id: Number(row['id']),
@@ -52,6 +66,7 @@ export class MembersManager {
     addMember(author: string, role: TeamRole, addedBy?: string, displayName?: string): TeamMember {
         try {
             const nativeDb = this.db.getNativeDb?.()
+            let insertedRow: Record<string, unknown> | undefined
             if (nativeDb !== undefined && typeof nativeDb.transaction === 'function') {
                 runImmediateWriteTx(nativeDb, () => {
                     const activeRow = nativeDb
@@ -71,16 +86,15 @@ export class MembersManager {
                         )
                         .get(author)
                     if (existing !== undefined) {
-                        throw new QueryError(
-                            `Failed to add team member: Member already exists (${author})`
-                        )
+                        throw duplicateMemberError(author)
                     }
-                    nativeDb
-                        .prepare(
+                    insertedRow = nativeDb
+                        .prepare<unknown[], Record<string, unknown>>(
                             `INSERT INTO team_members (author, role, added_by, display_name)
-                             VALUES (?, ?, ?, ?)`
+                             VALUES (?, ?, ?, ?)
+                             RETURNING ${TEAM_MEMBER_COLUMNS}`
                         )
-                        .run(author, role, addedBy ?? null, displayName ?? null)
+                        .get(author, role, addedBy ?? null, displayName ?? null)
                 })
             } else {
                 if (!this.isRbacActive() && role !== 'admin') {
@@ -90,17 +104,16 @@ export class MembersManager {
                 }
                 const existing = this.getMember(author)
                 if (existing) {
-                    throw new QueryError(
-                        `Failed to add team member: Member already exists (${author})`
-                    )
+                    throw duplicateMemberError(author)
                 }
                 if (nativeDb !== undefined) {
-                    nativeDb
-                        .prepare(
+                    insertedRow = nativeDb
+                        .prepare<unknown[], Record<string, unknown>>(
                             `INSERT INTO team_members (author, role, added_by, display_name)
-                             VALUES (?, ?, ?, ?)`
+                             VALUES (?, ?, ?, ?)
+                             RETURNING ${TEAM_MEMBER_COLUMNS}`
                         )
-                        .run(author, role, addedBy ?? null, displayName ?? null)
+                        .get(author, role, addedBy ?? null, displayName ?? null)
                 } else {
                     this.db.run(
                         `INSERT INTO team_members (author, role, added_by, display_name)
@@ -112,13 +125,17 @@ export class MembersManager {
 
             this.invalidateCache()
 
-            const member = this.getMember(author)
+            const member =
+                insertedRow !== undefined ? this.mapToTeamMember(insertedRow) : this.getMember(author)
             if (!member) {
                 throw new QueryError(`Failed to retrieve newly added member: ${author}`)
             }
             return member
         } catch (error) {
-            if (error instanceof QueryError) throw error
+            if (error instanceof MemoryJournalMcpError) throw error
+            if (error instanceof Error && error.message.includes('UNIQUE constraint failed')) {
+                throw duplicateMemberError(author)
+            }
             if (error instanceof Error) {
                 throw new QueryError(`Failed to add team member: ${error.message}`)
             }
@@ -130,10 +147,35 @@ export class MembersManager {
         try {
             const nativeDb = this.db.getNativeDb?.()
             if (nativeDb !== undefined) {
-                const info = nativeDb
-                    .prepare(`DELETE FROM team_members WHERE author = ? COLLATE NOCASE`)
-                    .run(author)
-                if (info.changes === 0) return false
+                const runDelete = (): boolean => {
+                    const current = nativeDb
+                        .prepare<unknown[], { role: string }>(
+                            `SELECT role FROM team_members WHERE author = ? COLLATE NOCASE`
+                        )
+                        .get(author)
+                    if (current === undefined) return false
+                    if (current.role === 'admin') {
+                        const counts = nativeDb
+                            .prepare<[], { total: number; admins: number }>(
+                                `SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE role = 'admin') AS admins FROM team_members`
+                            )
+                            .get()
+                        if ((counts?.admins ?? 0) <= 1 && (counts?.total ?? 0) > 1) {
+                            throw new QueryError(
+                                'Cannot remove the last admin member while other team members exist. Promote another admin first.'
+                            )
+                        }
+                    }
+                    const info = nativeDb
+                        .prepare(`DELETE FROM team_members WHERE author = ? COLLATE NOCASE`)
+                        .run(author)
+                    return info.changes > 0
+                }
+                const deleted =
+                    typeof nativeDb.transaction === 'function'
+                        ? runImmediateWriteTx(nativeDb, runDelete)
+                        : runDelete()
+                if (!deleted) return false
                 this.invalidateCache()
                 return true
             }
@@ -141,11 +183,21 @@ export class MembersManager {
             if (existing === null) {
                 return false
             }
+            if (existing.role === 'admin') {
+                const all = this.listMembers()
+                const admins = all.filter((m) => m.role === 'admin')
+                if (admins.length <= 1 && all.length > 1) {
+                    throw new QueryError(
+                        'Cannot remove the last admin member while other team members exist. Promote another admin first.'
+                    )
+                }
+            }
 
             this.db.run(`DELETE FROM team_members WHERE author = ? COLLATE NOCASE`, [author])
             this.invalidateCache()
             return true
         } catch (error) {
+            if (error instanceof MemoryJournalMcpError) throw error
             if (error instanceof Error) {
                 throw new QueryError(`Failed to remove team member: ${error.message}`)
             }
@@ -155,17 +207,63 @@ export class MembersManager {
 
     updateRole(author: string, newRole: TeamRole): TeamMember | null {
         try {
+            const nativeDb = this.db.getNativeDb?.()
+            if (nativeDb !== undefined) {
+                const doUpdate = (): Record<string, unknown> | undefined => {
+                    if (newRole !== 'admin') {
+                        const current = nativeDb
+                            .prepare<unknown[], { role: string }>(
+                                `SELECT role FROM team_members WHERE author = ? COLLATE NOCASE`
+                            )
+                            .get(author)
+                        if (current?.role === 'admin') {
+                            const adminCount = nativeDb
+                                .prepare<[], { cnt: number }>(
+                                    `SELECT COUNT(*) AS cnt FROM team_members WHERE role = 'admin'`
+                                )
+                                .get()
+                            if ((adminCount?.cnt ?? 0) <= 1) {
+                                throw new QueryError(
+                                    'Cannot demote the last admin member. Promote another admin first.'
+                                )
+                            }
+                        }
+                    }
+                    return nativeDb
+                        .prepare<unknown[], Record<string, unknown>>(
+                            `UPDATE team_members
+                             SET role = ?, updated_at = datetime('now')
+                             WHERE author = ? COLLATE NOCASE
+                             RETURNING ${TEAM_MEMBER_COLUMNS}`
+                        )
+                        .get(newRole, author)
+                }
+                const row =
+                    typeof nativeDb.transaction === 'function'
+                        ? runImmediateWriteTx(nativeDb, doUpdate)
+                        : doUpdate()
+                return row ? this.mapToTeamMember(row) : null
+            }
+            if (newRole !== 'admin') {
+                const current = this.getMember(author)
+                if (current?.role === 'admin') {
+                    const admins = this.listMembers().filter((m) => m.role === 'admin')
+                    if (admins.length <= 1) {
+                        throw new QueryError(
+                            'Cannot demote the last admin member. Promote another admin first.'
+                        )
+                    }
+                }
+            }
             const sql = `UPDATE team_members 
                  SET role = ?, updated_at = datetime('now') 
                  WHERE author = ? COLLATE NOCASE`
-            const nativeDb = this.db.getNativeDb?.()
-            if (nativeDb !== undefined) {
-                nativeDb.prepare(sql).run(newRole, author)
-            } else {
-                this.db.run(sql, [newRole, author])
-            }
+            this.db.run(sql, [newRole, author])
             return this.getMember(author)
         } catch (error) {
+            if (error instanceof MemoryJournalMcpError) {
+                throw error
+            }
             if (error instanceof Error) {
                 throw new QueryError(`Failed to update member role: ${error.message}`)
             }
@@ -256,6 +354,8 @@ export class MembersManager {
         }
     }
 
+    // [INVARIANT] SQLite PRAGMA data_version only increments on cross-connection writes;
+    // same-connection mutations (addMember/removeMember/applyTeamSchema/close) must call invalidateCache().
     isRbacActive(): boolean {
         const nativeDb = this.db.getNativeDb?.()
         const dv = nativeDb !== undefined ? this.readDataVersion(nativeDb) : null
@@ -282,7 +382,7 @@ export class MembersManager {
                 return false
             }
             if (error instanceof Error) {
-                throw new QueryError(`Failed to count team members: ${error.message}`)
+                throw new QueryError(`Failed to check RBAC status: ${error.message}`)
             }
             throw error
         }
@@ -297,18 +397,16 @@ export class MembersManager {
     }
 
     resolveRole(author: string, defaultRole: TeamRole | 'denied' = 'denied'): TeamRole | null {
-        // 1. If RBAC is not active (empty table), return 'admin' for legacy full access
+        // [BOUNDARY] Empty or missing `team_members` table fails open to `'admin'` for legacy compatibility.
         if (!this.isRbacActive()) {
             return 'admin'
         }
 
-        // 2. Look up the author
         const member = this.getMember(author)
         if (member) {
             return member.role
         }
 
-        // 3. Fallback to default
         return defaultRole === 'denied' ? null : defaultRole
     }
 }

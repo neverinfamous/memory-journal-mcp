@@ -66,6 +66,7 @@ function pickDefinedOverrides(raw: ScopedRpcOverrides): ScopedRpcOverrides | und
     return Object.keys(cleaned).length > 0 ? cleaned : undefined
 }
 
+// [INVARIANT] Outer scope pins win over inner overrides; readonly/dryRun/useTestDb only escalate to true; autoVersion: false is sticky across nested boundaries.
 function mergeScopedRpcOverrides(
     outer: ScopedRpcOverrides | undefined,
     inner: ScopedRpcOverrides | undefined
@@ -334,7 +335,7 @@ export function createIsolatedNestedRunner(
         )
         const nestedContext = buildVmContext(vmOpts)
         try {
-            const rawResult: unknown = await raceWithSandboxTimeout<unknown>(
+            const rawResult = await raceWithSandboxTimeout<unknown>(
                 Promise.resolve(
                     getOrCompileVmScript(wrapped).runInContext(nestedContext, {
                         timeout: Math.max(1, Math.ceil(nextTimeout)),
@@ -345,7 +346,7 @@ export function createIsolatedNestedRunner(
             )
             // [INVARIANT] Teardown child lifecycle & timers BEFORE enforceNestedResultLimit runs untrusted toJSON()/getters.
             cleanupChild()
-            return enforceNestedResultLimit(rawResult, nextMaxResult)
+            return enforceNestedResultLimit(rawResult, nextMaxResult, options.healingEnabled !== false)
         } finally {
             cleanupChild()
         }

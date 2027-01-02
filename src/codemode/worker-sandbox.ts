@@ -7,8 +7,6 @@
  */
 
 import { Worker, MessageChannel, type ResourceLimits } from 'node:worker_threads'
-import { fileURLToPath } from 'node:url'
-import * as path from 'node:path'
 import {
     DEFAULT_SANDBOX_OPTIONS,
     type SandboxOptions,
@@ -20,31 +18,17 @@ import {
 } from './worker-rpc-handler.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import {
+    formatTimedOutExecutionError,
+    getWorkerScriptPath,
+    isSourceCodemodeDir,
     resolveEffectiveMaxResultSize,
     resolveEffectiveSandboxTimeout,
     sanitizeFailedSandboxResult,
+    type InFlightRpcEntry,
     type WorkerDispatchParams,
 } from './worker-sandbox-helpers.js'
 
-export function isSourceCodemodeDir(currentDir: string): boolean {
-    const parts = currentDir.split(/[/\\]/).filter((part) => part.length > 0)
-    const parent = parts[parts.length - 2]
-    const base = parts[parts.length - 1]
-    return parent === 'src' && base === 'codemode'
-}
-
-/**
- * Resolve the worker script path relative to this module.
- * The worker-script.ts compiles to worker-script.js in the dist/ directory.
- */
-function getWorkerScriptPath(): string {
-    const currentDir = path.dirname(fileURLToPath(import.meta.url))
-    // If we're executing directly from src/ (e.g. during vitest runs), point to the built dist/ version
-    if (isSourceCodemodeDir(currentDir)) {
-        return path.resolve(process.cwd(), 'dist/worker-script.js')
-    }
-    return path.join(currentDir, 'worker-script.js')
-}
+export { isSourceCodemodeDir }
 
 export class WorkerSandbox {
     private readonly options: Required<SandboxOptions>
@@ -58,6 +42,9 @@ export class WorkerSandbox {
         hostPort: MessagePort
         startTime: number
         startRss: number
+        rpcCalls: number
+        inFlightRpcs: Map<number, InFlightRpcEntry>
+        healingEnabled?: boolean | undefined
     } | null = null
     private executionId = 0
     private lastSentMethodListKey: string | null = null
@@ -79,7 +66,13 @@ export class WorkerSandbox {
     }
 
     constructor(options?: SandboxOptions) {
-        this.options = { ...DEFAULT_SANDBOX_OPTIONS, ...options }
+        const merged = { ...DEFAULT_SANDBOX_OPTIONS, ...options }
+        const rawMem = merged.memoryLimitMb
+        merged.memoryLimitMb =
+            typeof rawMem === 'number' && Number.isSafeInteger(rawMem) && rawMem > 0
+                ? rawMem
+                : DEFAULT_SANDBOX_OPTIONS.memoryLimitMb
+        this.options = merged
         this.initWorker()
     }
 
@@ -91,8 +84,8 @@ export class WorkerSandbox {
             maxYoungGenerationSizeMb: Math.max(8, Math.floor(this.options.memoryLimitMb / 8)),
         }
 
-        const spawnedWorker = new Worker(getWorkerScriptPath(), {
-            workerData: {}, // Initialized without specific execution data
+        const spawnedWorker = new Worker(getWorkerScriptPath(import.meta.url), {
+            workerData: {},
             env: {},
             resourceLimits,
         })
@@ -113,13 +106,18 @@ export class WorkerSandbox {
                     const result = msg.result
                     sanitizeFailedSandboxResult(result)
 
+                    const rawCpu = result.metrics.cpuTimeMs
+                    const safeCpu = typeof rawCpu === 'number' && Number.isFinite(rawCpu) && rawCpu >= 0 ? rawCpu : 0
                     result.metrics = {
-                        wallTimeMs: Math.round(endTime - this.currentExecution.startTime),
-                        cpuTimeMs: result.metrics.cpuTimeMs,
+                        wallTimeMs: Math.max(0, Math.round(endTime - this.currentExecution.startTime)),
+                        cpuTimeMs: safeCpu,
                         memoryUsedMb: Math.max(
                             0,
                             Math.round((endRss - this.currentExecution.startRss) / 1024 / 1024)
                         ),
+                        rpcCalls: this.currentExecution.rpcCalls,
+                        timedOut: false,
+                        workerRestarted: msg.fatal === true,
                     }
 
                     const resolve = this.currentExecution.resolve
@@ -155,8 +153,12 @@ export class WorkerSandbox {
         spawnedWorker.on('exit', (exitCode) => {
             if (this.worker !== spawnedWorker) return
             if (exitCode !== 0 || this.currentExecution !== null) {
+                const prefix =
+                    this.currentExecution?.healingEnabled === false
+                        ? ''
+                        : '🛠️ AUTONOMOUS HEALING: '
                 this.handleWorkerDeath(
-                    `🛠️ AUTONOMOUS HEALING: Worker execution timed out or ran out of memory. Avoid executing hundreds of sequential RPC calls (e.g. inside a loop calling getEntryById) or unbounded loops without keyset/offset pagination. For project counts and aggregates, use 'mj.analytics.getStatistics({ projectBreakdown: true })' or 'mj.admin.listProjects()' instead of iterating entries. Reduce batch/sample size or filter results server-side. (Worker exit code ${String(exitCode)})`
+                    `${prefix}Worker execution timed out or ran out of memory. Avoid executing hundreds of sequential RPC calls (e.g. inside a loop calling getEntryById) or unbounded loops without keyset/offset pagination. For project counts and aggregates, use 'mj.analytics.getStatistics({ projectBreakdown: true })' or 'mj.admin.listProjects()' instead of iterating entries. Reduce batch/sample size or filter results server-side. (Worker exit code ${String(exitCode)})`
                 )
             } else {
                 this.worker = null
@@ -164,7 +166,7 @@ export class WorkerSandbox {
         })
     }
 
-    private handleWorkerDeath(errorMsg: string, stack?: string): void {
+    private handleWorkerDeath(errorMsg: string, stack?: string, isTimeout = false): void {
         if (this.currentExecution) {
             clearTimeout(this.currentExecution.timeoutHandle)
             this.currentExecution.hostPort.close()
@@ -175,6 +177,7 @@ export class WorkerSandbox {
             const resolve = this.currentExecution.resolve
             const startTime = this.currentExecution.startTime
             const startRss = this.currentExecution.startRss
+            const rpcCalls = this.currentExecution.rpcCalls
             this.currentExecution = null
             this.isBusy = false
 
@@ -183,9 +186,12 @@ export class WorkerSandbox {
                 error: sanitizeErrorForLogging(errorMsg),
                 ...(stack !== undefined ? { stack: sanitizeErrorForLogging(stack) } : {}),
                 metrics: {
-                    wallTimeMs: Math.round(endTime - startTime),
+                    wallTimeMs: Math.max(0, Math.round(endTime - startTime)),
                     cpuTimeMs: 0,
                     memoryUsedMb: Math.max(0, Math.round((endRss - startRss) / 1024 / 1024)),
+                    rpcCalls,
+                    timedOut: isTimeout,
+                    workerRestarted: true,
                 },
             })
         }
@@ -217,14 +223,22 @@ export class WorkerSandbox {
         }
     }
 
-    private terminateTimedOutExecution(timedOutId: number): void {
+    private terminateTimedOutExecution(timedOutId: number, effectiveTimeoutMs: number): void {
         const worker = this.worker
         // [INVARIANT] Detach the dying worker immediately so a queued RESULT/exit from the timed-out
         // execution cannot clear isBusy and expose a terminating worker to the next pooled execute().
         this.worker = null
         this.resetSentMetadata()
         if (this.currentExecution !== null && this.executionId === timedOutId) {
-            this.handleWorkerDeath('Code execution timed out')
+            this.handleWorkerDeath(
+                formatTimedOutExecutionError(
+                    this.currentExecution.inFlightRpcs,
+                    performance.now(),
+                    effectiveTimeoutMs
+                ),
+                undefined,
+                true
+            )
         }
         if (worker === null) return
         worker.terminate().catch((err: unknown) => {
@@ -234,7 +248,7 @@ export class WorkerSandbox {
     }
 
     private dispatchWorkerMessage(params: WorkerDispatchParams): void {
-        // [INVARIANT] A DataCloneError (non-cloneable context/bindings) must release ports, timer and isBusy.
+        // [INVARIANT] A DataCloneError (non-cloneable context/metadata) must release ports, timer and isBusy.
         try {
             if (this.worker === null) throw new Error('Code mode worker is not available')
             const sendMethodList = params.methodListKey !== this.lastSentMethodListKey
@@ -281,6 +295,7 @@ export class WorkerSandbox {
                     : {}),
                 ...(sendProjectRegistry ? { projectRegistry: params.projectRegistry } : {}),
             }
+            // [INVARIANT] Explicit `undefined` property (vs omitted key) signals `resolveWorkerMetadata` to clear warm-worker cached schemas.
             if (sendSchemas && params.schemas === undefined && this.lastSentSchemas !== undefined) {
                 payload.schemaList = undefined
             }
@@ -301,7 +316,7 @@ export class WorkerSandbox {
             this.worker?.unref()
             this.currentExecution = null
             this.isBusy = false
-            const detail = err instanceof Error ? err.message : String(err)
+            const detail = sanitizeErrorForLogging(err instanceof Error ? err.message : String(err))
             params.resolve({
                 success: false,
                 error: `Code Mode could not dispatch the execution (${detail}). Ensure \`context\` contains only JSON-serializable values.`,
@@ -331,20 +346,48 @@ export class WorkerSandbox {
             ...(useTestDbMode === true ? { useTestDb: true } : {}),
             ...(interceptArgs ? { interceptArgs: true } : {}),
         }
-        hostPort.on(
-            'message',
-            createHostRpcMessageHandler(
-                apiBindings,
-                hostPort,
-                methodSets,
-                maxToolInputElements,
-                hostBaselineFlags
-            )
+        const inFlightRpcs = this.currentExecution?.inFlightRpcs
+        const innerHandler = createHostRpcMessageHandler(
+            apiBindings,
+            hostPort,
+            methodSets,
+            maxToolInputElements,
+            hostBaselineFlags,
+            inFlightRpcs !== undefined
+                ? {
+                      onStart: (id, label) => {
+                          inFlightRpcs.set(id, { label, startedAt: performance.now() })
+                      },
+                      onEnd: (id) => {
+                          inFlightRpcs.delete(id)
+                      },
+                  }
+                : undefined
         )
+        hostPort.on('message', (msg: Parameters<typeof innerHandler>[0]) => {
+            if (this.currentExecution !== null) {
+                this.currentExecution.rpcCalls++
+            }
+            innerHandler(msg)
+        })
+    }
+
+    private ensureWorkerInitialized(): SandboxResult | null {
+        if (this.worker) return null
+        try {
+            this.initWorker()
+            return null
+        } catch (err: unknown) {
+            return {
+                success: false,
+                error: sanitizeErrorForLogging(err instanceof Error ? err.message : String(err)),
+                metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+            }
+        }
     }
 
     /**
-     * Execute code in the worker thread with RPC bridge.
+     * [INVARIANT] Never rejects on busy/timeout/OOM/`DataCloneError`; returns `{ success: false }` `SandboxResult`.
      */
     async execute(
         code: string,
@@ -373,7 +416,8 @@ export class WorkerSandbox {
         }
 
         const effectiveTimeout = resolveEffectiveSandboxTimeout(timeoutMs, this.options.timeoutMs)
-        if (!this.worker) this.initWorker()
+        const initFailure = this.ensureWorkerInitialized()
+        if (initFailure !== null) return initFailure
         this.isBusy = true
         this.executionId++
         const startTime = performance.now()
@@ -391,11 +435,11 @@ export class WorkerSandbox {
                 workerPort = ch.port2
                 const timedOutId = this.executionId
                 timeoutHandle = setTimeout(() => {
-                    this.terminateTimedOutExecution(timedOutId)
+                    this.terminateTimedOutExecution(timedOutId, effectiveTimeout)
                 }, effectiveTimeout)
                 timeoutHandle.unref()
 
-                this.currentExecution = { resolve, hostPort, startTime, startRss, timeoutHandle }
+                this.currentExecution = { resolve, hostPort, startTime, startRss, timeoutHandle, rpcCalls: 0, inFlightRpcs: new Map(), healingEnabled: modeFlags?.healingEnabled }
                 this.attachHostRpcHandler(hostPort, apiBindings, methodSets, modeFlags?.maxToolInputElements, readonlyMode, modeFlags?.dryRunMode, modeFlags?.useTestDbMode, modeFlags?.healingEnabled)
                 this.worker?.ref()
 
@@ -417,7 +461,9 @@ export class WorkerSandbox {
                 this.currentExecution = null
                 resolve({
                     success: false,
-                    error: setupError instanceof Error ? setupError.message : String(setupError),
+                    error: sanitizeErrorForLogging(
+                        setupError instanceof Error ? setupError.message : String(setupError)
+                    ),
                     metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
                 })
             }

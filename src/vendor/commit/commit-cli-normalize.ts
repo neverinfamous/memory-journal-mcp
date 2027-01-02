@@ -2,21 +2,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { match } from 'ts-pattern';
 import {
   CANONICAL_POSITIVE_INT_RE,
   fatalError,
   getErrorMessage,
   normalizeLineEndings,
 } from './commit-cli-help.js';
-import { assertSafeCliPath, hasDisallowedControlChars, isGlobTarget, readBoundedAddFile } from './commit-security.js';
+import {
+  assertSafeCliPath,
+  hasDisallowedControlChars,
+  isGlobTarget,
+  readBoundedAddFile,
+  redactSensitiveText,
+  tryRealpath,
+} from './commit-security.js';
 
 export const CANONICAL_RELATION_TYPES = [
   'evolves_from', 'references', 'implements', 'clarifies',
   'response_to', 'blocked_by', 'resolved', 'caused',
 ] as const;
 
-const RELATION_TYPE_ALIASES: Record<string, (typeof CANONICAL_RELATION_TYPES)[number]> = {
+export const RELATION_TYPE_ALIASES: Readonly<Record<string, (typeof CANONICAL_RELATION_TYPES)[number]>> = {
   resolves: 'resolved',
   depends_on: 'blocked_by',
   relates_to: 'references',
@@ -26,6 +32,7 @@ const RELATION_TYPE_ALIASES: Record<string, (typeof CANONICAL_RELATION_TYPES)[nu
 
 export const CONVENTIONAL_COMMIT_REGEX = /^([a-zA-Z0-9_-]+)(?:\(([^)]+)\))?(!)?:\s+(\S.*)$/;
 
+// [AGENT-HINT]: Keep flags in sync with cliSchema (commit-cli-schema.ts) and formatHelpText (commit-cli-help.ts); STRING_CLI_FLAGS is derived from this map for leading-dash value rewriting.
 export const CLI_OPTIONS = {
   msg: { type: 'string', short: 'm' },
   message: { type: 'string' },
@@ -50,6 +57,9 @@ export const CLI_OPTIONS = {
   relate: { type: 'string', multiple: true },
   'no-auto-link': { type: 'boolean' },
   'dry-run-links': { type: 'boolean' },
+  amend: { type: 'boolean' },
+  rescore: { type: 'string' },
+  'strict-impact': { type: 'boolean' },
 } as const;
 
 const STRING_CLI_FLAGS: ReadonlySet<string> = new Set(
@@ -114,6 +124,7 @@ export function parseAddFilePaths(content: string): string[] {
   return paths;
 }
 
+// [BOUNDARY]: Resolves --add-file (cwd then process.cwd fallback) with bounded reads and rejects globs plus lexical or symlink/directory realpath targets pointing to cwd/repoRoot (case-folded on win32) to prevent bulk lists from widening into repo-root staging.
 export function resolveAddFilePaths(addFile: string, cwd: string, repoRoot?: string): string[] {
   assertSafeCliPath(addFile, '--add-file');
   const candidateCwd = path.resolve(cwd, addFile);
@@ -135,14 +146,34 @@ export function resolveAddFilePaths(addFile: string, cwd: string, repoRoot?: str
   }
   const paths = parseAddFilePaths(raw);
   const fold = (s: string): string => (process.platform === 'win32' ? s.toLowerCase() : s);
-  const foldedCwd = fold(path.resolve(cwd));
-  const foldedRoot = repoRoot !== undefined ? fold(path.resolve(repoRoot)) : null;
+  const resolvedCwd = path.resolve(cwd);
+  const foldedCwd = fold(resolvedCwd);
+  const realCwd = tryRealpath(resolvedCwd);
+  const foldedRealCwd = realCwd !== null ? fold(realCwd) : null;
+  const resolvedRoot = repoRoot !== undefined ? path.resolve(repoRoot) : null;
+  const foldedRoot = resolvedRoot !== null ? fold(resolvedRoot) : null;
+  const realRoot = resolvedRoot !== null ? tryRealpath(resolvedRoot) : null;
+  const foldedRealRoot = realRoot !== null ? fold(realRoot) : null;
   for (const p of paths) {
-    const absTarget = fold(path.resolve(cwd, p));
+    assertSafeCliPath(p, '--add-file');
+    const resolvedTarget = path.resolve(cwd, p);
+    const absTarget = fold(resolvedTarget);
     const relCwd = path.relative(foldedCwd, absTarget);
     const relRoot = foldedRoot !== null ? path.relative(foldedRoot, absTarget) : null;
     if (relCwd === '' || relCwd === '.' || relRoot === '' || relRoot === '.' || isGlobTarget(p)) {
       fatalError(`Refusing wildcard or root target '${p}' in --add-file. List explicit file paths only.`);
+    }
+    const targetStat = fs.lstatSync(resolvedTarget, { throwIfNoEntry: false });
+    if (targetStat !== undefined && (targetStat.isSymbolicLink() || targetStat.isDirectory())) {
+      const realTarget = tryRealpath(resolvedTarget);
+      const foldedRealTarget = realTarget !== null ? fold(realTarget) : null;
+      if (
+        foldedRealTarget !== null &&
+        ((foldedRealCwd !== null && foldedRealTarget === foldedRealCwd) ||
+          (foldedRealRoot !== null && foldedRealTarget === foldedRealRoot))
+      ) {
+        fatalError(`Refusing wildcard or root target '${p}' in --add-file. List explicit file paths only.`);
+      }
     }
   }
   return paths;
@@ -159,13 +190,14 @@ function matchKeywordPrefix(firstLine: string): string {
   return `chore: ${firstLine}`;
 }
 
+// [INVARIANT]: Return oversized, control-char, >512-char subject, or empty-subject messages unhealed so downstream Zod refinements emit exact validation errors instead of masking them with 'chore:'.
 export function normalizeCommitMsg(val: unknown): unknown {
   if (typeof val !== 'string') return val;
   if (val.length > MAX_MSG_BYTES || hasDisallowedControlChars(val)) return val;
   const normalized = normalizeLineEndings(val);
   const trimmed = normalized.trim();
-  const lines = trimmed.split('\n');
-  let firstLine = (lines[0] ?? '').trim();
+  const nlIdx = trimmed.indexOf('\n');
+  let firstLine = (nlIdx === -1 ? trimmed : trimmed.slice(0, nlIdx)).trim();
   if (firstLine.length === 0) return '';
   if (firstLine.length > 512) return normalized;
   if (EMPTY_CONVENTIONAL_SUBJECT_RE.test(firstLine)) return trimmed;
@@ -194,17 +226,21 @@ export function normalizeCommitMsg(val: unknown): unknown {
   }
 
   if (corrected) {
-    console.warn(`⚠️ AUTONOMOUS HEALING: Auto-corrected commit message to conventional format: "${firstLine}"`);
-    lines[0] = firstLine;
-    return lines.join('\n');
+    console.warn(`⚠️ AUTONOMOUS HEALING: Auto-corrected commit message to conventional format: "${redactSensitiveText(firstLine)}"`);
+    return nlIdx === -1 ? firstLine : `${firstLine}${trimmed.slice(nlIdx)}`;
   }
   return trimmed;
+}
+
+function buildRelateOverflowSentinel(): Array<{ targetId: number; relationType: 'references' }> {
+  // [INVARIANT]: Return a synthetic MAX_ARRAY_ITEMS + 1 sentinel array so downstream Zod .max(MAX_ARRAY_ITEMS) emits a single overflow error instead of per-item type errors or silent truncation.
+  return Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => ({ targetId: 1, relationType: 'references' }));
 }
 
 export function normalizeRelateSpecs(val: unknown): unknown {
   if (val === undefined) return undefined;
   const rawItems = Array.isArray(val) ? val : [val];
-  if (rawItems.length > MAX_ARRAY_ITEMS) return rawItems;
+  if (rawItems.length > MAX_ARRAY_ITEMS) return buildRelateOverflowSentinel();
   const specs: unknown[] = [];
   let totalChars = 0;
   for (const item of rawItems) {
@@ -215,7 +251,7 @@ export function normalizeRelateSpecs(val: unknown): unknown {
     }
     totalChars += item.length;
     if (totalChars > MAX_HISTORY_BYTES) {
-      return Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => ({ targetId: 1, relationType: 'references' }));
+      return buildRelateOverflowSentinel();
     }
     for (const token of item.split(',')) {
       const clean = token.trim();
@@ -254,6 +290,7 @@ export function normalizeTagsInput(val: unknown): unknown {
     }
     totalChars += item.length;
     if (totalChars > MAX_HISTORY_BYTES) {
+      // [INVARIANT]: Return a synthetic MAX_ARRAY_ITEMS + 1 sentinel array on byte-budget overflow so downstream Zod .max(MAX_ARRAY_ITEMS) rejects instead of silently truncating.
       return Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => 'x');
     }
     const trimmed = item.trim();
@@ -269,43 +306,67 @@ export function normalizeTagsInput(val: unknown): unknown {
   return normalized;
 }
 
+// [SIDE-EFFECT]: Rewrites negative numeric values for string flags and `- ` bullet values for `--history`/`--msg`/`--message`/`-m` to `--flag=val` (`-m` to `--msg=`) in-place so `node:util` `parseArgs` does not reject leading-`-` values as short flags, and strips bare `--history`.
+// [INVARIANT]: Stops scanning at '--' to preserve POSIX end-of-options semantics.
 export function normalizeNegativeAndBulletArgs(rawArgs: string[]): void {
+  let rewritten: string[] | undefined;
+  const ensureRewritten = (upTo: number): string[] => {
+    if (rewritten === undefined) {
+      rewritten = rawArgs.slice(0, upTo);
+    }
+    return rewritten;
+  };
   for (let i = 0; i < rawArgs.length; i++) {
     const currentArg = rawArgs[i];
-    if (currentArg === undefined || currentArg === '--') break;
+    if (currentArg === undefined) continue;
+    if (currentArg === '--') {
+      if (rewritten !== undefined) {
+        rewritten.push(...rawArgs.slice(i));
+      }
+      break;
+    }
     const nextArg = rawArgs[i + 1];
     if (currentArg === '--history') {
       const nextFlagName = nextArg !== undefined && nextArg.startsWith('--') ? (nextArg.slice(2).split('=')[0] ?? '') : '';
       const isNextKnownFlag = nextArg === '--' || nextArg === '-m' || (nextFlagName.length > 0 && Object.hasOwn(CLI_OPTIONS, nextFlagName));
       if (nextArg === undefined || isNextKnownFlag) {
         console.warn("⚠️ AUTONOMOUS HEALING: Bare '--history' passed without text; ignoring bare flag (pass '--history \"summary\"' or '--no-history').");
-        rawArgs.splice(i, 1);
-        i--;
+        ensureRewritten(i);
         continue;
       }
     }
-    if (nextArg === undefined) continue;
-    const isNegativeNumericValue = nextArg.startsWith('-') && !Number.isNaN(Number(nextArg));
-    if (currentArg === '-m') {
-      if (BULLET_PREFIX_RE.test(nextArg) || isNegativeNumericValue) {
-        rawArgs[i] = `--msg=${nextArg}`;
-        rawArgs.splice(i + 1, 1);
-      } else {
-        i++;
-      }
+    if (nextArg === undefined) {
+      if (rewritten !== undefined) rewritten.push(currentArg);
       continue;
     }
-    if (!currentArg.startsWith('--') || currentArg.includes('=')) continue;
-    if (!STRING_CLI_FLAGS.has(currentArg.slice(2))) continue;
+    if (currentArg === '-m') {
+      const isNegativeNumericValue = nextArg.startsWith('-') && !Number.isNaN(Number(nextArg));
+      if (BULLET_PREFIX_RE.test(nextArg) || isNegativeNumericValue) {
+        ensureRewritten(i).push(`--msg=${nextArg}`);
+      } else if (rewritten !== undefined) {
+        rewritten.push(currentArg, nextArg);
+      }
+      i++;
+      continue;
+    }
+    if (!currentArg.startsWith('--') || currentArg.includes('=') || !STRING_CLI_FLAGS.has(currentArg.slice(2))) {
+      if (rewritten !== undefined) rewritten.push(currentArg);
+      continue;
+    }
+    const isNegativeNumericValue = nextArg.startsWith('-') && !Number.isNaN(Number(nextArg));
     const isMarkdownBulletHistoryOrMsg =
       (currentArg === '--history' || currentArg === '--msg' || currentArg === '--message') &&
       BULLET_PREFIX_RE.test(nextArg);
     if (isNegativeNumericValue || isMarkdownBulletHistoryOrMsg) {
-      rawArgs[i] = `${currentArg}=${nextArg}`;
-      rawArgs.splice(i + 1, 1);
-    } else {
-      i++;
+      ensureRewritten(i).push(`${currentArg}=${nextArg}`);
+    } else if (rewritten !== undefined) {
+      rewritten.push(currentArg, nextArg);
     }
+    i++;
+  }
+  if (rewritten !== undefined) {
+    rawArgs.length = 0;
+    rawArgs.push(...rewritten);
   }
 }
 
@@ -317,12 +378,14 @@ export function parseRawCli(rawArgs: string[]): ParsedRawCli {
   try {
     return parseArgs({ args: rawArgs, options: CLI_OPTIONS, allowPositionals: true });
   } catch (error: unknown) {
-    return match(error)
-      .with({ code: 'ERR_PARSE_ARGS_UNKNOWN_OPTION' }, (e) => fatalError(`Unknown CLI argument. ${getErrorMessage(e)}`))
-      .otherwise((e) => fatalError(`Error parsing CLI arguments: ${getErrorMessage(e)}`));
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') {
+      return fatalError(`Unknown CLI argument. ${getErrorMessage(error)}`);
+    }
+    return fatalError(`Error parsing CLI arguments: ${getErrorMessage(error)}`);
   }
 }
 
+// [INVARIANT]: Alias and positional precedence — --msg overrides --message, --confidence overrides --trust, --tag merges into --tags, and any message flag routes all positionals to --add instead of treating positionals[0] as msg.
 export function mergeAliasFlagsAndPositionals(
   values: ParsedRawCli['values'],
   positionals: string[]
@@ -330,29 +393,25 @@ export function mergeAliasFlagsAndPositionals(
   const hasMsg = values.msg !== undefined && values.msg.length > 0;
   const hasAliasMessage = values.message !== undefined && values.message.length > 0;
   const hasAnyMessageFlag = values.msg !== undefined || values.message !== undefined;
-  const mergedValues = { ...values };
+  const { message, tag, trust, ...rest } = values;
+  const mergedValues: ParsedRawCli['values'] = { ...rest };
 
   if (hasMsg && hasAliasMessage) {
     console.warn("⚠️ AUTONOMOUS HEALING: Multiple commit messages provided via --msg and --message aliases. Using --msg.");
   }
-  if (mergedValues.message !== undefined) {
-    if ((!hasMsg && mergedValues.message.length > 0) || mergedValues.msg === undefined) {
-      mergedValues.msg = mergedValues.message;
-    }
-    delete mergedValues.message;
+  if (message !== undefined && ((!hasMsg && message.length > 0) || mergedValues.msg === undefined)) {
+    mergedValues.msg = message;
   }
-  if (mergedValues.tag !== undefined) {
-    mergedValues.tags = [...(mergedValues.tags ?? []), ...mergedValues.tag];
-    delete mergedValues.tag;
+  if (tag !== undefined) {
+    mergedValues.tags = [...(mergedValues.tags ?? []), ...tag];
   }
-  if (mergedValues.trust !== undefined) {
+  if (trust !== undefined) {
     if (mergedValues.confidence === undefined) {
       console.warn("⚠️ AUTONOMOUS HEALING: Deprecated --trust flag used. Mapping to --confidence.");
-      mergedValues.confidence = mergedValues.trust;
+      mergedValues.confidence = trust;
     } else {
       console.warn("⚠️ AUTONOMOUS HEALING: Deprecated --trust flag ignored because --confidence was also provided. Using --confidence.");
     }
-    delete mergedValues.trust;
   }
   if (positionals.length > 0) {
     if (hasAnyMessageFlag) {
@@ -361,7 +420,6 @@ export function mergeAliasFlagsAndPositionals(
     } else {
       const pos0 = positionals[0];
       if (pos0 !== undefined) mergedValues.msg = pos0;
-      else delete mergedValues.msg;
       if (positionals.length > 1) {
         console.warn("⚠️ AUTONOMOUS HEALING: Multiple positional arguments detected. Assuming the first is the commit message and the rest are space-separated files for --add.");
         mergedValues.add = [...(mergedValues.add ?? []), ...positionals.slice(1)];

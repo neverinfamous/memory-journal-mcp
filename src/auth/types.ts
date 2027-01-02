@@ -192,7 +192,7 @@ export interface TokenClaims {
     /** Subject (user ID) */
     sub: string
 
-    /** Granted scopes (parsed from space-delimited string) */
+    /** Granted scopes (parsed from 'scope' string/array or 'scopes' array claim) */
     scopes: string[]
 
     /** Token expiration time (Unix timestamp) */

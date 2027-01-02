@@ -18,6 +18,7 @@ import { extractPreview } from './core/briefing/preview-helpers.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
+import { logger } from '../../utils/logger.js'
 import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import { workspacesForProject } from '../../utils/write-scope.js'
 
@@ -77,6 +78,7 @@ function calculateStaleness(
 ): 'active' | 'recent' | 'stale' | 'inactive' {
     if (!lastEntryDateStr) return 'inactive'
 
+    // [INVARIANT] SQLite space-separated timestamps are UTC without an offset; append 'Z' so Date parsing does not treat them as local time.
     const normalizedDateStr = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(
         lastEntryDateStr.trim()
     )
@@ -179,7 +181,10 @@ function handleStalenessOverviewResource(uri: string, context: ResourceContext):
             list.push({
                 name: fenceNonCanonicalRefOrKey(name),
                 project_number: entry.project_number,
-                last_entry_date: latestEntry?.timestamp ?? null,
+                last_entry_date:
+                    latestEntry?.timestamp !== undefined
+                        ? fenceNonCanonicalRefOrKey(latestEntry.timestamp, true)
+                        : null,
                 last_entry_id: latestEntry?.id ?? null,
                 last_entry_type:
                     latestEntry?.entryType !== undefined
@@ -224,7 +229,7 @@ function countRecentWeekEntries(
     db: ResourceContext['db'],
     projectNumber: number,
     workspaceId: string
-): number {
+): { count: number; truncated: boolean } {
     const now = new Date()
     const oneWeekAgoFloor = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
         .toISOString()
@@ -240,10 +245,11 @@ function countRecentWeekEntries(
             projectNumber
         )
         if (typeof stats['totalEntries'] === 'number') {
-            return stats['totalEntries']
+            return { count: stats['totalEntries'], truncated: false }
         }
     }
     let total = 0
+    let truncated = false
     let cursor: string | undefined
     for (let pageIndex = 0; pageIndex < 200; pageIndex++) {
         const page = db.searchByDateRange(oneWeekAgoFloor, nowIso, {
@@ -256,9 +262,18 @@ function countRecentWeekEntries(
         if (page.nextCursor === undefined || page.nextCursor === '' || page.nextCursor === cursor) {
             break
         }
+        if (pageIndex === 199) {
+            truncated = true
+            logger.warning('countRecentWeekEntries hit 200-page cap; weekly_trend count may be truncated', {
+                module: 'StalenessResource',
+                workspaceId,
+                projectNumber,
+                total,
+            })
+        }
         cursor = page.nextCursor
     }
-    return total
+    return { count: total, truncated }
 }
 
 function buildProjectStalenessPayload(
@@ -278,13 +293,17 @@ function buildProjectStalenessPayload(
         workspaceId: resolvedWorkspace,
     })
     const tagsBreakdown = createNullProtoRecord<number>()
-    for (const tag of facets.tags) tagsBreakdown[fenceNonCanonicalRefOrKey(tag.name)] = tag.count
+    for (const tag of facets.tags) {
+        const safeKey = fenceNonCanonicalRefOrKey(tag.name)
+        tagsBreakdown[safeKey] = (tagsBreakdown[safeKey] ?? 0) + tag.count
+    }
     const typeBreakdown = createNullProtoRecord<number>()
     for (const type of facets.entryTypes) {
-        typeBreakdown[fenceNonCanonicalRefOrKey(type.name)] = type.count
+        const safeKey = fenceNonCanonicalRefOrKey(type.name)
+        typeBreakdown[safeKey] = (typeBreakdown[safeKey] ?? 0) + type.count
     }
 
-    const newEntriesLast7Days = countRecentWeekEntries(db, projectNumber, resolvedWorkspace)
+    const recentWeek = countRecentWeekEntries(db, projectNumber, resolvedWorkspace)
     const status = calculateStaleness(searchResult.entries[0]?.timestamp, getEnvConfig())
     return {
         data: withResourceTokenMeta({
@@ -292,13 +311,16 @@ function buildProjectStalenessPayload(
             status,
             last_5_entries: searchResult.entries.map((e) => ({
                 id: e.id,
-                timestamp: e.timestamp,
+                timestamp: fenceNonCanonicalRefOrKey(e.timestamp, true),
                 type: fenceNonCanonicalRefOrKey(e.entryType),
                 preview: sliceUntrustedInline(extractPreview(e.content, 100), 101),
             })),
             tag_breakdown: tagsBreakdown,
             type_breakdown: typeBreakdown,
-            weekly_trend: { new_entries_last_7_days: newEntriesLast7Days },
+            weekly_trend: {
+                new_entries_last_7_days: recentWeek.count,
+                ...(recentWeek.truncated ? { truncated: true } : {}),
+            },
         }),
     }
 }

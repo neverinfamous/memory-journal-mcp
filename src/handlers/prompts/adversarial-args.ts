@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { ValidationError } from '../../types/errors.js'
 import {
     cwdMatchesRegistryPath,
-    isNetworkTransportRuntime,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 import {
@@ -20,6 +20,7 @@ import {
     workspacesForProject,
 } from '../../utils/write-scope.js'
 import type { BriefingConfig } from '../resources/shared.js'
+import { sanitizeDisplayIdentifier } from '../resources/fencing-helpers.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { AUDIT_LANGUAGES, preprocessAuditLanguage } from './language-profiles/types.js'
 
@@ -39,9 +40,9 @@ export function formatPriorEntries(
 
 export function buildCopilotStep(enabled: boolean, promptCmd: string): string {
     if (enabled) {
-        return `Run \`${promptCmd}\` in NON-INTERACTIVE mode. You MUST wait for it to finish (it may take 10-20 seconds). If Copilot fails, alert the user immediately and note findings.`
+        return `Run \`${promptCmd}\` in NON-INTERACTIVE mode.\n   - You MUST wait for it to finish (it may take 10-20 seconds). If Copilot fails, alert the user immediately and note findings.`
     }
-    return `**Optional (Skip by default)**: External Copilot CLI validation is opt-in (\`copilot: 'true'\`) and skipped by default unless explicitly requested by the user. Only if the user explicitly requests the GitHub Copilot audit, run \`${promptCmd}\` in NON-INTERACTIVE mode and wait for it to finish (it may take 10-20 seconds); if Copilot fails, alert the user immediately and note findings.`
+    return `**Optional (Skip by default)**: External Copilot CLI validation is opt-in (\`copilot: 'true'\`) and skipped unless explicitly requested by the user.`
 }
 
 export function sanitizeCopilotTarget(target: string): string {
@@ -93,11 +94,12 @@ export function resolveRegistryMatchForTarget(
     return undefined
 }
 
-function emptyToUndefined(val: unknown): unknown {
+export function emptyToUndefined(val: unknown): unknown {
     return typeof val === 'string' && val.length <= 10_000 && val.trim() === '' ? undefined : val
 }
 
-function emptyWorkspaceToUndefined(val: unknown): unknown {
+// [BOUNDARY] Leave overlong (>255) or control-char whitespace strings uncollapsed so assertValidAdversarialWorkspaceArg rejects them fail-closed.
+export function emptyWorkspaceToUndefined(val: unknown): unknown {
     return typeof val === 'string' &&
         val.length <= 255 &&
         !PROJECT_KEY_CONTROL_CHAR_RE.test(val) &&
@@ -108,6 +110,7 @@ function emptyWorkspaceToUndefined(val: unknown): unknown {
 
 function preprocessDepth(val: unknown): unknown {
     if (typeof val !== 'string') return val
+    if (val.length > 10_000) return val
     const trimmed = val.trim().toLowerCase()
     return trimmed === '' ? undefined : trimmed
 }
@@ -115,6 +118,7 @@ function preprocessDepth(val: unknown): unknown {
 function preprocessCopilot(val: unknown): unknown {
     if (typeof val === 'boolean') return val ? 'true' : 'false'
     if (typeof val !== 'string') return val
+    if (val.length > 10_000) return val
     const trimmed = val.trim().toLowerCase()
     if (trimmed === '') return undefined
     if (trimmed === 'true' || trimmed === '1' || trimmed === 'yes') return 'true'
@@ -122,10 +126,11 @@ function preprocessCopilot(val: unknown): unknown {
     return val
 }
 
-function preprocessProjectNumber(val: unknown): unknown {
+export function preprocessProjectNumber(val: unknown): unknown {
     if (val === undefined) return undefined
     if (typeof val === 'number') return val
     if (typeof val !== 'string') return val
+    if (val.length > 10_000) return val
     const trimmed = val.trim()
     if (trimmed === '') return undefined
     const parsed = parseCanonicalPositiveInt(trimmed)
@@ -139,7 +144,7 @@ export const planReviewArgsSchema = z.object({
     copilot: z.preprocess(preprocessCopilot, z.enum(['true', 'false']).optional()),
     workspace_id: z.preprocess(emptyWorkspaceToUndefined, z.string().max(10_000).optional()),
     project_number: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
-})
+}).strict()
 
 export const auditArgsSchema = z.object({
     target: z.preprocess(emptyToUndefined, z.string().max(10_000).optional()),
@@ -147,9 +152,9 @@ export const auditArgsSchema = z.object({
     copilot: z.preprocess(preprocessCopilot, z.enum(['true', 'false']).optional()),
     workspace_id: z.preprocess(emptyWorkspaceToUndefined, z.string().max(10_000).optional()),
     project_number: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
-})
+}).strict()
 
-export const auditArgsNoLanguageSchema = auditArgsSchema.omit({ language: true })
+export const auditArgsNoLanguageSchema = auditArgsSchema.omit({ language: true }).strict()
 
 const LANGUAGE_ARGUMENT_DOC = {
     name: 'language',
@@ -162,7 +167,7 @@ export const PLAN_REVIEW_ARGUMENTS = [
     { name: 'topic', description: 'Topic or feature to review', required: false },
     {
         name: 'depth',
-        description: "Review depth profile ('light' | 'standard' | 'deep', default: 'standard')",
+        description: "Review depth profile ('light' | 'standard' | 'deep', default: 'deep')",
         required: false,
     },
     LANGUAGE_ARGUMENT_DOC,
@@ -250,7 +255,7 @@ function assertTargetWorkspaceCompatibility(
                       targetMatch.toLowerCase()
         if (conflicts) {
             throw new ValidationError(
-                `workspace_id '${effectiveWs}' conflicts with target '${cleanTarget}' (registered workspace '${targetMatch}').`
+                `workspace_id '${effectiveWs}' conflicts with target '${sanitizeDisplayIdentifier(cleanTarget, 120)}' (registered workspace '${targetMatch}').`
             )
         }
     }
@@ -339,6 +344,6 @@ export function validateAdversarialPromptScope(
         return { effectiveWorkspaceId: resolveUniqueProjectWorkspace(projectNumber, registry), projectNumber }
     }
     const canonical = exactRegistryKey(effectiveWs, registry) ?? effectiveWs
-    pairStoredScope(canonical, projectNumber, activeProjectRegistry(registry, isNetworkTransportRuntime(runtime)))
+    pairStoredScope(canonical, projectNumber, activeProjectRegistry(registry, isEffectiveNetworkTransport(runtime)))
     return { effectiveWorkspaceId: canonical, projectNumber }
 }

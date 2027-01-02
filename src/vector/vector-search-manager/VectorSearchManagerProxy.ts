@@ -2,6 +2,7 @@ import { requestContextStorage } from '../../utils/request-context.js'
 import { ConfigurationError } from '../../types/errors.js'
 import type { VectorSearchManager } from './index.js'
 
+// [INVARIANT] Keep synced with every async method on VectorSearchManager (otherwise unconfigured useTestDb throws synchronously); PASSTHROUGH_META_PROPS includes 'then' to avoid thenable probing errors.
 const ASYNC_VECTOR_METHODS = new Set<PropertyKey>([
     'initialize',
     'generateEmbedding',
@@ -69,6 +70,7 @@ export const VectorSearchManagerProxy = {
         return new Proxy(primary, {
             get(target, prop, _receiver) {
                 const context = requestContextStorage.getStore()
+                // [BOUNDARY] Unconfigured useTestDb fails closed except isInitialized() => false and PASSTHROUGH_META_PROPS/symbols.
                 if (context?.useTestDb === true && testManager === undefined) {
                     if (prop === 'isInitialized') {
                         return (): boolean => false

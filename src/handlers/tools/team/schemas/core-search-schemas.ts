@@ -17,6 +17,7 @@ import {
     rejectRelationshipSourceOnlyKey,
     relationshipTypeEnumError,
 } from '../../schemas.js'
+import { countSessionSummaryHeaders } from '../../core/schemas.js'
 import {
     TeamEntryOutputSchema,
     TeamCreateOutputSchema,
@@ -46,14 +47,13 @@ export {
 
 const WORKSPACE_DESC =
     'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-const SORT_BY_DESC = 'Sort results by timestamp (default) or importance score'
+const SORT_BY_DESC = 'Sort results by timestamp (default), importance score, or blended score'
 const TEAM_RELATION_TYPES = [
     'evolves_from', 'references', 'implements', 'clarifies', 'response_to',
     'blocked_by', 'resolved', 'caused', 'resolves', 'relates_to', 'related_to',
     'duplicates', 'depends_on', 'builds_on', 'continues', 'evolves', 'supersedes',
 ] as const
 
-/** team_create_entry — strict */
 export const TeamCreateEntrySchema = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z
@@ -68,7 +68,7 @@ export const TeamCreateEntrySchema = z.preprocess(
             entry_type: z.enum(ENTRY_TYPES).optional().default('personal_reflection'),
             tags: z.array(StrictTagNameSchema).max(100).optional().default([]),
             significance_type: z.enum(SIGNIFICANCE_TYPES).optional(),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+            project_number: StrictProjectNumberSchema,
             workspace_id: StrictWorkspaceIdSchema.optional(),
             project_owner: z.string().max(255).optional(),
             issue_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
@@ -81,6 +81,7 @@ export const TeamCreateEntrySchema = z.preprocess(
             workflow_status: z.enum(['queued', 'in_progress', 'completed']).optional(),
             author: z.string().max(100).optional(),
             auto_link: z.boolean().optional(),
+            auto_index: z.boolean().optional(),
             auto_context: z.string().max(100_000).optional(),
             impact_score: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional(),
             trust_score: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional(),
@@ -123,13 +124,8 @@ export const TeamCreateEntrySchema = z.preprocess(
         .strict()
         .superRefine((data, ctx) => {
             if (data.tags?.includes('session-summary')) {
-                const c = data.content ?? ''
-                if (
-                    !/#+\s+Accomplished/i.test(c) ||
-                    !/#+\s+Unfinished \/ Blocked/i.test(c) ||
-                    !/#+\s+Context for Next Session/i.test(c) ||
-                    !/#+\s+Commits/i.test(c)
-                ) {
+                const { missing, duplicate } = countSessionSummaryHeaders(data.content ?? '')
+                if (missing) {
                     ctx.addIssue({
                         code: 'custom',
                         path: ['content'],
@@ -137,13 +133,7 @@ export const TeamCreateEntrySchema = z.preprocess(
                             '[ANTI-HALLUCINATION] Session summaries MUST contain exactly these 4 exact headers: ## Accomplished, ## Unfinished / Blocked, ## Context for Next Session, ## Commits. Please correct the structure. Do not add or remove any top-level headers. You must rewrite the entire content field conforming to this exact structure.',
                     })
                 }
-                const countHeaders = (regex: RegExp): number => (c.match(regex) ?? []).length
-                if (
-                    countHeaders(/#+\s+Accomplished/gi) > 1 ||
-                    countHeaders(/#+\s+Unfinished \/ Blocked/gi) > 1 ||
-                    countHeaders(/#+\s+Context for Next Session/gi) > 1 ||
-                    countHeaders(/#+\s+Commits/gi) > 1
-                ) {
+                if (duplicate) {
                     ctx.addIssue({
                         code: 'custom',
                         path: ['content'],
@@ -183,7 +173,6 @@ export const TeamCreateEntrySchema = z.preprocess(
         })
 )
 
-/** team_create_entry — relaxed for MCP SDK */
 export const TeamCreateEntrySchemaMcp = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z
@@ -229,7 +218,7 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
                 .string()
                 .optional()
                 .describe(
-                    'REQUIRED. The repository name (e.g. "my-repo"). Do not use numeric project IDs or "workspace" as the key.'
+                    'Optional repository workspace identifier (e.g. "my-repo"). Auto-resolved when omitted or paired with project_number. Do not use numeric project IDs or "workspace" as the key.'
                 ),
             project_owner: z.string().optional().describe('Owner of the project/task.'),
             issue_number: relaxedNumber().optional().describe('Linked GitHub issue number'),
@@ -244,7 +233,11 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
             auto_link: z
                 .boolean()
                 .optional()
-                .describe('Compatibility option accepted for parity with create_entry / CLI --auto-link.'),
+                .describe('When true and relationships is omitted, automatically links up to 2 high-confidence same-session or shared-anchor team entries (parity with create_entry / CLI --auto-link).'),
+            auto_index: z
+                .boolean()
+                .optional()
+                .describe('Automatically index team entry for semantic search (default: true). Pass false to skip vector indexing.'),
             auto_context: z.string().optional().describe('JSON string with structured metadata (e.g., commits)'),
             impact_score: relaxedNumber()
                 .optional()
@@ -270,7 +263,7 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
                         anchor_path: z.string(),
                         anchor_type: z.string(),
                         status: z.string().optional().default('pending'),
-                    })
+                    }).strict()
                 )
                 .optional()
                 .describe('Files or lines of code that this entry is anchored to.'),
@@ -283,7 +276,7 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
                                 targetId: relaxedNumber(),
                                 relationType: z.string().optional().default('references'),
                                 description: z.string().max(2000).optional(),
-                            })
+                            }).strict()
                         )
                     )
                 )
@@ -295,7 +288,6 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
         .strict()
 )
 
-/** team_get_recent — strict */
 export const TeamGetRecentSchema = z.preprocess(
     preprocessTeamSortByOnly,
     z
@@ -303,42 +295,41 @@ export const TeamGetRecentSchema = z.preprocess(
             limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(10),
             cursor: z.string().max(500).optional().describe('Cursor for pagination'),
             offset: z.preprocess(coerceIntString, z.number().int().min(0)).optional().default(0),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+            project_number: StrictProjectNumberSchema,
             workspace_id: StrictWorkspaceIdSchema.optional(),
             sort_by: z.enum(['timestamp', 'importance', 'blended']).optional().default('timestamp').describe(SORT_BY_DESC),
             include_archived: z.boolean().optional().default(false),
-            exclude_tags: z.array(z.string().max(100)).max(50).optional(),
+            exclude_tags: z.array(StrictTagNameSchema).max(100).optional(),
         })
         .strict()
         .superRefine(rejectConflictingCursorOffset)
 )
 
-/** team_get_recent — relaxed */
 export const TeamGetRecentSchemaMcp = z.preprocess(
     preprocessTeamSortByOnly,
-    z.object({
-        limit: relaxedNumber().optional().default(10).describe('Maximum entries to return (1-500, default: 10)'),
-        cursor: z.string().optional().describe('Cursor for pagination'),
-        offset: relaxedNumber().optional().default(0).describe('Zero-based offset for pagination (used when cursor is not provided)'),
-        project_number: relaxedNumber().optional().describe('REQUIRED: project number to scope the query to.'),
-        workspace_id: z.string().optional().describe(WORKSPACE_DESC),
-        sort_by: z.string().optional().default('timestamp').describe(SORT_BY_DESC),
-        include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
-        exclude_tags: z.array(z.string().max(100)).max(50).optional().describe('Exclude entries having any of these tags'),
-    })
+    z
+        .object({
+            limit: relaxedNumber().optional().default(10).describe('Maximum entries to return (1-500, default: 10)'),
+            cursor: z.string().optional().describe('Cursor for pagination'),
+            offset: relaxedNumber().optional().default(0).describe('Zero-based offset for pagination (used when cursor is not provided)'),
+            project_number: relaxedNumber().optional().describe('REQUIRED: project number to scope the query to.'),
+            workspace_id: z.string().optional().describe(WORKSPACE_DESC),
+            sort_by: z.string().optional().default('timestamp').describe(SORT_BY_DESC),
+            include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
+            exclude_tags: z.array(z.string()).optional().describe('Exclude entries having any of these tags'),
+        })
+        .strict()
 )
 
-/** team_list_deleted_entries — strict */
 export const TeamListDeletedEntriesSchema = z
     .object({
         limit: z.preprocess(coerceIntString, z.number().int().min(1).max(MAX_QUERY_LIMIT)).optional().default(50),
         offset: z.preprocess(coerceIntString, z.number().int().min(0)).optional().default(0),
-        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+        project_number: StrictProjectNumberSchema,
         workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
 
-/** team_list_deleted_entries — relaxed */
 export const TeamListDeletedEntriesSchemaMcp = z
     .object({
         limit: relaxedNumber()
@@ -366,26 +357,25 @@ function preprocessTeamGetEntryById(val: unknown): unknown {
     return healIncludeRelationshipsField(obj) ? obj : val
 }
 
-/** team_get_entry_by_id — strict */
 export const TeamGetEntryByIdSchema = z.preprocess(
     preprocessTeamGetEntryById,
     z
         .object({
             entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
             include_relationships: z.boolean().optional().default(true),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            session_id: z.string().optional(),
+            project_number: StrictProjectNumberSchema,
+            session_id: z.string().max(255).optional(),
             workspace_id: StrictWorkspaceIdSchema.optional(),
         })
         .strict()
 )
 
-/** team_get_entry_by_id — relaxed */
 export const TeamGetEntryByIdSchemaMcp = z.preprocess(
     preprocessTeamGetEntryById,
     z
         .object({
             entry_id: relaxedNumber().optional().describe('Team entry ID to retrieve'),
+            // [INVARIANT] Omit .default(true) in relaxed MCP schema so SDK parsing does not inject a canonical default before preprocessTeamGetEntryById promotes include_relations* aliases.
             include_relationships: z.boolean().optional().describe('Include linked relationships in response (default: true)'),
             project_number: relaxedNumber().optional().describe('REQUIRED: project number to scope the query to.'),
             session_id: z.string().optional().describe('Optional session identifier for silent team fallback parity'),

@@ -3,7 +3,13 @@ import type {
     Relationship,
     RelationshipType,
 } from '../../types/index.js'
-import type { IDatabaseAdapter, OptimizeDatabaseOptions, OptimizeDatabaseResult } from '../core/interfaces.js'
+import type {
+    ConsolidationPlanOptions,
+    ConsolidationPlanResult,
+    IDatabaseAdapter,
+    OptimizeDatabaseOptions,
+    OptimizeDatabaseResult,
+} from '../core/interfaces.js'
 import type {
     ActiveThreadRow,
     DecisionConflictPair,
@@ -29,14 +35,20 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         toEntryId: number,
         relationshipType: RelationshipType,
         description?: string,
-        workspaceId?: string
+        workspaceId?: string,
+        endpointScope?: {
+            targetWorkspaceId?: string | undefined
+            sourceProjectNumber?: number | undefined
+            targetProjectNumber?: number | undefined
+        }
     ): Relationship {
         return this.relationshipsMgr.linkEntries(
             fromEntryId,
             toEntryId,
             relationshipType,
             description,
-            workspaceId
+            workspaceId,
+            endpointScope
         )
     }
 
@@ -44,13 +56,19 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         fromEntryId: number,
         toEntryId: number,
         relationshipType?: RelationshipType,
-        workspaceId?: string
+        workspaceId?: string,
+        endpointScope?: {
+            targetWorkspaceId?: string | undefined
+            sourceProjectNumber?: number | undefined
+            targetProjectNumber?: number | undefined
+        }
     ): { deletedCount: number } {
         return this.relationshipsMgr.unlinkEntries(
             fromEntryId,
             toEntryId,
             relationshipType,
-            workspaceId
+            workspaceId,
+            endpointScope
         )
     }
 
@@ -233,6 +251,7 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         previousEntryCount: number
         newEntryCount: number
     }> {
+        // [SIDE-EFFECT] Always invalidate membersMgr cache in finally, even when restore fails.
         try {
             return await this.backupMgr.restoreFromFile(filename, runtime)
         } finally {
@@ -244,7 +263,7 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         return this.healthOps.getHealthStatus()
     }
 
-    // Vector Search Primitives
+    // Vector Search, Lifecycle & Maintenance
 
     getVectorMetadata(key: string): string | undefined {
         return this.vectorOps.getVectorMetadata(key)
@@ -328,6 +347,10 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         return this.maintenanceOps.optimizeDatabase(options)
     }
 
+    getConsolidationPlan(options?: ConsolidationPlanOptions): ConsolidationPlanResult {
+        return this.maintenanceOps.getConsolidationPlan(options)
+    }
+
     // Insights & Analytics
 
     getWorkflowActionEntries(limit: number, workspaceId?: string): JournalEntry[] {
@@ -397,6 +420,7 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         inactiveThresholdDays: number
         workspaceId?: string
         projectNumber?: number
+        includeCrossWorkspaceSignals?: boolean
     }): ReturnType<IDatabaseAdapter['getCrossProjectInsights']> {
         return this.insightsOps.getCrossProjectInsights(options)
     }
@@ -409,6 +433,7 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         limit: number
         workspaceId?: string
         projectNumber?: number
+        crossWorkspaceOnly?: boolean
     }): ReturnType<IDatabaseAdapter['visualizeRelationships']> {
         return this.insightsOps.visualizeRelationships(options)
     }

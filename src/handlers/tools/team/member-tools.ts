@@ -69,6 +69,7 @@ function executeTeamAddMember(
     const input = TeamAddMemberSchema.parse(params)
     const caller = getCallerIdentity()
 
+    // [INVARIANT] Check author aliases across '*' before adding a member so aliases cannot shadow RBAC membership entries.
     if (typeof teamDb.listAuthorAliases === 'function') {
         const aliases = teamDb.listAuthorAliases(undefined, '*')
         const conflictingAlias = aliases.find(
@@ -87,7 +88,7 @@ function executeTeamAddMember(
 
     // Notice: wrapWithRbac will ensure caller is 'admin' BEFORE we get here,
     // UNLESS the table is empty, in which case RBAC is inactive and allows everyone.
-    // The MembersManager natively handles the bootstrap logic inside `addTeamMember`.
+    // The MembersManager natively handles the bootstrap logic inside `addMember` (via `teamDb.addTeamMember`).
     const member = teamDb.addTeamMember(input.author, input.role, caller, input.display_name)
     triggerTeamNotifications(context)
     const safeMember = sanitizeMemberRecord(member)
@@ -118,7 +119,7 @@ function executeTeamRemoveMember(
     if (!success) {
         return {
             success: false,
-            error: `Member ${author} not found`,
+            error: `Member ${sanitizeAuthor(author)} not found`,
             code: 'RESOURCE_NOT_FOUND',
             category: 'resource',
             suggestion: 'Verify the member author ID via team_list_members and try again.',
@@ -126,7 +127,7 @@ function executeTeamRemoveMember(
         }
     }
     triggerTeamNotifications(context)
-    return { success: true, message: `Removed ${author} from team` }
+    return { success: true, message: `Removed ${sanitizeAuthor(author)} from team` }
 }
 
 function executeTeamUpdateMemberRole(
@@ -157,7 +158,7 @@ function executeTeamUpdateMemberRole(
     if (!updated) {
         return {
             success: false,
-            error: `Member ${author} not found`,
+            error: `Member ${sanitizeAuthor(author)} not found`,
             code: 'RESOURCE_NOT_FOUND',
             category: 'resource',
             suggestion: 'Verify the member author ID via team_list_members and try again.',
@@ -184,7 +185,7 @@ function executeTeamGetMember(teamDb: NonNullable<ToolContext['teamDb']>, params
     if (!member) {
         return {
             success: false,
-            error: `Member ${author} not found`,
+            error: `Member ${sanitizeAuthor(author)} not found`,
             code: 'RESOURCE_NOT_FOUND',
             category: 'resource',
             suggestion: 'Verify the member author ID via team_list_members and try again.',
@@ -207,7 +208,7 @@ function buildTeamMemberAddRemoveTools(context: ToolContext): ToolDefinition[] {
             outputSchema: TeamAddMemberOutputSchema,
             annotations: ADMIN_WRITE,
             capabilities: {
-                requiresAdminScope: true, // This maps to requiring 'admin' role in wrapWithRbac
+                requiresAdminScope: true,
             },
             handler: (params: unknown) => {
                 try {

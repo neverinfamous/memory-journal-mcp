@@ -1,3 +1,8 @@
+/**
+ * Shared delimiter/ASI state frames and depth-tuple matching helpers for `security-stripper`.
+ * [BOUNDARY] Worker-thread safe: zero host or npm imports.
+ */
+
 import { type AsyncBodyTracker, createAsyncBodyTracker } from './security-stripper-async.js'
 
 export interface BraceFrame {
@@ -28,7 +33,6 @@ export type ParenKind = 'for' | 'ctrl' | 'decl' | 'expr'
 
 export interface DelimiterState {
     templateBraces: number[]
-    parenCtrl: boolean[]
     parenKind: ParenKind[]
     parenBraceDepth: number[]
     parenFnDecl: boolean[]
@@ -57,7 +61,6 @@ export interface DelimiterState {
 export function createDelimiterState(): DelimiterState {
     return {
         templateBraces: [],
-        parenCtrl: [],
         parenKind: [],
         parenBraceDepth: [],
         parenFnDecl: [],

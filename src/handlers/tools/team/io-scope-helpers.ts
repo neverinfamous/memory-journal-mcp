@@ -1,5 +1,5 @@
 /**
- * Scope and external-file helpers for Team IO Tools (`team_import_markdown`, `team_import_external`).
+ * Scope and external-file helpers for Team IO Tools (`team_import_markdown`, `team_import_external`, `team_export_markdown`).
  */
 
 import * as fs from 'node:fs/promises'
@@ -9,6 +9,7 @@ import { z } from 'zod'
 import type { EntryType, JournalEntry, ToolContext } from '../../../types/index.js'
 import { AggregateMcpError, ValidationError } from '../../../types/errors.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
+import { logger } from '../../../utils/logger.js'
 import { getAuthContext } from '../../../auth/auth-context.js'
 import { resolveAuthenticatedAuthor } from '../../../utils/security-utils.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
@@ -237,6 +238,7 @@ export function resolveTeamImportScope(
     const rbacActive = context.teamDb?.isTeamRbacActive?.() === true
     const resolvedExplicitOrDir =
         (hasExplicitWs ? trimmedWs : undefined) ?? dirMatch?.workspaceId ?? projectOwner
+    // [BOUNDARY] When Team RBAC is active, pin a concrete workspace so frontmatter cannot override caller scope.
     const lockedWsId = rbacActive ? (resolvedExplicitOrDir ?? wsId) : resolvedExplicitOrDir
     const projectNumber =
         resolveTeamProjectNumber(context, wsId, explicitPn ?? dirMatch?.projectNumber, explicitWs) ??
@@ -248,6 +250,30 @@ type ExternalReadOutcome =
     | { status: 'parsed'; file: ParsedFile }
     | { status: 'skipped' }
     | { status: 'error'; file: string; error: string }
+
+async function readBoundedHandleUtf8(
+    handle: Awaited<ReturnType<typeof fs.open>>,
+    maxBytes: number,
+    initialSize: number,
+    buf = Buffer.allocUnsafe(Math.min(Math.max(initialSize, 0) + 1, maxBytes + 1)),
+    totalRead = 0
+): Promise<string> {
+    const { bytesRead } = await handle.read(buf, totalRead, buf.length - totalRead, totalRead)
+    if (bytesRead === 0) return buf.subarray(0, totalRead).toString('utf-8')
+    const nextTotal = totalRead + bytesRead
+    if (nextTotal > maxBytes) {
+        throw new Error(
+            `File exceeds maximum size limit of ${String(maxBytes / (1024 * 1024))}MB (grew during read)`
+        )
+    }
+    let nextBuf = buf
+    if (nextTotal === buf.length) {
+        const grownLen = Math.min(buf.length * 2, maxBytes + 1)
+        nextBuf = Buffer.allocUnsafe(grownLen)
+        buf.copy(nextBuf, 0, 0, nextTotal)
+    }
+    return readBoundedHandleUtf8(handle, maxBytes, initialSize, nextBuf, nextTotal)
+}
 
 async function readAndConvertSingleExternalFile(
     sourceDir: string,
@@ -269,7 +295,7 @@ async function readAndConvertSingleExternalFile(
                 `File exceeds maximum size limit of ${String(MAX_IMPORT_FILE_BYTES / (1024 * 1024))}MB (${String(stats.size)} bytes)`
             )
         }
-        const content = await handle.readFile('utf-8')
+        const content = await readBoundedHandleUtf8(handle, MAX_IMPORT_FILE_BYTES, stats.size)
         const converted = convertFile(content, filename, sourceFormat, defaultEntryType)
         if (converted.body.trim()) {
             return {
@@ -285,7 +311,15 @@ async function readAndConvertSingleExternalFile(
             error: sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err)),
         }
     } finally {
-        if (handle) await Promise.resolve(handle.close()).catch(() => undefined)
+        if (handle) {
+            await Promise.resolve(handle.close()).catch((closeErr: unknown) => {
+                logger.debug('Failed to close external markdown file handle', {
+                    module: 'TeamIo',
+                    filename,
+                    error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+                })
+            })
+        }
     }
 }
 
@@ -345,7 +379,7 @@ export async function readAndConvertExternalMarkdownFiles(
     try {
         for await (const dirent of dir) {
             if (++scannedEntries > MAX_DIRECTORY_SCAN_ENTRIES) break
-            if (dirent.isFile() && !dirent.isSymbolicLink() && dirent.name.endsWith('.md')) {
+            if (dirent.isFile() && !dirent.isSymbolicLink() && dirent.name.toLowerCase().endsWith('.md')) {
                 allMdFiles.push(dirent.name)
                 if (allMdFiles.length >= MAX_DIRECTORY_SCAN_ENTRIES) break
             }
@@ -407,7 +441,7 @@ export function resolveTeamImportContextAuthor(
                     error: `Access denied: author '${authorResult.author}' (role '${role ?? 'denied'}') lacks permission to import team entries.`,
                     code: 'PERMISSION_DENIED',
                     category: 'auth',
-                    suggestion: 'Request contributor or admin role via team_add_member / team_update_member_role before importing.',
+                    suggestion: 'Request member or admin role via team_add_member / team_update_member_role before importing.',
                     recoverable: false,
                 },
             }

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { convertToWslPath } from './command-utils.js';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 
 export const CANDIDATE_EXTENSIONS = [
   '.ts',
@@ -158,6 +159,7 @@ export function cachedDirentMap(dirPath: string, cache?: PathProbeCache): Map<st
   return map;
 }
 
+// [INVARIANT]: Tri-state cache probe: `null` = definitively absent/non-regular; `undefined` = cache miss or symlink needing `statSync`.
 function resolveKindFromDirentCache(targetPath: string, cache: PathProbeCache): 'file' | 'dir' | null | undefined {
   const parentDir = path.dirname(targetPath);
   if (parentDir === targetPath) return undefined;
@@ -171,15 +173,19 @@ function resolveKindFromDirentCache(targetPath: string, cache: PathProbeCache): 
   const entry = dirMap.get(process.platform === 'win32' ? base.toLowerCase() : base);
   if (entry === undefined) return null;
   if (entry.isSymbolicLink()) return undefined;
-  return entry.isDirectory() ? 'dir' : (entry.isFile() ? 'file' : null);
+  if (entry.isDirectory()) return 'dir';
+  if (entry.isFile()) {
+    return (targetPath.endsWith('/') || targetPath.endsWith('\\')) ? null : 'file';
+  }
+  return null;
 }
 
-export function statPathKind(targetPath: string, cache?: PathProbeCache): 'file' | 'dir' | null {
+export function statPathKind(targetPath: string, cache?: PathProbeCache, skipSyntaxCheck = false): 'file' | 'dir' | null {
   if (cache !== undefined) {
     const cached = cache.kinds.get(targetPath);
     if (cached !== undefined) return cached;
   }
-  if (hasUnsafeWin32PathSyntax(targetPath)) return null;
+  if (!skipSyntaxCheck && hasUnsafeWin32PathSyntax(targetPath)) return null;
   if (cache !== undefined) {
     const direntHit = resolveKindFromDirentCache(targetPath, cache);
     if (direntHit !== undefined) {
@@ -190,11 +196,11 @@ export function statPathKind(targetPath: string, cache?: PathProbeCache): 'file'
   let kind: 'file' | 'dir' | null = null;
   try {
     const st = fs.statSync(targetPath, { throwIfNoEntry: false });
-    if (st !== undefined) kind = st.isDirectory() ? 'dir' : 'file';
+    if (st !== undefined) kind = st.isDirectory() ? 'dir' : (st.isFile() ? 'file' : null);
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM' && code !== 'ENAMETOOLONG') {
-      console.error(`⚠️ Path stat warning (${targetPath}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Path stat warning (${sanitizeBannerToken(targetPath)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
   }
   cache?.kinds.set(targetPath, kind);
@@ -219,8 +225,8 @@ export function cachedReaddirSync(dirPath: string, cache?: PathProbeCache): read
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code === 'ENOENT') cache?.kinds.set(dirPath, null);
-    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM') {
-      console.error(`⚠️ Directory read warning (${dirPath}): ${err instanceof Error ? err.message : String(err)}`);
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM' && code !== 'ENAMETOOLONG') {
+      console.error(`⚠️ Directory read warning (${sanitizeBannerToken(dirPath)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
   }
   cache?.dirents.set(dirPath, entries);
@@ -236,10 +242,11 @@ export function isFilePath(filePath: string, cache?: PathProbeCache): boolean {
 }
 
 export const WSL_DRIVE_MNT_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
+const WSL_DRIVE_MNT_CAPTURE_RE = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/i;
 
 export function normalizeMntPath(raw: string): string {
   if (!WSL_DRIVE_MNT_RE.test(raw)) return raw;
-  return raw.replace(/^\/mnt\/([a-zA-Z])(?:\/(.*))?$/i, (_match: string, drive: string, rest?: string) => `${drive.toUpperCase()}:/${rest ?? ''}`);
+  return raw.replace(WSL_DRIVE_MNT_CAPTURE_RE, (_match: string, drive: string, rest?: string) => `${drive.toUpperCase()}:/${rest ?? ''}`);
 }
 
 export function normalizeMntPathForHost(raw: string): string {
@@ -253,8 +260,8 @@ export function preserveQuotes(original: string, updated: string): string {
 }
 
 export function logPathHeal(hint: string, action: string): void {
-  console.error(`\n   💡 AGENT HINT: ${hint}`);
-  console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: ${action}\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${sanitizeBannerToken(hint)}${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: ${sanitizeBannerToken(action)}${ANSI_RESET}`);
 }
 
 function isIgnorablePathProbeError(err: unknown): boolean {
@@ -298,20 +305,25 @@ function isJoinedPathToken(token: string, cwd: string, cache?: PathProbeCache): 
     const resolved = path.isAbsolute(hostToken) ? path.normalize(hostToken) : path.resolve(cwd, hostToken);
     exists = statPathKind(resolved, cache) !== null;
   } catch (err: unknown) {
-    if (!isIgnorablePathProbeError(err)) console.error(`⚠️ Joined token probe warning (${token}): ${err instanceof Error ? err.message : String(err)}`);
+    if (!isIgnorablePathProbeError(err)) console.error(`⚠️ Joined token probe warning (${sanitizeBannerToken(token)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
   }
   const hasPathShape = exists || token.includes('/') || token.includes('\\') || JOINED_PATH_EXT_RE.test(token);
   return { pathLike: hasPathShape, exists };
 }
 
+const EDGE_QUOTE_RE = /^['"]|['"]$/g;
+const ANY_WS_RE = /\s/;
+const WS_SPLIT_RE = /\s+/;
+
 /**
- * [INTENT]: Split a single non-existent whitespace-separated multi-target argument (e.g. `"a.ts b.ts c.ts"`)
+ * [INTENT]: Split a single non-existent or pre-stat whitespace-separated multi-target argument (e.g. `"a.ts b.ts c.ts"`)
  * into individual path arguments when all tokens look path-like and at least two resolve on disk.
  */
 export function splitJoinedFileArg(arg: string, cwd: string, cache?: PathProbeCache): string[] | null {
-  const raw = arg.replace(/^['"]|['"]$/g, '').trim();
-  if (!/\s/.test(raw) || raw.includes('\n') || raw.includes('\r')) return null;
-  const parts = raw.split(/\s+/).filter(Boolean);
+  if (!arg.includes(' ') && !arg.includes('\t')) return null;
+  const raw = arg.replace(EDGE_QUOTE_RE, '').trim();
+  if (!ANY_WS_RE.test(raw) || raw.includes('\n') || raw.includes('\r')) return null;
+  const parts = raw.split(WS_SPLIT_RE).filter(Boolean);
   if (parts.length < 2) return null;
   let existingCount = 0;
   for (const part of parts) {

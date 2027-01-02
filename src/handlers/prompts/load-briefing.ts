@@ -9,19 +9,21 @@ import {
 } from '../resources/shared.js'
 import {
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     sanitizeScopeConfigForNetwork,
     setActiveSessionProject,
 } from '../../utils/workspace-resolver.js'
 import { exactRegistryKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
 import { redactHomePaths } from '../resources/core/briefing/preview-helpers.js'
-import { isRecord } from '../../utils/type-guards.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
+import { ValidationError } from '../../types/errors.js'
+import { escapeCell } from '../resources/fencing-helpers.js'
 import { sanitizePromptTarget } from './adversarial-helpers.js'
 
-/**
- * Extract the configured `project_number` from a registry entry, if present
- */
+const MAX_BRIEFING_PROJECTS_PER_CALL = 25
+
 function getProjectNumber(entry: unknown): number | undefined {
     if (
         typeof entry === 'object' &&
@@ -54,10 +56,7 @@ function buildInteractiveProjectListResponse(
         }
     }
 
-    const escapeTableCell = (text: string): string =>
-        text.replace(/[\r\n\u2028\u2029]+/g, ' ').replaceAll('|', '\\|')
-
-    const isNetwork = isRecord(runtime) && runtime['networkTransport'] === true
+    const isNetwork = isEffectiveNetworkTransport(runtime)
     const rows = registryKeys
         .map((key) => {
             const entry = registry[key]
@@ -67,14 +66,16 @@ function buildInteractiveProjectListResponse(
                     ? '-'
                     : isNetwork
                       ? '<registered>'
-                      : redactHomePaths(rawPath)
+                      : fenceNonCanonicalRefOrKey(redactHomePaths(rawPath), true)
             const projectNumber = getProjectNumber(entry)
             const idCell = projectNumber !== undefined ? String(projectNumber) : '-'
-            return `| ${idCell} | ${escapeTableCell(key)} | ${escapeTableCell(projectPath)} |`
+            return `| ${idCell} | ${escapeCell(fenceNonCanonicalRefOrKey(key, true))} | ${escapeCell(projectPath)} |`
         })
         .join('\n')
 
-    const activeString = activeWorkspace ? `\n**Active**: ${activeWorkspace}\n` : ''
+    const activeString = activeWorkspace
+        ? `\n**Active**: ${fenceNonCanonicalRefOrKey(sanitizePromptTarget(activeWorkspace), true)}\n`
+        : ''
 
     return {
         messages: [
@@ -144,6 +145,7 @@ function resolveRequestedProjectUris(
         const partialMatches = registryKeys.filter((k) =>
             k.toLowerCase().includes(requestedLower)
         )
+        // [INVARIANT] Unique substring matches fall through to notFound; only ambiguous (>1) matches emit a hint.
         if (partialMatches.length > 1) {
             ambiguous.push(`${requested} (matches: ${partialMatches.join(', ')})`)
             continue
@@ -170,10 +172,16 @@ function resolveActiveBriefingLabel(
         ...(runtime !== undefined ? { runtime } : {}),
     }
     const resolvedWs = resourceWorkspace(scopeCtx)
-    if (resolvedWs !== '' && (resolvedWs !== 'default' || Object.hasOwn(registry, resolvedWs))) {
+    if (
+        resolvedWs !== '' &&
+        resolvedWs !== '*' &&
+        (resolvedWs.toLowerCase() !== 'default' ||
+            findCanonicalRegistryKey('default', registry) !== undefined)
+    ) {
         const projNum =
-            getProjectNumber(registry[resolvedWs]) ??
-            resourceProjectNumber(scopeCtx, resolvedWs)
+            (Object.hasOwn(registry, resolvedWs)
+                ? getProjectNumber(registry[resolvedWs])
+                : undefined) ?? resourceProjectNumber(scopeCtx, resolvedWs)
         return projNum !== undefined ? `${resolvedWs} (#${String(projNum)})` : resolvedWs
     }
     const defaultWs = briefingConfig?.defaultWorkspaceId?.trim()
@@ -200,7 +208,7 @@ function resolveActiveBriefingLabel(
 }
 
 function sanitizeBriefingErrorToken(token: string): string {
-    return sanitizePromptTarget(token).slice(0, 120)
+    return fenceNonCanonicalRefOrKey(sanitizePromptTarget(token).slice(0, 120))
 }
 
 function buildBriefingLoadErrorResponse(
@@ -218,8 +226,9 @@ function buildBriefingLoadErrorResponse(
     }
     const availableList = registryKeys
         .map((k) => {
+            const safeKey = fenceNonCanonicalRefOrKey(sanitizePromptTarget(k).slice(0, 120))
             const projectNumber = getProjectNumber(registry[k])
-            return projectNumber !== undefined ? `${k} (#${String(projectNumber)})` : k
+            return projectNumber !== undefined ? `${safeKey} (#${String(projectNumber)})` : safeKey
         })
         .join(', ')
     errorMsg += `\nAvailable projects: ${availableList}\nPlease try again with specific names or project numbers.`
@@ -237,18 +246,24 @@ function buildBriefingLoadErrorResponse(
     }
 }
 
+// [SIDE-EFFECT] Invoking load-briefing with explicit `projects` mutates the active session project pin via setActiveSessionProject(primaryKey, primaryProjNum ?? null, runtime) for resolvedUris[0].
 function handleLoadBriefingPrompt(
-    args: Record<string, string>,
+    args: Record<string, string> | undefined,
     briefingConfig?: BriefingConfig,
     runtime?: object | null
 ): { messages: PromptMessage[] } {
-    const projectsArg = args['projects']
+    const projectsArg = args?.['projects']
     const requestedProjects = projectsArg
         ? projectsArg
               .split(',')
               .map((p) => p.trim())
               .filter(Boolean)
         : []
+    if (requestedProjects.length > MAX_BRIEFING_PROJECTS_PER_CALL) {
+        throw new ValidationError(
+            `At most ${String(MAX_BRIEFING_PROJECTS_PER_CALL)} projects may be requested at once.`
+        )
+    }
 
     const registry: Record<string, ProjectRegistryEntry> =
         resolveEffectiveProjectRegistry(
@@ -263,7 +278,7 @@ function handleLoadBriefingPrompt(
         return buildInteractiveProjectListResponse(registry, registryKeys, activeWorkspace, runtime)
     }
 
-    const { resolvedUris, notFound, ambiguous } = resolveRequestedProjectUris(
+    const { resolvedUris: rawResolvedUris, notFound, ambiguous } = resolveRequestedProjectUris(
         requestedProjects,
         registry,
         registryKeys
@@ -271,14 +286,16 @@ function handleLoadBriefingPrompt(
     if (notFound.length > 0 || ambiguous.length > 0) {
         return buildBriefingLoadErrorResponse(registry, registryKeys, notFound, ambiguous)
     }
+    const resolvedUris = Array.from(new Set(rawResolvedUris))
 
     const firstResolvedUri = resolvedUris[0]
     if (firstResolvedUri?.startsWith('memory://briefing/')) {
         const primaryKey = firstResolvedUri.slice('memory://briefing/'.length)
         if (primaryKey.length > 0) {
+            const safeConfig = sanitizeScopeConfigForNetwork(briefingConfig, runtime)
             const primaryProjNum =
                 getProjectNumber(registry[primaryKey]) ??
-                resolveOwnedDefaultProjectNumber(briefingConfig, primaryKey, registry)
+                resolveOwnedDefaultProjectNumber(safeConfig, primaryKey, registry)
             // [INTENT] `null` clears a stale project number on unnumbered repos.
             setActiveSessionProject(primaryKey, primaryProjNum ?? null, runtime)
         }
@@ -292,7 +309,7 @@ function handleLoadBriefingPrompt(
                 index > 0 && uri.startsWith('memory://briefing/')
                     ? `${uri}?pin_session=false`
                     : uri
-            return `${String(index + 1)}. ${displayUri}`
+            return `${String(index + 1)}. ${fenceNonCanonicalRefOrKey(displayUri, true)}`
         })
         .join('\n')
 

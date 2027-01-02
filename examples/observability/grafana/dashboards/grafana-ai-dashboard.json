@@ -56,7 +56,20 @@
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
   "id": null,
-  "links": [],
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [
+        "memory-journal-mcp"
+      ],
+      "targetBlank": false,
+      "title": "Memory-Journal-MCP Dashboards",
+      "type": "dashboards"
+    }
+  ],
   "liveNow": false,
   "panels": [
     {
@@ -683,7 +696,7 @@
             "type": "prometheus",
             "uid": "prometheus_datasource"
           },
-          "expr": "sum(increase(mcp_tool_tokens_by_name_total[$__range])) / clamp_min(sum(increase(mcp_tool_calls_total[$__range])), 1)",
+          "expr": "sum(increase(mcp_tool_tokens_by_name_total[$__range])) / clamp_min(sum(increase(mcp_tool_calls_total[$__range])), 1e-9)",
           "legendFormat": "Tokens / Call",
           "refId": "A"
         }
@@ -703,8 +716,16 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "green",
                 "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 5000
+              },
+              {
+                "color": "red",
+                "value": 30000
               }
             ]
           },
@@ -769,6 +790,10 @@
                 "value": null
               },
               {
+                "color": "yellow",
+                "value": 2
+              },
+              {
                 "color": "red",
                 "value": 5
               }
@@ -809,7 +834,7 @@
             "type": "prometheus",
             "uid": "prometheus_datasource"
           },
-          "expr": "(sum(increase(mcp_tool_errors_total[$__range])) / clamp_min(sum(increase(mcp_tool_calls_total[$__range])), 1)) * 100",
+          "expr": "(sum(increase(mcp_tool_errors_total[$__range])) / clamp_min(sum(increase(mcp_tool_calls_total[$__range])), 1e-9)) * 100",
           "legendFormat": "Error Rate",
           "refId": "A"
         }

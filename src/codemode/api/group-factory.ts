@@ -8,7 +8,7 @@
 import { ZodError } from 'zod'
 import type { ToolDefinition } from '../../types/index.js'
 import { MemoryJournalMcpError } from '../../types/errors.js'
-import { formatHandlerError } from '../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import {
     METHOD_ALIASES,
     GROUP_EXAMPLES,
@@ -25,7 +25,7 @@ import {
     getValidatedToolInputMax,
     markValidatedToolInput,
 } from '../../utils/tool-input-bounds.js'
-import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
+import { isCrossRealmError } from '../../utils/sanitize-value-helpers.js'
 
 /**
  * Convert tool name to camelCase method name.
@@ -40,7 +40,6 @@ import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 export function toolNameToMethodName(toolName: string, groupName: string): string {
     let name = toolName
 
-    // For groups not in KEEP_PREFIX_GROUPS, strip the group prefix
     if (!KEEP_PREFIX_GROUPS.has(groupName)) {
         const groupPrefix = GROUP_PREFIX_MAP[groupName] ?? ''
         if (groupPrefix && name.startsWith(groupPrefix)) {
@@ -48,8 +47,33 @@ export function toolNameToMethodName(toolName: string, groupName: string): strin
         }
     }
 
-    // Convert snake_case to camelCase
     return name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())
+}
+
+function normalizeGroupMethodArgs(
+    methodName: string,
+    args: unknown[],
+    healingEnabled: boolean
+): { ok: true; params: unknown } | { ok: false; error: Record<string, unknown> } {
+    if (
+        !healingEnabled &&
+        (args.length > 1 || (args.length === 1 && args[0] !== undefined && !isRecord(args[0])))
+    ) {
+        return {
+            ok: false,
+            error: {
+                success: false,
+                error: `${methodName} expects a single options object when agent healing is disabled.`,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: true,
+            },
+        }
+    }
+    return {
+        ok: true,
+        params: healingEnabled ? (normalizeParams(methodName, args) ?? {}) : (args[0] ?? {}),
+    }
 }
 
 function invokeGroupToolMethod(
@@ -80,9 +104,9 @@ function invokeGroupToolMethod(
                 }
                 rpcValidatedMax ??= DEFAULT_MAX_TOOL_INPUT_ELEMENTS
             }
-            const normalizedParams = healingEnabled
-                ? (normalizeParams(methodName, args) ?? {})
-                : (isRecord(args[0]) ? args[0] : {})
+            const normalized = normalizeGroupMethodArgs(methodName, args, healingEnabled)
+            if (!normalized.ok) return normalized.error
+            const normalizedParams = normalized.params
             if (
                 rpcValidatedMax !== undefined &&
                 !(alreadyMarked && normalizedParams === args[0]) &&
@@ -95,6 +119,7 @@ function invokeGroupToolMethod(
                 return await dispatcher(tool.name, normalizedParams)
             }
             let cleanDirectParams = normalizedParams
+            // [BOUNDARY] Direct tool.handler() bypasses secure-dispatcher.ts middleware; strip internal _alias_derived_workspace before invocation.
             if (isRecord(normalizedParams) && Object.hasOwn(normalizedParams, '_alias_derived_workspace')) {
                 const rest: Record<string, unknown> = {}
                 for (const key in normalizedParams) {
@@ -115,13 +140,13 @@ function invokeGroupToolMethod(
             }
             return {
                 success: false,
-                error: sanitizeErrorForLogging(
-                    error instanceof Error ? error.message : String(error)
+                error: sanitizeErrorMessageForResponse(
+                    isCrossRealmError(error) ? error.message : String(error)
                 ),
                 code:
                     isRecord(error) && typeof error['code'] === 'string'
                         ? error['code']
-                        : error instanceof Error
+                        : isCrossRealmError(error)
                           ? error.name
                           : undefined,
                 category: 'internal',
@@ -140,7 +165,7 @@ function invokeGroupToolMethod(
  * @param dispatcher - Optional dispatch gate; when provided, calls go
  *   through the injected secure dispatcher gate (`secure-dispatcher.ts`) rather
  *   than `tool.handler()` for full middleware enforcement.
- * @param healingEnabled - Whether agent-healing method aliases and error hints are enabled.
+ * @param healingEnabled - Whether agent-healing parameter normalization (`normalizeParams`) and `METHOD_ALIASES` are enabled.
  */
 export function createGroupApi(
     groupName: string,
@@ -160,17 +185,21 @@ export function createGroupApi(
         }
     }
 
-    // Add method aliases when agent healing is enabled
     const aliases = healingEnabled ? METHOD_ALIASES[groupName] : undefined
     if (aliases) {
         for (const [aliasName, canonicalName] of Object.entries(aliases)) {
-            if (api[canonicalName] !== undefined) {
-                api[aliasName] = api[canonicalName]
+            if (aliasName === '__proto__' || aliasName === 'constructor' || aliasName === 'prototype') {
+                continue
+            }
+            if (!Object.hasOwn(api, aliasName) && Object.hasOwn(api, canonicalName)) {
+                const target = api[canonicalName]
+                if (target !== undefined) {
+                    api[aliasName] = target
+                }
             }
         }
     }
 
-    // Add help() for discoverability
     api['help'] = (): Promise<{
         group: string
         methods: string[]

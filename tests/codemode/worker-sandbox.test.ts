@@ -3,6 +3,7 @@ import * as esbuild from 'esbuild'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { WorkerSandbox, WorkerSandboxPool } from '../../src/codemode/index.js'
+import { formatReadResourceError } from '../../src/codemode/proxy-helpers.js'
 
 const workerScriptSrc = path.join(__dirname, '../../src/codemode/worker-script.ts')
 const workerScriptDistJs = path.join(__dirname, '../../dist/worker-script.js')
@@ -504,6 +505,9 @@ describe.concurrent('WorkerSandbox', () => {
                     exited: false,
                     exitCode: 0,
                     error: 'process.exit is disabled in the sandbox',
+                    code: 'PERMISSION_DENIED',
+                    category: 'permission',
+                    recoverable: false,
                 },
             })
 
@@ -758,6 +762,122 @@ describe('WorkerSandboxPool', () => {
             )
             expect(pushRes.success).toBe(false)
             expect(pushRes.error).toContain("Array mutator method 'push'")
+        } finally {
+            sandbox.dispose()
+        }
+    })
+
+    it('includes category and recoverable on worker proxy, nested-exec, and virtual namespace errors', async () => {
+        const sandbox = new WorkerSandbox()
+        try {
+            const res = await sandbox.execute(
+                `
+                const tagsErr = await mj.tags.list();
+                const sysErr = await mj.system.stats();
+                const maintErr = await mj.admin.maintenanceUnavailable();
+                const nestedEmpty = await mj.executeCode('');
+                return { tagsErr, sysErr, maintErr, nestedEmpty };
+                `,
+                {
+                    core: { create_entry: async () => ({ success: true }) },
+                    admin: { update_entry: async () => ({ success: true }) },
+                }
+            )
+            expect(res.success).toBe(true)
+            const out = res.result as Record<string, Record<string, unknown>>
+            expect(out['tagsErr']).toMatchObject({
+                success: false,
+                code: 'CONFIGURATION_ERROR',
+                category: 'configuration',
+                recoverable: false,
+            })
+            expect(out['sysErr']).toMatchObject({
+                success: false,
+                code: 'CONFIGURATION_ERROR',
+                category: 'configuration',
+                recoverable: false,
+            })
+            expect(out['maintErr']).toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: false,
+            })
+            expect(out['nestedEmpty']).toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: true,
+            })
+        } finally {
+            sandbox.dispose()
+        }
+    })
+
+    it('delegates bare readResource("memory://recent") via _topLevel while mj.core.readResource returns URI-aware guidance', async () => {
+        const sandbox = new WorkerSandbox()
+        try {
+            const getRecentEntries = async (): Promise<{
+                success: boolean
+                entries: { id: number }[]
+            }> => ({ success: true, entries: [{ id: 101 }] })
+            const bindings = {
+                core: {
+                    getRecentEntries,
+                    readResource: async (uri?: unknown) => ({
+                        success: false,
+                        error: formatReadResourceError(typeof uri === 'string' ? uri : undefined),
+                        code: 'VALIDATION_ERROR',
+                        category: 'validation',
+                        recoverable: true,
+                    }),
+                },
+                readResource: async (uri?: unknown) => {
+                    if (uri === 'memory://recent') {
+                        return await getRecentEntries()
+                    }
+                    return {
+                        success: false,
+                        error: formatReadResourceError(typeof uri === 'string' ? uri : undefined),
+                        code: 'EXECUTION_ERROR',
+                        category: 'internal',
+                        recoverable: true,
+                    }
+                },
+            }
+            const res = await sandbox.execute(
+                `
+                const bareRecent = await readResource('memory://recent');
+                const bareSignificant = await readResource('memory://significant');
+                const coreRecent = await mj.core.readResource('memory://recent');
+                const coreSignificant = await mj.core.readResource('memory://significant');
+                return { bareRecent, bareSignificant, coreRecent, coreSignificant };
+                `,
+                bindings
+            )
+            expect(res.success).toBe(true)
+            const out = res.result as Record<string, Record<string, unknown>>
+            expect(out['bareRecent']).toMatchObject({
+                success: true,
+                entries: [{ id: 101 }],
+            })
+            expect(out['bareSignificant']).toMatchObject({
+                success: false,
+                code: 'EXECUTION_ERROR',
+            })
+            expect(String(out['bareSignificant']?.['error'])).toContain('mj.search.searchEntries')
+            expect(out['coreRecent']).toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+            })
+            expect(String(out['coreRecent']?.['error'])).toContain(
+                'Try: mj.core.getRecentEntries()'
+            )
+            expect(out['coreSignificant']).toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+            })
+            expect(String(out['coreSignificant']?.['error'])).toContain('mj.search.searchEntries')
         } finally {
             sandbox.dispose()
         }

@@ -1,3 +1,13 @@
+/**
+ * memory-journal-mcp - MCP Server Tool Dispatch Benchmarks
+ *
+ * [INTENT]: Measures getTools() filtering and callTool() read/search/burst/write overhead.
+ * Run: pnpm run bench
+ */
+
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { test, beforeAll, afterAll } from 'vitest'
 import { getTools, callTool } from '../../src/handlers/tools/index.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
@@ -9,9 +19,6 @@ import { isRecord } from '../../src/utils/type-guards.js'
 function parseLogLevel(raw: string | undefined): LogLevel {
     return raw === 'debug' || raw === 'info' || raw === 'warning' || raw === 'error' ? raw : 'info'
 }
-import * as fs from 'node:fs'
-import * as os from 'node:os'
-import * as path from 'node:path'
 
 let readDb: DatabaseAdapter
 let writeDb: DatabaseAdapter
@@ -48,8 +55,11 @@ const writeDbPath = path.join(os.tmpdir(), `mj-bench-server-write-${benchId}.db`
 let savedEncKey: string | undefined
 let savedDbEncKey: string | undefined
 let savedLogLevel: string | undefined
-const mockProgressContext = {
-    server: { notification: async () => {} } as never,
+// [BOUNDARY]: No-op MCP server notification stub to measure progressToken dispatch overhead without transport I/O.
+const mockProgressContext: Parameters<typeof callTool>[6] = {
+    server: { notification: async () => {} } as unknown as NonNullable<
+        NonNullable<Parameters<typeof callTool>[6]>['server']
+    >,
     progressToken: 'bench-tok',
 }
 
@@ -59,7 +69,7 @@ function removeDbFiles(dbPath: string): void {
             const p = `${dbPath}${suffix}`
             if (fs.existsSync(p)) fs.unlinkSync(p)
         } catch {
-            // Ignore cleanup errors
+            // Best-effort temp DB cleanup; Windows may retain transient WAL/SHM locks.
         }
     }
 }
@@ -82,6 +92,7 @@ function seedBenchDb(db: DatabaseAdapter): void {
             }
         }
     })
+    // [BOUNDARY]: Reaches into private connection.getNativeDb() for ANALYZE and disables WAL autocheckpoint.
     const nativeDb = (
         db as unknown as {
             connection: { getNativeDb: () => { exec: (sql: string) => void } }
@@ -93,6 +104,7 @@ function seedBenchDb(db: DatabaseAdapter): void {
 }
 
 function checkpointWal(db: DatabaseAdapter): void {
+    // [BOUNDARY]: Reaches into private connection.getNativeDb() for ANALYZE and disables WAL autocheckpoint.
     const nativeDb = (
         db as unknown as {
             connection: { getNativeDb: () => { exec: (sql: string) => void } }
@@ -179,6 +191,7 @@ async function runServerBenchPreflight(): Promise<void> {
 }
 
 beforeAll(async () => {
+    // [BOUNDARY]: Clears DB encryption keys and forces LOG_LEVEL=error for unencrypted, low-noise benchmark runs.
     savedEncKey = process.env['MJ_DB_ENCRYPTION_KEY']
     savedDbEncKey = process.env['DB_ENCRYPTION_KEY']
     savedLogLevel = process.env['LOG_LEVEL']
@@ -198,8 +211,8 @@ beforeAll(async () => {
 })
 
 afterAll(() => {
-    readDb.close()
-    writeDb.close()
+    ;(readDb as DatabaseAdapter | undefined)?.close()
+    ;(writeDb as DatabaseAdapter | undefined)?.close()
     removeDbFiles(readDbPath)
     removeDbFiles(writeDbPath)
     if (savedEncKey !== undefined) process.env['MJ_DB_ENCRYPTION_KEY'] = savedEncKey
@@ -209,6 +222,7 @@ afterAll(() => {
     logger.setLevel(parseLogLevel(savedLogLevel))
 })
 
+// [INVARIANT]: Observable sink prevents V8 dead-code elimination of pure benchmark loops.
 let benchSink = 0
 
 test('getTools', async ({ bench }) => {
@@ -231,12 +245,14 @@ test('getTools (filtered -team,-github)', async ({ bench }) => {
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
+const RECENT_ARGS = { workspace_id: 'bench-ws', limit: 50 }
+
 test('callTool get_recent_entries', async ({ bench }) => {
     await bench('callTool get_recent_entries (x10)', async () => {
         for (let i = 0; i < 10; i++) {
             const res: unknown = await callTool(
                 'get_recent_entries',
-                { workspace_id: 'bench-ws', limit: 50 },
+                RECENT_ARGS,
                 readDb,
                 undefined,
                 undefined,
@@ -254,7 +270,7 @@ test('callTool get_recent_entries (with progressToken)', async ({ bench }) => {
         for (let i = 0; i < 10; i++) {
             const res: unknown = await callTool(
                 'get_recent_entries',
-                { workspace_id: 'bench-ws', limit: 50 },
+                RECENT_ARGS,
                 readDb,
                 undefined,
                 undefined,
@@ -288,26 +304,20 @@ test('callTool search_entries', async ({ bench }) => {
     }).run()
 })
 
+const BURST_ARGS = { workspace_id: 'bench-ws', limit: 20 }
+const BURST_SLOTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const
+
 test('callTool concurrent burst (10x read)', async ({ bench }) => {
     await bench('callTool concurrent burst (10x read)', async () => {
         const results: unknown[] = await Promise.all(
-            Array.from({ length: 10 }, () =>
-                callTool(
-                    'get_recent_entries',
-                    { workspace_id: 'bench-ws', limit: 20 },
-                    readDb,
-                    undefined,
-                    undefined,
-                    readConfig
-                )
-            )
+            BURST_SLOTS.map(() => callTool('get_recent_entries', BURST_ARGS, readDb, undefined, undefined, readConfig))
         )
         for (const res of results) {
             if (!isRecord(res) || res['success'] === false || !Array.isArray(res['entries']) || res['entries'].length === 0) {
                 throw new Error(`concurrent burst bench failed: ${JSON.stringify(res)}`)
             }
         }
-    }).run()
+    }).run({ time: 100, warmupTime: 20 })
 })
 
 const CREATE_ENTRY_CONTENTS = Array.from(
@@ -338,25 +348,31 @@ test('callTool create_entry', async ({ bench }) => {
         if (!isRecord(res) || res['success'] !== true) {
             throw new Error(`create_entry bench failed: ${JSON.stringify(res)}`)
         }
-    }).run({ iterations: 80, warmupIterations: 10 })
+    }).run({ iterations: 120, warmupIterations: 20, time: 300, warmupTime: 100 })
 })
 
 test('callTool batch_create_entries (5 entries)', async ({ bench }) => {
     checkpointWal(writeDb)
-    const batchItems = Array.from({ length: 5 }, (_, idx) => ({
-        content: `Batch bench entry ${String(idx)} with tags`,
-        entry_type: 'technical_note',
-        tags: [`batch-${String(idx)}`],
-        auto_link: idx > 0,
-        ...(idx === 1 ? { anchors: [{ anchor_path: 'src/index.ts', anchor_type: 'file' }] } : {}),
-    }))
+    // Rotate anchor paths across a fixed ring so entry_anchors cardinality stays bounded across iterations.
+    const batchAnchorRing = Array.from({ length: 32 }, (_, slot) =>
+        Array.from({ length: 5 }, (_, idx) => ({
+            content: `Batch bench entry ${String(idx)} with tags`,
+            entry_type: 'technical_note',
+            tags: [`batch-${String(idx)}`],
+            auto_link: idx > 0,
+            ...(idx === 1
+                ? { anchors: [{ anchor_path: `src/bench-mod-${String(slot)}.ts`, anchor_type: 'file' }] }
+                : {}),
+        }))
+    )
+    let batchCursor = 0
     await bench('callTool batch_create_entries (5 entries)', async () => {
         const res: unknown = await callTool(
             'batch_create_entries',
             {
                 workspace_id: 'bench-ws',
                 project_number: 1,
-                entries: batchItems,
+                entries: batchAnchorRing[batchCursor++ & 31] ?? batchAnchorRing[0],
                 auto_index: false,
             },
             writeDb,
@@ -367,5 +383,5 @@ test('callTool batch_create_entries (5 entries)', async ({ bench }) => {
         if (!isRecord(res) || res['success'] !== true) {
             throw new Error(`batch_create_entries bench failed: ${JSON.stringify(res)}`)
         }
-    }).run({ iterations: 40, warmupIterations: 5 })
+    }).run({ iterations: 60, warmupIterations: 10, time: 300, warmupTime: 100 })
 })

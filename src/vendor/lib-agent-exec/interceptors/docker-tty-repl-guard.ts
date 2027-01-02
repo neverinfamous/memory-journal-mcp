@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { guardContainerCommandTarget, isContainerCmdNonInteractive } from './container-repl-classifier.js';
 import type { ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
 
 export { guardContainerCommandTarget, isContainerCmdNonInteractive };
 
@@ -64,12 +65,14 @@ function stripLeadingDockerTtyShortFlags(arg: string, hasStdin: boolean): string
   return stripped ? prefix : null;
 }
 
+// [SIDE-EFFECT]: Mutates `args` in place, invokes `onSync`, logs healing warnings, and strips `-i`/`--interactive` only when `hasStdin` is false.
 export function stripDockerTtyFlags(
   args: string[],
   hasStdin: boolean,
   onSync?: () => void,
   runExecIdx?: number,
 ): void {
+  if (runExecIdx !== undefined && runExecIdx < 0) return;
   let seenRunOrExec = runExecIdx !== undefined;
   let expectFlagValue = false;
   let newArgs: string[] | null = null;
@@ -129,12 +132,13 @@ export function stripDockerTtyFlags(
   args.length = 0;
   args.push(...newArgs);
   onSync?.();
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: You attempted to run a Docker command with a TTY flag. Because 'agent-exec.ts' uses \`shell: false\` and pipes stdio, TTY allocation is NOT supported. Automatically stripping TTY flags (-t, --tty) to prevent process hanging... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: You attempted to run a Docker command with a TTY flag. Because 'agent-exec.ts' uses \`shell: false\` and pipes stdio, TTY allocation is NOT supported. Automatically stripping TTY flags (-t, --tty) to prevent process hanging... (Frictionless Recovery)${ANSI_RESET}`);
   if (!hasStdin) {
-    console.error(`   Also stripping interactive flags (-i, --interactive) since no stdin payload was provided.`);
+    logWarn(`   Also stripping interactive flags (-i, --interactive) since no stdin payload was provided.`);
   }
 }
 
+// [INVARIANT]: Honors `--entrypoint` precedence over positional container command arguments.
 export function extractDockerRunExecCommand(args: readonly string[], runExecIdx?: number): { containerCmd: string; containerCmdArgs: string[] } | null {
   if (runExecIdx !== undefined && runExecIdx < 0) return null;
   let foundRunExec = runExecIdx !== undefined;
@@ -155,7 +159,7 @@ export function extractDockerRunExecCommand(args: readonly string[], runExecIdx?
     }
     if (expectingEntrypointVal) {
       expectingEntrypointVal = false;
-      if (arg.trim().length > 0) capturedEntrypoint = arg;
+      capturedEntrypoint = arg.trim().length > 0 ? arg : null;
       continue;
     }
     if (skipNextValue) { skipNextValue = false; continue; }
@@ -169,7 +173,7 @@ export function extractDockerRunExecCommand(args: readonly string[], runExecIdx?
         expectingEntrypointVal = true;
       } else if (arg.startsWith('--entrypoint=')) {
         const val = arg.slice('--entrypoint='.length);
-        if (val.trim().length > 0) capturedEntrypoint = val;
+        capturedEntrypoint = val.trim().length > 0 ? val : null;
       } else if (DOCKER_VALUE_FLAG_SET.has(arg) || (arg.startsWith('--') && arg.includes('='))) {
         if (!arg.includes('=')) skipNextValue = true;
       } else if (absorbsNextDockerShortValue(arg)) {
@@ -204,6 +208,7 @@ function hasComposeNoTtyBeforeService(args: readonly string[], targetIdx: number
   return false;
 }
 
+// [SIDE-EFFECT]: Strips TTY/`-i` flags in place, injects compose `-T`, and exits on blocked interactive REPL commands.
 export function guardDockerTtyAndRepl(
   ctx: ExecutionContext,
   isComposeExec: boolean,
@@ -221,7 +226,7 @@ export function guardDockerTtyAndRepl(
     if (targetIndex !== -1 && !hasComposeNoTtyBeforeService(args, targetIndex)) {
       args.splice(targetIndex + 1, 0, '-T');
       if (payload.type === 'command') payload.args = args;
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-T' into docker compose ${targetCmd} to forcefully disable TTY allocation... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-T' into docker compose ${targetCmd} to forcefully disable TTY allocation... (Frictionless Recovery)${ANSI_RESET}`);
     }
   }
 

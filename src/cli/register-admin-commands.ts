@@ -11,6 +11,7 @@ import {
     addPruningOptions,
     addWorkspaceScopeOptions,
     addOutputOptions,
+    addPlainTextOutputOptions,
 } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
 
@@ -23,7 +24,7 @@ export function registerProjectCommands(program: Command): void {
         .command('list')
         .description('List all registered projects')
     addCoreOptions(projectListCmd)
-    addOutputOptions(projectListCmd)
+    addPlainTextOutputOptions(projectListCmd)
     projectListCmd.action(
         withValidation(
             () => import('./schemas.js').then((m) => m.projectListOptionsSchema),
@@ -42,12 +43,12 @@ export function registerProjectCommands(program: Command): void {
     })
     addCoreOptions(projectCreateCmd)
     addDatabaseOptions(projectCreateCmd)
-    addOutputOptions(projectCreateCmd)
+    addPlainTextOutputOptions(projectCreateCmd)
     addAgentInstructions(projectCreateCmd,
         `
 🤖 AI AGENT INSTRUCTIONS:
 - Run this command first when initializing a new codebase.
-- The command will AUTOMATICALLY initialize the project in the database. You no longer need to run a secondary 'entry create' command.`
+- The command will AUTOMATICALLY initialize the project in the database when --number <n> is provided (and --skip-init is omitted). You no longer need to run a secondary 'entry create' command in that case.`
     )
     projectCreateCmd.action(
         withValidation(
@@ -65,7 +66,7 @@ export function registerProjectCommands(program: Command): void {
             .option('--number <number>', 'New GitHub Project number')
             .option('--rename <name>', 'Rename the project key (fails if the new key already exists)')
     })
-    addOutputOptions(projectUpdateCmd)
+    addPlainTextOutputOptions(projectUpdateCmd)
     addCoreOptions(projectUpdateCmd)
     projectUpdateCmd.action(
         withValidation(
@@ -78,7 +79,7 @@ export function registerProjectCommands(program: Command): void {
         .command('delete <name>')
         .alias('remove')
         .description('Remove a project from the global registry')
-    addOutputOptions(projectDeleteCmd)
+    addPlainTextOutputOptions(projectDeleteCmd)
     addCoreOptions(projectDeleteCmd)
     projectDeleteCmd.action(
         withValidation(
@@ -227,7 +228,7 @@ function registerAdminRepoMapCommand(adminCmd: Command): void {
             .option('--anchors', 'Include SQLite entry_anchors overlay (default)')
             .option('--no-anchors', 'Skip SQLite entry_anchors overlay')
     })
-    addOutputOptions(repoMapCmd)
+    addPlainTextOutputOptions(repoMapCmd)
     addCoreOptions(repoMapCmd)
     addDatabaseOptions(repoMapCmd)
     addWorkspaceScopeOptions(repoMapCmd)

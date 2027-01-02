@@ -1,3 +1,7 @@
+/**
+ * [INTENT] Single-flight vector rebuild state, cancellation, and lazy initialization helpers.
+ */
+
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { effectiveWorkspace } from '../../database/workspace-scope.js'
 import { logger } from '../../utils/logger.js'
@@ -54,12 +58,12 @@ export function parseRebuildOptions(options?: VectorRebuildOptions): ParsedRebui
     const rawBatch = options?.batchSize
     const batchSize =
         typeof rawBatch === 'number' && Number.isFinite(rawBatch) && rawBatch >= 1
-            ? Math.floor(rawBatch)
+            ? Math.min(Math.floor(rawBatch), 1000)
             : REBUILD_BATCH_SIZE
     const rawPage = options?.pageSize
     const pageSize =
         typeof rawPage === 'number' && Number.isFinite(rawPage) && rawPage >= 1
-            ? Math.floor(rawPage)
+            ? Math.min(Math.floor(rawPage), 5000)
             : REBUILD_PAGE_SIZE
     const rawDelay = options?.batchDelayMs
     const batchDelayMs =
@@ -328,6 +332,11 @@ export async function runVectorManagerInitialize(host: VectorInitHost): Promise<
         if (host.hasCustomEmbeddingFn) {
             logger.info('Detecting embedding dimensions via custom embedding generator...')
             const testEmbedding = await host.generateProbe()
+            if (testEmbedding.length === 0 || !Number.isSafeInteger(testEmbedding.length)) {
+                throw new Error(
+                    `Invalid embedding dimensions (${String(testEmbedding.length)}) returned for ${host.modelName}`
+                )
+            }
             host.setCustomProbeResult(testEmbedding.length)
             logger.info(`Detected ${String(testEmbedding.length)} dimensions for ${host.modelName}`)
         } else {

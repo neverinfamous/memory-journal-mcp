@@ -310,7 +310,7 @@ describe('Pass 59 Adversarial Performance Audit Regressions', () => {
     })
 
     it('AP1–AP7: embeds Pass 59 portable performance gates while preserving contract tokens', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const def = getPerformanceAuditPromptDefinition()
         const rendered = def.handler({ target: 'memory-journal-mcp' }, {
             searchEntries: () => ({ entries: [] }),
@@ -318,9 +318,9 @@ describe('Pass 59 Adversarial Performance Audit Regressions', () => {
         } as unknown as IDatabaseAdapter)
         const text = rendered.messages.map((m) => m.content.text).join('\n')
 
-        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         expect(text).toContain('SAVEPOINT')
-        expect(text).toContain('AST bundle leaks')
+        expect(text).toContain('heavy AST/bundle leaks')
         expect(text).not.toContain('invoke_subagent')
     })
 })

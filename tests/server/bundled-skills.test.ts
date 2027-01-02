@@ -42,6 +42,21 @@ describe('Bundled SEP-2640 Skills over MCP', () => {
         expect(catalog).toBeUndefined()
     })
 
+    it('returns undefined when DISABLE_BUNDLED_SKILLS=true', async () => {
+        const previous = process.env['DISABLE_BUNDLED_SKILLS']
+        process.env['DISABLE_BUNDLED_SKILLS'] = 'true'
+        try {
+            const catalog = await loadBundledSkillCatalog()
+            expect(catalog).toBeUndefined()
+        } finally {
+            if (previous === undefined) {
+                delete process.env['DISABLE_BUNDLED_SKILLS']
+            } else {
+                process.env['DISABLE_BUNDLED_SKILLS'] = previous
+            }
+        }
+    })
+
     it('serves skills/list, skills/get, and verified skill:// resource reads via SkillsClient', async () => {
         const catalog = sharedCatalog
         expect(catalog).toBeDefined()

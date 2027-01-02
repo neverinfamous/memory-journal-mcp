@@ -87,6 +87,15 @@ function createTestDb() {
             relationship_type TEXT,
             description TEXT DEFAULT NULL
         );
+        CREATE TABLE entry_feedback (
+            entry_id INTEGER PRIMARY KEY,
+            workspace_id TEXT NOT NULL DEFAULT 'default',
+            useful_count INTEGER NOT NULL DEFAULT 0 CHECK (useful_count >= 0),
+            not_useful_count INTEGER NOT NULL DEFAULT 0 CHECK (not_useful_count >= 0),
+            last_query_id TEXT,
+            last_feedback_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (entry_id) REFERENCES memory_journal(id) ON DELETE CASCADE
+        ) STRICT;
         CREATE VIRTUAL TABLE fts_content USING fts5(content, content_rowid='rowid');
         CREATE TRIGGER trg_fts_insert AFTER INSERT ON memory_journal BEGIN
             INSERT INTO fts_content(rowid, content) VALUES (NEW.id, NEW.content);

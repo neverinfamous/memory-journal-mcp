@@ -16,43 +16,111 @@ import {
     sliceUntrustedInline,
 } from './shared.js'
 import { sanitizeAuthor } from '../../utils/security-utils.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
-import { enforceTeamResourceRbac } from './team.js'
+import { enforceTeamResourceRbac, isSafeLastModifiedTimestamp } from './team.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
 import { resolveCachedOrLiveDigest } from './core/briefing/insights-section.js'
 import { extractPreview } from './core/briefing/preview-helpers.js'
+import type { TeamCollaborationMatrixResult } from '../../database/core/vector-and-admin-interfaces.js'
 
 const DIGEST_PREVIEW_LIMIT = 200
 const EMPTY_INSIGHTS_QUERY_KEYS = new Set<string>()
+const sanitizeAndFenceAuthor = (author: string): string =>
+    fenceNonCanonicalRefOrKey(sanitizeAuthor(author), true)
+
+function sanitizeTeamCollaborationMatrix(
+    matrix: TeamCollaborationMatrixResult
+): TeamCollaborationMatrixResult {
+    const authorCache = new Map<string, string>()
+    const fenceCachedAuthor = (author: string): string => {
+        const cached = authorCache.get(author)
+        if (cached !== undefined) return cached
+        const fenced = sanitizeAndFenceAuthor(author)
+        authorCache.set(author, fenced)
+        return fenced
+    }
+    return {
+        ...matrix,
+        authorActivity: Array.isArray(matrix.authorActivity)
+            ? matrix.authorActivity.map((a) => ({
+                  ...a,
+                  ...(typeof a.author === 'string' ? { author: fenceCachedAuthor(a.author) } : {}),
+              }))
+            : [],
+        crossAuthorLinks: Array.isArray(matrix.crossAuthorLinks)
+            ? matrix.crossAuthorLinks.map((l) => ({
+                  ...l,
+                  ...(typeof l.fromAuthor === 'string'
+                      ? { fromAuthor: fenceCachedAuthor(l.fromAuthor) }
+                      : {}),
+                  ...(typeof l.toAuthor === 'string'
+                      ? { toAuthor: fenceCachedAuthor(l.toAuthor) }
+                      : {}),
+              }))
+            : [],
+        impactFactor: Array.isArray(matrix.impactFactor)
+            ? matrix.impactFactor.map((f) => ({
+                  ...f,
+                  ...(typeof f.author === 'string' ? { author: fenceCachedAuthor(f.author) } : {}),
+              }))
+            : [],
+    }
+}
 
 function sanitizeDigestSnapshot(snapshot: unknown): unknown {
-    if (
-        typeof snapshot !== 'object' ||
-        snapshot === null ||
-        Array.isArray(snapshot) ||
-        !('topImportanceEntries' in snapshot)
-    ) {
+    if (typeof snapshot !== 'object' || snapshot === null || Array.isArray(snapshot)) {
         return snapshot
     }
-    const rawTop: unknown = Reflect.get(snapshot, 'topImportanceEntries')
-    if (!Array.isArray(rawTop)) return snapshot
-    return {
-        ...snapshot,
-        topImportanceEntries: rawTop.map((item: unknown) => {
-            if (typeof item !== 'object' || item === null || Array.isArray(item)) return item
-            const preview: unknown = Reflect.get(item, 'preview')
-            if (typeof preview !== 'string') return item
-            return {
-                ...item,
-                preview: sliceUntrustedInline(
-                    extractPreview(preview, DIGEST_PREVIEW_LIMIT),
-                    DIGEST_PREVIEW_LIMIT + 1
-                ),
-            }
-        }),
+    let changed = false
+    const updates: Record<string, unknown> = {}
+
+    if (Object.hasOwn(snapshot, 'topImportanceEntries')) {
+        const rawTop: unknown = Reflect.get(snapshot, 'topImportanceEntries')
+        if (Array.isArray(rawTop)) {
+            changed = true
+            updates['topImportanceEntries'] = rawTop.map((item: unknown) => {
+                if (typeof item !== 'object' || item === null || Array.isArray(item)) return item
+                const preview: unknown = Reflect.get(item, 'preview')
+                if (typeof preview !== 'string') return item
+                return {
+                    ...item,
+                    preview: sliceUntrustedInline(
+                        extractPreview(preview, DIGEST_PREVIEW_LIMIT),
+                        DIGEST_PREVIEW_LIMIT + 1
+                    ),
+                }
+            })
+        }
     }
+
+    if (Object.hasOwn(snapshot, 'staleProjects')) {
+        const rawStale: unknown = Reflect.get(snapshot, 'staleProjects')
+        if (Array.isArray(rawStale)) {
+            changed = true
+            updates['staleProjects'] = rawStale.map((item: unknown) => {
+                if (typeof item !== 'object' || item === null || Array.isArray(item)) return item
+                const lastEntryDate: unknown = Reflect.get(item, 'lastEntryDate')
+                if (typeof lastEntryDate !== 'string') return item
+                return {
+                    ...item,
+                    lastEntryDate: fenceNonCanonicalRefOrKey(lastEntryDate, true),
+                }
+            })
+        }
+    }
+
+    if (Object.hasOwn(snapshot, 'computedAt')) {
+        const snapshotComputedAt: unknown = Reflect.get(snapshot, 'computedAt')
+        if (typeof snapshotComputedAt === 'string') {
+            changed = true
+            updates['computedAt'] = fenceNonCanonicalRefOrKey(snapshotComputedAt, true)
+        }
+    }
+
+    return changed ? { ...snapshot, ...updates } : snapshot
 }
 
 export const digestInsightsResource: InternalResourceDef = {
@@ -82,7 +150,7 @@ export const digestInsightsResource: InternalResourceDef = {
                           success: true,
                           snapshot: sanitizeDigestSnapshot(resolved.snapshot),
                           ...(resolved.computedAt !== undefined
-                              ? { computedAt: resolved.computedAt }
+                              ? { computedAt: fenceNonCanonicalRefOrKey(resolved.computedAt, true) }
                               : {}),
                           source: 'persisted',
                       }
@@ -90,7 +158,9 @@ export const digestInsightsResource: InternalResourceDef = {
                 data: injectTokenEstimate(payload),
                 annotations: {
                     lastModified:
-                        resolved.source === 'persisted' && resolved.computedAt !== undefined
+                        resolved.source === 'persisted' &&
+                        resolved.computedAt !== undefined &&
+                        isSafeLastModifiedTimestamp(resolved.computedAt)
                             ? resolved.computedAt
                             : lastModified,
                 },
@@ -103,6 +173,7 @@ export const digestInsightsResource: InternalResourceDef = {
     },
 }
 
+// [BOUNDARY] Runs `enforceTeamResourceRbac` before requiring `project_number` when `wsId === '*'` or a registry is active; sanitizes and fences contributor authors via `sanitizeAndFenceAuthor` (memoized per response).
 export const teamCollaborationResource: InternalResourceDef = {
     uri: 'memory://insights/team-collaboration',
     name: 'Team Collaboration Matrix',
@@ -149,42 +220,14 @@ export const teamCollaborationResource: InternalResourceDef = {
                 workspaceId: wsId,
                 ...(projectNumber !== undefined ? { projectNumber } : {}),
             })
-            const sanitizedMatrix = {
-                ...matrix,
-                authorActivity: Array.isArray(matrix.authorActivity)
-                    ? matrix.authorActivity.map((a) => ({
-                          ...a,
-                          ...(typeof a.author === 'string'
-                              ? { author: sanitizeAuthor(a.author) }
-                              : {}),
-                      }))
-                    : [],
-                crossAuthorLinks: Array.isArray(matrix.crossAuthorLinks)
-                    ? matrix.crossAuthorLinks.map((l) => ({
-                          ...l,
-                          ...(typeof l.fromAuthor === 'string'
-                              ? { fromAuthor: sanitizeAuthor(l.fromAuthor) }
-                              : {}),
-                          ...(typeof l.toAuthor === 'string'
-                              ? { toAuthor: sanitizeAuthor(l.toAuthor) }
-                              : {}),
-                      }))
-                    : [],
-                impactFactor: Array.isArray(matrix.impactFactor)
-                    ? matrix.impactFactor.map((f) => ({
-                          ...f,
-                          ...(typeof f.author === 'string'
-                              ? { author: sanitizeAuthor(f.author) }
-                              : {}),
-                      }))
-                    : [],
-            }
+            const sanitizedMatrix = sanitizeTeamCollaborationMatrix(matrix)
             const data = { success: true, matrix: sanitizedMatrix }
             return {
                 data: injectTokenEstimate(data),
                 annotations: { lastModified },
             }
         } catch (error) {
+            if (error instanceof ProtocolError) throw error
             throw new ProtocolError(
                 ProtocolErrorCode.InternalError,
                 sanitizeErrorMessageForResponse(error instanceof Error ? error.message : String(error))
@@ -193,9 +236,6 @@ export const teamCollaborationResource: InternalResourceDef = {
     },
 }
 
-/**
- * Get all insight resource definitions
- */
 export function getInsightResourceDefinitions(): InternalResourceDef[] {
     return [digestInsightsResource, teamCollaborationResource]
 }

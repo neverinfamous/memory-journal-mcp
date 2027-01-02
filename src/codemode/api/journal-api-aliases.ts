@@ -40,6 +40,20 @@ function replaceAliasedFn(
     }
 }
 
+function checkProjectNameConflict(positionalName: string, options: Record<string, unknown>): Record<string, unknown> | undefined {
+    const optName = options['name']
+    if (optName !== undefined && optName !== positionalName) {
+        return {
+            success: false,
+            error: `Conflicting project name: positional '${positionalName}' does not match options.name '${typeof optName === 'string' ? optName : JSON.stringify(optName)}'.`,
+            code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: true,
+        }
+    }
+    return undefined
+}
+
 function wireProjectMutationWrappers(deps: ProjectAndTeamAliasDeps): void {
     const { core, search, admin, hasDispatcher, registryOpsConfig, copyFnSchema } = deps
 
@@ -55,6 +69,8 @@ function wireProjectMutationWrappers(deps: ProjectAndTeamAliasDeps): void {
             if (isRecord(args[0])) return await existingRegisterProject(args[0])
             if (typeof args[0] === 'string') {
                 if (isRecord(args[1])) {
+                    const conflict = checkProjectNameConflict(args[0], args[1])
+                    if (conflict !== undefined) return conflict
                     return await existingRegisterProject({ ...args[1], name: args[0] })
                 }
                 return await existingRegisterProject({
@@ -78,6 +94,8 @@ function wireProjectMutationWrappers(deps: ProjectAndTeamAliasDeps): void {
             if (isRecord(args[0])) return await existingUpdateProject(args[0])
             if (typeof args[0] === 'string') {
                 if (isRecord(args[1])) {
+                    const conflict = checkProjectNameConflict(args[0], args[1])
+                    if (conflict !== undefined) return conflict
                     return await existingUpdateProject({ ...args[1], name: args[0] })
                 }
                 return await existingUpdateProject({
@@ -221,10 +239,11 @@ interface TeamAutoRouteOptions {
     teamFn: GroupApiRecord[string] | undefined
     suggestionHint: string
     allowPositionalEntryId?: boolean
-    buildTeamArgs: (args: Record<string, unknown>) => Record<string, unknown>
+    buildTeamArgs: (args: Record<string, unknown>) => Record<string, unknown> | null
     copyFnSchema: (source: unknown, wrapper: (...args: unknown[]) => unknown) => void
 }
 
+// [INVARIANT] Explicit `source` suppresses silent personal-to-team fallback; fallback matches RESOURCE_NOT_FOUND + opts.suggestionHint wording.
 function wrapTeamAutoRoute(opts: TeamAutoRouteOptions): void {
     const primaryFn = opts.primaryGroup[opts.primaryMethod]
     const teamFn = opts.teamFn
@@ -246,12 +265,15 @@ function wrapTeamAutoRoute(opts: TeamAutoRouteOptions): void {
             const normalized = normalizeAutoRouteArg(args, opts.allowPositionalEntryId === true)
             if (normalized !== null && normalized['source'] === undefined) {
                 const rawUseTestDb = extractAutoRouteUseTestDb(normalized)
-                const teamRes = await teamFn({
-                    ...opts.buildTeamArgs(normalized),
-                    ...(rawUseTestDb !== undefined ? { use_test_db: rawUseTestDb } : {}),
-                })
-                if (isRecord(teamRes) && teamRes['success'] !== false) {
-                    return { ...teamRes, _healed: { routedTo: 'team' } }
+                const teamArgs = opts.buildTeamArgs(normalized)
+                if (teamArgs !== null) {
+                    const teamRes = await teamFn({
+                        ...teamArgs,
+                        ...(rawUseTestDb !== undefined ? { use_test_db: rawUseTestDb } : {}),
+                    })
+                    if (isRecord(teamRes) && teamRes['success'] !== false) {
+                        return { ...teamRes, _healed: { routedTo: 'team' } }
+                    }
                 }
             }
         }
@@ -297,6 +319,7 @@ function wireSilentTeamFallbackRouting(deps: ProjectAndTeamAliasDeps): void {
         copyFnSchema,
         buildTeamArgs: (p) => {
             const tagsVal = p['tags']
+            if (Array.isArray(tagsVal) && tagsVal.length > 1) return null
             const firstTag =
                 Array.isArray(tagsVal) && typeof tagsVal[0] === 'string'
                     ? tagsVal[0]

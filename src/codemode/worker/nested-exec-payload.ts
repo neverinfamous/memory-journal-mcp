@@ -186,6 +186,8 @@ export function dispatchSynthesizedNestedEntry(
             success: false,
             error: 'Write operations are disabled in readonly mode',
             code: 'PERMISSION_DENIED',
+            category: 'authorization',
+            recoverable: false,
         }
     }
     if (effectiveDryRun) {
@@ -193,6 +195,8 @@ export function dispatchSynthesizedNestedEntry(
             success: false,
             error: 'dry_run is not supported for synthesized entry writes inside nested execute_code',
             code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: true,
         }
     }
     const nextPayload =
@@ -283,7 +287,7 @@ export function extractNestedMaxResultSize(
     let requested = directArg ?? kbArg
     if (requested === undefined) {
         const nestedCtxRaw = argRec['context']
-        let nestedCtx: Record<string, unknown> | undefined = preParsedContext
+        let nestedCtx = preParsedContext
         if (nestedCtx === undefined) {
             if (isRecord(nestedCtxRaw)) {
                 nestedCtx = nestedCtxRaw
@@ -364,7 +368,8 @@ export function mergeNestedSynthesizedScope(
             EXECUTE_CODE_CONTROL_KEYS.has(key) ||
             matchesNormalizedModeFlagKey(key, 'readonly') ||
             matchesNormalizedModeFlagKey(key, 'dryrun') ||
-            matchesNormalizedModeFlagKey(key, 'usetestdb')
+            matchesNormalizedModeFlagKey(key, 'usetestdb') ||
+            matchesNormalizedModeFlagKey(key, 'autoversion')
         ) {
             Reflect.deleteProperty(merged, key)
         }
@@ -399,6 +404,7 @@ export async function raceWithSandboxTimeout<T>(
         handle.unref()
         activeTimers?.add(handle)
     })
+    // [INVARIANT] Suppresses unhandledRejection worker eviction when `promise` rejects after the timeout branch wins Promise.race.
     void promise.catch(() => undefined)
     try {
         return await Promise.race([promise, timeoutPromise])
@@ -410,8 +416,12 @@ export async function raceWithSandboxTimeout<T>(
     }
 }
 
-/** Enforces sandbox egress byte limits on nested `executeCode` shortcut return values. */
-export function enforceNestedResultLimit(rawResult: unknown, maxResultSize: number | undefined): unknown {
+/** Enforces sandbox egress byte limits on nested `executeCode` return values (shortcuts and VM execution). */
+export function enforceNestedResultLimit(
+    rawResult: unknown,
+    maxResultSize: number | undefined,
+    healingEnabled = true
+): unknown {
     if (rawResult === undefined) return rawResult
     const effectiveLimit = maxResultSize ?? 100 * 1024
     const wrapper: SandboxResult = {
@@ -419,7 +429,7 @@ export function enforceNestedResultLimit(rawResult: unknown, maxResultSize: numb
         result: rawResult,
         metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
     }
-    serializeAndEnforceEgress(wrapper, effectiveLimit)
+    serializeAndEnforceEgress(wrapper, effectiveLimit, healingEnabled)
     if (!wrapper.success) {
         throw new Error(wrapper.error ?? 'Nested execution output limit exceeded')
     }

@@ -2,7 +2,8 @@
  * Async-body lexical tracking for `security-stripper-state.ts`.
  * Distinguishes async functions/arrows (where `await` is an operator) from
  * non-async functions/arrows/methods/static-blocks (where `await` is a strict-mode identifier).
- * Worker-thread safe (zero npm imports).
+ * [BOUNDARY] Worker-thread safe (zero npm imports).
+ * [INVARIANT] `pendingAsyncMode` transitions `none` -> `arrow_or_fn` -> `fn_only`; `pushesNonAsyncParam` pushes a temporary non-async scope for parameter defaults.
  */
 
 import { ASYNC_LINE_CONTINUATION_TOKENS } from './security-stripper-continuation.js'
@@ -47,6 +48,10 @@ export interface AsyncBodyTracker {
 
 const SYNC_ASYNC_NAME_PRECEDING = new Set(['get', 'set', '.', '?.'])
 
+/**
+ * [INVARIANT] `scopeStack[0]` is an immutable `async: true` sentinel representing
+ * the top-level async IIFE wrapper and must never be popped (`scopeStack.length > 1` guards).
+ */
 export function createAsyncBodyTracker(): AsyncBodyTracker {
     return {
         scopeStack: [
@@ -351,7 +356,6 @@ function handleOpenParenPunctuation<T extends ForOfStateLike>(
     const isNonAsyncFnParam = (isFnDecl || isFnExpr) && state.asyncTracker.pendingAsyncMode !== 'fn_only'
     const pushesNonAsyncParam = isNonAsyncFnParam || isNonAsyncObjMethodParen(state, isCtrl)
     onOpenParenAsync(state.asyncTracker, pushesNonAsyncParam)
-    state.parenCtrl.push(isCtrl)
     state.parenKind.push(isFor ? 'for' : isCtrl ? 'ctrl' : isFnDecl ? 'decl' : 'expr')
     state.parenBraceDepth.push(state.braceStack.length)
     state.parenFnDecl.push(isFnDecl)
@@ -376,7 +380,6 @@ export function handleParenOrBracePunctuation<T extends ForOfStateLike>(
 ): string | null {
     if (ch === '(') return handleOpenParenPunctuation(prevToken, state, isAtPendingClassTop)
     if (ch === ')') {
-        state.parenCtrl.pop()
         const kind = state.parenKind.pop()
         state.parenBraceDepth.pop()
         const isFnDecl = state.parenFnDecl.pop() === true

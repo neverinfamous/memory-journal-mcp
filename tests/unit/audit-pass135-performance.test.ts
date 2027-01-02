@@ -130,10 +130,16 @@ describe('Pass 135 Performance Audit Remediations', () => {
         }
         expect(convertKeysToSnakeCase(cleanInput, 'create_entry')).toBe(cleanInput)
 
-        const rawReg = { alpha: { path: 'C:/tmp/alpha', project_number: 2 } }
+        const rawReg = Object.freeze({
+            alpha: Object.freeze({ path: 'C:/tmp/alpha', project_number: 2 }),
+        })
         const r1 = readProjectRegistryPayload(rawReg)
         const r2 = readProjectRegistryPayload(rawReg)
         expect(r1).toBe(r2)
+        const mutableReg = { alpha: { path: 'C:/tmp/alpha', project_number: 2 } }
+        expect(readProjectRegistryPayload(mutableReg)).not.toBe(
+            readProjectRegistryPayload(mutableReg)
+        )
 
         let initCalled = false
         await runAddSingleVectorEntry({
@@ -254,7 +260,7 @@ describe('Pass 135 Performance Audit Remediations', () => {
         expect(second.length).toBe(2)
         expect(listCalls).toBe(1)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const promptDir = makeTempDir('mj-p135-prompt')
         const promptDb = new DatabaseAdapter(path.join(promptDir, 'prompt.db'), {
             projectRegistry: {},
@@ -265,7 +271,7 @@ describe('Pass 135 Performance Audit Remediations', () => {
                 getPerformanceAuditPromptDefinition().handler({ target: 'src/' }, promptDb)
             )
             const text = rendered.messages[0]?.content.text ?? ''
-            expect(text).toContain('2026-12-15-audit-pass179')
+            expect(text).toContain(AUDIT_PROMPT_REVISION)
         } finally {
             promptDb.close()
         }

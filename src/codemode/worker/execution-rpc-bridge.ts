@@ -9,6 +9,7 @@ import type { RpcRequest, RpcResponse } from '../types.js'
 import { unwrapResultProxy } from '../worker-result-proxy.js'
 import type { ExecutionLifecycleState } from './sandbox-globals.js'
 import { createScopedRpcCall } from './nested-exec-runner.js'
+import { isCrossRealmError } from './script-and-metadata-cache.js'
 
 import {
     arrayBufferByteLengthDesc,
@@ -228,7 +229,7 @@ function budgetAndRecurseError(
         })
     }
     for (const k of keys) {
-        if (k === 'name' || k === 'message' || k === 'stack') continue
+        if (k === 'name' || k === 'message' || k === 'stack' || k === 'cause' || k === 'errors') continue
         consumeStringBudget(budget, k.length)
         const nextVal = deepUnwrapResultProxies(Reflect.get(val, k), seen, depth + 1, budget)
         Object.defineProperty(clonedErr, k, {
@@ -284,9 +285,8 @@ function unwrapPlainObject(
     return out
 }
 
-// [BOUNDARY] Deep-unwraps wrapResult proxies before MessagePort.postMessage (which rejects Proxies with DataCloneError).
-// [INVARIANT] Shares UnwrapBudget across variadic RPC args and defines __proto__ via Object.defineProperty.
-function deepUnwrapResultProxies(
+// [BOUNDARY] Deep-unwraps wrapResult proxies before postMessage, sharing UnwrapBudget across args and defining __proto__ safely.
+export function deepUnwrapResultProxies(
     val: unknown,
     seen: WeakMap<object, unknown>,
     depth = 0,
@@ -331,7 +331,7 @@ function deepUnwrapResultProxies(
     if (utilTypes.isSet(unwrapped)) {
         return unwrapSetContainer(unwrapped, seen, depth, budget)
     }
-    if (Error.isError(unwrapped)) {
+    if (isCrossRealmError(unwrapped)) {
         return budgetAndRecurseError(unwrapped, seen, depth, budget)
     }
     return unwrapPlainObject(unwrapped, seen, depth, budget)
@@ -368,7 +368,8 @@ function unwrapRpcPayloadArgs(payload: Omit<RpcRequest, 'id'>): Omit<RpcRequest,
 
 export function createExecutionRpcBridge(
     port: MessagePort,
-    executionLifecycle?: ExecutionLifecycleState
+    executionLifecycle?: ExecutionLifecycleState,
+    healingEnabled = true
 ): ExecutionRpcBridge {
     let closed = false
     let rpcIdCounter = 0
@@ -404,9 +405,10 @@ export function createExecutionRpcBridge(
                 return
             }
             if (pendingRpcRequests.size >= MAX_CONCURRENT_RPC_CALLS) {
+                const prefix = healingEnabled ? '🛠️ AUTONOMOUS HEALING: ' : ''
                 reject(
                     new Error(
-                        `🛠️ AUTONOMOUS HEALING: Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests. Chunk Promise.all batches to <= 16 concurrent mj.* calls (or iterate sequentially).`
+                        `${prefix}Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests. Chunk Promise.all batches to <= 16 concurrent mj.* calls (or iterate sequentially).`
                     )
                 )
                 return

@@ -2,29 +2,39 @@ import type { z } from 'zod'
 import type { ToolContext } from '../../../types/index.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { resolveProjectContext } from '../../../utils/workspace-resolver.js'
+import { activeProjectRegistry } from '../../../utils/write-scope.js'
 import { collectIndexWorkspaces, indexBatchEntries } from '../batch-indexing.js'
 import { resolveWriteWorkspaceId } from '../write-workspace.js'
 import { healExistingSessionSummaryUpdateContent } from '../schemas.js'
 import { findWildcardProjectMismatches, inheritBatchProjectNumber } from './batch-vector-helpers.js'
 import { canonicalTargetWorkspace } from './core-tools.js'
 import { BatchUpdateEntriesSchema } from './schemas.js'
+import { sameMoveWorkspace } from './update-scope-helpers.js'
 
 type BatchUpdateInput = z.infer<typeof BatchUpdateEntriesSchema>
 type BatchUpdateItem = BatchUpdateInput['updates'][number]
 
 type ResolvedProjectScope = ReturnType<typeof resolveProjectContext>
+type BatchUpdateScopeCache = Map<
+    string | undefined,
+    Map<number | undefined, ResolvedProjectScope>
+>
 
 function resolveProjectContextCached(
-    cache: Map<string, ResolvedProjectScope> | undefined,
+    cache: BatchUpdateScopeCache | undefined,
     params: { workspace_id?: string; project_number?: number },
     config: ToolContext['config']
 ): ResolvedProjectScope {
     if (cache === undefined) return resolveProjectContext(params, config)
-    const key = `${params.workspace_id ?? ''}\0${params.project_number !== undefined ? String(params.project_number) : ''}`
-    let resolved = cache.get(key)
+    let byProject = cache.get(params.workspace_id)
+    let resolved = byProject?.get(params.project_number)
     if (resolved === undefined) {
         resolved = resolveProjectContext(params, config)
-        cache.set(key, resolved)
+        if (byProject === undefined) {
+            byProject = new Map<number | undefined, ResolvedProjectScope>()
+            cache.set(params.workspace_id, byProject)
+        }
+        byProject.set(params.project_number, resolved)
     }
     return resolved
 }
@@ -34,7 +44,7 @@ function resolveBatchUpdateItemScope(
     input: BatchUpdateInput,
     context: ToolContext,
     prefetchedById?: ReadonlyMap<number, { workspaceId?: string }>,
-    scopeCache?: Map<string, ResolvedProjectScope>
+    scopeCache?: BatchUpdateScopeCache
 ): { resolvedWs: string; projectNumberForUpdate: number | null | undefined; targetWorkspaceId: string | undefined } {
     const { db, config } = context
     const rawExplicitWs = u.workspace_id ?? input.workspace_id
@@ -58,6 +68,23 @@ function resolveBatchUpdateItemScope(
     }
 
     if (targetWorkspaceId !== undefined) {
+        let resolvedWs: string
+        const existingWs = lookupEntryWorkspace()
+        if (explicitWs === '*') {
+            resolvedWs = '*'
+        } else if (explicitWs !== undefined) {
+            resolvedWs = resolveWriteWorkspaceId(explicitWs, undefined, config)
+        } else {
+            resolvedWs = existingWs ?? targetWorkspaceId
+        }
+        const registry = activeProjectRegistry(config?.projectRegistry, config)
+        if (
+            explicitWs !== '*' &&
+            existingWs !== undefined &&
+            !sameMoveWorkspace(targetWorkspaceId, existingWs, registry)
+        ) {
+            return { resolvedWs, projectNumberForUpdate: u.project_number, targetWorkspaceId }
+        }
         const targetResolved = resolveProjectContextCached(
             scopeCache,
             {
@@ -68,14 +95,6 @@ function resolveBatchUpdateItemScope(
         )
         const projectNumberForUpdate =
             u.project_number === null ? null : (targetResolved.projectNumber ?? null)
-        let resolvedWs: string
-        if (explicitWs === '*') {
-            resolvedWs = '*'
-        } else if (explicitWs !== undefined) {
-            resolvedWs = resolveWriteWorkspaceId(explicitWs, undefined, config)
-        } else {
-            resolvedWs = lookupEntryWorkspace() ?? targetWorkspaceId
-        }
         return { resolvedWs, projectNumberForUpdate, targetWorkspaceId }
     }
 
@@ -104,7 +123,7 @@ export function mapBatchUpdateInputItem(
     input: BatchUpdateInput,
     context: ToolContext,
     prefetchedById?: ReadonlyMap<number, { workspaceId?: string; tags?: string[] }>,
-    scopeCache?: Map<string, ResolvedProjectScope>
+    scopeCache?: BatchUpdateScopeCache
 ): Parameters<ToolContext['db']['updateEntries']>[0][number] {
     const { resolvedWs, projectNumberForUpdate, targetWorkspaceId } = resolveBatchUpdateItemScope(
         u,
@@ -211,6 +230,7 @@ export async function executeBatchUpdateEntries(
                   '*'
               )
             : undefined
+    // [INVARIANT] Atomic preflight abort (0 rows updated on mismatch), distinct from partial AggregateError failures during updateEntries/re-indexing.
     const wildcardMismatches = findWildcardProjectMismatches(
         db,
         input.updates,
@@ -228,7 +248,7 @@ export async function executeBatchUpdateEntries(
     }
 
     await sendProgress(progress, 0, 2, 'Updating entries...')
-    const scopeCache = new Map<string, ResolvedProjectScope>()
+    const scopeCache: BatchUpdateScopeCache = new Map()
     const updates = input.updates.map((u) =>
         mapBatchUpdateInputItem(u, input, context, prefetchedById, scopeCache)
     )

@@ -3,7 +3,7 @@ import * as os from 'node:os'
 import { parse as parseYaml } from 'yaml'
 import { logger } from './logger.js'
 import { ConfigurationError } from '../types/errors.js'
-import { readSafeRegularConfigTextSync } from './config-file-safety.js'
+import { isSafeCliPath, readSafeRegularConfigTextSync } from './config-file-safety.js'
 import { isAllowedDotenvKey } from './dotenv-allowlist.js'
 import { isRecord } from './type-guards.js'
 
@@ -47,6 +47,7 @@ export class ConfigResolver {
         })
     }
 
+    // [SIDE-EFFECT] Mutates `this.env` in-place from allowlisted .env/secrets.env; cloneWithoutConfigFile passes skipEnvFiles: true.
     private loadEnvFiles(): void {
         const envPaths = [
             path.resolve(process.cwd(), '.env'),
@@ -86,25 +87,35 @@ export class ConfigResolver {
                 }
                 // Highest-priority source wins (OS env > repo .env > repo secrets.env > global user config dir).
                 if (!Object.hasOwn(this.env, key)) {
-                    // Strip surrounding quotes
                     this.env[key] = val.replace(/^(["'])(.*)\1$/, '$2')
                 }
             }
         }
     }
 
-    private loadConfigFile(configPathOverride?: string): void {
+    private resolveConfigFileOverride(configPathOverride?: string): string | undefined {
         if (configPathOverride?.trim() === '') {
             throw new ConfigurationError('Invalid blank configuration file path.')
+        }
+        if (configPathOverride !== undefined && !isSafeCliPath(configPathOverride)) {
+            throw new ConfigurationError('Invalid unsafe configuration file path.')
         }
         const envOverride =
             configPathOverride === undefined ? this.env['MEMORY_JOURNAL_CONFIG'] : undefined
         if (envOverride !== undefined && envOverride !== '' && envOverride.trim() === '') {
             throw new ConfigurationError('Invalid blank configuration file path.')
         }
-        const effectiveOverride =
+        if (envOverride !== undefined && envOverride !== '' && !isSafeCliPath(envOverride)) {
+            throw new ConfigurationError('Invalid unsafe configuration file path.')
+        }
+        return (
             configPathOverride ??
             (envOverride !== undefined && envOverride.trim() !== '' ? envOverride : undefined)
+        )
+    }
+
+    private loadConfigFile(configPathOverride?: string): void {
+        const effectiveOverride = this.resolveConfigFileOverride(configPathOverride)
         const pathsToTry =
             effectiveOverride !== undefined
                 ? [path.resolve(effectiveOverride.trim())]
@@ -144,7 +155,12 @@ export class ConfigResolver {
             try {
                 const content = loaded.content
                 const parsed: unknown = /\.ya?ml$/i.test(filePath)
-                    ? parseYaml(content)
+                    ? parseYaml(content, {
+                          maxAliasCount: 0,
+                          uniqueKeys: true,
+                          schema: 'core',
+                          prettyErrors: false,
+                      })
                     : JSON.parse(content)
                 if (parsed === null || parsed === undefined) {
                     this.configFileOptions = {}
@@ -202,7 +218,7 @@ export class ConfigResolver {
         }
         
         if (isCliSource) {
-            value = this.cliOptions[cliKey]
+            value = Object.hasOwn(this.cliOptions, cliKey) ? this.cliOptions[cliKey] : undefined
             source = 'cli'
         } else {
             const rawEnvVal = envKey !== undefined && envKey !== '' ? this.env[envKey] : undefined
@@ -214,14 +230,15 @@ export class ConfigResolver {
             // 3. Config File
             else if (
                 Object.hasOwn(this.configFileOptions, cliKey) &&
-                this.configFileOptions[cliKey] !== undefined
+                this.configFileOptions[cliKey] !== undefined &&
+                this.configFileOptions[cliKey] !== null
             ) {
                 value = this.configFileOptions[cliKey]
                 source = 'config'
             }
             // 4. Default from Commander
             else {
-                value = this.cliOptions[cliKey]
+                value = Object.hasOwn(this.cliOptions, cliKey) ? this.cliOptions[cliKey] : undefined
             }
         }
 
@@ -262,7 +279,17 @@ export class ConfigResolver {
 
     private _parseNumeric(val: unknown, cliKey: string, min?: number, max?: number, isFloat = false): number {
         if (typeof val !== 'number' && typeof val !== 'string') {
-            throw new ConfigurationError(`Invalid numeric configuration for ${cliKey}: ${JSON.stringify(val)}`)
+            let rendered: string
+            if (typeof val === 'bigint' || typeof val === 'symbol') {
+                rendered = String(val)
+            } else {
+                try {
+                    rendered = JSON.stringify(val) ?? typeof val
+                } catch {
+                    rendered = typeof val
+                }
+            }
+            throw new ConfigurationError(`Invalid numeric configuration for ${cliKey}: ${rendered}`)
         }
         const rawStr = typeof val === 'number' ? String(val) : val.trim()
         const numericPattern = isFloat
@@ -291,7 +318,7 @@ export class ConfigResolver {
     }
 
     /**
-     * Helper to resolve a required numeric value
+     * Resolve a required safe integer configuration value with optional inclusive min/max bounds.
      */
     public resolveIntRequired(
         cliKey: string,
@@ -331,7 +358,9 @@ export class ConfigResolver {
     }
 
     /**
-     * Helper to resolve an optional numeric value (supports floats)
+     * Helper to resolve an optional numeric value (supports floats).
+     * [INVARIANT] Explicit blank CLI flags or config-file strings throw `ConfigurationError`
+     * instead of silently falling back to defaults.
      */
     public resolveNumber(
         cliKey: string,
@@ -396,7 +425,7 @@ export class ConfigResolver {
                 if (item === undefined || item === null) continue
                 if (typeof item !== 'string' && typeof item !== 'number' && typeof item !== 'boolean') {
                     throw new ConfigurationError(
-                        `Invalid string-array element for ${cliKey}: expected string, got ${typeof item}`
+                        `Invalid string-array element for ${cliKey}: expected string, number, or boolean, got ${typeof item}`
                     )
                 }
                 const trimmed = String(item).trim()

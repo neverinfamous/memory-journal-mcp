@@ -62,7 +62,7 @@ function storeCachedVocabulary(
         vocabCache.set(db, byWs)
     }
     for (const [k, v] of byWs.entries()) {
-        if (v.expiresAt <= now) byWs.delete(k)
+        if (v.expiresAt <= now || v.expiresAt - now > VOCAB_TTL_MS) byWs.delete(k)
     }
     while (byWs.size >= MAX_VOCAB_CACHE_WORKSPACES) {
         const oldestKey = byWs.keys().next().value
@@ -88,7 +88,7 @@ export function buildVocabulary(
     const now = Date.now()
     const byWs = vocabCache.get(db)
     const cached = byWs?.get(cacheKey)
-    if (cached && cached.expiresAt > now) {
+    if (cached && cached.expiresAt > now && cached.expiresAt - now <= VOCAB_TTL_MS) {
         if (byWs !== undefined) {
             byWs.delete(cacheKey)
             byWs.set(cacheKey, cached)
@@ -115,7 +115,6 @@ export function buildVocabulary(
         typeParams.push(projectNumber)
     }
 
-    // Get tag names
     try {
         const tags = db
             .prepare<unknown[], { name: string }>(
@@ -132,7 +131,6 @@ export function buildVocabulary(
         rethrowUnlessMissingTable(error)
     }
 
-    // Get all distinct entry types
     try {
         const types = db
             .prepare<unknown[], { entry_type: string }>(
@@ -164,13 +162,12 @@ function rethrowUnlessMissingTable(error: unknown): void {
 export function findFuzzyMatches(token: string, vocabulary: string[], maxDistance = 2): { match: string; distance: number }[] {
     const t = token.toLowerCase()
     
-    // Don't try to fuzzy match very short tokens
+    // Tokens <= 3 chars produce excessive false positives at edit distance 2.
     if (t.length <= 3) return []
 
     const matches: { match: string; distance: number }[] = []
 
     for (const word of vocabulary) {
-        // Quick length filter to avoid unnecessary distance calculations
         if (Math.abs(word.length - t.length) > maxDistance) continue
 
         const dist = levenshteinDistance(t, word, maxDistance)
@@ -179,7 +176,9 @@ export function findFuzzyMatches(token: string, vocabulary: string[], maxDistanc
         }
     }
 
-    return matches.sort((a, b) => a.distance - b.distance)
+    return matches.sort(
+        (a, b) => a.distance - b.distance || (a.match < b.match ? -1 : a.match > b.match ? 1 : 0)
+    )
 }
 
 /**
@@ -205,15 +204,14 @@ export function expandFuzzyQuery(query: string, vocabulary: string[], autoCorrec
         const matches = findFuzzyMatches(token, vocabulary)
         
         if (matches.length > 0) {
-            // High confidence correction (distance 1)
             const bestMatch = matches[0]
+            // [INVARIANT] Auto-correct only distance-1 matches; distance-2 matches are surfaced as suggestions only.
             if (bestMatch && autoCorrect && bestMatch.distance <= 1) {
                 newTokens.push(bestMatch.match)
                 queryCorrected = true
                 continue
             }
 
-            // Just collect suggestions
             for (const m of matches) {
                 allSuggestions.add(m.match)
             }

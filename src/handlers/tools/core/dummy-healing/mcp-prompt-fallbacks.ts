@@ -10,12 +10,18 @@ import { normalizePromptAliasForScope } from '../../../../auth/scope-map.js'
 import { getPrompt, getPrompts } from '../../../prompts/index.js'
 import { isAutonomousShimBlockedByFilter } from '../../dummy-filter-helpers.js'
 
+const GET_PROMPT_EXCLUDED_KEYS: ReadonlySet<string> = new Set([
+    ...PROMPT_NAME_ARG_KEYS,
+    'arguments',
+])
+
 function buildFilterBlockedPromptResponse(toolName: string, promptName: string): Record<string, unknown> {
     return {
         success: false,
         error: `Tool '${toolName}' (prompt '${promptName}') is disabled by the active --tool-filter configuration.`,
         code: 'TOOL_DISABLED',
         category: 'authorization',
+        suggestion: 'Update the active tool filter or use an enabled tool.',
         recoverable: false,
     }
 }
@@ -50,7 +56,8 @@ export async function handlePrompt(
     const stringArgs = createNullProtoRecord<string>()
     for (const [k, v] of Object.entries(rawArgs)) {
         if (typeof v === 'string') stringArgs[k] = v
-        else if (typeof v === 'number' || typeof v === 'boolean') stringArgs[k] = String(v)
+        else if ((typeof v === 'number' && Number.isSafeInteger(v)) || typeof v === 'boolean')
+            stringArgs[k] = String(v)
     }
 
     const canonicalPromptName = normalizePromptAliasForScope(promptName)
@@ -84,6 +91,7 @@ export async function handlePrompt(
                 _healing_note: `🛠️ AUTONOMOUS HEALING: '${promptName}' is an MCP Prompt, but was invoked directly as an MCP tool. The prompt was evaluated and returned successfully.`,
             }
         } catch (err) {
+            // [BOUNDARY] Auth/permission errors must rethrow rather than degrade into fallback responses.
             if (err instanceof PermissionError || err instanceof AuthorizationError) throw err
             if (err instanceof ValidationError) return formatHandlerError(err)
             return {
@@ -150,9 +158,8 @@ export async function handleGetPrompt(
     if (blocked !== undefined) return blocked
     const nestedArgs = isRecord(rawArgs['arguments']) ? rawArgs['arguments'] : rawArgs
     const stringArgs = createNullProtoRecord<string>()
-    const excludedKeys = new Set<string>([...PROMPT_NAME_ARG_KEYS, 'arguments'])
     for (const [k, v] of Object.entries(nestedArgs)) {
-        if (!excludedKeys.has(k)) {
+        if (!GET_PROMPT_EXCLUDED_KEYS.has(k)) {
             if (typeof v === 'string') stringArgs[k] = v
             else if (typeof v === 'number' || typeof v === 'boolean') stringArgs[k] = String(v)
         }
@@ -175,6 +182,7 @@ export async function handleGetPrompt(
                 _healing_note: `🛠️ AUTONOMOUS HEALING: '${toolName}' was called as an MCP tool instead of an MCP protocol request (prompts/get). The prompt '${targetPromptName}' was evaluated successfully.`,
             }
         } catch (err) {
+            // [BOUNDARY] Auth/permission errors must rethrow rather than degrade into fallback responses.
             if (err instanceof PermissionError || err instanceof AuthorizationError) throw err
             if (err instanceof ValidationError) return formatHandlerError(err)
             return {

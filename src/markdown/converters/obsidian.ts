@@ -7,7 +7,7 @@
  * - Strips `[[wikilinks]]` to plain text
  * - Converts `![[embeds]]` to blockquotes
  * - Extracts inline `#tags`
- * - Heuristics for `standup` (daily notes) vs `other`
+ * - Heuristics for `standup`, `project_decision`, `meeting_notes`, and `other`
  */
 
 import type { ConvertedFile } from './index.js'
@@ -44,7 +44,6 @@ export function convertObsidian(
 
     const mergedTags = new Set<string>()
 
-    // 1. Process Frontmatter Tags and Aliases
     extractTags(yamlMeta, mergedTags, 'aliases')
 
     // Extract Timestamp (try common frontmatter keys, fallback to filename if daily note)
@@ -66,7 +65,7 @@ export function convertObsidian(
         }
     }
 
-    // 2. Process Body Text (ignoring fenced code blocks so snippets/hashes are preserved)
+    // Process body text (ignoring fenced code blocks so snippets/hashes are preserved)
     const processedBody = transformOutsideCodeFences(body, (segment) => {
         if (segment.includes('#')) {
             const inlineTagMatches = segment.matchAll(OBSIDIAN_INLINE_TAG_RE)
@@ -91,7 +90,6 @@ export function convertObsidian(
         mjMeta.tags = toBoundedTags(mergedTags)
     }
 
-    // 3. Heuristic Entry Type Inference
     if (!defaultEntryType) {
         if (filename.toLowerCase().includes('daily') || (OBSIDIAN_DATE_PREFIX_RE.exec(baseFilename))) {
             mjMeta.entry_type = 'standup'

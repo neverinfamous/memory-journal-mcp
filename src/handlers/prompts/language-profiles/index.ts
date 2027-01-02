@@ -50,7 +50,7 @@ export function resolveEffectiveAuditLanguage(
 
 /**
  * Render the modular language guidance section for an adversarial audit or plan-review prompt.
- * - `auto`: compact Step 0 manifest-detection table pointing to `memory://help/audit/{lang}` + host skills.
+ * - `auto`: compact manifest-detection map pointing to `memory://help/audit/{lang}` + host skills.
  * - `polyglot`: multi-language loading directive for mixed-language repositories.
  * - Concrete language: inlines that language's targeted audit overlay + `memory://help/audit/{lang}` link.
  */
@@ -60,17 +60,32 @@ export function buildAuditLanguageSection(
     rawTarget: string | undefined
 ): string {
     const effective = resolveEffectiveAuditLanguage(explicitLanguage, rawTarget)
+    const indent = kind === 'plan-review' ? '' : '   '
 
     if (effective === 'auto') {
-        return `   - **Language & Stack Profile (\`auto\` Discovery)**: Detect the target's active language(s) from root manifests/extensions (\`tsconfig.json\`/\`package.json\` -> \`typescript\`; \`pyproject.toml\`/\`uv.lock\` -> \`python\`; \`*.ps1\`/\`*.psm1\`/\`*.psd1\` -> \`powershell\`; \`go.mod\` -> \`go\`; \`Cargo.toml\` -> \`rust\`). Before auditing code, read \`memory://help/audit/{lang}\` for every detected language (and load the matching host \`<lang>\` skill when available on the client), then pass the applicable language gates to any spawned subagents.`
+        const subagentNote =
+            kind === 'plan-review'
+                ? 'and apply applicable gates in the plan.'
+                : 'and pass applicable gates to spawned subagents.'
+        return `${indent}- **Language & Stack Profile (\`auto\` Discovery)**: Detect the target's active language(s) from root manifests/extensions, read \`memory://help/audit/{lang}\` for each detected language (and load matching host \`<lang>\` skills when available), ${subagentNote}
+${indent}  - *Manifest map*: \`tsconfig.json\`/\`package.json\` -> \`typescript\`; \`pyproject.toml\`/\`uv.lock\`/\`requirements.txt\` -> \`python\`; \`*.ps1\`/\`*.psm1\`/\`*.psd1\` -> \`powershell\`; \`go.mod\`/\`go.work\` -> \`go\`; \`Cargo.toml\` -> \`rust\`.`
     }
 
     if (effective === 'polyglot') {
         const uris = CONCRETE_AUDIT_LANGUAGES.map((l) => `\`memory://help/audit/${l}\``).join(', ')
-        return `   - **Language & Stack Profile (\`polyglot\`)**: Enumerate every language present in the target tree among TypeScript/JS, Python, PowerShell, Go, and Rust. Read the matching audit profiles (${uris}) and load available host language skills before auditing, partitioning subagents by subsystem/language and applying each language's AST complexity and shift-left rules.`
+        const tail =
+            kind === 'plan-review'
+                ? 'before finalizing, applying each language\'s key invariants and verification gates.'
+                : 'before auditing, partitioning by language and applying each language\'s AST and shift-left rules.'
+        return `${indent}- **Language & Stack Profile (\`polyglot\`)**: Detect every language present (TS/JS, Python, PowerShell, Go, Rust) and read ${uris} (+ available host skills) ${tail}`
     }
 
-    const profile = LANGUAGE_PROFILE_MAP.get(effective) ?? TYPESCRIPT_AUDIT_PROFILE
-    const indent = kind === 'plan-review' ? '' : '   '
+    const profile = LANGUAGE_PROFILE_MAP.get(effective)
+    if (profile === undefined) {
+        throw new Error(`Unsupported audit language: ${effective}`)
+    }
+    if (!Object.hasOwn(profile.inlineOverlays, kind)) {
+        throw new Error(`Unsupported audit prompt kind: ${kind}`)
+    }
     return `${indent}${profile.inlineOverlays[kind]}`
 }

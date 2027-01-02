@@ -2,28 +2,36 @@
  * memory-journal-mcp — Token Validator
  *
  * JWT access token validation using JWKS for signature verification.
- * Supports RSA and EC algorithms commonly used with OAuth 2.0.
+ * Supports RSA, EC, and EdDSA asymmetric algorithms commonly used with OAuth 2.0.
  */
 
 import type * as JoseModule from 'jose'
 import type { TokenValidationResult, TokenClaims, TokenValidatorConfig } from './types.js'
-import {
+import type {
     InvalidTokenError,
     TokenExpiredError,
     InvalidSignatureError,
-    JwksFetchError,
-    AUTH_ERROR_CODES,
 } from './errors.js'
+import { JwksFetchError, AUTH_ERROR_CODES } from './errors.js'
 import { parseScopes } from './scopes.js'
 import { logger } from '../utils/logger.js'
-import { isPrivateOrLoopbackAddress } from '../utils/network-safety.js'
 import { createPinnedJwksFetch } from './jwks-custom-fetch.js'
+import {
+    DEFAULT_SUPPORTED_ALGORITHMS,
+    mapTokenValidationResultToOAuthError,
+    validateTokenValidatorConfig,
+} from './token-validator-helpers.js'
+
+export { DEFAULT_SUPPORTED_ALGORITHMS }
 
 type JoseNamespace = typeof JoseModule
 let joseModulePromise: Promise<JoseNamespace> | null = null
 
 async function loadJose(): Promise<JoseNamespace> {
-    joseModulePromise ??= import('jose')
+    joseModulePromise ??= import('jose').catch((err: unknown) => {
+        joseModulePromise = null
+        throw err
+    })
     return joseModulePromise
 }
 
@@ -50,62 +58,18 @@ export class TokenValidator {
     private preloadedJwksExpiry = 0
 
     constructor(config: TokenValidatorConfig) {
-        this.jwksUri = config.jwksUri
-        this.issuer = config.issuer
-        this.audience = config.audience
-        this.clockTolerance = config.clockTolerance ?? 60
-        this.jwksCacheTtl = config.jwksCacheTtl ?? 3600
-        this.algorithms =
-            config.algorithms !== undefined && config.algorithms.length > 0
-                ? config.algorithms
-                : ['RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512', 'EdDSA']
-        this.allowPlaintextLoopback = config.allowPlaintextLoopback === true
+        const validated = validateTokenValidatorConfig(config)
+        this.jwksUri = validated.jwksUri
+        this.jwksUrl = validated.jwksUrl
+        this.jwksHost = validated.jwksHost
+        this.issuer = validated.issuer
+        this.audience = validated.audience
+        this.clockTolerance = validated.clockTolerance
+        this.jwksCacheTtl = validated.jwksCacheTtl
+        this.algorithms = validated.algorithms
+        this.allowPlaintextLoopback = validated.allowPlaintextLoopback
 
-        const issuerUrl = new URL(this.issuer)
-        this.jwksUrl = new URL(this.jwksUri)
-        if (issuerUrl.username !== '' || issuerUrl.password !== '' || this.jwksUrl.username !== '' || this.jwksUrl.password !== '') {
-            throw new Error('Security Violation: Issuer and JWKS URLs must not include embedded credentials')
-        }
-        this.jwksHost = this.jwksUrl.hostname
-
-        const isLoopback = (host: string): boolean =>
-            host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
-
-        const isAllowedProtocol = (url: URL): boolean =>
-            url.protocol === 'https:' ||
-            (this.allowPlaintextLoopback && isLoopback(url.hostname) && url.protocol === 'http:')
-
-        if (!isAllowedProtocol(issuerUrl)) {
-            throw new Error(
-                `Security Violation: Issuer must use HTTPS protocol (got ${this.issuer})`
-            )
-        }
-
-        if (!isAllowedProtocol(this.jwksUrl)) {
-            throw new Error(
-                `Security Violation: JWKS URI must use HTTPS protocol (got ${this.jwksUri})`
-            )
-        }
-
-        if (issuerUrl.origin !== this.jwksUrl.origin) {
-            throw new Error(
-                `Security Violation: JWKS URI origin (${this.jwksUrl.origin}) does not match Issuer origin (${issuerUrl.origin})`
-            )
-        }
-
-        if (!isLoopback(issuerUrl.hostname) && isPrivateOrLoopbackAddress(issuerUrl.hostname)) {
-            throw new Error(
-                `Security Violation: SSRF Protection blocks private/loopback Issuer host (${issuerUrl.hostname})`
-            )
-        }
-
-        if (!isLoopback(this.jwksUrl.hostname) && isPrivateOrLoopbackAddress(this.jwksUrl.hostname)) {
-            throw new Error(
-                `Security Violation: SSRF Protection blocks private/loopback JWKS host (${this.jwksUrl.hostname})`
-            )
-        }
-
-        logger.info(`Token Validator initialized for issuer: ${issuerUrl.hostname}`, {
+        logger.info(`Token Validator initialized for issuer: ${validated.issuerUrl.hostname}`, {
             module: 'AUTH',
             operation: 'init',
         })
@@ -136,13 +100,23 @@ export class TokenValidator {
             })
 
             if (protectedHeader.typ !== undefined) {
+                if (typeof protectedHeader.typ !== 'string') {
+                    throw new jose.errors.JWTClaimValidationFailed(
+                        'Invalid JWT typ header: expected string',
+                        payload,
+                        'typ',
+                        'check_failed'
+                    )
+                }
                 const normalizedTyp = protectedHeader.typ
                     .trim()
                     .toLowerCase()
                     .replace(/^application\//, '')
                 if (normalizedTyp !== 'jwt' && normalizedTyp !== 'at+jwt') {
+                    // eslint-disable-next-line no-control-regex -- strip untrusted C0/C1 controls before error/log interpolation
+                    const safeTyp = protectedHeader.typ.replace(/[\x00-\x1f\x7f-\x9f]/g, '').slice(0, 64)
                     throw new jose.errors.JWTClaimValidationFailed(
-                        `Unsupported JWT typ header: ${protectedHeader.typ}`,
+                        `Unsupported JWT typ header: ${safeTyp}`,
                         payload,
                         'typ',
                         'check_failed'
@@ -170,13 +144,19 @@ export class TokenValidator {
     }
 
     /**
-     * Get or refresh the JWKS
+     * Get or refresh the JWKS.
+     * [INVARIANT] `preloadedJwksResponse` is single-use and cleared on first consumption (body cannot be read twice).
      */
     private getJwks(jose: JoseNamespace): JoseModule.JWTVerifyGetKey {
-        if (this.jwks && Date.now() < this.jwksExpiry) {
+        const now = Date.now()
+        const ttlMs = this.jwksCacheTtl * 1000
+        if (this.jwks && now < this.jwksExpiry && this.jwksExpiry - now <= ttlMs) {
             return this.jwks
         }
-        if (this.preloadedJwksResponse !== null && Date.now() >= this.preloadedJwksExpiry) {
+        if (
+            this.preloadedJwksResponse !== null &&
+            (now >= this.preloadedJwksExpiry || this.preloadedJwksExpiry - now > ttlMs)
+        ) {
             this.preloadedJwksResponse = null
             this.preloadedJwksExpiry = 0
         }
@@ -193,7 +173,11 @@ export class TokenValidator {
             const jwksFetch: typeof fetch = async (input, init) => {
                 const cached = this.preloadedJwksResponse
                 if (cached !== null) {
-                    if (Date.now() >= this.preloadedJwksExpiry) {
+                    const fetchNow = Date.now()
+                    if (
+                        fetchNow >= this.preloadedJwksExpiry ||
+                        this.preloadedJwksExpiry - fetchNow > ttlMs
+                    ) {
                         this.preloadedJwksResponse = null
                         this.preloadedJwksExpiry = 0
                     } else {
@@ -244,7 +228,7 @@ export class TokenValidator {
      * Extract and normalize token claims
      */
     private extractClaims(payload: JoseModule.JWTPayload, jose: JoseNamespace): TokenClaims {
-        // Get scopes from 'scope' claim (space-delimited) or 'scopes' claim (array)
+        // Get scopes from 'scope' claim (space-delimited or array) or 'scopes' claim (array)
         let scopes: string[] = []
 
         if (typeof payload['scope'] === 'string') {
@@ -279,6 +263,7 @@ export class TokenValidator {
         }
 
         const { client_id: rawClientId, ...restPayload } = payload
+        const clientId = typeof rawClientId === 'string' ? rawClientId.trim() : ''
         return {
             ...restPayload,
             sub,
@@ -289,7 +274,7 @@ export class TokenValidator {
             aud: payload.aud,
             nbf: payload.nbf ?? undefined,
             jti: payload.jti,
-            ...(typeof rawClientId === 'string' ? { client_id: rawClientId } : {}),
+            ...(clientId.length > 0 ? { client_id: clientId } : {}),
         }
     }
 
@@ -373,6 +358,7 @@ export class TokenValidator {
         this.jwks = null
         this.jwksExpiry = 0
         this.preloadedJwksResponse = null
+        this.preloadedJwksExpiry = 0
         if (this.joseModule !== null) {
             this.getJwks(this.joseModule)
         }
@@ -386,6 +372,7 @@ export class TokenValidator {
         this.jwks = null
         this.jwksExpiry = 0
         this.preloadedJwksResponse = null
+        this.preloadedJwksExpiry = 0
         logger.info('Token validator cache cleared', { module: 'AUTH', operation: 'cache-clear' })
     }
 
@@ -395,28 +382,14 @@ export class TokenValidator {
     static toOAuthError(
         result: TokenValidationResult
     ): InvalidTokenError | TokenExpiredError | InvalidSignatureError {
-        if (result.errorCode === AUTH_ERROR_CODES.TOKEN_EXPIRED) {
-            return new TokenExpiredError()
-        }
-
-        if (result.errorCode === AUTH_ERROR_CODES.SIGNATURE_INVALID) {
-            return new InvalidSignatureError()
-        }
-
-        return new InvalidTokenError(result.error)
+        return mapTokenValidationResultToOAuthError(result)
     }
 
     /**
      * Preload JWKS to validate availability at startup
      */
     async preload(): Promise<void> {
-        const jwksHost = (() => {
-            try {
-                return new URL(this.jwksUri).hostname
-            } catch {
-                return '[configured]'
-            }
-        })()
+        const jwksHost = this.jwksHost || '[configured]'
 
         logger.info(`Pre-fetching JWKS from: ${jwksHost}`, {
             module: 'AUTH',
@@ -433,6 +406,8 @@ export class TokenValidator {
                 redirect: 'error',
             })
             this.preloadedJwksExpiry = Date.now() + this.jwksCacheTtl * 1000
+            this.jwks = null
+            this.jwksExpiry = 0
             const jose = await loadJose()
             this.joseModule = jose
             this.getJwks(jose)

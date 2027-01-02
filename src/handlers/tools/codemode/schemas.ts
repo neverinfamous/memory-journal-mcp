@@ -32,6 +32,7 @@ export const VERSION_AWARE_TOOL_NAMES = new Set([
 ])
 
 export const ExecuteCodeSchema = z.preprocess((val) => {
+    // [INVARIANT] Promote dry_run aliases before agentHealing === false early return so disabling healing cannot turn dryRun into a live write.
     if (isRecord(val) && val['dry_run'] === undefined) {
         let matchedDryVal: boolean | undefined
         let validDryAlias = true
@@ -109,8 +110,8 @@ export const ExecuteCodeSchema = z.preprocess((val) => {
     repo_name: z.string().optional(),
     repoName: z.string().optional(),
     repository: z.string().optional(),
-    session_id: z.string().optional(),
-    sessionId: z.string().optional(),
+    session_id: z.string().max(255).optional(),
+    sessionId: z.string().max(255).optional(),
     dry_run: z.boolean().optional().default(false),
     dryRun: z.boolean().optional(),
     context: z.unknown().optional(),
@@ -130,6 +131,7 @@ export const ExecuteCodeSchema = z.preprocess((val) => {
     maxResultSizeBytes: relaxedNumber().optional(),
 }).catchall(z.unknown()))
 
+/** [INVARIANT] Canonical keys with aliases (e.g. `dry_run`) omit `.default()` so SDK validation does not trigger alias conflicts before handler resolution. */
 export const ExecuteCodeSchemaMcp = z.object({
     code: z
         .string()
@@ -141,7 +143,7 @@ export const ExecuteCodeSchemaMcp = z.object({
         .string()
         .optional()
         .describe(
-            'Optional search query string or SQL-style query string. If provided, Code Mode will automatically resolve it to search or retrieve entries.'
+            'Optional natural-language search query string. When provided without `code`, Code Mode resolves it to a search call (raw SQL in `query` is rejected).'
         ),
     payload: z.unknown()
         .optional()
@@ -182,6 +184,7 @@ export const ExecuteCodeSchemaMcp = z.object({
         .describe('Compatibility alias for repo.'),
     session_id: z
         .string()
+        .max(255)
         .optional()
         .describe('Optional session identifier to associate with sandbox entries and telemetry.'),
     dry_run: z

@@ -4,7 +4,7 @@ This document provides a comprehensive reference for all native MCP prompts expo
 
 ## Overview
 
-Prompts are predefined templates that the agent can use to inject formatted messages into the context window. They act as "guided workflow kickoffs," ensuring the agent has the exact instructions, context, or constraints needed for specific tasks.
+Prompts are predefined templates that the agent can use to inject formatted messages into the context window. They act as "guided workflow kickoffs," ensuring the agent has the exact instructions, context, or constraints needed for specific tasks. Parameterized prompts enforce `.strict()` `argsSchema` validation (unknown arguments such as `language` on `adversarial-audit-seo`, `adversarial-audit-skill`, and `adversarial-build-skill` fail with `-32602`), whereas zero-argument prompts omit `argsSchema` and ignore supplied arguments.
 
 ---
 
@@ -26,37 +26,37 @@ These prompts are used to initialize sessions, manage entries, and handle core j
   - `workspace_id` (optional) - Target workspace ID (rejects `*`).
   - `project_number` (optional) - Target GitHub project number.
 
-### `team-session-summary`
+### `team-session-summary` *(Team)*
 **Description**: Create a formatted team session summary entry.
 - **Arguments**:
-  - `workspace_id` (optional) - Target workspace ID.
+  - `workspace_id` (optional) - Target workspace ID (rejects `*`).
   - `project_number` (optional) - Target GitHub project number.
 
 ### `create-entry`
 **Description**: Create a structured mid-thread journal entry.
 - **Arguments**:
-  - `workspace_id` (optional) - Target workspace ID.
+  - `workspace_id` (optional) - Target workspace ID (rejects `*`).
   - `project_number` (optional) - Target GitHub project number.
 
-### `create-team-entry`
+### `create-team-entry` *(Team)*
 **Description**: Create a structured mid-thread team journal entry.
 - **Arguments**:
-  - `workspace_id` (optional) - Target workspace ID.
+  - `workspace_id` (optional) - Target workspace ID (rejects `*`).
   - `project_number` (optional) - Target GitHub project number.
 
 ### `update-entry`
 **Description**: Safely update an existing mid-thread entry or session summary.
 - **Arguments**:
-  - `workspace_id` (optional) - Target workspace ID.
+  - `workspace_id` (optional) - Target workspace ID (rejects `*`).
   - `project_number` (optional) - Target GitHub project number.
 
-### `update-team-entry`
+### `update-team-entry` *(Team)*
 **Description**: Safely update an existing team entry or team session summary.
 - **Arguments**:
-  - `workspace_id` (optional) - Target workspace ID.
+  - `workspace_id` (optional) - Target workspace ID (rejects `*`).
   - `project_number` (optional) - Target GitHub project number.
 
-### `project-setup`
+### `project-setup` *(Admin)*
 **Description**: Guide for initializing and registering a new project in the memory-journal-mcp global registry
 - **Arguments**: None
 
@@ -154,7 +154,7 @@ These prompts execute deep, parallelized audits using subagents.
 **Description**: Comprehensive architectural review with multi-language Shift-Left Design Gates (schema, SQLite, security, watch-list boundaries).
 - **Arguments**:
   - `topic` (optional) - The topic or feature to review.
-  - `depth` (optional) - Review depth profile (`light` | `standard` | `deep`, default: `standard`).
+  - `depth` (optional) - Review depth profile (`light` | `standard` | `deep`, default: `deep`).
   - `language` (optional) - Language profile (`auto` | `typescript` | `python` | `powershell` | `go` | `rust` | `polyglot`; aliases: `ts`/`js`, `py`, `ps1`/`pwsh`, `golang`, `rs`; default: `auto`).
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
   - `workspace_id` (optional) - Target workspace ID for prior review context.
@@ -162,6 +162,15 @@ These prompts execute deep, parallelized audits using subagents.
 
 ### `adversarial-audit-code-quality`
 **Description**: Multi-language deep code quality audit (`typescript`, `python`, `powershell`, `go`, `rust`, paired with `memory://help/audit/{lang}`) with Shift-Left Audit-to-Prevention Graduation and repo-neutral detector portability.
+- **Arguments**:
+  - `target` (optional) - The directory or file to audit.
+  - `language` (optional) - Language profile (`auto` | `typescript` | `python` | `powershell` | `go` | `rust` | `polyglot`; default: `auto`).
+  - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
+  - `workspace_id` (optional) - Target workspace ID for prior audit context.
+  - `project_number` (optional) - Target GitHub project number for prior audit context.
+
+### `adversarial-audit-comments`
+**Description**: Multi-language comment, docstring, AOC tag, suppression-rationale, and stale-documentation audit (`typescript`, `python`, `powershell`, `go`, `rust`, paired with `memory://help/audit/{lang}`) recording `audit_kind: 'comments'` with zero runtime logic changes.
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
   - `language` (optional) - Language profile (`auto` | `typescript` | `python` | `powershell` | `go` | `rust` | `polyglot`; default: `auto`).
@@ -188,7 +197,7 @@ These prompts execute deep, parallelized audits using subagents.
   - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ### `adversarial-audit-seo`
-**Description**: Deep SEO audit.
+**Description**: Deep multi-pass closed-loop SEO audit (technical, crawlability/indexability, semantic HTML, ARIA, Core Web Vitals, JSON-LD/E-E-A-T/GEO, self-improving `AP*`/`SP*`).
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
@@ -217,18 +226,33 @@ These prompts execute deep, parallelized audits using subagents.
 
 These prompts focus on maintaining system health, consolidating memory (`CMS-02`), and supervising autonomous passes (`CMS-04`).
 
-### `optimize-journal`
+### `maintain-code-map`
+**Description**: READ-scoped workflow to bootstrap or refresh an archetype-adaptive architecture code map (`docs/code-map.md` with `ARCH_FLOW` Mermaid & `BLAST_RADIUS` matrix) discovered automatically by `memory://briefing/{+repo}` and `memory://repo-map/{+repo}` without duplicating the live directory tree.
+- **Arguments**:
+  - `mode` (optional) - `'auto'` | `'bootstrap'` | `'refresh'` (default: `'auto'`).
+  - `archetype` (optional) - `'auto'` | `'web-api'` | `'cli'` | `'library'` | `'monorepo'` | `'mcp-server'` (aliases: `web`/`api`/`fullstack`/`full-stack`/`service`, `lib`/`sdk`/`package`, `mcp`; default: `'auto'`).
+  - `workspace_id` (optional) - Registered `workspace_id` in `projectRegistry`.
+  - `project_number` (optional) - GitHub/registry project number pair-validated with `workspace_id`.
+
+### `onboard-audit` *(Admin)*
+**Description**: Admin-scoped workflow (`requiresAdminScope: true`) to classify and onboard core, built-in domain, or custom supplementary audit kinds into `projectRegistry` (`get_project` → merge → `update_project` → `get_audit_trust`) and `record_audit_run`.
+- **Arguments**:
+  - `audit_kind` (optional) - Candidate lowercase audit slug (`^[a-z][a-z0-9-]{1,63}$`).
+  - `workspace_id` (optional) - Exact registered `workspace_id` in `projectRegistry`.
+  - `project_number` (optional) - GitHub/registry project number pair-validated with `workspace_id`.
+
+### `optimize-journal` *(Admin)*
 **Description**: Guided database pruning, graph verification, episodic-to-semantic compaction, and multi-agent audit workflow (`CMS-02` NREM Consolidation).
 - **Arguments**:
   - `lookback` (optional): Number of recent entries to inspect for unverified status (default: `10`)
-  - `limit` (optional): Entry processing cap (`0` = unlimited across all history; default: `500`, or `0` when `mode: 'full'` / `autoRun: 'true'`)
+  - `limit` (optional): Entry processing cap (`0` = unlimited across all history; default: `0` in `full` / `autoRun` mode, or `500` in `quick` / `targeted`)
   - `project` (optional): Target project name or number (omit to optimize all projects globally)
   - `autoRun` (optional): Boolean (`true` | `false`), bypasses interactive handover and executes all phases including Multi-Agent Domain Audit automatically (default: `false`)
-  - `mode` (optional): `'quick'` | `'targeted'` | `'full'` (default: `'quick'`; `'full'` activates unattended full-depth mode)
+  - `mode` (optional): `'quick'` | `'targeted'` | `'full'` (default: `'full'`; `'full'` runs full-depth curation across all history, pair with `autoRun: 'true'` for unattended file edits)
   - `targetDimension` (optional): `'unassigned'` | `'relationships'` | `'scores'` | `'tags'` | `'legacy-commits'` | `'all'` (default: `'all'`)
 
-### `cms-rem-supervisor`
-**Description**: REM Meta-Cognitive Supervisor & Self-Adaptation workflow (`CMS-04`). Audits recent NREM consolidation (`CMS-02`) mutations and soft-deletions, mines cross-run telemetry and unresolved blockers, and enforces the Targeted Code-vs-Docs Single-Pass Validation Gate.
+### `cms-rem-supervisor` *(Admin)*
+**Description**: REM Meta-Cognitive Supervisor & Self-Adaptation workflow (`CMS-04`). Audits recent NREM consolidation (`CMS-02`) mutations and soft-deletions, mines cross-run telemetry and unresolved blockers, and enforces the Dirty-Tree Conditional Single-Pass Validation Gate.
 - **Arguments**:
   - `lookbackHours` (optional): Hours to look back for `CMS-02` maintenance entries and soft-deleted entries (default: `24`)
   - `autoRestore` (optional): Boolean (`true` | `false`), automatically restores any high-significance entry erroneously soft-deleted (default: `true`)

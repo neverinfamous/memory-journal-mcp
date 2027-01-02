@@ -5,14 +5,91 @@ import { estimatePayloadTokens, estimateTokens } from '../observability/token-es
 import {
     isCrossRealmDate,
     isCrossRealmError,
+    redactUrlPassword,
+    scrubBoundedLogString,
     tryResolveToJson,
 } from '../utils/sanitize-value-helpers.js'
+
+export { redactUrlPassword }
 
 const MAX_SCRUB_DEPTH = 6
 const MAX_AUDIT_ARRAY_ITEMS = 50
 const MAX_AUDIT_OBJECT_KEYS = 50
 const MAX_AUDIT_TOTAL_NODES = 250
 const MAX_AUDIT_RAW_SCRUB_CHARS = 4096
+
+const MAX_CLI_FLAG_NAME_LENGTH = 128
+const SENSITIVE_CLI_FLAG_NAME_RE =
+    /^--(?:[a-z0-9_-]+[-_])?(?:auth[-_]?token|token|secret|password|passwd|passphrase|authorization|auth[-_]?header|api[-_]?key|apikey|webhook[-_]?(?:auth|url)|encryption[-_]?key|private[-_]?key|credential|cookie|bearer|key)$/i
+
+function matchesSensitiveFlagName(flagName: string): boolean {
+    return flagName.length > 0 && flagName.length <= MAX_CLI_FLAG_NAME_LENGTH && SENSITIVE_CLI_FLAG_NAME_RE.test(flagName)
+}
+
+/** Returns true when `token` is a standalone sensitive CLI flag whose next element is a secret value. */
+export function isSensitiveCliFlagToken(token: unknown): boolean {
+    return (
+        typeof token === 'string' &&
+        token.length > 0 &&
+        token.length <= MAX_CLI_FLAG_NAME_LENGTH &&
+        !token.includes('=') &&
+        matchesSensitiveFlagName(token)
+    )
+}
+
+/**
+ * Scrubs an array of audit args: redacts all inline `flag=value` strings (single-line and multiline)
+ * whose name matches a sensitive CLI flag, preserves `redactNext` across consecutive standalone
+ * sensitive flags (resetting on inline `flag=value`, non-flag values, or getter throws), and
+ * appends `...[+N more]` when truncated at `maxItems`.
+ */
+export function scrubCliArgArray(
+    items: readonly unknown[],
+    maxItems: number,
+    scrubItem: (el: unknown) => unknown
+): unknown[] {
+    const limit = Math.min(items.length, maxItems)
+    const out: unknown[] = []
+    let redactNext = false
+    for (let i = 0; i < limit; i++) {
+        let el: unknown
+        try {
+            el = items[i]
+        } catch {
+            out.push(redactNext ? '[REDACTED]' : '[Unserializable]')
+            redactNext = false
+            continue
+        }
+        const eqIdx = typeof el === 'string' ? el.indexOf('=') : -1
+        if (
+            typeof el === 'string' &&
+            eqIdx !== -1 &&
+            eqIdx <= MAX_CLI_FLAG_NAME_LENGTH &&
+            matchesSensitiveFlagName(el.slice(0, eqIdx))
+        ) {
+            out.push(`${el.slice(0, eqIdx + 1)}[REDACTED]`)
+            redactNext = false
+            continue
+        }
+        const isStandaloneSensitiveFlag =
+            typeof el === 'string' && eqIdx === -1 && matchesSensitiveFlagName(el)
+        if (redactNext) {
+            if (isStandaloneSensitiveFlag) {
+                out.push(scrubItem(el))
+                continue
+            }
+            out.push('[REDACTED]')
+            redactNext = false
+            continue
+        }
+        out.push(scrubItem(el))
+        redactNext = isStandaloneSensitiveFlag
+    }
+    if (items.length > maxItems) {
+        out.push(`...[+${String(items.length - maxItems)} more]`)
+    }
+    return out
+}
 
 function scrubAndTruncateAuditString(raw: string, maxChars: number): string {
     const bounded = raw.length > MAX_AUDIT_RAW_SCRUB_CHARS ? raw.slice(0, MAX_AUDIT_RAW_SCRUB_CHARS) : raw
@@ -22,11 +99,30 @@ function scrubAndTruncateAuditString(raw: string, maxChars: number): string {
         : clean
 }
 
+export interface AuditNodeScrubOptions {
+    formatString: (raw: string) => string
+    formatKey: (raw: string) => string
+    maxArrayItems: number
+    maxObjectKeys: number
+    maxTotalNodes: number
+    maxDepth: number
+}
+
+const DEFAULT_ARG_SCRUB_OPTIONS: AuditNodeScrubOptions = {
+    formatString: (raw) => scrubAndTruncateAuditString(raw, 2048),
+    formatKey: (raw) => scrubAndTruncateAuditString(raw, 256),
+    maxArrayItems: MAX_AUDIT_ARRAY_ITEMS,
+    maxObjectKeys: MAX_AUDIT_OBJECT_KEYS,
+    maxTotalNodes: MAX_AUDIT_TOTAL_NODES,
+    maxDepth: MAX_SCRUB_DEPTH,
+}
+
 function scrubAuditObject(
     val: object,
     depth: number,
     seen: WeakSet<object>,
-    budget: { count: number }
+    budget: { count: number },
+    options: AuditNodeScrubOptions = DEFAULT_ARG_SCRUB_OPTIONS
 ): Record<string, unknown> {
     const out = createNullProtoRecord()
     if (!isRecord(val)) return out
@@ -35,20 +131,32 @@ function scrubAuditObject(
     for (const k in val) {
         if (!Object.hasOwn(val, k)) continue
         totalOwnKeys++
-        if (processed >= MAX_AUDIT_OBJECT_KEYS) continue
+        if (processed >= options.maxObjectKeys) continue
         processed++
-        const v = val[k]
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') {
             continue
         }
-        const safeKey = scrubAndTruncateAuditString(k, 256)
+        let v: unknown
+        let threw = false
+        try {
+            v = val[k]
+        } catch {
+            v = '[Unserializable]'
+            threw = true
+        }
+        if (!threw && typeof v === 'function') {
+            continue
+        }
+        const safeKey = options.formatKey(k)
         out[safeKey] =
             SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
                 ? '[REDACTED]'
-                : scrubAuditArgValue(v, depth + 1, seen, budget)
+                : threw
+                  ? '[Unserializable]'
+                  : scrubAuditNode(v, depth + 1, seen, budget, options)
     }
-    if (totalOwnKeys > MAX_AUDIT_OBJECT_KEYS) {
-        out['_truncatedKeys'] = totalOwnKeys - MAX_AUDIT_OBJECT_KEYS
+    if (totalOwnKeys > options.maxObjectKeys) {
+        out['_truncatedKeys'] = totalOwnKeys - options.maxObjectKeys
     }
     return out
 }
@@ -57,47 +165,74 @@ function scrubAuditMap(
     val: ReadonlyMap<unknown, unknown>,
     depth: number,
     seen: WeakSet<object>,
-    budget: { count: number }
+    budget: { count: number },
+    options: AuditNodeScrubOptions
 ): Record<string, unknown> {
     const entries = createNullProtoRecord()
     let count = 0
     for (const [mk, mv] of val.entries()) {
-        if (count++ >= MAX_AUDIT_OBJECT_KEYS || budget.count >= MAX_AUDIT_TOTAL_NODES) {
+        if (count++ >= options.maxObjectKeys || budget.count >= options.maxTotalNodes) {
             entries['_truncatedKeys'] = Math.max(0, val.size - (count - 1))
             break
         }
-        const rawKey = String(mk)
-        if (rawKey === 'toJSON' || typeof mv === 'function') continue
-        const keyStr = scrubAndTruncateAuditString(rawKey, 256)
+        let rawKey: string
+        if (typeof mk === 'symbol') {
+            rawKey = mk.description !== undefined ? `Symbol(${mk.description})` : 'Symbol()'
+        } else {
+            try {
+                rawKey = String(mk)
+            } catch {
+                rawKey = '[UnserializableKey]'
+            }
+        }
+        if (
+            rawKey === 'toJSON' ||
+            rawKey === '__proto__' ||
+            rawKey === 'constructor' ||
+            rawKey === 'prototype' ||
+            typeof mv === 'function'
+        ) {
+            continue
+        }
+        const keyStr = options.formatKey(rawKey)
         entries[keyStr] =
             SENSITIVE_KEY_RE.test(rawKey) || (keyStr !== rawKey && SENSITIVE_KEY_RE.test(keyStr))
                 ? '[REDACTED]'
-                : scrubAuditArgValue(mv, depth + 1, seen, budget)
+                : scrubAuditNode(mv, depth + 1, seen, budget, options)
     }
     return entries
 }
 
-export function scrubAuditArgValue(
+/**
+ * [BOUNDARY] Tracks active ancestors via `seen` (`[Circular]`), caps depth/node budgets
+ * (`[Truncated]`), invokes `toJSON()` before object traversal, and checks raw + formatted keys against `SENSITIVE_KEY_RE`.
+ */
+export function scrubAuditNode(
     val: unknown,
     depth: number,
     seen: WeakSet<object>,
-    budget: { count: number }
+    budget: { count: number },
+    options: AuditNodeScrubOptions
 ): unknown {
     if (typeof val === 'string') {
-        return scrubAndTruncateAuditString(val, 2048)
+        return options.formatString(val)
     }
     if (typeof val === 'function') return '[Function]'
-    if (typeof val === 'bigint') return val.toString()
+    if (typeof val === 'bigint') return options.formatString(val.toString())
     if (val === null || typeof val !== 'object') return val
     if (seen.has(val)) return '[Circular]'
-    if (depth >= MAX_SCRUB_DEPTH || budget.count >= MAX_AUDIT_TOTAL_NODES) return '[Truncated]'
+    if (depth >= options.maxDepth || budget.count >= options.maxTotalNodes) return '[Truncated]'
     budget.count++
 
     if (ArrayBuffer.isView(val)) return `[Binary: ${String(val.byteLength)} bytes]`
     if (isCrossRealmDate(val)) return Number.isNaN(val.getTime()) ? 'Invalid Date' : val.toISOString()
-    if (val instanceof URL) return scrubAndTruncateAuditString(val.href, 2048)
+    if (val instanceof URL) return options.formatString(redactUrlPassword(val))
     if (isCrossRealmError(val)) {
-        return scrubAndTruncateAuditString(`${val.name}: ${val.message}`, 2048)
+        try {
+            return options.formatString(`${val.name}: ${val.message}`)
+        } catch {
+            return '[Unserializable]'
+        }
     }
 
     seen.add(val)
@@ -106,37 +241,40 @@ export function scrubAuditArgValue(
             const out: unknown[] = []
             let count = 0
             for (const item of val.values()) {
-                if (count >= MAX_AUDIT_ARRAY_ITEMS) break
-                out.push(scrubAuditArgValue(item, depth + 1, seen, budget))
+                if (count >= options.maxArrayItems) break
+                out.push(scrubAuditNode(item, depth + 1, seen, budget, options))
                 count++
             }
-            if (val.size > MAX_AUDIT_ARRAY_ITEMS) {
-                out.push(`...[+${String(val.size - MAX_AUDIT_ARRAY_ITEMS)} more]`)
+            if (val.size > options.maxArrayItems) {
+                out.push(`...[+${String(val.size - options.maxArrayItems)} more]`)
             }
             return out
         }
         if (val instanceof Map) {
-            return scrubAuditMap(val, depth, seen, budget)
+            return scrubAuditMap(val, depth, seen, budget, options)
         }
         if (Array.isArray(val)) {
-            const limit = Math.min(val.length, MAX_AUDIT_ARRAY_ITEMS)
-            const out: unknown[] = []
-            for (let i = 0; i < limit; i++) {
-                out.push(scrubAuditArgValue(val[i], depth + 1, seen, budget))
-            }
-            if (val.length > MAX_AUDIT_ARRAY_ITEMS) {
-                out.push(`...[+${String(val.length - MAX_AUDIT_ARRAY_ITEMS)} more]`)
-            }
-            return out
+            return scrubCliArgArray(val, options.maxArrayItems, (el) =>
+                scrubAuditNode(el, depth + 1, seen, budget, options)
+            )
         }
         const jsonRes = tryResolveToJson(val)
         if (jsonRes.resolved) {
-            return scrubAuditArgValue(jsonRes.value, depth + 1, seen, budget)
+            return scrubAuditNode(jsonRes.value, depth + 1, seen, budget, options)
         }
-        return scrubAuditObject(val, depth, seen, budget)
+        return scrubAuditObject(val, depth, seen, budget, options)
     } finally {
         seen.delete(val)
     }
+}
+
+export function scrubAuditArgValue(
+    val: unknown,
+    depth: number,
+    seen: WeakSet<object>,
+    budget: { count: number }
+): unknown {
+    return scrubAuditNode(val, depth, seen, budget, DEFAULT_ARG_SCRUB_OPTIONS)
 }
 
 export function scrubAuditArgs(args: unknown): Record<string, unknown> | undefined {
@@ -195,15 +333,22 @@ function estimateEnvelopeTextTokens(result: unknown): number | undefined {
 /** Estimate token count for resource/prompt operation audit records, avoiding full JSON stringification on envelopes. */
 export function estimateOperationResultTokens(result: unknown, name: string): number | undefined {
     if (typeof result === 'object' && result !== null) {
-        const fastTokens = estimateEnvelopeTextTokens(result)
-        if (fastTokens !== undefined) return fastTokens
         try {
+            const fastTokens = estimateEnvelopeTextTokens(result)
+            if (fastTokens !== undefined) return fastTokens
             return estimatePayloadTokens(result)
         } catch (serializeError) {
+            let errorMessage: string
+            try {
+                errorMessage =
+                    serializeError instanceof Error ? serializeError.message : String(serializeError)
+            } catch {
+                errorMessage = '[Unserializable error]'
+            }
             logger.debug('Token estimate skipped: result is not serializable', {
                 module: 'Audit',
-                tool: name,
-                error: serializeError instanceof Error ? serializeError.message : String(serializeError),
+                tool: scrubBoundedLogString(name, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
+                error: scrubBoundedLogString(errorMessage, sanitizeErrorForLogging),
             })
             return undefined
         }

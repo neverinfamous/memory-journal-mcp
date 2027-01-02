@@ -5,9 +5,12 @@ import * as path from 'node:path'
 import { Command } from 'commander'
 import { assertAdditionalTeamDbIsNotSymlink, buildServerOptions } from '../../src/cli/server-options-builder.js'
 import { projectCreateAction } from '../../src/cli/commands/project.js'
-import { createRegisterProjectFn } from '../../src/codemode/api/project-registry-ops.js'
+import { createRegisterProjectFn, createUpdateProjectFn } from '../../src/codemode/api/project-registry-ops.js'
+import { resolveRegistryConfigPath } from '../../src/utils/registry-config-file.js'
 import { serializeAuditMatchersCacheKey } from '../../src/utils/audit-profile-guards.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
+import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
+import { RegisterProjectSchemaMcp, UpdateProjectSchemaMcp } from '../../src/handlers/tools/admin/schemas/project-schemas.js'
 
 describe('registry and additional team db guards', () => {
     let tmpDir = ''
@@ -141,5 +144,96 @@ describe('registry and additional team db guards', () => {
             audit_profile: ['cli-audit'],
             audit_matchers: { 'cli-audit': ['src/cli'] },
         })
+    })
+
+    it('fails closed when getConfigFilePath returns blank or control chars (M1)', async () => {
+        const localTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-reg-m1-'))
+        try {
+            const registerBlank = createRegisterProjectFn(
+                { createEntry: async () => ({ success: true }) },
+                undefined,
+                { getConfigFilePath: () => '   ' }
+            )
+            const blankRes = await registerBlank('demo', localTmpDir)
+            expect(blankRes.success).toBe(false)
+            expect(blankRes.error ?? '').toMatch(/config/i)
+
+            const registerCtrl = createRegisterProjectFn(
+                { createEntry: async () => ({ success: true }) },
+                undefined,
+                { getConfigFilePath: () => `${localTmpDir}\ncfg.json` }
+            )
+            const ctrlRes = await registerCtrl('demo', localTmpDir)
+            expect(ctrlRes.success).toBe(false)
+            expect(ctrlRes.error ?? '').toMatch(/config|control/i)
+        } finally {
+            fs.rmSync(localTmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('fails closed on control-char or overlong MEMORY_JOURNAL_CONFIG and positional registry paths', async () => {
+        expect(() => resolveRegistryConfigPath(undefined, { MEMORY_JOURNAL_CONFIG: '\r\n' })).toThrow(/control|unsafe|invalid/i)
+        expect(() => resolveRegistryConfigPath(undefined, { MEMORY_JOURNAL_CONFIG: ' '.repeat(4097) })).toThrow(/length|unsafe|invalid/i)
+
+        const localTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-reg-ctrl-'))
+        try {
+            const register = createRegisterProjectFn({ createEntry: async () => ({ success: true }) })
+            const regRes = await register('demo', `\r\n${localTmpDir}`)
+            expect(regRes.success).toBe(false)
+            expect(regRes.code).toBe('VALIDATION_ERROR')
+
+            const update = createUpdateProjectFn()
+            const updPadded = await update('demo', undefined, `\r\n${localTmpDir}`)
+            expect(updPadded.success).toBe(false)
+            expect(updPadded.code).toBe('VALIDATION_ERROR')
+
+            const updCtrlOnly = await update('demo', undefined, '\r\n')
+            expect(updCtrlOnly.success).toBe(false)
+            expect(updCtrlOnly.code).toBe('VALIDATION_ERROR')
+        } finally {
+            fs.rmSync(localTmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('returns recoverable VALIDATION_ERROR for empty audit_matchers while enforcing <= 32 cap at schema ingress', async () => {
+        tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-matchers-'))
+        process.env['MEMORY_JOURNAL_CONFIG'] = path.join(tmpDir, 'config.json')
+        const parsedEmpty = RegisterProjectSchemaMcp.safeParse({
+            name: 'demo',
+            absolute_path: tmpDir,
+            audit_matchers: {},
+        })
+        expect(parsedEmpty.success).toBe(true)
+
+        const parsedEmptyUpdate = UpdateProjectSchemaMcp.safeParse({
+            name: 'demo',
+            audit_matchers: {},
+        })
+        expect(parsedEmptyUpdate.success).toBe(true)
+
+        const overCap: Record<string, string[]> = {}
+        for (let i = 0; i < 33; i++) overCap[`slug-${String(i)}`] = ['src']
+        expect(RegisterProjectSchemaMcp.safeParse({
+            name: 'demo',
+            absolute_path: tmpDir,
+            audit_matchers: overCap,
+        }).success).toBe(false)
+        expect(UpdateProjectSchemaMcp.safeParse({
+            name: 'demo',
+            audit_matchers: overCap,
+        }).success).toBe(false)
+
+        const tools = getProjectTools()
+        const regTool = tools.find((t) => t.name === 'register_project')
+        expect(regTool).toBeDefined()
+        const regRes = (await regTool?.handler({
+            name: '__test-empty-matchers__',
+            absolute_path: tmpDir,
+            audit_matchers: {},
+        }, {} as never)) as Record<string, unknown>
+        expect(regRes['success']).toBe(false)
+        expect(regRes['code']).toBe('VALIDATION_ERROR')
+        expect(regRes['recoverable']).toBe(true)
+        expect(String(regRes['error'] ?? '')).toMatch(/audit_matchers/i)
     })
 })

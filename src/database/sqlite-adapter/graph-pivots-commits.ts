@@ -35,7 +35,7 @@ export function queryEntryIdsByCommitShas(
                  SELECT id, auto_context FROM memory_journal
                  WHERE deleted_at IS NULL${entryWs}
                    AND auto_context IS NOT NULL AND auto_context LIKE '%"commits"%'
-                   AND json_valid(auto_context) AND json_type(auto_context, '$.commits') = 'array'
+                   AND CASE WHEN json_valid(auto_context) THEN json_type(auto_context, '$.commits') END = 'array'
              ),
              commit_tokens AS (
                  SELECT ctx.id AS entry_id,

@@ -12,6 +12,7 @@ import {
     stripRemovedNetworkDefaultScope,
 } from '../../utils/project-registry-guards.js'
 import { sanitizeDefaultWorkspaceId } from '../../utils/workspace-registry-match.js'
+import { isEffectiveNetworkTransport } from '../../utils/workspace-resolver.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import {
     resolveToolFilterConfig,
@@ -52,6 +53,7 @@ function buildStartupCliEnvBaseline(
             ...options.cliEnvBaseline,
             defaultWorkspaceId: strippedBase.defaultWorkspaceId,
             defaultProjectNumber: strippedBase.defaultProjectNumber,
+            // [INVARIANT] Pass unfiltered baseline registry alongside registryAllowedRoots so ConfigManager retains hidden out-of-sandbox entries for conflict checks while deriving filtered visible entries.
             ...(options.cliEnvBaseline.projectRegistry !== undefined
                 ? { projectRegistry: options.cliEnvBaseline.projectRegistry }
                 : {}),
@@ -105,7 +107,10 @@ function createServerConfigManager(
         registryAllowedRoots
     )
     const unfilteredCombined = resolveCombinedUnfilteredRegistry(options)
-    const filteredCombined = filteredBcRegistry ?? filteredOptRegistry
+    const filteredCombined =
+        filteredOptRegistry !== undefined && filteredBcRegistry !== undefined
+            ? mergeLiveAndDiskRegistry(filteredOptRegistry, filteredBcRegistry)
+            : (filteredBcRegistry ?? filteredOptRegistry)
     const rawOptWs = sanitizeDefaultWorkspaceId(options.defaultWorkspaceId)
     const rawBcWs = sanitizeDefaultWorkspaceId(options.briefingConfig?.defaultWorkspaceId)
     const strippedOpt = isNetwork
@@ -197,7 +202,7 @@ export async function initConfigAndStartupJobs(params: {
 }): Promise<{ configManager: ConfigManager; effectiveOptions: ServerOptions }> {
     const { options, db, runtime, allowedIoRoots } = params
     const registryAllowedRoots =
-        options.transport === 'http' || runtime.networkTransport
+        options.transport === 'http' || isEffectiveNetworkTransport(runtime)
             ? (allowedIoRoots ?? options.allowedIoRoots ?? [])
             : undefined
     const filterConfig = resolveToolFilterConfig(options)
@@ -208,6 +213,7 @@ export async function initConfigAndStartupJobs(params: {
     // effective default workspace/project.
     const loadedBriefing = configManager.getConfig().briefingConfig
     await runStartupAutoPrune(db, options, {
+        ...(allowedIoRoots !== undefined ? { allowedIoRoots } : {}),
         ...(loadedBriefing.defaultWorkspaceId !== undefined
             ? { defaultWorkspaceId: loadedBriefing.defaultWorkspaceId }
             : {}),
@@ -230,6 +236,7 @@ export async function initConfigAndStartupJobs(params: {
     return { configManager, effectiveOptions }
 }
 
+// [BOUNDARY] Fails closed (throws) on HTTP transport without explicit ALLOWED_IO_ROOTS; stdio defaults to [] (no FS access) with a warning.
 export function resolveFinalAllowedIoRoots(options: ServerOptions): string[] {
     let finalAllowedIoRoots = options.allowedIoRoots
     if (!finalAllowedIoRoots) {

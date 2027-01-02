@@ -23,6 +23,7 @@ export const TeamCrossProjectInsightsOutputSchema = z
     .object({
         project_count: z.number().optional(),
         total_entries: z.number().optional(),
+        truncated: z.boolean().optional(),
         projects: z.array(TeamProjectSummaryOutputSchema).optional(),
         inactive_projects: z
             .array(
@@ -84,7 +85,10 @@ export const TeamCollaborationMatrixSchemaMcp = z.object({
         .describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
-    session_id: z.string().optional().describe('Agent session ID for thread isolation'),
+    session_id: z
+        .string()
+        .optional()
+        .describe('Optional agent session ID accepted for schema/interceptor parity (does not filter results)'),
 })
 
 export const TeamCollaborationMatrixOutputSchema = z

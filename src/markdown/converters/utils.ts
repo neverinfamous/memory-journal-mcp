@@ -95,7 +95,7 @@ export function isClosingCodeFence(trimmedLine: string, fenceChar: string, fence
 
 /**
  * Transform only prose segments outside fenced code blocks (` ``` ` / `~~~`),
- * leaving fenced code snippets byte-for-byte untouched.
+ * leaving fenced code content otherwise untouched (leading BOM stripping and CRLF/CR-to-LF normalization apply to the full input).
  */
 export function transformOutsideCodeFences(
     markdown: string,

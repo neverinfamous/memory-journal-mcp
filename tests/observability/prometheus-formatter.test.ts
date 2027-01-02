@@ -110,4 +110,26 @@ describe('formatPrometheusMetrics', () => {
             'mcp_resource_reads_total{resource="memory://agent-context/sample-repo"} 2'
         )
     })
+
+    it('clamps negative numeric metric values to 0', () => {
+        const totalsSpy = vi.spyOn(metrics, 'getAggregateTotals').mockReturnValue({
+            totalCalls: -1,
+            totalErrors: -2,
+            totalDurationMs: -25,
+            totalInputTokens: -10,
+            totalOutputTokens: -5,
+            totalResourceReads: 0,
+        })
+        try {
+            const output = formatPrometheusMetrics(metrics)
+            expect(output).toContain('mcp_tool_calls_total 0')
+            expect(output).toContain('mcp_tool_errors_total 0')
+            expect(output).toContain('mcp_tool_duration_seconds_total 0')
+            expect(output).toContain('mcp_tool_input_tokens_total 0')
+            expect(output).toContain('mcp_tool_output_tokens_total 0')
+            expect(output).not.toMatch(/mcp_tool_\w+\s+-\d/)
+        } finally {
+            totalsSpy.mockRestore()
+        }
+    })
 })

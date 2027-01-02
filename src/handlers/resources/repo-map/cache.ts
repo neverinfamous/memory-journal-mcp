@@ -36,13 +36,18 @@ const staticRootCache = new Map<string, CachedStaticRootPayload>()
 const gitRecencyCache = new Map<string, CachedGitRecencyPayload>()
 const inflightGitRecency = new Map<string, Promise<GitRecencyResult>>()
 
+function isExpired(expiresAt: number, now: number): boolean {
+    // [INVARIANT] Reject remaining TTL > SCAN_CACHE_TTL_MS to guard against backward Date.now() clock skew.
+    return now > expiresAt || expiresAt - now > SCAN_CACHE_TTL_MS
+}
+
 function getLruEntry<T extends { expiresAt: number }>(
     cache: Map<string, T>,
     key: string
 ): T | undefined {
     const entry = cache.get(key)
     if (entry === undefined) return undefined
-    if (Date.now() > entry.expiresAt) {
+    if (isExpired(entry.expiresAt, Date.now())) {
         cache.delete(key)
         return undefined
     }
@@ -60,7 +65,7 @@ function setLruEntry<T extends { expiresAt: number }>(
     cache.delete(key)
     if (cache.size >= SCAN_CACHE_MAX_ENTRIES) {
         for (const [k, v] of cache) {
-            if (now > v.expiresAt) cache.delete(k)
+            if (isExpired(v.expiresAt, now)) cache.delete(k)
         }
         while (cache.size >= SCAN_CACHE_MAX_ENTRIES) {
             const oldest = cache.keys().next()

@@ -52,6 +52,7 @@ export default tseslint.config(
             '@typescript-eslint/no-floating-promises': 'error',
             '@typescript-eslint/await-thenable': 'error',
             '@typescript-eslint/require-await': 'error',
+            // Disabled: flags defensive runtime/SQL boundary guards and closure/await mutations
             '@typescript-eslint/no-unnecessary-condition': 'off',
             '@typescript-eslint/prefer-optional-chain': 'error',
             // Unsafe any rules
@@ -104,6 +105,12 @@ export default tseslint.config(
                         ':function[async=true] CallExpression[callee.property.name=/^(?:exists|stat|lstat|realpath|readdir|readFile|writeFile|open|unlink|rm|mkdir|rename|execFile|spawn)Sync$/]',
                     message:
                         'Avoid synchronous fs/subprocess calls inside async functions; use fs.promises or async execFile.',
+                },
+                {
+                    selector:
+                        "CallExpression[callee.name='sanitizeErrorForLogging'] > CallExpression[callee.name='sliceForLogScrub']",
+                    message:
+                        'Avoid sanitizeErrorForLogging(sliceForLogScrub(...)); use scrubBoundedLogString(input, sanitizeErrorForLogging, maxOut?) so secrets straddling truncation boundaries are redacted first.',
                 },
             ],
             'no-restricted-imports': [

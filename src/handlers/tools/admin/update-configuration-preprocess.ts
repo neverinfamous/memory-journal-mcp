@@ -9,8 +9,8 @@ import {
     readFileDefaultWorkspaceEntry,
 } from '../../../utils/config-manager-helpers.js'
 import {
-    findCaseInsensitiveKeyConflict,
-    findProjectNumberConflict,
+    findSlugEquivalentKeyConflict,
+    hasHiddenProjectNumberConflict,
     isForbiddenProjectKey,
     stripRemovedNetworkDefaultScope,
 } from '../../../utils/project-registry-guards.js'
@@ -164,6 +164,7 @@ function sameConfigScopeValue(
 
 const UPDATE_CONFIG_SNAKE_TARGETS = new Set(UPDATE_CONFIG_CAMEL_KEY_MAP.map(([, snakeKey]) => snakeKey))
 
+// [INVARIANT] Conflicting aliases stamp `'__conflicting_config_alias__'` so downstream `.strict()` Zod schemas fail closed.
 function reconcileDynamicConfigKeyAliases(obj: Record<string, unknown>): void {
     const legacyPrKeys: string[] = []
     for (const k of Object.keys(obj)) {
@@ -237,7 +238,7 @@ export function normalizeSingleConfigLayer(layer: Record<string, unknown>): Reco
     const obj: Record<string, unknown> = { ...layer }
     reconcileDynamicConfigKeyAliases(obj)
 
-    if ('project_number' in obj) {
+    if (Object.hasOwn(obj, 'project_number')) {
         normalizeConfigProjectNumber(obj)
     }
     return obj
@@ -276,7 +277,7 @@ export function preprocessUpdateConfig(val: unknown): unknown {
     if (!isRecord(val)) return val
     const obj = unwrapAndNormalizeConfigLayers(val)
     for (const key of UPDATE_CONFIG_NOISE_KEYS) {
-        if (key in obj) {
+        if (Object.hasOwn(obj, key)) {
             Reflect.deleteProperty(obj, key)
         }
     }
@@ -292,13 +293,13 @@ export function assertNoHiddenScopeCollision(
     if (
         workspaceId !== undefined &&
         (Object.hasOwn(hiddenRegistry, workspaceId) ||
-            findCaseInsensitiveKeyConflict(hiddenRegistry, workspaceId) !== undefined)
+            findSlugEquivalentKeyConflict(hiddenRegistry, workspaceId) !== undefined)
     ) {
         throw new ValidationError('workspace_id conflicts with a restricted host project entry.')
     }
     if (
         typeof projectNumber === 'number' &&
-        findProjectNumberConflict(hiddenRegistry, projectNumber, []) !== undefined
+        hasHiddenProjectNumberConflict(hiddenRegistry, projectNumber)
     ) {
         throw new ValidationError(
             `project_number ${String(projectNumber)} is already assigned to a restricted host project.`
@@ -306,6 +307,31 @@ export function assertNoHiddenScopeCollision(
     }
 }
 
+function pairNetworkDiskScopeOrRedact(
+    workspaceId: string | undefined,
+    projectNumber: number | null | undefined,
+    visibleDiskReg: Record<string, ToolHandlerConfig['projectRegistry'] extends Record<string, infer V> | undefined ? V : never>,
+    structuralDiskReg: Record<string, ToolHandlerConfig['projectRegistry'] extends Record<string, infer V> | undefined ? V : never>
+): void {
+    const pairedProjNum = typeof projectNumber === 'number' ? projectNumber : undefined
+    pairStoredScope(workspaceId, pairedProjNum, activeProjectRegistry(visibleDiskReg, false))
+    try {
+        pairStoredScope(
+            workspaceId,
+            pairedProjNum,
+            activeProjectRegistry(structuralDiskReg, false)
+        )
+    } catch (err) {
+        if (err instanceof ValidationError) {
+            throw new ValidationError(
+                'workspace_id or project_number conflicts with a restricted host project entry.'
+            )
+        }
+        throw err
+    }
+}
+
+// [BOUNDARY] Direct collisions with restricted host projects throw ValidationError; returning false keeps the override in memory without disk writes.
 export function validateNetworkDiskScopePersistence(
     configManager: unknown,
     config: ToolHandlerConfig,
@@ -340,7 +366,7 @@ export function validateNetworkDiskScopePersistence(
     const rawDiskReg = readRegistryObject(diskConfig['projectRegistry'])
     const structuralDiskReg = filterValidDiskRegistry(rawDiskReg, undefined, true) ?? {}
     const visibleDiskReg = filterValidDiskRegistry(structuralDiskReg, config.allowedIoRoots ?? []) ?? {}
-    const hiddenDiskReg = omitRegistryEntries(structuralDiskReg, Object.keys(visibleDiskReg))
+    const hiddenDiskReg = omitRegistryEntries(structuralDiskReg, Object.keys(visibleDiskReg), [], true)
     assertNoHiddenScopeCollision(hiddenDiskReg, paired.workspaceId, paired.projectNumber)
     const wsEntry = readFileDefaultWorkspaceEntry(diskConfig)
     const diskDefaultWs =
@@ -370,10 +396,11 @@ export function validateNetworkDiskScopePersistence(
     ) {
         return false
     }
-    pairStoredScope(
+    pairNetworkDiskScopeOrRedact(
         paired.workspaceId,
-        typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
-        activeProjectRegistry(structuralDiskReg, false)
+        paired.projectNumber,
+        visibleDiskReg,
+        structuralDiskReg
     )
     return true
 }

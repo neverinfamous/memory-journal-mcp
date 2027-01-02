@@ -8,8 +8,9 @@
  *    plus `auto_link: true` (`autoLink`) deterministic same-session / shared-anchor linking.
  * 2. Code Mode `ctx` global & `mj.ctx` alias for `context` (`ReferenceError: ctx is not defined`)
  *    while preserving lexical `const ctx` shadowing.
- * 3. Cross-workspace `update_entry` move deadlock fixes: unassigned (`projectNumber === null | 0`)
- *    source moves with explicit `project_number`, `effectiveSourceWs` in `hasCrossWorkspaceTarget`,
+ * 3. Cross-workspace `update_entry` move fixes: fail-closed rejection of explicit `project_number`
+ *    on wildcard unassigned moves, registry auto-pairing when `project_number` is omitted,
+ *    cross-workspace move authorization ahead of `pairStoredScope` (no registry oracle),
  *    cross-project global moves via `mj_execute_code({ workspace_id: '*' })`, and `🛠️ AUTONOMOUS HEALING:`
  *    guidance on `crud-update` / `update-scope-helpers` / `dispatch-scope`.
  * 4. Actionable `🛠️ AUTONOMOUS HEALING:` per-project `listProjects` + `teamGetRecent` guidance on
@@ -204,7 +205,7 @@ describe('CMS-04 REM Healing (2026-11-20)', () => {
     })
 
     describe('3. Cross-workspace update_entry move fixes & AUTONOMOUS HEALING hints', () => {
-        it('migrates unassigned (projectNumber null) entries even when project_number is passed, while preserving positive-project ownership protection', async () => {
+        it('rejects explicit project_number on wildcard unassigned moves, resolves destination project_number when omitted, and enforces cross-workspace authorization before registry pairing', async () => {
             const cfg = createConfig()
             const unassigned = db.createEntry({
                 content: 'Legacy unassigned observability note',
@@ -212,12 +213,30 @@ describe('CMS-04 REM Healing (2026-11-20)', () => {
             })
             expect(unassigned.projectNumber).toBeNull()
 
-            const moveUnassigned = (await callTool(
+            // Wildcard '*' with explicit project_number rejects unassigned (null) entries fail-closed
+            const wildcardWithProject = (await callTool(
                 'update_entry',
                 {
                     entry_id: unassigned.id,
                     workspace_id: '*',
                     project_number: 5,
+                    target_workspace_id: 'memory-journal-mcp',
+                },
+                db,
+                undefined,
+                undefined,
+                cfg
+            )) as Record<string, unknown>
+            expect(wildcardWithProject['success']).toBe(false)
+            expect(wildcardWithProject['code']).toBe('RESOURCE_NOT_FOUND')
+            expect(String(wildcardWithProject['suggestion'])).toContain('🛠️ AUTONOMOUS HEALING:')
+
+            // Wildcard '*' omitting project_number resolves destination project_number from registry
+            const moveUnassigned = (await callTool(
+                'update_entry',
+                {
+                    entry_id: unassigned.id,
+                    workspace_id: '*',
                     target_workspace_id: 'memory-journal-mcp',
                 },
                 db,
@@ -269,6 +288,28 @@ describe('CMS-04 REM Healing (2026-11-20)', () => {
             expect(nonWildcardMove['success']).toBe(false)
             expect(String(nonWildcardMove['error'])).toContain('🛠️ AUTONOMOUS HEALING:')
             expect(String(nonWildcardMove['error'])).toContain("Moving an entry to another workspace requires workspaceId = '*'")
+            expect(String(nonWildcardMove['error'])).toContain(
+                "omit top-level project_number and pass workspace_id: '*' on the inner updateEntry call"
+            )
+
+            // Scoped caller with mismatched project_number gets ConflictError (not ValidationError leaking destination project_number)
+            const nonWildcardOracleProbe = (await callTool(
+                'update_entry',
+                {
+                    entry_id: owned1.id,
+                    workspace_id: 'sample-worker',
+                    project_number: 1,
+                    target_workspace_id: 'memory-journal-mcp',
+                },
+                db,
+                undefined,
+                undefined,
+                cfg
+            )) as Record<string, unknown>
+            expect(nonWildcardOracleProbe['success']).toBe(false)
+            expect(nonWildcardOracleProbe['code']).toBe('VERSION_CONFLICT')
+            expect(String(nonWildcardOracleProbe['error'])).toContain('🛠️ AUTONOMOUS HEALING:')
+            expect(String(nonWildcardOracleProbe['error'])).not.toContain('uses project_number 5')
 
             // Global Code Mode dispatcher (workspaceId: '*', projectId: undefined) moves owned1 cleanly when project_number is omitted
             const ctx: ToolContext = { db, config: cfg }

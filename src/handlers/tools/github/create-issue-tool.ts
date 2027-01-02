@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { logger } from '../../../utils/logger.js'
 import { OPEN_WORLD_WRITE } from '../../../utils/annotations.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
@@ -32,18 +33,17 @@ const CreateIssueHandlerInputSchema = z.preprocess(
     (val: unknown) => {
         if (getRequestContext()?.agentHealing === false) return val
         if (!isRecord(val)) return val
-        const obj: Record<string, unknown> = { ...val }
-        if ('journal_content' in obj) {
-            const canonical = obj['entry_content']
-            const alias = obj['journal_content']
+        if (Object.hasOwn(val, 'journal_content')) {
+            const { journal_content: alias, ...rest } = val
+            const canonical = rest['entry_content']
             if (canonical === undefined && alias !== undefined) {
-                obj['entry_content'] = alias
-                Reflect.deleteProperty(obj, 'journal_content')
-            } else if (alias === undefined || canonical === alias) {
-                Reflect.deleteProperty(obj, 'journal_content')
+                return { ...rest, entry_content: alias }
+            }
+            if (alias === undefined || canonical === alias) {
+                return rest
             }
         }
-        return obj
+        return val
     },
     z
         .object({
@@ -67,6 +67,7 @@ type CreatedGitHubIssue = NonNullable<
     Awaited<ReturnType<NonNullable<ToolContext['github']>['createIssue']>>
 >
 
+// [SIDE-EFFECT] Asymmetric two-phase outbox compensation: deletes the entry on thrown error (logging and suppressing rollback failures so the original createIssue error propagates, which may leave a `[PENDING]` orphan), or retains it stamped `[FAILED]` on falsy return.
 async function dispatchCreateIssueOnGitHub(
     db: ToolContext['db'],
     input: CreateIssueInput,
@@ -91,11 +92,18 @@ async function dispatchCreateIssueOnGitHub(
             input.milestone_number
         )
     } catch (err) {
-        db.deleteEntry(entryId, false, workspaceId)
+        try {
+            db.deleteEntry(entryId, false, workspaceId)
+        } catch (cleanupErr) {
+            logger.warning(
+                `Failed to roll back outbox entry ${String(entryId)} after createIssue error: ${cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)}`,
+                { module: 'CreateGitHubIssue' }
+            )
+        }
         throw err
     }
 
-    if (!issue) {
+    if (issue === null || issue === undefined) {
         db.updateEntry(entryId, {
             content:
                 entryContent +
@@ -168,6 +176,7 @@ async function executeCreateIssueOutbox(
     return { entryId: entry.id, issue: issueRes.issue }
 }
 
+// [INVARIANT] Default 'Backlog' status failures stay non-fatal on project.initialStatus (no top-level warning) and vector-indexing failures emit a non-fatal warning; project-add or explicit initial_status failures flip success: false.
 function resolveCreateIssueWarnings(
     initialStatus: string | undefined,
     projectResult: IssueProjectResult | undefined,
@@ -184,7 +193,7 @@ function resolveCreateIssueWarnings(
     const statusError =
         initialStatus !== undefined && projectResult?.initialStatus?.set !== true
             ? (projectResult?.initialStatus?.error ??
-              `Initial status "${initialStatus}" could not be applied.`)
+              `Initial status "${fenceUntrustedInline(initialStatus)}" could not be applied.`)
             : undefined
     const projectItemError = projectWarning ?? statusError
     const combinedWarning =
@@ -253,6 +262,16 @@ async function finalizeIssueJournalEntry(
 
     return {
         success: projectItemError === undefined,
+        ...(projectItemError !== undefined
+            ? {
+                  error: projectItemError,
+                  code: 'GITHUB_API_ERROR',
+                  category: 'github',
+                  suggestion:
+                      'Add or move the created issue on the Project v2 board manually once the project number and status column are verified.',
+                  recoverable: true,
+              }
+            : {}),
         ...(combinedWarning !== undefined ? { warning: combinedWarning } : {}),
         ...(projectItemError !== undefined ? { projectItemError } : {}),
         issue: {

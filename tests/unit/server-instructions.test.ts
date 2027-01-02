@@ -1,8 +1,12 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { describe, it, expect } from 'vitest'
 import {
     generateStandardInstructions,
     generateCodeModeInstructions,
 } from '../../src/constants/server-instructions.js'
+import { GIT_HELP } from '../../src/constants/instructions/git.js'
+import { CODEMODE_HELP } from '../../src/constants/instructions/codemode.js'
 import type { ToolGroup } from '../../src/types/index.js'
 
 describe('server-instructions generation', () => {
@@ -154,5 +158,43 @@ describe('server-instructions generation', () => {
         expect(text).toContain('- `session-summary`\n')
         expect(text).not.toContain('- `session-summary` -')
         expect(text).toContain('- `code-audit` - Line one Line two\n')
+    })
+
+    it('keeps audit-trust tool parameter lists in parity between git.md and codemode.md', () => {
+        const extractParams = (source: string, fnName: string): string[] => {
+            const match = new RegExp(`${fnName}\\(\\{\\s*([^}]+?)\\s*\\}\\)`).exec(source)
+            expect(match, `Missing signature for ${fnName}`).not.toBeNull()
+            return (match?.[1] ?? '')
+                .split(',')
+                .map((token) => token.trim())
+                .filter((token) => token.length > 0)
+                .sort()
+        }
+
+        const pairs: ReadonlyArray<[string, string]> = [
+            ['record_audit_run', 'recordAuditRun'],
+            ['get_audit_trust', 'getAuditTrust'],
+            ['list_audit_runs', 'listAuditRuns'],
+        ]
+        for (const [mcpName, codeModeName] of pairs) {
+            expect(extractParams(CODEMODE_HELP, codeModeName)).toEqual(
+                extractParams(GIT_HELP, mcpName)
+            )
+        }
+    })
+
+    it('keeps instruction markdown bullet lines within the 1,500-char monolith ceiling', () => {
+        const mdDir = path.resolve(process.cwd(), 'src/constants/instructions/markdown')
+        const violations: string[] = []
+        for (const file of fs.readdirSync(mdDir).filter((f) => f.endsWith('.md')).sort()) {
+            const lines = fs.readFileSync(path.join(mdDir, file), 'utf8').split(/\r?\n/)
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i] ?? ''
+                if (/^\s*[-*]\s+/.test(line) && line.length > 1500) {
+                    violations.push(`${file}:${String(i + 1)} (${String(line.length)} chars)`)
+                }
+            }
+        }
+        expect(violations).toEqual([])
     })
 })

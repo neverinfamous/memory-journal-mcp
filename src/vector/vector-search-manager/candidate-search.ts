@@ -1,10 +1,14 @@
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { JournalEntry } from '../../types/index.js'
-import type { SemanticSearchResult } from './types.js'
+import { MAX_VECTOR_SEARCH_LIMIT, type SemanticSearchResult } from './types.js'
 import { logger } from '../../utils/logger.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { asNumberArrayLike, isCallable } from './model-cache.js'
-import { embedEntriesWithChunkPooling, embedFormattedEntryWithChunkPooling } from './chunk-pooling.js'
+import {
+    MAX_ONNX_CHUNK_BATCH,
+    embedEntriesWithChunkPooling,
+    embedFormattedEntryWithChunkPooling,
+} from './chunk-pooling.js'
 import { resolveEntryAnchorPathsSafely } from './live-entry-helpers.js'
 
 export interface VectorCandidate {
@@ -157,8 +161,8 @@ export async function runPipelineBatchEmbeddingsSettled(
     if (texts.length === 0) return []
     if (preSplit) {
         const results: PromiseSettledResult<Float32Array>[] = []
-        for (let offset = 0; offset < texts.length; offset += 32) {
-            const slice = texts.slice(offset, offset + 32)
+        for (let offset = 0; offset < texts.length; offset += MAX_ONNX_CHUNK_BATCH) {
+            const slice = texts.slice(offset, offset + MAX_ONNX_CHUNK_BATCH)
             // eslint-disable-next-line no-await-in-loop -- bounded ONNX sub-batches cap peak tensor RSS (~180 MB)
             const settled = await runRawPipelineSubBatchSettled(pipeline, slice, dimensions, fallbackSingle)
             results.push(...settled)
@@ -244,7 +248,7 @@ export function resolveCandidates(
 }
 
 /**
- * Execute similarity lookup for an existing entry ID, backfilling its vector if absent.
+ * Execute similarity lookup for an existing entry ID, backfilling missing or dimension-mismatched vectors into SQLite.
  */
 export async function searchSimilarEntriesById(
     dbAdapter: IDatabaseAdapter,
@@ -261,7 +265,7 @@ export async function searchSimilarEntriesById(
 ): Promise<SemanticSearchResult[]> {
     if (!Number.isSafeInteger(entryId) || entryId <= 0) throw new Error(`Entry ${String(entryId)} not found`)
     if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isFinite(threshold)) return []
-    const safeLimit = Math.min(limit, 10_000)
+    const safeLimit = Math.min(limit, MAX_VECTOR_SEARCH_LIMIT)
     const sourceEntry =
         prefetchedEntry?.id === entryId ? prefetchedEntry : dbAdapter.getEntryById(entryId, targetWs)
     if (!sourceEntry) throw new Error(`Entry ${String(entryId)} not found`)
@@ -297,7 +301,10 @@ export async function searchSimilarEntriesById(
     return resolveCandidates(dbAdapter, candidates, safeLimit, targetWs, projectNumber)
 }
 
-/** Batch-embed and upsert entries in bounded chunks without discarding successful chunks on partial failure. */
+/**
+ * Batch-embed and upsert entries in bounded chunks without discarding successful chunks on partial failure.
+ * [SIDE-EFFECT] Upserts all successful chunk embeddings before rethrowing the first rejection on partial failure.
+ */
 export async function upsertEntryChunksSequentially(
     entries: readonly JournalEntry[],
     batchSize: number,
@@ -368,7 +375,7 @@ export async function runVectorCandidateQuery(opts: {
     ) {
         return undefined
     }
-    const safeLimit = Math.min(opts.limit, 10_000)
+    const safeLimit = Math.min(opts.limit, MAX_VECTOR_SEARCH_LIMIT)
     if (opts.isDisposed()) throw new Error(opts.disposedErrorMessage)
     if (typeof opts.dbAdapter?.hasVectors === 'function' && !opts.dbAdapter.hasVectors()) {
         return undefined
@@ -392,7 +399,7 @@ export async function runVectorCandidateQuery(opts: {
     } catch (error) {
         logger.error(opts.logLabel, {
             error: error instanceof Error ? error.message : String(error),
-            query: opts.query,
+            queryLength: opts.query.length,
         })
         throw error
     }
@@ -412,7 +419,6 @@ export async function runEntryIdVectorLookup(opts: {
     generateEmbedding: (text: string) => Promise<Float32Array>
     embedBatch?: (chunks: readonly string[]) => Promise<Float32Array[]>
     isDisposed: () => boolean
-    isInitialized?: () => boolean
     disposedErrorMessage: string
     persistVector: (entryId: number, embedding: Float32Array) => Promise<void>
 }): Promise<SemanticSearchResult[]> {
@@ -422,7 +428,7 @@ export async function runEntryIdVectorLookup(opts: {
     if (!Number.isSafeInteger(opts.limit) || opts.limit <= 0 || !Number.isFinite(opts.threshold)) {
         return []
     }
-    const safeLimit = Math.min(opts.limit, 10_000)
+    const safeLimit = Math.min(opts.limit, MAX_VECTOR_SEARCH_LIMIT)
     if (opts.isDisposed()) throw new Error(opts.disposedErrorMessage)
     const dbAdapter = opts.dbAdapter
     if (dbAdapter === undefined || dbAdapter === null) {

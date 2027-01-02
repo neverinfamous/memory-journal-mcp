@@ -6,8 +6,8 @@
  * - Parses YAML frontmatter
  * - Preserves block hierarchy (`- ` bullets) while stripping property lines
  * - Strips `[[page refs]]` to plain text
- * - Extracts `#tags` and `key:: value` inline properties
- * - Normalizes task markers (`TODO`, `DONE`)
+ * - Extracts `#tags` plus `tags::` and `date::` inline properties (other `key:: value` lines are stripped)
+ * - Normalizes task markers (`TODO`, `LATER`, `NOW`, `DONE`)
  */
 
 import type { ConvertedFile } from './index.js'
@@ -25,10 +25,10 @@ import {
 const LOGSEQ_PROP_RE = /^([ \t]*)([a-zA-Z0-9_-]+)::[ \t]+([^\s\r\n][^\r\n]*)$/
 const LOGSEQ_TAG_SPLIT_RE = /[, ]+/
 const LOGSEQ_LEADING_HASH_RE = /^#/
-const LOGSEQ_TODO_RE = /^\s*-\s+(?:TODO|LATER)\b/
-const LOGSEQ_TODO_REPLACE_RE = /^(\s*-\s+)(?:TODO|LATER)\s+/
-const LOGSEQ_DONE_RE = /^\s*-\s+(?:DONE|NOW)\b/
-const LOGSEQ_DONE_REPLACE_RE = /^(\s*-\s+)(?:DONE|NOW)\s+/
+const LOGSEQ_TODO_RE = /^\s*-\s+(?:TODO|LATER|NOW)\b/
+const LOGSEQ_TODO_REPLACE_RE = /^(\s*-\s+)(?:TODO|LATER|NOW)\s+/
+const LOGSEQ_DONE_RE = /^\s*-\s+DONE\b/
+const LOGSEQ_DONE_REPLACE_RE = /^(\s*-\s+)DONE\s+/
 const LOGSEQ_INLINE_TAG_RE = /(^|\s)#([a-zA-Z0-9_-]{1,128})\b/g
 const LOGSEQ_WIKILINK_RE = /\[\[([^\][\r\n]{1,500})\]\]/g
 const LOGSEQ_JOURNAL_DATE_RE = /\b(\d{4}_\d{2}_\d{2})\b/
@@ -147,6 +147,7 @@ export function convertLogseq(
     let openFence: { marker: string; minLen: number } | undefined
     for (const rawLine of normalizedBody.split('\n')) {
         const line = rawLine ?? ''
+        // [INVARIANT] Use line.trimStart() instead of transformOutsideCodeFences because Logseq outliner code fences are frequently indented >= 4 spaces or tabs under nested bullets (which CommonMark's 0-3 space rule would skip).
         const trimmedLine = line.trimStart()
         if (openFence !== undefined) {
             if (isClosingCodeFence(trimmedLine, openFence.marker, openFence.minLen)) {

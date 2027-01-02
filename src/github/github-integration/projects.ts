@@ -16,17 +16,13 @@ import {
     fetchProjectIdFromSources,
     ORG_PROJECT_QUERY,
     type OrgProjectResponse,
+    probeProjectSources,
     type ProjectSourceKind,
     REPO_PROJECT_QUERY,
     type RepoProjectResponse,
     USER_PROJECT_QUERY,
     type UserProjectResponse,
 } from './project-id-lookup.js'
-
-function projectLookupMiss(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : String(error)
-    return /not found|could not resolve|could not be found/i.test(message)
-}
 
 const MAX_PROJECT_SOURCE_CACHE = 128
 
@@ -91,43 +87,18 @@ export class ProjectsManager {
     ): Promise<{ project: ProjectV2Data | null; source: string }> {
         if (!this.client.graphqlWithAuth) return { project: null, source: '' }
 
-        const cacheKey = `${owner}:${String(projectNumber)}:${repo ?? ''}`
-        const defaultOrder: ProjectSourceKind[] = repo
-            ? ['user', 'repository', 'organization']
-            : ['user', 'organization']
-        const cachedSource = this.projectSourceCache.get(cacheKey)
-        const probeOrder: ProjectSourceKind[] =
-            cachedSource !== undefined && defaultOrder.includes(cachedSource)
-                ? [cachedSource, ...defaultOrder.filter((s) => s !== cachedSource)]
-                : defaultOrder
-
-        const probeAt = async (
-            index: number
-        ): Promise<{ project: ProjectV2Data | null; source: string }> => {
-            const source = probeOrder[index]
-            if (source === undefined) return { project: null, source: '' }
-            try {
-                const project = await this.probeProjectSource(
-                    source,
-                    owner,
-                    projectNumber,
-                    repo,
-                    abortSignal
-                )
-                if (project) {
-                    this.rememberProjectSource(cacheKey, source)
-                    return { project, source }
-                }
-            } catch (error) {
-                if (!projectLookupMiss(error)) throw error
-                logger.debug(`${source} project not found, trying next source...`, {
-                    module: 'GitHub',
-                })
-            }
-            return probeAt(index + 1)
-        }
-
-        return probeAt(0)
+        const { value: project, source } = await probeProjectSources(
+            owner,
+            projectNumber,
+            repo,
+            this.projectSourceCache,
+            (key, src) => {
+                this.rememberProjectSource(key, src)
+            },
+            (src) => this.probeProjectSource(src, owner, projectNumber, repo, abortSignal),
+            'project'
+        )
+        return { project, source }
     }
 
     async getProjectKanban(
@@ -156,6 +127,7 @@ export class ProjectsManager {
 
         if (!project) {
             logger.warning('Project not found', { module: 'GitHub', entityId: projectNumber })
+            // [SIDE-EFFECT] Negative-caches missing project lookups as null for CACHE_TTL_MS.
             if (typeof this.client.setCache === 'function') this.client.setCache(cacheKey, null)
             return null
         }
@@ -166,6 +138,7 @@ export class ProjectsManager {
 
         if (!statusField?.id || !statusField.options) {
             logger.warning('Status field not found in project', { module: 'GitHub', entityId: projectNumber })
+            // [SIDE-EFFECT] Negative-caches projects lacking a Status field as null for CACHE_TTL_MS.
             if (typeof this.client.setCache === 'function') this.client.setCache(cacheKey, null)
             return null
         }
@@ -233,6 +206,7 @@ export class ProjectsManager {
                 }
             `
 
+            // [INVARIANT] Invalidate `kanban:` both pre-mutation and in `finally` so stale boards are not served during or after failures.
             if (typeof this.client.invalidateCache === 'function') {
                 this.client.invalidateCache('kanban:')
             }
@@ -285,6 +259,7 @@ export class ProjectsManager {
                 }
             `
 
+            // [INVARIANT] Invalidate `kanban:` both pre-mutation and in `finally` so stale boards are not served during or after failures.
             if (typeof this.client.invalidateCache === 'function') {
                 this.client.invalidateCache('kanban:')
             }
@@ -329,6 +304,7 @@ export class ProjectsManager {
         try {
             const mutation =
                 'mutation($projectId: ID!, $itemId: ID!) { deleteProjectV2Item(input: { projectId: $projectId, itemId: $itemId }) { deletedItemId } }'
+            // [INVARIANT] Invalidate `kanban:` both pre-mutation and in `finally` so stale boards are not served during or after failures.
             if (typeof this.client.invalidateCache === 'function') {
                 this.client.invalidateCache('kanban:')
             }

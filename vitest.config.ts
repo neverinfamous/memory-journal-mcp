@@ -76,7 +76,7 @@ export default defineConfig({
             exclude: [
                 'src/index.ts',
                 'src/**/index.ts',
-                'src/handlers/tools/core/fields-mixin.ts',
+                'src/handlers/tools/error-fields-mixin.ts',
                 'src/types/**',
                 'src/**/types.ts',
                 'src/database/core/interfaces.ts',
@@ -96,6 +96,7 @@ export default defineConfig({
                           extends: true,
                           test: {
                               name: 'isolated-forks',
+                              // [INVARIANT] process.chdir() throws ERR_WORKER_UNSUPPORTED_OPERATION in worker_threads; keep chdir tests in forks.
                               pool: 'forks' as const,
                               isolate: true,
                               include: chdirTestFiles,
@@ -122,6 +123,27 @@ export default defineConfig({
                     setupFiles: ['./tests/vitest-env-reset.ts'],
                     include: ['tests/**/*.test.ts'],
                     exclude: ['**/node_modules/**', '**/dist/**', ...isolatedThreadTestFiles, ...chdirTestFiles],
+                    benchmark: { include: [] },
+                },
+            },
+            {
+                extends: true,
+                test: {
+                    name: 'benchmarks',
+                    // [BOUNDARY] isolate: true + forks + maxWorkers: 1 prevent worker_threads/vm/SQLite contention across bench files;
+                    // suppressExportGetterWarnings silences Vite SSR module-runner getter notices.
+                    isolate: true,
+                    pool: 'forks' as const,
+                    fileParallelism: false,
+                    maxWorkers: 1,
+                    testTimeout: 60_000,
+                    include: [],
+                    benchmark: {
+                        include: ['tests/**/*.bench.ts'],
+                        exclude: ['**/dist/**'],
+                        reporters: ['default'],
+                        suppressExportGetterWarnings: true,
+                    },
                 },
             },
         ],

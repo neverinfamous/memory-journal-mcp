@@ -98,6 +98,7 @@ const SENSITIVE_ALLOWLIST = [
     'cleanup_backups',
     'delete_project',
     'export_markdown',
+    'get_consolidation_plan',
     'import_external',
     'import_markdown',
     'list_backups',
@@ -134,6 +135,7 @@ const READ_ONLY_ALLOWLIST = [
     'export_entries',
     'get_audit_trust',
     'get_commit_history',
+    'get_consolidation_plan',
     'get_copilot_reviews',
     'get_cross_project_insights',
     'get_entry_by_id',
@@ -215,8 +217,8 @@ describe('Tool Annotations Invariant', () => {
         else delete process.env['MJ_DB_ENCRYPTION_KEY']
     })
 
-    it('canonical tool inventory contains 115 tools', () => {
-        expect(canonicalTools).toHaveLength(115)
+    it('canonical tool inventory contains 117 tools', () => {
+        expect(canonicalTools).toHaveLength(117)
     })
 
     it('every registered tool has complete 5-hint annotations, unique name, and non-empty title', () => {

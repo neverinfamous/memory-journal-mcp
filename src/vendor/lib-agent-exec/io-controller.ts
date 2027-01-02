@@ -6,94 +6,48 @@ import { StringDecoder } from 'node:string_decoder';
 import { StreamManager } from './stream-manager.js';
 import { checkPrompt } from './prompt-detector.js';
 import { type ExecPayload } from './schema.js';
-import { DEFAULT_MAX_BUFFER, INFINITE_MAX_BUFFER, appendOutputTail, closeStreamsWithTimeout, createConfiguredOutputStream, extractEnvelope, hasAnsiTuiSequence, hasWebhookStream, isEnvelopeObject, parseEnvelopeFromTail, pauseStreamUntilDrained } from './io-utils.js';
+import { DEFAULT_MAX_BUFFER, INFINITE_MAX_BUFFER, appendOutputTail, closeStreamsWithTimeout, createConfiguredOutputStream, hasAnsiTuiSequence, hasWebhookStream, pauseStreamUntilDrained } from './io-utils.js';
+import { EnvelopeStreamState } from './io-envelope-stream.js';
+import { logWarn } from './ansi.js';
 import { recordAgentIssue } from './utils.js';
 
 const STDIN_CHUNK_SIZE = 64 * 1024;
 const PROMPT_DEBOUNCE_MS = 250;
 const PROMPT_STALL_TIMEOUT_MS = 2000;
 const FLUSH_TIMEOUT_MS = 200;
-const PENDING_STDOUT_LIMIT = 1024 * 1024;
 
 export class IOController {
   private stdoutDecoder = new StringDecoder('utf8');
   private stderrDecoder = new StringDecoder('utf8');
   private _stdoutTail = '';
-  private _envelopeTail = '';
   private _stderrTail = '';
   private _stdoutAnsiTail = '';
   private _stderrAnsiTail = '';
   private _tuiCheckedStdoutTail = '';
   private _tuiCheckedStderrTail = '';
-  private _lastParsedEnvelope: Record<string, unknown> | null = null;
-  private consumedEnvelopeIsLatest = false;
-  private pendingStdoutChunks: string[] = [];
-  private pendingStdoutLen = 0;
-  private pendingStartsWithBrace = false;
+  private readonly envelopeStream = new EnvelopeStreamState();
   private _lastDataTime = Date.now();
+  private _lastStallRefreshMs = 0;
+  private _lastPromptRefreshMs = 0;
   
   public get stdoutTail(): string { return this._stdoutTail; }
   public get stderrTail(): string { return this._stderrTail; }
   public get lastDataTime(): number { return this._lastDataTime; }
 
-  private peekPendingStdout(): string { return this.pendingStdoutChunks.length <= 1 ? (this.pendingStdoutChunks[0] ?? '') : this.pendingStdoutChunks.join(''); }
-  private drainPendingStdout(): string {
-    const joined = this.peekPendingStdout();
-    this.pendingStdoutChunks.length = 0; this.pendingStdoutLen = 0; this.pendingStartsWithBrace = false;
-    return joined;
-  }
   // [BOUNDARY]: Compatibility accessor for direct test harness assignments (`io.pendingStdout = ...`).
-  private get pendingStdout(): string { return this.peekPendingStdout(); }
-  private set pendingStdout(val: string) {
-    this.pendingStdoutChunks = val.length > 0 ? [val] : []; this.pendingStdoutLen = val.length;
-    this.pendingStartsWithBrace = val.length > 0 && this.firstNonWhitespaceCharCode(val) === 123;
-  }
+  private get pendingStdout(): string { return this.envelopeStream.pendingStdout; }
+  private set pendingStdout(val: string) { this.envelopeStream.pendingStdout = val; }
   public getParsedEnvelope(): Record<string, unknown> | null {
-    if (!this.payload.expectJsonEnvelope) return null;
-    const pending = this.pendingStdout;
-    const tailToParse = this.consumedEnvelopeIsLatest
-      ? pending
-      : (pending || this._envelopeTail || this._stdoutTail);
-    if (tailToParse.trim().length > 0) {
-      const current = parseEnvelopeFromTail(tailToParse);
-      if (current !== null) return current;
-    }
-    
-    return this._lastParsedEnvelope;
+    return this.envelopeStream.getParsedEnvelope(Boolean(this.payload.expectJsonEnvelope), this._stdoutTail, this.pendingStdout);
   }
   
-  // [INTENT]: Extracts JSON envelope data from the final output chunk without truncating the standard logs. 
-  // [INVARIANT]: Validates envelope shape via extractEnvelope/isEnvelopeObject; non-envelope stdout is returned verbatim to the caller.
   private finalizeStdout(decoded: string): string {
-    if (!this.payload.expectJsonEnvelope) return decoded;
-    let pending = this.drainPendingStdout() + decoded;
-    if (this.firstNonWhitespaceCharCode(pending) === -1) return pending;
-    if (pending.length > PENDING_STDOUT_LIMIT) {
-      this._lastParsedEnvelope = null;
-      this.consumedEnvelopeIsLatest = false;
-      return pending;
-    }
+    return this.envelopeStream.finalizeStdout(decoded, Boolean(this.payload.expectJsonEnvelope));
+  }
 
-    let parsedEnvelope = false;
-    const result = extractEnvelope(pending);
-    if (result !== null) {
-       const idx = result.start;
-       const afterEnv = pending.slice(result.end);
-       if (afterEnv.trim().length === 0) {
-          parsedEnvelope = true;
-          this._lastParsedEnvelope = result.parsed;
-          this.consumedEnvelopeIsLatest = true;
-          const beforeEnv = pending.slice(0, idx);
-          pending = beforeEnv.trim().length === 0
-            ? ''
-            : (beforeEnv.endsWith('\n') ? beforeEnv : `${beforeEnv}\n`);
-       }
-    }
-    if (!parsedEnvelope) {
-      this._lastParsedEnvelope = null;
-      this.consumedEnvelopeIsLatest = false;
-    }
-    return pending;
+  // [BOUNDARY]: Compatibility delegator for direct test harness calls (`ioCtrl.processEnvelopeStreaming(...)`).
+  private processEnvelopeStreaming(decoded: string): string {
+    return this.envelopeStream.processStreaming(decoded);
   }
   
   private outStream?: fs.WriteStream | Writable | undefined;
@@ -151,6 +105,7 @@ export class IOController {
           if (dErr instanceof Error && !this.isJson) console.error(`⚠️ STDIN destroy warning: ${dErr.message}`);
         }
       } else {
+        this.isStdinBroken = true;
         const msg = err instanceof Error ? err.message : String(err);
         if (this.isJson) recordAgentIssue('IO_STREAM_ERROR', `STDIN Stream Error: ${msg}`, this.payload);
         else console.error(`❌ STDIN Stream Error:`, err);
@@ -196,8 +151,12 @@ export class IOController {
     const currentStallTimeoutMs = this.payload.stallTimeoutMs ?? 0;
     if (currentStallTimeoutMs > 0) {
       if (this.stallTimer !== null) {
-        this.stallTimer.refresh();
+        if (this._lastDataTime > this._lastStallRefreshMs) {
+          this._lastStallRefreshMs = this._lastDataTime;
+          this.stallTimer.refresh();
+        }
       } else {
+        this._lastStallRefreshMs = this._lastDataTime;
         this.stallTimer = setTimeout(() => {
           this.aborted = true;
           this.onStall(`Execution stalled: No output received for ${currentStallTimeoutMs}ms.`);
@@ -224,10 +183,15 @@ export class IOController {
     this._tuiCheckedStderrTail = this._stderrTail;
     if (this.payload.stdin && !this.isStdinClosed && !this.isStdinBroken) return;
     if (this.promptDebounceStage === 'debounce' && this.promptStallTimer !== null) {
-      this.promptStallTimer.refresh(); return;
+      if (this._lastDataTime > this._lastPromptRefreshMs) {
+        this._lastPromptRefreshMs = this._lastDataTime;
+        this.promptStallTimer.refresh();
+      }
+      return;
     }
     if (this.promptStallTimer) { clearTimeout(this.promptStallTimer); this.promptStallTimer = null; this.promptDebounceStage = 'idle'; }
     this.promptDebounceStage = 'debounce';
+    this._lastPromptRefreshMs = this._lastDataTime;
     this.promptStallTimer = setTimeout(() => {
       this.promptStallTimer = null; this.promptDebounceStage = 'idle';
       if (this.aborted || (this.stdoutEnded && this.stderrEnded)) return;
@@ -236,7 +200,9 @@ export class IOController {
       if (isStdoutPrompt || isStderrPrompt) {
         this.promptDebounceStage = 'confirm';
         this.promptStallTimer = setTimeout(() => {
-          this.promptStallTimer = null; this.promptDebounceStage = 'idle'; this.aborted = true;
+          this.promptStallTimer = null; this.promptDebounceStage = 'idle';
+          if (this.aborted || (this.stdoutEnded && this.stderrEnded)) return;
+          this.aborted = true;
           this.onStall(`Execution stalled: Process appears to be waiting for interactive input on ${isStdoutPrompt ? 'stdout' : 'stderr'}.`);
         }, PROMPT_STALL_TIMEOUT_MS - PROMPT_DEBOUNCE_MS);
       }
@@ -262,117 +228,33 @@ export class IOController {
     else this.stdoutFlushTimer = newTimer;
   }
 
-  private consumeCompletedEnvelopeLines(completed: string, clearLastEnvelope: () => void, outParts: string[]): void {
-    const hasEnvelopeState = this.consumedEnvelopeIsLatest || this._lastParsedEnvelope !== null;
-    if (!completed.includes('{')) {
-      if (hasEnvelopeState && this.firstNonWhitespaceCharCode(completed) !== -1) clearLastEnvelope();
-      outParts.push(`${completed}\n`);
-      return;
-    }
-    for (const line of completed.split('\n')) {
-      if (this.tryConsumeEnvelopeLine(line)) continue;
-      if ((this.consumedEnvelopeIsLatest || this._lastParsedEnvelope !== null) && this.firstNonWhitespaceCharCode(line) !== -1) clearLastEnvelope();
-      outParts.push(`${line}\n`);
-    }
-  }
-
-  private processEnvelopeStreaming(decoded: string): string {
-    if (decoded.length === 0) return '';
-    if (this.pendingStdoutLen + decoded.length > PENDING_STDOUT_LIMIT) {
-      this._lastParsedEnvelope = null;
-      this.consumedEnvelopeIsLatest = false;
-      return this.drainPendingStdout() + decoded;
-    }
-    // [INVARIANT]: `pendingStdoutChunks` holds zero '\n'; accumulating chunks avoids O(N^2) JSRopeString flattening.
-    const chunkLastNl = decoded.lastIndexOf('\n');
-    if (chunkLastNl === -1) {
-      if (this.pendingStartsWithBrace) { this.pendingStdoutChunks.push(decoded); this.pendingStdoutLen += decoded.length; return ''; }
-      const firstCh = this.firstNonWhitespaceCharCode(decoded);
-      if (firstCh === 123 || firstCh === -1) {
-        if (firstCh === 123) this.pendingStartsWithBrace = true;
-        this.pendingStdoutChunks.push(decoded);
-        this.pendingStdoutLen += decoded.length;
-        return '';
-      }
-      this._lastParsedEnvelope = null;
-      this.consumedEnvelopeIsLatest = false;
-      return this.drainPendingStdout() + decoded;
-    }
-    const outParts: string[] = [];
-    const clearLastEnvelope = (): void => { this._lastParsedEnvelope = null; this.consumedEnvelopeIsLatest = false; };
-    this.consumeCompletedEnvelopeLines(this.drainPendingStdout() + decoded.slice(0, chunkLastNl), clearLastEnvelope, outParts);
-    const trailing = decoded.slice(chunkLastNl + 1);
-    if (trailing.length > 0) {
-      const firstCh = this.firstNonWhitespaceCharCode(trailing);
-      if (firstCh === 123 || firstCh === -1) {
-        if (firstCh === 123) this.pendingStartsWithBrace = true;
-        this.pendingStdoutChunks.push(trailing);
-        this.pendingStdoutLen = trailing.length;
-      } else { clearLastEnvelope(); outParts.push(trailing); }
-    }
-    return outParts.join('');
-  }
-
-  private tryConsumeEnvelopeLine(line: string): boolean {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('{') || !trimmed.endsWith('}') || (!trimmed.includes('status') && !trimmed.includes('\\u'))) return false;
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (!isEnvelopeObject(parsed)) return false;
-      this._lastParsedEnvelope = parsed;
-      this.consumedEnvelopeIsLatest = true;
-      return true;
-    } catch (err: unknown) {
-      if (!(err instanceof SyntaxError)) console.error(`[agent-exec] envelope check error: ${err instanceof Error ? err.message : String(err)}`);
-      return false;
-    }
-  }
-
+  // [INVARIANT]: Limit precedence is `maxBuffer`, then `min(truncateOutputLength * 2, 100 MiB)` floored at `DEFAULT_MAX_BUFFER`, else file-stream/default cap.
   private enforceBufferLimits(): boolean {
     if (this.payload.maxBuffer !== undefined) {
-      const totalLen = this.streamManager.getBufferedLength(false) + this.pendingStdoutLen + this.streamManager.getBufferedLength(true);
+      const totalLen = this.streamManager.getBufferedLength(false) + this.envelopeStream.pendingLength + this.streamManager.getBufferedLength(true);
       if (totalLen > this.payload.maxBuffer) { this.aborted = true; this.onMaxBuffer(`Output exceeded maxBuffer of ${this.payload.maxBuffer} bytes.`); return false; }
       return true;
     }
     const maxTruncatedCombined = 100 * 1024 * 1024;
     if (this.payload.truncateOutputLength !== undefined && this.payload.truncateOutputLength > 0) {
       const limit = Math.max(DEFAULT_MAX_BUFFER, Math.min(this.payload.truncateOutputLength * 2, maxTruncatedCombined));
-      const totalLen = this.streamManager.getBufferedLength(false) + this.pendingStdoutLen + this.streamManager.getBufferedLength(true);
+      const totalLen = this.streamManager.getBufferedLength(false) + this.envelopeStream.pendingLength + this.streamManager.getBufferedLength(true);
       if (totalLen > limit) { this.aborted = true; this.onMaxBuffer(`Output exceeded maxBuffer of ${limit} bytes.`); return false; }
       return true;
     }
     const outMax = this.outStream !== undefined ? INFINITE_MAX_BUFFER : DEFAULT_MAX_BUFFER;
     const errMax = this.errStream !== undefined ? INFINITE_MAX_BUFFER : DEFAULT_MAX_BUFFER;
     const combinedMax = (this.outStream !== undefined || this.errStream !== undefined) ? (outMax + errMax) : DEFAULT_MAX_BUFFER;
-    const outLen = this.streamManager.getBufferedLength(false) + this.pendingStdoutLen;
+    const outLen = this.streamManager.getBufferedLength(false) + this.envelopeStream.pendingLength;
     const errLen = this.streamManager.getBufferedLength(true);
     const exceededLimit = outLen > outMax ? outMax : (errLen > errMax ? errMax : ((outLen + errLen) > combinedMax ? combinedMax : undefined));
     if (exceededLimit !== undefined) { this.aborted = true; this.onMaxBuffer(`Output exceeded maxBuffer of ${exceededLimit} bytes.`); return false; }
     return true;
   }
 
-  private firstNonWhitespaceCharCode(text: string): number {
-    for (let i = 0; i < text.length; i++) {
-      const code = text.charCodeAt(i);
-      if (code === 32 || (code >= 9 && code <= 13) || code === 0xfeff) continue;
-      if (code > 127) {
-        const trimmed = text.slice(i).trimStart();
-        return trimmed.length > 0 ? trimmed.charCodeAt(0) : -1;
-      }
-      return code;
-    }
-    return -1;
-  }
-
   private updateEnvelopeTail(decoded: string): void {
     this._stdoutTail = appendOutputTail(this._stdoutTail, decoded);
-    if (!this.payload.expectJsonEnvelope) return;
-    if (decoded.length >= 65536) {
-      this._envelopeTail = decoded.slice(-65536);
-    } else {
-      const nextEnv = this._envelopeTail + decoded;
-      this._envelopeTail = nextEnv.length > 131072 ? nextEnv.slice(-65536) : nextEnv;
-    }
+    this.envelopeStream.updateTail(decoded, Boolean(this.payload.expectJsonEnvelope));
   }
 
   private processData(isErr: boolean, data: Buffer): void {
@@ -396,6 +278,13 @@ export class IOController {
     }
     let decoded = rawDecoded;
     if (!isErr && this.payload.expectJsonEnvelope) decoded = this.processEnvelopeStreaming(rawDecoded);
+    if (decoded.length === 0) {
+      this.evaluatePromptStall();
+      if (this.aborted) return;
+      this.resetStallTimer();
+      if (rawDecoded.length > 0) this.enforceBufferLimits();
+      return;
+    }
     if (isErr) {
       this._stderrTail = appendOutputTail(this._stderrTail, decoded);
       this._tuiCheckedStderrTail = this._stderrTail;
@@ -445,6 +334,12 @@ export class IOController {
     if (this.child.stdout) {
       this.child.stdout.on('data', (data: Buffer) => this.processData(false, data));
       this.child.stdout.on('end', () => this.processEnd(false));
+      this.child.stdout.on('error', (err: NodeJS.ErrnoException) => {
+        if (err.code !== 'EPIPE' && err.code !== 'EOF' && err.code !== 'ECONNRESET') {
+          if (this.isJson) recordAgentIssue('IO_STREAM_ERROR', `stdout stream error: ${err.message}`, this.payload);
+          else logWarn(`stdout stream error: ${err.message}`);
+        }
+      });
     }
   }
 
@@ -452,6 +347,12 @@ export class IOController {
     if (this.child.stderr) {
       this.child.stderr.on('data', (data: Buffer) => this.processData(true, data));
       this.child.stderr.on('end', () => this.processEnd(true));
+      this.child.stderr.on('error', (err: NodeJS.ErrnoException) => {
+        if (err.code !== 'EPIPE' && err.code !== 'EOF' && err.code !== 'ECONNRESET') {
+          if (this.isJson) recordAgentIssue('IO_STREAM_ERROR', `stderr stream error: ${err.message}`, this.payload);
+          else logWarn(`stderr stream error: ${err.message}`);
+        }
+      });
     }
   }
 
@@ -466,7 +367,16 @@ export class IOController {
     this.clearAllTimers();
 
     if (this.child.stdout) {
-      if (this.pendingStdoutLen > 0) {
+      const trailingOut = this.stdoutDecoder.end();
+      if (trailingOut) {
+        const finalStr = this.finalizeStdout(trailingOut);
+        if (finalStr) {
+          this._stdoutTail = appendOutputTail(this._stdoutTail, finalStr);
+          const str = this.streamManager.processChunk(false, finalStr);
+          this.streamManager.addLength(false, str.length);
+          this.streamManager.writeData(false, str, this.payload.stdoutFile, this.payload.stderrFile);
+        }
+      } else if (this.envelopeStream.pendingLength > 0) {
         const finalStr = this.finalizeStdout('');
         if (finalStr) {
           this._stdoutTail = appendOutputTail(this._stdoutTail, finalStr);
@@ -479,6 +389,13 @@ export class IOController {
       if (str) { this.streamManager.addLength(false, str.length); this.streamManager.writeData(false, str, this.payload.stdoutFile, this.payload.stderrFile); }
     }
     if (this.child.stderr) {
+      const trailingErr = this.stderrDecoder.end();
+      if (trailingErr) {
+        this._stderrTail = appendOutputTail(this._stderrTail, trailingErr);
+        const str = this.streamManager.processChunk(true, trailingErr);
+        this.streamManager.addLength(true, str.length);
+        this.streamManager.writeData(true, str, this.payload.stdoutFile, this.payload.stderrFile);
+      }
       const str = this.streamManager.flushChunk(true);
       if (str) { this.streamManager.addLength(true, str.length); this.streamManager.writeData(true, str, this.payload.stdoutFile, this.payload.stderrFile); }
     }

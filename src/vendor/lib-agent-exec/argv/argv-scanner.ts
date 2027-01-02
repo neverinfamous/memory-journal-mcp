@@ -51,7 +51,7 @@ const EMPTY_SHORT_PREFIX_FLAGS: readonly string[] = [];
 /**
  * [INTENT]: Deterministically decompose a single-dash short option cluster (`-sSLo`, `-sSLonul`, `-Lf/mnt/c/x`)
  * without backtracking regexes. Returns `null` when `arg` is not a valid short option cluster or contains
- * disallowed boolean prefix characters when `allowedBoolChars` is provided.
+ * disallowed non-value characters when `allowedBoolChars` is provided.
  */
 export function parseShortOptionCluster(
   arg: string,
@@ -152,6 +152,7 @@ function canExpandSpaceBundledHead(head: string, spec: ToolArgvSpec): boolean {
   return cluster !== null && cluster.attachedValue === undefined;
 }
 
+// [INVARIANT]: wasQuoted forbids consuming outer argv slots; outerConsumed tracks total outer args (max 3) across expanded sub-tokens.
 function tryExpandSpaceBundledTokens(
   args: readonly string[],
   outerIdx: number,
@@ -216,6 +217,12 @@ function tryExpandSpaceBundledTokens(
       valueSource: tok.valueSource === 'next-arg' || extraConsumed > 0 ? 'space-bundled' : tok.valueSource,
     };
   });
+  if (consumedFromOuter !== outerConsumed) {
+    return {
+      tokens: mapped.map((item) => ('consumedCount' in item ? { ...item, consumedCount: consumedFromOuter } : item)),
+      outerConsumed: consumedFromOuter,
+    };
+  }
   return { tokens: mapped, outerConsumed: consumedFromOuter };
 }
 

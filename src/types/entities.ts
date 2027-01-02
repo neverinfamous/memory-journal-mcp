@@ -186,24 +186,76 @@ export interface Embedding {
 export interface ImportanceBreakdown {
     /** Significance type and impact contribution (weight: 0.30) */
     significance: number
-    /** Relationship count contribution (weight: 0.35) */
+    /** Directional, peer-trust-weighted relationship authority contribution (weight: 0.35) */
     relationships: number
-    /** Causal relationship contribution (weight: 0.20) */
+    /** Directional, peer-trust-weighted causal authority contribution (weight: 0.20) */
     causal: number
     /** Recency decay contribution (weight: 0.15) */
     recency: number
     /** Trust and anchor validity contribution (weight modifier) */
-    trustModifier?: number
+    trustModifier?: number | undefined
+    /** Recall feedback multiplier contribution rounded to 2 decimals in [0.85, 1.15] (1.0 neutral) */
+    feedbackModifier?: number | undefined
+    /** Supersession discount multiplier in [0.50, 1.00] (1.0 neutral) */
+    supersessionModifier?: number | undefined
+}
+
+/**
+ * Per-entry recall feedback state hydrated on `get_entry_by_id` and returned by `record_search_feedback`
+ */
+export interface EntryFeedbackDetail {
+    entryId?: number | undefined
+    usefulCount: number
+    notUsefulCount: number
+    netScore: number
+    multiplier: number
+    lastQueryId?: string | null | undefined
+    lastFeedbackAt?: string | undefined
+}
+
+/**
+ * Workspace/project/date-scoped recall feedback aggregate attached to `get_statistics`
+ */
+export interface FeedbackSummary {
+    ratedEntries: number
+    totalUseful: number
+    totalNotUseful: number
+    netPositiveEntries: number
+    netNegativeEntries: number
+}
+
+/**
+ * Input payload for `IDatabaseAdapter.recordEntryFeedback`
+ */
+export interface RecordEntryFeedbackInput {
+    entryIds: readonly number[]
+    useful?: boolean | undefined
+    reset?: boolean | undefined
+    workspaceId: string
+    projectNumber?: number | undefined
+    queryId?: string | undefined
+}
+
+/**
+ * Result payload returned by `IDatabaseAdapter.recordEntryFeedback`
+ */
+export interface RecordEntryFeedbackResult {
+    action: 'recorded' | 'reset'
+    recordedCount: number
+    resetCount: number
+    entries: EntryFeedbackDetail[]
 }
 
 /**
  * Importance calculation result with total score and component breakdown
  */
 export interface ImportanceResult {
-    /** Total importance score (0.0-1.0) */
+    /** Total importance score (0.0-2.07) */
     score: number
     /** Weighted component contributions */
     breakdown: ImportanceBreakdown
+    /** Optional hydrated recall feedback row (null when unrated) */
+    feedback?: EntryFeedbackDetail | null | undefined
 }
 
 /**
@@ -242,9 +294,7 @@ export interface CreateEntryInput {
     originPersonalId?: number | undefined
 }
 
-/**
- * Input for creating a team entry (extends standard entry with author)
- */
+/** Input for creating a team entry (typed alias extending `CreateEntryInput` for team handlers). */
 export interface CreateTeamEntryInput extends CreateEntryInput {
     author?: string | undefined
     workspaceId?: string | undefined
@@ -259,7 +309,7 @@ export const TAG_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
 /**
  * Common hallucinated tags -> canonical tags
  */
-export const TAG_ALIASES: Record<string, string> = createNullProtoRecord<string>({
+export const TAG_ALIASES = createNullProtoRecord<string>({
     'session_summary': 'session-summary',
     'team_session_summary': 'session-summary',
     'team-session-summary': 'session-summary',

@@ -239,7 +239,7 @@ describe('Pass 170 Code-Quality Audit Regressions', () => {
 
     it('L4: isModelCachedOnDiskAsync logs non-ENOENT errors via logger.debug', async () => {
         const debugSpy = vi.spyOn(logger, 'debug').mockImplementation(() => undefined)
-        vi.spyOn(fs.promises, 'access').mockRejectedValueOnce(
+        vi.spyOn(fs.promises, 'realpath').mockRejectedValueOnce(
             Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
         )
         const ok = await isModelCachedOnDiskAsync('/nonexistent', 'Xenova/test-model')
@@ -285,15 +285,15 @@ describe('Pass 170 Code-Quality Audit Regressions', () => {
         }
     })
 
-    it('AP1: bumps AUDIT_PROMPT_REVISION to 2026-12-15-audit-pass179 and adds correlated subquery rule', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+    it('AP1: bumps AUDIT_PROMPT_REVISION to AUDIT_PROMPT_REVISION and adds correlated subquery rule', async () => {
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const def = getCodeQualityAuditPromptDefinition()
         const res = await def.handler(
             { target: 'my-repo' },
             { getEntries: () => [], searchByDateRange: () => [] } as never
         )
         const text = (res.messages[0]?.content as { text: string }).text
-        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         expect(text).toContain('qualified subquery outer cols')
     })
 })

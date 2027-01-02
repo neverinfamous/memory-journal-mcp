@@ -1,8 +1,10 @@
 import { logger } from '../../utils/logger.js'
+import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { TRAFFIC_CACHE_TTL_MS } from './client.js'
 import type { GitHubClient } from './client.js'
 import type { RepoStats, TrafficData, TrafficReferrer, PopularPath } from '../../types/index.js'
 import {
+    clampPositiveLimit,
     isCachedPopularPathsOrNull,
     isCachedRepoStatsOrNull,
     isCachedTrafficDataOrNull,
@@ -42,11 +44,12 @@ export class InsightsManager {
                 'status' in error &&
                 (error.status === 403 || error.status === 404)
             ) {
+                // [SIDE-EFFECT] Negative-caches 403/404 responses (e.g., missing repository access or nonexistent repo) as null for TRAFFIC_CACHE_TTL_MS.
                 this.client.setCache(cacheKey, null)
             }
             logger.error('Failed to get repo stats', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
                 context: { owner, repo },
             })
             return null
@@ -93,11 +96,12 @@ export class InsightsManager {
                 'status' in error &&
                 (error.status === 403 || error.status === 404)
             ) {
+                // [SIDE-EFFECT] Negative-caches 403/404 responses (e.g., missing push/admin traffic permissions) as null for TRAFFIC_CACHE_TTL_MS.
                 this.client.setCache(cacheKey, null)
             }
             logger.error('Failed to get traffic data', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
                 context: { owner, repo },
             })
             return null
@@ -109,10 +113,12 @@ export class InsightsManager {
             return null
         }
 
+        if (Number.isFinite(limit) && limit <= 0) return []
+        const cappedLimit = clampPositiveLimit(limit, 5, 100)
         const cacheKey = `referrers:${owner}:${repo}`
         const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS)
         if (isCachedTrafficReferrersOrNull(cached)) {
-            return cached === null ? null : cached.slice(0, limit)
+            return cached === null ? null : cached.slice(0, cappedLimit)
         }
 
         try {
@@ -125,18 +131,19 @@ export class InsightsManager {
             }))
 
             this.client.setCache(cacheKey, result)
-            return result.slice(0, limit)
+            return result.slice(0, cappedLimit)
         } catch (error) {
             if (
                 error instanceof Error &&
                 'status' in error &&
                 (error.status === 403 || error.status === 404)
             ) {
+                // [SIDE-EFFECT] Negative-caches 403/404 responses (e.g., missing push/admin traffic permissions) as null for TRAFFIC_CACHE_TTL_MS.
                 this.client.setCache(cacheKey, null)
             }
             logger.error('Failed to get top referrers', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
                 context: { owner, repo },
             })
             return null
@@ -148,10 +155,12 @@ export class InsightsManager {
             return null
         }
 
+        if (Number.isFinite(limit) && limit <= 0) return []
+        const cappedLimit = clampPositiveLimit(limit, 5, 100)
         const cacheKey = `paths:${owner}:${repo}`
         const cached = this.client.getCachedWithTtl(cacheKey, TRAFFIC_CACHE_TTL_MS)
         if (isCachedPopularPathsOrNull(cached)) {
-            return cached === null ? null : cached.slice(0, limit)
+            return cached === null ? null : cached.slice(0, cappedLimit)
         }
 
         try {
@@ -165,18 +174,19 @@ export class InsightsManager {
             }))
 
             this.client.setCache(cacheKey, result)
-            return result.slice(0, limit)
+            return result.slice(0, cappedLimit)
         } catch (error) {
             if (
                 error instanceof Error &&
                 'status' in error &&
                 (error.status === 403 || error.status === 404)
             ) {
+                // [SIDE-EFFECT] Negative-caches 403/404 responses (e.g., missing push/admin traffic permissions) as null for TRAFFIC_CACHE_TTL_MS.
                 this.client.setCache(cacheKey, null)
             }
             logger.error('Failed to get popular paths', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
                 context: { owner, repo },
             })
             return null

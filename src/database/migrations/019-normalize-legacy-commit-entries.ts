@@ -7,7 +7,6 @@ import { logger } from '../../utils/logger.js'
  * [INTENT] Tag legacy commit narratives (`auto_context` session-commits + `Commit: <sha>` trailer)
  * with `commit-narrative` and canonicalize non-ENTRY_TYPES `entry_type` values.
  * [INVARIANT] Idempotent and shared by personal and team databases.
- * Dry-run counterpart: `planLegacyCommitNormalization` in `legacy-commit-normalization.ts`.
  */
 export const Migration019NormalizeLegacyCommitEntries: Migration = {
     version: 19,

@@ -8,13 +8,18 @@ import type { RegistryOpsConfig } from '../../../codemode/api/types.js'
 import { isFilterEffectivelyReadOnly, isToolVisibleForFilter } from '../../../filtering/tool-filter.js'
 import { ConfigManager } from '../../../utils/config-manager.js'
 import {
+    deepFreezeProjectRegistry,
     filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
     parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../../../utils/project-registry-guards.js'
-import { isRecord } from '../../../utils/type-guards.js'
-import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
+import { createNullProtoRecord, isRecord } from '../../../utils/type-guards.js'
+import { getRequestContext } from '../../../utils/request-context.js'
+import {
+    isEffectiveNetworkTransport,
+    resolveEffectiveProjectRegistry,
+} from '../../../utils/workspace-resolver.js'
 import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit-section.js'
 import {
     applyDefaultsChange,
@@ -36,10 +41,9 @@ import { getGitTools } from '../git.js'
 import { getBackupTools } from '../backup.js'
 import { getTeamTools } from '../team/index.js'
 
-// Singleton State & Caching
-
 let globalSandboxPool: ISandboxPool | null = null
 
+// [INVARIANT] Disposed WorkerSandboxPool singletons are recreated lazily rather than reused.
 export function getSandboxPool(): ISandboxPool {
     if (
         globalSandboxPool === null ||
@@ -155,17 +159,19 @@ function toProjectRegistryMap(
     raw: Record<string, unknown>,
     context: ToolContext
 ): Record<string, ProjectRegistryEntry> {
-    const rawMap: Record<string, ProjectRegistryEntry> = {}
+    const rawMap = createNullProtoRecord<ProjectRegistryEntry>()
     for (const [key, val] of Object.entries(raw)) {
         if (isForbiddenProjectKey(key)) continue
         if (!isRecord(val)) continue
         const auditProfile = parseAuditProfileArray(val['audit_profile'])
         const auditMatchers = parseAuditMatchersRecord(val['audit_matchers'])
+        const rawProjNum = val['project_number']
+        const rawId = val['id']
         const projNum =
-            typeof val['project_number'] === 'number'
-                ? val['project_number']
-                : typeof val['id'] === 'number'
-                  ? val['id']
+            typeof rawProjNum === 'number' && Number.isSafeInteger(rawProjNum) && rawProjNum > 0
+                ? rawProjNum
+                : typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId > 0
+                  ? rawId
                   : undefined
         const entry: ProjectRegistryEntry = {
             path: typeof val['path'] === 'string' ? val['path'] : '',
@@ -173,29 +179,33 @@ function toProjectRegistryMap(
             ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
             ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
         }
-        rawMap[key] = Object.freeze(entry)
+        rawMap[key] = entry
     }
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     const filtered =
         filterRegistryForNetworkTransport(
             rawMap,
-            context.config?.runtime?.networkTransport === true,
-            context.config?.allowedIoRoots
+            isNetwork,
+            isNetwork ? (context.config?.allowedIoRoots ?? []) : undefined
         ) ?? rawMap
-    return Object.freeze(filtered)
+    return deepFreezeProjectRegistry(filtered)
 }
 
 function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
     const cfgMgr = context.config?.runtime?.configManager
-    const isNetwork = context.config?.runtime?.networkTransport === true
     return {
         getConfigFilePath: (): string | undefined =>
             cfgMgr instanceof ConfigManager ? cfgMgr.getConfigFilePath() : undefined,
         ...(context.config?.allowedIoRoots !== undefined
             ? { allowedIoRoots: context.config.allowedIoRoots }
             : {}),
-        networkTransport: isNetwork,
+        get networkTransport(): boolean {
+            return isEffectiveNetworkTransport(context.config?.runtime)
+        },
         findHiddenNetworkConflict: (name, projectNumber): string | undefined => {
-            if (!isNetwork || !(cfgMgr instanceof ConfigManager)) return undefined
+            if (!isEffectiveNetworkTransport(context.config?.runtime) || !(cfgMgr instanceof ConfigManager)) {
+                return undefined
+            }
             const conflict = cfgMgr.findHiddenNetworkScopeConflict(name, projectNumber)
             if (conflict === undefined) return undefined
             return conflict.kind === 'workspace_id'
@@ -230,6 +240,56 @@ function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
     }
 }
 
+function createCodemodeBundle(
+    sessionContext: ToolContext,
+    context: ToolContext,
+    readonlyRequested: boolean | undefined,
+    fullAccess: boolean,
+    healingEnabled: boolean,
+    rawFilter: string | undefined
+): CachedCodemodeBundle {
+    const filterConfig = context.config?.filterConfig
+    const filtered = buildFilteredTools(sessionContext, context, readonlyRequested)
+    const contextualDispatcher = createContextualSecureDispatcher(filtered.tools)
+    // [INVARIANT] Cached bundles are reused across invocations via cachedCodemodeBundles; registry and progress callbacks must read getCodemodeInvocationState() lazily per call to avoid freezing or leaking stale request state.
+    const journalApi = createJournalApi(
+        filtered.tools,
+        contextualDispatcher,
+        () => {
+            const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
+            return resolveEffectiveProjectRegistry(
+                getCodemodeInvocationState()?.projectRegistry ?? context.config?.projectRegistry,
+                context.config?.runtime,
+                isNetwork ? (context.config?.allowedIoRoots ?? []) : context.config?.allowedIoRoots
+            )
+        },
+        buildRegistryOpsConfig(context),
+        healingEnabled
+    )
+    const apiBindings = journalApi.createSandboxBindings(
+        () => getCodemodeInvocationState()?.sessionContext.progress
+    )
+    // [INTENT] Readonly sandboxes populate schemas from allEnabledTools so api-proxy-trap.ts distinguishes readonly-blocked tools from unknown methods.
+    const schemas = filtered.isSandboxReadonly
+        ? getCachedSandboxSchemas(filtered.allEnabledTools, healingEnabled)
+        : journalApi.createSandboxSchemas()
+
+    return {
+        tools: filtered.tools,
+        allEnabledTools: filtered.allEnabledTools,
+        isSandboxReadonly: filtered.isSandboxReadonly,
+        journalApi,
+        apiBindings,
+        schemas,
+        contextConfig: context.config,
+        filterConfig,
+        enabledTools: filterConfig?.enabledTools,
+        rawFilter,
+        fullAccess,
+        healingEnabled,
+    }
+}
+
 /**
  * Retrieve or build a memoized JournalApi, sandbox bindings, and schema map per
  * session context and active filter/readonly configuration so WorkerSandbox RPC
@@ -247,7 +307,7 @@ export function getOrCreateCodemodeBundle(
             ? isFilterEffectivelyReadOnly(filterConfig)
             : false
     const isSandboxReadonly = Boolean(readonlyRequested) || isGlobalReadonly
-    const healingEnabled = context.config?.agentHealing !== false
+    const healingEnabled = context.config?.agentHealing !== false && getRequestContext()?.agentHealing !== false
     const rawFilter = filterConfig?.raw
     const key = `${fullAccess ? '1' : '0'}:${isSandboxReadonly ? '1' : '0'}:${healingEnabled ? '1' : '0'}:${rawFilter ?? ''}`
 
@@ -272,41 +332,14 @@ export function getOrCreateCodemodeBundle(
         }
     }
 
-    const filtered = buildFilteredTools(sessionContext, context, readonlyRequested)
-    const contextualDispatcher = createContextualSecureDispatcher(filtered.tools)
-    const journalApi = createJournalApi(
-        filtered.tools,
-        contextualDispatcher,
-        () =>
-            resolveEffectiveProjectRegistry(
-                getCodemodeInvocationState()?.projectRegistry ?? context.config?.projectRegistry,
-                context.config?.runtime,
-                context.config?.allowedIoRoots
-            ),
-        buildRegistryOpsConfig(context),
-        healingEnabled
-    )
-    const apiBindings = journalApi.createSandboxBindings(
-        () => getCodemodeInvocationState()?.sessionContext.progress
-    )
-    const schemas = filtered.isSandboxReadonly
-        ? getCachedSandboxSchemas(filtered.allEnabledTools, healingEnabled)
-        : journalApi.createSandboxSchemas()
-
-    const bundle: CachedCodemodeBundle = {
-        tools: filtered.tools,
-        allEnabledTools: filtered.allEnabledTools,
-        isSandboxReadonly: filtered.isSandboxReadonly,
-        journalApi,
-        apiBindings,
-        schemas,
-        contextConfig: context.config,
-        filterConfig,
-        enabledTools: filterConfig?.enabledTools,
-        rawFilter,
+    const bundle = createCodemodeBundle(
+        sessionContext,
+        context,
+        readonlyRequested,
         fullAccess,
         healingEnabled,
-    }
+        rawFilter
+    )
     byConfig.delete(key)
     if (byConfig.size >= MAX_CODEMODE_BUNDLE_ENTRIES) {
         const oldestKey = byConfig.keys().next().value

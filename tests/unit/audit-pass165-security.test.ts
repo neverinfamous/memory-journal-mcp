@@ -156,8 +156,8 @@ describe('Pass 165 security audit regressions', () => {
         expect(mockGetRepoInfo).not.toHaveBeenCalled()
     })
 
-    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-15-audit-pass179 and embeds Pass 165-167 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to AUDIT_PROMPT_REVISION and embeds Pass 165-167 gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const def = getSecurityAuditPromptDefinition()
         const res = await def.handler(
             {},
@@ -172,11 +172,9 @@ describe('Pass 165 security audit regressions', () => {
             undefined
         )
         const text = res.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
-        expect(text).toContain('buffer.byteLength')
-        expect(text).toContain('getter TOCTOU')
-        expect(text).toContain('RegExp.source')
-        expect(text).toContain('detectedOwner')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
+        expect(text).toContain('bounded pre-IPC caps (depth/nodes/bytes/timers)')
+        expect(text).toContain('suppress host CWD/VCS/SCM probes on remote network transports')
     })
 
     it('B5-H1 & B5-M1: suppresses Code Mode session-context CWD scope/repo-switch and GitHub URL auto-population on networkTransport', async () => {

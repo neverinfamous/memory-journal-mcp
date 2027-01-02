@@ -3,12 +3,14 @@
  */
 
 import type { ToolContext, ToolDefinition } from '../../../types/index.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import {
     parseCanonicalMoveEntryId,
     verifyBatchWildcardMoveProjects,
     type BatchScopeHelpersContext,
 } from './dispatch-batch-scope.js'
 
+// [BOUNDARY] Enforces source-project ownership on wildcard/default cross-workspace moves; deferred via `buildPostRbacSideEffects` until after team RBAC.
 export function verifyWildcardUpdateSourceProject(
     tool: ToolDefinition,
     paramsObj: Record<string, unknown>,
@@ -46,13 +48,17 @@ export function verifyWildcardUpdateSourceProject(
     }
     const sourceEntry = sessionContext.db.getEntryById(parsedEntryId, '*')
     if (sourceEntry !== null && sourceEntry !== undefined && sourceEntry.projectNumber !== projectId) {
+        const healing =
+            sessionContext.config?.agentHealing !== false &&
+            getRequestContext()?.agentHealing !== false
+        const prefix = healing ? '🛠️ AUTONOMOUS HEALING: ' : ''
         return {
             success: false,
             error: `Entry ${String(parsedEntryId)} not found`,
             code: 'RESOURCE_NOT_FOUND',
             category: 'resource',
             suggestion:
-                "🛠️ AUTONOMOUS HEALING: Cross-workspace moves from another project are blocked when mj_execute_code pins a different top-level project_number. Re-run mj_execute_code scoped to the source entry's concrete workspace_id and project_number (or pass direct update_entry) and call mj.admin.updateEntry({ entry_id, workspace_id: '*', target_workspace_id }) without inner project_number.",
+                `${prefix}Cross-workspace moves from another project are blocked when mj_execute_code pins a different top-level project_number. Re-run mj_execute_code scoped to the source entry's concrete workspace_id and project_number (or pass direct update_entry) and call mj.admin.updateEntry({ entry_id, workspace_id: '*', target_workspace_id }) without inner project_number.`,
             recoverable: true,
         }
     }

@@ -42,6 +42,7 @@ function executeTeamGetStatistics(
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
     const alignedProject =
         resolveTeamProjectNumber(context, wsId, project_number, workspace_id) ?? undefined
+    // [BOUNDARY] Enforce project_number isolation whenever workspace_id is '*' or a registry is active to prevent cross-tenant stats reads.
     if ((wsId === '*' || hasActiveRegistry) && alignedProject === undefined) {
         return missingTeamProjectNumberError(
             'Missing project_number. Cross-tenant statistics without project_number are not allowed.'
@@ -67,7 +68,14 @@ function executeTeamGetStatistics(
         ...stats,
         authors,
         ...(authorStatsError !== undefined
-            ? { warning: `Author statistics failed: ${authorStatsError}` }
+            ? {
+                  error: authorStatsError,
+                  code: 'DATABASE_ERROR',
+                  category: 'database',
+                  suggestion: 'Verify the team database schema is initialized and retry.',
+                  recoverable: true,
+                  warning: `Author statistics failed: ${authorStatsError}`,
+              }
             : {}),
     }
 }
@@ -91,6 +99,7 @@ function executeTeamGetCrossProjectInsights(
     const alignedProject =
         resolveTeamProjectNumber(context, wsId, input.project_number, input.workspace_id) ??
         undefined
+    // [BOUNDARY] Enforce project_number isolation whenever workspace_id is '*' or a registry is active to prevent cross-tenant cross-project insight reads.
     if ((wsId === '*' || hasActiveRegistry) && alignedProject === undefined) {
         return missingTeamProjectNumberError(
             'Missing project_number. Cross-tenant cross-project insights without project_number are not allowed.'
@@ -121,12 +130,12 @@ function executeTeamGetCrossProjectInsights(
 
     const limitedProjects = insights.projects.slice(0, input.limit)
     const limitedInactive = insights.inactiveProjects.slice(0, input.limit)
-    const totalEntries = limitedProjects.reduce(
+    const totalEntries = insights.projects.reduce(
         (sum: number, p: Record<string, unknown>) =>
             sum + (typeof p['entry_count'] === 'number' ? p['entry_count'] : 0),
         0
     )
-    const distribution = limitedProjects.slice(0, 5).map((p: Record<string, unknown>) => {
+    const distribution = insights.projects.slice(0, 5).map((p) => {
         const entryCount = typeof p['entry_count'] === 'number' ? p['entry_count'] : 0
         return {
             project_number: typeof p['project_number'] === 'number' ? p['project_number'] : 0,
@@ -136,8 +145,12 @@ function executeTeamGetCrossProjectInsights(
 
     return {
         success: true,
-        project_count: limitedProjects.length,
+        project_count: insights.projects.length,
         total_entries: totalEntries,
+        ...(limitedProjects.length < insights.projects.length ||
+        limitedInactive.length < insights.inactiveProjects.length
+            ? { truncated: true }
+            : {}),
         projects: limitedProjects,
         inactive_projects: limitedInactive,
         inactiveThresholdDays: INACTIVE_THRESHOLD_DAYS,

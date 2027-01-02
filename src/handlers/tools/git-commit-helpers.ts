@@ -1,4 +1,6 @@
 import { ValidationError } from '../../types/errors.js'
+import { isEffectiveNetworkTransport } from '../../utils/workspace-resolver.js'
+import { createSanitizedGitSpawn, parseNameStatusTokens } from './audit-trust-git-helpers.js'
 import {
     fenceNonCanonicalRefOrKey,
     isAlreadyFencedUntrustedContent,
@@ -51,7 +53,9 @@ function ensureBlockFenced(value: string): string {
 function parseNumericMeta(value: unknown, fallback: number): number {
     if (typeof value === 'number') return Number.isFinite(value) ? value : fallback
     if (typeof value === 'string') {
-        const parsed = parseFloat(value)
+        const trimmed = value.trim()
+        if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) return fallback
+        const parsed = Number(trimmed)
         return Number.isFinite(parsed) ? parsed : fallback
     }
     return fallback
@@ -139,11 +143,14 @@ function applyCommitFilterSort(commits: CommitEntry[], input: FetchCommitsInput)
     return processed
 }
 
-function mapGitExecError(err: unknown, cwd: string): never {
+function mapGitExecError(err: unknown, cwd: string, networkTransport?: boolean): never {
     const msg = err instanceof Error ? err.message : String(err)
     if (/not a git repository/i.test(msg)) {
+        const isNetwork = networkTransport ?? isEffectiveNetworkTransport(undefined)
         throw new ValidationError(
-            `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
+            isNetwork
+                ? 'Git command failed because the configured repository path is not a valid git repository. Pass a registered repo or project_number.'
+                : `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
         )
     }
     if (
@@ -159,13 +166,16 @@ function mapGitExecError(err: unknown, cwd: string): never {
 /** Stream and parse git log records with semantic filters (returns raw structs for analytics). */
 export async function fetchCommits(
     input: FetchCommitsInput,
-    cwd: string
+    cwd: string,
+    ceilingDir?: string,
+    networkTransport?: boolean
 ): Promise<CommitEntry[]> {
     const needsPostProcessing =
         input.sortBy === 'impact' ||
         input.techDebtAudit === true ||
         input.scope !== undefined
     const maxCount = input.maxCount ?? 50
+    // [INVARIANT] Semantic post-filters (`sortBy: 'impact'`, `techDebtAudit`, `scope`) scan only the newest `Math.max(500, maxCount)` commits.
     const fetchLimit = needsPostProcessing ? Math.max(500, maxCount) : maxCount
     const useInlineNumstat = input.summary !== true
     const cliArgs: CliArgs = {
@@ -183,6 +193,7 @@ export async function fetchCommits(
         throw new ValidationError('Invalid regular expression in query parameter')
     }
     const gitArgs = [
+        '--no-optional-locks',
         'log',
         ...(useInlineNumstat ? ['--raw', '--numstat'] : ['--name-status']),
         '-z',
@@ -191,13 +202,21 @@ export async function fetchCommits(
     ]
 
     const batch: RawCommitBatchItem[] = []
+    const sanitizedSpawn = createSanitizedGitSpawn(ceilingDir)
     try {
-        for await (const record of streamGitRecords(gitArgs, cwd)) {
+        for await (const record of streamGitRecords(
+            gitArgs,
+            cwd,
+            undefined,
+            undefined,
+            RECORD_SEPARATOR,
+            sanitizedSpawn
+        )) {
             const parsed = parseGitRecord(record, cliArgs, useInlineNumstat)
             if (parsed) batch.push(parsed)
         }
     } catch (err) {
-        mapGitExecError(err, cwd)
+        mapGitExecError(err, cwd, networkTransport)
     }
 
     const canPreFilter =
@@ -213,52 +232,15 @@ export async function fetchCommits(
     return applyCommitFilterSort(commits, input).slice(0, maxCount)
 }
 
-const MAX_PREFETCH_FILES_PER_COMMIT = 500
-const RENAME_OR_COPY_STATUS_RE = /^[RC]\d*$/
-
-function parsePrefetchFileTokens(filesBlock: string): {
-    files: { file: string; oldFile?: string | undefined }[]
-    isFilesTruncated: boolean
-} {
-    const files: { file: string; oldFile?: string | undefined }[] = []
-    let isFilesTruncated = false
-    let idx = 0
-    while (idx < filesBlock.length) {
-        const nulIdx = filesBlock.indexOf('\0', idx)
-        const end = nulIdx === -1 ? filesBlock.length : nulIdx
-        const status = filesBlock.slice(idx, end).trim()
-        idx = nulIdx === -1 ? filesBlock.length : nulIdx + 1
-        if (status === '') continue
-        let oldFile: string | undefined
-        if (RENAME_OR_COPY_STATUS_RE.test(status)) {
-            if (idx >= filesBlock.length) break
-            const oldNul = filesBlock.indexOf('\0', idx)
-            const oldEnd = oldNul === -1 ? filesBlock.length : oldNul
-            oldFile = filesBlock.slice(idx, oldEnd)
-            idx = oldNul === -1 ? filesBlock.length : oldNul + 1
-        }
-        if (idx >= filesBlock.length) break
-        const fileNul = filesBlock.indexOf('\0', idx)
-        const fileEnd = fileNul === -1 ? filesBlock.length : fileNul
-        const file = filesBlock.slice(idx, fileEnd)
-        idx = fileNul === -1 ? filesBlock.length : fileNul + 1
-        if (file === '') continue
-        if (files.length >= MAX_PREFETCH_FILES_PER_COMMIT) {
-            isFilesTruncated = true
-            break
-        }
-        files.push(oldFile !== undefined && oldFile !== '' ? { file, oldFile } : { file })
-    }
-    return { files, isFilesTruncated }
-}
-
-/** Lightweight git log prefetch returning only committer date and changed/renamed paths (`--name-status -z`). */
+/** Lightweight git log prefetch returning committer date, changed/renamed paths (`--name-status -z`), truncation status, and non-semantic subject classification. */
 export async function prefetchCommitFilesSince(
     since: string,
     cwd: string,
-    maxCount = 500
+    maxCount = 500,
+    ceilingDir?: string
 ): Promise<PrefetchedCommitFiles[]> {
     const gitArgs = [
+        '--no-optional-locks',
         'log',
         '-M',
         '--no-merges',
@@ -271,7 +253,15 @@ export async function prefetchCommitFilesSince(
         'HEAD',
     ]
     const commits: PrefetchedCommitFiles[] = []
-    for await (const record of streamGitRecords(gitArgs, cwd)) {
+    const sanitizedSpawn = createSanitizedGitSpawn(ceilingDir)
+    for await (const record of streamGitRecords(
+        gitArgs,
+        cwd,
+        undefined,
+        undefined,
+        RECORD_SEPARATOR,
+        sanitizedSpawn
+    )) {
         const nlIdx = record.indexOf('\n')
         const header = (nlIdx === -1 ? record : record.slice(0, nlIdx)).replaceAll('\0', '')
         const sepIdx = header.indexOf(FIELD_SEPARATOR)
@@ -289,7 +279,7 @@ export async function prefetchCommitFilesSince(
             })
             continue
         }
-        const { files, isFilesTruncated } = parsePrefetchFileTokens(record.slice(nlIdx + 1))
+        const { files, isFilesTruncated } = parseNameStatusTokens(record.slice(nlIdx + 1))
         commits.push({
             date,
             files,
@@ -310,16 +300,18 @@ const NO_TAG_FALLBACK_MAX_COMMITS = 100
 /** Collect commits since the latest reachable git tag. */
 export async function getUnreleasedChangelog(
     cwd: string,
-    options?: { maxCount?: number; summary?: boolean }
+    options?: { maxCount?: number; summary?: boolean },
+    ceilingDir?: string,
+    networkTransport?: boolean
 ): Promise<{ latestTag: string | null; commits: CommitEntry[]; truncated: boolean }> {
-    const latestTag = await readLatestGitTag(cwd)
+    const latestTag = await readLatestGitTag(cwd, ceilingDir, networkTransport)
     const summaryOpt = options?.summary === true ? { summary: true } : {}
     if (latestTag === null) {
         const fallbackCap =
             options?.maxCount !== undefined
                 ? Math.min(Math.max(1, options.maxCount), UNRELEASED_MAX_COMMITS)
                 : NO_TAG_FALLBACK_MAX_COMMITS
-        const commits = await fetchCommits({ maxCount: fallbackCap + 1, ...summaryOpt }, cwd)
+        const commits = await fetchCommits({ maxCount: fallbackCap + 1, ...summaryOpt }, cwd, ceilingDir, networkTransport)
         return {
             latestTag: null,
             commits: commits.slice(0, fallbackCap),
@@ -332,7 +324,9 @@ export async function getUnreleasedChangelog(
             : DEFAULT_UNRELEASED_MAX_COMMITS
     const commits = await fetchCommits(
         { ref: `${latestTag}..HEAD`, maxCount: effectiveMax + 1, ...summaryOpt },
-        cwd
+        cwd,
+        ceilingDir,
+        networkTransport
     )
     return {
         latestTag,
@@ -415,6 +409,11 @@ export function fenceCommitEntry(c: CommitEntry): CommitEntry {
     if (c.type !== undefined) {
         next.type = fenceNonCanonicalRefOrKey(c.type)
     }
+    if (c.validationErrors !== undefined) {
+        next.validationErrors = c.validationErrors.map((e) =>
+            ensureInlineFenced(typeof e === 'string' ? e : JSON.stringify(e))
+        )
+    }
     return next
 }
 
@@ -426,14 +425,15 @@ export function fenceCommitEntries(commits: CommitEntry[]): CommitEntry[] {
 /** Capture and fence uncommitted working-tree status and diffstat for a repository path. */
 export async function fetchUncommittedWorkingTree(
     cwd: string,
-    pathFilter?: string
+    pathFilter?: string,
+    networkTransport?: boolean
 ): Promise<CommitEntry> {
     try {
         return fenceCommitEntry(
             await getUncommittedStateAsync(pathFilter !== undefined ? { path: pathFilter } : {}, cwd)
         )
     } catch (err) {
-        mapGitExecError(err, cwd)
+        mapGitExecError(err, cwd, networkTransport)
     }
 }
 

@@ -11,8 +11,12 @@ import {
     getCallerIdentity,
 } from '../../handlers/tools/team/rbac.js'
 import { assertSafeDirectoryPath, assertSafeFilePath } from '../../utils/security-utils.js'
-import { getErrnoCode } from '../../utils/type-guards.js'
-import { assertSyntacticallySafeCliPath } from './cli-input-reader.js'
+import { getErrnoCode, PROTOTYPE_POLLUTION_KEYS } from '../../utils/type-guards.js'
+import { assertRawCliPathBounds, assertSyntacticallySafeCliPath } from './cli-input-reader.js'
+import {
+    MAX_WORKSPACE_ID_LENGTH,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from '../../utils/workspace-registry-match.js'
 import {
     findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
@@ -32,7 +36,7 @@ export function enforceCliTeamRbac(
 }
 
 /**
- * Enforce Team RBAC on `--team` CLI read commands (`search`, `session`, `analytics`, `visualize`).
+ * [BOUNDARY] Enforce Team RBAC on `--team` CLI read commands (`search`, `session`, `analytics`, `visualize`).
  * Rejects unresolved `projectNumber` on non-wildcard workspaces unconditionally, and rejects wildcard `'*'` without `projectNumber` unless the caller holds `'admin'` team RBAC role.
  */
 export function enforceCliTeamReadScope(
@@ -60,6 +64,31 @@ export function enforceCliTeamReadScope(
 }
 
 /**
+ * Validate a raw CLI workspace flag before `.trim()` so leading/trailing control chars,
+ * overlong identifiers, blank strings, and prototype-pollution keys fail closed.
+ */
+export function assertValidRawCliWorkspaceFlag(
+    raw: string | undefined,
+    flagName = '--workspace'
+): void {
+    if (raw === undefined) return
+    if (raw.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(raw)) {
+        throw new ValidationError(
+            `Invalid ${flagName}: exceeds maximum length or contains forbidden control characters.`
+        )
+    }
+    const trimmed = raw.trim()
+    if (trimmed === '') {
+        throw new ValidationError(
+            `Invalid ${flagName} '': expected a non-empty workspace identifier.`
+        )
+    }
+    if (PROTOTYPE_POLLUTION_KEYS.has(trimmed)) {
+        throw new ValidationError(`Invalid ${flagName}: forbidden workspace identifier.`)
+    }
+}
+
+/**
  * Resolve CLI read query scope and enforce Team RBAC + wildcard guards when `--team` is active.
  */
 export function resolveCliReadScope(
@@ -67,9 +96,7 @@ export function resolveCliReadScope(
     serverOptions: ServerOptions,
     options: { workspace?: string | undefined; defaultProject?: number | undefined; team?: boolean | undefined }
 ): { workspaceId: string; projectNumber?: number } {
-    if (options.workspace?.trim() === '') {
-        throw new ValidationError("Invalid --workspace '': expected a non-empty workspace identifier.")
-    }
+    assertValidRawCliWorkspaceFlag(options.workspace)
     const trimmedWs = options.workspace?.trim()
     const scope = resolveCliQueryScope(
         trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined,
@@ -99,7 +126,9 @@ export function resolveCliReadScope(
     return scope
 }
 
-/** Walk `dirPath` and every existing ancestor upward, rejecting any symlink. */
+const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
+
+/** Walk `dirPath` and every existing ancestor upward, rejecting any symlink (exempting macOS `/var`, `/tmp`, `/etc`). */
 export async function assertNonSymlinkCliAncestors(dirPath: string): Promise<void> {
     const ancestors: string[] = []
     let current = path.resolve(dirPath)
@@ -109,9 +138,12 @@ export async function assertNonSymlinkCliAncestors(dirPath: string): Promise<voi
         if (parent === current) break
         current = parent
     }
-    await ancestors.reduce<Promise<void>>(async (prev, ancestor) => {
-        await prev
+    for (const ancestor of ancestors) {
+        if (process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(ancestor)) {
+            continue
+        }
         try {
+            // eslint-disable-next-line no-await-in-loop -- sequential upward ancestor check for fail-fast symlink rejection
             const stats = await fsPromises.lstat(ancestor)
             if (stats.isSymbolicLink()) {
                 throw new Error(`Symlinks are forbidden for CLI directory paths: ${ancestor}`)
@@ -121,33 +153,44 @@ export async function assertNonSymlinkCliAncestors(dirPath: string): Promise<voi
                 throw err
             }
         }
-    }, Promise.resolve())
+    }
 }
 
-/** Validate a CLI directory flag against null bytes, ancestor symlinks, and path traversal. */
-export async function assertSafeCliDir(dir: string | undefined, label: string): Promise<string> {
-    if (dir === undefined || dir.trim() === '') {
+/**
+ * Validate a CLI directory flag against null bytes, ancestor symlinks, path traversal,
+ * and `configuredAllowedRoots` containment (falling back to `[resolvedDir]` when unset or empty).
+ */
+export async function assertSafeCliDir(
+    dir: string | undefined,
+    label: string,
+    configuredAllowedRoots?: readonly string[]
+): Promise<string> {
+    if (dir === undefined) {
         throw new Error(`--dir is required for ${label}`)
     }
-    if (dir.includes('\0')) {
-        throw new Error('Invalid directory path: null bytes are not allowed')
-    }
+    assertRawCliPathBounds(dir, '--dir', 'Invalid directory path: null bytes are not allowed')
     const trimmed = dir.trim()
+    if (trimmed === '') {
+        throw new Error(`--dir is required for ${label}`)
+    }
     assertSyntacticallySafeCliPath(trimmed, '--dir')
     const resolvedDir = path.resolve(trimmed)
     await assertNonSymlinkCliAncestors(resolvedDir)
-    assertSafeDirectoryPath(resolvedDir, [resolvedDir])
+    const allowedRoots =
+        configuredAllowedRoots !== undefined && configuredAllowedRoots.length > 0
+            ? [...configuredAllowedRoots]
+            : [resolvedDir]
+    assertSafeDirectoryPath(resolvedDir, allowedRoots)
     return resolvedDir
 }
 
 /** Validate a CLI output file path against empty strings, null bytes, ancestor symlinks, and file symlinks. */
 export async function assertSafeCliOutputFile(
     rawPath: string,
-    flagName: string
+    flagName: string,
+    configuredAllowedRoots?: readonly string[]
 ): Promise<string> {
-    if (rawPath.includes('\0')) {
-        throw new Error('Invalid destination path: null bytes are not allowed')
-    }
+    assertRawCliPathBounds(rawPath, flagName, 'Invalid destination path: null bytes are not allowed')
     const trimmed = rawPath.trim()
     if (trimmed === '') {
         throw new Error(`${flagName} path cannot be empty`)
@@ -156,17 +199,22 @@ export async function assertSafeCliOutputFile(
     const resolvedPath = path.resolve(trimmed)
     const destDir = path.dirname(resolvedPath)
     await assertNonSymlinkCliAncestors(destDir)
-    assertSafeFilePath(resolvedPath, [destDir])
+    const allowedRoots =
+        configuredAllowedRoots !== undefined && configuredAllowedRoots.length > 0
+            ? [...configuredAllowedRoots]
+            : [destDir]
+    assertSafeFilePath(resolvedPath, allowedRoots)
     return resolvedPath
 }
 
-/** Validate, atomically write to a `0o600` temp file (`O_EXCL`), and rename onto `safePath`. */
+/** [SIDE-EFFECT] Validate, atomically write to a `0o600` temp file (`O_EXCL`), refuse symlink/non-regular overwrites, rename onto `safePath`, and best-effort unlink temp on failure. */
 export async function writeSafeCliOutputFile(
     rawPath: string,
     flagName: string,
-    content: string
+    content: string,
+    configuredAllowedRoots?: readonly string[]
 ): Promise<string> {
-    const safePath = await assertSafeCliOutputFile(rawPath, flagName)
+    const safePath = await assertSafeCliOutputFile(rawPath, flagName, configuredAllowedRoots)
     await fsPromises.mkdir(path.dirname(safePath), { recursive: true, mode: 0o700 })
     try {
         const existing = await fsPromises.lstat(safePath)

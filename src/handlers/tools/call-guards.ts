@@ -1,5 +1,5 @@
 /**
- * Tool Dispatch Pre/Post Guard Helpers
+ * Tool Dispatch Pre-Guard & Context Helpers
  */
 
 import type { ToolDefinition, ToolHandlerConfig } from '../../types/index.js'
@@ -23,7 +23,10 @@ import {
     ALREADY_HEALED_ARGS,
     PRE_CHECKED_TOOL_ARGS,
 } from '../../server/mcp-server/tool-registration/healed-args-marker.js'
-import { resolvePromptOrResourceAccessTargets } from '../../server/mcp-server/tool-registration/call-interceptor-helpers.js'
+import {
+    findMatchingPromptDefinition,
+    resolvePromptOrResourceAccessTargets,
+} from '../../server/mcp-server/tool-registration/call-interceptor-helpers.js'
 import {
     canReuseInputBoundsMark,
     exceedsMaxToolInputElements,
@@ -40,17 +43,18 @@ import { isRecord } from '../../utils/type-guards.js'
 import type { ProgressContext } from '../../utils/progress-utils.js'
 import { getRequestContext, requestContextStorage } from '../../utils/request-context.js'
 import {
-    isNetworkTransportRuntime,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 
+/** [BOUNDARY] Propagates progress, one-way `agentHealing: false`, and a `hasProjectRegistry: true` tombstone (even when `effectiveReg` is undefined under network transport) so downstream ALS consumers cannot fall back to unsuppressed config. */
 export function runWithProgressContext(
     runTool: () => Promise<unknown>,
     config: ToolHandlerConfig,
     progress?: ProgressContext
 ): Promise<unknown> {
     const existing = getRequestContext()
-    const isNetwork = isNetworkTransportRuntime(config.runtime)
+    const isNetwork = isEffectiveNetworkTransport(config.runtime)
     const effectiveReg = resolveEffectiveProjectRegistry(
         config.projectRegistry,
         config.runtime,
@@ -88,6 +92,10 @@ function isEffectiveHealingEnabled(config?: ToolHandlerConfig): boolean {
     return config?.agentHealing !== false && getRequestContext()?.agentHealing !== false
 }
 
+/**
+ * [BOUNDARY] Prompt-dispatch tools bypass `applyArgInterceptions` so prompt args are preserved.
+ * [INVARIANT] Active project registry state is bracketed in `try/finally` to prevent cross-call leakage.
+ */
 export function applyToolHealingArgs(
     name: string,
     args: Record<string, unknown>,
@@ -101,7 +109,7 @@ export function applyToolHealingArgs(
         return { args }
     }
     const preValidatedMax = getValidatedToolInputMax(args)
-    const isNetwork = isNetworkTransportRuntime(config?.runtime)
+    const isNetwork = isEffectiveNetworkTransport(config?.runtime)
     const effectiveReg = resolveEffectiveProjectRegistry(
         config?.projectRegistry,
         config?.runtime,
@@ -273,11 +281,15 @@ export function enforcePreHealingToolGuards(
             return { blocked: false }
         }
     }
+    const guardPrompts = getCachedGuardPromptDefs()
+    const matchingPrompt = isPromptDispatchToolName(name)
+        ? findMatchingPromptDefinition(name, guardPrompts)
+        : undefined
     const accessTargets = resolvePromptOrResourceAccessTargets(
         name,
         args ?? {},
-        undefined,
-        getCachedGuardPromptDefs(),
+        matchingPrompt,
+        guardPrompts,
         healingEnabled
     )
     if (config !== undefined) {

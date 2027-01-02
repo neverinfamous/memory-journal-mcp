@@ -38,6 +38,7 @@ function isProvenanceParenSegment(rawSegment: string, workspaceLower: string): b
         .trim()
     if (cleaned === '') return false
     if (PROVENANCE_SEGMENT_SET.has(cleaned)) return true
+    // [INVARIANT] Operates on pre-masked tokens from `maskDedupDigitsAndHex` (digits/SHAs collapsed to `#`); do not add raw literals.
     if (cleaned === '#-#-#-audit-pass#') return true
     return workspaceLower !== '' && workspaceLower !== 'default' && cleaned === workspaceLower
 }
@@ -110,8 +111,8 @@ export function normalizeActiveThreadDedupKey(content: string, workspaceId?: str
 /**
  * Pick up to `ACTIVE_THREAD_LIMIT` active threads, preferring hubs neither shown in
  * `Latest:`/`Summary:` nor superseded (`evolves_from` / `resolved`) by a shown entry, and
- * collapsing hubs whose normalized pre-clip previews match (`seenPreviews`, pre-seeded from
- * unfenced `Latest:`/`Summary:` lines when `key.length >= 12`).
+ * collapsing hubs whose normalized pre-clip previews match after clipping to `THREAD_PREVIEW_LENGTH` (60 chars; `shownPreviewSeeds` suppresses
+ * non-shown fallback candidates only; `seenActivePreviews` deduplicates across all tiers).
  */
 export function selectActiveThreads(
     rawThreads: readonly ActiveThreadRow[],

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { applyArgInterceptions, isRecord } from '../../src/codemode/param-normalizer.js'
 import { convertKeysToSnakeCase, normalizeParams } from '../../src/codemode/api/param-normalizer.js'
+import { POSITIONAL_PARAM_MAP } from '../../src/codemode/constants/examples-and-params.js'
 import { SearchEntriesSchema } from '../../src/handlers/tools/search/schemas.js'
 import { deepCamelToSnake } from '../../src/server/mcp-server/tool-registration/call-arg-snake.js'
 
@@ -523,6 +524,15 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
         expect(
             deepCamelToSnake({ audited_at: '2026-01-01T00:00:00Z', auditedAt: '2026-01-02T00:00:00Z' })
         ).toEqual({ audited_at: '2026-01-01T00:00:00Z', auditedAt: '2026-01-02T00:00:00Z' })
+        expect(deepCamelToSnake({ id: 1, Id: 2 })).toEqual({ id: 1, Id: 2 })
+        expect(deepCamelToSnake({ Id: 2, id: 1 })).toEqual({ id: 1, Id: 2 })
+        expect(deepCamelToSnake({ Id: 2, ID: 3 })).toEqual({ id: 2, Id: 3 })
+        expect(deepCamelToSnake({ ids: [1], Ids: [2] })).toEqual({ ids: [1], Ids: [2] })
+        expect(deepCamelToSnake({ updates: [{ id: 1, Id: 2 }] })).toEqual({
+            updates: [{ id: 1, Id: 2 }],
+        })
+        expect(deepCamelToSnake({ id: 1, Id: 1 })).toEqual({ id: 1 })
+        expect(deepCamelToSnake({ ids: [1, 2], Ids: [1, 2] })).toEqual({ ids: [1, 2] })
 
         // Backups
         const bk1 = applyArgInterceptions('backup_journal', [{ description: 'daily' }])
@@ -883,5 +893,12 @@ describe('src/codemode/api/param-normalizer.ts (convertKeysToSnakeCase & normali
         expect('args' in projDedupName && projDedupName.args[0]).toEqual({
             title: 'Same Title',
         })
+    })
+
+    it('uses a null-prototype POSITIONAL_PARAM_MAP and ignores Object.prototype method names', () => {
+        expect(Object.getPrototypeOf(POSITIONAL_PARAM_MAP)).toBeNull()
+        expect(normalizeParams('toString', ['first', { limit: 5 }])).toBe('first')
+        expect(normalizeParams('constructor', ['x', 'y'])).toBe('x')
+        expect(normalizeParams('valueOf', ['val'])).toEqual({ content: 'val', query: 'val' })
     })
 })

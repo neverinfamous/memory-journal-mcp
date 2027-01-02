@@ -5,18 +5,19 @@
 **Prerequisites:**
 
 - **Validation:** Ensure the test agent validates strict mode and boundary limits on newly hardened schemas.
-> **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.
+> **Note**: When updating schemas or validation logic, follow Zod 4 Standard Schema and safe parsing best practices.
 - Confirm MCP server instructions were auto-received before starting.
 - **Use direct MCP tools exclusively.** Do NOT use Code Mode (`mj_execute_code`) for these tests. Code Mode tests are handled separately in the `codemode` track. If you must use a script to supplement a test, use a standard Node/shell script.
 - Seed data from `test-seed.md` must be present.
+- **Test DB Isolation:** Pass `use_test_db: true` on every live tool call (and top-level `mj_execute_code` call) so `mj-production.db` and `memory-journal-team.db` remain untouched.
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
-2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
-3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/server/mcp-server/tool-registration/call-interceptor-helpers.ts` or `src/codemode/normalizers/`) so future agents succeed automatically.**
+2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with MCP protocol and schema best practices.
+3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm exec eslint <modified-files>` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm exec eslint <modified-files>` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary. If any disposable GitHub test project was created via `create_github_project` or `mj.github.createGithubProject`, include a prominent **GitHub UI Cleanup Reminder** listing its `title`, `#projectNumber`, and `url` so the user can delete it in the GitHub UI.
 ---
 
@@ -45,6 +46,7 @@
 | Visualize depth 3       | Link `<C> -> <D> -> <E>` (3 hops from `<A>`), then `visualize_relationships(workspace_id: "test-ws", project_number: 999, entry_id: <A>, depth: 3)`                | Deeper traversal than default `depth: 2` (reaches `<E>` at hop 3)                                                                           |
 | Visualize custom limit  | Link `<D> -> <F>`, `<D> -> <G>` (> 5 connected nodes), then `visualize_relationships(workspace_id: "test-ws", project_number: 999, entry_id: <A>, depth: 3, limit: 5)` | Diagram limited to `5` entries (`entry_count: 5`)                                                                                           |
 | Graph resource          | Read `memory://graph`                                                                                                                                              | Compact Markdown (`text/markdown` MIME) with `edges (prioritized, newest first)` header (Tier 0 causal > Tier 1 non-narrative > Tier 2 narrative), degrees (`↔N`), and unlinked entry IDs |
+| Cross-workspace links   | `link_entries` & `unlink_entries` with `target_workspace_id` / `target_project_number` (disposable target entry) and `visualize_relationships(workspace_id: "*", cross_workspace_only: true)` | Creates/removes cross-workspace personal edges cleanly; `cross_workspace_only: true` returns only cross-workspace edges when `workspace_id: "*"` |
 
 ### 4.2 Causal Relationship Types
 
@@ -63,6 +65,7 @@
 | Empty / type mismatch / loop    | `link_entries({})`, `unlink_entries({})`, `from_entry_id: "abc"`, `entry_id: "abc"`, self-loop (`from_entry_id === to_entry_id`), invalid `relationship_type`/`format`/`source` | Structured `VALIDATION_ERROR` (never raw `-32602`)                                                                                          |
 | Bounds, clamp & alias conflicts | `depth: 0` / `4`, `limit: 0`, `limit: 600` (auto-clamps to `500`), > 2000-char `description`, > 100-char tag, conflicting `from_entry_id`/`from` or `tags`/`q`     | `limit: 600` clamps to `500`; invalid bounds, lengths, and conflicting aliases fail closed with `VALIDATION_ERROR`                          |
 | Strict keys, workspace & tags   | `unknown_key_xyz: 123`, `workspace_id: ""` / `"   "`, `link_entries(..., workspace_id: "*")`, `unlink_entries(..., workspace_id: "*")`, `visualize_relationships(tags: [] / ["   "] / q: "   ")` | Fails closed with `VALIDATION_ERROR` (`StrictWorkspaceIdSchema`, `StrictTagNameSchema`, `.strict()`) instead of silent fallback             |
+| Cross-workspace boundary guards | `target_workspace_id: "*"` / `""`, `target_project_number` without `target_workspace_id` (`link_entries`/`unlink_entries`), and `visualize_relationships(workspace_id: "test-ws", cross_workspace_only: true)` | Fails closed with `VALIDATION_ERROR` (wildcard/blank target workspace, orphaned target project number, or non-wildcard `cross_workspace_only`) |
 
 ---
 

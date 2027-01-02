@@ -8,6 +8,7 @@
 
 import { isFilterEffectivelyReadOnly } from '../../../../filtering/tool-filter.js'
 import { logger } from '../../../../utils/logger.js'
+import { isEffectiveNetworkTransport } from '../../../../utils/workspace-resolver.js'
 import type { DEFAULT_BRIEFING_CONFIG, ResourceContext } from '../../shared.js'
 import { loadBriefingAuditAssuranceAsync, type BriefingAuditAssurance } from './audit-section.js'
 import { buildGitHubSection } from './github-section.js'
@@ -179,7 +180,7 @@ async function reloadAssuranceForResolvedWorkspaceAsync(params: {
             ...(params.registry !== undefined ? { registry: params.registry } : {}),
             repoRoot: params.systemRepoPath,
             headHashHint: params.system.gitHistory?.commits[0]?.hash,
-            networkTransport: params.context.runtime?.networkTransport,
+            networkTransport: isEffectiveNetworkTransport(params.context.runtime),
         }),
     ])
     return settleBriefingAuditSection(settled)
@@ -231,7 +232,7 @@ export async function runBriefingFanOutAsync<TSync extends { resolvedWorkspaceId
         systemRepoPath,
         context.resourceCount,
         journalWorkspaceId,
-        { lite: true, onFanOutStarted: gate.systemStarted }
+        { lite: true, onFanOutStarted: gate.systemStarted, runtime: context.runtime }
     )
     const auditPromise = loadBriefingAuditAssuranceAsync({
         db: context.db,
@@ -239,7 +240,7 @@ export async function runBriefingFanOutAsync<TSync extends { resolvedWorkspaceId
         config,
         ...(registry !== undefined ? { registry } : {}),
         repoRoot: systemRepoPath,
-        networkTransport: context.runtime?.networkTransport,
+        networkTransport: isEffectiveNetworkTransport(context.runtime),
         onFanOutStarted: gate.auditStarted,
     })
     const settledPromise = Promise.allSettled([githubPromise, systemPromise, auditPromise])

@@ -120,11 +120,11 @@ describe('MAX_QUERY_LIMIT Enforcement', () => {
     // =========================================================================
 
     describe('get_github_issues', () => {
-        it('should accept limit at MAX_QUERY_LIMIT', async () => {
+        it('should accept limit at GitHub list cap (100)', async () => {
             const github = createMockGitHub()
             const result = (await callTool(
                 'get_github_issues',
-                { limit: MAX_QUERY_LIMIT },
+                { limit: 100 },
                 db,
                 undefined,
                 github
@@ -133,11 +133,11 @@ describe('MAX_QUERY_LIMIT Enforcement', () => {
             expect(result.issues).toBeDefined()
         })
 
-        it('should reject limit above MAX_QUERY_LIMIT', async () => {
+        it('should reject limit above GitHub list cap (100)', async () => {
             const github = createMockGitHub()
             const result = (await callTool(
                 'get_github_issues',
-                { limit: MAX_QUERY_LIMIT + 1 },
+                { limit: 101 },
                 db,
                 undefined,
                 github
@@ -149,11 +149,11 @@ describe('MAX_QUERY_LIMIT Enforcement', () => {
     })
 
     describe('get_github_prs', () => {
-        it('should accept limit at MAX_QUERY_LIMIT', async () => {
+        it('should accept limit at GitHub list cap (100)', async () => {
             const github = createMockGitHub()
             const result = (await callTool(
                 'get_github_prs',
-                { limit: MAX_QUERY_LIMIT },
+                { limit: 100 },
                 db,
                 undefined,
                 github
@@ -162,11 +162,11 @@ describe('MAX_QUERY_LIMIT Enforcement', () => {
             expect(result.pullRequests).toBeDefined()
         })
 
-        it('should reject limit above MAX_QUERY_LIMIT', async () => {
+        it('should reject limit above GitHub list cap (100)', async () => {
             const github = createMockGitHub()
             const result = (await callTool(
                 'get_github_prs',
-                { limit: MAX_QUERY_LIMIT + 1 },
+                { limit: 101 },
                 db,
                 undefined,
                 github

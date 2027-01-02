@@ -21,8 +21,6 @@ export {
     type TopImportanceEntry,
 } from './digest-schema.js'
 
-// Digest Computation
-
 /** Days after which a project is considered stale */
 const STALE_PROJECT_THRESHOLD_DAYS = 14
 /** Max SQL characters fetched for top-importance entry preview extraction */
@@ -220,6 +218,7 @@ function computeTopImportance(db: Database, s: DigestScope): TopImportanceEntry[
             ${fromClause}
             LEFT JOIN rel_stats rs ON e.id = rs.entry_id
             LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
+            LEFT JOIN entry_feedback ef ON e.id = ef.entry_id
             ${whereClause}
             ORDER BY importance_score DESC, e.id DESC LIMIT ?
         )
@@ -277,8 +276,6 @@ export function computeDigest(db: Database, workspaceId = 'default'): DigestSnap
         topImportanceEntries,
     }
 }
-
-// Snapshot Persistence (operates directly on Database for SqliteAdapter wiring)
 
 /**
  * Encode the workspace into the snapshot_type key so one workspace's snapshots are never
@@ -352,6 +349,7 @@ export function getLatestAnalyticsSnapshot(
          LIMIT 5`
         )
         .all(workspaceSnapshotType(type, workspaceId))
+    // [INVARIANT] Re-sort in JS after normalizing because mixed legacy SQLite/ISO timestamps misorder under SQL lexical sort.
     const normalized = rows.map((row) => {
         const createdAt = normalizeSqliteUtcTimestamp(row.created_at)
         return {

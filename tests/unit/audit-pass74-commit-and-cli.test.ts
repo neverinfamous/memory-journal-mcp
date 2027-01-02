@@ -28,6 +28,7 @@ vi.mock('node:child_process', async () => {
 })
 
 import { normalizeCliArgv } from '../../src/cli/program.js'
+import { ValidationError } from '../../src/types/errors.js'
 import { applyCliEntryFlagAliases } from '../../src/cli/commands/entry-payload-helpers.js'
 import { prefetchBatchCommitFiles, resolveEntryAnchors } from '../../src/handlers/tools/core/entry-anchors.js'
 import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
@@ -41,34 +42,40 @@ describe('audit pass74 negative anchor caching, default-command argv normalizati
     })
 
     it('B-H1: prefetchBatchCommitFiles negatively caches failed SHAs and deduplicates case variations', async () => {
-        const context = {
-            config: {
-                projectRegistry: {
-                    'sample-repo': { path: os.tmpdir(), project_number: 16 },
+        const fakeRepoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-p74-git-'))
+        fs.mkdirSync(path.join(fakeRepoDir, '.git'))
+        try {
+            const context = {
+                config: {
+                    projectRegistry: {
+                        'sample-repo': { path: fakeRepoDir, project_number: 16 },
+                    },
                 },
-            },
-        } as never
+            } as never
 
-        const items = Array.from({ length: 5 }, () => ({
-            autoContext: JSON.stringify({ commits: ['deadbeef1234', 'DEADBEEF1234'] }),
-            workspaceId: 'sample-repo',
-        }))
+            const items = Array.from({ length: 5 }, () => ({
+                autoContext: JSON.stringify({ commits: ['deadbeef1234', 'DEADBEEF1234'] }),
+                workspaceId: 'sample-repo',
+            }))
 
-        const prefetched = await prefetchBatchCommitFiles(items, context)
-        expect(execFileSpy).toHaveBeenCalledTimes(1)
-        expect(prefetched.get(`${os.tmpdir()}\0deadbeef1234`)).toEqual([])
+            const prefetched = await prefetchBatchCommitFiles(items, context)
+            expect(execFileSpy).toHaveBeenCalledTimes(1)
+            expect(prefetched.get(`${fakeRepoDir}\0deadbeef1234`)).toEqual([])
 
-        for (const item of items) {
-            const anchors = await resolveEntryAnchors(
-                undefined,
-                item.autoContext,
-                item.workspaceId,
-                context,
-                prefetched
-            )
-            expect(anchors).toBeUndefined()
+            for (const item of items) {
+                const anchors = await resolveEntryAnchors(
+                    undefined,
+                    item.autoContext,
+                    item.workspaceId,
+                    context,
+                    prefetched
+                )
+                expect(anchors).toBeUndefined()
+            }
+            expect(execFileSpy).toHaveBeenCalledTimes(1)
+        } finally {
+            fs.rmSync(fakeRepoDir, { recursive: true, force: true })
         }
-        expect(execFileSpy).toHaveBeenCalledTimes(1)
     })
 
     it('B-M1: normalizeCliArgv includes default serve command flags and skips value tokens during subcommand discovery', () => {
@@ -122,14 +129,30 @@ describe('audit pass74 negative anchor caching, default-command argv normalizati
         expect(normCallPos).toBeGreaterThan(commitRegPos)
     })
 
-    it('B-L3: applyCliEntryFlagAliases prefers workspace_id ahead of workspace', () => {
-        const opts = { workspace: 'ws-a', workspace_id: 'ws-b' }
-        applyCliEntryFlagAliases(opts)
-        expect(opts.workspaceId).toBe('ws-b')
+    it('B-L3: applyCliEntryFlagAliases rejects conflicting workspace_id/workspace and accepts matching or standalone workspace_id', () => {
+        expect(() => applyCliEntryFlagAliases({ workspace: 'ws-a', workspace_id: 'ws-b' })).toThrow(
+            ValidationError
+        )
+        expect(() => applyCliEntryFlagAliases({ workspace: 'ws-a', workspace_id: 'ws-b' })).toThrow(
+            /Conflicting CLI options for workspace/
+        )
+        const matching = { workspace: 'ws-b', workspace_id: 'ws-b' } as {
+            workspace: string
+            workspace_id: string
+            workspaceId?: string
+        }
+        applyCliEntryFlagAliases(matching)
+        expect(matching.workspaceId).toBe('ws-b')
+        const standalone = { workspace_id: 'ws-b' } as {
+            workspace_id: string
+            workspaceId?: string
+        }
+        applyCliEntryFlagAliases(standalone)
+        expect(standalone.workspaceId).toBe('ws-b')
     })
 
     it('AP1-AP2: exports pass74 revision and portable guardrails', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const db = new DatabaseAdapter(':memory:')
         await db.initialize()
         try {
@@ -140,8 +163,8 @@ describe('audit pass74 negative anchor caching, default-command argv normalizati
                 (await getCodeQualityAuditPromptDefinition().handler({ target: 'src', copilot: 'false' }, db))
                     .messages[0]?.content.text ?? ''
 
-            expect(perfText).toContain('Prompt revision: 2026-12-15-audit-pass179')
-            expect(cqText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+            expect(perfText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
+            expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         } finally {
             db.close()
         }

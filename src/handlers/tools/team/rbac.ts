@@ -69,9 +69,9 @@ export function resolveScopedTeamRole(
         }
         return defaultRole === 'denied' ? null : defaultRole
     }
-    const directRole = normalizeResolvedRole(teamDb.resolveTeamRole(author, defaultRole))
-    if (directRole === 'admin') {
-        return 'admin'
+    const directRole = normalizeResolvedRole(teamDb.resolveTeamRole(author, 'denied'))
+    if (directRole !== null) {
+        return directRole
     }
     const canonical = canonicalizeTeamAuthor(teamDb, author, workspaceId)
     if (canonical !== author) {
@@ -80,7 +80,7 @@ export function resolveScopedTeamRole(
             return canonicalRole
         }
     }
-    return directRole
+    return defaultRole === 'denied' ? null : defaultRole
 }
 
 function resolveTargetWorkspace(
@@ -94,6 +94,7 @@ function resolveTargetWorkspace(
     return fallbackWs !== '*' ? fallbackWs : '*'
 }
 
+// [BOUNDARY] Evaluated under workspace '*' so workspace-scoped aliases cannot escalate to global membership/backup/vector-stats permissions.
 const GLOBAL_TEAM_TOOLS = new Set([
     'team_add_member',
     'team_remove_member',
@@ -207,7 +208,7 @@ export function enforceOwnership(
             `Access denied: role '${role ?? 'denied'}' cannot modify team entries.`
         )
     }
-    if (role === 'admin') return // Admins can bypass ownership checks
+    if (role === 'admin') return
     const canonicalize = canonicalizeFn ?? ((name: string, ws?: string) => canonicalizeTeamAuthor(teamDb, name, ws))
     const effectiveCaller = canonicalize(author, workspaceId)
     const effectiveOwner = canonicalize(resourceAuthor, workspaceId)
@@ -253,7 +254,7 @@ export function enforceTeamToolRbac(
     if (!teamDb || typeof teamDb.isTeamRbacActive !== 'function' || !teamDb.isTeamRbacActive()) {
         return
     }
-    let requiredRole: TeamRole = defaultRequiredRole
+    let requiredRole = defaultRequiredRole
     if (tool.capabilities?.requiresAdminScope) {
         requiredRole = 'admin'
     } else if (tool.annotations.readOnlyHint) {
@@ -265,6 +266,7 @@ export function enforceTeamToolRbac(
         return
     }
     const workspaces = collectAllTargetWorkspaces(params, config)
+    // [INVARIANT] Direct team_members records are global across workspaces; only alias-based resolution depends on targetWs (trailing (true, true) skips redundant active/member queries).
     if (workspaces.length > 1 && typeof teamDb.getTeamMember === 'function') {
         const directMember = teamDb.getTeamMember(author)
         if (directMember !== null && directMember !== undefined) {

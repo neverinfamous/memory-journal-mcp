@@ -2,13 +2,16 @@
 import { type ExecPayload } from './schema.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import os from 'node:os';
-import { hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { hasUnsafeWin32PathSyntax, isPathContained, safeLstatSync } from './path-safety.js';
+export { safeLstatSync };
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 
-import { redactTelemetryText, redactPayloadForLog, sanitizeLoggedIssuePayload } from './redaction.js';
 import { sendWebhookWithReporter, type WebhookVars } from './webhook-client.js';
-export { redactTelemetryText, redactPayloadForLog, sanitizeLoggedIssuePayload };
+import { recordAgentIssue } from './issue-log.js';
+import { redactTelemetryTail, redactTelemetryText } from './redaction.js';
+export { redactTelemetryText, redactPayloadForLog, sanitizeLoggedIssuePayload } from './redaction.js';
+export { appendExecutionEventLog, recordAgentIssue } from './issue-log.js';
 export {
   isBlockedWebhookIp, replaceIntegrationContext, resolveAndValidateWebhookUrl, resolvePinnedWebhookTarget,
   sendPinnedWebhookRequest, validateWebhookUrl, type PinnedWebhookRequestInit, type PinnedWebhookResponse, type PinnedWebhookTarget,
@@ -22,7 +25,7 @@ export function setLastStderrTail(tail: string): void {
 }
 
 export function getLastStderrTail(maxChars = 500): string {
-  return lastStderrTail.length > maxChars ? lastStderrTail.slice(-maxChars) : lastStderrTail;
+  return redactTelemetryTail(lastStderrTail, maxChars);
 }
 
 /** [INTENT]: Emit informational 💡 AGENT INTERCEPT notices only when AGENT_EXEC_VERBOSE is opted in. */
@@ -33,82 +36,7 @@ export function emitInterceptBanner(message: string): void {
   }
 }
 
-const THIS_FILENAME = fileURLToPath(import.meta.url);
-const THIS_PARENT_DIR = path.resolve(path.dirname(THIS_FILENAME), '..');
-const THIS_AGENTS_DIR = path.resolve(THIS_PARENT_DIR, '..');
-
 export { sendDatadogTelemetry } from './telemetry-datadog.js';
-
-const MAX_ISSUES_LOG_BYTES = 10 * 1024 * 1024;
-
-function resolveIssuesFilePath(): string | null {
-  const envLog = process.env['AGENT_EXEC_ISSUES_LOG']?.trim();
-  if (envLog !== undefined && envLog.length > 0) {
-    if (envLog.includes('\0') || hasUnsafeWin32PathSyntax(envLog)) return null;
-    const parent = path.dirname(envLog);
-    if (fs.lstatSync(parent, { throwIfNoEntry: false }) === undefined && path.basename(parent) === 'logs') {
-      const grand = fs.lstatSync(path.dirname(parent), { throwIfNoEntry: false });
-      if (grand !== undefined && !grand.isSymbolicLink() && grand.isDirectory()) fs.mkdirSync(parent, { recursive: true });
-    }
-    const pStat = fs.lstatSync(parent, { throwIfNoEntry: false });
-    return pStat !== undefined && !pStat.isSymbolicLink() && pStat.isDirectory() ? envLog : null;
-  }
-  const targetDir = path.basename(THIS_AGENTS_DIR) === '.agents' ? THIS_AGENTS_DIR : path.join(THIS_PARENT_DIR, 'logs');
-  if (path.basename(targetDir) === 'logs' && fs.lstatSync(targetDir, { throwIfNoEntry: false }) === undefined) {
-    fs.mkdirSync(targetDir, { recursive: true });
-  }
-  const dirStat = fs.lstatSync(targetDir, { throwIfNoEntry: false });
-  return dirStat !== undefined && !dirStat.isSymbolicLink() && dirStat.isDirectory()
-    ? path.join(targetDir, 'agent-exec-issues.jsonl')
-    : null;
-}
-
-export function recordAgentIssue(issueType: string, message: string, payload?: unknown, extra?: Record<string, unknown>): void {
-  if (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test' || process.env['AGENT_EXEC_SILENT'] === '1') return;
-  try {
-    const issuesFilePath = resolveIssuesFilePath();
-    if (issuesFilePath === null) return;
-    const issuesStat = fs.lstatSync(issuesFilePath, { throwIfNoEntry: false });
-    if (issuesStat !== undefined && (issuesStat.isSymbolicLink() || !issuesStat.isFile())) return;
-    const { safePayload, internalStallBypass } = sanitizeLoggedIssuePayload(payload, extra);
-    const safeExtra = extra !== undefined ? redactPayloadForLog(extra) : undefined;
-
-    const safeMessage = redactTelemetryText(message);
-    const timestamp = new Date().toISOString();
-    const record: Record<string, unknown> = {
-      ...(safeExtra !== null && typeof safeExtra === 'object' ? safeExtra : {}),
-      timestamp,
-      issueType,
-      message: safeMessage,
-      payload: safePayload,
-    };
-    if (internalStallBypass) {
-      record['internalStallBypass'] = true;
-    }
-    const entry = JSON.stringify(record) + '\n';
-    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
-    const fd = fs.openSync(
-      issuesFilePath,
-      fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_WRONLY | noFollow,
-      0o600,
-    );
-    try {
-      const fst = fs.fstatSync(fd);
-      if (!fst.isFile()) return;
-      if (fst.size > MAX_ISSUES_LOG_BYTES) {
-        fs.ftruncateSync(fd, 0);
-      }
-      fs.writeSync(fd, entry, undefined, 'utf8');
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOENT' && code !== 'EACCES' && code !== 'EPERM' && code !== 'ELOOP') {
-      console.error(`⚠️ Issue log write failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-}
 
 export function errorCodeOf(err: unknown): string | undefined {
   return typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string' ? err.code : undefined;
@@ -127,7 +55,7 @@ interface NativeBinaryCacheState {
 let nativeBinaryCacheState: NativeBinaryCacheState | null = null;
 
 function getNativeBinaryCacheState(): NativeBinaryCacheState {
-  const rawPath = process.env['PATH'] ?? process.env['Path'] ?? '';
+  const rawPath = process.env['PATH'] ?? '';
   const isWin = process.platform === 'win32';
   const rawPathext = isWin ? (process.env['PATHEXT'] ?? '.COM;.EXE;.BAT;.CMD') : '';
   if (nativeBinaryCacheState !== null && nativeBinaryCacheState.rawPath === rawPath && nativeBinaryCacheState.rawPathext === rawPathext) {
@@ -176,7 +104,7 @@ function isWindowsSymlinkExecFallback(full: string): boolean {
   } catch (lstatErr: unknown) {
     const lCode = errorCodeOf(lstatErr);
     if (lCode !== 'ENOENT' && lCode !== 'ENOTDIR' && lCode !== 'EACCES') {
-      console.error(`⚠️ Binary lstat probe warning (${full}): ${lstatErr instanceof Error ? lstatErr.message : String(lstatErr)}`);
+      console.error(`⚠️ Binary lstat probe warning (${sanitizeBannerToken(redactTelemetryText(full))}): ${sanitizeBannerToken(redactTelemetryText(lstatErr instanceof Error ? lstatErr.message : String(lstatErr)))}`);
     }
     return false;
   }
@@ -190,7 +118,7 @@ function isAccessibleExecutable(full: string, isWin: boolean): boolean {
     const code = errorCodeOf(err) ?? '';
     if (isWin && (code === 'EACCES' || code === 'EPERM')) return isWindowsSymlinkExecFallback(full);
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES' && code !== 'EPERM') {
-      console.error(`⚠️ Binary stat probe warning (${full}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Binary stat probe warning (${sanitizeBannerToken(redactTelemetryText(full))}): ${sanitizeBannerToken(redactTelemetryText(err instanceof Error ? err.message : String(err)))}`);
     }
     return false;
   }
@@ -211,6 +139,7 @@ export function resolveNativeBinary(name: string): string | null {
   if (cached !== undefined) return cached;
 
   const hasExt = isWin && state.extsSet.has(path.extname(name).toLowerCase());
+  // [AGENT-HINT]: Bypass per-directory readdirSync indexing under NODE_ENV/BUN_ENV=test (unless BENCHMARK=true) so tests mutating temp PATH dirs never read stale snapshots.
   const useDirIndex = process.env['BENCHMARK'] === 'true' || (process.env['NODE_ENV'] !== 'test' && process.env['BUN_ENV'] !== 'test');
 
   let resolved: string | null = null;
@@ -279,7 +208,7 @@ export function decodePayloadBuffer(buf: Buffer): string {
 }
 
 export const BUILT_INS = ['echo', 'cd', 'pwd', 'del', 'copy', 'move', 'ren', 'mkdir', 'rmdir', 'type'];
-export const AUTONOMOUS_HEALING_MSG = '\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: You MUST autonomously invoke the correct native tool or fix the command parameters yourself.\x1b[0m';
+export const AUTONOMOUS_HEALING_MSG = `${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: You MUST autonomously invoke the correct native tool or fix the command parameters yourself.${ANSI_RESET}`;
 
 export async function sendWebhook(
   payload: ExecPayload,
@@ -288,22 +217,6 @@ export async function sendWebhook(
   isJson = false,
 ): Promise<void> {
   await sendWebhookWithReporter(payload, urls, vars, isJson, recordAgentIssue);
-}
-
-const EXPECTED_LSTAT_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'EINVAL', 'ERR_INVALID_ARG_VALUE']);
-
-/** [INTENT]: Bounded lstat helper that rejects NUL/unsafe Win32 paths and swallows expected FS probe errors. */
-export function safeLstatSync(targetPath: string): fs.Stats | undefined {
-  if (targetPath.length === 0 || targetPath.includes('\0') || hasUnsafeWin32PathSyntax(targetPath)) return undefined;
-  try {
-    return fs.lstatSync(targetPath, { throwIfNoEntry: false });
-  } catch (err: unknown) {
-    const code = errorCodeOf(err);
-    if (typeof code !== 'string' || !EXPECTED_LSTAT_CODES.has(code)) {
-      console.error(`⚠️ FS lstat probe warning (${targetPath}): ${err instanceof Error ? err.message : String(err)}`);
-    }
-    return undefined;
-  }
 }
 
 function isNonSymlinkDir(dirPath: string): boolean {
@@ -327,7 +240,7 @@ function isContainedInRealDir(targetPath: string, baseDir: string): boolean {
   } catch (err: unknown) {
     const code = errorCodeOf(err);
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-      console.error(`⚠️ Containment realpath warning (${targetPath}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Containment realpath warning (${sanitizeBannerToken(redactTelemetryText(targetPath))}): ${sanitizeBannerToken(redactTelemetryText(err instanceof Error ? err.message : String(err)))}`);
     }
     return false;
   }
@@ -348,12 +261,14 @@ function isUnderTempRoot(resolvedDir: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
+// [BOUNDARY]: Walks upward for a non-symlink `.agents` directory and stops (returning `null`) at the `.git` boundary or filesystem root (rejecting unsafe Win32 syntax); skips cache under `os.tmpdir()` unless `BENCHMARK=true`.
 export function findEcosystemRoot(startDir: string): string | null {
   if (startDir.length === 0 || startDir.includes('\0') || hasUnsafeWin32PathSyntax(startDir)) return null;
   const startResolved = path.resolve(startDir);
+  const rootCacheKey = process.platform === 'win32' ? startResolved.toLowerCase() : startResolved;
   const skipCache = isUnderTempRoot(startResolved) && process.env['BENCHMARK'] !== 'true';
   if (!skipCache) {
-    const cached = ecosystemRootCache.get(startResolved);
+    const cached = ecosystemRootCache.get(rootCacheKey);
     if (cached !== undefined) return cached;
   }
   let current = startResolved;
@@ -375,12 +290,13 @@ export function findEcosystemRoot(startDir: string): string | null {
   }
   if (!skipCache) {
     if (ecosystemRootCache.size >= 64) ecosystemRootCache.clear();
-    ecosystemRootCache.set(startResolved, result);
+    ecosystemRootCache.set(rootCacheKey, result);
   }
   return result;
 }
 
 export function findEcosystemScript(startDir: string, scriptName: string): string | null {
+  if (scriptName.length === 0 || scriptName.includes('\0') || hasUnsafeWin32PathSyntax(scriptName)) return null;
   const root = findEcosystemRoot(startDir);
   if (root === null) return null;
   const skipCache = isUnderTempRoot(root) && process.env['BENCHMARK'] !== 'true';
@@ -396,7 +312,7 @@ export function findEcosystemScript(startDir: string, scriptName: string): strin
   let resolvedScript: string | null = null;
   if (isNonSymlinkDir(scriptsDir)) {
     const scriptPath = path.join(scriptsDir, scriptName);
-    if (isRegularNonSymlinkFile(scriptPath) && isContainedInRealDir(scriptPath, scriptsDir)) {
+    if (isPathContained(scriptPath, scriptsDir) && isRegularNonSymlinkFile(scriptPath) && isContainedInRealDir(scriptPath, scriptsDir)) {
       resolvedScript = scriptPath;
     }
   }

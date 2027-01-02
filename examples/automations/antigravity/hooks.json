@@ -1,0 +1,52 @@
+{
+  "session-context-anchor": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node PATH_TO_MEMORY_JOURNAL_MCP/examples/automations/antigravity/lifecycle-hook.mjs",
+        "timeout": 15
+      }
+    ]
+  },
+  "pre-tool-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "read_resource|write_file|edit_file|call_mcp_tool|mcp_memory-journal-mcp_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node PATH_TO_MEMORY_JOURNAL_MCP/examples/automations/antigravity/lifecycle-hook.mjs",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "mj-mcp-issue-logger": {
+    "enabled": true,
+    "PostToolUse": [
+      {
+        "matcher": "call_mcp_tool|mcp_memory-journal-mcp_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node PATH_TO_MEMORY_JOURNAL_MCP/examples/automations/antigravity/lifecycle-hook.mjs",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "scratch-hygiene-stop": {
+    "enabled": true,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node PATH_TO_MEMORY_JOURNAL_MCP/examples/automations/antigravity/lifecycle-hook.mjs",
+        "timeout": 15
+      }
+    ]
+  }
+}

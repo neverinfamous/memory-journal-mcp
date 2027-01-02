@@ -16,6 +16,7 @@ import {
 } from './hybrid-branch.js'
 import { SearchEntriesSchema, SearchEntriesSchemaMcp } from './schemas.js'
 import { EntriesListOutputSchema } from '../schemas.js'
+import { computeStatelessQueryId } from './feedback.js'
 import { runSemanticSearch } from './semantic-branch.js'
 import { READ_ONLY } from '../../../utils/annotations.js'
 
@@ -71,7 +72,7 @@ function hasSearchEntriesFilter(input: SearchEntriesInput): boolean {
         input.pr_status !== undefined ||
         input.workflow_run_id !== undefined ||
         input.is_personal !== undefined ||
-        input.tags !== undefined ||
+        (input.tags !== undefined && input.tags.length > 0) ||
         (input.exclude_tags !== undefined && input.exclude_tags.length > 0) ||
         input.entry_type !== undefined ||
         input.start_date !== undefined ||
@@ -305,8 +306,22 @@ export function getSearchEntriesTool(context: ToolContext): ToolDefinition[] {
                 try {
                     const input = SearchEntriesSchema.parse(params ?? {})
                     const prepared = buildSearchEntriesContext(context, input, params ?? {})
-                    return await dispatchSearchStrategy(context, input, prepared)
+                    const res = await dispatchSearchStrategy(context, input, prepared)
+                    // [INVARIANT] Stamp query_id only on successful non-empty searches.
+                    if (prepared.query !== '' && res['success'] === true) {
+                        const modeLabel =
+                            typeof res['searchMode'] === 'string'
+                                ? res['searchMode']
+                                : prepared.effectiveMode
+                        res['query_id'] = computeStatelessQueryId(
+                            prepared.wsId,
+                            prepared.query,
+                            modeLabel
+                        )
+                    }
+                    return res
                 } catch (err) {
+                    // [BOUNDARY] Rethrow PermissionError instead of formatting so callers enforce authz boundaries.
                     if (err instanceof PermissionError) throw err
                     const formatted = formatHandlerError(err)
                     return err instanceof ValidationError ? { ...formatted, degraded: false } : { ...formatted }

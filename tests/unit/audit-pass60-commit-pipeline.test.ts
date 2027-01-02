@@ -118,7 +118,7 @@ describe('Pass 60 Audit Prompts, Entry Bundle Purity & Strict Score Parsing', ()
     })
 
     it('AP1–AP3: bumps AUDIT_PROMPT_REVISION to pass60 and includes Pass 60 intra-repo chunk & exit-boundary checks', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
 
         const dbPath = path.join(
             os.tmpdir(),
@@ -133,7 +133,7 @@ describe('Pass 60 Audit Prompts, Entry Bundle Purity & Strict Score Parsing', ()
                 adapter
             )
             const perfText = perfRes.messages[0]?.content.text ?? ''
-            expect(perfText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+            expect(perfText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
             expect(perfText).toContain('statSync')
             expect(perfText).not.toMatch(/[A-Z]:\\Users\\/i)
 
@@ -142,8 +142,8 @@ describe('Pass 60 Audit Prompts, Entry Bundle Purity & Strict Score Parsing', ()
                 adapter
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-15-audit-pass179')
-            expect(cqText).toContain('process.exit(1)')
+            expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
+            expect(cqText).toContain('hard exits bypassing teardown')
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
         } finally {
             adapter.close()

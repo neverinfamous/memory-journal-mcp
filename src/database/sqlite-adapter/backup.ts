@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { logger } from '../../utils/logger.js'
 import { assertNoPathTraversal, PathTraversalError } from '../../utils/security-utils.js'
+import { isWinReservedDeviceName } from '../../utils/path-safety.js'
 import { ValidationError } from '../../types/errors.js'
 import type { IDatabaseConnection } from '../core/interfaces.js'
 import { acquireRestoreLock } from './restore-lock.js'
@@ -23,8 +24,6 @@ import {
 
 /** Maximum length for user-supplied backup names after sanitization */
 const MAX_BACKUP_NAME_LENGTH = 50
-const WIN_RESERVED_BACKUP_RE =
-    /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
 const ENCODED_TRAVERSAL_RE = /%(?:2f|5c|2e|00)/i
 
 interface BackupEntry {
@@ -42,7 +41,6 @@ export class BackupManager {
     private cachedBackupsDir: string | null = null
     private cachedBackupsDirMtimeNs = -1n
     private cachedBackupsDirCtimeNs = -1n
-    private cachedBackupsEntryNamesKey = ''
     private cachedBackups: BackupEntry[] | null = null
 
     constructor(private ctx: IDatabaseConnection) {}
@@ -51,7 +49,6 @@ export class BackupManager {
         this.cachedBackups = null
         this.cachedBackupsDirMtimeNs = -1n
         this.cachedBackupsDirCtimeNs = -1n
-        this.cachedBackupsEntryNamesKey = ''
     }
 
     async exportToFile(
@@ -69,7 +66,7 @@ export class BackupManager {
                 throw new ValidationError('Invalid or unsafe backup filename.')
             }
             assertNoPathTraversal(backupName)
-            if (backupName.includes(':') || WIN_RESERVED_BACKUP_RE.test(backupName.trim())) {
+            if (backupName.includes(':') || isWinReservedDeviceName(backupName.trim())) {
                 throw new PathTraversalError(backupName)
             }
         }
@@ -87,7 +84,7 @@ export class BackupManager {
                   .replace(/\.+$/g, '')
                   .trim()
             : ''
-        if (rawSanitized.length > 0 && WIN_RESERVED_BACKUP_RE.test(rawSanitized)) {
+        if (rawSanitized.length > 0 && isWinReservedDeviceName(rawSanitized)) {
             throw new PathTraversalError(backupName ?? rawSanitized)
         }
         const sanitizedName = rawSanitized.length > 0 ? rawSanitized : `backup_${timestamp}`
@@ -174,27 +171,11 @@ export class BackupManager {
                 dbNames.push(d.name)
             }
         }
-        const entryNamesKey =
-            dbNames.length === 0
-                ? ''
-                : dbNames.length === 1
-                  ? (dbNames[0] ?? '')
-                  : dbNames.slice().sort().join('\0')
-
-        if (
-            this.cachedBackups !== null &&
-            this.cachedBackupsDir === backupsDir &&
-            this.cachedBackupsDirMtimeNs === dirStats.mtimeNs &&
-            this.cachedBackupsEntryNamesKey === entryNamesKey
-        ) {
-            return this.cachedBackups.slice()
-        }
 
         const backups = this.readBackupEntriesFromDisk(backupsDir, dbNames)
         this.cachedBackupsDir = backupsDir
         this.cachedBackupsDirMtimeNs = dirStats.mtimeNs
         this.cachedBackupsDirCtimeNs = dirStats.ctimeNs
-        this.cachedBackupsEntryNamesKey = entryNamesKey
         this.cachedBackups = backups
         return backups.slice()
     }
@@ -203,7 +184,17 @@ export class BackupManager {
         let dirents: fs.Dirent[]
         try {
             dirents = fs.readdirSync(backupsDir, { withFileTypes: true })
-        } catch {
+        } catch (err) {
+            const errno =
+                typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
+                    ? err.code
+                    : undefined
+            if (errno !== 'ENOENT') {
+                logger.debug('Skipping stale temp sweep: failed to read backups directory', {
+                    module: 'Backup',
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            }
             return
         }
         const cutoffMs = Date.now() - maxAgeMs
@@ -293,7 +284,7 @@ export class BackupManager {
 
     async restoreFromFile(
         filename: string,
-        runtime?: unknown
+        _runtime?: unknown
     ): Promise<{
         restoredFrom: string
         previousEntryCount: number
@@ -311,7 +302,7 @@ export class BackupManager {
 
         const lockDir = `${this.ctx.getDbPath()}.lock.d`
         const lockFile = path.join(lockDir, 'lock.json')
-        const lockToken = acquireRestoreLock(lockDir, lockFile, runtime)
+        const lockToken = acquireRestoreLock(lockDir, lockFile)
 
         const stagedTempPath = `${this.ctx.getDbPath()}.restore_tmp_${randomUUID()}`
         try {
@@ -320,7 +311,7 @@ export class BackupManager {
             await copyRegularFileNoFollow(backupPath, stagedTempPath)
             await assertIncomingBackupIntact(stagedTempPath)
             const previousEntryCount = countActiveEntries(this.ctx)
-            assertWalCheckpointComplete(this.ctx)
+            assertWalCheckpointComplete(this.ctx, 'restoreFromFile')
             this.ctx.closeDbBeforeRestore()
             await this.swapDatabase(stagedTempPath)
             this.invalidateBackupsCache()

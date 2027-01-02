@@ -24,14 +24,19 @@ const execFileAsync = promisify(execFile)
 
 export const DEFAULT_PORT = 3105
 
-// ─── Base URL resolution ────────────────────────────────────────────────────
+export function parseTestParallelIndex(): number {
+    const raw = process.env.TEST_PARALLEL_INDEX?.trim()
+    if (!raw || !/^(?:0|[1-9]\d*)$/.test(raw)) return 0
+    const parsed = Number(raw)
+    return Number.isSafeInteger(parsed) ? parsed : 0
+}
 
 /**
  * Resolve the base URL from Playwright test info.
- * Falls back to http://localhost:3105 if not set in project config.
+ * Falls back to http://localhost:${DEFAULT_PORT + workerIndex} when baseURL is unset or equals the default http://localhost:3105.
  */
 export function getBaseURL(testInfo: TestInfo): string {
-    const workerIndex = testInfo.parallelIndex ?? Number(process.env.TEST_PARALLEL_INDEX || 0)
+    const workerIndex = testInfo.parallelIndex ?? parseTestParallelIndex()
     const customBaseURL = (testInfo.project.use as { baseURL?: string }).baseURL
     if (customBaseURL && customBaseURL !== `http://localhost:${String(DEFAULT_PORT)}`) {
         return customBaseURL
@@ -45,7 +50,7 @@ export function getBaseURL(testInfo: TestInfo): string {
  * Useful for tests that need to construct their own URLs outside of Playwright's native baseURL.
  */
 export function getServerUrl(path = ''): URL {
-    const workerIndex = Number(process.env.TEST_PARALLEL_INDEX || 0)
+    const workerIndex = parseTestParallelIndex()
     return new URL(`http://localhost:${DEFAULT_PORT + workerIndex}${path}`)
 }
 
@@ -54,7 +59,7 @@ export function getServerUrl(path = ''): URL {
  * Caller is responsible for calling client.close() in afterAll.
  */
 export async function createClient(port?: number, authToken?: string): Promise<Client> {
-    const workerIndex = Number(process.env.TEST_PARALLEL_INDEX || 0)
+    const workerIndex = parseTestParallelIndex()
     const resolvedPort = port ?? (DEFAULT_PORT + workerIndex)
 
     const transport = new StreamableHTTPClientTransport(
@@ -86,10 +91,6 @@ export async function createClient(port?: number, authToken?: string): Promise<C
     return client
 }
 
-/**
- * Call a tool and parse the JSON text response into a typed object.
- * Asserts the response has text content and returns the parsed payload.
- */
 const E2E_ENTRY_TOOLS = new Set([
     'create_entry',
     'update_entry',
@@ -110,6 +111,7 @@ const E2E_ENTRY_TOOLS = new Set([
     'team_export_entries',
 ])
 
+// [SIDE-EFFECT] callToolAndParse/callToolRaw silently inject workspace_id: 'default' for E2E_ENTRY_TOOLS when omitted (even on {}).
 function withDefaultE2EWorkspace(
     toolName: string,
     args: Record<string, unknown>
@@ -122,6 +124,10 @@ function withDefaultE2EWorkspace(
 
 const DEFAULT_E2E_TOOL_TIMEOUT_MS = 110_000
 
+/**
+ * Call a tool and parse the JSON text response into a typed object.
+ * Asserts the response has text content and returns the parsed payload.
+ */
 export async function callToolAndParse(
     client: Client,
     toolName: string,
@@ -141,7 +147,7 @@ export async function callToolAndParse(
     const content = response.content as Array<{ type: string; text?: string }>
     expect(content.length).toBeGreaterThan(0)
 
-    // MCP SDK may support unknown fields or ignore them. Check if attached natively:
+    // Prefer structuredContent when populated by the server; otherwise parse JSON from the first text block.
     let payload: Record<string, unknown>
     if ('structuredContent' in response && response.structuredContent) {
         payload = response.structuredContent as Record<string, unknown>
@@ -151,8 +157,7 @@ export async function callToolAndParse(
             throw new Error(`Expected first content block to have type 'text', got: ${JSON.stringify(first)}`)
         }
 
-        // If the structed property was stripped by strict-schema SDK parsing, we cannot test the E2E JSON effectively from the test harness if it just says "[Structured output attached]".
-        // But since the original code was JSON stringified, if we encounter the optimization string, we have a problem.
+        // Guard against SDK strict-schema stripping leaving only "[Structured output attached]" instead of JSON.
         if (first.text === '[Structured output attached]') {
             throw new Error('SDK stripped structuredContent and only optimization text remains.')
         }
@@ -160,7 +165,11 @@ export async function callToolAndParse(
             throw new Error(`Expected text field on content block, got: ${JSON.stringify(first)}`)
         }
 
-        payload = JSON.parse(first.text) as Record<string, unknown>
+        const parsed: unknown = JSON.parse(first.text)
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error(`Expected JSON object tool payload, got: ${typeof parsed}`)
+        }
+        payload = parsed as Record<string, unknown>
     }
 
     // Structured handler failures set isError and still return { success: false }.
@@ -181,8 +190,6 @@ export function expectSuccess(payload: Record<string, unknown>): void {
         throw new Error(`Tool returned error: ${JSON.stringify(payload.error)}`)
     }
 }
-
-// ─── Raw tool call ──────────────────────────────────────────────────────────
 
 /**
  * Call a tool and return the raw MCP response (without JSON parsing).
@@ -209,8 +216,6 @@ export async function callToolRaw(
         isError?: boolean
     }
 }
-
-// ─── Error assertion ────────────────────────────────────────────────────────
 
 /**
  * Assert that a payload IS a structured handler error.
@@ -244,8 +249,12 @@ interface ManagedServer {
 
 const managedServers = new Map<number, ManagedServer>()
 
+function hasProcessExited(proc: ChildProcess): boolean {
+    return proc.exitCode !== null || proc.signalCode !== null
+}
+
 function killProcessTreeSync(proc: ChildProcess): void {
-    if (proc.exitCode !== null) return
+    if (hasProcessExited(proc)) return
     try {
         proc.kill('SIGKILL')
     } catch {
@@ -265,7 +274,7 @@ function killProcessTreeSync(proc: ChildProcess): void {
 }
 
 async function terminateChildProcess(proc: ChildProcess, gracefulMs = 3000): Promise<void> {
-    if (proc.exitCode !== null) return
+    if (hasProcessExited(proc)) return
 
     const exitPromise = new Promise<boolean>((resolve) => {
         proc.once('exit', () => resolve(true))
@@ -287,7 +296,7 @@ async function terminateChildProcess(proc: ChildProcess, gracefulMs = 3000): Pro
     ])
     if (timer !== undefined) clearTimeout(timer)
 
-    if (!exited && proc.exitCode === null) {
+    if (!exited && !hasProcessExited(proc)) {
         try {
             proc.kill('SIGKILL')
         } catch {
@@ -331,6 +340,7 @@ process.once('exit', () => {
  * @param port - Port to start the server on
  * @param args - Additional CLI args (e.g., ['--stateless', '--auth-token', 'secret'])
  * @param dbSuffix - Database file suffix to avoid collisions (default: port number)
+ * @param options - Optional child-process `cwd` and `env` overrides
  */
 export async function startServer(
     port: number,
@@ -346,7 +356,7 @@ export async function startServer(
     mkdirSync(e2eOutputDir, { recursive: true })
     const suffix = dbSuffix ? `${dbSuffix}-${port}` : String(port)
     const serverProcess = spawn(
-        'node',
+        process.execPath,
         [
             join(process.cwd(), 'dist/cli.js'),
             '--allowed-io-roots',
@@ -387,6 +397,16 @@ export async function startServer(
     const logStream = createWriteStream(
         join(process.cwd(), '.test-output', 'e2e', `server-${port}.log`)
     )
+    logStream.on('error', (err) => {
+        console.warn(`[e2e] logStream error for port ${String(port)}: ${err.message}`)
+    })
+    let startupFailure: string | undefined
+    serverProcess.once('error', (err) => {
+        startupFailure = `spawn error: ${err.message}`
+    })
+    serverProcess.once('exit', (code, signal) => {
+        startupFailure = `exited prematurely (code=${String(code)}, signal=${String(signal)})`
+    })
     serverProcess.stdout?.pipe(logStream)
     serverProcess.stderr?.pipe(logStream)
 
@@ -394,11 +414,21 @@ export async function startServer(
 
     const deadline = Date.now() + 90_000
     while (Date.now() < deadline) {
+        if (startupFailure !== undefined || hasProcessExited(serverProcess)) {
+            await stopServer(port)
+            throw new Error(
+                `Server on port ${String(port)} failed during startup: ${startupFailure ?? `exit code ${String(serverProcess.exitCode)} signal ${String(serverProcess.signalCode)}`}`
+            )
+        }
         try {
             const res = await fetch(`http://localhost:${port}/health`, {
                 signal: AbortSignal.timeout(1000),
             })
-            if (res.ok) return
+            try {
+                if (res.ok) return
+            } finally {
+                await res.body?.cancel().catch(() => undefined)
+            }
         } catch {
             // Server not ready yet
         }
@@ -421,12 +451,4 @@ export async function stopServer(port: number): Promise<void> {
     } finally {
         server.logStream?.end()
     }
-}
-
-/**
- * Stop all managed servers tracked by this worker.
- */
-export async function stopAllServers(): Promise<void> {
-    const ports = Array.from(managedServers.keys())
-    await Promise.allSettled(ports.map((port) => stopServer(port)))
 }

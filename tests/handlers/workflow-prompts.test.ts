@@ -70,4 +70,22 @@ describe('Workflow Prompts', () => {
         expect(text).toContain('exact 4-header structure')
         expect(text).toContain('## Commits')
     })
+
+    it('sanitizes and caps invalid project_number in validation error', () => {
+        const prompts = getWorkflowPromptDefinitions()
+        const createPrompt = prompts.find((p) => p.name === 'create-entry')!
+        const longInvalid = `bad\nvalue\t${'x'.repeat(120)}`
+        let caught: unknown
+        try {
+            createPrompt.handler({ project_number: longInvalid }, {} as any)
+        } catch (err: unknown) {
+            caught = err
+        }
+        expect(caught).toBeInstanceOf(Error)
+        const message = caught instanceof Error ? caught.message : ''
+        expect(message).toContain('Invalid project_number "')
+        expect(message).not.toContain('\n')
+        expect(message).not.toContain('\t')
+        expect(message.length).toBeLessThan(130)
+    })
 })

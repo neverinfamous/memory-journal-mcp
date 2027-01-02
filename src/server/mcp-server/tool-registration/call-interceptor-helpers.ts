@@ -15,13 +15,16 @@ import {
     extractEntryToResourceRewriteTarget,
     extractMemoryUriFromFileViewArgs,
 } from '../../../audit/audit-filter-helpers.js'
-import { PROMPT_NAME_ARG_KEYS } from '../../../audit/audit-prompt-codemode-scope.js'
+import {
+    PROMPT_NAME_ARG_KEYS,
+    isPromptDispatchToolName,
+} from '../../../audit/audit-prompt-codemode-scope.js'
 import { getBaseUri } from '../../../handlers/resources/shared.js'
 import {
     getSerializedPayloadJson,
     injectTokenEstimate,
 } from '../../../observability/token-estimator.js'
-import type { ProjectRegistryEntry, ToolContext } from '../../../types/index.js'
+import type { ToolContext } from '../../../types/index.js'
 import type { PromptDefinition } from '../../registration.js'
 import type { FallbackAccessTarget } from './fallback-interceptors.js'
 import { TOOL_GROUPS } from '../../../filtering/tool-constants.js'
@@ -30,15 +33,10 @@ import { logger } from '../../../utils/logger.js'
 import { HOST_FILESYSTEM_PATH_RE } from '../../../utils/error-helpers.js'
 import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import { resolveMcpCreateWorkspaceScope } from './create-scope-interceptor.js'
-import { isForbiddenProjectKey } from '../../../utils/project-registry-guards.js'
-import { findCanonicalRegistryKey } from '../../../utils/workspace-registry-match.js'
 import { normalizePromptAliasForScope } from '../../../auth/scope-map.js'
-import {
-    parseCanonicalPositiveInt,
-    parsePositiveProjectNumber,
-} from '../../../utils/safe-positive-int.js'
 
 export { resolveMcpCreateWorkspaceScope }
+export { resolveSingleProjectFromRegistry } from './project-registry-fallback.js'
 
 export const ALL_KNOWN_GROUP_TOOLS = new Set(Object.values(TOOL_GROUPS).flat())
 
@@ -214,6 +212,7 @@ export function matchesExactName(name: string, list: readonly string[]): boolean
 
 let argumentSensitiveBlockedToolSet: ReadonlySet<string> | undefined
 
+// [BOUNDARY] These tools can resolve to different access targets post-heal, requiring call-interceptor.ts to re-run enforceBlockedRegisteredTool.
 export function isArgumentSensitiveBlockedTool(name: string): boolean {
     argumentSensitiveBlockedToolSet ??= new Set<string>([
         'get_entry_by_id',
@@ -226,91 +225,6 @@ export function isArgumentSensitiveBlockedTool(name: string): boolean {
         ...DUMMY_FILE_VIEW_TOOL_NAMES,
     ])
     return argumentSensitiveBlockedToolSet.has(name) || /^memory:\/\//i.test(name)
-}
-
-function pickSingleProjectNameArg(toolArgs: Record<string, unknown>): string | undefined {
-    for (const k of ['name', 'project_name', 'project', 'repo', 'repo_name'] as const) {
-        const v = toolArgs[k]
-        if (typeof v === 'string') return v
-    }
-    return undefined
-}
-
-export function resolveSingleProjectFromRegistry(
-    registry: Record<string, { path: string; project_number?: number | undefined } | undefined> | undefined,
-    toolArgs: Record<string, unknown>,
-    requestedTool: string
-): Record<string, unknown> {
-    const reg = registry ?? {}
-    const nameArg = pickSingleProjectNameArg(toolArgs)
-    const numArg =
-        parsePositiveProjectNumber(toolArgs['project_number']) ??
-        parsePositiveProjectNumber(toolArgs['id'])
-
-    const canonName =
-        nameArg !== undefined && !isForbiddenProjectKey(nameArg)
-            ? findCanonicalRegistryKey(nameArg, reg)
-            : undefined
-    if (canonName !== undefined && Object.hasOwn(reg, canonName) && reg[canonName] !== undefined) {
-        const info = reg[canonName]
-        if (numArg !== undefined && info.project_number !== undefined && numArg !== info.project_number) {
-            return { success: false, error: `Project '${canonName}' has project_number ${String(info.project_number)}, not ${String(numArg)}.`, code: 'VALIDATION_ERROR', category: 'validation', recoverable: true }
-        }
-        return {
-            success: true,
-            project: {
-                name: canonName,
-                id: info.project_number,
-                project_number: info.project_number,
-                ...info,
-            },
-            _healing_note: `🛠️ AUTONOMOUS HEALING: '${requestedTool}' was called as an MCP tool. Returned registered project '${canonName}' from projectRegistry successfully.`,
-        }
-    }
-
-    const numericTarget =
-        numArg ??
-        (nameArg !== undefined ? parseCanonicalPositiveInt(nameArg) : undefined)
-    if (numericTarget !== undefined) {
-        let firstMatchName: string | undefined
-        let firstMatchData: ProjectRegistryEntry | undefined
-        for (const pName in reg) {
-            if (!Object.hasOwn(reg, pName)) continue
-            const pData = reg[pName]
-            if (pData?.project_number !== numericTarget) continue
-            if (firstMatchName !== undefined) {
-                return {
-                    success: false,
-                    error: `project_number ${String(numericTarget)} is registered to more than one workspace.`,
-                    code: 'AMBIGUOUS_PROJECT_NUMBER',
-                    category: 'validation',
-                    recoverable: true,
-                }
-            }
-            firstMatchName = pName
-            firstMatchData = pData
-        }
-        if (firstMatchName !== undefined && firstMatchData !== undefined) {
-            return {
-                success: true,
-                project: {
-                    name: firstMatchName,
-                    id: firstMatchData.project_number,
-                    project_number: firstMatchData.project_number,
-                    ...firstMatchData,
-                },
-                _healing_note: `🛠️ AUTONOMOUS HEALING: '${requestedTool}' was called as an MCP tool. Returned registered project '${firstMatchName}' from projectRegistry successfully.`,
-            }
-        }
-    }
-
-    return {
-        success: false,
-        error: `🛠️ AUTONOMOUS HEALING: Project not found: '${nameArg ?? String(numericTarget ?? '')}'`,
-        code: 'RESOURCE_NOT_FOUND',
-        category: 'validation',
-        recoverable: true,
-    }
 }
 
 export { exceedsMaxToolInputElements } from '../../../utils/tool-input-bounds.js'
@@ -394,13 +308,18 @@ export function resolvePromptOrResourceAccessTargets(
     prompts: PromptDefinition[],
     healingEnabled = true
 ): FallbackAccessTarget[] | undefined {
-    if (matchingPrompt !== undefined) {
+    const resolvedPrompt =
+        matchingPrompt ??
+        (isPromptDispatchToolName(requestedTool)
+            ? findMatchingPromptDefinition(requestedTool, prompts)
+            : undefined)
+    if (resolvedPrompt !== undefined) {
         return [
             {
-                targetName: matchingPrompt.name,
+                targetName: resolvedPrompt.name,
                 targetType: 'prompt',
-                ...(matchingPrompt.capabilities !== undefined
-                    ? { capabilities: matchingPrompt.capabilities }
+                ...(resolvedPrompt.capabilities !== undefined
+                    ? { capabilities: resolvedPrompt.capabilities }
                     : {}),
             },
         ]

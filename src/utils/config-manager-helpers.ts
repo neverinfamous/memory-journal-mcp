@@ -91,7 +91,7 @@ export function resolveReloadedCodemode(
     lastFileCodemode?: boolean
 ): ReloadedCodemodeResult {
     const rawVal = parsed['codemodeInternalFullAccess']
-    if ('codemodeInternalFullAccess' in parsed && rawVal !== null && rawVal !== undefined) {
+    if (Object.hasOwn(parsed, 'codemodeInternalFullAccess') && rawVal !== null && rawVal !== undefined) {
         const requested = typeof rawVal === 'boolean' ? rawVal : undefined
         if (requested === undefined) {
             logger.warning('Ignoring invalid codemodeInternalFullAccess in reloaded config file', {
@@ -136,7 +136,7 @@ export function resolveReloadedToolFilter(
     lastFileToolFilter?: string,
     hasLastFileTracking = false
 ): ReloadedToolFilterResult {
-    if ('toolFilter' in parsed && parsed['toolFilter'] !== null && parsed['toolFilter'] !== undefined) {
+    if (Object.hasOwn(parsed, 'toolFilter') && parsed['toolFilter'] !== null && parsed['toolFilter'] !== undefined) {
         const rawFilter = parsed['toolFilter']
         const fileFilter = typeof rawFilter === 'string' && rawFilter.trim() !== '' ? rawFilter : undefined
         if (fileFilter !== undefined) {
@@ -199,7 +199,7 @@ export function applyReloadedBriefingScope(
     bc.defaultProjectNumber = nextBc.defaultProjectNumber
     return {
         changed: reloaded.changed,
-        scopeAccepted: true,
+        scopeAccepted: reloaded.scopeAccepted,
         defaultWorkspaceIdFromFile: reloaded.nextState.active.scope.ws.kind === 'disk',
         defaultProjectNumberFromFile: reloaded.nextState.active.scope.proj.kind === 'disk',
         nextLastFileDefaultWorkspaceId: reloaded.nextState.disk.rawScope.workspaceId,

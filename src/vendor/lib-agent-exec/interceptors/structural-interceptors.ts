@@ -1,53 +1,15 @@
 // @ts-nocheck
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET, type ExecutionContext } from './types.js';
-import { SYSTEM_WRAPPER_CHAIN_SET, SYSTEM_WRAPPER_VALUE_FLAGS, isPwshValueFlag, normalizePwshFlagToken } from '../argv/tool-specs.js';
+import { isPwshValueFlag, normalizePwshFlagToken } from '../argv/tool-specs.js';
 import { FLAGS_WITH_ARG_SET_BY_TOOL, JQ_TWO_ARG_FLAGS, convertToWslPath, findPatternExprIndex, inspectCombinedShortFlag } from '../command-utils.js';
-import { getAgentExecReadmeUrl, getUnquoted, hasJournalctlFollowFlag, hasJqShortOrLongFlag, hasPreDoubleDashHelpOrVersion, hasSshKeygenNonInteractiveFlags, hasTailFollowFlag, hasXargsArgFile, hasXargsHelpOrVersionFlag } from './utils.js';
+import { exitBlockedInterceptor, getAgentExecReadmeUrl, getUnquoted, hasJournalctlFollowFlag, hasJqShortOrLongFlag, hasPreDoubleDashHelpOrVersion, hasSshKeygenNonInteractiveFlags, hasTailFollowFlag, hasXargsArgFile, hasXargsHelpOrVersionFlag } from './utils.js';
 import { isGrepMissingInputTarget, parseGrepSearchArgs } from './grep-arg-parser.js';
 import { handleRipgrepInterception } from './ripgrep-interceptor.js';
 import { isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag, stripExeForWsl } from './system-command-context.js';
-import { tryUnwrapDirectWslExec, unwrapWslExecToInnerCommand } from './wsl-exec-unwrap.js';
-
-const EMBEDDED_WIN_SHELL_CMDS = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe']);
-
-function rewriteInlineShellToBashIfNeeded(ctx: ExecutionContext, originalCmd: string, inlineFlag: string, innerCmdStr: string): boolean {
-  const isWinShell = EMBEDDED_WIN_SHELL_CMDS.has(originalCmd.toLowerCase());
-  if (!isWinShell || ctx.payload.type !== 'command') return false;
-  if (isPwshEncodedCommandFlag(normalizePwshFlagToken(inlineFlag.toLowerCase()))) return false;
-  ctx.cmdBasename = 'bash';
-  ctx.args = ['-c', innerCmdStr];
-  ctx.payload.command = 'bash';
-  ctx.payload.args = ctx.args;
-  return true;
-}
-
-function tryRewriteWslPwshToBash(
-  ctx: ExecutionContext,
-  originalCmd: string,
-  hasInlineCmd: boolean,
-  inlineFlag: string,
-  innerCmdStr: string,
-): boolean {
-  if (ctx.payload.target !== 'wsl2' || !hasInlineCmd) return false;
-  if (!rewriteInlineShellToBashIfNeeded(ctx, originalCmd, inlineFlag, innerCmdStr)) return false;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Rewriting WSL2-targeted '${originalCmd}' inline command to 'bash -c'... (Frictionless Recovery)\x1b[0m`);
-  return true;
-}
+import { rewriteEmbeddedShellTargetToWsl as rewriteEmbeddedShellTargetToWslHelper, tryRewriteWslPwshToBash } from './structural-wsl-routing.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
 
 const PWSH_HELP_VERSION_FLAGS: ReadonlySet<string> = new Set(['-help', '-h', '--help', '--version', '-?', '/?']);
-const NETWORK_HEADS_BASE: ReadonlySet<string> = new Set(['curl', 'wget']);
-const NETWORK_HEADS_WIN: ReadonlySet<string> = new Set(['curl', 'wget', 'invoke-webrequest', 'iwr']);
-const SEARCH_HEADS_BASE: ReadonlySet<string> = new Set(['grep', 'grep.exe', 'egrep', 'egrep.exe', 'fgrep', 'fgrep.exe']);
-const SEARCH_HEADS_WIN: ReadonlySet<string> = new Set([
-  'grep', 'grep.exe', 'egrep', 'egrep.exe', 'fgrep', 'fgrep.exe', 'select-string', 'select-string.exe',
-]);
-const VIEW_CLAUSE_HEADS: ReadonlySet<string> = new Set(['cat', 'cat.exe', 'head', 'head.exe', 'tail', 'tail.exe', 'wc', 'wc.exe', 'more']);
-const FILE_OP_HEADS: ReadonlySet<string> = new Set(['rm', 'rm.exe', 'cp', 'cp.exe', 'mv', 'mv.exe', 'mkdir', 'touch', 'chmod', 'diff']);
-const DIR_HEADS_BASE: ReadonlySet<string> = new Set(['ls', 'ls.exe', 'dir', 'dir.exe', 'tree', 'tree.com']);
-const DIR_HEADS_WIN: ReadonlySet<string> = new Set([
-  'ls', 'ls.exe', 'dir', 'dir.exe', 'get-childitem', 'get-childitem.exe', 'gci', 'tree', 'tree.com',
-]);
-const WRAPPED_SHELL_BASES: ReadonlySet<string> = new Set(['bash', 'sh', 'pwsh', 'powershell']);
 
 function isAwkSedJqSafeWithoutMorePositionals(cmd: string, args: readonly string[], positionalArgs: readonly string[]): boolean {
   const base = cmd.toLowerCase().replace(/\.exe$/, '');
@@ -86,75 +48,30 @@ function isAwkSedJqSafeWithoutMorePositionals(cmd: string, args: readonly string
   }
   if (hasHelpOrVersion) return true;
   if (base === 'jq' || base === 'yq') return hasJqShortOrLongFlag(args, 'n', '--null-input');
-  if (base === 'awk' || base === 'gawk') return args.some(a => a.includes('BEGIN'));
+  if (base === 'awk' || base === 'gawk') {
+    const progIdx = findPatternExprIndex('awk', args);
+    const progSources: string[] = [];
+    if (progIdx !== -1 && args[progIdx] !== undefined) progSources.push(args[progIdx]);
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (a === undefined || a === '--') break;
+      if ((a === '-e' || a === '--source') && args[i + 1] !== undefined) {
+        progSources.push(args[i + 1] ?? '');
+        i++;
+      } else if (a.startsWith('--source=')) {
+        progSources.push(a.slice('--source='.length));
+      } else if (a.startsWith('-e') && a.length > 2 && !a.startsWith('--')) {
+        progSources.push(a.slice(2));
+      } else if (toolFlags !== undefined && toolFlags.has(a)) {
+        i++;
+      }
+    }
+    return progSources.some(src => src.includes('BEGIN'));
+  }
   return false;
 }
 
-const CLAUSE_WRAPPER_CMDS = new Set([
-  ...SYSTEM_WRAPPER_CHAIN_SET,
-  'if', 'then', 'elif', 'else', 'do', 'while', 'until', 'command', 'builtin',
-]);
-const CLAUSE_POS_OPERAND_WRAPPERS = new Set(['timeout', 'chrt', 'taskset']);
-
-const CLAUSE_SPLIT_RE = /[;\n|&]+/;
-const CLAUSE_LEAD_STRIP_RE = /^[\s({!]+/;
-const CLAUSE_WS_RE = /\s+/;
-const CLAUSE_ENV_ASSIGN_RE = /^[a-z_][a-z0-9_]*=/;
-const CLAUSE_PATH_DIR_RE = /^.*[/\\]/;
-const CLAUSE_REDIR_RE = /[><]/;
 const PWSH_VERSION_TOKEN_RE = /^\d+(?:\.\d+)*$/;
-
-function parseClauseHeads(stripped: string): Array<{ head: string; argCount: number }> {
-  const results: Array<{ head: string; argCount: number }> = [];
-  for (const rawClause of stripped.split(CLAUSE_SPLIT_RE)) {
-    const cleaned = rawClause.replace(CLAUSE_LEAD_STRIP_RE, '').trim();
-    if (cleaned.length === 0) continue;
-    const parts = cleaned.split(CLAUSE_WS_RE).filter(Boolean);
-    let idx = 0;
-    let activeWrap = '';
-    let skippedWrapPos = false;
-    while (idx < parts.length) {
-      const tok = parts[idx] ?? '';
-      if (tok === '--') { idx++; activeWrap = ''; skippedWrapPos = false; continue; }
-      if (activeWrap.length > 0 && tok.startsWith('-')) {
-        const valFlags = SYSTEM_WRAPPER_VALUE_FLAGS[activeWrap] ?? SYSTEM_WRAPPER_VALUE_FLAGS[activeWrap.replace(/\.exe$/i, '')];
-        if (!tok.includes('=') && valFlags?.has(tok) === true) { idx += 2; continue; }
-        idx++; continue;
-      }
-      if (activeWrap.length > 0 && !skippedWrapPos && CLAUSE_POS_OPERAND_WRAPPERS.has(activeWrap.replace(/\.exe$/i, ''))) {
-        skippedWrapPos = true; idx++; continue;
-      }
-      if (CLAUSE_ENV_ASSIGN_RE.test(tok)) { idx++; continue; }
-      const tokBase = tok.replace(CLAUSE_PATH_DIR_RE, '').toLowerCase();
-      if (CLAUSE_WRAPPER_CMDS.has(tokBase)) { activeWrap = tokBase; skippedWrapPos = false; idx++; continue; }
-      break;
-    }
-    const rawHead = parts[idx];
-    if (rawHead === undefined || rawHead.length === 0) continue;
-    const head = rawHead.replace(CLAUSE_PATH_DIR_RE, '');
-    let argCount = 0;
-    if (head === 'cat' || head === 'cat.exe') {
-      for (let j = idx + 1; j < parts.length; j++) { const t = parts[j] ?? ''; if (!t.startsWith('-') && !CLAUSE_REDIR_RE.test(t)) argCount++; }
-    }
-    results.push({ head, argCount });
-  }
-  return results;
-}
-
-function switchEmbeddedShellToWsl(
-  ctx: ExecutionContext, originalCmd: string, inlineFlag: string, innerCmdStr: string, reason: string, args: readonly string[],
-): boolean {
-  const lowerOrig = originalCmd.toLowerCase();
-  if ((lowerOrig === 'wsl' || lowerOrig === 'wsl.exe') && (inlineFlag === '-e' || inlineFlag === '--exec')) {
-    if (!unwrapWslExecToInnerCommand(ctx, args)) return false;
-    ctx.payload.target = 'wsl2';
-  } else {
-    ctx.payload.target = 'wsl2';
-    rewriteInlineShellToBashIfNeeded(ctx, originalCmd, inlineFlag, innerCmdStr);
-  }
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: ${reason} Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
-  return true;
-}
 
 function rewriteEmbeddedShellTargetToWsl(
   ctx: ExecutionContext,
@@ -165,46 +82,10 @@ function rewriteEmbeddedShellTargetToWsl(
   cmdBasename: string,
   preStripped?: string,
 ): void {
-  const payload = ctx.payload;
-  if (payload.target === 'wsl2') return;
-  const lowerOrig = originalCmd.toLowerCase();
-  const isPwshOrigin = STRUCTURAL_PWSH_SET.has(lowerOrig);
-  const dialect = isPwshOrigin ? 'pwsh' : (lowerOrig === 'cmd' || lowerOrig === 'cmd.exe' ? 'cmd' : 'posix');
-  const stripped = (preStripped ?? getUnquoted(innerCmdStr, dialect)).toLowerCase();
-  const clauses = parseClauseHeads(stripped);
-
-  const networkHeads = isPwshOrigin ? NETWORK_HEADS_BASE : NETWORK_HEADS_WIN;
-  if (clauses.some(c => networkHeads.has(c.head))) {
-    if (switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Network request command in shell string detected.', args)) return;
-  }
-  const searchHeads = isPwshOrigin ? SEARCH_HEADS_BASE : SEARCH_HEADS_WIN;
-  if (clauses.some(c => searchHeads.has(c.head))) {
-    if (switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Search command in shell string detected.', args)) return;
-  }
-  const viewClause = clauses.find(c => VIEW_CLAUSE_HEADS.has(c.head));
-  const isMultiFilePwshCat = viewClause !== undefined &&
-    (viewClause.head === 'cat' || viewClause.head === 'cat.exe') &&
-    isPwshOrigin &&
-    viewClause.argCount > 1;
-  if (viewClause !== undefined && !isMultiFilePwshCat) {
-    if (switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'File view command in shell string detected.', args)) return;
-  }
-  if (clauses.some(c => FILE_OP_HEADS.has(c.head))) {
-    if (switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'File operation command in shell string detected.', args)) return;
-  }
-  const dirHeads = isPwshOrigin ? DIR_HEADS_BASE : DIR_HEADS_WIN;
-  if (clauses.some(c => dirHeads.has(c.head))) {
-    if (switchEmbeddedShellToWsl(ctx, originalCmd, inlineFlag, innerCmdStr, 'Directory list command in shell string detected.', args)) return;
-  }
-
-  if (tryUnwrapDirectWslExec(ctx, originalCmd, inlineFlag, args, STRUCTURAL_SHELL_SET)) return;
-
-  const wrappedShell = (cmdBasename === 'wsl.exe' || cmdBasename === 'wsl') ? (args.find((a: string) => WRAPPED_SHELL_BASES.has(a.toLowerCase())) || cmdBasename) : cmdBasename;
-  console.error(`\n   💡 AGENT HINT: You attempted to run an inline shell command (${wrappedShell} ${inlineFlag}). This is an agent hallucination.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
-  console.error(`   This bypasses the agent-exec robustness interceptors and risks hanging the process.`);
-  console.error(`   Please use the proper execution payloads ('command', 'eval', or 'script') or native tools.`);
-  console.error(`   If you need shell pipes/redirects, write a script file to the scratch directory and use a 'script' payload.`);
-  process.exit(1);
+  rewriteEmbeddedShellTargetToWslHelper(
+    ctx, originalCmd, args, innerCmdStr, inlineFlag, cmdBasename,
+    STRUCTURAL_PWSH_SET, STRUCTURAL_SHELL_SET, preStripped,
+  );
 }
 
 function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: string, cmdBasename: string, args: string[]): void {
@@ -221,8 +102,8 @@ function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: strin
       if (pattern.startsWith('-')) rgFlags.push('-e');
       ctx.args = [...rgFlags, pattern, ...(searchPath.startsWith('-') ? ['--', searchPath] : [searchPath])];
       if ('command' in ctx.payload) { ctx.payload.command = 'rg'; ctx.payload.args = ctx.args; }
-      console.error(`\n   💡 AGENT HINT: 'grep_search' executed directly as CLI command.`);
-      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg)... (Frictionless Recovery)\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'grep_search' executed directly as CLI command.${ANSI_RESET}`);
+      console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg)... (Frictionless Recovery)${ANSI_RESET}`);
       handleRipgrepInterception(ctx, false);
       return;
     }
@@ -230,8 +111,8 @@ function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: strin
       ctx.cmdBasename = 'rg';
       ctx.args = ['--files', ...(searchPath.startsWith('-') ? ['--', searchPath] : [searchPath])];
       if ('command' in ctx.payload) { ctx.payload.command = 'rg'; ctx.payload.args = ctx.args; }
-      console.error(`\n   💡 AGENT HINT: 'grep_search' executed directly as CLI command without search pattern.`);
-      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg) --files... (Frictionless Recovery)\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'grep_search' executed directly as CLI command without search pattern.${ANSI_RESET}`);
+      console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg) --files... (Frictionless Recovery)${ANSI_RESET}`);
       handleRipgrepInterception(ctx, false);
       return;
     }
@@ -242,8 +123,8 @@ function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: strin
     ctx.args = [isWin32 ? convertToWslPath(pathArg) : pathArg];
     if (isWin32) ctx.payload.target = 'wsl2';
     if ('command' in ctx.payload) { ctx.payload.command = 'ls'; ctx.payload.args = ctx.args; }
-    console.error(`\n   💡 AGENT HINT: 'list_dir' executed directly as CLI command.`);
-    console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'list_dir' to ls... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'list_dir' executed directly as CLI command.${ANSI_RESET}`);
+    console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating 'list_dir' to ls... (Frictionless Recovery)${ANSI_RESET}`);
     return;
   }
   if (toolName === 'view_file' || toolName === 'read_file') {
@@ -253,13 +134,13 @@ function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: strin
       ctx.args = [isWin32 ? convertToWslPath(fileArg) : fileArg];
       if (isWin32) ctx.payload.target = 'wsl2';
       if ('command' in ctx.payload) { ctx.payload.command = 'cat'; ctx.payload.args = ctx.args; }
-      console.error(`\n   💡 AGENT HINT: '${toolName}' executed directly as CLI command.`);
-      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating '${toolName}' to cat... (Frictionless Recovery)\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${toolName}' executed directly as CLI command.${ANSI_RESET}`);
+      console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating '${toolName}' to cat... (Frictionless Recovery)${ANSI_RESET}`);
       return;
     }
   }
-  console.error(`\n   💡 AGENT HINT: '${cmdBasename}' is an agent-native tool, NOT a terminal CLI binary. Please invoke the '${cmdBasename}' tool directly instead of executing it via the terminal.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
-  process.exit(1);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${cmdBasename}' is an agent-native tool, NOT a terminal CLI binary. Please invoke the '${cmdBasename}' tool directly instead of executing it via the terminal.\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for diagnostics). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+  exitBlockedInterceptor(1);
 }
 
 interface StructuralDerived {
@@ -299,9 +180,9 @@ function hasPwshNonImplicitFlag(args: readonly string[]): boolean {
 }
 
 function exitBlockedStructural(hint: string, ...details: string[]): never {
-  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
-  for (const line of details) console.error(`   ${line}`);
-  process.exit(1);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for diagnostics). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+  for (const line of details) logWarn(`   ${line}`);
+  exitBlockedInterceptor(1);
 }
 
 function routeWslWithMap(ctx: ExecutionContext, msg: string, mapArg: (arg: string, idx: number) => string = convertToWslPath): void {
@@ -324,7 +205,7 @@ const STRUCTURAL_SHELL_SET: ReadonlySet<string> = new Set([
   'wsl', 'wsl.exe',
 ]);
 const STRUCTURAL_PROMPT_AUTH_SET: ReadonlySet<string> = new Set(['su', 'su.exe', 'passwd', 'passwd.exe', 'chsh', 'chsh.exe', 'runas', 'runas.exe', 'watch', 'watch.exe']);
-const STRUCTURAL_STDIN_TOOLS_SET: ReadonlySet<string> = new Set(['cat', 'cat.exe', 'wc', 'wc.exe', 'head', 'head.exe', 'tail', 'tail.exe', 'sort', 'sort.exe', 'uniq', 'uniq.exe', 'tee', 'tee.exe', 'find', 'find.exe', 'findstr', 'findstr.exe', 'gpg', 'gpg.exe']);
+const STRUCTURAL_STDIN_TOOLS_SET: ReadonlySet<string> = new Set(['cat', 'cat.exe', 'wc', 'wc.exe', 'head', 'head.exe', 'tail', 'tail.exe', 'sort', 'sort.exe', 'uniq', 'uniq.exe', 'tee', 'tee.exe', 'findstr', 'findstr.exe', 'gpg', 'gpg.exe']);
 const STRUCTURAL_AWK_SED_JQ_SET: ReadonlySet<string> = new Set(['awk', 'gawk', 'sed', 'sed.exe', 'jq', 'jq.exe', 'yq', 'yq.exe']);
 const STRUCTURAL_CURL_SET: ReadonlySet<string> = new Set(['curl', 'wget', 'invoke-webrequest', 'iwr']);
 const STRUCTURAL_GREP_SET: ReadonlySet<string> = new Set(['grep', 'grep.exe', 'egrep', 'egrep.exe', 'fgrep', 'fgrep.exe']);
@@ -334,7 +215,8 @@ const STRUCTURAL_RM_SET: ReadonlySet<string> = new Set(['rm', 'rm.exe', 'rmdir',
 const GPG_NON_STDIN_FLAGS = new Set([
   '-k', '-K', '--list-keys', '--list-public-keys', '--list-secret-keys', '--list-sigs',
   '--check-sigs', '--fingerprint', '--export', '--export-secret-keys', '--export-secret-subkeys',
-  '--list-config', '--dump-options', '--card-status',
+  '--list-config', '--dump-options', '--card-status', '--list-signatures', '--refresh-keys',
+  '--check-trustdb', '--update-trustdb', '--export-ownertrust', '--list-trustdb', '--version', '--help',
 ]);
 
 function guardShellAndInteractiveTools(ctx: ExecutionContext, derived: StructuralDerived, hasInlineCmd: boolean, inlineFlag: string, innerCmdStr: string): boolean {
@@ -375,6 +257,7 @@ function guardShellAndInteractiveTools(ctx: ExecutionContext, derived: Structura
   }
   if (cmd === 'tail' || cmd === 'tail.exe') {
     if (hasTailFollowFlag(args)) exitBlockedStructural(`'tail -f' runs indefinitely. Blocking execution to prevent agent hanging.`);
+    // [INVARIANT]: Return false on non-follow tail so guardStdinAndRoutingTools still blocks bare tail with no files/stdin.
     return false;
   }
   if (cmd === 'journalctl' || cmd === 'journalctl.exe') {
@@ -389,18 +272,31 @@ function getToolValueFlags(cmdName: string): ReadonlySet<string> | undefined {
   return Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
 }
 
+function rewriteWslCmdletAlias(ctx: ExecutionContext, originalCmd: string): void {
+  const low = originalCmd.toLowerCase().replace(/\.exe$/, '');
+  const replacement = low === 'invoke-webrequest' || low === 'iwr'
+    ? 'curl'
+    : (low === 'select-string' ? 'grep' : (low === 'get-childitem' || low === 'gci' ? 'ls' : null));
+  if (replacement === null) return;
+  ctx.cmdBasename = replacement;
+  if (ctx.payload.type === 'command') ctx.payload.command = replacement;
+}
+
 function routeWin32AliasToWsl(ctx: ExecutionContext, originalCmd: string, isWin32: boolean): boolean {
   if (!isWin32 || ctx.payload.target === 'wsl2') return false;
   if (STRUCTURAL_CURL_SET.has(originalCmd)) {
-    routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: Network request command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
+    rewriteWslCmdletAlias(ctx, originalCmd);
+    routeWslWithMap(ctx, `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Network request command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`);
   } else if (STRUCTURAL_GREP_EX_SET.has(originalCmd)) {
     if (hasPreDoubleDashHelpOrVersion(ctx.args, originalCmd, getToolValueFlags(originalCmd))) return true;
     const patternIdx = findPatternExprIndex(originalCmd, ctx.args);
-    routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: Search command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`, (a, idx) => idx === patternIdx ? a : convertToWslPath(a));
+    rewriteWslCmdletAlias(ctx, originalCmd);
+    routeWslWithMap(ctx, `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Search command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`, (a, idx) => idx === patternIdx ? a : convertToWslPath(a));
   } else if (STRUCTURAL_LIST_SET.has(originalCmd)) {
-    routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: Directory listing command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`, a => a.toLowerCase() === '-recurse' ? '-R' : convertToWslPath(a));
+    rewriteWslCmdletAlias(ctx, originalCmd);
+    routeWslWithMap(ctx, `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Directory listing command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`, a => a.toLowerCase() === '-recurse' ? '-R' : convertToWslPath(a));
   } else if (STRUCTURAL_RM_SET.has(originalCmd)) {
-    routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: File removal command '${originalCmd}' detected on Windows. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
+    routeWslWithMap(ctx, `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: File removal command '${originalCmd}' detected on Windows. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`);
   } else {
     return false;
   }
@@ -413,27 +309,25 @@ const STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES: ReadonlySet<string> = new Set([
   ...AGENT_NATIVE_TOOL_SET, ...ECOSYSTEM_MCP_TOOL_SET,
 ]);
 
-const GPG_HELP_VALUE_FLAGS = new Set(['-o', '--output', '-r', '--recipient', '-u', '--local-user', '--homedir', '--passphrase-fd', '--passphrase-file']);
-
-function hasGpgNonStdinFlag(args: readonly string[]): boolean {
+function hasGpgNonStdinFlag(args: readonly string[], gpgValFlags: ReadonlySet<string> | undefined): boolean {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
     if (GPG_NON_STDIN_FLAGS.has(a)) return true;
-    if (!a.includes('=') && GPG_HELP_VALUE_FLAGS.has(a)) i++;
+    if (!a.includes('=') && gpgValFlags?.has(a) === true) i++;
   }
   return false;
 }
 
-function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDerived): void {
+function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDerived, isSynthetic = false): void {
   const { cmd, cmdBasename, originalCmd, args, isCommand, hasStdin } = derived;
   const origBaseLower = originalCmd.endsWith('.exe') ? originalCmd.slice(0, -4) : originalCmd;
   if (!STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(cmd) && !STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(originalCmd) && !STRUCTURAL_STDIN_AND_ROUTE_CANDIDATES.has(origBaseLower)) return;
   if (isCommand && !hasStdin && STRUCTURAL_STDIN_TOOLS_SET.has(cmd) && derived.positionalArgs.length === 0) {
     const isGpg = cmd === 'gpg' || cmd === 'gpg.exe';
-    const helpValFlags = isGpg ? GPG_HELP_VALUE_FLAGS : getToolValueFlags(cmd);
+    const helpValFlags = getToolValueFlags(cmd);
     if (hasPreDoubleDashHelpOrVersion(args, cmd, helpValFlags)) return;
-    if (isGpg && hasGpgNonStdinFlag(args)) return;
+    if (isGpg && hasGpgNonStdinFlag(args, helpValFlags)) return;
     exitBlockedStructural(`'${cmd.replace(/\.exe$/, '')}' called without file arguments and no stdin. It will hang indefinitely.`);
   }
   if (isCommand && !hasStdin && (cmd === 'xargs' || cmd === 'xargs.exe')) {
@@ -446,20 +340,26 @@ function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDer
     return;
   }
   if (isCommand && !hasStdin && STRUCTURAL_GREP_SET.has(cmd) && derived.grepValidated !== true && !hasPreDoubleDashHelpOrVersion(ctx.args, cmd, getToolValueFlags(cmd)) && isGrepMissingInputTarget(ctx.args, derived.positionalArgs)) {
-    console.error(`\n   💡 AGENT HINT: '${cmd.replace(/\.exe$/, '')}' called without file arguments and no recursive flag. It will hang indefinitely.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or use grep_search.\x1b[0m`);
-    process.exit(1);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${cmd.replace(/\.exe$/, '')}' called without file arguments and no recursive flag. It will hang indefinitely.\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or use grep_search.${ANSI_RESET}`);
+    exitBlockedInterceptor(1);
   }
-  if (isCommand && routeWin32AliasToWsl(ctx, originalCmd, process.platform === 'win32')) return;
+  if (!isSynthetic && isCommand && routeWin32AliasToWsl(ctx, originalCmd, process.platform === 'win32')) return;
   if (AGENT_NATIVE_TOOL_SET.has(origBaseLower)) translateNativeToolInvocation(ctx, originalCmd, cmdBasename, args);
   else if (ECOSYSTEM_MCP_TOOL_SET.has(origBaseLower)) {
-    console.error(`\n   💡 AGENT HINT: '${cmdBasename}' is an MCP tool, NOT a terminal CLI binary. Please call the '${cmdBasename}' MCP tool via call_mcp_tool instead of executing it via the terminal.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Call MCP tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
-    process.exit(1);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${cmdBasename}' is an MCP tool, NOT a terminal CLI binary. Please call the '${cmdBasename}' MCP tool via call_mcp_tool instead of executing it via the terminal.\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Call MCP tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+    exitBlockedInterceptor(1);
   }
 }
 
-export function runStructuralInterceptors(ctx: ExecutionContext, derived: StructuralDerived, inline?: { hasInlineCmd: boolean; inlineFlag: string; innerCmdStr: string }): void {
+export function runStructuralInterceptors(
+  ctx: ExecutionContext,
+  derived: StructuralDerived,
+  inline?: { hasInlineCmd: boolean; inlineFlag: string; innerCmdStr: string },
+  options?: { readonly isSynthetic?: boolean },
+): void {
   const hasInlineCmd = inline?.hasInlineCmd ?? derived.hasInlineCmd ?? false;
   const inlineFlag = inline?.inlineFlag ?? derived.inlineFlag ?? '';
   const innerCmdStr = inline?.innerCmdStr ?? derived.innerCmdStr ?? '';
-  if (!tryRewriteWslPwshToBash(ctx, derived.originalCmd, hasInlineCmd, inlineFlag, innerCmdStr) && !guardShellAndInteractiveTools(ctx, derived, hasInlineCmd, inlineFlag, innerCmdStr)) guardStdinAndRoutingTools(ctx, derived);
+  // [INVARIANT]: tryRewriteWslPwshToBash must precede guardShellAndInteractiveTools so WSL2-targeted inline pwsh -c rewrites to bash -c instead of blocking.
+  if (!tryRewriteWslPwshToBash(ctx, derived.originalCmd, hasInlineCmd, inlineFlag, innerCmdStr) && !guardShellAndInteractiveTools(ctx, derived, hasInlineCmd, inlineFlag, innerCmdStr)) guardStdinAndRoutingTools(ctx, derived, options?.isSynthetic === true);
 }

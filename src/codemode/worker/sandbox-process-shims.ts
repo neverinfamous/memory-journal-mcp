@@ -144,6 +144,8 @@ export function createProcessOperationFn(shimMj: Record<string, unknown>): (...a
         return Promise.resolve({
             success: false,
             code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: true,
             error: 'Unknown process operation',
             _healing_note: 'The operation was not executed.',
         })
@@ -163,7 +165,7 @@ function formatSandboxCallbackError(callbackError: unknown): string {
 
 /**
  * Shared spawn-disabled shim factory reused across sandbox process shims
- * and mj shim proxy mocks so blocked spawn/spawnSync/fork calls log consistently.
+ * and mj shim proxy mocks so blocked spawn/fork/execFile calls log consistently.
  */
 export function createDisabledSpawnShim(
     label = 'spawn'
@@ -260,6 +262,9 @@ const FROZEN_SANDBOX_PROCESS_OBJECT: Record<string, unknown> = Object.freeze({
         exited: false,
         exitCode: code ?? 0,
         error: 'process.exit is disabled in the sandbox',
+        code: 'PERMISSION_DENIED',
+        category: 'permission',
+        recoverable: false,
     })),
     env: Object.freeze({}),
 })
@@ -372,13 +377,21 @@ function populateMemoryActionAliasShims(
     addShimEntries(aliases, UPDATE_MEMORY_ALIAS_KEYS, updateMemoryFn, bareFilter)
     if (bareFilter === undefined || bareFilter('saveJournal')) {
         aliases['saveJournal'] = (): Promise<unknown> =>
-            Promise.resolve({ success: false, code: 'VALIDATION_ERROR', error: 'saveJournal is not available in the sandbox' })
+            Promise.resolve({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: false,
+                error: 'saveJournal is not available in the sandbox',
+            })
     }
     if (bareFilter === undefined || bareFilter('readJournal')) {
         aliases['readJournal'] = (): Promise<unknown> =>
             Promise.resolve({
                 success: false,
                 code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: false,
                 error: 'readJournal is not available in the sandbox',
                 _healing_note: 'Use mj.core.getRecentEntries or mj.search.searchEntries.',
             })
@@ -387,7 +400,13 @@ function populateMemoryActionAliasShims(
         const saveMemoryFn = (...args: unknown[]): unknown =>
             args[0] !== undefined && args[0] !== null
                 ? updateMemoryFn(...args)
-                : Promise.resolve({ success: false, code: 'VALIDATION_ERROR', error: 'saveMemory requires a payload' })
+                : Promise.resolve({
+                      success: false,
+                      code: 'VALIDATION_ERROR',
+                      category: 'validation',
+                      recoverable: true,
+                      error: 'saveMemory requires a payload',
+                  })
         if (bareFilter === undefined || bareFilter('saveMemory')) aliases['saveMemory'] = saveMemoryFn
         if (bareFilter === undefined || bareFilter('save_memory')) aliases['save_memory'] = saveMemoryFn
     }

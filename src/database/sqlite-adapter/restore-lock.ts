@@ -13,12 +13,47 @@ function normalizeLockDirKey(lockDir: string): string {
         : resolved
 }
 
+const MAX_RESTORE_LOCK_BYTES = 4096
+
+function readRegularLockFileNoFollow(lockFile: string): string {
+    const fd = fs.openSync(
+        lockFile,
+        fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
+    )
+    try {
+        const stat = fs.fstatSync(fd, { bigint: true })
+        const postLstat = fs.lstatSync(lockFile, { bigint: true })
+        if (
+            !stat.isFile() ||
+            postLstat.isSymbolicLink() ||
+            !postLstat.isFile() ||
+            stat.dev !== postLstat.dev ||
+            stat.ino !== postLstat.ino
+        ) {
+            const err = new Error('Restore lock file is not a regular file') as NodeJS.ErrnoException
+            err.code = 'ELOOP'
+            throw err
+        }
+        if (stat.size > BigInt(MAX_RESTORE_LOCK_BYTES)) {
+            throw new Error(`Restore lock file exceeds maximum allowed size (${String(MAX_RESTORE_LOCK_BYTES)} bytes)`)
+        }
+        const buf = Buffer.allocUnsafe(MAX_RESTORE_LOCK_BYTES + 1)
+        const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0)
+        if (bytesRead > MAX_RESTORE_LOCK_BYTES) {
+            throw new Error(`Restore lock file exceeds maximum allowed size (${String(MAX_RESTORE_LOCK_BYTES)} bytes)`)
+        }
+        return buf.subarray(0, bytesRead).toString('utf-8').trim()
+    } finally {
+        fs.closeSync(fd)
+    }
+}
+
 /** Read pid/nonce metadata from an OS restore lock file on disk, or null if absent/invalid. */
 export function readDiskRestoreLockInfo(
     lockFile: string
 ): { pid?: number | undefined; nonce?: string | undefined } | null {
     try {
-        const raw = fs.readFileSync(lockFile, 'utf-8').trim()
+        const raw = readRegularLockFileNoFollow(lockFile)
         if (!raw) return null
         const parsed: unknown = JSON.parse(raw)
         if (isRecord(parsed)) {
@@ -90,7 +125,6 @@ function parseLockContent(lockContent: string): {
 function isHoldingPidStale(
     holdingPid: number,
     lockDir: string,
-    _runtime: unknown,
     observedNonce?: string
 ): boolean {
     // [INVARIANT] A live holder keeps the lock even when the timestamp is old.
@@ -151,7 +185,8 @@ function writeLockFileGuarded(lockDir: string, lockFile: string, nonce: string):
 
 function isOrphanedLockDir(lockDir: string): boolean {
     try {
-        const stat = fs.statSync(lockDir)
+        const stat = fs.lstatSync(lockDir)
+        if (!stat.isDirectory() || stat.isSymbolicLink()) return false
         return Date.now() - stat.mtimeMs > 2000
     } catch (err: unknown) {
         logger.debug('Failed to stat restore lock directory while checking staleness', {
@@ -186,7 +221,7 @@ function parseLockRecord(
     lockFile: string
 ): { ok: true; record: LockRecord | null } | { ok: false } {
     try {
-        const raw = fs.readFileSync(lockFile, 'utf-8').trim()
+        const raw = readRegularLockFileNoFollow(lockFile)
         return { ok: true, record: parseLockRecordText(raw) }
     } catch (err: unknown) {
         if (hasErrorCode(err, 'ENOENT')) return { ok: true, record: null }
@@ -199,15 +234,19 @@ function parseLockRecord(
     }
 }
 
-function isLockStale(lockDir: string, lockFile: string, runtime: unknown): LockStaleCheck {
+function isLockStale(lockDir: string, lockFile: string): LockStaleCheck {
     try {
-        const lockContent = fs.readFileSync(lockFile, 'utf-8').trim()
+        const dirStat = fs.lstatSync(lockDir)
+        if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+            return { stale: false, observed: null }
+        }
+        const lockContent = readRegularLockFileNoFollow(lockFile)
         if (!lockContent) return { stale: isOrphanedLockDir(lockDir), observed: null }
         const observed = parseLockRecordText(lockContent)
         if (observed?.holdingPid === undefined || Number.isNaN(observed.holdingPid)) {
             return { stale: false, observed }
         }
-        return { stale: isHoldingPidStale(observed.holdingPid, lockDir, runtime, observed.nonce), observed }
+        return { stale: isHoldingPidStale(observed.holdingPid, lockDir, observed.nonce), observed }
     } catch (readErr: unknown) {
         // Only treat a missing lock.json as orphaned after a creation grace window so a contender
         // between mkdirSync(lockDir) and writeLockFile(lockFile) is never falsely reclaimed.
@@ -229,11 +268,22 @@ function throwContendedLockError(lockDir: string, cause?: unknown): never {
     )
 }
 
+function isMovedLockRecordStillLive(
+    lockDir: string,
+    staleDir: string,
+    movedObserved: LockRecord | null
+): boolean {
+    if (movedObserved === null) return !isOrphanedLockDir(staleDir)
+    if (movedObserved.holdingPid === undefined || Number.isNaN(movedObserved.holdingPid)) {
+        return true
+    }
+    return !isHoldingPidStale(movedObserved.holdingPid, lockDir, movedObserved.nonce)
+}
+
 /** Remove a stale lock directory via atomic rename, re-checking staleness before any fallback cleanup. */
 function clearStaleLock(
     lockDir: string,
     lockFile: string,
-    runtime: unknown,
     expected: LockRecord | null
 ): void {
     logger.warning('Found stale database restore lock (dead PID), atomically renaming', {
@@ -248,7 +298,11 @@ function clearStaleLock(
         let movedStillLive = !movedRes.ok
         if (movedRes.ok && lockRecordChanged(expected, movedRes.record)) {
             try {
-                movedStillLive = !isLockStale(lockDir, movedLockFile, runtime).stale
+                movedStillLive = isMovedLockRecordStillLive(
+                    lockDir,
+                    staleDir,
+                    movedRes.record
+                )
             } catch {
                 movedStillLive = true
             }
@@ -278,11 +332,15 @@ function clearStaleLock(
         ) {
             throw renameErr
         }
-        const recheck = isLockStale(lockDir, lockFile, runtime)
+        const recheck = isLockStale(lockDir, lockFile)
         if (!recheck.stale || lockRecordChanged(expected, recheck.observed)) {
             throwContendedLockError(lockDir, renameErr)
         }
         try {
+            const dirStat = fs.lstatSync(lockDir)
+            if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+                throwContendedLockError(lockDir, renameErr)
+            }
             try {
                 fs.unlinkSync(lockFile)
             } catch (unlinkErr: unknown) {
@@ -299,14 +357,13 @@ function reclaimAndRetryLockDir(
     lockDir: string,
     lockFile: string,
     nonce: string,
-    runtime: unknown,
     lockError: unknown
 ): void {
-    const staleCheck = isLockStale(lockDir, lockFile, runtime)
+    const staleCheck = isLockStale(lockDir, lockFile)
     if (!staleCheck.stale) {
         throwContendedLockError(lockDir, lockError)
     }
-    clearStaleLock(lockDir, lockFile, runtime, staleCheck.observed)
+    clearStaleLock(lockDir, lockFile, staleCheck.observed)
     // [INVARIANT] Retry with a non-recursive mkdir so a concurrent reclaimer loses with EEXIST
     // instead of both processes believing they own the lock.
     try {
@@ -320,8 +377,11 @@ function reclaimAndRetryLockDir(
     writeLockFileGuarded(lockDir, lockFile, nonce)
 }
 
-/** Acquire the OS lock directory for restore, reclaiming it if the existing lock is stale. */
-export function acquireRestoreLock(lockDir: string, lockFile: string, runtime: unknown): string {
+/**
+ * Acquire the OS lock directory for restore, reclaiming it if the existing lock is stale.
+ * [SIDE-EFFECT] Registers the returned `nonce` in `activeInProcessLocks`; callers must pass `(lockDir, nonce)` to `clearActiveInProcessRestoreLock` in `finally`.
+ */
+export function acquireRestoreLock(lockDir: string, lockFile: string, _deprecatedRuntime?: unknown): string {
     const nonce = randomUUID()
     fs.mkdirSync(path.dirname(lockDir), { recursive: true, mode: 0o700 })
     try {
@@ -331,7 +391,7 @@ export function acquireRestoreLock(lockDir: string, lockFile: string, runtime: u
         if (!hasErrorCode(lockError, 'EEXIST')) {
             throw lockError
         }
-        reclaimAndRetryLockDir(lockDir, lockFile, nonce, runtime, lockError)
+        reclaimAndRetryLockDir(lockDir, lockFile, nonce, lockError)
     }
     return nonce
 }

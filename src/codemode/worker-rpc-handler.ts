@@ -16,7 +16,9 @@ import { METHOD_ALIASES } from './constants/method-aliases.js'
 import { applyArgInterceptions } from './param-normalizer.js'
 import { markFreshNormalizedRecord } from './api/key-normalizer.js'
 import { checkSerializedByteLimit } from './serialized-byte-bounds.js'
+import type { RpcLifecycleHooks } from './worker-sandbox-helpers.js'
 
+// [INVARIANT] Must stay in sync with worker `src/codemode/worker/execution-rpc-bridge.ts` (`MAX_CONCURRENT_RPC_CALLS`).
 export const MAX_CONCURRENT_RPC_CALLS = 32
 export const MAX_RPC_ARGS_BYTES = 5 * 1024 * 1024
 
@@ -59,6 +61,7 @@ export interface HostBaselineRpcFlags {
     interceptArgs?: boolean
 }
 
+// [INVARIANT] readonly/dryRun/useTestDb are monotonic true-only flags that worker RPCs cannot downgrade below hostBaselineFlags; workspaceId '*' is rejected to prevent wildcard escalation.
 function buildRpcOverrides(
     req: RpcRequest,
     hostBaselineFlags?: HostBaselineRpcFlags
@@ -240,9 +243,10 @@ export async function handleRpcRequest(
     hostPort: MessagePort,
     methodList: Record<string, string[] | ReadonlySet<string>>,
     configuredMaxToolInputElements?: number,
-    hostBaselineFlags?: HostBaselineRpcFlags
+    hostBaselineFlags?: HostBaselineRpcFlags,
+    rpcLifecycle?: RpcLifecycleHooks
 ): Promise<void> {
-    if (typeof req !== 'object' || req === null || typeof req.id !== 'number') return
+    if (typeof req !== 'object' || req === null || typeof req.id !== 'number' || !Number.isSafeInteger(req.id)) return
     const response: RpcResponse = { id: req.id }
     try {
         if (typeof req.group !== 'string' || typeof req.method !== 'string') {
@@ -263,12 +267,18 @@ export async function handleRpcRequest(
         }
         const target = resolveRpcTarget(req, apiBindings)
         if (isCallable(target)) {
-            const callFn = (): Promise<unknown> => Promise.resolve(target(...prepared.args))
-            const overrides = buildRpcOverrides(req, hostBaselineFlags)
-            response.result =
-                overrides !== undefined
-                    ? await runWithRpcExecutionOverrides(overrides, callFn)
-                    : await callFn()
+            const label = req.group === '_topLevel' ? req.method : `mj.${req.group}.${req.method}`
+            rpcLifecycle?.onStart(req.id, label)
+            try {
+                const callFn = (): Promise<unknown> => Promise.resolve(target(...prepared.args))
+                const overrides = buildRpcOverrides(req, hostBaselineFlags)
+                response.result =
+                    overrides !== undefined
+                        ? await runWithRpcExecutionOverrides(overrides, callFn)
+                        : await callFn()
+            } finally {
+                rpcLifecycle?.onEnd(req.id)
+            }
         } else {
             response.error = `Unknown method: ${req.group}.${req.method}`
         }
@@ -283,17 +293,19 @@ export function createHostRpcMessageHandler(
     hostPort: MessagePort,
     methodList: Record<string, string[] | ReadonlySet<string>>,
     configuredMaxToolInputElements?: number,
-    hostBaselineFlags?: HostBaselineRpcFlags
+    hostBaselineFlags?: HostBaselineRpcFlags,
+    rpcLifecycle?: RpcLifecycleHooks
 ): (msg: RpcRequest) => void {
     let inFlightCount = 0
     return (msg: RpcRequest): void => {
-        if (typeof msg !== 'object' || msg === null || typeof msg.id !== 'number') return
+        if (typeof msg !== 'object' || msg === null || typeof msg.id !== 'number' || !Number.isSafeInteger(msg.id)) return
         if (inFlightCount >= MAX_CONCURRENT_RPC_CALLS) {
+            const prefix = hostBaselineFlags?.interceptArgs === true ? '🛠️ AUTONOMOUS HEALING: ' : ''
             safePostRpcResponse(hostPort, {
                 id: msg.id,
                 result: {
                     success: false,
-                    error: `🛠️ AUTONOMOUS HEALING: Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests. Chunk Promise.all batches to <= 16 concurrent mj.* calls (or iterate sequentially).`,
+                    error: `${prefix}Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests. Chunk Promise.all batches to <= 16 concurrent mj.* calls (or iterate sequentially).`,
                     code: 'VALIDATION_ERROR',
                     category: 'validation',
                     recoverable: true,
@@ -308,7 +320,8 @@ export function createHostRpcMessageHandler(
             hostPort,
             methodList,
             configuredMaxToolInputElements,
-            hostBaselineFlags
+            hostBaselineFlags,
+            rpcLifecycle
         )
             .catch((err: unknown) => {
                 safePostRpcResponse(hostPort, {

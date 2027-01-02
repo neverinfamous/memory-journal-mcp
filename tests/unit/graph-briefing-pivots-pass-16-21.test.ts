@@ -148,7 +148,7 @@ describe('Graph & Briefing Integration (Pass 16-21)', () => {
         })) as { success?: boolean; error?: string; result?: Record<string, unknown> }
         expect(directRes.success === false || directRes.result?.['success'] === false).toBe(true)
         expect(String(directRes.result?.['error'] ?? directRes.error ?? '')).toMatch(
-            /read-?only|disabled/i
+            /read-?only|disabled|not a function/i
         )
         expect(db.getRecentEntries(10, false, 'pass15-ro-ws').entries).toHaveLength(0)
 

@@ -7,6 +7,7 @@
 
 import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
+import { isWinReservedDeviceName } from '../../utils/path-safety.js'
 
 export interface RepoMapPathAnchorSummary {
     totalCount: number
@@ -40,21 +41,25 @@ const MAX_ANCHOR_ROW_LIMIT = 1000
 const MAX_RECENT_IDS_PER_PATH = 3
 
 const ANCHOR_DISALLOWED_CHAR_RE = /\p{Cc}|[^\S ]/u
+const ANCHOR_LEADING_SPACES_RE = /^ +/
+const ANCHOR_DRIVE_PREFIX_RE = /^[A-Za-z]:/
+const ANCHOR_BACKSLASH_RE = /\\/g
+const ANCHOR_TRAILING_DOT_SPACE_RE = /[. ]$/
 const ANCHOR_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
-const WIN32_RESERVED_SEGMENT_RE =
-    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
 
 function trimPosixSlashes(value: string): string {
-    const withoutDotSlash = value.startsWith('./') ? value.slice(2) : value
     let start = 0
-    while (start < withoutDotSlash.length && withoutDotSlash.charCodeAt(start) === 0x2f) {
+    while (value.startsWith('./', start)) {
+        start += 2
+    }
+    while (start < value.length && value.charCodeAt(start) === 0x2f) {
         start += 1
     }
-    let end = withoutDotSlash.length
-    while (end > start && withoutDotSlash.charCodeAt(end - 1) === 0x2f) {
+    let end = value.length
+    while (end > start && value.charCodeAt(end - 1) === 0x2f) {
         end -= 1
     }
-    return withoutDotSlash.slice(start, end)
+    return value.slice(start, end)
 }
 
 /**
@@ -63,22 +68,33 @@ function trimPosixSlashes(value: string): string {
  */
 export function normalizeAnchorFilePath(raw: string): string | null {
     if (ANCHOR_DISALLOWED_CHAR_RE.test(raw)) return null
-    const leadingTrimmed = raw.replace(/^ +/, '')
+    const leadingTrimmed = raw.replace(ANCHOR_LEADING_SPACES_RE, '')
     if (leadingTrimmed === '') return null
     const hashIdx = leadingTrimmed.indexOf('#')
     const withoutSymbol = hashIdx === -1 ? leadingTrimmed : leadingTrimmed.slice(0, hashIdx)
-    if (withoutSymbol === '' || withoutSymbol.startsWith('//') || withoutSymbol.startsWith('\\\\')) {
+    if (
+        withoutSymbol === '' ||
+        withoutSymbol.startsWith('//') ||
+        withoutSymbol.startsWith('\\\\') ||
+        ANCHOR_DRIVE_PREFIX_RE.test(withoutSymbol)
+    ) {
         return null
     }
     const base = withoutSymbol.replace(ANCHOR_LINE_SUFFIX_RE, '')
     if (base === '' || base.includes(':')) return null
-    const slashNormalized = base.replace(/\\/g, '/')
+    const slashNormalized = base.replace(ANCHOR_BACKSLASH_RE, '/')
     if (slashNormalized.startsWith('//')) return null
     const posix = trimPosixSlashes(slashNormalized)
     if (posix === '') return null
     const segments = posix.split('/')
     for (const seg of segments) {
-        if (seg === '' || seg === '.' || seg === '..' || /[. ]$/.test(seg) || WIN32_RESERVED_SEGMENT_RE.test(seg)) {
+        if (
+            seg === '' ||
+            seg === '.' ||
+            seg === '..' ||
+            ANCHOR_TRAILING_DOT_SPACE_RE.test(seg) ||
+            isWinReservedDeviceName(seg)
+        ) {
             return null
         }
     }
@@ -144,14 +160,14 @@ export function queryRepoMapAnchors(
     limit = DEFAULT_ANCHOR_ROW_LIMIT
 ): RepoMapAnchorSummary {
     if (
-        projectNumber !== undefined &&
-        (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)
+        (projectNumber !== undefined &&
+            (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) ||
+        !Number.isSafeInteger(limit) ||
+        limit <= 0
     ) {
         return { byPath: new Map(), totalActive: 0, totalStale: 0, distinctPaths: 0 }
     }
-    const safeLimit = Number.isFinite(limit)
-        ? Math.min(Math.max(1, Math.floor(limit)), MAX_ANCHOR_ROW_LIMIT)
-        : DEFAULT_ANCHOR_ROW_LIMIT
+    const safeLimit = Math.min(limit, MAX_ANCHOR_ROW_LIMIT)
     const ws = effectiveWorkspace(workspaceId)
     const scopedWs = ws !== '*'
     const scopedProject = projectNumber !== undefined
@@ -166,6 +182,7 @@ export function queryRepoMapAnchors(
 
     // [INVARIANT] Drive from memory_journal so scoped/unscoped recency indexes satisfy ORDER BY without TEMP B-TREE,
     // and exclude invalidated/unresolvable anchors via covering index idx_entry_anchors_entry_status_path.
+    // Joined ea.* tie-breakers are intentionally omitted to avoid forcing USE TEMP B-TREE FOR ORDER BY.
     const rows = db
         .prepare<unknown[], AnchorRow>(
             `SELECT ea.anchor_path AS anchor_path,

@@ -9,6 +9,9 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { mcpLogger } from '../../utils/mcp-logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { assertSafeDirectoryPathAsync } from '../../utils/path-safety-async.js'
+import { hasTrailingDotOrSpaceSegment, hasWinReservedDeviceSegment } from '../../utils/path-safety.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
+import { resolveSafeLocalGitRootAsync } from '../resources/repo-map/git-files.js'
 import { normalizeSqliteUtcTimestamp, resolveStalenessBaseline } from './git-staleness-noise.js'
 
 export interface CompanionWikiFallback {
@@ -26,7 +29,6 @@ export function isOutsideRoot(rootPath: string, candidatePath: string): boolean 
 }
 
 const STALENESS_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
-const STALENESS_WIN32_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i
 
 export function resolveSafeStalenessAnchorFile(
     rawAnchorPath: string,
@@ -43,7 +45,8 @@ export function resolveSafeStalenessAnchorFile(
         pathBody === '' ||
         candidatePath.startsWith('//') ||
         pathBody.includes(':') ||
-        pathBody.split('/').some((seg) => STALENESS_WIN32_RESERVED_RE.test(seg))
+        hasWinReservedDeviceSegment(pathBody) ||
+        hasTrailingDotOrSpaceSegment(pathBody)
     ) {
         throw new Error(`Path traversal detected: ${rawAnchorPath}`)
     }
@@ -55,12 +58,11 @@ export function resolveSafeStalenessAnchorFile(
         hasWinDrivePrefix && /^[A-Za-z]:/.test(resolvedRoot) && /^[A-Za-z]:/.test(fullPath)
             ? fullPath.charAt(0) + resolvedRoot.slice(1)
             : resolvedRoot
-    const relAnchorFile = hasWinDrivePrefix
-        ? path.relative(alignedRoot, fullPath).replace(/\\/g, '/')
-        : candidatePath
+    const relAnchorFile = path.relative(alignedRoot, fullPath).replace(/\\/g, '/') || '.'
     return { relAnchorFile, fullPath }
 }
 
+// [INTENT] Returns true if the anchor is missing (ENOENT), false if it exists inside realRoot; throws on symlink or root escape.
 export async function assertAnchorWithinRealWorkspaceRoot(
     resolvedRoot: string,
     fullPath: string,
@@ -119,8 +121,9 @@ export async function resolveCompanionWikiRoot(
     try {
         const stat = await fs.promises.lstat(wikiRoot)
         if (stat.isSymbolicLink() || !stat.isDirectory()) return undefined
-        await fs.promises.access(path.join(wikiRoot, '.git'))
-        const wikiRealRoot = await fs.promises.realpath(wikiRoot).catch(() => wikiRoot)
+        const safeWikiRoot = await resolveSafeLocalGitRootAsync(wikiRoot, allowedIoRoots)
+        if (safeWikiRoot === null) return undefined
+        const wikiRealRoot = await fs.promises.realpath(safeWikiRoot).catch(() => safeWikiRoot)
         if (allowedIoRoots !== undefined && allowedIoRoots.length > 0) {
             await assertSafeDirectoryPathAsync(wikiRealRoot, [...allowedIoRoots])
         }
@@ -167,7 +170,7 @@ export function stalenessFailure(
             persistUnresolvable: anchor.status !== 'unresolvable' && anchor.id !== undefined,
             row: {
                 anchorId: anchor.id ?? 0,
-                path: anchor.anchorPath,
+                path: fenceNonCanonicalRefOrKey(anchor.anchorPath),
                 oldStatus: anchor.status,
                 newStatus: 'unresolvable',
                 commitsSince: 0,
@@ -184,7 +187,7 @@ export function stalenessFailure(
         persistUnresolvable: false,
         row: {
             anchorId: anchor.id ?? 0,
-            path: anchor.anchorPath,
+            path: fenceNonCanonicalRefOrKey(anchor.anchorPath),
             oldStatus: anchor.status,
             newStatus: anchor.status,
             commitsSince: 0,
@@ -194,6 +197,7 @@ export function stalenessFailure(
     }
 }
 
+// [INVARIANT] rows and anchorJobs must remain 1:1 index-aligned (never filter or reorder rows before calling).
 export function collectWorkspaceDownstreamImpact(
     db: Pick<IDatabaseAdapter, 'getDownstreamImpact'>,
     wsId: string,
@@ -220,15 +224,52 @@ export function collectWorkspaceDownstreamImpact(
     return impacted.length > 0 ? impacted : undefined
 }
 
+export interface StalenessSummary {
+    checked: number
+    changed: number
+    invalidated: number
+    errors: number
+    unchangedOmitted: number
+}
+
+function summarizeStalenessRows(
+    allResults: readonly StalenessCheckRow[],
+    transitionsOnly: boolean
+): { results: StalenessCheckRow[]; summary: StalenessSummary } {
+    let changed = 0
+    let invalidated = 0
+    let errors = 0
+    for (const row of allResults) {
+        if (row.error !== undefined) errors++
+        if (row.oldStatus !== row.newStatus) changed++
+        if (row.newStatus === 'invalidated') invalidated++
+    }
+    // [INVARIANT] Always retain error rows even when transitionsOnly is true so failures never hide.
+    const results = transitionsOnly
+        ? allResults.filter((row) => row.oldStatus !== row.newStatus || row.error !== undefined)
+        : [...allResults]
+    return {
+        results,
+        summary: {
+            checked: allResults.length,
+            changed,
+            invalidated,
+            errors,
+            unchangedOmitted: allResults.length - results.length,
+        },
+    }
+}
+
 export function formatStalenessResponse(
     targetWorkspaces: string[],
     outcomes: {
         rows: StalenessCheckRow[]
         skipped: boolean
         impactedEntries?: { entry_id: number; relationship_type: string; source_entry_id: number }[] | undefined
-    }[]
+    }[],
+    transitionsOnly = false
 ): Record<string, unknown> {
-    const results: StalenessCheckRow[] = []
+    const allResults: StalenessCheckRow[] = []
     const skippedWorkspaces: string[] = []
     const impactedSeen = new Set<string>()
     const mergedImpacted: { entry_id: number; relationship_type: string; source_entry_id: number }[] = []
@@ -237,10 +278,10 @@ export function formatStalenessResponse(
         const outcome = outcomes[i]
         if (wsId === undefined || outcome === undefined) continue
         if (outcome.skipped) {
-            skippedWorkspaces.push(wsId)
+            skippedWorkspaces.push(fenceNonCanonicalRefOrKey(wsId))
             continue
         }
-        results.push(...outcome.rows)
+        allResults.push(...outcome.rows)
         for (const imp of outcome.impactedEntries ?? []) {
             const key = `${String(imp.entry_id)}:${imp.relationship_type}:${String(imp.source_entry_id)}`
             if (impactedSeen.has(key)) continue
@@ -255,8 +296,9 @@ export function formatStalenessResponse(
             a.relationship_type.localeCompare(b.relationship_type)
     )
     const impacted = mergedImpacted.length > 0 ? { impacted_entries: mergedImpacted.slice(0, 10) } : {}
+    const { results, summary } = summarizeStalenessRows(allResults, transitionsOnly)
 
-    const failureMessages = results
+    const failureMessages = allResults
         .filter((row) => row.error !== undefined)
         .map((row) => `${row.path}: ${row.error ?? ''}`)
     const skipped = skippedWorkspaces.length > 0 ? { skippedWorkspaces } : {}
@@ -264,6 +306,7 @@ export function formatStalenessResponse(
         return {
             success: false,
             results,
+            summary,
             error: failureMessages.join('; '),
             code: 'GIT_ERROR',
             category: 'internal',
@@ -273,13 +316,14 @@ export function formatStalenessResponse(
         }
     }
     if (
-        results.length === 0 &&
+        allResults.length === 0 &&
         skippedWorkspaces.length > 0 &&
         skippedWorkspaces.length === targetWorkspaces.length
     ) {
         return {
             success: false,
             results,
+            summary,
             error: 'No anchor check ran because no workspace had a registered repository path.',
             code: 'CONFIGURATION_ERROR',
             category: 'configuration',
@@ -288,12 +332,12 @@ export function formatStalenessResponse(
             skippedWorkspaces,
         }
     }
-    return { success: true, results, ...skipped, ...impacted }
+    return { success: true, results, summary, ...skipped, ...impacted }
 }
 
 export interface PrefetchedCommitFiles {
     date: string
-    files?: { file: string; oldFile?: string | undefined }[] | undefined
+    files?: readonly { file: string; oldFile?: string | undefined }[] | undefined
     isFilesTruncated?: boolean | undefined
     nonSemantic?: boolean | undefined
 }
@@ -337,6 +381,7 @@ export function buildPrefetchedCommitCounter(
             if (c.paths.has(target)) hits++
             else if (c.truncated) sawTruncated = true
         }
+        // [INVARIANT] Fall back to per-anchor git only when 0 hits may be a truncation false negative; hits > 0 already proves staleness.
         if (hits === 0 && (sawTruncated || (windowTruncated && sinceMs <= oldestMs))) return undefined
         return Math.min(hits, maxCommitsPerAnchor)
     }

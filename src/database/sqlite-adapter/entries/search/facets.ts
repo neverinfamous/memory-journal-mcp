@@ -86,6 +86,10 @@ function tryFtsTableFacetQuery(
     return hasFacetHits(combined) ? formatCombinedFacetRows(combined) : null
 }
 
+/**
+ * [BOUNDARY] Throws `ValidationError` when `queryStr.length > 500`, returns empty facets for invalid `projectNumber`,
+ * and falls back on `isFts5QueryError` (plus `isMissingTableError` for `fts_trigram`; other DB errors propagate).
+ */
 export function getSearchFacets(
     context: EntriesSharedContext,
     queryStr: string,
@@ -255,6 +259,7 @@ function runUnfilteredFacetQueries(
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
     const entryTypesWhere =
         entryTypeConditions.length > 0 ? `WHERE ${entryTypeConditions.join(' AND ')}` : ''
+    // [INVARIANT] CROSS JOIN pins memory_journal as outer table when workspace-scoped; plain JOIN lets unscoped queries drive from tags/entry_tags.
     const tagJoinKeyword = hasWorkspaceScope ? 'CROSS JOIN' : 'JOIN'
 
     const tagsSql = `

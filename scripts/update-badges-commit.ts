@@ -49,6 +49,7 @@ function isAbsentOrNonSymlinkDir(dirPath: string): boolean {
     return st === undefined || (!st.isSymbolicLink() && st.isDirectory())
 }
 
+// [BOUNDARY] Symlink-free containment and mtimeMs freshness against scripts/commit.ts and src/vendor/commit/**/*.ts gate compiled bundle use vs. tsx fallback.
 function isCompiledCommitFresh(rootDir: string): boolean {
     try {
         const compiledCommit = path.join(rootDir, 'dist', 'vendor', 'commit', 'commit.js')
@@ -101,8 +102,6 @@ export function buildCommitInvocation(
             'chore(docs): update test badges',
             '--impact',
             '0.1',
-            '--confidence',
-            '1.0',
             '--validation',
             'none',
             '--no-history',

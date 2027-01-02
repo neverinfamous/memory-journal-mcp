@@ -1,4 +1,4 @@
-import type { Database } from 'better-sqlite3'
+import type { Database, Statement } from 'better-sqlite3'
 import { logger } from '../../utils/logger.js'
 import { ResourceNotFoundError, QueryError, ValidationError } from '../../types/errors.js'
 import type { Tag } from '../../types/index.js'
@@ -8,6 +8,65 @@ import { MAX_TAG_LENGTH, TAG_ALIASES, TAG_CONTROL_CHAR_RE } from '../../types/en
 import { bucketInParams, runImmediateWriteTx, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
 
 const hasDeletedAtCache = new WeakMap<Database, boolean>()
+
+interface TagLinkStatements {
+    insertTags: Statement
+    insertEntryTags: Statement<unknown[], { tag_id: number }>
+    selectIdsByBucket: Map<string, Statement<unknown[], { id: number }>>
+    incUsageByBucket: Map<string, Statement>
+    selectEntryTagsByBucket: Map<number, Statement<unknown[], { entry_id: number; name: string }>>
+}
+
+const tagLinkStmtsCache = new WeakMap<Database, TagLinkStatements>()
+
+function getTagLinkStatements(db: Database): TagLinkStatements {
+    let cached = tagLinkStmtsCache.get(db)
+    if (cached === undefined) {
+        cached = {
+            insertTags: db.prepare(
+                'INSERT OR IGNORE INTO tags (name, usage_count) SELECT value, 0 FROM json_each(?)'
+            ),
+            insertEntryTags: db.prepare<unknown[], { tag_id: number }>(
+                'INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) SELECT ?, CAST(value AS INTEGER) FROM json_each(?) RETURNING tag_id'
+            ),
+            selectIdsByBucket: new Map(),
+            incUsageByBucket: new Map(),
+            selectEntryTagsByBucket: new Map(),
+        }
+        tagLinkStmtsCache.set(db, cached)
+    }
+    return cached
+}
+
+function getSelectIdsStmt(
+    db: Database,
+    stmts: TagLinkStatements,
+    placeholders: string
+): Statement<unknown[], { id: number }> {
+    let stmt = stmts.selectIdsByBucket.get(placeholders)
+    if (stmt === undefined) {
+        stmt = db.prepare<unknown[], { id: number }>(
+            `SELECT id FROM tags WHERE name IN (${placeholders})`
+        )
+        stmts.selectIdsByBucket.set(placeholders, stmt)
+    }
+    return stmt
+}
+
+function getIncUsageStmt(
+    db: Database,
+    stmts: TagLinkStatements,
+    placeholders: string
+): Statement {
+    let stmt = stmts.incUsageByBucket.get(placeholders)
+    if (stmt === undefined) {
+        stmt = db.prepare(
+            `UPDATE tags SET usage_count = COALESCE(usage_count, 0) + 1 WHERE id IN (${placeholders})`
+        )
+        stmts.incUsageByBucket.set(placeholders, stmt)
+    }
+    return stmt
+}
 
 const REVERSE_TAG_ALIASES = new Map<string, string[]>()
 for (const [alias, canonical] of Object.entries(TAG_ALIASES)) {
@@ -58,31 +117,20 @@ export class TagsManager {
             const uniqueTags = Array.from(new Set(tagNames.filter((t) => t.length > 0)))
             if (uniqueTags.length === 0) return
 
-            db.prepare('INSERT OR IGNORE INTO tags (name, usage_count) SELECT value, 0 FROM json_each(?)').run(
-                JSON.stringify(uniqueTags)
-            )
+            const stmts = getTagLinkStatements(db)
+            stmts.insertTags.run(JSON.stringify(uniqueTags))
             const tagIds: number[] = []
             for (const { placeholders, params } of bucketInParams(uniqueTags)) {
-                const rows = db
-                    .prepare<unknown[], { id: number }>(
-                        `SELECT id FROM tags WHERE name IN (${placeholders})`
-                    )
-                    .all(...params)
+                const rows = getSelectIdsStmt(db, stmts, placeholders).all(...params)
                 for (const row of rows) tagIds.push(row.id)
             }
             if (tagIds.length === 0) return
 
-            const newlyLinkedRows = db
-                .prepare<unknown[], { tag_id: number }>(
-                    'INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) SELECT ?, CAST(value AS INTEGER) FROM json_each(?) RETURNING tag_id'
-                )
-                .all(entryId, JSON.stringify(tagIds))
+            const newlyLinkedRows = stmts.insertEntryTags.all(entryId, JSON.stringify(tagIds))
             const newlyLinkedTagIds = newlyLinkedRows.map((row) => row.tag_id)
 
             for (const { placeholders, params } of bucketInParams(newlyLinkedTagIds)) {
-                db.prepare(
-                    `UPDATE tags SET usage_count = COALESCE(usage_count, 0) + 1 WHERE id IN (${placeholders})`
-                ).run(...params)
+                getIncUsageStmt(db, stmts, placeholders).run(...params)
             }
         }
 
@@ -107,17 +155,22 @@ export class TagsManager {
 
     batchGetTagsForEntries(ids: number[]): Map<number, string[]> {
         const tagMap = new Map<number, string[]>()
-        if (ids.length === 0) return tagMap
+        const validIds = Array.from(new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0)))
+        if (validIds.length === 0) return tagMap
 
-        for (const { placeholders, params } of bucketInParams(ids)) {
-            const rows = this.db
-                .prepare<unknown[], { entry_id: number; name: string }>(
+        const stmts = getTagLinkStatements(this.db)
+        for (const { placeholders, params } of bucketInParams(validIds)) {
+            let stmt = stmts.selectEntryTagsByBucket.get(params.length)
+            if (stmt === undefined) {
+                stmt = this.db.prepare<unknown[], { entry_id: number; name: string }>(
                     `SELECT et.entry_id, t.name
                      FROM entry_tags et
                      JOIN tags t ON et.tag_id = t.id
                      WHERE et.entry_id IN (${placeholders})`
                 )
-                .all(...params)
+                stmts.selectEntryTagsByBucket.set(params.length, stmt)
+            }
+            const rows = stmt.all(...params)
 
             for (const row of rows) {
                 const existing = tagMap.get(row.entry_id)
@@ -131,12 +184,15 @@ export class TagsManager {
         return tagMap
     }
 
-    listTags(workspaceId?: string, projectNumber?: number): Tag[] {
+    private buildTagScopeClause(
+        workspaceId?: string,
+        projectNumber?: number
+    ): { filters: string[]; params: unknown[] } | null {
         const wsId = effectiveWorkspace(workspaceId)
         if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
-            return []
+            return null
         }
-        const scopedProject = projectNumber
+        // [INVARIANT] Cache only true so legacy DBs without deleted_at re-probe pragma_table_info after in-place migration.
         let hasDeletedAt = hasDeletedAtCache.get(this.db)
         if (hasDeletedAt === undefined) {
             hasDeletedAt =
@@ -153,22 +209,42 @@ export class TagsManager {
             filters.push('mj.workspace_id = ?')
             params.push(wsId)
         }
-        if (scopedProject !== undefined) {
+        if (projectNumber !== undefined) {
             filters.push('mj.project_number = ?')
-            params.push(scopedProject)
+            params.push(projectNumber)
         }
+        return { filters, params }
+    }
+
+    countTags(workspaceId?: string, projectNumber?: number): number {
+        const scope = this.buildTagScopeClause(workspaceId, projectNumber)
+        if (scope === null) return 0
+        const row = this.db
+            .prepare<unknown[], { cnt: number }>(
+                `SELECT COUNT(DISTINCT et.tag_id) AS cnt
+                 FROM entry_tags et
+                 JOIN memory_journal mj ON et.entry_id = mj.id
+                 WHERE ${scope.filters.join(' AND ')}`
+            )
+            .get(...scope.params)
+        return row?.cnt ?? 0
+    }
+
+    listTags(workspaceId?: string, projectNumber?: number): Tag[] {
+        const scope = this.buildTagScopeClause(workspaceId, projectNumber)
+        if (scope === null) return []
         const rows = this.db
             .prepare<unknown[], { id: number; name: string; usage_count: number }>(
                 `SELECT t.id, t.name, COUNT(et.entry_id) as usage_count
                  FROM tags t
                  JOIN entry_tags et ON t.id = et.tag_id
                  JOIN memory_journal mj ON et.entry_id = mj.id
-                 WHERE ${filters.join(' AND ')}
+                 WHERE ${scope.filters.join(' AND ')}
                  GROUP BY t.id, t.name
                  HAVING COUNT(et.entry_id) > 0
                  ORDER BY usage_count DESC, t.name ASC`
             )
-            .all(...params)
+            .all(...scope.params)
 
         return rows.map((r) => ({ id: r.id, name: r.name, usageCount: r.usage_count }))
     }
@@ -217,7 +293,7 @@ export class TagsManager {
             ) {
                 throw new ResourceNotFoundError('Tag', trimmedSource)
             }
-            const targetTagId = this.ensureTargetTagId(sourceTagId, trimmedTarget)
+            const targetTagId = this.ensureTargetTagId(trimmedTarget)
             const entriesUpdated = this.linkTargetTagToEntries(targetTagId, entryIds)
             const sourceDeleted = this.detachSourceTag(sourceTagId, entryIds)
             return { entriesUpdated, sourceDeleted }
@@ -282,7 +358,7 @@ export class TagsManager {
         return insertedCount
     }
 
-    /** Resolve an existing source tag id and purge orphaned `entry_tags` links. */
+    /** Resolve an existing source tag id, purge orphaned `entry_tags` links, and decrement `tags.usage_count` (clamped at 0 via `MAX(0, ...)`). */
     private resolveSourceTagId(sourceTag: string): number {
         const db = this.db
         const sourceRow = db
@@ -290,14 +366,22 @@ export class TagsManager {
             .get(sourceTag)
         if (!sourceRow) throw new ResourceNotFoundError('Tag', sourceTag)
         const sourceTagId = sourceRow.id
-        db.prepare(
-            `DELETE FROM entry_tags WHERE tag_id = ? AND NOT EXISTS (SELECT 1 FROM memory_journal mj WHERE mj.id = entry_tags.entry_id)`
-        ).run(sourceTagId)
+        const purged = db
+            .prepare(
+                `DELETE FROM entry_tags WHERE tag_id = ? AND NOT EXISTS (SELECT 1 FROM memory_journal mj WHERE mj.id = entry_tags.entry_id)`
+            )
+            .run(sourceTagId)
+        if (purged.changes > 0) {
+            db.prepare('UPDATE tags SET usage_count = MAX(0, usage_count - ?) WHERE id = ?').run(
+                purged.changes,
+                sourceTagId
+            )
+        }
         return sourceTagId
     }
 
-    /** Ensure target tag exists after scope checks succeed and purge orphaned `entry_tags` links. */
-    private ensureTargetTagId(_sourceTagId: number, targetTag: string): number {
+    /** Ensure target tag exists after scope checks succeed, purge orphaned `entry_tags` links, and decrement `tags.usage_count` (clamped at 0 via `MAX(0, ...)`). */
+    private ensureTargetTagId(targetTag: string): number {
         const db = this.db
         db.prepare('INSERT OR IGNORE INTO tags (name, usage_count) VALUES (?, 0)').run(targetTag)
         const targetRow = db
@@ -306,10 +390,17 @@ export class TagsManager {
         if (!targetRow) throw new QueryError(`Failed to get or create target tag: ${targetTag}`)
         const targetTagId = targetRow.id
 
-        // Clean orphaned entry_tags for targetTagId (sourceTagId was already cleaned in resolveSourceTagId)
-        db.prepare(
-            `DELETE FROM entry_tags WHERE tag_id = ? AND NOT EXISTS (SELECT 1 FROM memory_journal mj WHERE mj.id = entry_tags.entry_id)`
-        ).run(targetTagId)
+        const purged = db
+            .prepare(
+                `DELETE FROM entry_tags WHERE tag_id = ? AND NOT EXISTS (SELECT 1 FROM memory_journal mj WHERE mj.id = entry_tags.entry_id)`
+            )
+            .run(targetTagId)
+        if (purged.changes > 0) {
+            db.prepare('UPDATE tags SET usage_count = MAX(0, usage_count - ?) WHERE id = ?').run(
+                purged.changes,
+                targetTagId
+            )
+        }
         return targetTagId
     }
 

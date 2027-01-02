@@ -47,7 +47,7 @@ function mockHttpsRequest(metadata: any, statusCode = 200) {
 
 vi.mock('node:dns', () => ({
     promises: {
-        lookup: vi.fn().mockResolvedValue({ address: '203.0.113.1' }),
+        lookup: vi.fn().mockResolvedValue({ address: '93.184.216.34' }),
     },
 }))
 

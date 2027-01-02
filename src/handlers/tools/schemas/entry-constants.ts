@@ -79,7 +79,8 @@ export function normalizeSignificanceValue(raw: string): string | undefined {
 }
 
 /**
- * Coerce common invalid significance_type aliases to their valid enum equivalents.
+ * Coerce common invalid significance_type aliases to their valid enum equivalents (deleting
+ * `params.significance_type` when `normalizeSignificanceValue` returns `undefined`).
  * Mutates the params object directly before Zod validation.
  */
 export function coerceSignificanceAlias(params: unknown): void {
@@ -124,7 +125,6 @@ export const MAX_BATCH_SIZE = 50
 export const DATE_MIN_SENTINEL = '1970-01-01'
 export const DATE_MAX_SENTINEL = '2999-12-31'
 
-/** YYYY-MM-DD date format regex */
 export const DATE_FORMAT_REGEX = /^\d{4}-\d{2}-\d{2}$/
 export const DATE_FORMAT_MESSAGE = 'Date must be YYYY-MM-DD format'
 
@@ -154,6 +154,8 @@ export const RELATIONSHIP_TARGET_KEYS = [
     'toEntryId',
     'to_id',
     'toId',
+    'related_entry_id',
+    'relatedEntryId',
     'entry_id',
     'entryId',
     'target',
@@ -172,6 +174,9 @@ export const RELATIONSHIP_TYPE_KEYS = [
 export const CAUSED_BY_RELATIONSHIP_ERROR =
     "[ANTI-HALLUCINATION] 'caused_by' is not a canonical relationship type. Invert source/target with 'caused', or use 'resolved' / 'evolves_from' / 'blocked_by'."
 
+export const IMPLEMENTED_BY_RELATIONSHIP_ERROR =
+    "[ANTI-HALLUCINATION] 'implemented_by' is not a canonical relationship type. Invert source/target with 'implements', or use 'resolved' / 'evolves_from' / 'references'."
+
 export const FROM_ENTRY_ID_RELATIONSHIP_ERROR =
     "[ANTI-HALLUCINATION] 'from_entry_id' is not valid in create_entry.relationships — the newly created entry is always the source. Pass 'targetId' for the existing target entry."
 
@@ -187,6 +192,7 @@ export const RELATIONSHIP_TYPE_SYNONYMS: Readonly<Record<string, string>> = {
     continues: 'evolves_from',
     evolves: 'evolves_from',
     supersedes: 'evolves_from',
+    follows: 'evolves_from',
     follows_up: 'evolves_from',
     documents: 'clarifies',
     explains: 'clarifies',
@@ -198,8 +204,11 @@ export const RELATIONSHIP_TYPE_SYNONYMS: Readonly<Record<string, string>> = {
     resolves: 'resolved',
 }
 
-/** Normalize common relationship type synonyms (preserving `'caused_by'` so targeted guidance fires). */
+/** Normalize common relationship type synonyms (preserving `'caused_by'` / `'implemented_by'` so targeted guidance fires). */
 export function normalizeRelationshipTypeInput(raw: string): string {
+    if (Object.hasOwn(RELATIONSHIP_TYPE_SYNONYMS, raw)) {
+        return RELATIONSHIP_TYPE_SYNONYMS[raw] ?? raw
+    }
     const normalized = raw
         .trim()
         .replace(/([a-z])([A-Z])/g, '$1_$2')
@@ -217,7 +226,7 @@ export function hasRelationshipSourceKey(relObj: Record<string, unknown>): boole
 
 /**
  * Targeted Zod v4 enum error mapper for relationship type fields.
- * Returns a specific recovery hint for `'caused_by'` variants and falls back to Zod's default error otherwise.
+ * Returns specific recovery hints for `'caused_by'` / `'implemented_by'` variants and falls back to Zod's default error otherwise.
  */
 export function relationshipTypeEnumError(issue: { readonly input?: unknown }): string | undefined {
     if (typeof issue.input !== 'string') return undefined
@@ -226,7 +235,9 @@ export function relationshipTypeEnumError(issue: { readonly input?: unknown }): 
         .replace(/([a-z])([A-Z])/g, '$1_$2')
         .toLowerCase()
         .replace(/[\s-]+/g, '_')
-    return normalized === 'caused_by' ? CAUSED_BY_RELATIONSHIP_ERROR : undefined
+    if (normalized === 'caused_by') return CAUSED_BY_RELATIONSHIP_ERROR
+    if (normalized === 'implemented_by') return IMPLEMENTED_BY_RELATIONSHIP_ERROR
+    return undefined
 }
 
 /** Pick the first defined value matching `keys` from a plain record. */
@@ -273,6 +284,7 @@ export function preprocessRelationshipItem(item: unknown): unknown {
             targetId,
             relationType: normalizedType ?? 'references',
         }
+        // [INVARIANT] Preserve distinct/conflicting alias keys so .strict() Zod validation fails closed; use defineProperty to avoid __proto__ mutation.
         for (const [k, v] of Object.entries(relObj)) {
             if (RELATIONSHIP_TARGET_KEY_SET.has(k)) {
                 const sameTarget =
@@ -280,17 +292,32 @@ export function preprocessRelationshipItem(item: unknown): unknown {
                     (typeof v === 'string' && typeof targetId === 'string' && v.trim() === targetId.trim()) ||
                     (typeof v === 'number' && typeof targetId === 'number' && Object.is(v, targetId))
                 if (v !== undefined && !Object.is(v, rawTarget) && !sameTarget) {
-                    rebuilt[k] = v
+                    Object.defineProperty(rebuilt, k, {
+                        value: v,
+                        enumerable: true,
+                        writable: true,
+                        configurable: true,
+                    })
                 }
                 continue
             }
             if (RELATIONSHIP_TYPE_KEY_SET.has(k)) {
                 if (v !== undefined && !Object.is(v, rawType)) {
-                    rebuilt[k] = v
+                    Object.defineProperty(rebuilt, k, {
+                        value: v,
+                        enumerable: true,
+                        writable: true,
+                        configurable: true,
+                    })
                 }
                 continue
             }
-            rebuilt[k] = v
+            Object.defineProperty(rebuilt, k, {
+                value: v,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+            })
         }
         return rebuilt
     }

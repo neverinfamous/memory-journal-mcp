@@ -8,7 +8,6 @@ import { WorkerSandbox, WorkerSandboxPool } from './worker-sandbox.js'
 import type { SandboxOptions, PoolOptions, SandboxResult } from './types.js'
 import { ConfigurationError } from '../types/errors.js'
 
-/** Available sandbox modes */
 export type SandboxMode = 'worker'
 
 /** Optional execution mode flags forwarded into worker VM sandbox context */
@@ -22,7 +21,6 @@ export interface SandboxExecutionModeFlags {
     healingEnabled?: boolean | undefined
 }
 
-/** Common sandbox interface */
 export interface ISandbox {
     execute(
         code: string,
@@ -36,7 +34,6 @@ export interface ISandbox {
     ): Promise<SandboxResult>
 }
 
-/** Common pool interface */
 export interface ISandboxPool {
     execute(
         code: string,
@@ -53,7 +50,6 @@ export interface ISandboxPool {
     readonly poolId: string
 }
 
-/** Information about a sandbox mode */
 export interface SandboxModeInfo {
     mode: SandboxMode
     description: string
@@ -63,22 +59,18 @@ export interface SandboxModeInfo {
 
 let defaultMode: SandboxMode = 'worker'
 
-/** Set the default sandbox mode for new sandbox instances. */
 export function setDefaultSandboxMode(mode: SandboxMode): void {
     defaultMode = mode
 }
 
-/** Get the current default sandbox mode. */
 export function getDefaultSandboxMode(): SandboxMode {
     return defaultMode
 }
 
-/** Get all available sandbox modes. */
 export function getAvailableSandboxModes(): SandboxMode[] {
     return ['worker']
 }
 
-/** Create a sandbox instance for the specified mode. */
 export function createSandbox(mode?: SandboxMode, options?: SandboxOptions): ISandbox {
     const resolvedMode = mode ?? defaultMode
 
@@ -90,7 +82,6 @@ export function createSandbox(mode?: SandboxMode, options?: SandboxOptions): ISa
     }
 }
 
-/** Create a sandbox pool for the specified mode. */
 export function createSandboxPool(
     mode?: SandboxMode,
     sandboxOptions?: SandboxOptions,
@@ -106,7 +97,6 @@ export function createSandboxPool(
     }
 }
 
-/** Get information about a sandbox mode. */
 export function getSandboxModeInfo(mode?: SandboxMode): SandboxModeInfo {
     const resolvedMode = mode ?? defaultMode
 
@@ -115,9 +105,9 @@ export function getSandboxModeInfo(mode?: SandboxMode): SandboxModeInfo {
             return {
                 mode: 'worker',
                 description:
-                    'Worker-thread sandbox using node:worker_threads. Secure multi-tenant process isolation.',
+                    'Worker-thread sandbox using node:worker_threads. Isolated thread-level V8 isolate.',
                 securityLevel: 'trusted_admin',
-                isolation: 'Process-level V8 isolate with resource limits and MessagePort RPC',
+                isolation: 'Thread-level V8 isolate with resource limits and MessagePort RPC',
             }
         default:
             throw new ConfigurationError(`Unknown sandbox mode: ${String(resolvedMode)}`)

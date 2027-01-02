@@ -8,6 +8,7 @@
 import type { GitHubIntegration } from '../../../../github/github-integration/index.js'
 import type { BriefingConfig } from '../../shared.js'
 import { logger } from '../../../../utils/logger.js'
+import { sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 import type { ServerRuntime } from '../../../../utils/maintenance-lock.js'
 import {
     resolveBriefingRepo,
@@ -45,7 +46,7 @@ export interface BriefingGitHub {
     openPRs: number
     /** `openIssues` is a lower bound (page hit `issueCount`); render as `N+ open`. */
     openIssuesCapped?: boolean | undefined
-    /** `openPRs` is a lower bound (page hit its fetch limit); render as `N+ open`. */
+    /** `openPRs` is a lower bound (page hit its fetch limit); appends `+` to `open`, `merged`, and `closed` PR summary counts. */
     openPRsCapped?: boolean | undefined
     milestones: { title: string; progress: string; dueOn: string | null }[]
     insights?:
@@ -192,7 +193,8 @@ function buildActivePrPromise(params: {
                       : undefined
             return loadActivePr(repoGithub, owner, repo, allPrs, localBranch, {
                 includeCopilot: config.copilotReviews,
-                includeCi: includeCi && !ciFailed,
+                includeCi,
+                skipCiFetch: ciFailed,
                 loadCopilotSummary,
                 ...(prefetchedRuns !== undefined ? { prefetchedRuns } : {}),
             })
@@ -334,10 +336,12 @@ export async function buildGitHubSection(
             apiAvailable,
         })
     } catch (error) {
-        logger.debug('Failed to build GitHub briefing section', {
+        logger.warning('Failed to build GitHub briefing section', {
             module: 'BRIEFING',
             operation: 'github-section',
-            error,
+            error: sanitizeErrorMessageForResponse(
+                error instanceof Error ? error.message : String(error)
+            ),
         })
         return null
     } finally {

@@ -257,5 +257,4 @@ export const ImportExternalSchemaMcp = z.preprocess(
     }).strict()
 )
 
-// Output is identical to ImportMarkdownOutputSchema
 export const ImportExternalOutputSchema = ImportMarkdownOutputSchema

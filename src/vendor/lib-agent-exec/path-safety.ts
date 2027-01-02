@@ -2,10 +2,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { sanitizeBannerToken } from './ansi.js';
 
 const UNC_OR_DEVICE_RE = /^[/\\]{2}/;
 const DRIVE_PREFIX_RE = /^[a-zA-Z]:/;
-const DOS_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9]) *(?:\.[\s\S]*)?$/i;
+const DOS_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3]) *(?:\.[\s\S]*)?$/i;
 
 function isDosDeviceSegmentCandidate(rawPath: string, segStart: number, segEnd: number): boolean {
   let cleanEnd = segEnd;
@@ -111,6 +112,7 @@ function resolveRealpathCached(targetPath: string, realpathCache?: Map<string, s
   try {
     resolved = fs.realpathSync.native(targetPath);
   } catch {
+    // [INTENT]: Fail closed on unresolvable paths (e.g. ENOENT, ELOOP, EACCES).
     resolved = null;
   }
   realpathCache?.set(targetPath, resolved);
@@ -132,6 +134,12 @@ function getOrBuildDirentMap(curParent: string, isWin: boolean, probeCache: Real
   return built;
 }
 
+function classifyLstatKind(st: fs.Stats): 'file' | 'dir' | 'symlink' {
+  if (st.isSymbolicLink()) return 'symlink';
+  if (st.isDirectory()) return 'dir';
+  return st.isFile() ? 'file' : 'symlink';
+}
+
 function lstatCached(curPath: string, probeCache: RealPathProbeCache): 'file' | 'dir' | 'symlink' | null {
   const lstats = (probeCache.lstats ??= new Map());
   const cached = lstats.get(curPath);
@@ -139,10 +147,9 @@ function lstatCached(curPath: string, probeCache: RealPathProbeCache): 'file' | 
   let kind: 'file' | 'dir' | 'symlink' | null = null;
   try {
     const st = fs.lstatSync(curPath, { throwIfNoEntry: false });
-    if (st !== undefined) {
-      kind = st.isSymbolicLink() ? 'symlink' : (st.isDirectory() ? 'dir' : (st.isFile() ? 'file' : 'symlink'));
-    }
+    if (st !== undefined) kind = classifyLstatKind(st);
   } catch {
+    // [INTENT]: Fail closed as 'symlink' so callers fall back to realpathSync.native verification.
     kind = 'symlink';
   }
   lstats.set(curPath, kind);
@@ -237,10 +244,18 @@ export function isRealPathContained(
 
 /**
  * [INTENT]: Read a bounded Buffer using O_NOFOLLOW + fstatSync size bounds to avoid symlink TOCTOU and OOM.
+ * [INVARIANT]: When O_NOFOLLOW is unavailable (0), forces lstatSync if expectedStat is omitted even when skipPreChecks=true, and verifies fstat dev/ino matches checkStat before reading.
  */
-export function readBoundedNoFollowBuffer(filePath: string, maxBytes: number, skipPreChecks = false): Buffer {
-  if (!skipPreChecks) {
-    if (hasUnsafeWin32PathSyntax(filePath)) {
+export function readBoundedNoFollowBuffer(
+  filePath: string,
+  maxBytes: number,
+  skipPreChecks = false,
+  expectedStat?: Pick<fs.Stats, 'dev' | 'ino'>,
+): Buffer {
+  const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+  let checkStat = expectedStat;
+  if (!skipPreChecks || (noFollow === 0 && checkStat === undefined)) {
+    if (!skipPreChecks && hasUnsafeWin32PathSyntax(filePath)) {
       throw new Error(`Unsafe file path syntax: ${filePath}`);
     }
     const lst = fs.lstatSync(filePath, { throwIfNoEntry: false });
@@ -250,12 +265,15 @@ export function readBoundedNoFollowBuffer(filePath: string, maxBytes: number, sk
     if (lst.isSymbolicLink() || !lst.isFile()) {
       throw new Error(`Refusing symlink or non-regular file: ${filePath}`);
     }
+    checkStat ??= lst;
   }
-  const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
   const fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
   try {
     const fst = fs.fstatSync(fd);
     if (!fst.isFile()) throw new Error(`Target is not a regular file: ${filePath}`);
+    if (checkStat !== undefined && (fst.dev !== checkStat.dev || fst.ino !== checkStat.ino)) {
+      throw new Error(`File identity changed during open: ${filePath}`);
+    }
     if (fst.size > maxBytes) throw new Error(`File exceeds maximum size limit of ${maxBytes} bytes: ${filePath}`);
     if (fst.size === 0) return Buffer.alloc(0);
     const buf = Buffer.allocUnsafe(fst.size);
@@ -274,10 +292,16 @@ export function readBoundedNoFollowBuffer(filePath: string, maxBytes: number, sk
 /**
  * [INTENT]: Read a small UTF-8 file using O_NOFOLLOW + fstatSync size bounds to avoid symlink TOCTOU and OOM.
  */
-export function readSmallNoFollowFile(filePath: string, maxBytes: number, skipPreChecks = false): string | null {
+export function readSmallNoFollowFile(
+  filePath: string,
+  maxBytes: number,
+  skipPreChecks = false,
+  expectedStat?: Pick<fs.Stats, 'dev' | 'ino'>,
+): string | null {
   try {
-    return readBoundedNoFollowBuffer(filePath, maxBytes, skipPreChecks).toString('utf8');
+    return readBoundedNoFollowBuffer(filePath, maxBytes, skipPreChecks, expectedStat).toString('utf8');
   } catch {
+    // [INTENT]: Fail closed returning null on missing, symlinked, oversized, or unreadable files.
     return null;
   }
 }
@@ -308,12 +332,16 @@ export function ensureSafeTempDir(dirPath: string): void {
   if (postStat === undefined || postStat.isSymbolicLink() || !postStat.isDirectory()) {
     throw new Error(`Unsafe temp directory after creation: ${dirPath}`);
   }
-  if (process.platform !== 'win32' && typeof process.getuid === 'function' && postStat.uid !== process.getuid()) {
-    throw new Error(`Temp directory not owned by current user: ${dirPath}`);
+  if (process.platform !== 'win32' && typeof process.getuid === 'function') {
+    if (postStat.uid !== process.getuid()) {
+      throw new Error(`Temp directory not owned by current user: ${dirPath}`);
+    }
+    if ((postStat.mode & 0o077) !== 0) fs.chmodSync(dirPath, 0o700);
   }
 }
 
-function assertNoSymlinkAncestorsWithinRoot(dir: string, root: string): void {
+// [BOUNDARY]: Walks upward rejecting symlink or non-directory ancestors, halting at `root` (case-insensitive on win32), and fails closed via throw.
+export function assertNoSymlinkAncestorsWithinRoot(dir: string, root: string): void {
   const resolvedRoot = path.resolve(root);
   let cur = path.resolve(dir);
   while (isPathContained(cur, resolvedRoot)) {
@@ -359,61 +387,20 @@ export function hasUnsafeControlChars(
   }
 }
 
-/**
- * [INTENT]: Safely open an output redirect file (`0o600`, `O_NOFOLLOW`, regular file check, optional root containment).
- */
-export function openSafeOutputStreamFd(outPath: string, containmentRoot?: string): number {
-  if (hasUnsafeWin32PathSyntax(outPath) || (containmentRoot !== undefined && hasUnsafeWin32PathSyntax(containmentRoot))) {
-    throw new Error(`Unsafe output file path syntax: ${outPath}`);
-  }
-  const resolvedOut = path.resolve(outPath);
-  if (hasUnsafeWin32PathSyntax(resolvedOut)) {
-    throw new Error(`Unsafe output file path syntax: ${outPath}`);
-  }
-  const dir = path.dirname(resolvedOut);
-  if (containmentRoot !== undefined) {
-    if (!isPathContained(resolvedOut, containmentRoot)) {
-      throw new Error(`Output file path escapes working directory: ${outPath}`);
-    }
-    assertNoSymlinkAncestorsWithinRoot(dir, containmentRoot);
-  }
-  const preDirStat = fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (preDirStat !== undefined) {
-    if (preDirStat.isSymbolicLink() || !preDirStat.isDirectory()) {
-      throw new Error(`Refusing symlink or non-directory parent for output file: ${dir}`);
-    }
-  } else {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  }
-  const postDirStat = preDirStat ?? fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (postDirStat === undefined || postDirStat.isSymbolicLink() || !postDirStat.isDirectory()) {
-    throw new Error(`Unsafe output parent directory: ${dir}`);
-  }
-  if (containmentRoot !== undefined) {
-    const realRoot = fs.realpathSync.native(path.resolve(containmentRoot));
-    const realDir = fs.realpathSync.native(dir);
-    if (!isPathContained(realDir, realRoot)) {
-      throw new Error(`Output directory escapes working directory after realpath: ${dir}`);
-    }
-  }
-  const existingTarget = fs.lstatSync(resolvedOut, { throwIfNoEntry: false });
-  if (existingTarget !== undefined && (existingTarget.isSymbolicLink() || !existingTarget.isFile())) {
-    throw new Error(`Refusing symlink or non-regular output target: ${resolvedOut}`);
-  }
-  const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
-  const fd = fs.openSync(
-    resolvedOut,
-    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | noFollow,
-    0o600,
-  );
+const EXPECTED_LSTAT_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'EINVAL', 'ERR_INVALID_ARG_VALUE']);
+
+/** [INTENT]: Bounded lstat helper that rejects NUL/unsafe Win32 paths and swallows expected FS probe errors. */
+export function safeLstatSync(targetPath: string): fs.Stats | undefined {
+  if (targetPath.length === 0 || targetPath.includes('\0') || hasUnsafeWin32PathSyntax(targetPath)) return undefined;
   try {
-    const fst = fs.fstatSync(fd);
-    if (!fst.isFile()) {
-      throw new Error(`Output target is not a regular file: ${resolvedOut}`);
+    return fs.lstatSync(targetPath, { throwIfNoEntry: false });
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (typeof code !== 'string' || !EXPECTED_LSTAT_CODES.has(code)) {
+      console.error(`⚠️ FS lstat probe warning (${sanitizeBannerToken(targetPath)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
-    return fd;
-  } catch (err) {
-    fs.closeSync(fd);
-    throw err;
+    return undefined;
   }
 }
+
+export { openSafeOutputStreamFd } from './path-output-stream.js';

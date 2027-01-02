@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import {
     relaxedNumber,
+    RequiredProjectNumberSchema,
     StrictProjectNumberSchema,
     StrictWorkspaceIdSchema,
 } from '../schemas.js'
@@ -20,6 +21,9 @@ function aliasStringValuesMatch(a: unknown, b: unknown): boolean {
     return false
 }
 
+/**
+ * [INVARIANT] Preserves conflicting alias keys so downstream `.strict()` Zod validation fails closed; `author` passes `deleteExplicitUndefined = true` on add/list/consolidate.
+ */
 function applyAuthorAliasGroup(
     obj: Record<string, unknown>,
     aliasKeys: readonly string[],
@@ -256,7 +260,7 @@ export const ConsolidateAuthorsSchema = z.preprocess(
             canonical_author: strictAuthorField(
                 "The canonical author name. All entries matching any of this author's aliases will be updated to use this canonical name (1-100 chars, no control characters)."
             ),
-            project_number: StrictProjectNumberSchema,
+            project_number: RequiredProjectNumberSchema,
             workspace_id: StrictWorkspaceIdSchema.optional().describe(WORKSPACE_FIELD_DESC),
         })
         .strict()

@@ -1,5 +1,7 @@
 /**
  * Scope inheritance and project/workspace normalization helpers for Code Mode JSON payload recovery.
+ * [BOUNDARY] Fails closed on invalid control flags (`> 64`-char or conflicting values) and guards cross-workspace/`'default'` scope inheritance.
+ * [INVARIANT] Preserves conflicting `include_relationships` alias keys so strict Zod validation fails closed downstream.
  */
 
 import {
@@ -106,7 +108,7 @@ export function readWorkspaceId(target: Record<string, unknown>): string | undef
 
 /**
  * Resolves compatible `(workspaceId, projectNumber)` scope inherited from outer wrapper onto target,
- * forwarding explicit `'default'` outer `project_number` only onto `'default'` / unspecified targets.
+ * forwarding explicit `'default'` outer `project_number` onto `'default'` targets (and onto unspecified targets only when `allowDefaultProjForward` is `true`, default `false`).
  */
 export function resolveCompatibleInheritedScope(
     target: Record<string, unknown>,
@@ -340,7 +342,7 @@ export function parseExpectedVersionValue(raw: unknown): unknown {
     return raw
 }
 
-/** Forward delete (`permanent`, `expected_version`) and read-by-id (`include_relationships`, `source`) flags. */
+/** Forward delete (`permanent`, `expected_version`) and read-by-id (`include_relationships`, `compact`, `max_content_chars`, `source`) flags. */
 export function assignScopedOpExtraFields(
     fnPath: string,
     params: Record<string, unknown>,

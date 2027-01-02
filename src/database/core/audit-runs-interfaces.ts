@@ -48,14 +48,27 @@ export interface ListAuditRunsOptions {
     auditKind?: string | undefined
     tier?: AuditRunTier | undefined
     outcome?: AuditRunOutcome | undefined
+    headSha?: string | undefined
     model?: string | undefined
+    since?: string | undefined
     limit?: number | undefined
     offset?: number | undefined
+}
+
+export interface GetLatestAuditRunsOptions {
+    fullScopeOnly?: boolean | undefined
+    /** [INVARIANT] Applied only when `fullScopeOnly === true`; prefixes are normalized to POSIX form without trailing slashes before matching stored `scope_paths_json`. */
+    workspaceFullScopes?: ReadonlyMap<string, readonly string[]> | undefined
 }
 
 export interface IDatabaseAuditRunsAdapter {
     recordAuditRun?(input: RecordAuditRunInput): AuditRunRecord
     getRecentAuditRunsByKind?(workspaceId: string, perKindLimit?: number): AuditRunRecord[]
+    getLatestAuditRunsByWorkspaces?(
+        auditKind: string,
+        workspaces: readonly string[],
+        options?: GetLatestAuditRunsOptions
+    ): Map<string, AuditRunRecord>
     getLatestAuditRunId?(workspaceId: string): number | null
     listAuditRuns?(options?: ListAuditRunsOptions): { runs: AuditRunRecord[]; total: number }
 }

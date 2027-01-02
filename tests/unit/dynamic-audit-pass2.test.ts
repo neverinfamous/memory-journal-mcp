@@ -113,11 +113,12 @@ describe('Dynamic Audit Pass 2 Regression Coverage', () => {
             })) as { success: boolean; result?: { hasAddEntry?: string; hasStatsAlias?: unknown } }
             expect(resNoHeal.success).toBe(true)
             expect(resNoHeal.result?.hasAddEntry).toBe('undefined')
+            expect(resNoHeal.result?.hasStatsAlias).toBe(false)
             const aliasCallNoHeal = (await noHealTool?.handler({
                 code: `return await mj.analytics.stats({});`,
-            })) as { success: boolean; result?: { success?: boolean; error?: string } }
-            expect(aliasCallNoHeal.success).toBe(true)
-            expect(aliasCallNoHeal.result?.success).toBe(false)
+            })) as { success: boolean; error?: string; result?: { success?: boolean; error?: string } }
+            expect(aliasCallNoHeal.success).toBe(false)
+            expect(String(aliasCallNoHeal.error ?? '')).toMatch(/not a function/i)
 
             const healTool = getCodeModeTools({
                 db,

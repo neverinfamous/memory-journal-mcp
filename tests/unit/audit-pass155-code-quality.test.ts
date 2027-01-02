@@ -155,8 +155,11 @@ describe('Pass 155 Code-Quality Audit Regressions', () => {
             const prevNodeEnv = process.env['NODE_ENV']
             delete process.env['VITEST']
             delete process.env['NODE_ENV']
+            // Pre-trim path safety rejects raw paths with trailing/leading whitespace; clean path loads cleanly
             process.env['MEMORY_JOURNAL_CONFIG'] = `  ${cfgPath}  `
             try {
+                expect(loadProjectRegistryFromConfig()).toBeUndefined()
+                process.env['MEMORY_JOURNAL_CONFIG'] = cfgPath
                 const reg = loadProjectRegistryFromConfig()
                 expect(reg?.['demo']?.project_number).toBe(9)
             } finally {

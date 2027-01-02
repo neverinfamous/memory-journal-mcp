@@ -127,6 +127,7 @@ describe('analytics tools — branch coverage', () => {
                 minEntries: 3,
                 inactiveThresholdDays: expect.any(Number),
                 workspaceId: '*',
+                includeCrossWorkspaceSignals: true,
             })
         })
 

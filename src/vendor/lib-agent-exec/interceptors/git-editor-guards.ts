@@ -1,6 +1,8 @@
 // @ts-nocheck
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import type { ExecutionContext } from './types.js';
+import { exitBlockedInterceptor } from './utils.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export interface GitEditorScope {
   cmd: string | undefined;
@@ -34,12 +36,24 @@ function matchesEditDescFlag(arg: string): boolean {
   return false;
 }
 
+const PULL_SHORT_VALUE_CHARS = new Set(['C', 'S', 'X', 's', 'o', 'j']);
+
 export function parseGitRebaseFlag(arg: string): Readonly<{ isRebase: boolean; value: string | undefined }> {
   if (arg === '-r' || arg === '--rebase') return { isRebase: true, value: undefined };
-  if (arg.startsWith('--') && arg.includes('=')) {
+  if (arg.startsWith('--')) {
     const eqIdx = arg.indexOf('=');
-    const flag = arg.slice(0, eqIdx);
-    if (flag.length >= 5 && '--rebase'.startsWith(flag)) return { isRebase: true, value: arg.slice(eqIdx + 1) };
+    const flag = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+    if (flag.length >= 5 && '--rebase'.startsWith(flag)) {
+      return { isRebase: true, value: eqIdx === -1 ? undefined : arg.slice(eqIdx + 1) };
+    }
+    return NO_REBASE_FLAG;
+  }
+  if (arg.startsWith('-') && arg.length > 2) {
+    for (let k = 1; k < arg.length; k++) {
+      const ch = arg[k] ?? '';
+      if (ch === 'r') return { isRebase: true, value: undefined };
+      if (PULL_SHORT_VALUE_CHARS.has(ch)) break;
+    }
   }
   return NO_REBASE_FLAG;
 }
@@ -73,7 +87,7 @@ function analyzeMergeOrPullArgs(args: readonly string[], isPull: boolean, startI
     if (arg === undefined) continue;
     if (arg === '--') { ddIdx = i; break; }
     if (!arg.startsWith('-')) continue;
-    if (arg === '-m' || arg === '--message' || arg === '-F' || arg === '--file') {
+    if (arg === '-m' || arg === '--message' || (!isPull && (arg === '-F' || arg === '--file'))) {
       return { needsNoEdit: false, ddIdx: -1 };
     }
     if (MERGE_SKIP_VALUE_FLAGS.has(arg) || (isPull && PULL_EXTRA_VALUE_FLAGS.has(arg))) {
@@ -101,6 +115,7 @@ function analyzeMergeOrPullArgs(args: readonly string[], isPull: boolean, startI
   return { needsNoEdit: !usesRebase && !ffOnly, ddIdx };
 }
 
+// [BOUNDARY]: Skips `--no-edit` on `pull --rebase` (unless falsy) and `--ff-only`, handles `--no-f` merges, and exits on `branch --edit-description`.
 export function applyEditorGitHeals(scope: GitEditorScope): void {
   const { cmd, subcmdIdx, args, ctx } = scope;
   const flagScanStart = subcmdIdx !== undefined && subcmdIdx !== -1 ? subcmdIdx + 1 : 0;
@@ -111,17 +126,17 @@ export function applyEditorGitHeals(scope: GitEditorScope): void {
     if (ddIdx !== -1) args.splice(ddIdx, 0, '--no-edit');
     else args.push('--no-edit');
     syncArgs();
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-edit' into 'git ${cmd}' to prevent interactive editor prompt... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-edit' into 'git ${cmd}' to prevent interactive editor prompt... (Frictionless Recovery)${ANSI_RESET}`);
     return;
   }
   if ((cmd === 'cherry-pick' || cmd === 'revert') && !hasFlagBeforeDoubleDash(args, (arg) => NO_EDIT_BYPASS_FLAGS.has(arg), flagScanStart)) {
     insertNoEditFlag(args, flagScanStart);
     syncArgs();
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'git ${cmd}' may open an interactive editor. Automatically injecting '--no-edit'.... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'git ${cmd}' may open an interactive editor. Automatically injecting '--no-edit'... (Frictionless Recovery)${ANSI_RESET}`);
     return;
   }
   if (cmd === 'branch' && hasFlagBeforeDoubleDash(args, matchesEditDescFlag, flagScanStart)) {
-    console.error(`\n   💡 AGENT HINT: 'git branch --edit-description' opens an interactive editor. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
-    process.exit(1);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git branch --edit-description' opens an interactive editor. Blocking execution.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    exitBlockedInterceptor(1);
   }
 }

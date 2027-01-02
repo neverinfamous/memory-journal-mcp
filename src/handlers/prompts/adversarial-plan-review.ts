@@ -1,9 +1,10 @@
 /**
  * Memory Journal MCP Server - `adversarial-plan-review` prompt definition.
- * [INTENT] Portable shift-left design gates distilled from code-quality, performance, and security audits.
+ * [INTENT] Portable shift-left design gates distilled from Big Four (code-quality, comments, performance, and security) audits.
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef, PromptMessage } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
@@ -65,9 +66,6 @@ export const REVIEW_DIMENSIONS = [
     },
 ] as const
 
-/**
- * Build the dimensions table for the given depth profile.
- */
 export function buildDimensionsTable(depth: ReviewDepth): string {
     const dimensionsToInclude =
         depth === 'light'
@@ -88,22 +86,35 @@ export function buildDimensionsTable(depth: ReviewDepth): string {
 
     if (depth === 'deep') {
         table +=
-            '\n\n**Deep review extensions:** Also evaluate API surface backward compatibility, long-term migration path (will this need to be redone in 6 months?), and cross-project impact.'
+            '\n\n**Deep review extensions:** Evaluate API backward compatibility, 6-month migration durability, and cross-project impact.'
     }
 
     return table
 }
 
+const MCP_SERVER_BLAST_RADIUS_GATE = `- **Conditional MCP Server Gate (MCP Targets Only)**:
+  - *Activation*: Apply **only** when target manifests declare an MCP server (\`@modelcontextprotocol/*\`, \`mcp\`, \`rmcp\`, or MCP server entrypoints); skip with zero findings otherwise.
+  - *Tools/Schemas & Prompts*: Trace tool/group filters, annotations (\`openWorldHint\`), relaxed SDK vs. strict handler schemas & error-mixin \`outputSchema\`, zero-arg vs. \`.optional()\` prompt \`argsSchema\`, and \`ResourceTemplate\` validation.
+  - *Transport, Sandbox & Sessions*: Trace \`stdio\` stdout JSON-RPC purity, CLI/worker/sandbox bundle isolation & readonly/RPC caps, stateful/stateless HTTP sessions, \`notifications/progress\` flush, \`resources/subscribe\` quotas, and cache/skill metadata.
+  - *Storage, Logging & Codegen*: Trace optional native/DB extension probes & degradation, \`O_NOFOLLOW\`/\`0o600\` JSONL rotation & snapshot pruning, and instruction/code-map/test generators + metrics docs.`
+
 function buildShiftLeftDesignGates(depth: ReviewDepth): string {
     const coreGates = `#### Shift-Left Design Gates
 - **Correctness & Code Quality**:
-  - *Structural parsing over fragile regexes*: Reject multi-token/nested regexes or \`argv.join(' ')\` for CLI flags, shell syntax/quoting, SQL/JS/Markdown/YAML, URLs, or filesystem paths; require single-pass lexers/IRs, \`util.parseArgs\` / declarative option-arity \`argv[]\` scanners, AST APIs, \`new URL()\`, or \`path.*\`.
-  - *Schema-to-handler & multi-surface parity*: Trace every accepted schema field, alias, CLI flag, and URI query param to its consumer across all sibling surfaces (single vs. batch, personal vs. team, direct tool vs. sandbox/CLI/resources/importers); prevent silent parameter drops, \`.default()\` masking aliases, loose numeric/boolean parsing, and blank-path fallbacks.
-  - *Fail-closed contracts, atomicity & lifecycle*: Ban silent \`catch\` blocks and false \`success: true\` (pre-authz or dropped side effects); specify explicit transaction/lock boundaries (\`.immediate()\` transactions, backup-before-destructive-ops, rollback on partial failure), pre-index collision deduplication + self-constraint cleanup tested on seeded duplicate fixtures whenever a migration adds a \`UNIQUE\` index or canonicalizes stored enum/string values, teardown owners (\`try/finally\`, \`unref()\`, \`Promise.allSettled\` for parallel subprocesses), and exact \`Map\`/\`switch\` dispatch over fuzzy \`startsWith\`/\`includes\`.
+  - *Structural parsing over fragile regexes*: Reject multi-token/nested regexes or joined argv strings for CLI flags, shell/SQL/JS/Markdown/YAML syntax, URLs, or paths; require single-pass lexers/IRs, standard CLI option parsers / option-arity scanners, AST APIs, or standard URL/path parsers.
+  - *Schema-to-handler & multi-surface parity*: Trace every schema field, alias, CLI flag, and URI query param across sibling surfaces (single/batch, personal/team, direct/sandbox/CLI/resources/importers); prevent silent drops, \`.default()\` masking aliases, loose numeric/boolean parsing, and blank-path fallbacks.
+  - *Fail-closed contracts & dispatch*: Ban silent \`catch\` blocks and false \`success: true\` (pre-authz or dropped side effects), and prefer exact \`Map\`/\`switch\` dispatch over fuzzy \`startsWith\`/\`includes\`.
+  - *Atomicity, migrations & teardown*:
+    - Specify transaction/lock boundaries (immediate write transactions, backup-before-destructive-ops, rollback on partial failure) and teardown owners (scoped cleanup/finally, timer/handle unref or cancel, settle-all parallel subprocess teardown).
+    - When migrations add \`UNIQUE\` indexes or canonicalize values, specify pre-index collision deduplication + self-constraint cleanup tested on seeded duplicate fixtures.
 - **Security**:
-  - *Ingress defense ordering*: Enforce *rate limit -> byte/element/depth caps -> authN/authZ/filter/readonly -> strict validation -> normalization/healing -> execution* (never run healers, splitters, or allocations before caps/authz); for every new mutating tool/endpoint, trace registration across readonly/filter blocklists, auth/scope override maps, ownership/RBAC checks, and schema-sweep E2E tests.
-  - *Tenant scope & isolation*: Specify explicit scope resolution and ingress + storage pair-validation; distinguish explicit sentinels (\`default\`, \`*\`) from omitted scope; ban heuristic/prose inference on write paths; require pre-handler authz target extractors to cover every accepted schema alias and reject conflicting canonical-vs-alias scope/resource inputs fail-closed; enforce per-request isolation (no module-global mutation across \`await\`).
-  - *I/O, egress & docs boundaries*: Require \`path.relative\`/\`path.sep\` and symlink-safe containment (\`lstat\`/\`O_NOFOLLOW\` + \`realpath\`, Win32 UNC/ADS/reserved-device/case handling), subprocess env allowlisting, SSRF-safe outbound fetches (DNS-pinned, no redirects, private-CIDR block, body caps), truncate-before-fencing + outer XML/nonce security fences applied *after* generic tag/HTML sanitizers + secret redaction across all error/log/CLI outputs, tenant-filtered (or disabled) resource-update subscription broadcasts on per-principal resources, \`Object.create(null)\`/\`Object.hasOwn\` for untrusted dynamic keys, and \`SECURITY.md\` sync when controls change.`
+  - *Ingress defense ordering*: Enforce *rate limit -> byte/element/depth caps -> authN/authZ/filter/readonly -> strict validation -> normalization/healing -> execution* (never run healers/splitters before caps/authz).
+  - *New surface RBAC & audit parity*: When registering a new prompt, tool, or resource, verify RBAC/scope classification and audit-attribution allowlists include it; for new mutating tools/endpoints, trace readonly/filter blocklists, auth/scope override maps, ownership/RBAC checks, and schema-sweep E2E tests.
+  - *Tenant scope & isolation*:
+    - Specify ingress + storage scope pair-validation, distinguish explicit sentinels (\`default\`, \`*\`) from omitted scope, and ban heuristic write-path inference.
+    - Require pre-handler authz extractors to cover every accepted alias and reject conflicting canonical-vs-alias inputs fail-closed; enforce per-request isolation (no module-global mutation across \`await\`).
+  - *Path, env & SSRF confinement*: Require normalized relative-path containment and symlink-safe reads (non-following open + canonical path checks, platform reserved-device/UNC/ADS/case guards), subprocess env allowlisting, and SSRF-safe outbound fetches (DNS-pinned, no redirects, private-CIDR block, body caps).
+  - *Egress fencing, maps & docs boundaries*: Require truncate-before-fencing + outer XML/nonce security fences applied *after* generic tag/HTML sanitizers + secret redaction across error/log/CLI outputs, tenant-filtered (or disabled) resource-update subscription broadcasts on per-principal resources, null-prototype/own-key dynamic maps, and \`SECURITY.md\` sync.`
 
     if (depth === 'light') {
         return coreGates
@@ -111,19 +122,22 @@ function buildShiftLeftDesignGates(depth: ReviewDepth): string {
 
     const standardAndDeepGates = `${coreGates}
 - **Performance**:
-  - *Query plans & indexes*: Name target indexes, SARGable predicates, partial-index alignment, \`AS MATERIALIZED\` on multi-referenced CTEs, post-\`LIMIT\` deferral of wide/auxiliary columns, bounded/bucketed \`IN (...)\` binds, deterministic tie-breakers, narrow projections (no \`SELECT *\` / full-row \`INSERT OR REPLACE\`), and \`EXPLAIN QUERY PLAN\` (pre/post-\`ANALYZE\`) verification.
-  - *N+1 & async I/O*: Ban DB/vector/subprocess calls inside loops; batch/prefetch upfront, defer heavy enrichment post-\`LIMIT\`, use bounded concurrency for independent I/O, and ban sync \`fs.*Sync\`/\`execSync\` on async handlers (and double \`existsSync\`+\`statSync\`).
-  - *Hot paths, caches & bundles*: Hoist schemas/regexes/collators, preserve \`WeakMap\`/\`WeakSet\` object identity across normalizers/clones, avoid hot-path \`delete\` and duplicate \`JSON.stringify\`, and check transitive imports so lightweight CLI/worker entrypoints do not pull heavy modules.
+  - *Query plans & indexes*:
+    - Name target indexes (verifying \`JOIN\` order and \`WHERE\` table aliases actually probe new indexes), SARGable predicates, partial-index alignment, and \`AS MATERIALIZED\` on multi-ref CTEs.
+    - Defer wide columns post-\`LIMIT\`, bucket \`IN (...)\` binds, add deterministic tie-breakers, use narrow projections (no \`SELECT *\` / full-row \`INSERT OR REPLACE\`), and verify with \`EXPLAIN QUERY PLAN\` (pre/post-\`ANALYZE\`).
+  - *N+1 & async I/O*: Ban DB/vector/subprocess calls inside loops; batch upfront, defer heavy enrichment post-\`LIMIT\`, bound concurrent I/O, and ban blocking sync filesystem/subprocess calls on async handlers (and paired exists+stat double syscalls).
+  - *Hot paths, caches & bundles*: Hoist schemas/regexes/collators, preserve reference-identity caches across normalizers, avoid hot-path object-shape mutations and duplicate serialization, and keep lightweight CLI/worker entrypoints free of heavy transitive imports.
 - **Maintainability & Completeness**:
-  - *File-size & complexity budget*: Check line counts of touched files up front; if any file is \`>= 470\` lines (or edits risk crossing \`500\` lines), include a cohesive helper extraction in the plan (keep functions \`<= 80\` lines and nesting \`<= 4\`).
-  - *Comment, JSDoc & AOC hygiene*: When changing behavior, limits, defaults, or invariants, update or prune stale adjacent comments/JSDoc (no dead commented-out code or unjustified lint/type suppressions) and add concise canonical AOC tags (\`[INTENT]\`, \`[INVARIANT]\`, \`[SIDE-EFFECT]\`, \`[BOUNDARY]\`, \`[AGENT-HINT]\`) only where types and naming cannot express a non-obvious constraint.
-  - *Public/vendored path-neutrality & upstream SSoT*: Keep comments and docs in public or vendored files free of machine-local paths, private repo names, or internal-only links; route fixes for vendored/synced copies to their upstream SSoT rather than hand-editing downstream copies.
-  - *Verification & rollback*: Specify targeted unit/regression tests, query-plan or \`--no-file-parallelism\` benchmark verification for hot paths, docs/codegen sync, and rollback steps.`
+  - *File-size & complexity budget*: Check touched-file line counts up front; at \`>= 470\` lines (or when edits risk crossing \`500\`), include a cohesive helper extraction (functions \`<= 80\` lines, nesting \`<= 4\`).
+  - *Comment, JSDoc & AOC hygiene*: Update or prune stale adjacent comments/JSDoc (no commented-out code or unjustified suppressions) and add canonical AOC tags (\`[INTENT]\`, \`[INVARIANT]\`, \`[SIDE-EFFECT]\`, \`[BOUNDARY]\`, \`[AGENT-HINT]\`) only for constraints types cannot express.
+  - *Public/vendored path-neutrality & upstream SSoT*: Keep public/vendored files free of machine-local paths, private repo names, or internal links; route vendored/synced fixes to their upstream SSoT.
+  - *Verification & rollback*: Specify targeted unit/regression tests, query-plan or isolated serial benchmark checks for hot paths, docs/codegen sync, and rollback steps.
+${MCP_SERVER_BLAST_RADIUS_GATE}`
 
     if (depth === 'deep') {
         return `${standardAndDeepGates}
-- **Deep Verification**: For multi-module or high-risk changes, optionally run read-only subagent codebase exploration to verify assumptions before finalizing. In Cursor use the Task tool with subagent type \`explore\` or \`generalPurpose\`; on any other host use that host's read-only subagent tool.
-${buildSubagentProtocolGuidance('general')}`
+- **Deep Verification**: For multi-module or high-risk changes, optionally run read-only subagent codebase exploration to verify assumptions before finalizing using the host's read-only subagent tool.
+${buildSubagentProtocolGuidance('plan')}`
     }
 
     return standardAndDeepGates
@@ -167,7 +181,9 @@ function buildPlanReviewPromptText(
     const shiftLeftGates = buildShiftLeftDesignGates(depth)
     const languageSection = buildAuditLanguageSection('plan-review', language, rawTopic)
 
-    return `# Adversarial Plan Review: "${topic}"
+    const fencedTopic = topic === '{topic}' ? topic : fenceNonCanonicalRefOrKey(topic, true)
+    const headingTopic = fencedTopic === topic ? `"${topic}"` : fencedTopic
+    return `# Adversarial Plan Review: ${headingTopic}
 
 ${buildSharedAuditPreamble(topic, 'topic or module', { label: 'Topic', placeholder: '{topic}', actionVerb: 'Review' })}
 
@@ -238,7 +254,7 @@ function handlePlanReviewPrompt(
         runtime
     )
     const topic = sanitizePromptTarget(parsed.topic ?? '{topic}')
-    const depth: ReviewDepth = parsed.depth ?? 'standard'
+    const depth: ReviewDepth = parsed.depth ?? 'deep'
     const useCopilot = parsed.copilot === 'true'
 
     const priorContextSection = buildPlanReviewPriorContextSection(

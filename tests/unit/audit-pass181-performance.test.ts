@@ -57,8 +57,8 @@ describe('Pass 181 Performance Audit Invariants', () => {
             const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), `mj-p181-out-${crypto.randomUUID()}-`))
             try {
                 const mixedReg = Object.freeze({
-                    alpha: { path: tmpDir, project_number: 1 },
-                    blocked: { path: outsideDir, project_number: 2 },
+                    alpha: Object.freeze({ path: tmpDir, project_number: 1 }),
+                    blocked: Object.freeze({ path: outsideDir, project_number: 2 }),
                 })
                 const mixedCtx: ToolContext = {
                     db: {} as ToolContext['db'],

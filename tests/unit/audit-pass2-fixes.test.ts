@@ -15,7 +15,7 @@ describe('audit pass 2 fixes', () => {
         expect(hasMethodToken('get_github_prs', 'prs')).toBe(true)
     })
 
-    it('routes deleteAll to delete_project and getProjects to the list handler', async () => {
+    it('routes remove to delete_project, omits deleteAll, and routes getProjects to the list handler', async () => {
         const calls: string[] = []
         const projects = createProjectsProxy(
             {
@@ -26,13 +26,14 @@ describe('audit pass 2 fixes', () => {
                 return Promise.resolve({ success: true })
             }
         )
-        const namespace = projects as Record<string, (...args: unknown[]) => Promise<unknown>>
-        const deleteAll = namespace['deleteAll']
+        const namespace = projects as Record<string, ((...args: unknown[]) => Promise<unknown>) | undefined>
+        expect(namespace['deleteAll']).toBeUndefined()
+        const remove = namespace['remove']
         const getProjects = namespace['getProjects']
-        if (deleteAll === undefined || getProjects === undefined) {
-            throw new Error('project namespace is missing deleteAll or getProjects')
+        if (remove === undefined || getProjects === undefined) {
+            throw new Error('project namespace is missing remove or getProjects')
         }
-        await deleteAll()
+        await remove()
         await getProjects()
         expect(calls).toEqual(['delete_project', 'list_projects'])
     })

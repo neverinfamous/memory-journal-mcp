@@ -3,128 +3,24 @@
  */
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
-import { ValidationError } from '../../../types/errors.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
-import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
 import { sameWorkspaceScope } from '../../../utils/workspace-registry-match.js'
-import { pairStoredScope } from '../../../utils/write-scope.js'
 import { resolveBatchItemsForBounds } from './dispatch-rpc-bounds.js'
-import { lookupRegistryEntry } from './session-context.js'
+import {
+    applyBatchAliasWorkspaceOverride,
+    normalizeBatchItemWorkspaceFields,
+    pairBatchItemWorkspaceProject,
+    resolveBatchItemRepoKey,
+    trimmedRepoField,
+    trimmedStringField,
+    type BatchScopeHelpersContext,
+    type ParentBatchScope,
+} from './dispatch-batch-scope-helpers.js'
+export type { BatchScopeHelpersContext }
 export {
     buildPostRbacSideEffects,
     verifyWildcardUpdateSourceProject,
 } from './dispatch-batch-wildcard.js'
-
-export interface BatchScopeHelpersContext {
-    projectId: number | string | undefined
-    workspaceId: string | undefined
-    explicitWorkspace?: boolean | undefined
-    explicitProject?: boolean | undefined
-    rpcPinnedProject?: boolean | undefined
-    sessionId?: string | undefined
-    toolName?: string | undefined
-    sessionContext?: ToolContext | undefined
-    deferWildcardCheck?: boolean | undefined
-    isDefaultWorkspaceName: (value: unknown) => boolean
-    coerceProjectNumberField: (
-        obj: Record<string, unknown>,
-        registry: NonNullable<ToolContext['config']>['projectRegistry'],
-        requirePositiveInt?: boolean
-    ) => { errorResult: Record<string, unknown> } | undefined
-}
-
-function trimmedStringField(obj: Record<string, unknown>, key: string): string | undefined {
-    const raw = obj[key]
-    return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : undefined
-}
-
-function trimmedRepoField(obj: Record<string, unknown>): string | undefined {
-    for (const key of ['repo', 'repo_name', 'repoName', 'repository']) {
-        const val = trimmedStringField(obj, key)
-        if (val !== undefined) return val
-    }
-    return undefined
-}
-
-function resolveBatchItemRepoKey(
-    rawRepo: string,
-    reg: NonNullable<ToolContext['config']>['projectRegistry']
-): string | undefined {
-    if (!reg) return undefined
-    const direct = findCanonicalRegistryKey(rawRepo, reg)
-    if (direct !== undefined) return direct
-    if (/[/\\]/.test(rawRepo)) {
-        const leaf = rawRepo.split(/[/\\]/).filter(Boolean).pop()?.trim() ?? ''
-        if (leaf !== '') return findCanonicalRegistryKey(leaf, reg)
-    }
-    return undefined
-}
-
-function applyBatchAliasWorkspaceOverride(
-    nextItem: Record<string, unknown>,
-    itemProjNum: number | undefined,
-    reg: NonNullable<ToolContext['config']>['projectRegistry'],
-    ctx: BatchScopeHelpersContext
-): void {
-    const { workspaceId, explicitWorkspace } = ctx
-    if (explicitWorkspace !== true || typeof workspaceId !== 'string' || workspaceId === '*') {
-        return
-    }
-    const rawItemWs = trimmedStringField(nextItem, 'workspace_id')
-    if (rawItemWs !== undefined && !sameWorkspaceScope(rawItemWs, workspaceId, reg)) {
-        throw new ValidationError(
-            `Project alias resolved workspace '${rawItemWs}' does not match session workspace '${workspaceId}'.`
-        )
-    }
-    if (itemProjNum !== undefined) pairStoredScope(workspaceId, itemProjNum, reg)
-    nextItem['workspace_id'] = workspaceId
-}
-
-function pairBatchItemWorkspaceProject(
-    nextItem: Record<string, unknown>,
-    batchArrayKey: 'entries' | 'updates',
-    reg: NonNullable<ToolContext['config']>['projectRegistry'],
-    ctx: BatchScopeHelpersContext,
-    hasItemWs: boolean,
-    itemCrossWsMove: boolean,
-    itemProjNum: number | undefined
-): void {
-    const callerItemWs = trimmedStringField(nextItem, 'workspace_id')
-    const itemTargetWs = trimmedStringField(nextItem, 'target_workspace_id')
-    if (itemTargetWs !== undefined && itemProjNum !== undefined) {
-        pairStoredScope(itemTargetWs, itemProjNum, reg)
-    } else if (callerItemWs !== undefined && callerItemWs !== '*' && !itemCrossWsMove) {
-        const wsReg = lookupRegistryEntry(reg, callerItemWs)
-        if (itemProjNum !== undefined) {
-            pairStoredScope(callerItemWs, itemProjNum, reg)
-        } else if (
-            hasItemWs &&
-            batchArrayKey === 'entries' &&
-            !ctx.isDefaultWorkspaceName(callerItemWs) &&
-            wsReg?.project_number !== undefined &&
-            nextItem['project_number'] === undefined
-        ) {
-            nextItem['project_number'] = wsReg.project_number
-        }
-    }
-    if (
-        !itemCrossWsMove &&
-        ctx.explicitWorkspace === true &&
-        !hasItemWs &&
-        itemProjNum !== undefined &&
-        typeof ctx.workspaceId === 'string' &&
-        ctx.workspaceId !== '*'
-    ) {
-        pairStoredScope(ctx.workspaceId, itemProjNum, reg)
-        nextItem['workspace_id'] = ctx.workspaceId
-    }
-}
-
-interface ParentBatchScope {
-    parentWs: string | undefined
-    parentProjectNumber: number | undefined
-    overridesSessionScope: boolean
-}
 
 function computeParentBatchScope(
     parentWorkspaceId: unknown,
@@ -198,9 +94,10 @@ function resolveBatchItemAliasAndTarget(
             },
         }
     }
+    const callerItemRepo = trimmedRepoField(nextItem)
     const itemCrossWsMove = isCrossWorkspaceBatchItemMove(itemTargetWs, callerItemWs, parentScope, ctx, reg)
     pairBatchItemWorkspaceProject(
-        nextItem, batchArrayKey, reg, ctx, hasItemWs, itemCrossWsMove, itemProjNum
+        nextItem, batchArrayKey, reg, ctx, hasItemWs, itemCrossWsMove, itemProjNum, parentScope, callerItemRepo
     )
     return undefined
 }
@@ -248,7 +145,7 @@ function applyBatchItemSessionDefaults(
     const itemTargetWs = trimmedStringField(nextItem, 'target_workspace_id')
     const itemCrossWsMove = isCrossWorkspaceBatchItemMove(itemTargetWs, callerItemWs, parentScope, ctx, reg)
 
-    // [INVARIANT]: Session workspace/project must not bleed onto items when parentScope.overridesSessionScope,
+    // [INVARIANT] Session workspace/project must not bleed onto items when parentScope.overridesSessionScope,
     // itemCrossWsMove, foreign repo, or explicit 'default' applies.
     if (
         !hasItemWs &&
@@ -274,7 +171,10 @@ function applyBatchItemSessionDefaults(
     ) {
         nextItem['project_number'] = projectId
     }
-    const itemSessionVal = nextItem['session_id'] ?? nextItem['sessionId']
+    const allowAlias = ctx.agentHealingEnabled !== false
+    const itemSessionVal = allowAlias
+        ? (nextItem['session_id'] ?? nextItem['sessionId'])
+        : nextItem['session_id']
     const itemSessionMissingOrBlank =
         itemSessionVal === undefined ||
         (typeof itemSessionVal === 'string' && itemSessionVal.trim() === '')
@@ -285,7 +185,7 @@ function applyBatchItemSessionDefaults(
         itemSessionMissingOrBlank
     ) {
         nextItem['session_id'] = ctx.sessionId
-        if (nextItem['sessionId'] !== undefined) Reflect.deleteProperty(nextItem, 'sessionId')
+        if (allowAlias && nextItem['sessionId'] !== undefined) Reflect.deleteProperty(nextItem, 'sessionId')
     }
 }
 
@@ -355,6 +255,7 @@ export function verifyBatchWildcardMoveProjects(
         const sourceEntry =
             prefetched !== undefined ? prefetched.get(entryId) : targetDb.getEntryById(entryId, '*')
         if (sourceEntry !== null && sourceEntry !== undefined && sourceEntry.projectNumber !== projectId) {
+            const prefix = ctx.agentHealingEnabled !== false ? '🛠️ AUTONOMOUS HEALING: ' : ''
             return {
                 errorResult: {
                     success: false,
@@ -362,7 +263,7 @@ export function verifyBatchWildcardMoveProjects(
                     code: 'RESOURCE_NOT_FOUND',
                     category: 'resource',
                     suggestion:
-                        "🛠️ AUTONOMOUS HEALING: Entries belong to a different project_number than the pinned project scope. Omit project_number or pass workspace_id: '*' without pinning project_number to move entries across projects.",
+                        `${prefix}Entries belong to a different project_number than the pinned project scope. Omit project_number or pass workspace_id: '*' without pinning project_number to move entries across projects.`,
                     recoverable: true,
                 },
             }
@@ -394,16 +295,8 @@ export function normalizeBatchDispatchItems(
             continue
         }
         const nextItem = { ...item }
-        if (typeof nextItem['workspace_id'] === 'string') {
-            const trimmedWs = nextItem['workspace_id'].trim()
-            if (trimmedWs === '') delete nextItem['workspace_id']
-            else nextItem['workspace_id'] = trimmedWs
-        }
-        if (typeof nextItem['target_workspace_id'] === 'string') {
-            const trimmedTarget = nextItem['target_workspace_id'].trim()
-            if (trimmedTarget === '') delete nextItem['target_workspace_id']
-            else nextItem['target_workspace_id'] = trimmedTarget
-        }
+        const wsErr = normalizeBatchItemWorkspaceFields(nextItem)
+        if (wsErr !== undefined) return wsErr
         const itemAliasDerivedWs = nextItem['_alias_derived_workspace'] === true
         if (Object.hasOwn(nextItem, '_alias_derived_workspace')) {
             delete nextItem['_alias_derived_workspace']
@@ -444,8 +337,9 @@ export function prepareBatchDispatch(
 ):
     | { batchArrayKey?: 'entries' | 'updates'; batchCtx?: BatchScopeHelpersContext }
     | { errorResult: Record<string, unknown> } {
-    const batchArrayKey = resolveBatchItemsForBounds(tool.name, paramsObj, true)?.key
-    if (batchArrayKey === undefined) return {}
+    const promoteAlias = baseCtx.agentHealingEnabled !== false
+    const batchArrayKey = resolveBatchItemsForBounds(tool.name, paramsObj, promoteAlias)?.key
+    if (batchArrayKey === undefined || !Array.isArray(paramsObj[batchArrayKey])) return {}
     if (
         batchArrayKey === 'updates' &&
         paramsObj['project_number'] === undefined &&
@@ -458,7 +352,7 @@ export function prepareBatchDispatch(
     const rawEnvelopeSessionKey =
         trimmedStringField(paramsObj, 'session_id') !== undefined
             ? 'session_id'
-            : trimmedStringField(paramsObj, 'sessionId') !== undefined
+            : promoteAlias && trimmedStringField(paramsObj, 'sessionId') !== undefined
               ? 'sessionId'
               : undefined
     const rawEnvelopeSessionId =

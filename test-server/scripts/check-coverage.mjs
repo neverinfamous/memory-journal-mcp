@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { CODEMODE_NON_PREFIX_FILES } from './standardize/helpers.mjs';
 
 const rawSsotPath = process.argv[2] ?? process.env['SSOT_MAPPING_PATH'];
 const ssotPath = typeof rawSsotPath === 'string' ? rawSsotPath.trim() : '';
@@ -44,8 +45,8 @@ const codemodeMissing = [];
 for (const [tool, files] of Object.entries(toolMap.toolMap)) {
     if (tool === 'mj_execute_code') continue;
     const hasUsability = files.some(f => f.startsWith('test-usability-'));
-    const hasCodemode = files.some(f => f.startsWith('test-cm-') || f === 'test-git.md');
-    const hasStandard = files.some(f => !f.startsWith('test-usability-') && !f.startsWith('test-cm-') && f !== 'test-git.md');
+    const hasCodemode = files.some(f => f.startsWith('test-cm-') || CODEMODE_NON_PREFIX_FILES.has(f));
+    const hasStandard = files.some(f => !f.startsWith('test-usability-') && !f.startsWith('test-cm-') && !CODEMODE_NON_PREFIX_FILES.has(f));
     if (!hasUsability) {
         usabilityMissing.push(tool);
     }

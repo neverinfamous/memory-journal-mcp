@@ -75,7 +75,7 @@ flowchart LR
 | File                                         | Trigger                                                | Purpose                                                                                            |
 | -------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
 | [codeql.yml](codeql.yml)                     | PR to `main` / weekly (Mon 02:23 UTC) / `workflow_call` | CodeQL static analysis for `javascript-typescript` and `actions`                                   |
-| [secrets-scanning.yml](secrets-scanning.yml) | PR to `main` / `workflow_call`                         | TruffleHog (verified secrets) scanning                                                             |
+| [secrets-scanning.yml](secrets-scanning.yml) | PR to `main` / `workflow_call`                         | TruffleHog (`--only-verified`) and Gitleaks secret scanning                                                             |
 | [security-update.yml](security-update.yml)   | PR to `main` (path-filtered) / weekly (Sun 02:00 UTC) / manual / `workflow_call` | Docker image Trivy scan (CRITICAL/HIGH/MEDIUM), SARIF upload, auto-creates GitHub issue on failure |
 
 ### Release & Publishing
@@ -105,7 +105,7 @@ push to main / tag v*
           publish-npm (npm publish with provenance)
 ```
 
-A release is a `v*` tag push (for example `v10.3.0`). `gatekeeper.yml` runs the five gates on every push to `main` and on every `v*` tag. It calls `docker-publish.yml` only when `github.ref` starts with `refs/tags/v` and all five gates succeed. Pushes to `main` do not publish.
+A release is a `v*` tag push (for example `v10.4.2`). `gatekeeper.yml` runs the five gates on every push to `main` and on every `v*` tag. It calls `docker-publish.yml` only when `github.ref` starts with `refs/tags/v` and all five gates succeed. Pushes to `main` do not publish.
 
 ---
 
@@ -113,7 +113,7 @@ A release is a `v*` tag push (for example `v10.3.0`). `gatekeeper.yml` runs the 
 
 | Secret            | Used By                                                  | Purpose                        |
 | ----------------- | -------------------------------------------------------- | ------------------------------ |
-| `GITHUB_TOKEN` *(automatic)* | `secrets-scanning`, `security-update`, `codeql`, `docker-publish` | TruffleHog checkout/diff scan, CodeQL/Trivy SARIF upload, build provenance attestation, issue creation (provided automatically by GitHub Actions) |
+| `GITHUB_TOKEN` *(automatic)* | `secrets-scanning`, `security-update`, `codeql`, `docker-publish` | Gitleaks secret scan, CodeQL/Trivy SARIF upload, build provenance attestation, issue creation (provided automatically by GitHub Actions) |
 | `NPM_TOKEN`       | gatekeeper → docker-publish → publish-npm                | npm registry authentication    |
 | `DOCKER_USERNAME` | gatekeeper → docker-publish                              | Docker Hub login               |
 | `DOCKER_PASSWORD` | gatekeeper → docker-publish                              | Docker Hub login               |

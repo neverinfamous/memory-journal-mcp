@@ -30,6 +30,7 @@ interface StreamState {
 
 const EMPTY_WRITABLES: Writable[] = [];
 
+// [INVARIANT]: `flushedResolved` tracks incremental line diffs while `writeData` splits untruncated file streams from truncated/JSON-suppressed std streams.
 export class StreamManager {
   private state: { out: StreamState; err: StreamState } = {
     out: { ansiBuffer: '', lineBuffer: '', lineDirty: false, flushedResolved: '', length: 0, truncated: false },
@@ -70,7 +71,12 @@ export class StreamManager {
 
     // Node's stripVTControlCharacters restricts number length to 4 chars. Add a broad pass to catch overlong edge-cases.
     preProcessed = preProcessed.replace(LONG_CSI_REGEX, '');
-    preProcessed = preProcessed.replace(OSC_REGEX, '');
+    if (!preProcessed.includes('\u001b') && !preProcessed.includes('\u009b')) {
+      return preProcessed;
+    }
+    if (preProcessed.includes('\u001b]') || preProcessed.includes('\u009b]')) {
+      preProcessed = preProcessed.replace(OSC_REGEX, '');
+    }
 
     return stripVTControlCharacters(preProcessed);
   }
@@ -101,7 +107,7 @@ export class StreamManager {
       } else if (code === 8) {
         if (cursor > 0) cursor--;
       } else if (code === 26) {
-        // Truncate the array to erase the rest of the line
+        // ASCII 26 (\u001A) is the synthetic EL sentinel emitted by stripAnsi to erase to end-of-line.
         chars.length = cursor;
       } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
         const nextCode = str.charCodeAt(i + 1);
@@ -176,9 +182,18 @@ export class StreamManager {
     if (this.truncateOutputLength !== undefined && s.truncated && !targetStream) {
       return '';
     }
-    s.ansiBuffer += data;
-    const { safeStr, remainder, hasEscape } = this.splitIncompleteAnsiSuffix(s.ansiBuffer);
-    s.ansiBuffer = remainder;
+    if (data.length === 0 && s.ansiBuffer.length === 0) return '';
+    let safeStr: string;
+    let hasEscape = false;
+    if (s.ansiBuffer.length === 0 && !data.includes('\u001b') && !data.includes('\u009b')) {
+      safeStr = data;
+    } else {
+      s.ansiBuffer += data;
+      const split = this.splitIncompleteAnsiSuffix(s.ansiBuffer);
+      safeStr = split.safeStr;
+      s.ansiBuffer = split.remainder;
+      hasEscape = split.hasEscape;
+    }
 
     const stripped = hasEscape ? this.stripAnsi(safeStr) : safeStr;
     const prevLen = s.lineBuffer.length;
@@ -262,6 +277,7 @@ export class StreamManager {
     return toReturn;
   }
 
+  // [INVARIANT]: Callers must invoke `addLength(isErr, str.length)` before `writeData()` so `s.length` includes `str.length` when computing truncation overage.
   public writeData(isErr: boolean, str: string, outFileName?: string, errFileName?: string): Writable[] {
     if (!str) return EMPTY_WRITABLES;
     let streamsToDrain: Writable[] | null = null;
@@ -275,7 +291,7 @@ export class StreamManager {
     }
 
     if (this.truncateOutputLength === undefined || this.truncateOutputLength <= 0) {
-       if (!targetStream && !this.isJson && stdStream instanceof Writable && !stdStream.destroyed) {
+       if (!targetStream && !this.isJson && stdStream instanceof Writable && !stdStream.destroyed && !stdStream.writableEnded) {
          const canWriteStd = stdStream.write(str);
          if (!canWriteStd) (streamsToDrain ??= []).push(stdStream);
        }
@@ -295,13 +311,13 @@ export class StreamManager {
        const fileHint = fileName ? `` : ` Specify 'stdoutFile' or 'stderrFile' in the payload to capture full output.`;
        const truncMsg = `\n... [${isErr ? 'STDERR' : 'STDOUT'} truncated to ${this.truncateOutputLength} chars.${fileHint}]\n`;
        
-       if (!targetStream && !this.isJson && stdStream instanceof Writable && !stdStream.destroyed) {
+       if (!targetStream && !this.isJson && stdStream instanceof Writable && !stdStream.destroyed && !stdStream.writableEnded) {
          const canWriteStd = stdStream.write(toWrite + truncMsg);
          if (!canWriteStd) (streamsToDrain ??= []).push(stdStream);
        }
        s.truncated = true;
     } else {
-       if (!targetStream && !this.isJson && stdStream instanceof Writable && !stdStream.destroyed) {
+       if (!targetStream && !this.isJson && stdStream instanceof Writable && !stdStream.destroyed && !stdStream.writableEnded) {
          const canWriteStd = stdStream.write(str);
          if (!canWriteStd) (streamsToDrain ??= []).push(stdStream);
        }

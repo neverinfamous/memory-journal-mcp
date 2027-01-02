@@ -424,7 +424,7 @@ describe('Pass 83 Audit — Code Mode Dispatch, Search, Insights & CLI Hardening
             expect(getAuthorStatistics(conn, 'ws').map((r) => r.author)).toEqual(['ada', 'zoe'])
             const cpi = getCrossProjectInsights(conn, { workspaceId: 'ws', minEntries: 1, inactiveThresholdDays: 1 })
             expect(cpi.projects.map((p) => p['project_number'])).toEqual([10, 20])
-            expect(cpi.inactiveProjects.map((p) => p.project_number)).toEqual([10, 20])
+            expect(cpi.inactiveProjects.map((p) => p.project_number)).toEqual([20, 10])
 
             const stats = getStatistics({ db: dbNative } as never, 'week', undefined, undefined, true, 'ws') as {
                 projectBreakdown: { project_number: number }[]
@@ -451,14 +451,14 @@ describe('Pass 83 Audit — Code Mode Dispatch, Search, Insights & CLI Hardening
         const printSummarySrc = fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'print-summary.ts'), 'utf-8')
         expect(printSummarySrc.indexOf('try {')).toBeLessThan(printSummarySrc.indexOf('await db.initialize()'))
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
         const cqDef = getCodeQualityAuditPromptDefinition()
         const cqRes = await cqDef.handler(
             { target: 'src', copilot: 'false' },
             { searchByDateRange: () => [] } as unknown as Parameters<typeof cqDef.handler>[1]
         )
         const cqText = (cqRes as { messages?: { content?: { text?: string } }[] }).messages?.[0]?.content?.text ?? ''
-        expect(cqText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
     })
 })

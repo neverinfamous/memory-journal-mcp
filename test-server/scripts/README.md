@@ -21,6 +21,9 @@ These files do not start the MCP server. They check the test-suite map or rewrit
 | `tool-map.json` | Maps each tool name to the test files that cover it. |
 | `prompt-template.md` | Template used when standardizing generated test prompts. |
 | `validate-tools.mjs` | Compares `test-server/tool-reference.md` with `tool-map.json`. Exits 1 when either side has a tool the other lacks. |
+| `validate-tools-scope.mjs` | Validates `"test-ws"` happy-path `project_number` presence (suggesting `999` in error messages) across `codemode` and `standard` test suites (invoked by `validate-tools.mjs`). |
+| `validate-domain-checks.mjs` | Validates non-empty `### Specific Domain Checks`, out-of-scope tool headings against `tool-map.json`, duplicate `tool-group-requirements.md` rows, and `tool-group-requirements.md` parity (runs standalone or via `validate-tools.mjs`). |
 | `check-counts.mjs` | Prints usability files that reference more than five tools. |
 | `check-coverage.mjs` | Compares an SSoT mapping file (`argv[2]` or `SSOT_MAPPING_PATH`) with `tool-map.json`, including usability coverage. Skips `mj_execute_code`. |
 | `standardize-prompts.mjs` | Rewrites test prompt files from `tool-map.json` and `prompt-template.md`. |
+| `standardize/*.mjs` | Modular prompt-standardization helpers and track-specific fixers invoked by `standardize-prompts.mjs`. |

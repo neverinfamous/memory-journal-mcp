@@ -5,7 +5,7 @@
  */
 
 import type { SqlRecordBindIndex } from './sql-placeholder-helpers.js'
-import { isSingleSqlStringLiteral } from './sql-literal-scope.js'
+import { isSingleSqlStringLiteral, unquoteSqlLiteral } from './sql-literal-scope.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 
 export const UNPARSEABLE = Symbol('unparseable')
@@ -39,11 +39,14 @@ export function parseLiteral(raw: string): unknown {
     if (/^null$/i.test(trimmed)) return null
     if (/^true$/i.test(trimmed)) return true
     if (/^false$/i.test(trimmed)) return false
-    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed)
+    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+        const parsed = Number(trimmed)
+        if (!Number.isFinite(parsed)) return UNPARSEABLE
+        if (!trimmed.includes('.') && !Number.isSafeInteger(parsed)) return UNPARSEABLE
+        return parsed
+    }
     if (isSingleSqlStringLiteral(trimmed)) {
-        const inner = trimmed.slice(1, -1)
-        const doubled = trimmed.startsWith("'") ? inner.replace(/''/g, "'") : inner.replace(/""/g, '"')
-        return doubled.replace(/\\(['"\\])/g, '$1')
+        return unquoteSqlLiteral(trimmed)
     }
     return UNPARSEABLE
 }
@@ -63,7 +66,7 @@ export function bindSetColumnNameCheck(column: string): boolean {
     )
 }
 
-/** Assigns a bound value to its canonical journal field; returns false when the column is unknown. */
+/** Assigns a bound value to its canonical journal field; returns false when the column is unknown or the value is invalid. */
 export function assignColumn(payload: Record<string, unknown>, column: string, val: unknown): boolean {
     switch (column) {
         case 'id':
@@ -113,9 +116,28 @@ export function assignColumn(payload: Record<string, unknown>, column: string, v
             payload['tags'] = tags
             return true
         }
-        case 'is_personal':
-            payload['is_personal'] = val === true || val === 1 || val === '1' || val === 'true'
-            return true
+        case 'is_personal': {
+            if (typeof val === 'boolean') {
+                payload['is_personal'] = val
+                return true
+            }
+            if (val === 0 || val === 1) {
+                payload['is_personal'] = val === 1
+                return true
+            }
+            if (typeof val === 'string') {
+                const norm = val.trim().toLowerCase()
+                if (norm === '1' || norm === 'true') {
+                    payload['is_personal'] = true
+                    return true
+                }
+                if (norm === '0' || norm === 'false') {
+                    payload['is_personal'] = false
+                    return true
+                }
+            }
+            return false
+        }
         default:
             return false
     }

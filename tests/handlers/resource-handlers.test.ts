@@ -315,6 +315,12 @@ describe('Resource Handlers', () => {
                 'Resource not found: memory://nonexistent'
             )
         })
+
+        it('should enforce access boundary before ResourceNotFound on unmatched protected URIs', async () => {
+            await expect(readResource('memory://audit/nonexistent', db)).rejects.toThrow(
+                /Insufficient scope|permission|audit/i
+            )
+        })
     })
 
     // ========================================================================
@@ -336,6 +342,36 @@ describe('Resource Handlers', () => {
             expect(result.annotations?.lastModified).toBeDefined()
         })
 
+        it('should validate memory://recent annotations.lastModified against malformed timestamps', async () => {
+            const validTimestamp = '2026-06-15T10:20:30Z'
+            const baseResult = db.getRecentEntries(1)
+            const baseEntry = baseResult.entries[0]
+            expect(baseEntry).toBeDefined()
+
+            const spy = vi.spyOn(db, 'getRecentEntries')
+            try {
+                spy.mockReturnValueOnce({
+                    ...baseResult,
+                    entries: [{ ...baseEntry!, timestamp: validTimestamp }],
+                })
+                const validRes = await readResource('memory://recent', db)
+                expect(validRes.annotations?.lastModified).toBe(validTimestamp)
+
+                const malformed = '2026-06-15; injected'
+                spy.mockReturnValueOnce({
+                    ...baseResult,
+                    entries: [{ ...baseEntry!, timestamp: malformed }],
+                })
+                const fallbackRes = await readResource('memory://recent', db)
+                expect(fallbackRes.annotations?.lastModified).not.toBe(malformed)
+                expect(fallbackRes.annotations?.lastModified).toMatch(
+                    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+                )
+            } finally {
+                spy.mockRestore()
+            }
+        })
+
         it('should handle PR timeline template', async () => {
             // PR 15 was seeded with an entry
             const result = await readResource('memory://prs/15/timeline', db)
@@ -352,10 +388,10 @@ describe('Resource Handlers', () => {
             expect(typeof graphRes.data).toBe('string')
         })
 
-        it('should handle resource URI with hash fragment', async () => {
-            const result = await readResource('memory://recent#section', db)
-            const data = result.data as { entries: unknown[]; count: number }
-            expect(data.entries).toBeDefined()
+        it('should reject resource URI with hash fragment', async () => {
+            await expect(readResource('memory://recent#section', db)).rejects.toThrow(
+                /do not accept URI fragments/
+            )
         })
 
         it('should handle template URI with query parameters', async () => {
@@ -387,6 +423,30 @@ describe('Resource Handlers', () => {
             const agentIdRepo = await readResource('memory://agent-id/db-mcp', db)
             expect(typeof agentIdRepo.data).toBe('string')
             expect(agentIdRepo.data).toContain('Project: db-mcp')
+        })
+
+        it('should reject control-char-tainted default repo slugs in memory://agent-context/{+repo}', async () => {
+            await expect(readResource('memory://agent-context/default%0A', db)).rejects.toThrow(
+                /Control characters are not allowed/
+            )
+            await expect(readResource('memory://agent-context/%09default', db)).rejects.toThrow(
+                /Control characters are not allowed/
+            )
+            await expect(
+                readResource('memory://agent-context/default%E2%80%A8', db)
+            ).rejects.toThrow(/Control characters are not allowed/)
+            await expect(readResource('memory://agent-context/default\u2028', db)).rejects.toThrow(
+                /Invalid resource URI path segments/
+            )
+            await expect(readResource('memory://agent-context/*', db)).rejects.toThrow(
+                /Wildcard '\*' is not supported/
+            )
+            await expect(readResource('memory://agent-context/__proto__', db)).rejects.toThrow(
+                /Invalid repository name/
+            )
+            await expect(readResource('memory://agent-context/foo%2F..%2Fbar', db)).rejects.toThrow(
+                /Invalid resource URI path segments/
+            )
         })
     })
 })

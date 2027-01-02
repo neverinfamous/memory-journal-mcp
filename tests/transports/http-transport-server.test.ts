@@ -70,6 +70,10 @@ vi.mock('../../src/transports/http/security.js', () => ({
     setSecurityHeaders: vi.fn(),
     setCorsHeaders: vi.fn(),
     checkRateLimit: vi.fn().mockReturnValue({ allowed: true }),
+    isRateLimitWindowExpired: vi.fn(
+        (entry: { resetTime: number }, now: number, windowMs: number) =>
+            now > entry.resetTime || entry.resetTime - now > windowMs
+    ),
     buildAllowedHostHeaders: vi.fn().mockReturnValue(['localhost', '127.0.0.1', '[::1]']),
     isLoopbackHost: vi.fn((host: string) =>
         ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host.trim().toLowerCase())

@@ -30,7 +30,7 @@ function nullProtoRecord<T = string>(
 const SHARED_PROJECT_ALIASES: Record<string, string> = nullProtoRecord(
     mapToTarget(
         [
-            'getProject', 'getProjectByName', 'get_project_by_name', 'getProjectByNumber',
+            'getProject', 'get_project', 'getProjectByName', 'get_project_by_name', 'getProjectByNumber',
             'get_project_by_number', 'findProject', 'find_project', 'mj_get_project', 'mjGetProject',
         ],
         'getProject'
@@ -41,7 +41,7 @@ const SHARED_PROJECT_ALIASES: Record<string, string> = nullProtoRecord(
     )
 )
 
-const SHARED_HEALTH_ALIASES: Record<string, string> = mapToTarget(
+const SHARED_HEALTH_ALIASES = mapToTarget(
     [
         'serverInfo', 'server_info', 'serverHealth', 'server_health', 'health', 'status',
         'adapters', 'list_adapters', 'listAdapters', 'get_adapters', 'getAdapters',
@@ -64,10 +64,9 @@ Object.assign(METHOD_ALIASES, {
             [
                 'create', 'add', 'newEntry', 'addEntry', 'insert', 'write', 'log', 'record', 'note',
                 'save', 'quick', 'createEntryMinimal',
-                'appendInsight', 'writeQuery', 'updateMemory', 'update_memory', 'createMemory',
-                'create_memory', 'addMemory', 'add_memory', 'saveMemory', 'save_memory',
-                'recordMemory', 'record_memory', 'setMemory', 'set_memory', 'updateJournal',
-                'update_journal', 'sessionSummary', 'append', 'appendEntry', 'append_entry',
+                'appendInsight', 'writeQuery', 'createMemory',
+                'create_memory', 'addMemory', 'add_memory',
+                'recordMemory', 'record_memory', 'sessionSummary', 'append', 'appendEntry', 'append_entry',
                 'logJournal', 'log_journal', 'logEntry', 'log_entry', 'insertJournal',
                 'insert_journal', 'addJournal', 'add_journal', 'saveJournalEntry',
                 'save_journal_entry', 'createJournalEntry', 'create_journal_entry', 'create_entry',
@@ -101,6 +100,8 @@ Object.assign(METHOD_ALIASES, {
             ['schema', 'getSchema', 'get_schema', 'database', 'getDatabase', 'get_database', 'getDb', 'get_db'],
             'maintenanceUnavailable'
         ),
+        // [INVARIANT] Cross-group aliases below rely on JournalApi.wireCrossGroupAliases() and
+        // wireProjectAndTeamAliases() copying target methods onto this group prior to wireMethodAliases().
         SHARED_PROJECT_ALIASES,
         SHARED_HEALTH_ALIASES,
         SHARED_GREP_SEARCH_ALIASES,
@@ -111,9 +112,18 @@ Object.assign(METHOD_ALIASES, {
             update: 'updateEntry',
             delete: 'deleteEntry',
             updateEntry: 'updateEntry',
+            updateMemory: 'updateEntry',
+            update_memory: 'updateEntry',
+            saveMemory: 'updateEntry',
+            save_memory: 'updateEntry',
+            setMemory: 'updateEntry',
+            set_memory: 'updateEntry',
+            updateJournal: 'updateEntry',
+            update_journal: 'updateEntry',
             deleteEntry: 'deleteEntry',
             update_entry: 'updateEntry',
             delete_entry: 'deleteEntry',
+            record_search_feedback: 'recordSearchFeedback',
         }
     ),
     search: nullProtoRecord(
@@ -138,13 +148,14 @@ Object.assign(METHOD_ALIASES, {
             get_vector_index_stats: 'getVectorIndexStats',
             list_deleted_entries: 'listDeletedEntries',
             cross_team_search: 'crossTeamSearch',
-        }
+        },
+        mapToTarget(['record_search_feedback', 'feedback', 'searchFeedback', 'search_feedback', 'rateSearch', 'rate_search'], 'recordSearchFeedback')
     ),
     analytics: nullProtoRecord(
         mapToTarget(
             [
                 'stats', 'getStats', 'statistics', 'tables',
-                'getTables', 'get_tables', 'describe', 'databaseInfo', 'getDatabaseInfo',
+                'getTables', 'get_tables', 'databaseInfo', 'getDatabaseInfo',
                 'get_database_info', 'db', 'dbStats', 'getDbStats', 'get_db_stats', 'dbInfo', 'getDbInfo',
                 'get_db_info', 'get_statistics',
             ],
@@ -230,9 +241,14 @@ Object.assign(METHOD_ALIASES, {
             prune: 'runAutoPrune',
             autoPrune: 'runAutoPrune',
             auto_prune: 'runAutoPrune',
+            run_auto_prune: 'runAutoPrune',
             optimize: 'optimizeDatabase',
             vacuum: 'optimizeDatabase',
             optimize_database: 'optimizeDatabase',
+            consolidation: 'getConsolidationPlan',
+            consolidationPlan: 'getConsolidationPlan',
+            consolidation_plan: 'getConsolidationPlan',
+            get_consolidation_plan: 'getConsolidationPlan',
         }
     ),
     github: nullProtoRecord({
@@ -399,7 +415,7 @@ Object.assign(METHOD_ALIASES, {
         ),
         mapToTarget(
             [
-                'insights', 'searchProjects', 'listProjects', 'getProjects',
+                'insights',
                 'getCrossProjectInsights', 'get_cross_project_insights', 'team_get_cross_project_insights',
             ],
             'teamGetCrossProjectInsights'
@@ -458,5 +474,9 @@ Object.assign(METHOD_ALIASES, {
         trust: 'getAuditTrust',
         list_audit_runs: 'listAuditRuns',
         auditRuns: 'listAuditRuns',
+        get_audit_runs: 'listAuditRuns',
+        getAuditRuns: 'listAuditRuns',
+        query_audit_runs: 'listAuditRuns',
+        queryAuditRuns: 'listAuditRuns',
     }),
 })

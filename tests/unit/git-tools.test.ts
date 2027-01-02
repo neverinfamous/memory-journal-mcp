@@ -120,10 +120,15 @@ describe('Git Tools Handler', () => {
         expect(res.success).toBe(true)
         expect(mockStreamGitRecords).toHaveBeenCalledWith(
             expect.arrayContaining([
+                '--no-optional-locks',
                 expect.stringContaining('%(trailers)'),
                 expect.stringContaining('%(trailers:separator=%x1C)'),
             ]),
-            expect.any(String)
+            expect.any(String),
+            undefined,
+            undefined,
+            expect.any(String),
+            expect.any(Function)
         )
     })
 
@@ -450,8 +455,12 @@ describe('Git Tools Handler', () => {
 
             expect(res.success).toBe(true)
             expect(mockStreamGitRecords).toHaveBeenCalledWith(
-                expect.arrayContaining(['--name-status', '-z', '--no-merges']),
-                expect.any(String)
+                expect.arrayContaining(['--no-optional-locks', '--name-status', '-z', '--no-merges']),
+                expect.any(String),
+                undefined,
+                undefined,
+                expect.any(String),
+                expect.any(Function)
             )
             expect(mockProcessBatch).not.toHaveBeenCalled()
             const pkgRow = res.results.find((r) => r.path === 'package.json')

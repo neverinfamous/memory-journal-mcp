@@ -1,7 +1,7 @@
 /**
  * memory-journal-mcp — Markdown Interoperability Module
  *
- * Barrel re-export for frontmatter parsing, markdown export, and import.
+ * Barrel re-export for frontmatter parsing, markdown export, import, and format converters.
  */
 
 export { parseFrontmatter, serializeFrontmatter } from './frontmatter.js'

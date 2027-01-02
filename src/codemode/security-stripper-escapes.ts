@@ -1,6 +1,7 @@
 /**
  * Lexical escape, comment, regex, and string literal scanning helpers for `security-stripper.ts`.
- * Worker-thread safe (zero npm imports).
+ * [BOUNDARY] Worker-thread safe (zero npm imports).
+ * [INVARIANT] Decodes `\u`/`\x`/octal escapes and NFKC-normalizes `<= 64`-char literals before matching `SENSITIVE_STRING_CONTENT` (65-char cap) so obfuscated prototype keys cannot bypass the stripper.
  */
 
 const SENSITIVE_STRING_CONTENT = /^(?:constructor|__proto__|prototype)$/i
@@ -246,7 +247,7 @@ function feedPlainSpanToLiteralState(
     let firstNonWs = start
     while (firstNonWs < end && code.charCodeAt(firstNonWs) <= 0x20) firstNonWs++
     if (firstNonWs === end) {
-        state.pendingWsLen += end - start
+        if (state.body.length > 0) state.pendingWsLen += end - start
         return
     }
     let lastNonWs = end
@@ -262,7 +263,8 @@ function feedPlainSpanToLiteralState(
 
 /**
  * Scans a quoted string literal starting just after its opening `quote` character.
- * Returns the unescaped content, the index after the closing quote, and sensitivity flag.
+ * Returns bounded, trimmed text (NFKC-normalized when `<= 64` chars; `''` when trimmed length exceeds 65 chars),
+ * the index after the closing quote, and the sensitivity flag.
  */
 export function scanQuotedLiteral(
     code: string,
@@ -271,10 +273,12 @@ export function scanQuotedLiteral(
 ): { content: string; next: number; sensitive: boolean } {
     const len = code.length
     let i = start
+    let bs = code.indexOf('\\', i)
+    let q = code.indexOf(quote, i)
     const literalState: BoundedLiteralState = { body: '', pendingWs: '', pendingWsLen: 0, tooLong: false }
     while (i < len) {
-        const bs = code.indexOf('\\', i)
-        const q = code.indexOf(quote, i)
+        if (bs !== -1 && bs < i) bs = code.indexOf('\\', i)
+        if (q !== -1 && q < i) q = code.indexOf(quote, i)
         const nextSpecial = bs === -1 ? q : q === -1 ? bs : bs < q ? bs : q
         const spanEnd = nextSpecial === -1 ? len : nextSpecial
         feedPlainSpanToLiteralState(code, i, spanEnd, literalState)
@@ -318,13 +322,16 @@ export function scanTemplateLiteral(
     const len = code.length
     let out = resumed ? ')`' : '`'
     let i = start
+    let bs = code.indexOf('\\', i)
+    let bt = code.indexOf('`', i)
+    let interp = code.indexOf('${', i)
     let lastToken: string | undefined
 
     const literalState: BoundedLiteralState = { body: '', pendingWs: '', pendingWsLen: 0, tooLong: false }
     while (i < len) {
-        const bs = code.indexOf('\\', i)
-        const bt = code.indexOf('`', i)
-        const interp = code.indexOf('${', i)
+        if (bs !== -1 && bs < i) bs = code.indexOf('\\', i)
+        if (bt !== -1 && bt < i) bt = code.indexOf('`', i)
+        if (interp !== -1 && interp < i) interp = code.indexOf('${', i)
         let nextSpecial = bs === -1 ? bt : bt === -1 ? bs : bs < bt ? bs : bt
         if (interp !== -1 && (nextSpecial === -1 || interp < nextSpecial)) nextSpecial = interp
         const spanEnd = nextSpecial === -1 ? len : nextSpecial
@@ -353,6 +360,10 @@ export function scanTemplateLiteral(
     return { out, next: i, lastToken }
 }
 
+/**
+ * [INVARIANT] Multi-line block comments preserve `\n` in `out` and set `hasNewline: true`
+ * because ECMA-262 treats them as `LineTerminator` for ASI and `-->` line-start checks.
+ */
 export function skipLineOrBlockComment(
     code: string,
     start: number,

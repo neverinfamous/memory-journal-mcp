@@ -10,6 +10,14 @@ import type {
     StaleAnchorSummary,
 } from '../sqlite-adapter/graph-pivots.js'
 import type { RepoMapAnchorSummary } from '../sqlite-adapter/repo-map-anchors.js'
+import type { RegistryEntry } from '../../utils/workspace-registry-match.js'
+import type {
+    AuditLedgerAnomaly,
+    AuditLedgerHealth,
+    ConsolidationPlanOptions,
+    ConsolidationPlanResult,
+    WorkspaceBacklogSummary,
+} from '../sqlite-adapter/consolidation-plan.js'
 
 export type { DecisionConflictPair, DownstreamImpactEntry }
 
@@ -18,9 +26,36 @@ export interface VectorSearchRow {
     distance: number
 }
 
-export interface SearchVectorsOptions {
-    workspaceId?: string | undefined
-    projectNumber?: number | undefined
+export interface CrossProjectBridgeSampleEdge {
+    from_entry_id: number
+    from_workspace: string
+    to_entry_id: number
+    to_workspace: string
+    relationship_type: string
+    created_at: string
+}
+
+export interface CrossProjectBridgeSummary {
+    from_workspace: string
+    to_workspace: string
+    edge_count: number
+    relationship_types: Record<string, number>
+    sample_edges: CrossProjectBridgeSampleEdge[]
+}
+
+export interface CrossSessionBridgeSummary {
+    from_workspace: string
+    to_workspace: string
+    shared_session_count: number
+    entry_count: number
+    last_shared_date: string
+}
+
+export interface SharedCrossProjectTagSummary {
+    name: string
+    project_count: number
+    total_entries: number
+    projects: number[]
 }
 
 export interface CrossProjectInsightsOptions {
@@ -30,11 +65,15 @@ export interface CrossProjectInsightsOptions {
     inactiveThresholdDays: number
     workspaceId?: string | undefined
     projectNumber?: number | undefined
+    includeCrossWorkspaceSignals?: boolean | undefined
 }
 
 export interface CrossProjectInsightsResult {
     projects: Record<string, unknown>[]
     inactiveProjects: { project_number: number; last_entry_date: string }[]
+    crossProjectBridges?: CrossProjectBridgeSummary[] | undefined
+    crossSessionBridges?: CrossSessionBridgeSummary[] | undefined
+    sharedTags?: SharedCrossProjectTagSummary[] | undefined
 }
 
 export interface VisualizeRelationshipsOptions {
@@ -45,6 +84,7 @@ export interface VisualizeRelationshipsOptions {
     limit: number
     workspaceId?: string | undefined
     projectNumber?: number | undefined
+    crossWorkspaceOnly?: boolean | undefined
 }
 
 export interface VisualizeRelationshipsResult {
@@ -143,10 +183,19 @@ export interface DataLifecycleResult {
     }
 }
 
+export type {
+    AuditLedgerAnomaly,
+    AuditLedgerHealth,
+    ConsolidationPlanOptions,
+    ConsolidationPlanResult,
+    WorkspaceBacklogSummary,
+}
+
 export interface OptimizeDatabaseOptions {
     vacuum?: 'auto' | 'always' | 'never' | undefined
     freelistThreshold?: number | undefined
     dryRun?: boolean | undefined
+    projectRegistry?: Record<string, RegistryEntry | undefined> | undefined
 }
 
 export interface OptimizeDatabaseResult {
@@ -172,6 +221,7 @@ export interface OptimizeDatabaseResult {
     freelistCountBefore: number
     freelistCountAfter: number
     dryRun: boolean
+    auditLedgerHealth?: AuditLedgerHealth | undefined
 }
 
 export interface RelationshipHubRow {
@@ -245,6 +295,7 @@ export interface IDatabaseVectorAndAdminAdapter {
     // Auto-Prune & Maintenance
     executeDataLifecycle(options: DataLifecycleOptions): DataLifecycleResult
     optimizeDatabase?(options?: OptimizeDatabaseOptions): OptimizeDatabaseResult
+    getConsolidationPlan?(options?: ConsolidationPlanOptions): ConsolidationPlanResult
     executeInTransaction<T>(cb: () => T): T
     getRelationshipHubs(limit: number, workspaceId?: string): RelationshipHubRow[]
     getOrphanCount(workspaceId?: string): number

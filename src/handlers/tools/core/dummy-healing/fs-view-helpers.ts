@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import { getErrnoCode } from '../../../../utils/type-guards.js'
 import { sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
+import { readAllBytesBounded } from '../../../../utils/path-safety-async.js'
 
 /** Maximum directory entries inspected by the `list_dir` dummy-healing fallback. */
 export const MAX_LIST_DIR_ENTRIES = 10_000
@@ -10,15 +11,23 @@ export const MAX_LIST_DIR_ENTRIES = 10_000
  */
 export function sliceViewedFileLines(content: string, rawArgs: Record<string, unknown>): string {
     const startLine =
-        typeof rawArgs['start_line'] === 'number'
+        typeof rawArgs['start_line'] === 'number' &&
+        Number.isSafeInteger(rawArgs['start_line']) &&
+        rawArgs['start_line'] >= 1
             ? rawArgs['start_line']
-            : typeof rawArgs['StartLine'] === 'number'
+            : typeof rawArgs['StartLine'] === 'number' &&
+                Number.isSafeInteger(rawArgs['StartLine']) &&
+                rawArgs['StartLine'] >= 1
               ? rawArgs['StartLine']
               : undefined
     const endLine =
-        typeof rawArgs['end_line'] === 'number'
+        typeof rawArgs['end_line'] === 'number' &&
+        Number.isSafeInteger(rawArgs['end_line']) &&
+        rawArgs['end_line'] >= 1
             ? rawArgs['end_line']
-            : typeof rawArgs['EndLine'] === 'number'
+            : typeof rawArgs['EndLine'] === 'number' &&
+                Number.isSafeInteger(rawArgs['EndLine']) &&
+                rawArgs['EndLine'] >= 1
               ? rawArgs['EndLine']
               : undefined
     if (startLine === undefined && endLine === undefined) return content
@@ -29,7 +38,7 @@ export function sliceViewedFileLines(content: string, rawArgs: Record<string, un
 }
 
 /**
- * Open a regular file read-only without following symlinks on POSIX hosts.
+ * Open a path read-only without following symlinks on POSIX hosts; callers must verify `stat.isFile()` before reading.
  */
 export async function openSafeReadHandle(
     resolved: string
@@ -45,8 +54,18 @@ export async function openSafeReadHandle(
     }
 }
 
+const FILE_TOO_LARGE_ERROR = {
+    success: false,
+    error: 'File exceeds maximum size limit of 2MB',
+    code: 'VALIDATION_ERROR',
+    category: 'validation',
+    recoverable: false,
+} as const
+
+const MAX_VIEW_FILE_BYTES = 2 * 1024 * 1024
+
 /**
- * Read a bounded regular file for dummy-healing `view_file` fallbacks.
+ * [BOUNDARY] Enforces `stat.isFile()`, dual size cap (`stat.size` + `readAllBytesBounded` + 1 against TOCTOU growth), and unconditional handle close.
  */
 export async function readSafeViewFile(
     resolved: string,
@@ -59,7 +78,9 @@ export async function readSafeViewFile(
         if (opened.errorCode === 'ENOENT') {
             return {
                 success: false,
-                error: `🛠️ AUTONOMOUS HEALING: File not found at '${targetPath}'.`,
+                error: sanitizeErrorMessageForResponse(
+                    `🛠️ AUTONOMOUS HEALING: File not found at '${targetPath}'.`
+                ),
                 code: 'NOT_FOUND',
                 category: 'filesystem',
                 recoverable: true,
@@ -67,7 +88,9 @@ export async function readSafeViewFile(
         }
         return {
             success: false,
-            error: `Cannot safely open file at '${targetPath}'${opened.errorCode !== undefined ? ` (${opened.errorCode})` : ''}.`,
+            error: sanitizeErrorMessageForResponse(
+                `Cannot safely open file at '${targetPath}'${opened.errorCode !== undefined ? ` (${opened.errorCode})` : ''}.`
+            ),
             code: 'IO_ERROR',
             category: 'filesystem',
             recoverable: false,
@@ -85,16 +108,10 @@ export async function readSafeViewFile(
                 recoverable: false,
             }
         }
-        if (stat.size > 2 * 1024 * 1024) {
-            return {
-                success: false,
-                error: 'File exceeds maximum size limit of 2MB',
-                code: 'VALIDATION_ERROR',
-                category: 'validation',
-                recoverable: false,
-            }
-        }
-        const content = await handle.readFile('utf-8')
+        if (stat.size > MAX_VIEW_FILE_BYTES) return FILE_TOO_LARGE_ERROR
+        const buf = await readAllBytesBounded(handle, MAX_VIEW_FILE_BYTES + 1)
+        if (buf.length > MAX_VIEW_FILE_BYTES) return FILE_TOO_LARGE_ERROR
+        const content = buf.toString('utf8')
         return {
             success: true,
             path: resolved,
@@ -112,7 +129,9 @@ export async function readSafeViewFile(
             recoverable: true,
         }
     } finally {
-        await Promise.resolve(handle.close()).catch(() => undefined)
+        await Promise.resolve(handle.close()).catch(() => {
+            // File handle may already be closed after read completion or failure.
+        })
     }
 }
 

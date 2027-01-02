@@ -3,6 +3,7 @@ import {
     buildImportanceSqlExpression,
     buildStatsCteBody,
 } from './entries/importance.js'
+import { ValidationError } from '../../types/errors.js'
 import { expandTagFilterValues } from './tags.js'
 import { bucketInParams, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
 
@@ -43,7 +44,7 @@ export interface CandidateQueries {
 
 interface CandidateScope {
     excludeTags: string[]
-    /** Undefined means database-wide (omitted workspaceId or '*'). */
+    /** Undefined means database-wide (omitted, blank, or '*' workspaceId). */
     scopedWorkspace: string | undefined
     scopedProject: number | undefined
 }
@@ -79,10 +80,18 @@ const tagExclusionSql = (idColumn: string, hasExcludedTags: boolean): string =>
             )`
         : ''
 
+const MAX_LIFECYCLE_DAYS = 36_500
+
+function clampLifecycleDays(days: number): number {
+    if (days === Number.POSITIVE_INFINITY) return MAX_LIFECYCLE_DAYS
+    if (!Number.isFinite(days) || days < 0) return 0
+    return Math.min(days, MAX_LIFECYCLE_DAYS)
+}
+
 function resolveLifecycleUpperIso(options: LifecycleOptions): string | undefined {
     const activeDays: number[] = []
-    if (options.pruneOlderThanDays > 0) activeDays.push(options.pruneOlderThanDays)
-    if (options.archiveOlderThanDays > 0) activeDays.push(options.archiveOlderThanDays)
+    if (options.pruneOlderThanDays > 0) activeDays.push(clampLifecycleDays(options.pruneOlderThanDays))
+    if (options.archiveOlderThanDays > 0) activeDays.push(clampLifecycleDays(options.archiveOlderThanDays))
     if (activeDays.length === 0 || activeDays.some((d) => d <= 1)) return undefined
     const minDays = Math.min(...activeDays)
     return new Date(Date.now() - (minDays - 1) * 86_400_000).toISOString()
@@ -110,28 +119,34 @@ function buildLifecycleImportanceCte(
         conditions.push('timestamp < ?')
         cteParams.push(upperIso)
     }
+    // [INVARIANT] Omit workspace_id from seed_entries when unscoped so idx_memory_journal_recent
+    // and idx_memory_journal_project_recent remain covering indexes without wide-table heap lookups.
+    const seedCols = scopedWorkspace !== undefined ? 'id, workspace_id' : 'id'
     const cte = `
         seed_entries AS MATERIALIZED (
-            SELECT id, workspace_id FROM memory_journal WHERE ${conditions.join(' AND ')}
+            SELECT ${seedCols} FROM memory_journal WHERE ${conditions.join(' AND ')}
         ),${buildStatsCteBody({ name: 'seed_entries', col: 'id' }, scopedWorkspace !== undefined)}
     `
     return { cte, cteParams, hasSeedCte: true }
 }
 
+// [INVARIANT] Pair a 24h-slack ISO '< ?' bound (when days > 1) with exact julianday() comparison
+// so SQLite can range-seek timestamp/deleted_at indexes before evaluating julianday().
 function ageRangeFilter(
     col: string,
     days: number
 ): { sql: string; params: unknown[] } {
-    if (days > 1) {
-        const upperIso = new Date(Date.now() - (days - 1) * 86_400_000).toISOString()
+    const safeDays = clampLifecycleDays(days)
+    if (safeDays > 1) {
+        const upperIso = new Date(Date.now() - (safeDays - 1) * 86_400_000).toISOString()
         return {
             sql: `AND ${col} < ? AND julianday('now') - julianday(${col}) > ?`,
-            params: [upperIso, days],
+            params: [upperIso, safeDays],
         }
     }
     return {
         sql: `AND julianday('now') - julianday(${col}) > ?`,
-        params: [days],
+        params: [safeDays],
     }
 }
 
@@ -178,6 +193,24 @@ function buildPruneQuery(
     const scopeSql = hasSeedCte
         ? ''
         : `${scopedWorkspace !== undefined ? ' AND e.workspace_id = ?' : ''}${scopedProject !== undefined ? ' AND e.project_number = ?' : ''}`
+    // [INVARIANT] When scopedPeerWorkspace excludes foreign-workspace peers from `rel_stats` to keep
+    // single-workspace importance ranking tenant-isolated, two separate covering-index NOT EXISTS probes
+    // (idx_relationships_from_to_type and idx_relationships_to_from_type, zero OR) still protect entries
+    // participating in live cross-workspace bridges from being soft-deleted by workspace-scoped auto-prune.
+    const crossWsLinkGuardSql =
+        scopedWorkspace !== undefined
+            ? `
+                  AND NOT EXISTS (
+                      SELECT 1 FROM relationships r_out
+                      CROSS JOIN memory_journal p_out ON p_out.id = r_out.to_entry_id
+                      WHERE r_out.from_entry_id = e.id AND r_out.from_entry_id != r_out.to_entry_id AND p_out.deleted_at IS NULL
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM relationships r_in
+                      CROSS JOIN memory_journal p_in ON p_in.id = r_in.from_entry_id
+                      WHERE r_in.to_entry_id = e.id AND r_in.from_entry_id != r_in.to_entry_id AND p_in.deleted_at IS NULL
+                  )`
+            : ''
     const sql = `
             SELECT id, importance_score
             FROM (
@@ -185,11 +218,12 @@ function buildPruneQuery(
                 ${fromClause}
                 LEFT JOIN rel_stats rs ON e.id = rs.entry_id
                 LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
+                LEFT JOIN entry_feedback ef ON e.id = ef.entry_id
                 WHERE ${baseWhere}
                   ${age.sql}
                   AND e.significance_type IS NULL
                   AND COALESCE(e.impact_score, 0.0) < 0.5
-                  AND COALESCE(rs.rel_count, 0) = 0
+                  AND COALESCE(rs.rel_count, 0) = 0${crossWsLinkGuardSql}
                   ${tagExclusion}${scopeSql}
             )
             WHERE importance_score < ?
@@ -220,6 +254,8 @@ function buildArchiveQuery(
     const scopeSql = hasSeedCte
         ? ''
         : `${scopedWorkspace !== undefined ? ' AND e.workspace_id = ?' : ''}${scopedProject !== undefined ? ' AND e.project_number = ?' : ''}`
+    // [INTENT] Archive is non-destructive (is_archived = 1 keeps entries and cross-workspace bridges readable),
+    // so unlike buildPruneQuery it omits rel_count = 0 and crossWsLinkGuardSql.
     const sql = `
             SELECT id, importance_score
             FROM (
@@ -227,6 +263,7 @@ function buildArchiveQuery(
                 ${fromClause}
                 LEFT JOIN rel_stats rs ON e.id = rs.entry_id
                 LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
+                LEFT JOIN entry_feedback ef ON e.id = ef.entry_id
                 WHERE ${baseWhere}
                 ${age.sql}
                 ${tagExclusion}${scopeSql}
@@ -245,11 +282,29 @@ function buildArchiveQuery(
 /** Build the hard-delete, prune and archive candidate SELECT statements with their params. */
 export function buildCandidateQueries(options: LifecycleOptions): CandidateQueries {
     const importanceExpr = buildImportanceSqlExpression()
-    // Intentional: an omitted workspaceId (or '*') leaves lifecycle operations database-wide;
+    // Intentional: an omitted, blank, or '*' workspaceId leaves lifecycle operations database-wide;
     // only an explicit workspace id scopes the candidates to that workspace.
     const rawWs = options.workspaceId?.trim()
     const scopedWorkspace =
         rawWs !== undefined && rawWs !== '' && rawWs !== '*' ? rawWs : undefined
+    if (
+        options.projectNumber !== undefined &&
+        (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0)
+    ) {
+        throw new ValidationError('projectNumber must be a positive safe integer')
+    }
+    if (!Number.isFinite(options.archiveOlderThanDays) || options.archiveOlderThanDays < 0) {
+        throw new ValidationError('archiveOlderThanDays must be a finite non-negative number')
+    }
+    if (!Number.isFinite(options.pruneOlderThanDays) || options.pruneOlderThanDays < 0) {
+        throw new ValidationError('pruneOlderThanDays must be a finite non-negative number')
+    }
+    if (!Number.isFinite(options.hardDeleteOlderThanDays) || options.hardDeleteOlderThanDays < 0) {
+        throw new ValidationError('hardDeleteOlderThanDays must be a finite non-negative number')
+    }
+    if (!Number.isFinite(options.importanceThreshold) || options.importanceThreshold < 0) {
+        throw new ValidationError('importanceThreshold must be a finite non-negative number')
+    }
     const scope: CandidateScope = {
         excludeTags: expandTagFilterValues(options.excludeTags ?? []),
         scopedWorkspace,

@@ -80,9 +80,17 @@ function binarySearchExact(sorted: number[], value: number): number {
 export class LatencyTracker {
     private readonly data = new Map<string, ToolLatencyData>()
     private readonly maxSamplesPerTool: number
+    private readonly maxTools: number
 
-    constructor(maxSamplesPerTool = 1000) {
+    constructor(maxSamplesPerTool = 1000, maxTools = 1000) {
+        if (!Number.isSafeInteger(maxSamplesPerTool) || maxSamplesPerTool < 1) {
+            throw new RangeError('maxSamplesPerTool must be a positive safe integer')
+        }
+        if (!Number.isSafeInteger(maxTools) || maxTools < 1) {
+            throw new RangeError('maxTools must be a positive safe integer')
+        }
         this.maxSamplesPerTool = maxSamplesPerTool
+        this.maxTools = maxTools
     }
 
     private replaceInSortedWindow(sorted: number[], oldest: number, durationMs: number): boolean {
@@ -109,13 +117,18 @@ export class LatencyTracker {
      * Record a latency sample for a tool.
      */
     record(toolName: string, durationMs: number): void {
+        if (!Number.isFinite(durationMs) || durationMs < 0) return
         let entry = this.data.get(toolName)
         if (!entry) {
-            entry = { sorted: [], insertionOrder: [], head: 0 }
-            this.data.set(toolName, entry)
+            const key = this.data.size >= this.maxTools ? 'other' : toolName
+            entry = this.data.get(key)
+            if (!entry) {
+                entry = { sorted: [], insertionOrder: [], head: 0 }
+                this.data.set(key, entry)
+            }
         }
 
-        // Evict oldest sample in O(1) via ring buffer if window exceeded
+        // Evict oldest sample from ring buffer in O(1); sorted-window shift below is O(n).
         if (entry.sorted.length >= this.maxSamplesPerTool) {
             const oldest = entry.insertionOrder[entry.head]
             entry.insertionOrder[entry.head] = durationMs

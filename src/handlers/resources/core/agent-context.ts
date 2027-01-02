@@ -4,7 +4,9 @@ import { isFilterEffectivelyReadOnly } from '../../../filtering/tool-filter.js'
 import { logger } from '../../../utils/logger.js'
 import { filterRegistryForNetworkTransport } from '../../../utils/project-registry-guards.js'
 import {
+    isEffectiveNetworkTransport,
     loadProjectRegistryFromConfig,
+    sanitizeScopeConfigForNetwork,
     setActiveSessionProject,
 } from '../../../utils/workspace-resolver.js'
 import {
@@ -46,6 +48,43 @@ function formatYamlIdentifier(value: string): string {
     return YAML_RESERVED_SCALAR_RE.test(value) ? JSON.stringify(value) : value
 }
 
+const AGENT_CONTEXT_URI_RE = /^memory:\/\/(?:journal\/)?(?:agent-context|agent-id)(?:\/([\s\S]+))?$/
+
+function parseValidatedAgentContextRepo(uri: string): string | undefined {
+    const match = AGENT_CONTEXT_URI_RE.exec(getBaseUri(uri))
+    if (match === null) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Invalid repository name in memory://agent-context/{+repo}.'
+        )
+    }
+    const rawRepo = match[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (rawRepo !== undefined && rawRepo.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters for memory://agent-context/{+repo}.'
+        )
+    }
+    const trimmedRepo = rawRepo?.trim()
+    if (trimmedRepo === '*') {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            "Wildcard '*' is not supported for memory://agent-context/{+repo}. Specify a concrete repository name."
+        )
+    }
+    if (
+        rawRepo !== undefined &&
+        (isForbiddenProjectKey(rawRepo) || hasInvalidRepoPathSegments(rawRepo))
+    ) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Invalid repository name in memory://agent-context/{+repo}.'
+        )
+    }
+    return rawRepo
+}
+
+// [SIDE-EFFECT] Mutates server-global active session state via setActiveSessionProject when pinSession is true.
 function formatDefaultAgentContext(
     uri: string,
     context: ResourceContext,
@@ -76,7 +115,8 @@ function formatDefaultAgentContext(
 function resolveExplicitTarget(
     rawRepo: string,
     config: ResourceContext['briefingConfig'],
-    registry: ReturnType<typeof loadProjectRegistryFromConfig>
+    registry: ReturnType<typeof loadProjectRegistryFromConfig>,
+    isRestrictedNetworkProjectSlug?: ResourceContext['isRestrictedNetworkProjectSlug']
 ): { workspaceId?: string | undefined; projectNumber?: number | undefined; unresolvedRepo?: string | undefined } {
     const trimmed = rawRepo.trim()
     if (
@@ -108,6 +148,12 @@ function resolveExplicitTarget(
                 : undefined) ??
             resolveOwnedDefaultProjectNumber(config, matched, registry)
         return { workspaceId: matched, projectNumber }
+    }
+    if (
+        isRestrictedNetworkProjectSlug?.(trimmed) === true ||
+        (numericRepo !== undefined && isRestrictedNetworkProjectSlug?.(String(numericRepo)) === true)
+    ) {
+        return { unresolvedRepo: trimmed }
     }
     const rawConfiguredWs = config?.defaultWorkspaceId
     const configuredDefaultWs = rawConfiguredWs?.trim()
@@ -162,9 +208,48 @@ function formatUnresolvedAgentContext(
 
 const ALLOWED_AGENT_CONTEXT_QUERY_KEYS = new Set(['pin_session', 'session_id'])
 
+// [SIDE-EFFECT] Mutates server-global active session state via setActiveSessionProject when rawRepo is set and pinSession is true.
+function resolveAgentContextScope(
+    rawRepo: string | undefined,
+    config: ResourceContext['briefingConfig'],
+    fallbackRegistry: NonNullable<ResourceContext['briefingConfig']>['projectRegistry'],
+    isNetwork: boolean,
+    pinSession: boolean,
+    context: ResourceContext
+): { workspaceId: string; projectNumber: number | undefined } | { unresolvedRepo: string } {
+    if (rawRepo !== undefined) {
+        const target = resolveExplicitTarget(
+            rawRepo,
+            config,
+            fallbackRegistry,
+            isNetwork ? context?.isRestrictedNetworkProjectSlug : undefined
+        )
+        if (target.unresolvedRepo !== undefined) {
+            return { unresolvedRepo: target.unresolvedRepo }
+        }
+        const workspaceId = target.workspaceId ?? 'default'
+        const projectNumber = target.projectNumber
+        if (pinSession) {
+            setActiveSessionProject(
+                workspaceId,
+                projectNumber !== undefined && projectNumber > 0 ? projectNumber : null,
+                context?.runtime
+            )
+        }
+        return { workspaceId, projectNumber }
+    }
+    // [INVARIANT] Bare memory://agent-context uses resourceWorkspace (session/config before CWD).
+    const scopeCtx = {
+        ...(config !== undefined ? { briefingConfig: config } : {}),
+        ...(context?.runtime !== undefined ? { runtime: context.runtime } : {}),
+    }
+    const workspaceId = resourceWorkspace(scopeCtx)
+    return { workspaceId, projectNumber: resourceProjectNumber(scopeCtx, workspaceId) }
+}
+
 function handleAgentContextResource(uri: string, context: ResourceContext): ResourceResult {
-    const config = context?.briefingConfig
-    const isNetwork = context?.runtime?.networkTransport === true
+    const config = sanitizeScopeConfigForNetwork(context?.briefingConfig, context?.runtime)
+    const isNetwork = isEffectiveNetworkTransport(context?.runtime)
     const fallbackRegistry = filterRegistryForNetworkTransport(
         config?.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
         isNetwork,
@@ -176,19 +261,15 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
         'memory://agent-context'
     )
 
-    const match = /^memory:\/\/(?:agent-context|agent-id)(?:\/(.+))?$/.exec(getBaseUri(uri))
-    const rawRepo = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
-    if (rawRepo !== undefined && rawRepo.length > 255) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            'Repository name exceeds maximum length of 255 characters for memory://agent-context/{+repo}.'
-        )
-    }
+    const rawRepo = parseValidatedAgentContextRepo(uri)
     const trimmedRepo = rawRepo?.trim()
     if (
         trimmedRepo?.toLowerCase() === 'default' &&
         exactRegistryKey(trimmedRepo, fallbackRegistry) === undefined
     ) {
+        if (isNetwork && context?.isRestrictedNetworkProjectSlug?.(trimmedRepo) === true) {
+            return formatUnresolvedAgentContext(trimmedRepo, context, uri)
+        }
         return formatDefaultAgentContext(
             uri,
             context,
@@ -199,36 +280,18 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
         )
     }
 
-    let workspaceId: string
-    let projectNumber: number | undefined
-    if (rawRepo !== undefined) {
-        const target = resolveExplicitTarget(rawRepo, config, fallbackRegistry)
-        if (target.unresolvedRepo !== undefined) {
-            return formatUnresolvedAgentContext(target.unresolvedRepo, context, uri)
-        }
-        workspaceId = target.workspaceId ?? 'default'
-        projectNumber = target.projectNumber
-        if (pinSession) {
-            setActiveSessionProject(
-                workspaceId,
-                projectNumber !== undefined && projectNumber > 0 ? projectNumber : null,
-                context?.runtime
-            )
-        }
-    } else {
-        // [INVARIANT] Bare memory://agent-context uses resourceWorkspace (session/config before CWD).
-        workspaceId = resourceWorkspace({
-            ...(config !== undefined ? { briefingConfig: config } : {}),
-            ...(context?.runtime !== undefined ? { runtime: context.runtime } : {}),
-        })
-        projectNumber = resourceProjectNumber(
-            {
-                ...(config !== undefined ? { briefingConfig: config } : {}),
-                ...(context?.runtime !== undefined ? { runtime: context.runtime } : {}),
-            },
-            workspaceId
-        )
+    const resolved = resolveAgentContextScope(
+        rawRepo,
+        config,
+        fallbackRegistry,
+        isNetwork,
+        pinSession,
+        context
+    )
+    if ('unresolvedRepo' in resolved) {
+        return formatUnresolvedAgentContext(resolved.unresolvedRepo, context, uri)
     }
+    const { workspaceId, projectNumber } = resolved
 
     const safeWorkspace = sanitizeDisplayIdentifier(workspaceId, 255)
     const yamlWorkspace = formatYamlIdentifier(safeWorkspace)
@@ -245,7 +308,7 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
 
 /** Maximum session entries listed by `?session_id=`. */
 const SESSION_ENTRY_LIMIT = 10
-/** Maximum byte/character length accepted for `?session_id=` before querying SQLite (matches 255-char schema contract). */
+/** Maximum UTF-16 character length (`rawParam.length`) accepted for `?session_id=` before querying SQLite (matches 255-char schema contract). */
 const MAX_SESSION_ID_LENGTH = 255
 // eslint-disable-next-line no-control-regex -- explicit C0/C1 + line/paragraph separator validation on untrusted query param
 const SESSION_ID_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/

@@ -1,28 +1,8 @@
 /**
  * Team Tool Group - 40 tools
  *
- * Barrel re-export composing all team tool sub-modules.
- *
- * Tools:
- *   Core:          team_create_entry, team_get_entry_by_id, team_get_recent, team_list_tags
- *   Search:        team_search, team_search_by_date_range, team_list_deleted_entries
- *   Admin:         team_update_entry, team_delete_entry, team_restore_entry,
- *                  team_batch_create_entries, team_batch_update_entries, team_batch_delete_entries,
- *                  team_merge_tags
- *   Analytics:     team_get_statistics, team_get_cross_project_insights, team_get_collaboration_matrix
- *   Relationships: team_link_entries, team_unlink_entries, team_visualize_relationships
- *   Export:        team_export_entries
- *   IO:            team_export_markdown, team_import_markdown, team_import_external
- *   Backup:        team_backup, team_list_backups
- *   Vector:        team_semantic_search, team_get_vector_index_stats,
- *                  team_rebuild_vector_index, team_add_to_vector_index
- *   Members:       team_add_member, team_remove_member, team_update_member_role,
- *                  team_list_members, team_get_member
- *   Aliases:       team_add_author_alias, team_remove_author_alias, team_list_author_aliases,
- *                  team_resolve_author, team_consolidate_authors
- *
- * Requires TEAM_DB_PATH to be configured. All tools return structured
- * errors when the team database is not available.
+ * Barrel re-export composing all team tool sub-modules (each sub-module owns its tool list).
+ * Requires TEAM_DB_PATH to be configured; tools return structured errors when unavailable.
  */
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'

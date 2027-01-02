@@ -115,6 +115,18 @@ describe('getIoTools', () => {
         expect(context.db.getRecentEntries).toHaveBeenCalledWith(10, undefined, undefined, undefined, undefined, 'default')
     })
 
+    it('should accept wildcard workspace_id on read-only export_entries', async () => {
+        const context = createMockContext()
+        const tools = getIoTools(context as never)
+        const handler = tools[0]!.handler
+
+        const result = (await handler({ workspace_id: '*' })) as Record<string, unknown>
+
+        expect(result['format']).toBe('json')
+        expect(result['entries']).toHaveLength(3)
+        expect(context.db.getRecentEntries).toHaveBeenCalledWith(100, undefined, undefined, undefined, undefined, '*')
+    })
+
     // ========================================================================
     // Markdown format
     // ========================================================================

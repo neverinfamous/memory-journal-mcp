@@ -1,36 +1,57 @@
 /**
- * [INTENT] File/directory prefix coverage, domain-specific touch matchers, and weight helpers
- * for audit-driven trust scoring.
+ * [INTENT] Audit-profile & `queryPaths` target-file resolution, domain-specific touch matchers,
+ * freshness/outcome weight helpers, per-file supplementary-slot scoring, and `audit-trust-critical-helpers.ts` re-exports.
  */
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
-import type { AncestryCommitRecord, GitAncestrySnapshot } from './audit-trust-git.js'
+import type { GitAncestrySnapshot } from './audit-trust-git.js'
 import {
-    BIG_FOUR_CORE_AUDIT_SET,
-    DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE,
-} from './audit-trust-schemas.js'
-import {
-    resolveCommitIndex,
-    type AncestryIndex,
-    type CoreKindStatsAccumulator,
-    type PrecomputedSuppScore,
-} from './audit-trust-summary.js'
+    matchDirectoryPrefixes,
+    resolveAuditWeightAllocation,
+    resolveEffectiveAuditProfile,
+    type AuditWeightAllocation,
+} from './audit-trust-paths.js'
+import { DOMAIN_PATH_MATCHERS } from './audit-trust-builtin-matchers.js'
+import type { PrecomputedSuppScore } from './audit-trust-summary.js'
 import {
     matchesScopePaths,
     scopePathsHasWildcard,
     walkInvertedFileTouches,
+    type AncestryIndex,
+    type CoreKindStatsAccumulator,
 } from './audit-trust-ancestry-index.js'
+import {
+    createEmptyKindStats,
+    findActiveCriticalCandidateForFile,
+    getRunTree,
+    hasActiveCriticalInCandidates,
+    isCriticalRunSuperseded,
+    lookupRunIdx,
+    recordKindStatMatch,
+    runClearsCriticalForFile,
+    runCoversCriticalTargetForFile,
+    runCoversFilePath,
+    scopePathCoversFile,
+    selectDbOnlyDisplayRun,
+    walkTrackedPathAndTouches,
+} from './audit-trust-critical-helpers.js'
 
-export function resolveEffectiveAuditProfile(configured?: readonly string[]): string[] {
-    const filtered: string[] = []
-    const seen = new Set<string>()
-    for (const slug of configured ?? []) {
-        if (!BIG_FOUR_CORE_AUDIT_SET.has(slug) && !seen.has(slug)) {
-            seen.add(slug)
-            filtered.push(slug)
-        }
-    }
-    return filtered.length > 0 ? filtered : [...DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE]
+export {
+    createEmptyKindStats,
+    findActiveCriticalCandidateForFile,
+    getRunTree,
+    hasActiveCriticalInCandidates,
+    isCriticalRunSuperseded,
+    lookupRunIdx,
+    recordKindStatMatch,
+    runClearsCriticalForFile,
+    runCoversCriticalTargetForFile,
+    runCoversFilePath,
+    scopePathCoversFile,
+    selectDbOnlyDisplayRun,
+    walkTrackedPathAndTouches,
 }
+
+export { resolveEffectiveAuditProfile }
 
 export function freshnessFromSemanticCommits(commitsSince: number): number {
     if (commitsSince <= 0) return 1.0
@@ -57,24 +78,24 @@ export function computeOutcomeWeight(run: Pick<AuditRunRecord, 'outcome' | 'pass
     return { outcomeWeight: 0, criticalBlocker: false }
 }
 
-export function groupRunsByKind(runs: readonly AuditRunRecord[]): Map<string, AuditRunRecord[]> {
+export function groupRunsByKind(
+    runs: readonly AuditRunRecord[]
+): Map<string, readonly AuditRunRecord[]> {
     const byKind = new Map<string, AuditRunRecord[]>()
     for (const r of runs) {
         const list = byKind.get(r.auditKind)
         if (list !== undefined) list.push(r)
         else byKind.set(r.auditKind, [r])
     }
+    // [INVARIANT] Downstream `WeakMap` memoization (`CRITICAL_STATE_CACHE` in `audit-trust-critical-helpers.ts`) gates caching on `Object.isFrozen(candidates)`.
+    for (const list of byKind.values()) {
+        Object.freeze(list)
+    }
     return byKind
 }
 
-export function scopePathCoversFile(scopePath: string, filePath: string): boolean {
-    return scopePath === '*' || filePath === scopePath || filePath.startsWith(`${scopePath}/`)
-}
-
-export function runCoversFilePath(run: Pick<AuditRunRecord, 'scopePaths'>, filePath: string): boolean {
-    return matchesScopePaths(run.scopePaths, filePath)
-}
-
+// [INVARIANT] Matches exact `headTreeFiles` entries and directory prefixes against `snapshot.headTreeFiles`;
+// unmatched `queryPaths` absent from `HEAD` are retained literally by `matchDirectoryPrefixes` so paths absent from `HEAD` still evaluate against ancestry runs.
 export function resolveTargetFiles(
     snapshot: GitAncestrySnapshot,
     queryPaths?: readonly string[]
@@ -93,86 +114,13 @@ export function resolveTargetFiles(
             prefixSet.add(qp)
         }
     }
-    if (prefixSet.size === 1) {
-        const [single] = prefixSet
-        if (single !== undefined) {
-            const dirPrefix = `${single}/`
-            let hit = false
-            for (const tf of snapshot.headTreeFiles) {
-                if (tf.startsWith(dirPrefix)) {
-                    matched.add(tf)
-                    hit = true
-                }
-            }
-            if (!hit) matched.add(single)
-        }
-    } else if (prefixSet.size > 1) {
-        const hitPrefixes = new Set<string>()
-        for (const tf of snapshot.headTreeFiles) {
-            let idx = tf.indexOf('/')
-            while (idx !== -1) {
-                const seg = tf.slice(0, idx)
-                if (prefixSet.has(seg)) {
-                    matched.add(tf)
-                    hitPrefixes.add(seg)
-                }
-                idx = tf.indexOf('/', idx + 1)
-            }
-        }
-        for (const qp of prefixSet) {
-            if (!hitPrefixes.has(qp)) matched.add(qp)
-        }
+    if (prefixSet.size > 0) {
+        matchDirectoryPrefixes(snapshot.headTreeFiles, prefixSet, matched)
     }
     return Array.from(matched).sort()
 }
 
-const DOMAIN_PATH_MATCHERS: Record<string, (p: string) => boolean> = {
-    'doc-audit': (p) =>
-        p.endsWith('.md') ||
-        p.startsWith('docs/') ||
-        p.startsWith('skills/') ||
-        p.startsWith('examples/') ||
-        p.startsWith('src/constants/instructions/') ||
-        p === 'LICENSE' ||
-        p === 'NOTICE.md',
-    'briefing-audit': (p) =>
-        p.startsWith('src/handlers/resources/core/briefing/') ||
-        p === 'src/handlers/resources/briefing-config.ts' ||
-        p === 'src/handlers/resources/fencing-helpers.ts' ||
-        p === 'src/handlers/resources/shared.ts' ||
-        p === 'src/handlers/resources/uri-and-fencing.ts' ||
-        p === 'src/handlers/resources/core/agent-context.ts' ||
-        p === 'src/handlers/resources/graph.ts' ||
-        p === 'src/handlers/resources/graph-neighborhood.ts' ||
-        p.startsWith('src/database/sqlite-adapter/graph-pivots') ||
-        p === 'src/database/sqlite-adapter/audit-runs.ts' ||
-        p.startsWith('src/cli/commands/audit-trust') ||
-        p === 'src/handlers/prompts/load-briefing.ts' ||
-        p.startsWith('src/utils/config-manager') ||
-        p.startsWith('src/handlers/tools/admin/update_configuration') ||
-        p === 'src/handlers/tools/admin/update-configuration-preprocess.ts' ||
-        p.startsWith('src/handlers/tools/audit-trust'),
-    'repo-map-audit': (p) =>
-        p.startsWith('src/handlers/resources/repo-map/') ||
-        p === 'src/database/sqlite-adapter/repo-map-anchors.ts' ||
-        p.startsWith('src/cli/commands/admin-repo-map'),
-    'prompt-resource-audit': (p) =>
-        p.startsWith('src/handlers/prompts/') ||
-        p.startsWith('src/handlers/resources/') ||
-        p.startsWith('src/constants/instructions/') ||
-        p.startsWith('skills/'),
-    'dynamic-audit': (p) =>
-        p.startsWith('src/handlers/tools/') ||
-        p.startsWith('src/codemode/') ||
-        p.startsWith('src/filtering/') ||
-        p.startsWith('test-server/'),
-    'observability-audit': (p) =>
-        p.startsWith('src/observability/') ||
-        p.startsWith('src/utils/logger') ||
-        p.startsWith('src/handlers/resources/core/health'),
-    'cli-audit': (p) => p === 'src/cli.ts' || p.startsWith('src/cli/'),
-}
-
+// [INVARIANT] `'doc-audit'` evaluates even on `nonSemanticCommit` (`docs`/`chore(docs)` commits) while still honoring `customMatchers['doc-audit']` first.
 export function isDomainRelevantTouch(
     auditKind: string,
     scopePaths: readonly string[],
@@ -197,258 +145,22 @@ export function isDomainRelevantTouch(
     return matchesScopePaths(scopePaths, filePath)
 }
 
-export function lookupRunIdx(
-    snapshot: GitAncestrySnapshot,
-    runSha: string,
-    index?: AncestryIndex
-): number {
-    if (index !== undefined) {
-        return resolveCommitIndex(index.commitIdxBySha, index.shortShaIdxCache, snapshot.commits, runSha)
-    }
-    const lower = runSha.toLowerCase()
-    return snapshot.commits.findIndex((c) =>
-        lower.length === 40 ? c.sha === lower : c.sha.startsWith(lower)
-    )
-}
-
-function traceCommitTouchForFile(
-    commit: AncestryCommitRecord,
-    trackedPath: string,
-    fileMap: ReadonlyMap<string, string | undefined> | undefined
-): { touched: boolean; oldFile: string | undefined } {
-    if (fileMap !== undefined) {
-        return fileMap.has(trackedPath)
-            ? { touched: true, oldFile: fileMap.get(trackedPath) }
-            : { touched: false, oldFile: undefined }
-    }
-    const hit = commit.files.find((f) => f.file === trackedPath)
-    return hit !== undefined ? { touched: true, oldFile: hit.oldFile } : { touched: false, oldFile: undefined }
-}
-
-export function getRunTree(
-    snapshot: GitAncestrySnapshot,
-    run: AuditRunRecord,
-    runIdx: number
-): ReadonlySet<string> | undefined {
-    return (
-        snapshot.treeBySha.get(snapshot.commits[runIdx]?.sha ?? run.headSha.toLowerCase()) ??
-        snapshot.treeBySha.get(run.headSha.toLowerCase())
-    )
-}
-
-export function walkTrackedPathAndTouches(
-    filePath: string,
-    runIdx: number,
-    snapshot: GitAncestrySnapshot,
-    pendingModifiedSet: ReadonlySet<string>,
-    index?: AncestryIndex
-): { trackedPath: string; semanticTouches: number; truncated: boolean } {
-    let trackedPath = filePath
-    let semanticTouches = pendingModifiedSet.has(filePath) && !filePath.endsWith('.md') ? 1 : 0
-    if (index !== undefined && !index.touchedFiles.has(filePath)) {
-        return { trackedPath, semanticTouches, truncated: false }
-    }
-    if (index !== undefined && index.earliestTruncatedIdx >= runIdx) {
-        const walked = walkInvertedFileTouches(filePath, runIdx, index, semanticTouches)
-        return { trackedPath: walked.trackedPath, semanticTouches: walked.semanticTouches, truncated: false }
-    }
-    for (let i = 0; i < runIdx; i++) {
-        const commit = snapshot.commits[i]
-        if (commit === undefined) continue
-        if (commit.isFilesTruncated) {
-            return { trackedPath, semanticTouches, truncated: true }
-        }
-        const touch = traceCommitTouchForFile(commit, trackedPath, index?.commitFileMaps[i])
-        if (!touch.touched) continue
-        if (!commit.nonSemantic && !trackedPath.endsWith('.md')) semanticTouches++
-        if (touch.oldFile !== undefined && touch.oldFile !== '') trackedPath = touch.oldFile
-    }
-    return { trackedPath, semanticTouches, truncated: false }
-}
-
-/**
- * Symmetric path-coverage predicate for both `openCounts.critical === 0` clearing runs and
- * `openCounts.critical > 0` blocking runs: walks `filePath` back to `runIdx` when untruncated
- * ancestry is available so renames into/out of `run.scopePaths` evaluate against the file's
- * path at `run.headSha` (while brand-new files keep `walked.trackedPath === filePath`).
- */
-export function runCoversCriticalTargetForFile(
-    run: AuditRunRecord,
-    filePath: string,
-    snapshot: GitAncestrySnapshot,
-    pendingModifiedSet: ReadonlySet<string>,
-    index?: AncestryIndex
-): boolean {
-    if (scopePathsHasWildcard(run.scopePaths)) return true
-    const runIdx = lookupRunIdx(snapshot, run.headSha, index)
-    if (runIdx < 0) return runCoversFilePath(run, filePath)
-    const preTruncated = index !== undefined && index.earliestTruncatedIdx < runIdx
-    if (preTruncated) return runCoversFilePath(run, filePath)
-    const walked = walkTrackedPathAndTouches(filePath, runIdx, snapshot, pendingModifiedSet, index)
-    return walked.truncated
-        ? runCoversFilePath(run, filePath)
-        : runCoversFilePath(run, walked.trackedPath)
-}
-
-/**
- * True when a `critical === 0` run covers `filePath` (via historical rename walkback),
- * superseding older `openCounts.critical > 0` runs on that path.
- */
-export function runClearsCriticalForFile(
-    run: AuditRunRecord,
-    filePath: string,
-    snapshot: GitAncestrySnapshot,
-    pendingModifiedSet: ReadonlySet<string>,
-    index?: AncestryIndex
-): boolean {
-    return (
-        run.openCounts.critical === 0 &&
-        runCoversCriticalTargetForFile(run, filePath, snapshot, pendingModifiedSet, index)
-    )
-}
-
-function doesGitRunClearCriticalCandidate(
-    cj: number,
-    clearIdx: number,
-    ci: number,
-    critIdx: number
-): boolean {
-    if (clearIdx >= 0 && critIdx >= 0) return clearIdx < critIdx || (clearIdx === critIdx && cj < ci)
-    if (clearIdx >= 0) return cj < ci
-    return critIdx < 0 && cj < ci
-}
-
-/**
- * Find the highest-priority active (un-superseded) `openCounts.critical > 0` candidate covering
- * `filePath`, honoring Git ancestry so non-ancestor (`clearIdx < 0`) or backfilled older-ancestor
- * (`clearIdx > critIdx >= 0`) clean runs never clear or shadow an active on-branch critical blocker.
- */
-export function findActiveCriticalCandidateForFile(
-    candidates: readonly AuditRunRecord[],
-    filePath: string,
-    snapshot: GitAncestrySnapshot,
-    pendingModifiedSet: ReadonlySet<string>,
-    index?: AncestryIndex
-): { ci: number; run: AuditRunRecord } | undefined {
-    if (!candidates.some((r) => r.openCounts.critical > 0)) return undefined
-    for (let ci = 0; ci < candidates.length; ci++) {
-        const critRun = candidates[ci]
-        if (critRun === undefined || critRun.openCounts.critical <= 0) continue
-        if (!runCoversCriticalTargetForFile(critRun, filePath, snapshot, pendingModifiedSet, index)) continue
-        const critIdx = lookupRunIdx(snapshot, critRun.headSha, index)
-        const cleared = candidates.some((cand, cj) => {
-            if (cand.openCounts.critical > 0) return false
-            const clearIdx = lookupRunIdx(snapshot, cand.headSha, index)
-            return (
-                doesGitRunClearCriticalCandidate(cj, clearIdx, ci, critIdx) &&
-                runClearsCriticalForFile(cand, filePath, snapshot, pendingModifiedSet, index)
-            )
-        })
-        if (!cleared) return { ci, run: critRun }
-    }
-    return undefined
-}
-
-/** True when every scope prefix of `critRun` is covered by at least one newer `critical === 0` run. */
-export function isCriticalRunSuperseded(
-    critRun: Pick<AuditRunRecord, 'scopePaths'>,
-    newerClearRuns: readonly Pick<AuditRunRecord, 'scopePaths'>[]
-): boolean {
-    if (newerClearRuns.length === 0) return false
-    if (newerClearRuns.some((nr) => scopePathsHasWildcard(nr.scopePaths))) return true
-    if (scopePathsHasWildcard(critRun.scopePaths)) return false
-    return critRun.scopePaths.every((sp) =>
-        newerClearRuns.some((nr) => matchesScopePaths(nr.scopePaths, sp))
-    )
-}
-
-/** Pick the display run and active critical-blocker flag for `db_only` or empty-tree Git mode. */
-export function selectDbOnlyDisplayRun(
-    candidates: readonly AuditRunRecord[],
-    snapshot?: GitAncestrySnapshot,
-    index?: AncestryIndex
-): { run: AuditRunRecord | undefined; activeCrit: boolean } {
-    for (let ci = 0; ci < candidates.length; ci++) {
-        const critRun = candidates[ci]
-        if (critRun === undefined || critRun.openCounts.critical <= 0) continue
-        const critIdx = snapshot !== undefined ? lookupRunIdx(snapshot, critRun.headSha, index) : -1
-        const qualifyingClears = candidates.filter((cand, cj) => {
-            if (cand.openCounts.critical > 0) return false
-            const clearIdx = snapshot !== undefined ? lookupRunIdx(snapshot, cand.headSha, index) : -1
-            return doesGitRunClearCriticalCandidate(cj, clearIdx, ci, critIdx)
-        })
-        if (!isCriticalRunSuperseded(critRun, qualifyingClears)) return { run: critRun, activeCrit: true }
-    }
-    const ancestorClean =
-        snapshot !== undefined
-            ? candidates.find((r) => r.openCounts.critical === 0 && lookupRunIdx(snapshot, r.headSha, index) >= 0)
-            : undefined
-    return { run: ancestorClean ?? candidates[0], activeCrit: false }
-}
-
-/** True when `candidates` contains an un-superseded `openCounts.critical > 0` run (ancestry-aware when `snapshot` is supplied). */
-export function hasActiveCriticalInCandidates(
-    candidates: readonly AuditRunRecord[],
-    snapshot?: GitAncestrySnapshot,
-    index?: AncestryIndex
-): boolean {
-    return selectDbOnlyDisplayRun(candidates, snapshot, index).activeCrit
-}
-
 export function fileExistedAtCoveringRun(
     filePath: string,
     run: AuditRunRecord,
     snapshot: GitAncestrySnapshot,
-    index: AncestryIndex
+    index: AncestryIndex,
+    precomputedRunIdx?: number,
+    precomputedRunTree?: ReadonlySet<string>
 ): boolean {
-    const runIdx = lookupRunIdx(snapshot, run.headSha, index)
+    const runIdx = precomputedRunIdx ?? lookupRunIdx(snapshot, run.headSha, index)
     if (runIdx < 0 || index.earliestTruncatedIdx < runIdx) return false
     const tracked = index.renamedFiles.has(filePath)
         ? walkInvertedFileTouches(filePath, runIdx, index).trackedPath
         : filePath
     if (!runCoversFilePath(run, tracked)) return false
-    return getRunTree(snapshot, run, runIdx)?.has(tracked) === true
-}
-
-export function createEmptyKindStats(): CoreKindStatsAccumulator {
-    return {
-        sumFreshness: 0,
-        sumEarned: 0,
-        maxCommits: 0,
-        crit: false,
-        matchedFiles: 0,
-        primaryCandIdx: Number.POSITIVE_INFINITY,
-        primaryRun: undefined,
-        primaryCritCandIdx: Number.POSITIVE_INFINITY,
-        primaryCritRun: undefined,
-    }
-}
-
-export function recordKindStatMatch(
-    stats: CoreKindStatsAccumulator | undefined,
-    ci: number,
-    run: AuditRunRecord,
-    freshness: number,
-    earned: number,
-    commitsSince: number,
-    isCrit: boolean
-): void {
-    if (stats === undefined) return
-    if (isCrit) {
-        stats.crit = true
-        if (ci < stats.primaryCritCandIdx) {
-            stats.primaryCritCandIdx = ci
-            stats.primaryCritRun = run
-        }
-    }
-    stats.matchedFiles++
-    if (ci < stats.primaryCandIdx) {
-        stats.primaryCandIdx = ci
-        stats.primaryRun = run
-    }
-    stats.sumFreshness += freshness
-    stats.sumEarned += earned
-    if (commitsSince > stats.maxCommits) stats.maxCommits = commitsSince
+    const tree = precomputedRunIdx !== undefined ? precomputedRunTree : getRunTree(snapshot, run, runIdx)
+    return tree?.has(tracked) === true
 }
 
 export function scoreSuppSlotsForFile(
@@ -463,6 +175,7 @@ export function scoreSuppSlotsForFile(
     let critical = false
     let matchedCoveringRun = false
     for (const s of suppScores) {
+        if (s.runs.length === 0) continue
         const stats = suppStats.get(s.slug)
         const activeCrit = findActiveCriticalCandidateForFile(
             s.runs,
@@ -479,7 +192,18 @@ export function scoreSuppSlotsForFile(
         for (let ci = 0; ci < s.candidates.length; ci++) {
             const cand = s.candidates[ci]
             if (cand === undefined || cand.run.openCounts.critical > 0) continue
-            if (!fileExistedAtCoveringRun(filePath, cand.run, snapshot, index)) continue
+            if (
+                !fileExistedAtCoveringRun(
+                    filePath,
+                    cand.run,
+                    snapshot,
+                    index,
+                    cand.runIdx,
+                    cand.runTree
+                )
+            ) {
+                continue
+            }
             matchedCoveringRun = true
             suppEarned += cand.earned
             recordKindStatMatch(stats, ci, cand.run, cand.freshness, cand.earned, cand.commitsSince, false)
@@ -487,4 +211,169 @@ export function scoreSuppSlotsForFile(
         }
     }
     return { suppEarned, critical, matchedCoveringRun }
+}
+
+const WILDCARD_SCOPE_SENTINEL: readonly string[] = ['*']
+
+function commitHasDomainTouch(
+    slug: string,
+    scopePaths: readonly string[],
+    files: readonly { file: string; oldFile?: string | undefined }[],
+    nonSemantic: boolean,
+    auditMatchers?: Readonly<Record<string, readonly string[]>>
+): boolean {
+    for (const f of files) {
+        if (
+            isDomainRelevantTouch(slug, scopePaths, f.file, nonSemantic, auditMatchers) ||
+            (f.oldFile !== undefined &&
+                isDomainRelevantTouch(slug, scopePaths, f.oldFile, nonSemantic, auditMatchers))
+        ) {
+            return true
+        }
+    }
+    return false
+}
+
+function buildWildcardSuppPrefixTouches(
+    slug: string,
+    maxRunIdx: number,
+    snapshot: GitAncestrySnapshot,
+    auditMatchers?: Readonly<Record<string, readonly string[]>>
+): { prefixTouches: Int32Array; firstTruncatedIdx: number } {
+    const prefixTouches = new Int32Array(maxRunIdx + 1)
+    let firstTruncatedIdx = Number.POSITIVE_INFINITY
+    let running = 0
+    for (let i = 0; i < maxRunIdx; i++) {
+        prefixTouches[i] = running
+        const commit = snapshot.commits[i]
+        if (commit === undefined) continue
+        if (commit.isFilesTruncated) {
+            if (firstTruncatedIdx === Number.POSITIVE_INFINITY) firstTruncatedIdx = i
+            continue
+        }
+        if (slug !== 'doc-audit' && commit.nonSemantic) continue
+        if (commitHasDomainTouch(slug, WILDCARD_SCOPE_SENTINEL, commit.files, commit.nonSemantic, auditMatchers)) {
+            running++
+        }
+    }
+    prefixTouches[maxRunIdx] = running
+    return { prefixTouches, firstTruncatedIdx }
+}
+
+function evaluateSupplementaryRun(
+    run: AuditRunRecord,
+    snapshot: GitAncestrySnapshot,
+    pendingModifiedPaths: readonly string[],
+    index?: AncestryIndex,
+    auditMatchers?: Readonly<Record<string, readonly string[]>>,
+    precomputedRunIdx?: number
+): { commitsSince: number; freshness: number; criticalBlocker: boolean } {
+    if (run.openCounts.critical > 0) return { commitsSince: 0, freshness: 0, criticalBlocker: true }
+    const runIdx = precomputedRunIdx ?? lookupRunIdx(snapshot, run.headSha, index)
+    if (runIdx < 0) return { commitsSince: 4, freshness: 0, criticalBlocker: false }
+    if (index !== undefined && index.earliestTruncatedIdx < runIdx) {
+        return { commitsSince: 4, freshness: 0, criticalBlocker: false }
+    }
+    let domainTouches = pendingModifiedPaths.some((p) =>
+        isDomainRelevantTouch(run.auditKind, run.scopePaths, p, false, auditMatchers)
+    )
+        ? 1
+        : 0
+    for (let i = 0; i < runIdx; i++) {
+        const commit = snapshot.commits[i]
+        if (commit === undefined) continue
+        if (commit.isFilesTruncated) return { commitsSince: 4, freshness: 0, criticalBlocker: false }
+        if (run.auditKind !== 'doc-audit' && commit.nonSemantic) continue
+        if (commitHasDomainTouch(run.auditKind, run.scopePaths, commit.files, commit.nonSemantic, auditMatchers)) {
+            domainTouches++
+        }
+    }
+    return {
+        commitsSince: domainTouches,
+        freshness: freshnessFromSemanticCommits(domainTouches),
+        criticalBlocker: false,
+    }
+}
+
+const EMPTY_AUDIT_RUNS: readonly AuditRunRecord[] = Object.freeze([])
+
+export function precomputeSupplementaryScores(
+    profile: readonly string[],
+    byKind: ReadonlyMap<string, readonly AuditRunRecord[]>,
+    snapshot: GitAncestrySnapshot,
+    pendingModifiedPaths: readonly string[],
+    index: AncestryIndex,
+    auditMatchers?: Readonly<Record<string, readonly string[]>>,
+    precomputedAlloc?: AuditWeightAllocation
+): PrecomputedSuppScore[] {
+    const weightAlloc = precomputedAlloc ?? resolveAuditWeightAllocation(profile)
+    return profile.map((slug) => {
+        const slugWeight = weightAlloc.weightForProfileSlug(slug)
+        const rawCandidates = byKind.get(slug) ?? EMPTY_AUDIT_RUNS
+        let maxWildcardRunIdx = 0
+        let wildcardValidCount = 0
+        const runIndices = rawCandidates.map((run) => {
+            const runIdx = lookupRunIdx(snapshot, run.headSha, index)
+            if (
+                run.openCounts.critical === 0 &&
+                runIdx > 0 &&
+                index.earliestTruncatedIdx >= runIdx &&
+                scopePathsHasWildcard(run.scopePaths)
+            ) {
+                wildcardValidCount++
+                if (runIdx > maxWildcardRunIdx) maxWildcardRunIdx = runIdx
+            }
+            return runIdx
+        })
+        const prefixData =
+            wildcardValidCount >= 2 && maxWildcardRunIdx > 0
+                ? buildWildcardSuppPrefixTouches(slug, maxWildcardRunIdx, snapshot, auditMatchers)
+                : undefined
+        const wildcardPendingTouch =
+            prefixData !== undefined
+                ? pendingModifiedPaths.some((p) =>
+                      isDomainRelevantTouch(slug, WILDCARD_SCOPE_SENTINEL, p, false, auditMatchers)
+                  )
+                    ? 1
+                    : 0
+                : 0
+        const candidates = rawCandidates.map((run, idx) => {
+            const runIdx = runIndices[idx] ?? -1
+            const runTree = runIdx >= 0 ? getRunTree(snapshot, run, runIdx) : undefined
+            const { outcomeWeight, criticalBlocker: outCrit } = computeOutcomeWeight(run)
+            let evalRes: { commitsSince: number; freshness: number; criticalBlocker: boolean }
+            if (
+                prefixData !== undefined &&
+                run.openCounts.critical === 0 &&
+                runIdx >= 0 &&
+                index.earliestTruncatedIdx >= runIdx &&
+                scopePathsHasWildcard(run.scopePaths)
+            ) {
+                if (prefixData.firstTruncatedIdx < runIdx) {
+                    evalRes = { commitsSince: 4, freshness: 0, criticalBlocker: false }
+                } else {
+                    const domainTouches = wildcardPendingTouch + (prefixData.prefixTouches[runIdx] ?? 0)
+                    evalRes = {
+                        commitsSince: domainTouches,
+                        freshness: freshnessFromSemanticCommits(domainTouches),
+                        criticalBlocker: false,
+                    }
+                }
+            } else {
+                evalRes = evaluateSupplementaryRun(run, snapshot, pendingModifiedPaths, index, auditMatchers, runIdx)
+            }
+            const crit = outCrit || evalRes.criticalBlocker
+            return {
+                run,
+                runIdx,
+                runTree,
+                outcomeWeight,
+                commitsSince: evalRes.commitsSince,
+                freshness: evalRes.freshness,
+                earned: crit ? 0 : slugWeight * outcomeWeight * evalRes.freshness,
+                criticalBlocker: crit,
+            }
+        })
+        return { slug, weight: slugWeight, runs: rawCandidates, candidates }
+    })
 }

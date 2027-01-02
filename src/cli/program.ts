@@ -12,6 +12,7 @@ export { extractCommitForwardArgs, normalizeCliArgv }
 const optionGroups = new WeakMap<Option, string>()
 const commandAiInstructions = new WeakMap<Command, string>()
 const commandActiveArgv = new WeakMap<Command, readonly string[]>()
+// [INVARIANT] Suppresses --json help envelopes during ZodError help output so validation failures never emit status: "success".
 const errorHelpInProgress = new WeakSet<Command>()
 
 interface CommandHelpJson {
@@ -141,7 +142,7 @@ function formatProgramHelp(cmd: Command, helper: Help): string {
     if (errorHelpInProgress.has(root)) {
         return formatTextHelp(cmd, helper)
     }
-    const activeArgv = commandActiveArgv.get(root) ?? process.argv
+    const activeArgv = commandActiveArgv.get(root) ?? []
     const isJsonHelp = resolveJsonHelpFlag(activeArgv, root)
     if (isJsonHelp) {
         return (
@@ -205,17 +206,13 @@ export function withValidation<T>(
         const command = rawCommand;
         const rawOptions = args.length > 1 ? args[args.length - 2] : {};
         const effectiveRawOptions = mergeGlobalJsonOption(command, rawOptions);
+        let validOptions: T;
         try {
             const schema = typeof schemaOrLoader === 'function' ? await schemaOrLoader() : schemaOrLoader;
-            const validOptions = schema.parse(effectiveRawOptions);
-            const newArgs = [...args];
-            if (newArgs.length > 1) {
-                newArgs[newArgs.length - 2] = validOptions;
-            }
-            await action(...newArgs);
+            validOptions = schema.parse(effectiveRawOptions);
         } catch (err: unknown) {
             if (err instanceof Error && err.name === 'ZodError' && 'issues' in err) {
-                const [{ ZodError }, { logAgentIssue }] = await Promise.all([
+                const [{ ZodError }, { flushAgentIssues, logAgentIssue }] = await Promise.all([
                     import('zod'),
                     import('../utils/issue-logger.js'),
                 ]);
@@ -238,6 +235,7 @@ export function withValidation<T>(
                     process.stderr.write(`  - ${path}${formatCliError(e.message)}\n`);
                 });
                 process.stderr.write('\n');
+                await flushAgentIssues();
                 let root: Command = command;
                 while (root.parent !== null) root = root.parent;
                 errorHelpInProgress.add(root);
@@ -246,10 +244,16 @@ export function withValidation<T>(
                 } finally {
                     errorHelpInProgress.delete(root);
                 }
+                return;
             } else {
                 throw err;
             }
         }
+        const newArgs = [...args];
+        if (newArgs.length > 1) {
+            newArgs[newArgs.length - 2] = validOptions;
+        }
+        await action(...newArgs);
     }
 }
 
@@ -264,7 +268,7 @@ export function createProgram(): Command {
             writeErr: (str) => process.stderr.write(str),
             outputError: (str, write) => {
                 const redacted = formatCliError(str)
-                const activeArgv = commandActiveArgv.get(program) ?? process.argv
+                const activeArgv = commandActiveArgv.get(program) ?? []
                 void import('../utils/issue-logger.js')
                     .then(({ logAgentIssue }) => {
                         logAgentIssue({
@@ -274,7 +278,10 @@ export function createProgram(): Command {
                             error: redacted.trim()
                         });
                     })
-                    .catch(() => undefined);
+                    .catch((logErr: unknown) => {
+                        const msg = logErr instanceof Error ? logErr.message : String(logErr);
+                        process.stderr.write(`[issue-logger] Failed to record CLI parsing issue: ${formatCliError(msg)}\n`);
+                    });
 
                 if (redacted.includes('unknown option')) {
                     write(`${colorizeStderrError('Error:')} 🛠️ AUTONOMOUS HEALING: CLI parsing failed. Read the error below and fix your flags immediately.\n${redacted}`)
@@ -288,11 +295,17 @@ export function createProgram(): Command {
         formatHelp: formatProgramHelp,
     })
 
+    // [INVARIANT] Track active argv per program in commandActiveArgv WeakMap (cleared in finally) so error/help formatting stays free of global mutable state.
     const origParseAsync = program.parseAsync.bind(program)
     program.parseAsync = async (argv?: readonly string[], parseOptions?: Parameters<Command['parseAsync']>[1]) => {
-        if (argv !== undefined) {
-            commandActiveArgv.set(program, argv)
-        }
+        commandActiveArgv.set(
+            program,
+            argv === undefined
+                ? process.argv
+                : parseOptions?.from === 'user'
+                  ? ['node', program.name(), ...argv]
+                  : argv
+        )
         try {
             return await origParseAsync(argv, parseOptions)
         } finally {
@@ -302,9 +315,14 @@ export function createProgram(): Command {
 
     const origParse = program.parse.bind(program)
     program.parse = (argv?: readonly string[], parseOptions?: Parameters<Command['parse']>[1]) => {
-        if (argv !== undefined) {
-            commandActiveArgv.set(program, argv)
-        }
+        commandActiveArgv.set(
+            program,
+            argv === undefined
+                ? process.argv
+                : parseOptions?.from === 'user'
+                  ? ['node', program.name(), ...argv]
+                  : argv
+        )
         try {
             return origParse(argv, parseOptions)
         } finally {

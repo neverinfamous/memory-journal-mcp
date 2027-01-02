@@ -57,7 +57,7 @@ export function resolveRequestSubject(): string | undefined {
     )
 }
 
-/** Remove all bookkeeping for a session (transport, owner, activity, subscriptions). */
+/** Remove all bookkeeping for a session (transport, owner, activity, subscriptions, session project). */
 export function forgetSession(state: McpRouteState, sid: string): void {
     state.sseTransports.delete(sid)
     state.sessionOwners.delete(sid)
@@ -213,8 +213,8 @@ function connectTransportToServer(
         })
         .catch((err: unknown) => {
             logger.error('Error connecting server to transport', { error: String(err) })
+            eventStore?.clear()
             activeServers.delete(server)
-            sseTransports.delete(sessionId)
             forgetSession(state, sessionId)
             if (!res.headersSent) {
                 res.status(500).json({

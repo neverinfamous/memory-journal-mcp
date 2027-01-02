@@ -59,6 +59,7 @@ function computeSideNextCursor<T extends { readonly timestamp?: string | undefin
                 return encodeCursor({ t: last.timestamp, id: lastId })
             }
         }
+        // [INVARIANT] When rawEntriesCount > 0 and consumedEntries is empty on page 1, emit offset 0 instead of undefined (omitted side signals store exhaustion).
         return prevCursor ?? encodeCursor({ offset: 0 })
     }
 
@@ -83,6 +84,7 @@ export function computeMergedCompoundCursor(opts: MergedCompoundCursorOptions): 
         const entryId = entry['id']
         if (entry.source === 'team' && entry.team_db === undefined && typeof entryId === 'number') {
             teamInPageIds.add(entryId)
+        // [INVARIANT] Count personal entries collapsing duplicate team rows (alsoInTeam) as consumed so nextTeamCursor advances past duplicates.
         } else if (entry.source === 'personal' && typeof entry['alsoInTeam'] === 'number') {
             collapsedTeamIds.add(entry['alsoInTeam'])
         }

@@ -1,17 +1,10 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import { logger } from '../utils/logger.js'
-import { getBaseUri } from '../handlers/resources/uri-and-fencing.js'
+import { getBaseUri, RESOURCE_URI_ALIASES } from '../handlers/resources/uri-and-fencing.js'
 
-const CANONICAL_BASE_URI_ALIASES: ReadonlyMap<string, string> = new Map([
-    ['memory://journal/recent', 'memory://recent'],
-    ['memory://entries/recent', 'memory://recent'],
-    ['memory://journal/briefing', 'memory://briefing'],
-    ['memory://journal/graph', 'memory://graph'],
-    ['memory://journal/repo-map', 'memory://repo-map'],
-    ['memory://status', 'memory://health'],
-    ['memory://server', 'memory://health'],
-    ['memory://tools', 'memory://help'],
-])
+const CANONICAL_BASE_URI_ALIASES: ReadonlyMap<string, string> = new Map(
+    Object.entries(RESOURCE_URI_ALIASES)
+)
 
 const PREFIX_FAMILY_ROOTS: readonly string[] = [
     'memory://briefing',
@@ -39,19 +32,15 @@ function findPrefixFamilyRoot(canonicalBase: string): string | undefined {
  * Manages MCP resource subscriptions globally for the server.
  * Tracks which transport sessions are subscribed to which resource URIs,
  * and maintains references to the McpServer instances to broadcast notifications.
+ * [INVARIANT] `baseUriToSubUris` and `prefixFamilyToSubUris` must stay synchronized with `subscriptions` across subscribe/unsubscribe/eviction; `notifyResourceUpdated` coalesces per microtask.
  */
 export class SubscriptionManager {
     private static readonly MAX_TRACKED_SESSIONS = 1000
     private static readonly MAX_TRACKED_URIS = 1000
     private static readonly MAX_SUBSCRIPTIONS_PER_SESSION = 100
 
-    // Map of Session ID (or 'stdio') -> McpServer instance
     private servers = new Map<string, McpServer>()
-
-    // Map of URI string -> Set of Session IDs
     private subscriptions = new Map<string, Set<string>>()
-
-    // Reverse index: Session ID -> Set of subscribed URI strings
     private sessionUris = new Map<string, Set<string>>()
 
     // Reverse index: canonicalized base URI -> Set of subscribed full URI strings
@@ -135,11 +124,34 @@ export class SubscriptionManager {
         }
     }
 
+    private static readonly MAX_SUBSCRIPTION_URI_BYTES = 8192
+
     /**
      * Subscribe a session to a resource URI.
-     * Returns `false` when per-session or global subscription limits reject the request.
+     * Returns `false` when the URI exceeds the byte cap, contains leading/trailing whitespace (`uri !== uri.trim()`), contains a `#fragment`, or per-session/global limits reject it.
      */
     public subscribe(uri: string, sessionId?: string): boolean {
+        if (
+            uri.length * 3 > SubscriptionManager.MAX_SUBSCRIPTION_URI_BYTES &&
+            Buffer.byteLength(uri, 'utf8') > SubscriptionManager.MAX_SUBSCRIPTION_URI_BYTES
+        ) {
+            logger.warning('SubscriptionManager rejected oversized resource URI', {
+                module: 'SubscriptionManager',
+            })
+            return false
+        }
+        if (uri !== uri.trim()) {
+            logger.warning('SubscriptionManager rejected whitespace-padded resource URI', {
+                module: 'SubscriptionManager',
+            })
+            return false
+        }
+        if (uri.includes('#')) {
+            logger.warning('SubscriptionManager rejected fragment-containing resource URI', {
+                module: 'SubscriptionManager',
+            })
+            return false
+        }
         if (sessionId === undefined || sessionId === '') {
             sessionId = 'stdio' // Fallback for stdio transport (stateless HTTP rejects subscriptions)
         }

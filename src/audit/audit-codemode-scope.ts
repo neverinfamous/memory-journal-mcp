@@ -2,7 +2,10 @@
  * Code Mode (`mj_execute_code` and aliases) outer audit-record scope extraction.
  */
 
-import { DUMMY_SQL_EXECUTION_TOOL_NAMES } from '../handlers/tools/core/dummy-healing/alias-catalog.js'
+import {
+    ALIASED_EXECUTE_CODE_TOOL_NAMES,
+    DUMMY_SQL_EXECUTION_TOOL_NAMES,
+} from '../handlers/tools/core/dummy-healing/alias-catalog.js'
 import type { ProjectRegistryEntry } from '../types/index.js'
 import { uniqueWorkspaceForProject } from '../utils/workspace-registry-match.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
@@ -39,16 +42,7 @@ export const CONFLICT_SCOPE: RawExtractedAuditScope = {
 
 const EXECUTE_CODE_AUDIT_TOOL_NAMES = new Set<string>([
     'mj_execute_code',
-    'mysql_execute_code',
-    'mysqlExecuteCode',
-    'execute_code',
-    'executeCode',
-    'mjExecuteCode',
-    'mj_eval',
-    'eval_code',
-    'run_code',
-    'exec_code',
-    'code_execute',
+    ...ALIASED_EXECUTE_CODE_TOOL_NAMES,
     ...DUMMY_SQL_EXECUTION_TOOL_NAMES,
 ])
 const REPO_ALIAS_KEYS = ['repo', 'repo_name', 'repoName', 'repository'] as const
@@ -70,7 +64,7 @@ function extractAgreedStringAlias(
     rec: Record<string, unknown>,
     keys: readonly string[],
     polymorphicKeys?: readonly string[]
-): { kind: 'absent' } | { kind: 'invalid' } | { kind: 'valid'; value: string; overlong: boolean } {
+): { kind: 'absent' } | { kind: 'invalid' } | { kind: 'valid'; value: string } {
     const vals: unknown[] = []
     for (const k of keys) {
         if (Object.hasOwn(rec, k) && rec[k] !== undefined && rec[k] !== null) vals.push(rec[k])
@@ -89,7 +83,6 @@ function extractAgreedStringAlias(
     }
     if (vals.length === 0) return { kind: 'absent' }
     let agreed: string | undefined
-    let overlong = false
     for (const v of vals) {
         if (typeof v !== 'string') return { kind: 'invalid' }
         const cls = classifyAuditWorkspaceString(v)
@@ -99,19 +92,22 @@ function extractAgreedStringAlias(
             return { kind: 'invalid' }
         }
         agreed = cls.workspaceId
-        if (v.length > 255) overlong = true
     }
-    return agreed !== undefined ? { kind: 'valid', value: agreed, overlong } : { kind: 'absent' }
+    return agreed !== undefined ? { kind: 'valid', value: agreed } : { kind: 'absent' }
 }
 
+// [BOUNDARY] When a non-empty registry is configured, unresolved repo/repo_name/repository keys fail closed as 'invalid' so external owner/repo values cannot become synthetic workspace IDs; project_name/project aliases fall back to classifyAuditWorkspaceString.
 function resolveRepoOrNameToScope(
     rawVal: string,
     isRepoKey: boolean,
     reg: Record<string, ProjectRegistryEntry> | undefined
 ): { workspaceId?: string; projectNumber?: number } | 'invalid' {
-    const leaf = /[/\\]/.test(rawVal)
-        ? (rawVal.split(/[/\\]/).filter(Boolean).pop()?.trim() ?? rawVal)
-        : rawVal
+    let leaf = rawVal
+    if (/[/\\]/.test(rawVal)) {
+        const extracted = rawVal.split(/[/\\]/).filter(Boolean).pop()?.trim()
+        if (extracted === undefined || extracted === '') return 'invalid'
+        leaf = extracted
+    }
     const matchedKey =
         reg !== undefined
             ? (findCanonicalRegistryKey(rawVal, reg) ??
@@ -147,6 +143,7 @@ function applyAliasResolutions(
         const resolved = resolveRepoOrNameToScope(alias.value, isRepo, reg)
         if (resolved === 'invalid') return 'conflict'
         if (workspaceId !== undefined && resolved.workspaceId !== undefined) {
+            // [INVARIANT] Combining a repo alias with workspaceId 'default' unconditionally fails closed as 'conflict', even when resolved.workspaceId matches.
             if (
                 (isRepo && workspaceId.toLowerCase() === 'default') ||
                 workspaceId.toLowerCase() !== resolved.workspaceId.toLowerCase()
@@ -247,10 +244,7 @@ function extractSingleExecuteCodeRecordScope(
         projClass.kind === 'valid' ? projClass.projectNumber : undefined
     )
     if (aliased === 'conflict') return CONFLICT_SCOPE
-    const inputOverlong =
-        (wsClass.kind === 'valid' && wsClass.overlong === true) ||
-        (repoAlias.kind === 'valid' && repoAlias.overlong) ||
-        (projNameAlias.kind === 'valid' && projNameAlias.overlong)
+    const inputOverlong = wsClass.kind === 'valid' && wsClass.overlong === true
     return finalizeResolvedCodeScope(
         aliased.workspaceId,
         aliased.projectNumber,
@@ -291,14 +285,17 @@ function mergeOuterAndContainerCodeScope(
     ) {
         return CONFLICT_SCOPE
     }
-    const workspaceId = outer.workspaceId ?? inner.workspaceId
+    const explicitWildcardWorkspace =
+        outer.explicitWildcardWorkspace || inner.explicitWildcardWorkspace
+    const workspaceId = explicitWildcardWorkspace
+        ? undefined
+        : (outer.workspaceId ?? inner.workspaceId)
     const projectNumber = outer.projectNumber ?? inner.projectNumber
     const overlong = outer.hasOverlongWs === true || inner.hasOverlongWs === true
     return {
         ...(workspaceId !== undefined ? { workspaceId } : {}),
         ...(projectNumber !== undefined ? { projectNumber } : {}),
-        explicitWildcardWorkspace:
-            outer.explicitWildcardWorkspace || inner.explicitWildcardWorkspace,
+        explicitWildcardWorkspace,
         suppressSessionFallback: outer.suppressSessionFallback || inner.suppressSessionFallback,
         hasExplicitScope: true,
         hasExplicitWs: outer.hasExplicitWs === true || inner.hasExplicitWs === true,
@@ -321,6 +318,7 @@ export function extractExecuteCodeAuditScope(
             extractSingleExecuteCodeRecordScope(sub, reg)
         )
     }
+    // [INVARIANT] Only fold `context` into outer audit scope when `code` is absent (otherwise it is script payload data).
     if (args['code'] === undefined && isRecord(args['context'])) {
         combined = mergeOuterAndContainerCodeScope(
             combined,

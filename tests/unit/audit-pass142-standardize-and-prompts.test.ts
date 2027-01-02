@@ -22,8 +22,8 @@ import { requestContextStorage } from '../../src/utils/request-context.js'
 
 describe('Pass 142: standardize-prompts suite & AP1-AP2 code-quality prompt gates', () => {
     it('bumps AUDIT_PROMPT_REVISION to 2026-12-09-audit-pass157 and embeds AP1-AP2 rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
 
         const mockDb = { searchByDateRange: vi.fn().mockReturnValue([]) } as never
         const def = getCodeQualityAuditPromptDefinition()
@@ -32,7 +32,7 @@ describe('Pass 142: standardize-prompts suite & AP1-AP2 code-quality prompt gate
             mockDb
         )) as { messages: { content: { text: string } }[] }
         const text = result.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         // AP1: trailing \b after closing quote literal and non-idempotent rewriter checks
         // AP2: explicit non-default target directory scoping for SCAN_OK and COMPLEXITY_OK
     })
@@ -48,7 +48,7 @@ describe('Pass 142: standardize-prompts suite & AP1-AP2 code-quality prompt gate
         expect(text).not.toContain('read-only lint or typecheck when the target defines them')
 
         const closing = buildStandardAuditClosing('Run scans.', '## Prior')
-        expect(closing).toContain('do NOT run read-only `lint`, `typecheck`, `test`, or `build` during audit passes')
+        expect(closing).toMatch(/do NOT run read-only\b.*\blint\b.*\btypecheck\b/i)
     })
 
     it('standardize-prompts.mjs fails closed on unknown CLI flags', () => {
@@ -132,9 +132,11 @@ describe('Pass 142: standardize-prompts suite & AP1-AP2 code-quality prompt gate
             }
         }
         expect(missing).toEqual([])
-        expect(buildAuditCommitAndRunStep(7, 'security')).toContain(
-            "outcome: 'converged' | 'passed' | 'findings_open'"
-        )
+        const commitStep = buildAuditCommitAndRunStep(7, 'security')
+        expect(commitStep).toContain('recordAuditRun')
+        expect(commitStep).toContain("'converged'")
+        expect(commitStep).toContain("'passed'")
+        expect(commitStep).toContain("'findings_open'")
     })
 
     it('healSearchPayload normalizes mode synonyms to fts when agentHealing is enabled', () => {

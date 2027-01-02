@@ -45,6 +45,10 @@ for (const file of onDiskUsability) {
     }
 }
 
+if (!hasViolations) {
+    console.log(`All ${counts.length} usability files within 1..5 tools (max=${counts[0]?.count ?? 0}).`);
+}
+
 if (hasViolations) {
     process.exit(1);
 }

@@ -1,18 +1,8 @@
+/**
+ * [INTENT] Fail-closed `.strict()` Zod command schemas and canonical numeric/flag coercers for CLI actions.
+ * [INVARIANT] Coercers reject non-canonical decimals, string `-0` (normalizing numeric `-0` to `0`), and unsafe integers; `safeCoerceDefaultProject` parses `p`-prefixed IDs to positive integers; `safeCoerceValidationStatus` maps synonyms; `strictMaxToolInputElementsSchema` accepts `"infinity"`.
+ */
 import { z } from 'zod'
-
-export const safeCoerceNumber = z.preprocess((val) => {
-    if (val === undefined || val === null) return undefined
-    if (typeof val === 'number') return Object.is(val, -0) ? 0 : val
-    if (typeof val === 'string') {
-        const trimmed = val.trim()
-        if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)) return val
-        const parsed = Number(trimmed)
-        if (!Number.isFinite(parsed) || Object.is(parsed, -0)) return val
-        if (!trimmed.includes('.') && !Number.isSafeInteger(parsed)) return val
-        return parsed
-    }
-    return val
-}, z.number().optional())
 
 const safeCoerceCanonicalDecimal = (val: unknown): unknown => {
     if (val === undefined || val === null) return undefined
@@ -27,6 +17,8 @@ const safeCoerceCanonicalDecimal = (val: unknown): unknown => {
     }
     return val
 }
+
+export const safeCoerceNumber = z.preprocess(safeCoerceCanonicalDecimal, z.number().optional())
 
 const safeCoerceStrictInt = (val: unknown): unknown => {
     if (val === undefined || val === null) return undefined
@@ -66,6 +58,8 @@ export const safeCoerceValidationStatus = z.preprocess((val) => {
     if (typeof val === 'boolean') {
         return val ? 'passed' : 'failed'
     }
+    if (val === 1) return 'passed'
+    if (val === 0) return 'failed'
     if (typeof val === 'string') {
         const lower = val.trim().toLowerCase()
         if (['passed', 'pass', 'success', 'ok', 'validated', 'valid', 'verified', 'true', '1'].includes(lower)) {
@@ -82,13 +76,36 @@ export const safeCoerceValidationStatus = z.preprocess((val) => {
     return val
 }, z.enum(['passed', 'failed', 'none']).optional())
 
+const strictLogLevelSchema = z.preprocess((val) => {
+    if (typeof val === 'string') return val.trim()
+    return val
+}, z.enum(['debug', 'info', 'warning', 'error']).optional())
+
+const strictInstructionLevelSchema = z.preprocess((val) => {
+    if (typeof val === 'string') return val.trim()
+    return val
+}, z.enum(['essential', 'detailed', 'full']).optional())
+
+const strictTeamDefaultRoleSchema = z.preprocess((val) => {
+    if (typeof val === 'string') return val.trim()
+    return val
+}, z.enum(['admin', 'member', 'viewer', 'denied']).optional())
+
+const strictMaxToolInputElementsSchema = z.string().refine((val) => {
+    const trimmed = val.trim()
+    if (trimmed.toLowerCase() === 'infinity') return true
+    if (!/^(?:0|[1-9]\d*)$/.test(trimmed)) return false
+    const parsed = Number(trimmed)
+    return Number.isSafeInteger(parsed) && parsed >= 0
+}, { error: 'Expected a non-negative safe integer or "infinity".' }).optional()
+
 export const coreOptionsSchema = z.object({
     config: z.string().optional(),
     dumpConfig: z.boolean().optional(),
-    logLevel: z.string().optional(),
-    maxToolInputElements: z.string().optional(),
+    logLevel: strictLogLevelSchema,
+    maxToolInputElements: strictMaxToolInputElementsSchema,
     agentHealing: z.boolean().optional(),
-    instructionLevel: z.string().optional()
+    instructionLevel: strictInstructionLevelSchema
 })
 
 export const databaseOptionsSchema = z.object({
@@ -99,7 +116,7 @@ export const databaseOptionsSchema = z.object({
     teamDatabase: z.string().optional(),
     testTeamDb: z.string().optional(),
     additionalTeamDbs: z.string().optional(),
-    teamDefaultRole: z.string().optional(),
+    teamDefaultRole: strictTeamDefaultRoleSchema,
     teamAdmin: z.string().optional()
 })
 
@@ -121,6 +138,7 @@ export const safeCoerceDefaultProject = z.preprocess((val) => {
 export const workspaceOptionsSchema = z.object({
     defaultProject: safeCoerceDefaultProject,
     defaultWorkspaceId: z.string().optional(),
+    defaultOrg: z.string().optional(),
     workspace: z.string().optional()
 })
 
@@ -350,7 +368,8 @@ export const ioImportExternalOptionsSchema = z.object({
 
 export const visualizeOptionsSchema = z.object({
     out: z.string().optional(),
-    team: z.boolean().optional()
+    team: z.boolean().optional(),
+    crossWorkspaceOnly: z.boolean().optional(),
 }).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
 
 export const analyticsOptionsSchema = z.object({
@@ -398,5 +417,24 @@ export const projectUpdateOptionsSchema = z.object({
 export const projectDeleteOptionsSchema = coreOptionsSchema
     .extend(outputOptionsSchema.shape)
     .strict()
+
+export const initOptionsSchema = z
+    .object({
+        agent: z.string().optional(),
+        scope: z.enum(['project', 'user']).optional(),
+        runner: z.enum(['npx', 'global']).optional(),
+        toolFilter: z.string().optional(),
+        dbPath: z.string().optional(),
+        configPath: z.string().optional(),
+        registerProject: z.boolean().optional(),
+        projectName: z.string().optional(),
+        projectNumber: safeCoercePositiveInt,
+        dryRun: z.boolean().optional(),
+        force: z.boolean().optional(),
+    })
+    .extend(coreOptionsSchema.shape)
+    .extend(outputOptionsSchema.shape)
+    .strict()
+
 
 

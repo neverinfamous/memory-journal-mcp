@@ -1,15 +1,22 @@
-import * as fsPromises from 'node:fs/promises'
+/**
+ * Audit-trust MCP tools (`record_audit_run`, `get_audit_trust`, `list_audit_runs`).
+ * [INTENT] Persists and queries SHA-ancestry audit trust with briefing cache invalidation.
+ * [BOUNDARY] Gates repo paths against `allowedIoRoots` under `networkTransport`, calls
+ * `clearBriefingAssuranceCache()`, and egress-fences non-canonical values via `fenceNonCanonicalRefOrKey`.
+ */
 import * as path from 'node:path'
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import type { ErrorResponse } from '../../types/error-types.js'
 import { QueryError, ValidationError } from '../../types/errors.js'
 import type { ProjectRegistryEntry, ToolContext, ToolDefinition } from '../../types/index.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
+import { logger } from '../../utils/logger.js'
 import { findProjectNumberConflict, isValidProjectPath } from '../../utils/project-registry-guards.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import {
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     resolveProjectContext,
 } from '../../utils/workspace-resolver.js'
@@ -35,6 +42,7 @@ import {
     type AuditKindEvaluation,
 } from './audit-trust-scoring.js'
 import { clearBriefingAssuranceCache } from '../resources/core/briefing/audit-section.js'
+import { resolveSafeLocalGitRootAsync } from '../resources/repo-map/git-files.js'
 import { formatRegisteredReposHint } from './git-workdir.js'
 import { resolveGitWorkingDirAsync } from './git-workdir-async.js'
 import { READ_ONLY, WRITE } from '../../utils/annotations.js'
@@ -44,7 +52,7 @@ function isUsableAuditRepoPath(
     context: ToolContext
 ): repoPath is string {
     if (repoPath === undefined || repoPath.trim() === '') return false
-    const isNetwork = context.config?.runtime?.networkTransport === true
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     if (isNetwork) {
         const isNativeAbs =
             process.platform === 'win32'
@@ -87,14 +95,6 @@ function serializeByAuditKindMap(
         }
     }
     return out
-}
-
-async function hasLocalGitDirAsync(dirPath: string | undefined): Promise<boolean> {
-    if (dirPath === undefined || dirPath.trim() === '') return false
-    return fsPromises.access(path.join(dirPath, '.git')).then(
-        () => true,
-        () => false
-    )
 }
 
 function resolveAuditToolRegistry(
@@ -144,8 +144,18 @@ async function executeRecordAuditRun(
         }
 
         let headSha = validated.headSha
-        if (isUsableAuditRepoPath(regEntry.path, context) && (await hasLocalGitDirAsync(regEntry.path))) {
-            headSha = await verifyGitCommitShaAsync(regEntry.path, validated.headSha)
+        if (isUsableAuditRepoPath(regEntry.path, context)) {
+            const safeGitRoot = await resolveSafeLocalGitRootAsync(
+                regEntry.path,
+                context.config?.allowedIoRoots
+            )
+            if (safeGitRoot !== null) {
+                headSha = await verifyGitCommitShaAsync(
+                    safeGitRoot,
+                    validated.headSha,
+                    path.dirname(safeGitRoot)
+                )
+            }
         }
         if (typeof context.db.recordAuditRun !== 'function') {
             throw new QueryError('Database adapter does not support recordAuditRun.')
@@ -226,12 +236,11 @@ async function resolveOptionalLocalGitRepoAsync(
     context: ToolContext
 ): Promise<string | null> {
     if (regEntry !== undefined) {
-        return isUsableAuditRepoPath(regEntry.path, context) &&
-            (await hasLocalGitDirAsync(regEntry.path))
-            ? regEntry.path
+        return isUsableAuditRepoPath(regEntry.path, context)
+            ? resolveSafeLocalGitRootAsync(regEntry.path, context.config?.allowedIoRoots)
             : null
     }
-    if (context.config?.runtime?.networkTransport === true) {
+    if (isEffectiveNetworkTransport(context.config?.runtime)) {
         return null
     }
     try {
@@ -242,8 +251,71 @@ async function resolveOptionalLocalGitRepoAsync(
             },
             context.config
         )
-        return (await hasLocalGitDirAsync(cwd)) ? cwd : null
-    } catch {
+        return await resolveSafeLocalGitRootAsync(cwd, context.config?.allowedIoRoots)
+    } catch (err: unknown) {
+        logger.debug('Falling back to db_only audit trust after Git working dir resolution error', {
+            module: 'AuditTrust',
+            workspaceId,
+            error: err instanceof Error ? err.message : String(err),
+        })
+        return null
+    }
+}
+
+function serializeAuditTrustEvaluation(
+    workspaceId: string,
+    projectNumber: number | undefined,
+    evaluation: ReturnType<typeof evaluateGitAuditTrust>
+): Record<string, unknown> {
+    return {
+        success: true,
+        workspace_id: fenceNonCanonicalRefOrKey(workspaceId),
+        project_number: projectNumber ?? null,
+        mode: evaluation.mode,
+        git_available: evaluation.gitAvailable,
+        head_sha: evaluation.headSha,
+        trust_score: evaluation.trustScore,
+        baseline_score: evaluation.baselineScore,
+        core_score: evaluation.coreScore,
+        supplementary_score: evaluation.supplementaryScore,
+        critical_blocker: evaluation.criticalBlocker,
+        audit_profile: evaluation.auditProfile,
+        evaluated_files_count: evaluation.evaluatedFilesCount,
+        drifted_files_count: evaluation.driftedFilesCount,
+        drifted_files: evaluation.driftedFiles.map((f) => fenceNonCanonicalRefOrKey(f)),
+        by_audit_kind: serializeByAuditKindMap(evaluation.byAuditKind),
+        ...(evaluation.fileScores !== undefined
+            ? {
+                  file_scores: evaluation.fileScores.map((fs) => ({
+                      path: fenceNonCanonicalRefOrKey(fs.path),
+                      trust_score: fs.trust_score,
+                      critical_blocker: fs.critical_blocker,
+                  })),
+              }
+            : {}),
+    }
+}
+
+async function tryBuildGitSnapshotAsync(
+    gitCwd: string,
+    workspaceId: string,
+    runs: Parameters<typeof buildGitAncestrySnapshotAsync>[1],
+    queryPaths: readonly string[] | undefined
+): Promise<Awaited<ReturnType<typeof buildGitAncestrySnapshotAsync>> | null> {
+    try {
+        return await buildGitAncestrySnapshotAsync(
+            gitCwd,
+            runs,
+            undefined,
+            queryPaths,
+            path.dirname(gitCwd)
+        )
+    } catch (err: unknown) {
+        logger.debug('Falling back to db_only audit trust after Git snapshot error', {
+            module: 'AuditTrust',
+            workspaceId,
+            error: err instanceof Error ? err.message : String(err),
+        })
         return null
     }
 }
@@ -263,21 +335,20 @@ async function executeGetAuditTrust(
             context,
             false
         )
-        const runs = context.db.getRecentAuditRunsByKind?.(workspaceId, 16) ?? []
+        if (typeof context.db.getRecentAuditRunsByKind !== 'function') {
+            throw new QueryError('Database adapter does not support getRecentAuditRunsByKind.')
+        }
+        const runs = context.db.getRecentAuditRunsByKind(workspaceId, 16)
         const gitCwd = await resolveOptionalLocalGitRepoAsync(
             workspaceId,
             projectNumber,
             regEntry,
             context
         )
-        let snapshot: Awaited<ReturnType<typeof buildGitAncestrySnapshotAsync>> | null = null
-        if (gitCwd !== null) {
-            try {
-                snapshot = await buildGitAncestrySnapshotAsync(gitCwd, runs)
-            } catch {
-                snapshot = null
-            }
-        }
+        const snapshot =
+            gitCwd !== null
+                ? await tryBuildGitSnapshotAsync(gitCwd, workspaceId, runs, queryPaths)
+                : null
         const evaluation =
             snapshot !== null
                 ? evaluateGitAuditTrust({
@@ -293,33 +364,7 @@ async function executeGetAuditTrust(
                   })
                 : evaluateDbOnlyAuditTrust(runs, regEntry?.audit_profile)
 
-        return {
-            success: true,
-            workspace_id: fenceNonCanonicalRefOrKey(workspaceId),
-            project_number: projectNumber ?? null,
-            mode: evaluation.mode,
-            git_available: evaluation.gitAvailable,
-            head_sha: evaluation.headSha,
-            trust_score: evaluation.trustScore,
-            baseline_score: evaluation.baselineScore,
-            core_score: evaluation.coreScore,
-            supplementary_score: evaluation.supplementaryScore,
-            critical_blocker: evaluation.criticalBlocker,
-            audit_profile: evaluation.auditProfile,
-            evaluated_files_count: evaluation.evaluatedFilesCount,
-            drifted_files_count: evaluation.driftedFilesCount,
-            drifted_files: evaluation.driftedFiles.map((f) => fenceNonCanonicalRefOrKey(f)),
-            by_audit_kind: serializeByAuditKindMap(evaluation.byAuditKind),
-            ...(evaluation.fileScores !== undefined
-                ? {
-                      file_scores: evaluation.fileScores.map((fs) => ({
-                          path: fenceNonCanonicalRefOrKey(fs.path),
-                          trust_score: fs.trust_score,
-                          critical_blocker: fs.critical_blocker,
-                      })),
-                  }
-                : {}),
-        }
+        return serializeAuditTrustEvaluation(workspaceId, projectNumber, evaluation)
     } catch (err) {
         return formatHandlerError(err)
     }
@@ -341,7 +386,10 @@ function executeListAuditRuns(
         )
         const limit = parsed.limit ?? 50
         const offset = parsed.offset ?? 0
-        const listed = context.db.listAuditRuns?.({
+        if (typeof context.db.listAuditRuns !== 'function') {
+            throw new QueryError('Database adapter does not support listAuditRuns.')
+        }
+        const listed = context.db.listAuditRuns({
             workspaceId,
             ...(parsed.project_number !== undefined
                 ? { projectNumber: parsed.project_number }
@@ -351,10 +399,12 @@ function executeListAuditRuns(
             ...(parsed.audit_kind !== undefined ? { auditKind: parsed.audit_kind } : {}),
             ...(parsed.tier !== undefined ? { tier: parsed.tier } : {}),
             ...(parsed.outcome !== undefined ? { outcome: parsed.outcome } : {}),
+            ...(parsed.head_sha !== undefined ? { headSha: parsed.head_sha } : {}),
             ...(parsed.model !== undefined ? { model: parsed.model } : {}),
+            ...(parsed.since !== undefined ? { since: parsed.since } : {}),
             limit,
             offset,
-        }) ?? { runs: [], total: 0 }
+        })
 
         return Promise.resolve({
             success: true,

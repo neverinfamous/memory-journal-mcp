@@ -31,6 +31,7 @@ export default defineConfig([
             'cli/index': 'src/cli/index.ts',
             'cli/commands/entry': 'src/cli/commands/entry.ts',
             'cli/commands/audit-trust': 'src/cli/commands/audit-trust.ts',
+            'cli/commands/commit-remap': 'src/cli/commands/commit-remap.ts',
             'vendor/commit/commit': 'src/vendor/commit/commit.ts',
         },
         clean: false,
@@ -43,6 +44,7 @@ export default defineConfig([
             'worker-script': 'src/codemode/worker-script.ts',
         },
         clean: false,
+        // [INVARIANT] worker-script must remain self-contained (zero external/chunk imports) for worker_threads sandbox execution.
         splitting: false,
         external: [],
     },

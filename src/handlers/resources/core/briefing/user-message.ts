@@ -2,7 +2,7 @@
  * Briefing — User Message Formatter
  *
  * Formats the briefing as a markdown table layout:
- * - Table rows for dense groups (GitHub, Tracking, Journal, Config,
+ * - Table rows for dense groups (GitHub, Tracking, Journal, Assurance, Config,
  *   Insights, Graph, Git History) — compresses data points using
  *   `<br>` and `·` separators for human readability.
  */

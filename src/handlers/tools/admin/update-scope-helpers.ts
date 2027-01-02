@@ -93,18 +93,60 @@ export function sameMoveWorkspace(
     return isReg ? destWs.toLowerCase() === existingWs.toLowerCase() : destWs === existingWs
 }
 
-function resolveMoveUpdateScope(
-    input: UpdateEntryParsed,
+function hasMoveSourceProjectMismatch(
+    isWildcardSource: boolean,
+    isDefaultSource: boolean,
+    inputProject: number,
     targetWorkspaceId: string,
-    db: ToolContext['db'],
+    scoped: ReturnType<ToolContext['db']['getEntryById']> | undefined,
+    registry: ReturnType<typeof activeProjectRegistry>,
     config: ToolContext['config']
-):
+): boolean {
+    if (isWildcardSource) return scoped?.projectNumber !== inputProject
+    if (!isDefaultSource) return false
+    const targetCanonical = canonicalTargetWorkspace(targetWorkspaceId, config)
+    const targetRegProj =
+        targetCanonical !== undefined && registry !== undefined
+            ? registry[targetCanonical]?.project_number
+            : undefined
+    if (targetRegProj === undefined || inputProject !== targetRegProj) {
+        return scoped?.projectNumber !== inputProject
+    }
+    return (
+        scoped?.projectNumber !== null &&
+        scoped?.projectNumber !== undefined &&
+        scoped.projectNumber > 0 &&
+        scoped.projectNumber !== inputProject
+    )
+}
+
+const MOVE_PROJECT_MISMATCH_SUGGESTION =
+    "🛠️ AUTONOMOUS HEALING: Verify the entry ID and source project_number. When moving an entry across workspaces via update_entry({ entry_id, workspace_id: '*', target_workspace_id }), omit project_number so target_workspace_id resolves the destination project_number from projectRegistry (and in mj_execute_code omit top-level project_number when moving foreign-project entries)."
+
+type MoveScopeResult =
     | {
           wsId: string
           projectNumberForUpdate: number | null | undefined
           existing?: ReturnType<ToolContext['db']['getEntryById']>
       }
-    | { errorResponse: Record<string, unknown> } {
+    | { errorResponse: Record<string, unknown> }
+
+function resolveMoveSourceWorkspace(
+    trimmedInputWs: string | undefined,
+    scoped: ReturnType<ToolContext['db']['getEntryById']> | undefined,
+    config: ToolContext['config']
+): string {
+    if (trimmedInputWs === '*') return '*'
+    if (trimmedInputWs !== undefined) return resolveWriteWorkspaceId(trimmedInputWs, undefined, config)
+    return scoped?.workspaceId ?? resolveWriteWorkspaceId(undefined, undefined, config)
+}
+
+function resolveMoveUpdateScope(
+    input: UpdateEntryParsed,
+    targetWorkspaceId: string,
+    db: ToolContext['db'],
+    config: ToolContext['config']
+): MoveScopeResult {
     const trimmedInputWs = input.workspace_id?.trim()
     const hasGetById = typeof db.getEntryById === 'function'
     const needsLookup =
@@ -114,32 +156,32 @@ function resolveMoveUpdateScope(
             trimmedInputWs === undefined ||
             typeof input.project_number === 'number')
     const scoped = needsLookup ? db.getEntryById(input.entry_id, '*') : undefined
-    const isWildcardOrDefaultSource =
-        trimmedInputWs === '*' ||
+    const isWildcardSource = trimmedInputWs === '*'
+    const isDefaultSource =
         trimmedInputWs?.toLowerCase() === 'default' ||
         (trimmedInputWs === undefined && scoped?.workspaceId?.toLowerCase() === 'default')
+    const registry = activeProjectRegistry(config?.projectRegistry, config)
 
     if (
-        isWildcardOrDefaultSource &&
+        (isWildcardSource || isDefaultSource) &&
         typeof input.project_number === 'number' &&
         hasGetById &&
-        scoped?.projectNumber !== null &&
-        scoped?.projectNumber !== undefined &&
-        scoped.projectNumber > 0 &&
-        scoped.projectNumber !== input.project_number
+        hasMoveSourceProjectMismatch(
+            isWildcardSource, isDefaultSource, input.project_number,
+            targetWorkspaceId, scoped, registry, config
+        )
     ) {
         return {
             errorResponse: {
                 ...notFoundErrorResponse(input.entry_id),
-                suggestion:
-                    "🛠️ AUTONOMOUS HEALING: Verify the entry ID and source project_number. When moving an entry across workspaces via update_entry({ entry_id, workspace_id: '*', target_workspace_id }), omit project_number so target_workspace_id resolves the destination project_number from projectRegistry (and in mj_execute_code omit top-level project_number when moving foreign-project entries).",
+                suggestion: MOVE_PROJECT_MISMATCH_SUGGESTION,
             },
         }
     }
 
-    const registry = activeProjectRegistry(config?.projectRegistry, config)
     if (
-        !isWildcardOrDefaultSource &&
+        !isWildcardSource &&
+        !isDefaultSource &&
         typeof input.project_number === 'number' &&
         sameMoveWorkspace(targetWorkspaceId, scoped?.workspaceId, registry) &&
         scoped?.projectNumber !== null &&
@@ -149,6 +191,19 @@ function resolveMoveUpdateScope(
         (scoped.workspaceId ?? '').toLowerCase() !== 'default'
     ) {
         return { errorResponse: notFoundErrorResponse(input.entry_id) }
+    }
+
+    if (
+        !isWildcardSource &&
+        scoped !== undefined &&
+        scoped !== null &&
+        !sameMoveWorkspace(targetWorkspaceId, scoped.workspaceId, registry)
+    ) {
+        return {
+            wsId: resolveMoveSourceWorkspace(trimmedInputWs, scoped, config),
+            projectNumberForUpdate: input.project_number,
+            existing: scoped,
+        }
     }
 
     const targetResolved = resolveProjectContext(
@@ -161,14 +216,7 @@ function resolveMoveUpdateScope(
         config
     )
 
-    let wsId: string
-    if (trimmedInputWs === '*') {
-        wsId = '*'
-    } else if (trimmedInputWs !== undefined) {
-        wsId = resolveWriteWorkspaceId(trimmedInputWs, undefined, config)
-    } else {
-        wsId = scoped?.workspaceId ?? resolveWriteWorkspaceId(undefined, undefined, config)
-    }
+    const wsId = resolveMoveSourceWorkspace(trimmedInputWs, scoped, config)
     const projectNumberForUpdate =
         input.project_number === null ? null : (targetResolved.projectNumber ?? null)
     return { wsId, projectNumberForUpdate, ...(scoped !== undefined ? { existing: scoped } : {}) }

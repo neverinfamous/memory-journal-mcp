@@ -11,6 +11,7 @@ import { clearBriefingAssuranceCache } from '../../handlers/resources/core/brief
 import { logger } from '../../utils/logger.js'
 import { flushAgentIssues } from '../../utils/issue-logger.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
+import { isEffectiveNetworkTransport } from '../../utils/workspace-resolver.js'
 import { globalSubscriptionManager } from '../subscription-manager.js'
 import type { ServerOptions } from './types.js'
 import {
@@ -96,10 +97,12 @@ export function registerConfigChangeListener(params: {
     customToolHandlerConfig: ToolHandlerConfig
 }): void {
     const { configManager, allowedIoRoots, baseConfig, customToolHandlerConfig } = params
-    configManager.on('changed', (newConfig: DynamicConfig) => {
+    configManager.on('changed', (newConfig) => {
         clearBriefingAssuranceCache()
         const isNetwork =
-            params.options.transport === 'http' || baseConfig.runtime?.networkTransport === true
+            params.options.transport === 'http' ||
+            params.options.statelessHttp === true ||
+            isEffectiveNetworkTransport(baseConfig.runtime)
         const nextBriefing = resolveActiveBriefingConfig(
             newConfig.briefingConfig,
             allowedIoRoots,
@@ -237,6 +240,7 @@ export async function startSelectedTransport(params: {
         httpTransportConfig.getDefaultRequestContext = () => ({
             agentHealing:
                 options.agentHealing !== false && customToolHandlerConfig.agentHealing !== false,
+            // [BOUNDARY] Unconditional tombstone (even when projectRegistry is undefined) blocks ALS consumers from falling back to disk config under HTTP transport.
             hasProjectRegistry: true,
             projectRegistry: customToolHandlerConfig.projectRegistry,
             networkTransport: true,

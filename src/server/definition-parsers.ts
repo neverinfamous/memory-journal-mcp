@@ -62,7 +62,9 @@ function parseResourceAnnotations(raw: unknown): ResourceDefinition['annotations
             (a): a is 'user' | 'assistant' => a === 'user' || a === 'assistant'
         )
     }
-    if (typeof raw['priority'] === 'number') ann.priority = raw['priority']
+    if (typeof raw['priority'] === 'number' && Number.isFinite(raw['priority'])) {
+        ann.priority = raw['priority']
+    }
     if (typeof raw['lastModified'] === 'string') ann.lastModified = raw['lastModified']
     if (typeof raw['autoRead'] === 'boolean') ann.autoRead = raw['autoRead']
     if (typeof raw['sessionInit'] === 'boolean') ann.sessionInit = raw['sessionInit']

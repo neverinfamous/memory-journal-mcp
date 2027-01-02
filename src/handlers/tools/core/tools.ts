@@ -92,7 +92,7 @@ async function executeCreateEntry(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     const { db, progress } = context
-    let paramsToParse: unknown = params
+    let paramsToParse = params
     if (
         getRequestContext()?.agentHealing !== false &&
         isRecord(params) &&
@@ -106,16 +106,21 @@ async function executeCreateEntry(
     const input = CreateEntrySchema.parse(paramsToParse)
     const scope = resolveCreateEntryScope(input, context.config)
     if ('errorResponse' in scope) return scope.errorResponse
+    // [INVARIANT] Validate link_entries/relationships filter permissions before db.createEntry so --tool-filter denials reject before persisting an unlinked entry.
     if ((input.relationships !== undefined && input.relationships.length > 0) || input.auto_link === true) {
         assertCanonicalFallbackToolAllowed('link_entries', 'relationships', context, false)
     }
     const { wsId, projectNumber } = scope
 
     await sendProgress(progress, 0, 2, 'Creating entry...')
-    const [resolvedIssueUrl, resolvedAnchors] = await Promise.all([
+    const [issueUrlRes, anchorsRes] = await Promise.allSettled([
         resolveIssueUrl(context, projectNumber, input.issue_number, input.issue_url, wsId),
         resolveEntryAnchors(input.anchors, input.auto_context, wsId, context),
     ])
+    if (issueUrlRes.status === 'rejected') throw issueUrlRes.reason
+    if (anchorsRes.status === 'rejected') throw anchorsRes.reason
+    const resolvedIssueUrl = issueUrlRes.value
+    const resolvedAnchors = anchorsRes.value
     const entryInput = buildCreateEntryInput(input, {
         projectNumber,
         workspaceId: wsId,
@@ -132,14 +137,18 @@ async function executeCreateEntry(
         wsId,
         projectNumber
     )
-    const vectorWarning = await indexCreatedEntry(context, progress, createdEntry)
+    const vectorWarning =
+        input.auto_index === false
+            ? (await sendProgress(progress, 2, 2, 'Entry created (Vector indexing skipped)'), undefined)
+            : await indexCreatedEntry(context, progress, createdEntry)
 
     // [INVARIANT] Stamp the team mirror with its personal origin (team-only column, migration 020).
     const teamShare = input.share_with_team
         ? await recordTeamShareOutcome(
               context,
               { ...entryInput, originPersonalId: id },
-              relationshipWarnings
+              relationshipWarnings,
+              input.auto_index
           )
         : { sharedWithTeam: false }
     const hasAnchors = resolvedAnchors !== undefined && resolvedAnchors.length > 0
@@ -302,9 +311,9 @@ function buildCreateEntryTool(context: ToolContext): ToolDefinition {
             'For session summaries, use entry_type "retrospective" ' +
             'with tag "session-summary" and structure content as: ' +
             '## Accomplished, ## Unfinished / Blocked, ## Context for Next Session, ## Commits. ' +
-            'REQUIRED: You MUST include project_number. Extract this by querying memory://agent-context/{+repo} (or memory://briefing/{+repo} at session start). ' +
-            'REQUIRED: You MUST include impact_score, trust_score, and validation_status. ' +
-            'REQUIRED: Pass relationships: [{ targetId, relationType }] to link the entry to a session summary or related entry.',
+            'project_number is auto-resolved for registered workspaces (required for unregistered workspaces; query memory://agent-context/{+repo} or memory://briefing/{+repo}). ' +
+            'Recommended optional fields: impact_score, trust_score, and validation_status. ' +
+            'Optional: pass relationships: [{ targetId, relationType }] to link the entry to a session summary or related entry.',
         group: 'core',
         inputSchema: CreateEntrySchemaMcp,
         outputSchema: CreateEntryOutputSchema,

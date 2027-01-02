@@ -1,5 +1,7 @@
 /**
- * Model load serialization and native ONNX pipeline disposal helpers for `VectorSearchManager`.
+ * Model load serialization, ONNX pipeline disposal, embedding/upsert orchestration,
+ * read/drain tracking, format-version checks, and `vec_embeddings` schema verification
+ * helpers for `VectorSearchManager`.
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
@@ -291,6 +293,7 @@ export function trackVectorRead<T>(
         return Promise.reject(new Error(DISPOSED_MANAGER_ERROR))
     }
     const run = async (): Promise<T> => {
+        // [INVARIANT] Microtask yield ensures the returned promise binding is registered before `finally` runs (prevents TDZ on sync throw).
         await Promise.resolve()
         try {
             if (isDisposed()) {
@@ -322,7 +325,7 @@ export async function disposePipelineHandle(pipeline: unknown): Promise<void> {
 }
 
 /**
- * Verify `vec_embeddings` exists and matches model dimensions; recreate on mismatch.
+ * Verify `vec_embeddings` exists and matches model name and dimensions; recreate on mismatch and backfill missing `model_name`.
  */
 export function verifyVecTableSchema(
     dbAdapter: IDatabaseAdapter,

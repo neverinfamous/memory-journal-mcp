@@ -12,6 +12,7 @@ import {
 import type { ProjectRegistryEntry } from '../types/index.js'
 import { areAuditMatchersEqual, isForbiddenProjectKey } from './project-registry-guards.js'
 import { parsePositiveProjectNumber } from './safe-positive-int.js'
+import { PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import { MAX_WORKSPACE_ID_LENGTH, PROJECT_KEY_CONTROL_CHAR_RE } from './workspace-registry-paths.js'
 
 export interface DynamicConfig {
@@ -61,10 +62,6 @@ export interface UpdateConfigOptions {
     mutatedFields?: MutatedConfigFields
     /** Preserve newly applied in-memory scope when disk scope persistence was intentionally skipped on network transport. */
     preserveInMemoryScope?: boolean
-    /** Whether `project-tools` itself rewrote on-disk defaults via `applyDefaultsChange`. */
-    syncedDiskDefaultsChanged?: boolean
-    syncedDiskProjectRegistry?: unknown
-    syncedDiskConfig?: Record<string, unknown>
 }
 
 export type StructuralRegistryEntry = ProjectRegistryEntry & {
@@ -267,8 +264,6 @@ export function buildDefaultBriefingBaseline(): BriefingBaselineMap {
     }
 }
 
-const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
-
 function resolveStructuralEntryNum(entry: StructuralRegistryEntry): number | undefined {
     if (typeof entry.project_number === 'number') return entry.project_number
     return typeof entry.id === 'number' ? entry.id : undefined
@@ -296,7 +291,7 @@ export function areProjectRegistriesEqual(
     if (a === undefined || b === undefined) return false
     let aCount = 0
     for (const k in a) {
-        if (!Object.hasOwn(a, k) || PROTO_KEYS.has(k)) continue
+        if (!Object.hasOwn(a, k) || PROTOTYPE_POLLUTION_KEYS.has(k)) continue
         aCount++
         if (!Object.hasOwn(b, k)) return false
         const va = a[k]
@@ -311,7 +306,7 @@ export function areProjectRegistriesEqual(
     }
     let bCount = 0
     for (const k in b) {
-        if (Object.hasOwn(b, k) && !PROTO_KEYS.has(k)) bCount++
+        if (Object.hasOwn(b, k) && !PROTOTYPE_POLLUTION_KEYS.has(k)) bCount++
     }
     return aCount === bCount
 }

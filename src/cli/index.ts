@@ -13,7 +13,8 @@ import {
     addServerOptions, addCoreOptions, addDatabaseOptions,
     addCodeModeOptions, addAuditOptions,
     addWorkspaceScopeOptions, addVectorOptions,
-    addOutputOptions
+    addOutputOptions,
+    addPlainTextOutputOptions
 } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
 import { colorizeStderrError, formatCliError } from './commands/cli-output.js'
@@ -33,16 +34,18 @@ addServerOptions(serveCmd)
 serveCmd.action(withValidation(() => import('./schemas.js').then((m) => m.serverOptionsSchema), async (argsArray: string[], options: ReturnType<typeof cliSchemas.serverOptionsSchema.parse>, cmd: Command) => {
     if (Array.isArray(argsArray) && argsArray.length > 0 && typeof argsArray[0] === 'string') {
         process.stderr.write(`🛠️ AUTONOMOUS HEALING: The 'serve' command does not take arguments. You passed: ${formatCliError(argsArray.join(' '))}. If you are trying to search or run prompts, use the MCP client or the 'search' CLI command.\n`);
-        process.exit(1);
+        process.exitCode = 1;
+        return;
     }
     if (program.opts<{ json?: unknown }>().json === true) {
-        const hasServeFlags = Object.entries(options).some(([k, v]) => v !== undefined && k !== 'json');
+        const hasServeFlags = Object.keys(options).some((k) => k !== 'json' && cmd.getOptionValueSource(k) === 'cli');
         if (!hasServeFlags && (!Array.isArray(argsArray) || argsArray.length === 0)) {
             program.outputHelp();
             return;
         }
         process.stderr.write(`${colorizeStderrError('Error:')} --json is only supported with --help on 'serve', not when starting the server.\n`);
-        process.exit(1);
+        process.exitCode = 1;
+        return;
     }
     const { serveAction } = await import('./commands/serve.js');
     await serveAction(options, cmd);
@@ -58,6 +61,42 @@ addAgentInstructions(program,
 )
 
 registerProjectCommands(program)
+
+const initCmd = program
+    .command('init')
+    .description('Configure Memory Journal MCP for an AI coding client (idempotent, backup-first)')
+withGroup(initCmd, 'Onboarding Options', (cmd: Command) => {
+    cmd
+        .option(
+            '--agent <client>',
+            'Target MCP client: antigravity, claude-code, cursor, codex, vscode, copilot, gemini, generic'
+        )
+        .option('--scope <scope>', 'Configuration scope: project or user (client-specific default)')
+        .option('--runner <runner>', 'Command runner: npx (default) or global')
+        .option('--tool-filter <filter>', 'Optional --tool-filter value (e.g. codemode, starter)')
+        .option('--db-path <path>', 'Optional explicit database path forwarded as --db <path> to the server entry')
+        .option('--config-path <path>', 'Explicit MCP configuration file path override')
+        .option('--register-project', 'Also register the current repository in memory-journal.config.json')
+        .option('--project-name <name>', 'Optional workspace name for --register-project (defaults to current folder name)')
+        .option('--project-number <number>', 'Optional numeric GitHub Project ID for --register-project')
+        .option('--dry-run', 'Preview target path and config snippet without writing files')
+        .option('--force', 'Update an existing memory-journal-mcp server entry (creates .bak backup first)')
+})
+addOutputOptions(initCmd)
+addCoreOptions(initCmd)
+addAgentInstructions(
+    initCmd,
+    `
+🤖 AI AGENT INSTRUCTIONS:
+- ALWAYS pass \`--agent <client>\` explicitly in non-interactive shells or when \`--json\` is set.
+- Preview changes safely first with \`--dry-run\`; existing entries are preserved unless \`--force\` is passed.`
+)
+initCmd.action(
+    withValidation(
+        () => import('./schemas.js').then((m) => m.initOptionsSchema),
+        lazyAction(async () => (await import('./commands/init.js')).initAction)
+    )
+)
 
 const execCmd = program
     .command('exec <file>')
@@ -159,8 +198,12 @@ withGroup(visualizeCmd, 'Command Options', (cmd: Command) => {
     cmd
         .option('--out <path>', 'Output file path (optional, will print to stdout if omitted)')
         .option('--team', 'Visualize team database')
+        .option(
+            '--cross-workspace-only',
+            'Include only cross-workspace bridge edges (Personal DB only; defaults omitted --workspace to "*")'
+        )
 })
-addOutputOptions(visualizeCmd)
+addPlainTextOutputOptions(visualizeCmd)
 addCoreOptions(visualizeCmd)
 addDatabaseOptions(visualizeCmd)
 addWorkspaceScopeOptions(visualizeCmd)
@@ -219,18 +262,17 @@ addWorkspaceScopeOptions(sessionCmd)
 addAgentInstructions(sessionCmd,
     `
 🤖 AI AGENT INSTRUCTIONS:
-- This is a convenience alias. It behaves exactly like the 'search' command, but prepends 'session ' to your query if arguments are provided, or defaults to 'session summary'.`
+- This is a convenience alias. It behaves like the 'search' command, prepending 'session ' whenever positional arguments or \`-q\`/\`--query\`/\`--term\`/\`--keyword\` terms are provided (defaulting to 'session summary' when neither is set).`
 )
-sessionCmd.action(withValidation(() => import('./schemas.js').then((m) => m.searchOptionsSchema), async (args: string[], options: ReturnType<typeof cliSchemas.searchOptionsSchema.parse>, command: Command) => {
-    const { query: optQuery, term, keyword, ...rest } = options;
-    const extra = optQuery ?? term ?? keyword;
-    const terms = [...args, ...(extra !== undefined && extra !== '' ? [extra] : [])];
-    const query = terms.length > 0 ? "session " + terms.join(" ") : "session summary";
-    const { searchAction } = await import('./commands/search.js');
-    await searchAction(query, rest, command);
-}))
+sessionCmd.action(
+    withValidation(
+        () => import('./schemas.js').then((m) => m.searchOptionsSchema),
+        lazyAction(async () => (await import('./commands/search.js')).sessionAction)
+    )
+)
 
-let normalizedArgv: string[] = process.argv
+// [INVARIANT] normalizeCliArgv must run after subcommand registration; the commit action closure reads the reassigned normalizedArgv to forward raw flags verbatim.
+let normalizedArgv = process.argv
 program
     .command('commit [args...]')
     .description('Stage files, enforce commit safety/trailers, and optionally record a Memory Journal entry')

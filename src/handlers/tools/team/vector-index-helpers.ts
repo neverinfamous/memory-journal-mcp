@@ -36,6 +36,7 @@ function startTeamBackgroundRebuildResponse(
     rebuildOpts: { projectNumber?: number; workspaceId?: string },
     sessionId: string | undefined
 ): Record<string, unknown> {
+    // [INVARIANT] Gate background rebuilds behind maintenanceManager checks and track them via withActiveJob for graceful shutdown.
     const maintenanceManager = context.config?.runtime?.maintenanceManager
     if (typeof maintenanceManager?.assertNotInMaintenanceMode === 'function') {
         maintenanceManager.assertNotInMaintenanceMode()

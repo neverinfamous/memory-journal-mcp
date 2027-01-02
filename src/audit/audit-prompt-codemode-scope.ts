@@ -3,6 +3,7 @@
  */
 
 import { ALL_KNOWN_PROMPT_NAMES, normalizePromptAliasForScope } from '../auth/scope-map.js'
+import { getToolGroup } from '../filtering/tool-filter.js'
 import { resolveRegistryMatchForTarget } from '../handlers/prompts/adversarial-args.js'
 import {
     DUMMY_GET_PROMPT_TOOL_NAMES,
@@ -11,7 +12,7 @@ import {
 import type { ProjectRegistryEntry } from '../types/index.js'
 import { exactRegistryKey, uniqueWorkspaceForProject } from '../utils/workspace-registry-match.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
-import { isRecord } from '../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
 import { resolveEffectiveProjectRegistry } from '../utils/workspace-resolver.js'
 import {
     classifyAuditWorkspaceString,
@@ -32,6 +33,7 @@ const COLLIDING_CRUD_TOOL_NAMES = new Set<string>([
 ])
 export const PROMPT_NAME_ARG_KEYS = ['name', 'Name', 'prompt', 'prompt_name', 'promptName'] as const
 
+/** [INVARIANT] Retains conflicting alias keys so strict Zod validation fails closed. */
 export function promoteGetPromptArgAliases(raw: Record<string, unknown>): Record<string, unknown> {
     const promoteName = raw['Name'] !== undefined && raw['name'] === undefined
     const promotePromptName = raw['promptName'] !== undefined && raw['prompt_name'] === undefined
@@ -59,7 +61,7 @@ const WORKFLOW_PROMPT_NAMES = new Set([
 
 export function isPromptDispatchToolName(toolName: string): boolean {
     if (GET_PROMPT_TOOL_SET.has(toolName) || DIRECT_PROMPT_TOOL_SET.has(toolName)) return true
-    if (COLLIDING_CRUD_TOOL_NAMES.has(toolName)) return false
+    if (COLLIDING_CRUD_TOOL_NAMES.has(toolName) || getToolGroup(toolName) !== undefined) return false
     return ALL_KNOWN_PROMPT_NAMES.has(normalizePromptAliasForScope(toolName))
 }
 
@@ -96,14 +98,17 @@ function hasPromptScopeDecoyKeys(obj: Record<string, unknown>): boolean {
     return false
 }
 
+const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 function stripGetPromptEnvelopeKeys(obj: Record<string, unknown>): Record<string, unknown> {
-    const out: Record<string, unknown> = {}
+    const out = createNullProtoRecord()
     for (const [k, v] of Object.entries(obj)) {
-        if (!GET_PROMPT_ENVELOPE_EXCLUDE.has(k)) out[k] = v
+        if (!GET_PROMPT_ENVELOPE_EXCLUDE.has(k) && !PROTO_KEYS.has(k)) out[k] = v
     }
     return out
 }
 
+// [BOUNDARY] Enforces mutual decoy-key anti-smuggling between outer envelope and `arguments` across dispatch modes, returning 'conflict' when decoy scope keys appear in the non-authoritative container; stripGetPromptEnvelopeKeys copies into a null-prototype record excluding PROTO_KEYS.
 function resolvePromptExecutionArgs(
     rawArgs: unknown,
     mode: PromptAuditDispatchMode
@@ -122,9 +127,10 @@ function resolvePromptExecutionArgs(
 }
 
 /** Pick the first non-blank direct `load-briefing` fallback project candidate (`project`, `name`, `target`, `repo`, `workspace`). */
-export function pickLoadBriefingDirectFallbackProject(
-    effectiveArgs: Record<string, unknown>
-): string | undefined {
+function resolveLoadBriefingDirectFallback(effectiveArgs: Record<string, unknown>): {
+    candidate: string | undefined
+    invalidNumeric: boolean
+} {
     for (const k of ['project', 'name', 'target', 'repo', 'workspace'] as const) {
         const val = effectiveArgs[k]
         if (typeof val === 'string' && val.trim() !== '') {
@@ -132,20 +138,31 @@ export function pickLoadBriefingDirectFallbackProject(
                 const normName = normalizePromptAliasForScope(val)
                 if (normName === 'load-briefing' || normName === 'briefing') continue
             }
-            return val
+            return { candidate: val, invalidNumeric: false }
         }
-        if (typeof val === 'number' || typeof val === 'boolean') {
-            return String(val)
+        if (typeof val === 'number') {
+            if (!Number.isSafeInteger(val)) return { candidate: undefined, invalidNumeric: true }
+            return { candidate: String(val), invalidNumeric: false }
         }
+        if (typeof val === 'boolean') return { candidate: String(val), invalidNumeric: false }
     }
-    return undefined
+    return { candidate: undefined, invalidNumeric: false }
+}
+
+export function pickLoadBriefingDirectFallbackProject(
+    effectiveArgs: Record<string, unknown>
+): string | undefined {
+    return resolveLoadBriefingDirectFallback(effectiveArgs).candidate
 }
 
 function resolveLoadBriefingProjectsCandidate(
     effectiveArgs: Record<string, unknown>,
     mode: PromptAuditDispatchMode
-): { candidate: string | undefined; hadBlankExplicitProjects: boolean } {
+): { candidate: string | undefined; hadBlankExplicitProjects: boolean; invalidNumeric: boolean } {
     const rawProjects = effectiveArgs['projects']
+    if (typeof rawProjects === 'number' && !Number.isSafeInteger(rawProjects)) {
+        return { candidate: undefined, hadBlankExplicitProjects: true, invalidNumeric: true }
+    }
     const projectsStr =
         typeof rawProjects === 'string'
             ? rawProjects
@@ -155,15 +172,18 @@ function resolveLoadBriefingProjectsCandidate(
     if (projectsStr !== undefined && projectsStr !== '') {
         return {
             candidate: projectsStr,
-            hadBlankExplicitProjects: projectsStr.trim() === '',
+            hadBlankExplicitProjects: projectsStr.split(',').every((t) => t.trim() === ''),
+            invalidNumeric: false,
         }
     }
     if (mode !== 'direct_prompt_tool') {
-        return { candidate: undefined, hadBlankExplicitProjects: false }
+        return { candidate: undefined, hadBlankExplicitProjects: false, invalidNumeric: false }
     }
+    const fb = resolveLoadBriefingDirectFallback(effectiveArgs)
     return {
-        candidate: pickLoadBriefingDirectFallbackProject(effectiveArgs),
-        hadBlankExplicitProjects: false,
+        candidate: fb.candidate,
+        hadBlankExplicitProjects: fb.invalidNumeric,
+        invalidNumeric: fb.invalidNumeric,
     }
 }
 function extractLoadBriefingProjectsScope(
@@ -260,43 +280,55 @@ function applyAdversarialTargetOrTopicScope(
     return undefined
 }
 
+function pairOptimizeJournalByRegistryKey(
+    matchedKey: string,
+    reg: Record<string, ProjectRegistryEntry> | undefined,
+    decoyWs: ReturnType<typeof extractRawWorkspaceArgClass>,
+    decoyProj: ReturnType<typeof extractRawProjectArgClass>
+): RawExtractedAuditScope {
+    const regNum = reg?.[matchedKey]?.project_number
+    if (
+        (decoyWs.kind !== 'absent' &&
+            (decoyWs.kind !== 'valid' ||
+                (exactRegistryKey(decoyWs.workspaceId, reg) ?? decoyWs.workspaceId).toLowerCase() !==
+                    matchedKey.toLowerCase())) ||
+        (decoyProj.kind !== 'absent' &&
+            (decoyProj.kind !== 'valid' || (regNum !== undefined && decoyProj.projectNumber !== regNum)))
+    ) {
+        return CONFLICT_SCOPE
+    }
+    return {
+        workspaceId: matchedKey,
+        ...(regNum !== undefined ? { projectNumber: regNum } : {}),
+        explicitWildcardWorkspace: false,
+        suppressSessionFallback: true,
+    }
+}
+
 function extractOptimizeJournalAuditScope(
     merged: Record<string, unknown>,
     reg: Record<string, ProjectRegistryEntry> | undefined
 ): RawExtractedAuditScope {
     const rawProject = merged['project']
+    const decoyWs = extractRawWorkspaceArgClass(merged, true)
+    const decoyProj = extractRawProjectArgClass(merged, true)
     if (
         rawProject === undefined ||
         rawProject === null ||
         (typeof rawProject === 'string' && rawProject.trim() === '')
     ) {
+        if (decoyWs.kind !== 'absent' || decoyProj.kind !== 'absent') return CONFLICT_SCOPE
         return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
     }
-    if (typeof rawProject !== 'string' && typeof rawProject !== 'number') {
+    if (
+        (typeof rawProject !== 'string' && typeof rawProject !== 'number') ||
+        (typeof rawProject === 'number' && !Number.isSafeInteger(rawProject))
+    )
         return CONFLICT_SCOPE
-    }
     const trimmed = String(rawProject).trim()
-    const decoyWs = extractRawWorkspaceArgClass(merged, true)
-    const decoyProj = extractRawProjectArgClass(merged, true)
     const matchedKey = exactRegistryKey(trimmed, reg)
     if (matchedKey !== undefined) {
-        const regNum = reg?.[matchedKey]?.project_number
-        if (
-            (decoyWs.kind !== 'absent' &&
-                (decoyWs.kind !== 'valid' ||
-                    (exactRegistryKey(decoyWs.workspaceId, reg) ?? decoyWs.workspaceId).toLowerCase() !==
-                        matchedKey.toLowerCase())) ||
-            (decoyProj.kind !== 'absent' &&
-                (decoyProj.kind !== 'valid' || (regNum !== undefined && decoyProj.projectNumber !== regNum)))
-        ) {
-            return CONFLICT_SCOPE
-        }
-        return {
-            workspaceId: matchedKey,
-            ...(regNum !== undefined ? { projectNumber: regNum } : {}),
-            explicitWildcardWorkspace: false,
-            suppressSessionFallback: true,
-        }
+        return pairOptimizeJournalByRegistryKey(matchedKey, reg, decoyWs, decoyProj)
     }
     if (/^#?[+-]?\d+$/.test(trimmed)) {
         const num = parsePositiveProjectNumber(trimmed)
@@ -321,16 +353,21 @@ function extractOptimizeJournalAuditScope(
     }
     const cls = classifyAuditWorkspaceString(trimmed)
     if (cls === 'invalid' || cls === 'blank') return CONFLICT_SCOPE
-    if (cls === 'wildcard') return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
+    if (cls === 'wildcard') {
+        if ((decoyWs.kind !== 'absent' && decoyWs.kind !== 'wildcard') || decoyProj.kind !== 'absent') {
+            return CONFLICT_SCOPE
+        }
+        return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
+    }
     if (
-        decoyWs.kind !== 'absent' &&
-        (decoyWs.kind !== 'valid' || decoyWs.workspaceId.toLowerCase() !== cls.workspaceId.toLowerCase())
+        (decoyWs.kind !== 'absent' &&
+            (decoyWs.kind !== 'valid' || decoyWs.workspaceId.toLowerCase() !== cls.workspaceId.toLowerCase())) ||
+        decoyProj.kind !== 'absent'
     ) {
         return CONFLICT_SCOPE
     }
     return {
         workspaceId: cls.workspaceId,
-        ...(decoyProj.kind === 'valid' ? { projectNumber: decoyProj.projectNumber } : {}),
         explicitWildcardWorkspace: false,
         suppressSessionFallback: true,
     }
@@ -395,8 +432,12 @@ export function extractRawPromptAuditScope(
         return extractOptimizeJournalAuditScope(merged, reg)
     }
     if (effectiveName === 'load-briefing') {
-        const { candidate: projectsRaw, hadBlankExplicitProjects } =
-            resolveLoadBriefingProjectsCandidate(merged, mode)
+        const {
+            candidate: projectsRaw,
+            hadBlankExplicitProjects,
+            invalidNumeric,
+        } = resolveLoadBriefingProjectsCandidate(merged, mode)
+        if (invalidNumeric) return CONFLICT_SCOPE
         if (projectsRaw !== undefined) {
             const projectsScope = extractLoadBriefingProjectsScope(projectsRaw, reg)
             if (projectsScope !== undefined) return projectsScope

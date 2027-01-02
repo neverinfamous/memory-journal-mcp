@@ -184,6 +184,7 @@ export function isWslManagementCommand(args: readonly string[]): boolean {
   return sawMgmt;
 }
 
+// [INVARIANT]: Skips management commands; injects `AGENT_EXEC_WSL_UUID` via `-e env` for `/proc/*/environ` cleanup and wraps leading `VAR=VAL`.
 export function injectUuidIntoDirectWslArgs(args: string[]): string[] {
   if (isWslManagementCommand(args)) return args;
   let execMarkerIdx = -1;
@@ -331,12 +332,12 @@ function killUnixTree(child: ChildProcess, pid: number, force = true, parentGone
     return;
   }
   setTimeout(() => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
     try {
       process.kill(-pid, 'SIGKILL');
     } catch (err: unknown) {
       logUnexpectedKillError(`delayed process.kill -${pid}`, err);
     }
+    if (child.exitCode !== null || child.signalCode !== null) return;
     try {
       child.kill('SIGKILL');
     } catch (err: unknown) {

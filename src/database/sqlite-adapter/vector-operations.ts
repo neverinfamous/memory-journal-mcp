@@ -1,3 +1,4 @@
+import { ValidationError } from '../../types/errors.js'
 import type { NativeConnectionManager } from './native-connection.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { isMissingTableError } from './schema-errors.js'
@@ -28,7 +29,10 @@ export class VectorOperations {
     }
 
     upsertVector(entryId: number, embedding: Float32Array): void {
-        // [INVARIANT] sqlite-vec vec0 requires BigInt binds for INTEGER PRIMARY KEY (entry_id).
+        if (!Number.isSafeInteger(entryId) || entryId <= 0) {
+            throw new ValidationError('entryId must be a positive safe integer')
+        }
+        // [INVARIANT] sqlite-vec vec0 requires BigInt binds and rejects INSERT OR REPLACE/ON CONFLICT; delete+insert inside runImmediateWriteTx is required.
         const bigId = BigInt(entryId)
         const db = this.connection.getNativeDb()
         const deleteStmt = db.prepare('DELETE FROM vec_embeddings WHERE entry_id = ?')
@@ -45,6 +49,9 @@ export class VectorOperations {
         if (vectors.length === 0) return
         const deduped = new Map<bigint, Float32Array>()
         for (const vec of vectors) {
+            if (!Number.isSafeInteger(vec.entryId) || vec.entryId <= 0) {
+                throw new ValidationError('entryId must be a positive safe integer')
+            }
             deduped.set(BigInt(vec.entryId), vec.embedding)
         }
         const uniqueIds = Array.from(deduped.keys())
@@ -208,6 +215,7 @@ export class VectorOperations {
     }
 
     getVector(entryId: number): Float32Array | null {
+        if (!Number.isSafeInteger(entryId) || entryId <= 0) return null
         try {
             const db = this.connection.getNativeDb()
             const row = db
@@ -217,6 +225,7 @@ export class VectorOperations {
                 .get(BigInt(entryId))
             if (!row) return null
             const count = Math.floor(row.embedding.byteLength / Float32Array.BYTES_PER_ELEMENT)
+            // [INVARIANT] Unaligned SQLite BLOB `Buffer` views throw `RangeError` in `new Float32Array(...)`, requiring the aligned slice copy fallback.
             if (row.embedding.byteOffset % Float32Array.BYTES_PER_ELEMENT === 0) {
                 return new Float32Array(row.embedding.buffer, row.embedding.byteOffset, count)
             }
@@ -260,6 +269,7 @@ export class VectorOperations {
     }
 
     deleteVector(entryId: number): boolean {
+        if (!Number.isSafeInteger(entryId) || entryId <= 0) return false
         try {
             const result = this.connection
                 .getNativeDb()

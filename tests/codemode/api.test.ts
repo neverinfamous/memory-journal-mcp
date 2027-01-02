@@ -19,6 +19,11 @@ import {
     createJournalApi,
     createGroupApi,
 } from '../../src/codemode/api/index.js'
+import { GROUP_EXAMPLES } from '../../src/codemode/constants/examples-and-params.js'
+import { METHOD_ALIASES } from '../../src/codemode/constants/method-aliases.js'
+import { STRICT_ATTACHED_API_KEYS } from '../../src/codemode/proxy-helpers.js'
+import { FORBIDDEN_PROXY_KEYS } from '../../src/codemode/proxy-namespaces.js'
+import { TOOL_GROUPS } from '../../src/filtering/tool-constants.js'
 import { buildApiProxy } from '../../src/codemode/worker-api-proxy.js'
 import { getAllowedMethodMetadata } from '../../src/codemode/worker-rpc-handler.js'
 import { ValidationError } from '../../src/types/errors.js'
@@ -47,7 +52,6 @@ function createMockTool(
 
 function createMinimalToolSet(): ToolDefinition[] {
     return [
-        createMockTool('create_entry', 'core'),
         createMockTool('create_entry', 'core'),
         createMockTool('get_entry_by_id', 'core'),
         createMockTool('get_recent_entries', 'core'),
@@ -259,13 +263,12 @@ describe('JournalApi', () => {
             const handler = vi.fn().mockResolvedValue({ success: true })
             const tools = [createMockTool('search_entries', 'search', handler)]
             const testApi = new JournalApi(tools)
-            await testApi.search['searchEntries']!([
+            const input = [
                 'array arg does not become query',
                 'or options merge in certain branches',
-            ])
-            // The first argument is an array, so positional checks might just pass it or fail gracefully. Wait, search_entries maps first arg to "query", but if arg is an array, it skips single-primitive checks and tries to merge if there is a positional param map string.
-            // For a single array arg, it just passes it through right?
-            expect(handler).toHaveBeenCalled()
+            ]
+            await testApi.search['searchEntries']!(input)
+            expect(handler).toHaveBeenCalledWith(input)
         })
     })
 
@@ -553,5 +556,116 @@ describe('createGroupApi structured error propagation', () => {
             template_project_number: 5,
             link_repo: false,
         })
+    })
+})
+
+describe('METHOD_ALIASES and GROUP_EXAMPLES parity', () => {
+    function createFullToolSet(): ToolDefinition[] {
+        const tools: ToolDefinition[] = []
+        for (const [group, names] of Object.entries(TOOL_GROUPS)) {
+            if (group === 'codemode') continue
+            for (const name of names) {
+                tools.push(createMockTool(name, group))
+            }
+        }
+        return tools
+    }
+
+    it('wires core.readResource and aliases with structured validation error parity', async () => {
+        const fullApi = createJournalApi(createFullToolSet())
+        expect(typeof fullApi.core['readResource']).toBe('function')
+        expect(fullApi.core['read_resource']).toBe(fullApi.core['readResource'])
+        const res = await fullApi.core['readResource']!()
+        expect(res).toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: true,
+        })
+        const recentRes = await fullApi.core['readResource']!('memory://recent')
+        expect(recentRes).toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            error: expect.stringContaining('mj.core.getRecentEntries()'),
+        })
+        const sigRes = await fullApi.core['readResource']!('memory://significant')
+        expect(sigRes).toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            error: expect.stringContaining('mj.search.searchEntries({ sort_by: "importance" })'),
+        })
+    })
+
+    it('resolves every METHOD_ALIASES target to a function on JournalApi', () => {
+        const fullApi = createJournalApi(createFullToolSet())
+        const unresolved: string[] = []
+        for (const [group, aliases] of Object.entries(METHOD_ALIASES)) {
+            const groupApi = (fullApi as unknown as Record<string, Record<string, unknown>>)[group]
+            if (!groupApi) {
+                unresolved.push(`${group}:<missing-group>`)
+                continue
+            }
+            for (const [aliasName, canonical] of Object.entries(aliases)) {
+                if (typeof groupApi[canonical] !== 'function') {
+                    unresolved.push(`${group}.${aliasName} -> ${canonical}`)
+                }
+            }
+        }
+        expect(unresolved).toEqual([])
+    })
+
+    it('does not collide METHOD_ALIASES keys with worker group proxy reserved/introspection keys', async () => {
+        // Mirror groupCallable in src/codemode/worker/worker-api-proxy-core.ts
+        const groupTarget = (): void => {
+            /* introspection template */
+        }
+        for (const key of STRICT_ATTACHED_API_KEYS) {
+            Object.defineProperty(groupTarget, key, {
+                value: undefined,
+                enumerable: false,
+                configurable: true,
+                writable: true,
+            })
+        }
+        const collisions: string[] = []
+        for (const [group, aliases] of Object.entries(METHOD_ALIASES)) {
+            for (const aliasName of Object.keys(aliases)) {
+                if (!FORBIDDEN_PROXY_KEYS.has(aliasName) && aliasName in groupTarget) {
+                    collisions.push(`${group}.${aliasName}`)
+                }
+            }
+        }
+        expect(collisions).toEqual([])
+
+        const proxy = buildApiProxy(
+            () => Promise.resolve({ success: true }),
+            { analytics: ['get_statistics'] },
+            {}
+        )
+        const analyticsGroup = proxy['analytics'] as Record<
+            string,
+            () => Promise<{ group: string }>
+        >
+        expect((await analyticsGroup['help']!()).group).toBe('analytics')
+        expect((await analyticsGroup['describe']!()).group).toBe('analytics')
+    })
+
+    it('resolves every GROUP_EXAMPLES mj.<group>.<method>() call to a wired function on JournalApi', () => {
+        const fullApi = createJournalApi(createFullToolSet())
+        const unresolved: string[] = []
+        const callRe = /\bmj\.([a-zA-Z0-9_]+)\.([a-zA-Z0-9_]+)\s*\(/g
+        for (const [group, examples] of Object.entries(GROUP_EXAMPLES)) {
+            for (const example of examples) {
+                for (const m of example.matchAll(callRe)) {
+                    const g = m[1]!
+                    const method = m[2]!
+                    const groupApi = (fullApi as unknown as Record<string, Record<string, unknown>>)[g]
+                    if (!groupApi || typeof groupApi[method] !== 'function') {
+                        unresolved.push(`${group}: mj.${g}.${method}()`)
+                    }
+                }
+            }
+        }
+        expect(unresolved).toEqual([])
     })
 })

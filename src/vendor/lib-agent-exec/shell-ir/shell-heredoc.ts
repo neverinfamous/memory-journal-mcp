@@ -1,7 +1,15 @@
 // @ts-nocheck
 /**
- * [INTENT]: POSIX heredoc span discovery and O(N) dialect line-continuation & comment strippers for `src/shell-ir/`.
+ * [INTENT]: O(N) dialect line-continuation & comment strippers for `src/shell-ir/`.
+ * [BOUNDARY]: Re-exports `PosixHeredocSpan` and `scanPosixHeredocSpans` from `./shell-heredoc-spans.js` for caller continuity.
  */
+import {
+  COMMENT_BOUNDARY_PREV_RE,
+  type PosixHeredocSpan,
+  scanPosixHeredocSpans,
+  skipAnsiCSingleSpan,
+  skipSingleQuotedInCommentScan,
+} from './shell-heredoc-spans.js';
 import {
   type ShellDialect,
   type ShellSpan,
@@ -11,156 +19,12 @@ import {
   findDoubleQuotedParenSubstEnd,
   findPwshBlockCommentEnd,
   isPwshCommentBoundaryChar,
+  isPwshDoubleQuote,
+  isPwshSingleQuote,
+  scanPwshHereString,
 } from './shell-subst.js';
 
-export interface PosixHeredocSpan {
-  readonly start: number;
-  readonly bodyEnd: number;
-  readonly end: number;
-  readonly quoted: boolean;
-}
-
-interface PendingHeredocEntry {
-  readonly delim: string;
-  readonly stripTabs: boolean;
-  readonly quoted: boolean;
-}
-
-const COMMENT_BOUNDARY_PREV_RE = /[\s;(|&)]/;
-const HEREDOC_DELIM_STOP_RE = /[\s;|&()<>]/;
-
-function readPosixHeredocDelim(source: string, start: number): { delim: string; quoted: boolean; nextIdx: number } {
-  let i = start;
-  let delim = '';
-  let quoted = false;
-  while (i < source.length) {
-    const ch = source.charAt(i);
-    if (HEREDOC_DELIM_STOP_RE.test(ch)) break;
-    if (ch === '\\' && i + 1 < source.length) {
-      quoted = true;
-      delim += source.charAt(i + 1);
-      i += 2;
-      continue;
-    }
-    if (ch === "'") {
-      quoted = true;
-      const close = source.indexOf("'", i + 1);
-      if (close === -1) { delim += source.slice(i + 1); i = source.length; break; }
-      delim += source.slice(i + 1, close);
-      i = close + 1;
-      continue;
-    }
-    if (ch === '"') {
-      quoted = true;
-      let k = i + 1;
-      while (k < source.length) {
-        const dc = source.charAt(k);
-        if (dc === '\\' && k + 1 < source.length) {
-          const next = source.charAt(k + 1);
-          delim += (next === '"' || next === '\\' || next === '$' || next === '`' || next === '\n') ? next : `\\${next}`;
-          k += 2;
-          continue;
-        }
-        if (dc === '"') { k++; break; }
-        delim += dc;
-        k++;
-      }
-      i = k;
-      continue;
-    }
-    delim += ch;
-    i++;
-  }
-  return { delim, quoted, nextIdx: i };
-}
-
-function consumeHeredocBodySpan(
-  source: string,
-  bodyStart: number,
-  delim: string,
-  stripTabs: boolean,
-): { bodyEnd: number; afterDelimPos: number } {
-  let pos = bodyStart;
-  while (pos < source.length) {
-    const lineStart = pos;
-    const nlIdx = source.indexOf('\n', pos);
-    const lineRawEnd = nlIdx === -1 ? source.length : nlIdx;
-    const lineEnd = lineRawEnd > pos && source[lineRawEnd - 1] === '\r' ? lineRawEnd - 1 : lineRawEnd;
-    const rawLine = source.slice(pos, lineEnd);
-    const candidate = stripTabs ? rawLine.replace(/^\t+/, '') : rawLine;
-    pos = nlIdx === -1 ? source.length : nlIdx + 1;
-    if (candidate === delim) return { bodyEnd: lineStart, afterDelimPos: pos };
-  }
-  return { bodyEnd: source.length, afterDelimPos: source.length };
-}
-
-function skipAnsiCSingleSpan(source: string, contentStart: number): number {
-  let k = contentStart;
-  while (k < source.length) {
-    if (source[k] === '\\') { k += 2; continue; }
-    if (source[k] === "'") return k;
-    k++;
-  }
-  return source.length - 1;
-}
-
-/** [INTENT]: Scan POSIX `<<` / `<<-` heredoc body byte spans in O(N) so pre-lex strippers ignore literal quotes inside heredoc bodies. */
-export function scanPosixHeredocSpans(source: string): readonly PosixHeredocSpan[] {
-  if (!source.includes('<<')) return [];
-  const spans: PosixHeredocSpan[] = [];
-  const pending: PendingHeredocEntry[] = [];
-  for (let i = 0; i < source.length; i++) {
-    const ch = source.charAt(i);
-    if (ch === '\\') {
-      if (source[i + 1] === '\r' && source[i + 2] === '\n') i += 2;
-      else i++;
-      continue;
-    }
-    if (ch === '$' && source[i + 1] === "'") { i = skipAnsiCSingleSpan(source, i + 2); continue; }
-    if (ch === "'") {
-      const q = source.indexOf("'", i + 1);
-      i = q === -1 ? source.length - 1 : q;
-      continue;
-    }
-    if (ch === '"' || (ch === '$' && source[i + 1] === '"')) {
-      i = findDoubleQuotedEndWithSubst(source, ch === '$' ? i + 1 : i, false) - 1;
-      continue;
-    }
-    if (ch === '`') { i = findDoubleQuotedBacktickEnd(source, i + 1); continue; }
-    if ((ch === '$' || ch === '<' || ch === '>') && source[i + 1] === '(') {
-      i = findDoubleQuotedParenSubstEnd(source, i + 2, 0, false);
-      continue;
-    }
-    if (ch === '$' && source[i + 1] === '{') { i = findDoubleQuotedParamSubstEnd(source, i + 2, 0, false); continue; }
-    if (ch === '#' && (i === 0 || COMMENT_BOUNDARY_PREV_RE.test(source[i - 1] ?? ''))) {
-      const nl = source.indexOf('\n', i + 1);
-      if (nl === -1) break;
-      i = nl - 1;
-      continue;
-    }
-    if (ch === '<' && source[i + 1] === '<') {
-      if (source[i + 2] === '<') { i += 2; continue; }
-      const stripTabs = source[i + 2] === '-';
-      let k = i + (stripTabs ? 3 : 2);
-      while (k < source.length && (source[k] === ' ' || source[k] === '\t')) k++;
-      const { delim, quoted, nextIdx } = readPosixHeredocDelim(source, k);
-      if (delim.length > 0) pending.push({ delim, stripTabs, quoted });
-      i = nextIdx > i ? nextIdx - 1 : i + 1;
-      continue;
-    }
-    if (ch === '\n' && pending.length > 0) {
-      let pos = i + 1;
-      for (const hd of pending) {
-        const { bodyEnd, afterDelimPos } = consumeHeredocBodySpan(source, pos, hd.delim, hd.stripTabs);
-        spans.push({ start: pos, bodyEnd, end: afterDelimPos, quoted: hd.quoted });
-        pos = afterDelimPos;
-      }
-      pending.length = 0;
-      i = pos - 1;
-    }
-  }
-  return spans;
-}
+export { type PosixHeredocSpan, scanPosixHeredocSpans };
 
 function stripRawContinuationsInRange(text: string, start: number, end: number): string {
   const slice = text.slice(start, end);
@@ -192,10 +56,88 @@ function advancePosixHeredocInContinuations(
   };
 }
 
-/** [INTENT]: Remove POSIX backslash-newline continuations outside single quotes and quoted heredoc bodies. */
+function cleanPosixSubstContinuation(
+  text: string,
+  i: number,
+  depth: number,
+  inDoubleQuote: boolean,
+): { nextIdx: number; replacement: string | null; nextLast: number } {
+  const endRaw = text[i + 1] === '('
+    ? findDoubleQuotedParenSubstEnd(text, i + 2, 0, false)
+    : findDoubleQuotedParamSubstEnd(text, i + 2, 0, inDoubleQuote);
+  const nextIdx = endRaw < text.length ? endRaw : text.length - 1;
+  if (depth >= 8) return { nextIdx, replacement: null, nextLast: -1 };
+  const inner = text.slice(i + 2, endRaw);
+  if (!inner.includes('\\\n') && !inner.includes('\\\r\n')) {
+    return { nextIdx, replacement: null, nextLast: -1 };
+  }
+  const cleaned = stripPosixLineContinuations(inner, depth + 1);
+  if (cleaned === inner) return { nextIdx, replacement: null, nextLast: -1 };
+  const closeCh = endRaw < text.length ? text.charAt(endRaw) : '';
+  return {
+    nextIdx,
+    replacement: `${text.slice(i, i + 2)}${cleaned}${closeCh}`,
+    nextLast: endRaw < text.length ? endRaw + 1 : text.length,
+  };
+}
+
+function cleanPosixBacktickContinuation(
+  text: string,
+  i: number,
+  depth: number,
+): { nextIdx: number; replacement: string | null; nextLast: number } {
+  const endRaw = findDoubleQuotedBacktickEnd(text, i + 1);
+  const nextIdx = endRaw < text.length ? endRaw : text.length - 1;
+  if (depth >= 8) return { nextIdx, replacement: null, nextLast: -1 };
+  const inner = text.slice(i + 1, endRaw);
+  if (!inner.includes('\\\n') && !inner.includes('\\\r\n')) {
+    return { nextIdx, replacement: null, nextLast: -1 };
+  }
+  const cleaned = stripPosixLineContinuations(inner, depth + 1);
+  if (cleaned === inner) return { nextIdx, replacement: null, nextLast: -1 };
+  const closeCh = endRaw < text.length ? '`' : '';
+  return {
+    nextIdx,
+    replacement: `\`${cleaned}${closeCh}`,
+    nextLast: endRaw < text.length ? endRaw + 1 : text.length,
+  };
+}
+
+function cleanPosixContinuationSubstitution(
+  text: string,
+  i: number,
+  depth: number,
+  inDoubleQuote: boolean,
+  isBacktick: boolean,
+): { nextIdx: number; replacement: string | null; nextLast: number } {
+  return isBacktick
+    ? cleanPosixBacktickContinuation(text, i, depth)
+    : cleanPosixSubstContinuation(text, i, depth, inDoubleQuote);
+}
+
+function tryCleanPosixSubstAt(
+  text: string,
+  i: number,
+  depth: number,
+  quote: string,
+): { nextIdx: number; replacement: string | null; nextLast: number } | null {
+  const ch = text.charAt(i);
+  if (ch === '`') {
+    return cleanPosixContinuationSubstitution(text, i, depth, quote === '"', true);
+  }
+  const next = text[i + 1];
+  const isDollarSubst = ch === '$' && (next === '(' || next === '{');
+  const isProcSubst = quote === '' && (ch === '<' || ch === '>') && next === '(';
+  if (isDollarSubst || isProcSubst) {
+    return cleanPosixContinuationSubstitution(text, i, depth, quote === '"', false);
+  }
+  return null;
+}
+
+/** [INTENT]: Remove POSIX backslash-newline continuations outside single quotes, quoted heredoc bodies, and unquoted # comments. */
 export function stripPosixLineContinuations(text: string, depth = 0): string {
   if (!text.includes('\\\n') && !text.includes('\\\r\n')) return text;
-  const heredocs = depth === 0 ? scanPosixHeredocSpans(text) : [];
+  const heredocs = text.includes('<<') ? scanPosixHeredocSpans(text) : [];
   let hdIdx = 0;
   let out = '';
   let last = 0;
@@ -203,6 +145,7 @@ export function stripPosixLineContinuations(text: string, depth = 0): string {
   let inAnsiC = false;
   let esc = false;
   for (let i = 0; i < text.length; i++) {
+    while (hdIdx < heredocs.length && (heredocs[hdIdx]?.end ?? 0) <= i) hdIdx++;
     const nextHd = quote === '' ? heredocs[hdIdx] : undefined;
     if (nextHd !== undefined && i === nextHd.start) {
       hdIdx++;
@@ -225,19 +168,16 @@ export function stripPosixLineContinuations(text: string, depth = 0): string {
       i++;
       continue;
     }
-    if (quote === '"') {
-      if (ch === '$' && (text[i + 1] === '(' || text[i + 1] === '{') && depth < 8) {
-        const endRaw = text[i + 1] === '(' ? findDoubleQuotedParenSubstEnd(text, i + 2, 0, false) : findDoubleQuotedParamSubstEnd(text, i + 2, 0);
-        const end = endRaw < text.length ? endRaw : text.length - 1;
-        const slice = text.slice(i, end + 1);
-        if (slice.includes('\\\n') || slice.includes('\\\r\n')) {
-          out += `${text.slice(last, i)}${stripPosixLineContinuations(slice, depth + 1)}`;
-          last = end + 1;
-        }
-        i = end;
-        continue;
+    const sub = tryCleanPosixSubstAt(text, i, depth, quote);
+    if (sub !== null) {
+      if (sub.replacement !== null) {
+        out += `${text.slice(last, i)}${sub.replacement}`;
+        last = sub.nextLast;
       }
-      if (ch === '`') { i = findDoubleQuotedBacktickEnd(text, i + 1); continue; }
+      i = sub.nextIdx;
+      continue;
+    }
+    if (quote === '"') {
       if (ch === '"') quote = '';
       continue;
     }
@@ -254,7 +194,7 @@ export function stripPosixLineContinuations(text: string, depth = 0): string {
   return last === 0 ? text : `${out}${text.slice(last)}`;
 }
 
-/** [INTENT]: Remove PowerShell backtick-newline continuations outside single-quoted strings and comments. */
+/** [INTENT]: Remove PowerShell backtick-newline continuations outside quoted strings (except nested `$(...)`), here-strings, and comments. */
 export function stripPwshLineContinuations(text: string, depth = 0): string {
   if (!text.includes('`\n') && !text.includes('`\r\n')) return text;
   let out = '';
@@ -263,16 +203,16 @@ export function stripPwshLineContinuations(text: string, depth = 0): string {
   for (let i = 0; i < text.length; i++) {
     const ch = text.charAt(i);
     if (quote === "'") {
-      if (ch === "'") { if (text[i + 1] === "'") i++; else quote = ''; }
+      if (isPwshSingleQuote(ch)) { if (isPwshSingleQuote(text[i + 1])) i++; else quote = ''; }
       continue;
     }
     if (quote === '"') {
       if (ch === '`') { i++; continue; }
-      if (ch === '"' && text[i + 1] === '"') { i++; continue; }
-      if (ch === '$' && text[i + 1] === '(' && depth < 8) {
+      if (isPwshDoubleQuote(ch) && isPwshDoubleQuote(text[i + 1])) { i++; continue; }
+      if (ch === '$' && text[i + 1] === '(') {
         const endRaw = findDoubleQuotedParenSubstEnd(text, i + 2, 0, true);
         const end = endRaw < text.length ? endRaw : text.length - 1;
-        const slice = text.slice(i, end + 1);
+        const slice = depth < 8 ? text.slice(i, end + 1) : '';
         if (slice.includes('`\n') || slice.includes('`\r\n')) {
           out += `${text.slice(last, i)}${stripPwshLineContinuations(slice, depth + 1)}`;
           last = end + 1;
@@ -280,8 +220,12 @@ export function stripPwshLineContinuations(text: string, depth = 0): string {
         i = end;
         continue;
       }
-      if (ch === '"') quote = '';
+      if (isPwshDoubleQuote(ch)) quote = '';
       continue;
+    }
+    if (ch === '@') {
+      const hs = scanPwshHereString(text, i);
+      if (hs !== null) { i = hs.endIdx - 1; continue; }
     }
     if (ch === '`') {
       const next = text[i + 1];
@@ -300,7 +244,8 @@ export function stripPwshLineContinuations(text: string, depth = 0): string {
       i = nl;
       continue;
     }
-    if (ch === "'" || ch === '"') quote = ch;
+    if (isPwshSingleQuote(ch)) quote = "'";
+    else if (isPwshDoubleQuote(ch)) quote = '"';
   }
   return last === 0 ? text : `${out}${text.slice(last)}`;
 }
@@ -332,13 +277,14 @@ export function stripShellCommentsAndContinuations(
   source: string,
   dialect: ShellDialect,
   skipContinuations = false,
+  skipComments = false,
 ): { clean: string; commentSpans: readonly ShellSpan[]; heredocs?: readonly PosixHeredocSpan[] } {
   const contStripped = skipContinuations
     ? source
     : (dialect === 'pwsh'
       ? stripPwshLineContinuations(source)
       : (dialect === 'cmd' ? stripCmdLineContinuations(source) : stripPosixLineContinuations(source)));
-  if (dialect === 'cmd' || !contStripped.includes('#')) {
+  if (skipComments || dialect === 'cmd' || !contStripped.includes('#')) {
     return { clean: contStripped, commentSpans: [] };
   }
   const isPwsh = dialect === 'pwsh';
@@ -348,6 +294,7 @@ export function stripShellCommentsAndContinuations(
   let out = '';
   let last = 0;
   for (let i = 0; i < contStripped.length; i++) {
+    while (!isPwsh && hdIdx < heredocs.length && (heredocs[hdIdx]?.end ?? 0) <= i) hdIdx++;
     if (!isPwsh && heredocs[hdIdx] !== undefined && i === heredocs[hdIdx]?.start) {
       const hd = heredocs[hdIdx];
       hdIdx++;
@@ -363,23 +310,19 @@ export function stripShellCommentsAndContinuations(
       i = findDoubleQuotedEndWithSubst(contStripped, i + 1, false) - 1;
       continue;
     }
-    if (ch === "'") {
-      let k = i + 1;
-      while (k < contStripped.length) {
-        if (isPwsh && contStripped[k] === "'" && contStripped[k + 1] === "'") { k += 2; continue; }
-        if (contStripped[k] === "'") break;
-        k++;
-      }
-      i = k;
-      continue;
+    if (isPwsh && ch === '@') {
+      const hs = scanPwshHereString(contStripped, i);
+      if (hs !== null) { i = hs.endIdx - 1; continue; }
     }
-    if (ch === '"') {
+    if (isPwsh ? isPwshSingleQuote(ch) : ch === "'") { i = skipSingleQuotedInCommentScan(contStripped, i, isPwsh); continue; }
+    if (isPwsh ? isPwshDoubleQuote(ch) : ch === '"') {
       i = findDoubleQuotedEndWithSubst(contStripped, i, isPwsh) - 1;
       continue;
     }
     if (!isPwsh && ch === '`') { i = findDoubleQuotedBacktickEnd(contStripped, i + 1); continue; }
-    if (ch === '$' && contStripped[i + 1] === '(') { i = findDoubleQuotedParenSubstEnd(contStripped, i + 2, 0, isPwsh); continue; }
+    if ((ch === '$' || (!isPwsh && (ch === '<' || ch === '>'))) && contStripped[i + 1] === '(') { i = findDoubleQuotedParenSubstEnd(contStripped, i + 2, 0, isPwsh); continue; }
     if (!isPwsh && ch === '$' && contStripped[i + 1] === '{') { i = findDoubleQuotedParamSubstEnd(contStripped, i + 2, 0, false); continue; }
+    // [INVARIANT]: Space-pad stripped comments to equal length (rather than deleting) to preserve character offsets for `commentSpans` alignment and prevent adjacent token merging.
     if (isPwsh && ch === '<' && contStripped[i + 1] === '#' && isPwshCommentBoundaryChar(i === 0 ? undefined : contStripped[i - 1])) {
       const end = findPwshBlockCommentEnd(contStripped, i);
       commentSpans.push({ start: i, end });

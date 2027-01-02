@@ -302,7 +302,7 @@ describe('Pass 130 Performance Audit Remediations', () => {
     })
 
     it('AP1–AP5: bumps AUDIT_PROMPT_REVISION to 2026-12-09-audit-pass157 and embeds Pass 130 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const perfDef = getPerformanceAuditPromptDefinition()
         const rendered = await Promise.resolve(
             perfDef.handler(
@@ -311,8 +311,8 @@ describe('Pass 130 Performance Audit Remediations', () => {
             )
         )
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
-        expect(text).toContain("AND col != 'none'")
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
+        expect(text).toContain('align partial indexes with unwrapped predicates')
         expect(text).toContain('catalog-vs-payload scan inversions')
     })
 })

@@ -1,7 +1,8 @@
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
-import type { ToolHandlerConfig } from '../../types/index.js'
+import type { RelationshipType, ToolHandlerConfig } from '../../types/index.js'
 import { ValidationError, AuthorizationError } from '../../types/errors.js'
-import { CliExitError } from './db-core.js'
+import { readBoundedCliInputFile } from './cli-input-reader.js'
+import { CliExitError, resolveCliServerOptions } from './db-core.js'
 import {
     extractUpdateEntryCliOptions,
     prepareCliEntryUpdate,
@@ -12,6 +13,7 @@ import {
     parseContent,
     parseFrontmatter,
     parseMetadata,
+    parseRelationships,
     buildEntryPayload,
     type EntryPayload,
 } from './entry-payload.js'
@@ -28,22 +30,65 @@ import {
     writeCliEntryResult,
 } from './entry.js'
 
+interface PreReadUpdateInputs {
+    parsedMetadata?: Record<string, unknown> | undefined
+    parsedRelationships?: { target_id: number; relation_type: RelationshipType }[] | undefined
+    autoContextFileContent?: string | undefined
+}
+
+function readPreValidatedUpdateInputs(options: HealedEntryOptions): PreReadUpdateInputs {
+    const preRead: PreReadUpdateInputs = {}
+    if (typeof options.metadata === 'string') {
+        preRead.parsedMetadata = parseMetadata(options.metadata)
+    }
+    if (typeof options.relFile === 'string') {
+        preRead.parsedRelationships = parseRelationships(options.relationships, options.relFile)
+    }
+    if (typeof options.autoContextFile === 'string') {
+        if (options.autoContext !== undefined) {
+            throw new ValidationError(
+                'Conflicting CLI options: cannot specify both --auto-context and --auto-context-file.'
+            )
+        }
+        try {
+            preRead.autoContextFileContent = readBoundedCliInputFile(
+                options.autoContextFile,
+                '--auto-context-file'
+            )
+        } catch (e) {
+            throw new Error(
+                `Failed to read --auto-context-file: ${e instanceof Error ? e.message : String(e)}`,
+                { cause: e }
+            )
+        }
+    }
+    return preRead
+}
+
 function buildUpdatedEntryPayload(
     options: HealedEntryOptions,
     config: ToolHandlerConfig,
     rawContent: string,
     trimmedTargetWs: string | undefined,
-    existingWorkspaceId: string | undefined
+    existingWorkspaceId: string | undefined,
+    preReadInputs?: PreReadUpdateInputs
 ): { content: string; payload: EntryPayload; metaSourceWs: string | undefined } {
     const { frontmatter, body } = parseFrontmatter(rawContent)
     let content = body
-    if (options.title && !content.startsWith('# ')) {
-        content = `# ${options.title}\n\n${content}`
+    if (options.title !== undefined) {
+        const trimmedTitle = options.title.trim()
+        if (trimmedTitle === '') {
+            throw new ValidationError('--title cannot be blank.')
+        }
+        if (!content.startsWith('# ')) {
+            content = `# ${trimmedTitle}\n\n${content}`
+        }
     }
     validateCliEntryContent(content)
     const metadata: Record<string, unknown> = {}
     Object.setPrototypeOf(metadata, null)
-    Object.assign(metadata, frontmatter, parseMetadata(options.metadata))
+    const parsedMeta = preReadInputs?.parsedMetadata ?? parseMetadata(options.metadata)
+    Object.assign(metadata, frontmatter, parsedMeta)
     const metaSourceWs = firstNonBlankString(
         metadata['workspace_id'],
         metadata['workspaceId'],
@@ -55,15 +100,21 @@ function buildUpdatedEntryPayload(
             { workspaceId: '*' }
         )
     }
+    const baseOptions: HealedEntryOptions = {
+        ...options,
+        ...(preReadInputs?.autoContextFileContent !== undefined
+            ? { autoContext: preReadInputs.autoContextFileContent, autoContextFile: undefined }
+            : {}),
+    }
     const effectiveOptions =
         trimmedTargetWs !== undefined
             ? {
-                  ...options,
+                  ...baseOptions,
                   workspaceId: trimmedTargetWs,
                   workspace: trimmedTargetWs,
                   workspace_id: trimmedTargetWs,
               }
-            : options
+            : baseOptions
     let effectiveMetadata = metadata
     if (trimmedTargetWs !== undefined) {
         effectiveMetadata = {}
@@ -78,11 +129,13 @@ function buildUpdatedEntryPayload(
         effectiveMetadata,
         config,
         content,
-        existingWorkspaceId
+        existingWorkspaceId,
+        preReadInputs?.parsedRelationships
     )
     return { content, payload, metaSourceWs }
 }
 
+// [INVARIANT] Cross-workspace reassignment must verify 'member' RBAC on both source and target workspaces before ownership check.
 async function enforceCliUpdateTeamPermissions(
     db: IDatabaseAdapter,
     config: ToolHandlerConfig,
@@ -109,6 +162,47 @@ async function enforceCliUpdateTeamPermissions(
     }
 }
 
+function assertNoSelfReferentialEntryLinks(entryId: number, payload: EntryPayload): void {
+    if (
+        payload.relatedIds.includes(entryId) ||
+        payload.relationships.some((rel) => rel.target_id === entryId)
+    ) {
+        throw new ValidationError(
+            `Self-referential relationship rejected: entry #${String(entryId)} cannot link to itself.`
+        )
+    }
+}
+
+async function preValidateAndOpenUpdateDb(
+    entryId: number,
+    options: HealedEntryOptions,
+    command: Parameters<typeof getDb>[1],
+    trimmedTargetWs: string | undefined,
+    rawWorkspaceOpt: string | undefined
+): Promise<{
+    db: IDatabaseAdapter
+    config: ToolHandlerConfig
+    preParsedContent: string | undefined
+    preReadInputs: PreReadUpdateInputs
+}> {
+    const preResolved = resolveCliServerOptions(options, command, { throwOnExit: true })
+    const hasExplicitContent = options.file !== undefined || options.content !== undefined
+    const preParsedContent = hasExplicitContent ? await parseContent(options) : undefined
+    const preReadInputs = readPreValidatedUpdateInputs(options)
+    // Validate supplied payload/metadata/relationship/auto-context/type/significance/session-id flags before opening DB.
+    const { payload } = buildUpdatedEntryPayload(
+        options,
+        preResolved.serverOptions,
+        preParsedContent ?? 'placeholder',
+        trimmedTargetWs,
+        rawWorkspaceOpt,
+        preReadInputs
+    )
+    assertNoSelfReferentialEntryLinks(entryId, payload)
+    const opened = await getDb(options, command, { throwOnExit: true, preResolved })
+    return { db: opened.db, config: opened.config, preParsedContent, preReadInputs }
+}
+
 export async function updateEntryAction(...args: unknown[]): Promise<void> {
     const { command, rawOptions, restArgs } = extractCliCommandAndRawOptions(args, 'update')
     let db: IDatabaseAdapter | undefined
@@ -121,11 +215,18 @@ export async function updateEntryAction(...args: unknown[]): Promise<void> {
             return
         }
         const { entryId, version, rawWorkspaceOpt, trimmedTargetWs } = validateCliUpdateArgsAndTarget(options)
-        const opened = await getDb(options, command)
+        const opened = await preValidateAndOpenUpdateDb(
+            entryId,
+            options,
+            command,
+            trimmedTargetWs,
+            rawWorkspaceOpt
+        )
         db = opened.db
         const config = opened.config
 
         const existingEntry = db.getEntryById(entryId, '*')
+        // [INVARIANT] Check team RBAC before the null-entry branch so non-members cannot probe entry existence.
         if (options.team === true) {
             await enforceCliUpdateTeamPermissions(db, config, entryId, existingEntry, trimmedTargetWs, rawWorkspaceOpt)
         }
@@ -133,19 +234,16 @@ export async function updateEntryAction(...args: unknown[]): Promise<void> {
             process.stderr.write(`Error: Entry #${String(entryId)} not found or version mismatch.\n`)
             throw new CliExitError(1)
         }
-        const rawContent =
-            options.file === undefined &&
-            options.content === undefined &&
-            existingEntry.content !== undefined
-                ? existingEntry.content
-                : await parseContent(options)
+        const rawContent = opened.preParsedContent ?? existingEntry.content ?? (await parseContent(options))
         const { content, payload, metaSourceWs } = buildUpdatedEntryPayload(
             options,
             config,
             rawContent,
             trimmedTargetWs,
-            existingEntry.workspaceId
+            existingEntry.workspaceId,
+            opened.preReadInputs
         )
+        assertNoSelfReferentialEntryLinks(entryId, payload)
         const updates = await prepareCliEntryUpdate({
             entryId,
             version,

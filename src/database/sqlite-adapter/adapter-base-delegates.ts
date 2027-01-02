@@ -3,7 +3,9 @@
  * Houses connection lifecycle, RBAC team members, author aliases, audit runs, and tags.
  */
 
+import type { Database } from 'better-sqlite3'
 import type { Tag, ToolHandlerConfig } from '../../types/index.js'
+import type { GetLatestAuditRunsOptions } from '../core/audit-runs-interfaces.js'
 import type {
     AuditRunRecord,
     AuthorAlias,
@@ -78,6 +80,10 @@ export class AdapterBaseDelegates {
 
     getDbPath(): string {
         return this.connection.getDbPath()
+    }
+
+    getNativeDb(): Database {
+        return this.connection.getNativeDb()
     }
 
     pragma(command: string): void {
@@ -187,6 +193,10 @@ export class AdapterBaseDelegates {
         return this.tagsMgr.listTags(workspaceId, projectNumber)
     }
 
+    countTags(workspaceId?: string, projectNumber?: number): number {
+        return this.tagsMgr.countTags(workspaceId, projectNumber)
+    }
+
     mergeTags(
         sourceTag: string,
         targetTag: string,
@@ -212,5 +222,13 @@ export class AdapterBaseDelegates {
 
     listAuditRuns(options?: ListAuditRunsOptions): { runs: AuditRunRecord[]; total: number } {
         return this.auditRunsMgr.listAuditRuns(options)
+    }
+
+    getLatestAuditRunsByWorkspaces(
+        auditKind: string,
+        workspaces: readonly string[],
+        options?: GetLatestAuditRunsOptions
+    ): Map<string, AuditRunRecord> {
+        return this.auditRunsMgr.getLatestAuditRunsByWorkspaces(auditKind, workspaces, options)
     }
 }

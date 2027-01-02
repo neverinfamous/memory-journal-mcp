@@ -1,8 +1,8 @@
 import { ValidationError } from '../../../../types/errors.js'
+import { isWinReservedDeviceName } from '../../../../utils/path-safety.js'
 
 const CONTROL_CHARS_RE = /[\p{Cc}\u2028\u2029]/u
 const ENCODED_TRAVERSAL_RE = /%(?:2f|5c|2e|00)/i
-const WIN32_RESERVED_SEGMENT_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
 const ANCHOR_LINE_SUFFIX_RE = /(:L?\d+(?:[-:]L?\d+)?)$/i
 const MAX_ANCHOR_PATH_LEN = 500
 
@@ -10,7 +10,7 @@ const MAX_ANCHOR_PATH_LEN = 500
  * Normalize and validate an `anchor_path` search filter fail-closed.
  * Rejects control chars, percent-encoded traversal/nulls, absolute/UNC/drive/ADS paths,
  * `..`/`.`/empty/Win32-reserved segments, and multiple `#` symbols, while allowing canonical
- * `:line`/`:line-range` suffixes (e.g. `src/core.ts:42`, `src/core.ts:L42-L58`).
+ * `:line`/`:line-range` suffixes (e.g. `path/to/file.ts:42`, `path/to/file.ts:L42-L58`).
  */
 export function normalizeSearchAnchorPath(raw: string): string {
     const trimmed = raw.trim()
@@ -53,7 +53,7 @@ export function normalizeSearchAnchorPath(raw: string): string {
 
     const segments = filePart.split('/')
     for (const seg of segments) {
-        if (seg === '' || seg === '.' || seg === '..' || /[. ]$/.test(seg) || WIN32_RESERVED_SEGMENT_RE.test(seg)) {
+        if (seg === '' || seg === '.' || seg === '..' || /[. ]$/.test(seg) || isWinReservedDeviceName(seg.trim())) {
             throw new ValidationError(`Invalid anchor_path segment: '${seg}'.`)
         }
     }
@@ -225,6 +225,7 @@ export function resolveSearchOrderExpressions(
     if (sortBy === 'blended' && useFts) {
         const rankExpr = useMaterializedFtsOuter ? 'e.fts_rank' : 'rank'
         const idCol = useMaterializedFtsOuter ? 'e.entry_id' : 'e.id'
+        // [INVARIANT] SQLite FTS5 rank is negative BM25 (lower = stronger), so blended negates rank for DESC while plain FTS sorts ASC.
         return {
             orderExpr: `((-${rankExpr}) * (1.0 + 0.35 * importanceScore)) DESC, e.timestamp DESC, ${idCol} DESC`,
             outerOrderExpr: `((-top.fts_rank) * (1.0 + 0.35 * top.importanceScore)) DESC, e.timestamp DESC, e.id DESC`,

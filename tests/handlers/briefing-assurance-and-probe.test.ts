@@ -147,6 +147,42 @@ describe('Phase 3 — Briefing Assurance section & standalone CLI audit-trust pr
         expect(netOnly?.trustScore).toBe(0.25)
     })
 
+    it('skips ASSURANCE_CACHE when readFastGitHeadTokenAsync returns empty on a valid safeGitRoot even with headHashHint', async () => {
+        const headSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+        db.recordAuditRun({
+            workspaceId: 'sample-repo',
+            projectNumber: 5,
+            auditKind: 'code-quality',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha,
+            passCount: 2,
+            outcome: 'converged',
+        })
+
+        const headSpy = vi.spyOn(auditGitMod, 'readFastGitHeadTokenAsync').mockResolvedValue('')
+        const snapSpy = vi.spyOn(auditGitMod, 'buildGitAncestrySnapshotAsync')
+        try {
+            await loadBriefingAuditAssuranceAsync({
+                db,
+                workspaceId: 'sample-repo',
+                repoRoot: repoDir,
+                headHashHint: headSha.slice(0, 8),
+            })
+            await loadBriefingAuditAssuranceAsync({
+                db,
+                workspaceId: 'sample-repo',
+                repoRoot: repoDir,
+                headHashHint: headSha.slice(0, 8),
+            })
+            expect(headSpy).toHaveBeenCalledTimes(2)
+            expect(snapSpy).toHaveBeenCalledTimes(2)
+        } finally {
+            headSpy.mockRestore()
+            snapSpy.mockRestore()
+        }
+    })
+
     it('evaluates staged audit trust in-process and over --stdin-json CLI subprocess without creating stray DBs', async () => {
         // Missing DB -> returns 0.25 fallback and NEVER creates a stray .db file
         const missingDbDir = path.join(tempDir, 'no-db-here')
@@ -281,4 +317,90 @@ describe('Phase 3 — Briefing Assurance section & standalone CLI audit-trust pr
             else Reflect.deleteProperty(process.env, 'DB_ENCRYPTION_KEY')
         }
     }, 45_000)
+
+    it('does not negative-cache db_only fallback when buildGitAncestrySnapshotAsync throws transiently', async () => {
+        const headSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+        db.recordAuditRun({
+            workspaceId: 'sample-repo',
+            projectNumber: 5,
+            auditKind: 'code-quality',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha,
+            passCount: 2,
+            outcome: 'converged',
+        })
+
+        const spy = vi
+            .spyOn(auditGitMod, 'buildGitAncestrySnapshotAsync')
+            .mockRejectedValueOnce(new Error('transient git lock'))
+
+        const degraded = await loadBriefingAuditAssuranceAsync({
+            db,
+            workspaceId: 'sample-repo',
+            repoRoot: repoDir,
+        })
+        expect(degraded.mode).toBe('db_only')
+        expect(spy).toHaveBeenCalledTimes(1)
+
+        spy.mockRestore()
+        const recovered = await loadBriefingAuditAssuranceAsync({
+            db,
+            workspaceId: 'sample-repo',
+            repoRoot: repoDir,
+        })
+        expect(recovered.mode).toBe('git')
+    })
+
+    it('evicts cached assurance entry when host clock steps backward', async () => {
+        const headSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+        db.recordAuditRun({
+            workspaceId: 'sample-repo',
+            projectNumber: 5,
+            auditKind: 'code-quality',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha,
+            passCount: 2,
+            outcome: 'converged',
+        })
+
+        const baseNow = 1_700_000_000_000
+        const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow)
+        const gitSpy = vi.spyOn(auditGitMod, 'buildGitAncestrySnapshotAsync')
+        try {
+            clearBriefingAssuranceCache()
+            const first = await loadBriefingAuditAssuranceAsync({
+                db,
+                workspaceId: 'sample-repo',
+                repoRoot: repoDir,
+            })
+            expect(first.mode).toBe('git')
+            expect(gitSpy).toHaveBeenCalledTimes(1)
+
+            // Forward within TTL -> served from cache
+            nowSpy.mockReturnValue(baseNow + 10_000)
+            const cached = await loadBriefingAuditAssuranceAsync({
+                db,
+                workspaceId: 'sample-repo',
+                repoRoot: repoDir,
+            })
+            expect(cached.mode).toBe('git')
+            expect(gitSpy).toHaveBeenCalledTimes(1)
+
+            // Step clock backward -> evicted and recomputed
+            nowSpy.mockReturnValue(baseNow - 1_000)
+            const refreshed = await loadBriefingAuditAssuranceAsync({
+                db,
+                workspaceId: 'sample-repo',
+                repoRoot: repoDir,
+            })
+            expect(refreshed.mode).toBe('git')
+            expect(gitSpy).toHaveBeenCalledTimes(2)
+        } finally {
+            gitSpy.mockRestore()
+            nowSpy.mockRestore()
+            clearBriefingAssuranceCache()
+        }
+    })
 })

@@ -33,17 +33,17 @@ import {
     parseAuditProfileArray,
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
-import { createNullProtoRecord, isRecord } from './type-guards.js'
+import { createNullProtoRecord, isRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 
 export * from './config-manager-types.js'
 
-const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const PROTO_KEYS = PROTOTYPE_POLLUTION_KEYS
 
 /**
  * [INVARIANT] Structural disk-registry parser: promotes positive-int legacy `id -> project_number`,
- * preserves `description` and validated `audit_profile`/`audit_matchers`, enforces case-folded key & number
- * uniqueness, and never calls `fs.lstatSync` on out-of-sandbox host paths.
+ * preserves `description` and validated `audit_profile`/`audit_matchers`, enforces case-folded &
+ * slug-normalized key and number uniqueness, and never calls `fs.lstatSync` on out-of-sandbox host paths.
  */
 export function parseStructuralDiskRegistry(
     raw: unknown
@@ -51,13 +51,15 @@ export function parseStructuralDiskRegistry(
     if (raw === undefined || raw === null || !isRecord(raw)) return undefined
     const out = createNullProtoRecord<StructuralRegistryEntry>()
     const seenLowerKeys = new Set<string>()
+    const seenSlugKeys = new Set<string>()
     const seenNums = new Set<number>()
     for (const key in raw) {
         if (!Object.hasOwn(raw, key) || PROTO_KEYS.has(key)) continue
         const trimmedKey = key.trim()
         if (trimmedKey === '' || isForbiddenProjectKey(key)) continue
         const lowerKey = trimmedKey.toLowerCase()
-        if (seenLowerKeys.has(lowerKey)) continue
+        const slugKey = lowerKey.replace(/_/g, '-')
+        if (seenLowerKeys.has(lowerKey) || seenSlugKeys.has(slugKey)) continue
         const val = raw[key]
         if (!isRecord(val)) continue
         const rawProj = val['project_number']
@@ -70,6 +72,7 @@ export function parseStructuralDiskRegistry(
         }
         const projNum = typeof rawProj === 'number' ? rawProj : typeof rawId === 'number' ? rawId : undefined
         if (projNum !== undefined && seenNums.has(projNum)) continue
+        if (val['path'] !== undefined && typeof val['path'] !== 'string') continue
         const auditProfile = parseAuditProfileArray(val['audit_profile'])
         const auditMatchers = parseAuditMatchersRecord(val['audit_matchers'])
         out[key] = {
@@ -81,6 +84,7 @@ export function parseStructuralDiskRegistry(
             ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
         }
         seenLowerKeys.add(lowerKey)
+        seenSlugKeys.add(slugKey)
         if (projNum !== undefined) seenNums.add(projNum)
     }
     return out
@@ -238,20 +242,31 @@ function resolveInitialCliInputs(
             Object.hasOwn(explicitCliEnvBaseline, 'projectRegistry') ||
             Object.hasOwn(explicitCliEnvBaseline, 'briefingOverrides'))
     const toolFilterFromFile = hasExplicitCliFields
-        ? explicitCliEnvBaseline.rawToolFilter === undefined && initialConfig.rawToolFilter !== undefined
+        ? explicitCliEnvBaseline.rawToolFilter === undefined &&
+          disk.toolFilter !== undefined &&
+          initialConfig.rawToolFilter === disk.toolFilter
         : disk.toolFilter !== undefined && initialConfig.rawToolFilter === disk.toolFilter
     const cliRawToolFilter = hasExplicitCliFields
-        ? explicitCliEnvBaseline.rawToolFilter
+        ? Object.hasOwn(explicitCliEnvBaseline, 'rawToolFilter')
+            ? explicitCliEnvBaseline.rawToolFilter
+            : toolFilterFromFile
+              ? undefined
+              : initialConfig.rawToolFilter
         : toolFilterFromFile
           ? undefined
           : initialConfig.rawToolFilter
+    const roots = explicitCliEnvBaseline?.registryAllowedRoots
+    const effectiveDiskReg =
+        disk.unfilteredProjectRegistry !== undefined && roots !== undefined
+            ? filterRegistryForNetworkTransport(disk.unfilteredProjectRegistry, true, roots)
+            : disk.unfilteredProjectRegistry
     const cliUnfilteredReg: Record<string, StructuralRegistryEntry> | undefined = hasExplicitCliFields
         ? explicitCliEnvBaseline.projectRegistry
-        : disk.unfilteredProjectRegistry !== undefined
+        : effectiveDiskReg !== undefined
           ? initialConfig.briefingConfig.projectRegistry !== undefined &&
             !areProjectRegistriesEqual(
                 initialConfig.briefingConfig.projectRegistry,
-                disk.unfilteredProjectRegistry
+                effectiveDiskReg
             )
               ? initialConfig.briefingConfig.projectRegistry
               : undefined
@@ -272,6 +287,41 @@ function resolveInitialCliInputs(
     return { toolFilterFromFile, cliRawToolFilter, cliUnfilteredReg, cliWs, cliProj }
 }
 
+/**
+ * [INTENT] Partition CLI and disk registry entries in network-aware left-fold precedence order
+ * (`(visibleCli > disk) > hiddenCli`) so out-of-sandbox CLI entries never shadow in-sandbox
+ * disk entries while retaining non-colliding hidden CLI entries for conflict detection.
+ */
+export function mergeNetworkAwareCliAndDiskRegistry(
+    cliReg: Record<string, StructuralRegistryEntry> | undefined,
+    diskReg: Record<string, StructuralRegistryEntry> | undefined,
+    isNetwork: boolean,
+    roots: readonly string[] | undefined
+): Record<string, StructuralRegistryEntry> | undefined {
+    if (cliReg === undefined) return diskReg
+    if (!isNetwork || diskReg === undefined) {
+        return diskReg !== undefined ? mergeLiveAndDiskRegistry(cliReg, diskReg) : cliReg
+    }
+    const visibleCli = filterRegistryForNetworkTransport(cliReg, true, roots)
+    const visibleKeys = new Set(Object.keys(visibleCli ?? {}).map((k) => k.trim().toLowerCase()))
+    const hiddenCli = createNullProtoRecord<StructuralRegistryEntry>()
+    let hasHidden = false
+    for (const key in cliReg) {
+        if (!Object.hasOwn(cliReg, key) || PROTO_KEYS.has(key) || isForbiddenProjectKey(key)) continue
+        if (visibleKeys.has(key.trim().toLowerCase())) continue
+        const val = cliReg[key]
+        if (val !== undefined) {
+            hiddenCli[key] = val
+            hasHidden = true
+        }
+    }
+    const visibleOverDisk =
+        visibleCli !== undefined && visibleKeys.size > 0
+            ? mergeLiveAndDiskRegistry(visibleCli, diskReg)
+            : diskReg
+    return hasHidden ? mergeLiveAndDiskRegistry(visibleOverDisk, hiddenCli) : visibleOverDisk
+}
+
 /** Build the initial immutable `ConfigState` from startup config, optional disk file, and CLI/env baselines. */
 export function createInitialConfigState(
     initialConfig: DynamicConfig,
@@ -290,14 +340,18 @@ export function createInitialConfigState(
     const codemodeFromFile =
         disk.codemodeInternalFullAccess !== undefined &&
         disk.codemodeInternalFullAccess === initialConfig.codemodeInternalFullAccess
+    // [INVARIANT] Force `codemodeBaseline` to `false` when the startup value matches disk so
+    // later removing the key from disk reverts to `false` rather than retaining a disk-derived `true`.
     const codemodeBaseline = codemodeFromFile ? false : initialConfig.codemodeInternalFullAccess
     const { toolFilterFromFile, cliRawToolFilter, cliUnfilteredReg, cliWs, cliProj } =
         resolveInitialCliInputs(initialConfig, disk, explicitCliEnvBaseline)
 
-    const mergedUnfiltered =
-        cliUnfilteredReg !== undefined && disk.unfilteredProjectRegistry !== undefined
-            ? mergeLiveAndDiskRegistry(cliUnfilteredReg, disk.unfilteredProjectRegistry)
-            : (cliUnfilteredReg ?? disk.unfilteredProjectRegistry)
+    const mergedUnfiltered = mergeNetworkAwareCliAndDiskRegistry(
+        cliUnfilteredReg,
+        disk.unfilteredProjectRegistry,
+        isNetwork,
+        roots
+    )
     const visibleReg = isNetwork
         ? filterRegistryForNetworkTransport(mergedUnfiltered, true, roots)
         : mergedUnfiltered

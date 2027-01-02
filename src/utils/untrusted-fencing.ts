@@ -289,8 +289,8 @@ function escapeCleanedInlineInner(cleaned: string): string {
 
 /**
  * Sanitize an inline string down to its escaped inner content (stripping control chars, newlines,
- * and nested/foreign fence tags without adding outer fence tags). Used by `markUntrustedContentInline`
- * and `fenceUntrustedList`.
+ * and nested/foreign fence tags without adding outer fence tags). Used by `fenceUntrustedList`
+ * and `workflow-helpers.ts`.
  */
 export function sanitizeUntrustedInlineInner(content: string | undefined | null): string {
     if (!content) return ''

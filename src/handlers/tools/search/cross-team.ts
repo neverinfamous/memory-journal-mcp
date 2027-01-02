@@ -19,7 +19,7 @@ import {
 import { DatabaseAdapterFactory } from '../../../database/adapter-factory.js'
 import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
 import type { ToolContext, ToolDefinition } from '../../../types/index.js'
-import { ConfigurationError, PermissionError, ValidationError } from '../../../types/errors.js'
+import { AuthorizationError, ConfigurationError, PermissionError, ValidationError } from '../../../types/errors.js'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { enforceTeamRbac, getCallerIdentity } from '../team/rbac.js'
 import { resolveTeamProjectNumber } from '../team/helpers.js'
@@ -33,7 +33,9 @@ import { logger } from '../../../utils/logger.js'
 
 export { CrossTeamSearchSchema, CrossTeamSearchSchemaMcp, CrossTeamSearchOutputSchema }
 
-// Module-level cache for lazily initialized team DB adapters, keyed by label and verified by resolved path.
+let cacheGeneration = 0
+
+// [SIDE-EFFECT] Module-level cache of lazy team DB adapters keyed by label; closes synchronously on path change, coalesces in-flight opens by `${label}\0${dbPath}`, and requires `closeCrossTeamAdapters()` on shutdown.
 const adapterCache = new Map<string, { path: string; adapter: IDatabaseAdapter }>()
 const initPromises = new Map<string, Promise<IDatabaseAdapter>>()
 
@@ -59,33 +61,63 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
     if (inflight !== undefined) {
         return inflight
     }
-    const promise = (async () => {
-        const adapter = await DatabaseAdapterFactory.create(dbPath)
+    const gen = cacheGeneration
+    let settled = false
+    const ref: { current?: Promise<IDatabaseAdapter> } = {}
+    const initTask = (async () => {
+        let adapter: IDatabaseAdapter | undefined
         try {
+            adapter = await DatabaseAdapterFactory.create(dbPath)
             await adapter.initialize()
             adapter.applyTeamSchema()
+            if (gen !== cacheGeneration) {
+                throw new ConfigurationError(
+                    'Cross-team adapter cache was closed while initializing; retry the request.'
+                )
+            }
+            const displaced = adapterCache.get(label)
+            if (displaced !== undefined && displaced.adapter !== adapter) {
+                try {
+                    displaced.adapter.close()
+                } catch (closeErr: unknown) {
+                    logger.debug('Cross-team displaced adapter close failed', {
+                        module: 'CrossTeamSearch',
+                        label,
+                        error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+                    })
+                }
+            }
             adapterCache.set(label, { path: dbPath, adapter })
             return adapter
         } catch (err) {
-            try {
-                adapter.close()
-            } catch (closeErr: unknown) {
-                logger.debug('Cross-team adapter close after init failure failed', {
-                    module: 'CrossTeamSearch',
-                    label,
-                    error: closeErr instanceof Error ? closeErr.message : String(closeErr),
-                })
+            if (adapter !== undefined) {
+                try {
+                    adapter.close()
+                } catch (closeErr: unknown) {
+                    logger.debug('Cross-team adapter close after init failure failed', {
+                        module: 'CrossTeamSearch',
+                        label,
+                        error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+                    })
+                }
             }
             throw err
         } finally {
-            initPromises.delete(inflightKey)
+            settled = true
+            if (ref.current !== undefined && initPromises.get(inflightKey) === ref.current) {
+                initPromises.delete(inflightKey)
+            }
         }
     })()
-    initPromises.set(inflightKey, promise)
-    return promise
+    if (!settled) {
+        ref.current = initTask
+        initPromises.set(inflightKey, initTask)
+    }
+    return initTask
 }
 
 export function closeCrossTeamAdapters(): void {
+    cacheGeneration++
     for (const [label, entry] of adapterCache.entries()) {
         try {
             entry.adapter.close()
@@ -228,7 +260,7 @@ function collectSettledTeamResults(
             }
         } else {
             degraded = true
-            if (authFailure === undefined && result.reason instanceof Error && result.reason.name === 'AuthorizationError') {
+            if (authFailure === undefined && result.reason instanceof AuthorizationError) {
                 authFailure = result.reason
             }
             const rawErrMsg =
@@ -283,18 +315,28 @@ function enrichCrossTeamMergedEntries(
     args: CrossTeamSearchArgs,
     context: ToolContext,
     wsId: string,
-    alignedProject: number | undefined
+    alignedProject: number | undefined,
+    searchedDbs: readonly string[]
 ): EntryWithSource[] {
     let next = merged
     if (args.include_neighbors) {
+        // [INVARIANT] Gate neighbor lookups to searchedDbs (succeeded and RBAC-authorized), never raw targetLabels or unconditional context.teamDb.
+        const allowedLabels = new Set(searchedDbs)
         const additionalAdapters = new Map<string, IDatabaseAdapter>()
         for (const [label, cached] of adapterCache.entries()) {
-            additionalAdapters.set(label, cached.adapter)
+            if (allowedLabels.has(label)) {
+                additionalAdapters.set(label, cached.adapter)
+            }
         }
-        if (context.teamDb !== undefined) additionalAdapters.set('primary', context.teamDb)
+        if (context.teamDb !== undefined && allowedLabels.has('primary')) {
+            additionalAdapters.set('primary', context.teamDb)
+        }
         next = attachOneHopNeighbors(
             next,
-            { teamDb: context.teamDb, additionalTeamAdapters: additionalAdapters },
+            {
+                teamDb: allowedLabels.has('primary') ? context.teamDb : undefined,
+                additionalTeamAdapters: additionalAdapters,
+            },
             { workspaceId: wsId, projectNumber: alignedProject, includeArchived: args.include_archived }
         )
     }
@@ -338,7 +380,7 @@ export async function handleCrossTeamSearch(
         args.workspace_id
     )
     const alignedProject = typeof resolvedProj === 'number' ? resolvedProj : undefined
-    if ((wsId === '*' || hasActiveRegistry) && alignedProject === undefined) {
+    if (alignedProject === undefined && (wsId === '*' || hasActiveRegistry)) {
         throw new ValidationError(
             'cross_team_search requires an explicit project_number bound to the workspace'
         )
@@ -366,11 +408,7 @@ export async function handleCrossTeamSearch(
     const { sources, errors, searched_dbs, degraded, suggestions, matchStrategy } =
         collectSettledTeamResults(settled, targetLabels)
     const merged = enrichCrossTeamMergedEntries(
-        mergeMultipleSources(sources, args.limit, args.sort_by),
-        args,
-        context,
-        wsId,
-        alignedProject
+        mergeMultipleSources(sources, args.limit, args.sort_by), args, context, wsId, alignedProject, searched_dbs
     )
     const finalEntries = formatCrossTeamEntries(merged)
 

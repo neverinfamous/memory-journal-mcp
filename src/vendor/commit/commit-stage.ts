@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fatalError, getErrorMessage } from './commit-cli-schema.js';
@@ -23,20 +23,75 @@ import {
   resolveRepoRootForGuard,
   type AddPathProbe,
 } from './commit-git-paths.js';
+import { hasMergeRebaseConflictState } from './commit-git-queries.js';
 import {
   assertSafeCliPath,
   isSensitiveRepoPath,
   parseStagedStatus,
+  redactSensitiveText,
 } from './commit-security.js';
+
+export { hasMergeRebaseConflictState };
 
 /** [INVARIANT]: 5-minute stale-lock threshold; keep aligned with external git-hook stale-lock cleaners. */
 const STALE_LOCK_MS = 5 * 60 * 1000;
+const GIT_STATUS_TIMEOUT_MS = 15_000;
+/** [INVARIANT]: Bounded wait for a concurrent agent's live index.lock; never deletes a fresh lock. */
+const INDEX_LOCK_RETRY_BUDGET_MS = 5_000;
+const INDEX_LOCK_CONTENTION_RE = /index\.lock'?:?\s*File exists|Unable to create '[^']*index\.lock'/i;
+const INDEX_LOCK_SLEEP_VIEW = new Int32Array(new SharedArrayBuffer(4));
+const INDEX_LOCK_STDERR_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
+
+/**
+ * [INTENT]: Run a mutating git command (`add` / `commit` / `commit --amend`), retrying with 150-300 ms jitter for up to 5 s
+ * when another process holds `.git/index.lock`, so parallel agents committing in one repo do not fail on transient contention.
+ * [SIDE-EFFECT]: Inherits stdout, captures stderr up to 64 MiB (replayed on success; attached to the thrown error when non-empty).
+ */
+export function execGitWithIndexLockRetry(
+  gitArgs: readonly string[],
+  opts: { cwd?: string | undefined; input?: string | undefined; env?: NodeJS.ProcessEnv | undefined; retryBudgetMs?: number | undefined; onRetryWait?: ((ms: number) => void) | undefined }
+): void {
+  const deadline = Date.now() + (opts.retryBudgetMs ?? INDEX_LOCK_RETRY_BUDGET_MS);
+  const wait = opts.onRetryWait ?? ((ms: number) => { Atomics.wait(INDEX_LOCK_SLEEP_VIEW, 0, 0, ms); });
+  let warned = false;
+  for (;;) {
+    const res = spawnSync('git', [...gitArgs], {
+      ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+      ...(opts.input !== undefined ? { input: opts.input } : {}),
+      ...(opts.env !== undefined ? { env: opts.env } : {}),
+      stdio: [opts.input !== undefined ? 'pipe' : 'ignore', 'inherit', 'pipe'],
+      encoding: 'utf-8',
+      maxBuffer: INDEX_LOCK_STDERR_MAX_BUFFER_BYTES,
+      shell: false,
+      windowsHide: true,
+    });
+    const stderr = typeof res.stderr === 'string' ? res.stderr : '';
+    if (res.error === undefined && res.status === 0) {
+      if (stderr.length > 0) process.stderr.write(stderr);
+      return;
+    }
+    if (res.error === undefined && INDEX_LOCK_CONTENTION_RE.test(stderr) && Date.now() < deadline) {
+      if (!warned) {
+        console.warn('⏳ git index.lock is held by another process; retrying for up to 5s...');
+        warned = true;
+      }
+      wait(150 + Math.floor(Math.random() * 150));
+      continue;
+    }
+    const detail = res.error !== undefined ? res.error.message : `git ${gitArgs[0] ?? ''} ${res.status !== null ? `exited with code ${String(res.status)}` : `terminated by signal ${String(res.signal ?? 'unknown')}`}`;
+    throw Object.assign(
+      new Error(detail, res.error !== undefined ? { cause: res.error } : undefined),
+      ...(stderr.length > 0 ? [{ stderr }] : [])
+    );
+  }
+}
 
 export interface KnownAddPathInfo {
   lstats: ReadonlyMap<string, fs.Stats | undefined>;
   realpaths: ReadonlyMap<string, string | null>;
 }
 
+// [BOUNDARY]: Uses lstatSync (skipping symlinks/non-regular files) and only unlinks index.lock older than STALE_LOCK_MS (5m), complementing execGitWithIndexLockRetry's bounded wait on live locks.
 function healStaleIndexLock(resolvedGitDir: string): void {
   const lockFile = path.join(resolvedGitDir, 'index.lock');
   const lockStats = fs.lstatSync(lockFile, { throwIfNoEntry: false });
@@ -46,28 +101,20 @@ function healStaleIndexLock(resolvedGitDir: string): void {
     try {
       fs.unlinkSync(lockFile);
       console.warn(`⚠️ AUTONOMOUS HEALING: Removed stale git index.lock (${Math.round(ageMs / 60000)}m old) in ${resolvedGitDir}`);
-    } catch {
-      // Ignore and let git surface the error if locked by an active process
-    }
+    } catch { /* Let git surface the error if locked by an active process. */ }
   }
 }
 
-function assertNoMergeRebaseConflict(resolvedGitDir: string): void {
-  if (
-    fs.statSync(path.join(resolvedGitDir, 'MERGE_HEAD'), { throwIfNoEntry: false }) !== undefined ||
-    fs.statSync(path.join(resolvedGitDir, 'CHERRY_PICK_HEAD'), { throwIfNoEntry: false }) !== undefined ||
-    fs.statSync(path.join(resolvedGitDir, 'REVERT_HEAD'), { throwIfNoEntry: false }) !== undefined ||
-    fs.statSync(path.join(resolvedGitDir, 'rebase-merge'), { throwIfNoEntry: false }) !== undefined ||
-    fs.statSync(path.join(resolvedGitDir, 'rebase-apply'), { throwIfNoEntry: false }) !== undefined
-  ) {
+export function assertNoMergeRebaseConflict(resolvedGitDir: string): void {
+  if (hasMergeRebaseConflictState(resolvedGitDir)) {
     fatalError('Repository is in a merge/rebase/cherry-pick/revert conflict state. Resolve conflicts first.');
   }
 }
 
-function resolveScratchCandidateRelPath(cwd: string, guardRoot: string, targetPath: string): string | null {
-  const fromGuardRoot = getValidatedRepoRelPath(guardRoot, targetPath);
+function resolveScratchCandidateRelPath(cwd: string, guardRoot: string, absTarget: string): string | null {
+  const fromGuardRoot = getValidatedRepoRelPath(guardRoot, absTarget);
   if (fromGuardRoot !== null) return fromGuardRoot;
-  const relFromCwd = path.relative(cwd, path.resolve(cwd, targetPath));
+  const relFromCwd = path.relative(cwd, absTarget);
   if (relFromCwd.length > 0 && !path.isAbsolute(relFromCwd)) {
     return normalizeRelGitPath(relFromCwd);
   }
@@ -84,6 +131,7 @@ function resolveSymlinkRealRelPath(
   return getValidatedRepoRelPath(repoRoot, realTarget) ?? normalizeRelGitPath(realTarget);
 }
 
+// [INVARIANT]: Resolve symlink realpaths before git add to block sensitive/scratch indirection while exempting missing-on-disk tracked scratch files so cleanup deletion commits remain allowed.
 function assertPreStageTargetsSafe(
   cwd: string,
   repoRoot: string,
@@ -94,8 +142,8 @@ function assertPreStageTargetsSafe(
   const candidateScratch: Array<{ raw: string; rel: string; missingOnDisk: boolean }> = [];
   for (const p of pathsToStage) {
     assertSafeCliPath(p, '--add');
-    const rel = resolveScratchCandidateRelPath(cwd, repoRoot, p);
     const absTarget = path.resolve(cwd, p);
+    const rel = resolveScratchCandidateRelPath(cwd, repoRoot, absTarget);
     const lstat = knownPathInfo?.lstats.has(absTarget) === true
       ? knownPathInfo.lstats.get(absTarget)
       : fs.lstatSync(absTarget, { throwIfNoEntry: false });
@@ -167,14 +215,9 @@ function stageExplicitFiles(
     }
     try {
       if (exceedsCliPathspecBudget(pathsToStage)) {
-        execFileSync('git', ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
-          input: pathsToStage.join('\0'),
-          stdio: ['pipe', 'inherit', 'inherit'],
-          cwd,
-          windowsHide: true,
-        });
+        execGitWithIndexLockRetry(['add', '--pathspec-from-file=-', '--pathspec-file-nul'], { cwd, input: pathsToStage.join('\0') });
       } else {
-        execFileSync('git', ['add', '--', ...pathsToStage], { stdio: 'inherit', cwd, windowsHide: true });
+        execGitWithIndexLockRetry(['add', '--', ...pathsToStage], { cwd });
       }
     } catch (e) {
       fatalError(`Error adding files: ${getErrorMessage(e)}`);
@@ -187,7 +230,13 @@ function reportNoStagedFilesAndAbort(cwd: string): never {
   console.error('You MUST explicitly stage the files you want to commit using `git add <file-path>` before running this wrapper.');
   console.error('If you used `git add .` or `--add .`, ensure you actually had modified files to stage.');
   try {
-    const shortStatus = execFileSync('git', ['status', '--short'], { encoding: 'utf-8', cwd, windowsHide: true });
+    const shortStatus = execFileSync('git', ['--no-optional-locks', 'status', '--short'], {
+      encoding: 'utf-8',
+      cwd,
+      shell: false,
+      timeout: GIT_STATUS_TIMEOUT_MS,
+      windowsHide: true,
+    });
     if (shortStatus.trim()) {
       console.error('Current status:');
       console.error(shortStatus);
@@ -198,6 +247,42 @@ function reportNoStagedFilesAndAbort(cwd: string): never {
   return fatalError('No files staged for commit.');
 }
 
+// [INVARIANT]: Explicit non-root --add scopes git status via -uno -- <paths>, switching to post-filtering (allowedRepoRelPaths) when over the argv budget—except for dir/glob targets, where exact-path filtering would drop descendants.
+function buildStatusArgsAndFilter(
+  cwd: string,
+  filesToAdd: string[] | undefined,
+  targetsRoot: boolean,
+  useBulkStatus: boolean,
+  repoRoot: string,
+  knownPathInfo?: KnownAddPathInfo
+): { statusArgs: string[]; allowedRepoRelPaths: Set<string> | undefined } {
+  const statusArgs = ['--no-optional-locks', 'status', '-z'];
+  if (filesToAdd === undefined || filesToAdd.length === 0 || targetsRoot) {
+    return { statusArgs, allowedRepoRelPaths: undefined };
+  }
+  statusArgs.push('-uno');
+  if (!useBulkStatus) {
+    statusArgs.push('--', ...filesToAdd);
+    return { statusArgs, allowedRepoRelPaths: undefined };
+  }
+  const hasDirOrGlob = filesToAdd.some((f) => {
+    if (isGlobTarget(f)) return true;
+    const absTarget = path.resolve(cwd, f);
+    if (knownPathInfo?.lstats.has(absTarget) === true) {
+      return knownPathInfo.lstats.get(absTarget)?.isDirectory() ?? false;
+    }
+    return fs.lstatSync(absTarget, { throwIfNoEntry: false })?.isDirectory() ?? false;
+  });
+  if (hasDirOrGlob) return { statusArgs, allowedRepoRelPaths: undefined };
+  const allowedRepoRelPaths = new Set<string>();
+  for (const f of filesToAdd) {
+    const rel = getValidatedRepoRelPath(repoRoot, path.resolve(cwd, f));
+    if (rel !== null) allowedRepoRelPaths.add(process.platform === 'win32' ? rel.toLowerCase() : rel);
+  }
+  return { statusArgs, allowedRepoRelPaths };
+}
+
+// [INVARIANT]: Fail-closed staging sequence — heal stale index.lock and reject merge/rebase conflicts -> run pre-stage sensitive/scratch/symlink/unmerged guards before git add -> verify final staged state via git status -z (unmerged -> hasStagedFiles -> sensitive -> scratch).
 export function ensureStagedFilesWithModified(
   cwd: string,
   filesToAdd?: string[],
@@ -206,7 +291,8 @@ export function ensureStagedFilesWithModified(
   resolvedGitDirArg?: string | null,
   repoRootArg?: string,
   knownPathInfo?: KnownAddPathInfo,
-  addTargetsRepoRootArg?: boolean
+  addTargetsRepoRootArg?: boolean,
+  allowEmptyIndex = false
 ): { stagedFiles: string[]; stagedModifiedFiles: string[] } {
   const resolvedGitDir = resolvedGitDirArg !== undefined ? resolvedGitDirArg : resolveGitDir(cwd);
   const repoRoot = repoRootArg ?? resolveRepoRootForGuard(cwd, resolvedGitDir);
@@ -221,24 +307,17 @@ export function ensureStagedFilesWithModified(
 
   const targetsRoot = addTargetsRepoRootArg ?? (filesToAdd !== undefined && filesToAdd.length > 0 && anyPathTargetsDir(cwd, filesToAdd, repoRoot));
   const useBulkStatus = filesToAdd !== undefined && filesToAdd.length > 0 && !targetsRoot && exceedsCliPathspecBudget(filesToAdd);
-  let allowedRepoRelPaths: Set<string> | undefined;
-  const statusArgs = ['status', '-z'];
-  if (filesToAdd && filesToAdd.length > 0 && !targetsRoot && !useBulkStatus) {
-    statusArgs.push('-uno', '--', ...filesToAdd);
-  } else if (useBulkStatus) {
-    statusArgs.push('-uno');
-    const hasDirOrGlob = filesToAdd.some((f) => isGlobTarget(f) || (knownPathInfo?.lstats.get(path.resolve(cwd, f))?.isDirectory() ?? false));
-    if (!hasDirOrGlob) {
-      allowedRepoRelPaths = new Set<string>();
-      for (const f of filesToAdd) {
-        const rel = getValidatedRepoRelPath(repoRoot, path.resolve(cwd, f));
-        if (rel !== null) allowedRepoRelPaths.add(process.platform === 'win32' ? rel.toLowerCase() : rel);
-      }
-    }
-  }
+  const { statusArgs, allowedRepoRelPaths } = buildStatusArgsAndFilter(cwd, filesToAdd, targetsRoot, useBulkStatus, repoRoot, knownPathInfo);
   let status: string;
   try {
-    status = execFileSync('git', statusArgs, { encoding: 'utf-8', cwd, windowsHide: true });
+    status = execFileSync('git', statusArgs, {
+      encoding: 'utf-8',
+      cwd,
+      shell: false,
+      timeout: GIT_STATUS_TIMEOUT_MS,
+      maxBuffer: 16 * 1024 * 1024,
+      windowsHide: true,
+    });
   } catch (e) {
     fatalError(`Not a git repository or git command failed.\n${getErrorMessage(e)}`);
   }
@@ -252,7 +331,7 @@ export function ensureStagedFilesWithModified(
   if (unmergedFiles.length > 0) {
     fatalError(`Unmerged conflict path(s) detected in index (${unmergedFiles.join(', ')}). Resolve conflicts before committing.`);
   }
-  if (!hasStagedFiles) {
+  if (!hasStagedFiles && !allowEmptyIndex) {
     reportNoStagedFilesAndAbort(cwd);
   }
   if (stagedSensitiveFiles.length > 0) {
@@ -287,27 +366,11 @@ export function ensureStagedFiles(
   ).stagedFiles;
 }
 
-export function resolveExplicitAddPaths(
-  cwd: string,
-  rawAdd: readonly string[],
-  repoRoot: string,
-  resolvedGitDir?: string | null,
-  allowSpaceSplit = true,
-  precomputedCanonRoot?: string | null,
-  noSpaceSplitPaths?: ReadonlySet<string>
-): {
-  paths: string[];
-  knownStagedDeletions: Set<string>;
-  checkedNotStagedDeletions: Set<string>;
-  knownPathInfo: KnownAddPathInfo;
-} {
-  const canonRoot =
-    precomputedCanonRoot !== undefined
-      ? precomputedCanonRoot
-      : (process.platform === 'win32' ? resolveCanonicalPath(repoRoot) : null);
-  const classified: Array<{ isMissing: boolean; hasSpace: boolean; raw: string; resolved: string; lstat: fs.Stats | undefined; realPath: string | null | undefined }> = [];
-  const missingRaw: string[] = [];
+interface ClassifiedAddPath { isMissing: boolean; hasSpace: boolean; raw: string; resolved: string; lstat: fs.Stats | undefined; realPath: string | null | undefined; }
 
+function classifyRawAddPaths(cwd: string, rawAdd: readonly string[], repoRoot: string, canonRoot: string | null, allowSpaceSplit: boolean, noSpaceSplitPaths?: ReadonlySet<string>): { classified: ClassifiedAddPath[]; missingRaw: string[] } {
+  const classified: ClassifiedAddPath[] = [];
+  const missingRaw: string[] = [];
   for (const p of rawAdd) {
     if (p.trim().length === 0) fatalError('File path for --add cannot be empty.');
     assertSafeCliPath(p, '--add');
@@ -320,9 +383,18 @@ export function resolveExplicitAddPaths(
     classified.push({ isMissing, hasSpace: canSpaceSplit, raw: p, resolved, lstat, realPath: probe.realPath });
     if (isMissing) missingRaw.push(p);
   }
+  return { classified, missingRaw };
+}
+
+export function resolveExplicitAddPaths(
+  cwd: string, rawAdd: readonly string[], repoRoot: string, resolvedGitDir?: string | null, allowSpaceSplit = true, precomputedCanonRoot?: string | null, noSpaceSplitPaths?: ReadonlySet<string>
+): { paths: string[]; knownStagedDeletions: Set<string>; checkedNotStagedDeletions: Set<string>; knownPathInfo: KnownAddPathInfo } {
+  const canonRoot = precomputedCanonRoot !== undefined ? precomputedCanonRoot : (process.platform === 'win32' ? resolveCanonicalPath(repoRoot) : null);
+  const { classified, missingRaw } = classifyRawAddPaths(cwd, rawAdd, repoRoot, canonRoot, allowSpaceSplit, noSpaceSplitPaths);
 
   const stagedDelMap = missingRaw.length > 0 ? findAlreadyStagedDeletionMap(cwd, missingRaw, resolvedGitDir, true) : new Map<string, string>();
   const remainingMissing = missingRaw.filter((p) => !stagedDelMap.has(p));
+  // [BOUNDARY]: win32 queries all missing paths for canonical deletion casing; POSIX queries only space-containing paths to avoid false space-splitting.
   const needTrackedQuery = process.platform === 'win32' ? remainingMissing : remainingMissing.filter((p) => p.includes(' '));
   const trackedIndexMap = needTrackedQuery.length > 0 ? findTrackedIndexPathMap(cwd, needTrackedQuery, resolvedGitDir) : new Map<string, string>();
 
@@ -336,7 +408,7 @@ export function resolveExplicitAddPaths(
     const stagedCanonical = stagedDelMap.get(item.raw);
     const trackedCanonical = trackedIndexMap.get(item.raw);
     if (item.isMissing && item.hasSpace && stagedCanonical === undefined && trackedCanonical === undefined) {
-      console.warn(`⚠️ AUTONOMOUS HEALING: Path '${item.raw}' not found and contains spaces. Splitting by space to recover hallucinated --add list.`);
+      console.warn(`⚠️ AUTONOMOUS HEALING: Path '${redactSensitiveText(item.raw)}' not found and contains spaces. Splitting by space to recover hallucinated --add list.`);
       for (const sp of item.raw.split(/\s+/).filter(Boolean)) splitTokens.push(sp);
       continue;
     }

@@ -4,6 +4,8 @@ import {
     ADMIN_PROMPT_NAMES,
     canonicalizeMemoryResourceUri,
     getRequiredScope,
+    isAuditResourceUri,
+    isTeamResourceUri,
     normalizePromptAliasForScope,
     TEAM_PROMPT_NAMES,
 } from './scope-map.js'
@@ -29,18 +31,6 @@ export function getGrantedAuthScopes(
     return []
 }
 
-function isTeamResourceUri(normalizedTarget: string): boolean {
-    const lowerTarget = normalizedTarget.toLowerCase()
-    return (
-        lowerTarget === 'memory://team' ||
-        lowerTarget.startsWith('memory://team/') ||
-        lowerTarget.startsWith('memory://team?') ||
-        lowerTarget === 'memory://insights/team-collaboration' ||
-        lowerTarget.startsWith('memory://insights/team-collaboration/') ||
-        lowerTarget.startsWith('memory://insights/team-collaboration?')
-    )
-}
-
 function isTeamToolOrPromptName(targetName: string): boolean {
     if (
         targetName === 'cross_team_search' ||
@@ -59,20 +49,9 @@ function isTeamToolOrPromptName(targetName: string): boolean {
     return TEAM_PROMPT_NAMES.has(normalizePromptAliasForScope(targetName))
 }
 
-function isAuditResourceUri(normalizedTarget: string): boolean {
-    const lowerTarget = normalizedTarget.toLowerCase()
-    return (
-        lowerTarget === 'memory://audit' ||
-        lowerTarget.startsWith('memory://audit/') ||
-        lowerTarget.startsWith('memory://audit?') ||
-        lowerTarget === 'memory://metrics/users' ||
-        lowerTarget.startsWith('memory://metrics/users/') ||
-        lowerTarget.startsWith('memory://metrics/users?')
-    )
-}
-
 const HAS_URL_STRIPPED_WS_RE = /[\t\r\n]/
 
+// [INVARIANT] Conservative fast-path superset of sensitive URI markers and URL-obfuscation chars; omitting any token can bypass canonicalizeMemoryResourceUri() scope checks.
 function mayBeSensitiveResourceUri(raw: string): boolean {
     const lower = raw.toLowerCase()
     return (
@@ -148,6 +127,7 @@ function assertTeamAccessBoundary(
     )
 }
 
+// [INVARIANT] ADMIN/FULL precedence over requiresTeamScope/requiresAuditScope prevents dual-flagged tools from downgrading.
 function resolveTargetRequiredScope(
     targetName: string,
     targetType: 'resource' | 'tool' | 'prompt' | 'protocol',
@@ -219,6 +199,7 @@ export function enforceAccessBoundary(
     auditLogger?: AuditLogger | null
 ): void {
     const auth = getAuthContext()
+    // [BOUNDARY] Stdio/no-OAuth requests bypass scope checks except team targets, which fail closed without TEAM_AUTHOR.
     if (!auth) {
         if (isTeamAccessTarget(targetName, targetType, capabilities)) {
             assertTeamAccessBoundary(targetName, targetType, auth, auditLogger)
@@ -228,7 +209,6 @@ export function enforceAccessBoundary(
 
     const classification = classifyAccessTarget(targetName, targetType, capabilities)
 
-    // Strict fail-closed boundary for team domains
     if (classification.isTeam) {
         assertTeamAccessBoundary(targetName, targetType, auth, auditLogger)
     }

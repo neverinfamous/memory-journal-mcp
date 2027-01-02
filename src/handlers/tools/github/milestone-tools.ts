@@ -8,7 +8,7 @@
 import { z } from 'zod'
 import type { ErrorResponse } from '../../../types/error-types.js'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import {
     OPEN_WORLD_DESTRUCTIVE,
     OPEN_WORLD_IDEMPOTENT,
@@ -58,7 +58,7 @@ import {
 
 const MilestonesListSchemaMcp = z.object({
     ...githubScopeInputFields,
-    state: z.string().optional().default('open').describe('Filter by state (default: open)'),
+    state: z.string().optional().default('open').describe('Filter by state: open (default), closed, or all'),
     limit: relaxedNumber().optional().default(20).describe('Max milestones to return (default: 20)'),
     owner: z.string().optional().describe('LEAVE EMPTY to auto-detect from git'),
     repo: z.string().optional().describe('LEAVE EMPTY to auto-detect from git'),
@@ -117,7 +117,7 @@ const MilestoneUpdateSchemaMcp = z.object({
         .nullable()
         .optional()
         .describe('New due date in YYYY-MM-DD or ISO-8601 format (or null to clear)'),
-    state: z.string().optional().describe('Set to "closed" to close the milestone'),
+    state: z.string().optional().describe('Milestone state: "open" or "closed" (set to "closed" to close the milestone)'),
     owner: z.string().optional().describe('LEAVE EMPTY to auto-detect'),
     repo: z.string().optional().describe('LEAVE EMPTY to auto-detect'),
 })
@@ -189,7 +189,7 @@ async function executeGetGitHubMilestone(
             resolved.repo,
             input.milestone_number
         )
-        if (!milestone) {
+        if (milestone === null || milestone === undefined) {
             return {
                 success: false,
                 error: `Milestone #${String(input.milestone_number)} not found`,
@@ -234,6 +234,7 @@ async function executeCreateGitHubMilestone(
         const resolved = await resolveOwnerRepo(context, input, 'should I create this milestone in')
         if ('error' in resolved) return resolved.response
 
+        // [INTENT] Append T08:00:00Z to date-only due_on values so GitHub displays the intended calendar date without midnight-UTC day shift across US timezones.
         const dueOn =
             input.due_on !== null && input.due_on !== undefined && input.due_on !== ''
                 ? input.due_on.includes('T')
@@ -247,7 +248,7 @@ async function executeCreateGitHubMilestone(
             input.description,
             dueOn
         )
-        if (!milestone) {
+        if (milestone === null || milestone === undefined) {
             return {
                 success: false,
                 error: 'Failed to create milestone. Check GITHUB_TOKEN permissions.',
@@ -281,6 +282,7 @@ async function executeUpdateGitHubMilestone(
         const resolved = await resolveOwnerRepo(context, input, 'should I update this milestone in')
         if ('error' in resolved) return resolved.response
 
+        // [INTENT] Append T08:00:00Z to date-only due_on values so GitHub displays the intended calendar date without midnight-UTC day shift across US timezones.
         const dueOn =
             input.due_on === null
                 ? null
@@ -300,7 +302,7 @@ async function executeUpdateGitHubMilestone(
                 state: input.state,
             }
         )
-        if (!milestone) {
+        if (milestone === null || milestone === undefined) {
             return {
                 success: false,
                 error: `Failed to update milestone #${String(input.milestone_number)}. Check that it exists and GITHUB_TOKEN has permissions.`,
@@ -353,7 +355,10 @@ async function executeDeleteGitHubMilestone(
                 success: false,
                 milestoneNumber: input.milestone_number,
                 message: `Failed to delete milestone #${String(input.milestone_number)}`,
-                error: result.error ?? undefined,
+                error:
+                    result.error !== undefined && result.error !== ''
+                        ? sanitizeErrorMessageForResponse(result.error)
+                        : `Failed to delete milestone #${String(input.milestone_number)}`,
                 code: 'GITHUB_API_ERROR',
                 category: 'github',
                 suggestion: 'Verify the milestone exists and GITHUB_TOKEN has repo scope.',

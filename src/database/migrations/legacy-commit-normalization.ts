@@ -1,5 +1,5 @@
 /**
- * Legacy commit-narrative normalization (shared by migration 019 and its dry-run report).
+ * Legacy commit-narrative normalization (used by migration 019).
  *
  * [INTENT] Tag untagged legacy commit narratives (`auto_context` mentions `session-commits`
  * AND content ends in `\n\nCommit: <7-40 hex>`) with `commit-narrative`, and canonicalize
@@ -27,7 +27,7 @@ export interface EntryTypeRewrite {
     readonly count: number
 }
 
-/** Counts reported by the dry-run planner and returned by the live apply. */
+/** Pre-apply counts returned by applyLegacyCommitNormalization. */
 export interface LegacyCommitNormalizationReport {
     /** Rows detected as commit narratives (session-commits auto_context + Commit trailer). */
     readonly commitNarrativeRows: number
@@ -153,14 +153,6 @@ function buildPlan(db: Database): {
     }
 }
 
-/**
- * Dry run: report what migration 019 would change, without writing.
- * [SIDE-EFFECT] None (SELECT-only); safe on a read-only connection.
- */
-export function planLegacyCommitNormalization(db: Database): LegacyCommitNormalizationReport {
-    return buildPlan(db).report
-}
-
 function tagCommitRows(db: Database, ids: readonly number[]): void {
     if (ids.length === 0) return
     db.prepare('INSERT OR IGNORE INTO tags (name, usage_count) VALUES (?, 0)').run(
@@ -194,7 +186,6 @@ function rewriteEntryTypes(db: Database, rewrites: readonly EntryTypeRewrite[]):
     for (const rewrite of rewrites) {
         if (seen.has(rewrite.from)) continue
         seen.add(rewrite.from)
-        // Backfill significance only for `architecture` (null-only via COALESCE).
         const significance =
             rewrite.from?.trim().toLowerCase() === 'architecture'
                 ? 'architecture'

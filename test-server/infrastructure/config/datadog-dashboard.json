@@ -1,5 +1,6 @@
 {
   "description": "Real-time observability for memory-journal-mcp MCP server: token usage, tool latency, error rates, and resource reads.",
+  "experience_type": "default",
   "layout_type": "ordered",
   "notify_list": [],
   "reflow_type": "fixed",
@@ -49,7 +50,6 @@
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 7378643571903931,
       "layout": {
         "height": 2,
         "width": 4,
@@ -89,11 +89,9 @@
           }
         ],
         "show_legend": true,
-        "time": {},
         "title": "Uptime Seconds",
         "type": "timeseries"
       },
-      "id": 2441970712143854,
       "layout": {
         "height": 2,
         "width": 4,
@@ -138,7 +136,6 @@
         "title_size": "16",
         "type": "query_table"
       },
-      "id": 1888404469028689,
       "layout": {
         "height": 5,
         "width": 4,
@@ -178,11 +175,9 @@
           }
         ],
         "show_legend": true,
-        "time": {},
         "title": "Tool Tokens Per Call",
         "type": "timeseries"
       },
-      "id": 2699983344402485,
       "layout": {
         "height": 2,
         "width": 4,
@@ -222,11 +217,9 @@
           }
         ],
         "show_legend": true,
-        "time": {},
         "title": "Tool Latency P50",
         "type": "timeseries"
       },
-      "id": 2800603218336626,
       "layout": {
         "height": 2,
         "width": 4,
@@ -271,13 +264,11 @@
           }
         ],
         "show_legend": true,
-        "time": {},
         "title": "Tokens by Tool",
         "title_align": "left",
         "title_size": "16",
         "type": "timeseries"
       },
-      "id": 6809842510829163,
       "layout": {
         "height": 2,
         "width": 4,
@@ -317,11 +308,9 @@
           }
         ],
         "show_legend": true,
-        "time": {},
         "title": "Tool Latency P95",
         "type": "timeseries"
       },
-      "id": 3783879016448095,
       "layout": {
         "height": 2,
         "width": 4,
@@ -374,7 +363,6 @@
           "scale": "linear"
         }
       },
-      "id": 1255873323847733,
       "layout": {
         "height": 3,
         "width": 4,
@@ -422,7 +410,6 @@
         "title": "Tool Calls Count",
         "type": "timeseries"
       },
-      "id": 4824133100420303,
       "layout": {
         "height": 2,
         "width": 4,
@@ -462,16 +449,142 @@
           }
         ],
         "show_legend": true,
-        "time": {},
         "title": "Tool Latency P99",
         "type": "timeseries"
       },
-      "id": 5308687878533278,
       "layout": {
         "height": 2,
         "width": 4,
         "x": 4,
         "y": 6
+      }
+    },
+    {
+      "definition": {
+        "legend_columns": [
+          "avg",
+          "max",
+          "value",
+          "sum"
+        ],
+        "legend_layout": "auto",
+        "requests": [
+          {
+            "display_type": "line",
+            "formulas": [
+              {
+                "alias": "CPU (s)",
+                "formula": "query1"
+              }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:memory_journal_mcp.mcp_sandbox_cpu_seconds.count{*}.as_count()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "line_type": "solid",
+              "line_width": "normal",
+              "palette": "dog_classic"
+            }
+          },
+          {
+            "display_type": "line",
+            "formulas": [
+              {
+                "alias": "Memory (bytes)",
+                "formula": "query2"
+              }
+            ],
+            "on_right_yaxis": true,
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query2",
+                "query": "avg:memory_journal_mcp.mcp_sandbox_memory_bytes{*}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "line_type": "solid",
+              "line_width": "normal",
+              "palette": "orange"
+            }
+          }
+        ],
+        "show_legend": true,
+        "title": "Sandbox CPU (s) & Memory (bytes)",
+        "type": "timeseries"
+      },
+      "layout": {
+        "height": 3,
+        "width": 4,
+        "x": 0,
+        "y": 8
+      }
+    },
+    {
+      "definition": {
+        "legend_columns": [
+          "sum",
+          "max",
+          "value"
+        ],
+        "legend_layout": "auto",
+        "requests": [
+          {
+            "display_type": "bars",
+            "formulas": [
+              {
+                "alias": "Timeouts",
+                "formula": "query1"
+              },
+              {
+                "alias": "Worker Restarts",
+                "formula": "query2"
+              },
+              {
+                "alias": "Inner RPC Calls",
+                "formula": "query3"
+              }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:memory_journal_mcp.mcp_sandbox_timeouts.count{*}.as_count()"
+              },
+              {
+                "data_source": "metrics",
+                "name": "query2",
+                "query": "sum:memory_journal_mcp.mcp_sandbox_worker_restarts.count{*}.as_count()"
+              },
+              {
+                "data_source": "metrics",
+                "name": "query3",
+                "query": "sum:memory_journal_mcp.mcp_sandbox_rpc_calls.count{*}.as_count()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "line_type": "solid",
+              "line_width": "normal",
+              "palette": "warm"
+            }
+          }
+        ],
+        "show_legend": true,
+        "title": "Sandbox Timeouts, Restarts & RPC Calls",
+        "type": "timeseries"
+      },
+      "layout": {
+        "height": 3,
+        "width": 8,
+        "x": 4,
+        "y": 8
       }
     },
     {
@@ -511,13 +624,12 @@
         "title_size": "16",
         "type": "query_table"
       },
-      "id": 1502111351131205,
       "layout": {
         "height": 5,
         "is_column_break": true,
         "width": 4,
         "x": 0,
-        "y": 8
+        "y": 11
       }
     },
     {
@@ -561,12 +673,11 @@
         "title": "Tool Errors Count",
         "type": "timeseries"
       },
-      "id": 1079119422175585,
       "layout": {
         "height": 3,
         "width": 4,
         "x": 4,
-        "y": 8
+        "y": 11
       }
     },
     {
@@ -603,7 +714,7 @@
             "query": {
               "data_source": "logs_stream",
               "indexes": [],
-              "query_string": "service:memory_journal_mcp (@success:false OR status:error OR log_type:agent_issues)",
+              "query_string": "source:memory_journal_mcp (@success:false OR status:error OR log_type:agent_issues)",
               "sort": {
                 "column": "timestamp",
                 "order": "desc"
@@ -618,12 +729,11 @@
         "title_size": "16",
         "type": "list_stream"
       },
-      "id": 2516024086793335,
       "layout": {
         "height": 4,
         "width": 4,
         "x": 8,
-        "y": 8
+        "y": 11
       }
     },
     {
@@ -689,12 +799,11 @@
           "scale": "linear"
         }
       },
-      "id": 6126676673229792,
       "layout": {
         "height": 5,
         "width": 4,
         "x": 4,
-        "y": 11
+        "y": 14
       }
     },
     {
@@ -727,7 +836,7 @@
             "query": {
               "data_source": "logs_stream",
               "indexes": [],
-              "query_string": "service:memory_journal_mcp log_type:mcp_audit",
+              "query_string": "source:memory_journal_mcp log_type:mcp_audit",
               "sort": {
                 "column": "timestamp",
                 "order": "desc"
@@ -742,12 +851,11 @@
         "title_size": "16",
         "type": "list_stream"
       },
-      "id": 8706701828007376,
       "layout": {
         "height": 4,
         "width": 4,
         "x": 8,
-        "y": 12
+        "y": 15
       }
     },
     {
@@ -790,12 +898,42 @@
         "title": "Resource Reads Count",
         "type": "timeseries"
       },
-      "id": 2504942699509431,
       "layout": {
         "height": 3,
         "width": 4,
         "x": 0,
-        "y": 13
+        "y": 16
+      }
+    },
+    {
+      "definition": {
+        "autoscale": true,
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "query1"
+              }
+            ],
+            "queries": [
+              {
+                "aggregator": "sum",
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:memory_journal_mcp.mcp_sandbox_executions.count{*}.as_count()"
+              }
+            ],
+            "response_format": "scalar"
+          }
+        ],
+        "title": "Sandbox Executions",
+        "type": "query_value"
+      },
+      "layout": {
+        "height": 3,
+        "width": 4,
+        "x": 0,
+        "y": 19
       }
     }
   ]

@@ -231,7 +231,7 @@ export const TeamDeleteEntrySchema = z.preprocess(
             expected_version: z
                 .preprocess(coerceIntString, z.number().int().positive())
                 .optional()
-                .describe('REQUIRED for concurrency safety'),
+                .describe('Optional (recommended for optimistic concurrency safety)'),
         })
         .strict()
 )
@@ -252,7 +252,7 @@ export const TeamDeleteEntrySchemaMcp = z.preprocess(
             expected_version: relaxedNumber()
                 .optional()
                 .describe(
-                    'REQUIRED for safe deletion to prevent optimistic concurrency gaps. Get this from team_get_entry_by_id.'
+                    'Optional (recommended for safe deletion to prevent optimistic concurrency gaps). Get this from team_get_entry_by_id.'
                 ),
         })
         .strict()
@@ -341,6 +341,7 @@ export const TeamBatchCreateEntriesSchemaMcp = z.preprocess(
         .strict()
 )
 
+// [INVARIANT] Keep propagateRootProject=false so root project_number is inherited post-parse via inheritBatchProjectNumber instead of bypassing TeamUpdateEntrySchema's empty-update refine.
 export const TeamBatchUpdateEntriesSchema = z.preprocess(
     (val: unknown) => preprocessBatchUpdates(val, false),
     z

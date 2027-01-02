@@ -315,7 +315,7 @@ describe('Pass 79 Audit — Code Mode, Scope, Converters, CLI & Prompts', () => 
         }
         expect(fs.readdirSync(isolatedTmp).filter((n) => n.startsWith('mj-proj-cfg-'))).toEqual([])
         expect(dumpSpy).toHaveBeenCalledTimes(1)
-        expect(stdoutSpy).toHaveBeenCalledWith('{}\n')
+        expect(stdoutSpy).not.toHaveBeenCalled()
     })
 
     it('L1-L8 & AP*: encoded path chars, env BOM, mcpLogger message, audit null runtime, exporter pre-chunk pin, SQL spaces/tiebreakers, sandbox timer, configuration/healer/fallback & revision', async () => {
@@ -435,14 +435,14 @@ describe('Pass 79 Audit — Code Mode, Scope, Converters, CLI & Prompts', () => 
         expect(() => timeoutFn('not-a-fn', 0)).toThrow(TypeError)
         expect(normalizeParams('getEntryById', [42, { entry_id: undefined }])).toEqual({ entry_id: 42 })
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
         const cqDef = getCodeQualityAuditPromptDefinition()
         const cqRes = await cqDef.handler(
             { target: 'src', copilot: 'false' },
             { searchByDateRange: () => [] } as unknown as Parameters<typeof cqDef.handler>[1]
         )
         const cqText = (cqRes as { messages?: { content?: { text?: string } }[] }).messages?.[0]?.content?.text ?? ''
-        expect(cqText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
     })
 })

@@ -4,13 +4,14 @@
 
 import type { ToolDefinition } from '../../../types/index.js'
 import type { RpcExecutionOverrides } from '../../../codemode/rpc-context.js'
+import { toSnakeCaseKey } from '../../../codemode/api/key-normalizer-postprocess.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { pairStoredScope, uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
 import {
     checkRecordCwdAgainstRpcBounds,
     checkScopedRepoAndOwnerFields,
     checkToolSpecificRpcBounds,
-    collectNestedContainerRecords,
+    collectNestedContainerRecordsChecked,
     parsePrefixedProjectInt,
     resolveRegistryEntryProject,
     validationErrResult,
@@ -18,30 +19,11 @@ import {
     type RegistryMap,
 } from './dispatch-rpc-bounds-helpers.js'
 
-function checkRecordWorkspaceAgainstPinnedProj(
-    rec: Record<string, unknown>,
-    pinnedProj: number,
-    registry: RegistryMap
-): Record<string, unknown> | undefined {
-    for (const key of ['workspace_id', 'target_workspace_id', 'workspace', 'repo', 'repo_name', 'repository'] as const) {
-        const raw = rec[key]
-        if (typeof raw !== 'string') continue
-        const trimmed = raw.trim()
-        if (trimmed === '' || trimmed === '*') continue
-        if (trimmed.toLowerCase() === 'default') {
-            return validationErrResult(
-                `${key} '${trimmed}' conflicts with nested executeCode project_number ${String(pinnedProj)}.`
-            )
-        }
-        const { projectNumber } = resolveRegistryEntryProject(trimmed, registry)
-        if (projectNumber !== pinnedProj) {
-            return validationErrResult(
-                `${key} '${trimmed}' conflicts with nested executeCode project_number ${String(pinnedProj)}.`
-            )
-        }
-    }
-    return undefined
-}
+const PINNED_PROJ_WS_SNAKE_KEYS = new Set([
+    'workspace_id', 'target_workspace_id', 'workspace', 'repo', 'repo_name', 'repository',
+])
+const PINNED_WS_SNAKE_KEYS = new Set(['workspace_id', 'target_workspace_id', 'workspace'])
+const PINNED_PROJ_NUM_SNAKE_KEYS = new Set(['project_number', 'project_id', 'target_project_number'])
 
 function checkProjectNumAgainstPinnedWorkspace(
     num: number,
@@ -171,32 +153,6 @@ function checkSinglePinnedProjectNumValue(
     return { resolved: regProj }
 }
 
-function checkPinnedProjectNumberField(
-    rec: Record<string, unknown>,
-    pinnedProj: number,
-    registry: RegistryMap
-): Record<string, unknown> | undefined {
-    let matchedPinned = false
-    for (const fieldName of ['project_number', 'projectNumber', 'project_id', 'projectId'] as const) {
-        if (rec[fieldName] === undefined) continue
-        const checkRes = checkSinglePinnedProjectNumValue(rec[fieldName], fieldName, pinnedProj, registry)
-        if (!('resolved' in checkRes)) return checkRes
-        if (checkRes.resolved === pinnedProj) matchedPinned = true
-    }
-    const rawWs =
-        typeof rec['workspace_id'] === 'string'
-            ? rec['workspace_id'].trim()
-            : typeof rec['workspace'] === 'string'
-              ? rec['workspace'].trim()
-              : undefined
-    if (rawWs === '*' && !matchedPinned) {
-        return validationErrResult(
-            `workspace_id '*' requires project_number ${String(pinnedProj)} inside nested executeCode.`
-        )
-    }
-    return undefined
-}
-
 function checkPinnedWorkspaceProjectNumberField(
     rawProj: unknown,
     fieldName: string,
@@ -221,7 +177,7 @@ function checkPinnedWorkspaceProjectNumberField(
         }
         return checkProjectNumAgainstPinnedWorkspace(parsedInt, fieldName, effectivePinnedWs, registry)
     }
-    if (trimmed !== '*' && workspacesConflict(trimmed, effectivePinnedWs, registry)) {
+    if (trimmed === '*' || workspacesConflict(trimmed, effectivePinnedWs, registry)) {
         return validationErrResult(
             `${fieldName} '${trimmed}' conflicts with nested executeCode scope '${effectivePinnedWs}'.`
         )
@@ -229,30 +185,116 @@ function checkPinnedWorkspaceProjectNumberField(
     return undefined
 }
 
-function checkRecordAgainstRpcBounds(
-    rec: Record<string, unknown>,
-    pinnedWs: string | undefined,
-    pinnedProj: number | undefined,
+function checkPinnedWsFieldValue(
+    rawWs: unknown,
+    key: string,
+    effectivePinnedWs: string,
     registry: RegistryMap
 ): Record<string, unknown> | undefined {
-    const effectivePinnedWs =
-        pinnedWs ?? (pinnedProj !== undefined ? uniqueWorkspaceForProject(pinnedProj, registry) : undefined)
-    if (effectivePinnedWs !== undefined) {
-        for (const wsKey of ['workspace_id', 'target_workspace_id', 'workspace'] as const) {
-            const rawWs = rec[wsKey]
-            if (typeof rawWs !== 'string') continue
-            const trimmed = rawWs.trim()
-            if (trimmed === '*') {
-                return validationErrResult(
-                    `${wsKey} '*' is not allowed inside nested executeCode scope '${effectivePinnedWs}'.`
-                )
+    if (typeof rawWs !== 'string') return undefined
+    const trimmed = rawWs.trim()
+    if (trimmed === '*') {
+        return validationErrResult(`${key} '*' is not allowed inside nested executeCode scope '${effectivePinnedWs}'.`)
+    }
+    if (trimmed !== '' && workspacesConflict(trimmed, effectivePinnedWs, registry)) {
+        return validationErrResult(`${key} '${trimmed}' conflicts with nested executeCode scope '${effectivePinnedWs}'.`)
+    }
+    return undefined
+}
+
+function checkPinnedProjWsFieldValue(
+    raw: unknown,
+    key: string,
+    snake: string,
+    pinnedProj: number,
+    registry: RegistryMap
+): Record<string, unknown> | undefined {
+    if (typeof raw !== 'string') return undefined
+    const trimmed = raw.trim()
+    if (trimmed === '') return undefined
+    if (trimmed === '*') {
+        return snake === 'target_workspace_id'
+            ? validationErrResult(`${key} '*' is not allowed inside nested executeCode project_number ${String(pinnedProj)}.`)
+            : undefined
+    }
+    if (trimmed.toLowerCase() === 'default') {
+        return validationErrResult(`${key} '${trimmed}' conflicts with nested executeCode project_number ${String(pinnedProj)}.`)
+    }
+    const { projectNumber } = resolveRegistryEntryProject(trimmed, registry)
+    if (projectNumber !== pinnedProj) {
+        return validationErrResult(`${key} '${trimmed}' conflicts with nested executeCode project_number ${String(pinnedProj)}.`)
+    }
+    return undefined
+}
+
+interface PinnedProjScanState {
+    matchedPinned: boolean
+    matchedTargetPinned: boolean
+    sawTargetWorkspace: boolean
+    sawWildcardSourceWs: boolean
+}
+
+function checkPinnedProjBoundEntry(
+    val: unknown,
+    key: string,
+    snake: string,
+    pinnedProj: number,
+    registry: RegistryMap,
+    state: PinnedProjScanState
+): Record<string, unknown> | undefined {
+    if (PINNED_PROJ_WS_SNAKE_KEYS.has(snake)) {
+        const err = checkPinnedProjWsFieldValue(val, key, snake, pinnedProj, registry)
+        if (err !== undefined) return err
+    }
+    if (val === undefined) return undefined
+    if (snake === 'target_workspace_id' && typeof val === 'string' && val.trim() !== '') {
+        state.sawTargetWorkspace = true
+    }
+    if ((snake === 'workspace_id' || snake === 'workspace') && typeof val === 'string' && val.trim() === '*') {
+        state.sawWildcardSourceWs = true
+    }
+    if (!PINNED_PROJ_NUM_SNAKE_KEYS.has(snake)) return undefined
+    const checkRes = checkSinglePinnedProjectNumValue(val, key, pinnedProj, registry)
+    if (!('resolved' in checkRes)) return checkRes
+    if (checkRes.resolved === pinnedProj) {
+        if (snake === 'target_project_number') state.matchedTargetPinned = true
+        else state.matchedPinned = true
+    }
+    return undefined
+}
+
+function checkRecordAgainstRpcBounds(
+    rec: Record<string, unknown>,
+    effectivePinnedWs: string | undefined,
+    pinnedProj: number | undefined,
+    registry: RegistryMap,
+    toolName?: string
+): Record<string, unknown> | undefined {
+    const state: PinnedProjScanState = {
+        matchedPinned: false,
+        matchedTargetPinned: false,
+        sawTargetWorkspace: false,
+        sawWildcardSourceWs: false,
+    }
+    if (effectivePinnedWs !== undefined || pinnedProj !== undefined) {
+        for (const key in rec) {
+            if (!Object.hasOwn(rec, key)) continue
+            const val = rec[key]
+            const snake = toSnakeCaseKey(key)
+            if (effectivePinnedWs !== undefined && PINNED_WS_SNAKE_KEYS.has(snake)) {
+                const err = checkPinnedWsFieldValue(val, key, effectivePinnedWs, registry)
+                if (err !== undefined) return err
             }
-            if (trimmed !== '' && workspacesConflict(trimmed, effectivePinnedWs, registry)) {
-                return validationErrResult(
-                    `${wsKey} '${trimmed}' conflicts with nested executeCode scope '${effectivePinnedWs}'.`
-                )
+            if (pinnedProj !== undefined) {
+                const err = checkPinnedProjBoundEntry(val, key, snake, pinnedProj, registry, state)
+                if (err !== undefined) return err
+            } else if (effectivePinnedWs !== undefined && PINNED_PROJ_NUM_SNAKE_KEYS.has(snake)) {
+                const wsProjErr = checkPinnedWorkspaceProjectNumberField(val, key, effectivePinnedWs, registry)
+                if (wsProjErr !== undefined) return wsProjErr
             }
         }
+    }
+    if (effectivePinnedWs !== undefined) {
         const repoErr = checkScopedRepoAndOwnerFields(rec, effectivePinnedWs, registry)
         if (repoErr !== undefined) return repoErr
     }
@@ -266,14 +308,19 @@ function checkRecordAgainstRpcBounds(
     if (cwdErr !== undefined) return cwdErr
 
     if (pinnedProj !== undefined) {
-        const wsProjErr = checkRecordWorkspaceAgainstPinnedProj(rec, pinnedProj, registry)
-        if (wsProjErr !== undefined) return wsProjErr
-        const pnErr = checkPinnedProjectNumberField(rec, pinnedProj, registry)
-        if (pnErr !== undefined) return pnErr
-    } else if (effectivePinnedWs !== undefined) {
-        for (const pnKey of ['project_number', 'projectNumber', 'project_id', 'projectId'] as const) {
-            const wsProjErr = checkPinnedWorkspaceProjectNumberField(rec[pnKey], pnKey, effectivePinnedWs, registry)
-            if (wsProjErr !== undefined) return wsProjErr
+        if (
+            (toolName === 'link_entries' || toolName === 'unlink_entries') &&
+            state.sawTargetWorkspace &&
+            !state.matchedTargetPinned
+        ) {
+            return validationErrResult(
+                `target_workspace_id requires target_project_number ${String(pinnedProj)} inside nested executeCode.`
+            )
+        }
+        if (state.sawWildcardSourceWs && !state.matchedPinned) {
+            return validationErrResult(
+                `workspace_id '*' requires project_number ${String(pinnedProj)} inside nested executeCode.`
+            )
         }
     }
     return undefined
@@ -383,7 +430,7 @@ export function resolveBatchItemsForBounds(
 }
 
 /**
- * Ensures nested `mj.executeCode` RPC overrides act as monotonic scope bounds that cannot be
+ * [BOUNDARY] Ensures nested `mj.executeCode` RPC overrides act as monotonic scope bounds that cannot be
  * widened by explicit tool or batch-item parameters.
  */
 export function validateRpcOverrideBounds(
@@ -400,11 +447,19 @@ export function validateRpcOverrideBounds(
 
     const effectivePinnedWs =
         pinnedWs ?? (pinnedProj !== undefined ? uniqueWorkspaceForProject(pinnedProj, registry) : undefined)
-    for (const candidate of [normalizedParams, ...collectNestedContainerRecords(normalizedParams)]) {
+    const rootToolErr = checkToolSpecificRpcBounds(tool.name, normalizedParams, effectivePinnedWs, pinnedProj, registry)
+    if (rootToolErr !== undefined) return rootToolErr
+    const rootRecErr = checkRecordAgainstRpcBounds(normalizedParams, effectivePinnedWs, pinnedProj, registry, tool.name)
+    if (rootRecErr !== undefined) return rootRecErr
+    const rootNested = collectNestedContainerRecordsChecked(normalizedParams)
+    if (rootNested.overflowed) {
+        return validationErrResult('Nested executeCode arguments exceed maximum container depth or count bounds.')
+    }
+    for (const candidate of rootNested.records) {
         const toolErr = checkToolSpecificRpcBounds(tool.name, candidate, effectivePinnedWs, pinnedProj, registry)
         if (toolErr !== undefined) return toolErr
 
-        const recErr = checkRecordAgainstRpcBounds(candidate, pinnedWs, pinnedProj, registry)
+        const recErr = checkRecordAgainstRpcBounds(candidate, effectivePinnedWs, pinnedProj, registry, tool.name)
         if (recErr !== undefined) return recErr
     }
 
@@ -412,9 +467,15 @@ export function validateRpcOverrideBounds(
     if (resolvedBatch !== undefined) {
         for (const item of resolvedBatch.items) {
             if (!isRecord(item)) continue
-            for (const candidate of [item, ...collectNestedContainerRecords(item)]) {
-                const itemErr = checkRecordAgainstRpcBounds(candidate, pinnedWs, pinnedProj, registry)
-                if (itemErr !== undefined) return itemErr
+            const itemErr = checkRecordAgainstRpcBounds(item, effectivePinnedWs, pinnedProj, registry, tool.name)
+            if (itemErr !== undefined) return itemErr
+            const itemNested = collectNestedContainerRecordsChecked(item)
+            if (itemNested.overflowed) {
+                return validationErrResult('Nested executeCode batch item exceeds maximum container depth or count bounds.')
+            }
+            for (const candidate of itemNested.records) {
+                const nestedErr = checkRecordAgainstRpcBounds(candidate, effectivePinnedWs, pinnedProj, registry, tool.name)
+                if (nestedErr !== undefined) return nestedErr
             }
         }
     }

@@ -22,6 +22,7 @@ import {
     validateCliEntryContent,
     type HealedEntryOptions,
 } from './entry-payload-helpers.js'
+import { createNullProtoRecord } from './entry-payload-parsers.js'
 import {
     autoPopulateCliSuggestedLinks,
     handleCliDryRunLinks,
@@ -67,13 +68,19 @@ async function loadCliEntryContentAndPayload(
     const { frontmatter, body } = parseFrontmatter(rawContent)
     let content = body
 
-    const title = options.title
-    if (title && !content.startsWith('# ')) {
-        content = `# ${title}\n\n${content}`
+    if (options.title !== undefined) {
+        const trimmedTitle = options.title.trim()
+        if (trimmedTitle === '') {
+            throw new ValidationError('--title cannot be blank.')
+        }
+        if (!content.startsWith('# ')) {
+            content = `# ${trimmedTitle}\n\n${content}`
+        }
     }
     validateCliEntryContent(content)
 
-    const metadata = { ...frontmatter, ...parseMetadata(options.metadata) }
+    const metadata = createNullProtoRecord()
+    Object.assign(metadata, frontmatter, parseMetadata(options.metadata))
     const payload = buildEntryPayload(options, metadata, config, content)
     return { content, metadata, payload }
 }
@@ -128,10 +135,10 @@ export function linkCliEntryRelationships(
         workspaceId,
         projectNumber
     )
-    return warnings.map((msg, idx) => {
+    return warnings.map((msg) => {
         const parsed = parseLinkWarning(msg)
         return {
-            target_id: parsed !== null ? parsed.targetId : (linkRequests[idx]?.targetId ?? 0),
+            target_id: parsed !== null ? parsed.targetId : 0,
             error: parsed !== null ? parsed.error : msg,
         }
     })
@@ -149,12 +156,18 @@ export function writeCliEntryResult(
     }
 
     if (jsonOutput === true) {
+        const sanitizedLinkFailures = linkFailures.map((f) => ({
+            target_id: f.target_id,
+            error: formatCliError(f.error),
+        }))
         process.stdout.write(
             JSON.stringify({
                 status: linkFailures.length > 0 ? 'partial' : 'success',
                 id: entry.id,
                 version: entry.version,
-                ...(linkFailures.length > 0 ? { entryPersisted: true, linkFailures } : {}),
+                ...(sanitizedLinkFailures.length > 0
+                    ? { entryPersisted: true, linkFailures: sanitizedLinkFailures }
+                    : {}),
             }) + '\n'
         )
     } else {
@@ -185,12 +198,7 @@ const CLI_CREATE_SCOPE_SCHEMA = z.object({
         .positive('project_number must be a positive project id.'),
 })
 
-async function resolveCliCreateScopeAndAuthor(
-    options: HealedEntryOptions,
-    payload: EntryPayload,
-    db: IDatabaseAdapter,
-    config: ToolHandlerConfig
-): Promise<{ resolvedWs: string; resolvedAuthor: string | undefined }> {
+function validateCliCreateScope(payload: EntryPayload): string {
     let resolvedWs = payload.workspaceId?.trim()
     // [INVARIANT] `*` is an admin read override and can never be a write target.
     if (resolvedWs === '*') {
@@ -199,6 +207,7 @@ async function resolveCliCreateScopeAndAuthor(
             { workspaceId: '*' }
         )
     }
+    // [INVARIANT] Treat literal 'test' as unresolved so CLI creates fail closed on test-fixture leakage or fallback directory names.
     if (resolvedWs === undefined || resolvedWs === '' || resolvedWs.toLowerCase() === 'test') {
         resolvedWs = undefined
     }
@@ -206,19 +215,69 @@ async function resolveCliCreateScopeAndAuthor(
         workspace_id: resolvedWs,
         project_number: payload.projectNumber,
     })
-    let resolvedAuthor: string | undefined
-    if (options.team === true) {
-        const [{ resolveTeamCreateAuthor }, { canonicalizeTeamAuthor }] = await Promise.all([
-            import('../../handlers/tools/team/admin-tools/create-author-helper.js'),
-            import('../../handlers/tools/team/rbac.js'),
-        ])
-        const authorResult = resolveTeamCreateAuthor(undefined, db, config, parsedScope.workspace_id)
-        if ('errorResponse' in authorResult) {
-            throw new AuthorizationError(String(authorResult.errorResponse['error']))
-        }
-        resolvedAuthor = canonicalizeTeamAuthor(db, authorResult.author, parsedScope.workspace_id)
+    return parsedScope.workspace_id
+}
+
+async function resolveCliCreateAuthor(
+    options: HealedEntryOptions,
+    resolvedWs: string,
+    db: IDatabaseAdapter,
+    config: ToolHandlerConfig
+): Promise<string | undefined> {
+    if (options.team !== true) return undefined
+    const [{ resolveTeamCreateAuthor }, { canonicalizeTeamAuthor }] = await Promise.all([
+        import('../../handlers/tools/team/admin-tools/create-author-helper.js'),
+        import('../../handlers/tools/team/rbac.js'),
+    ])
+    const authorResult = resolveTeamCreateAuthor(undefined, db, config, resolvedWs)
+    if ('errorResponse' in authorResult) {
+        throw new AuthorizationError(String(authorResult.errorResponse['error']))
     }
-    return { resolvedWs: parsedScope.workspace_id, resolvedAuthor }
+    return canonicalizeTeamAuthor(db, authorResult.author, resolvedWs)
+}
+
+async function persistAndLinkCliEntry(params: {
+    db: IDatabaseAdapter
+    content: string
+    payload: Awaited<ReturnType<typeof loadCliEntryContentAndPayload>>['payload']
+    resolvedWs: string
+    resolvedAnchors: Awaited<ReturnType<typeof resolveEntryAnchors>>
+    resolvedAuthor: string | undefined
+    isTeam: boolean
+    json: boolean | undefined
+    inProcess: boolean
+}): Promise<number | undefined> {
+    const { db, content, payload, resolvedWs, resolvedAnchors, resolvedAuthor, isTeam, json, inProcess } = params
+    const newEntry = db.createEntry({
+        content,
+        entryType: payload.entryType,
+        significanceType: payload.significanceType,
+        tags: payload.tags,
+        projectNumber: payload.projectNumber,
+        workspaceId: resolvedWs,
+        trustScore: payload.trustScore,
+        impactScore: payload.impactScore,
+        validationStatus: payload.validationStatus,
+        sessionId: payload.sessionId,
+        autoContext: payload.autoContextStr,
+        ...(resolvedAnchors !== undefined ? { anchors: resolvedAnchors } : {}),
+        ...(isTeam && resolvedAuthor !== undefined
+            ? { isPersonal: false, author: resolvedAuthor }
+            : {}),
+    })
+    await autoPopulateCliSuggestedLinks({
+        db, entry: newEntry, workspaceId: resolvedWs, projectNumber: payload.projectNumber,
+        sessionId: payload.sessionId, relationships: payload.relationships,
+        relatedIds: payload.relatedIds, autoLink: payload.autoLink,
+    })
+    const effectiveProjectNumber =
+        typeof newEntry.projectNumber === 'number' && newEntry.projectNumber > 0
+            ? newEntry.projectNumber
+            : payload.projectNumber
+    const linkFailures = linkCliEntryRelationships(db, newEntry.id, payload, resolvedWs, effectiveProjectNumber)
+    db.flushSave()
+    writeCliEntryResult(newEntry, linkFailures, json, 'created', !inProcess)
+    return linkFailures.length > 0 && inProcess ? 1 : undefined
 }
 
 async function runCreateEntry(
@@ -233,16 +292,18 @@ async function runCreateEntry(
         const preResolved = resolveCliServerOptions(options, command, { throwOnExit: inProcess })
         if (options.dumpConfig === true) {
             const { dumpConfigAndExit } = await import('../dump-config.js')
-            dumpConfigAndExit(
+            await dumpConfigAndExit(
                 preResolved.dumpConfigPayload,
                 inProcess ? { exit: () => { throw new CliExitError(0) } } : undefined
             )
+            return undefined
         }
         const { content, payload } = await loadCliEntryContentAndPayload(options, preResolved.serverOptions)
+        const resolvedWs = validateCliCreateScope(payload)
         const loaded = await getDb(options, command, { throwOnExit: inProcess, preResolved })
         db = loaded.db
         const { config } = loaded
-        const { resolvedWs, resolvedAuthor } = await resolveCliCreateScopeAndAuthor(options, payload, db, config)
+        const resolvedAuthor = await resolveCliCreateAuthor(options, resolvedWs, db, config)
         const resolvedAnchors = await resolveEntryAnchors(
             payload.anchors,
             payload.autoContextStr,
@@ -262,36 +323,10 @@ async function runCreateEntry(
             return undefined
         }
 
-        const newEntry = db.createEntry({
-            content,
-            entryType: payload.entryType,
-            significanceType: payload.significanceType,
-            tags: payload.tags,
-            projectNumber: payload.projectNumber,
-            workspaceId: resolvedWs,
-            trustScore: payload.trustScore,
-            impactScore: payload.impactScore,
-            validationStatus: payload.validationStatus,
-            sessionId: payload.sessionId,
-            autoContext: payload.autoContextStr,
-            ...(resolvedAnchors !== undefined ? { anchors: resolvedAnchors } : {}),
-            ...(options.team === true && resolvedAuthor !== undefined
-                ? { isPersonal: false, author: resolvedAuthor }
-                : {}),
+        exitCode = await persistAndLinkCliEntry({
+            db, content, payload, resolvedWs, resolvedAnchors, resolvedAuthor,
+            isTeam: options.team === true, json: options.json, inProcess,
         })
-        await autoPopulateCliSuggestedLinks({
-            db, entry: newEntry, workspaceId: resolvedWs, projectNumber: payload.projectNumber,
-            sessionId: payload.sessionId, relationships: payload.relationships,
-            relatedIds: payload.relatedIds, autoLink: payload.autoLink, isTeam: options.team,
-        })
-        const effectiveProjectNumber =
-            typeof newEntry.projectNumber === 'number' && newEntry.projectNumber > 0
-                ? newEntry.projectNumber
-                : payload.projectNumber
-        const linkFailures = linkCliEntryRelationships(db, newEntry.id, payload, resolvedWs, effectiveProjectNumber)
-        db.flushSave()
-        writeCliEntryResult(newEntry, linkFailures, options.json, 'created', !inProcess)
-        if (linkFailures.length > 0) exitCode = 1
     } catch (e) {
         exitCode = handleCliEntryError(e, 'create')
     } finally {
@@ -326,11 +361,11 @@ export async function createEntryAction(...args: unknown[]): Promise<void> {
     let options: HealedEntryOptions
     try {
         options = extractHealedEntryOptions(rawOptions)
+        applyCliEntryFlagAliases(options, restArgs)
     } catch (e) {
         const exitCode = handleCliEntryError(e, 'create')
         process.exit(exitCode)
     }
-    applyCliEntryFlagAliases(options, restArgs)
     const exitCode = await runCreateEntry(options, command)
     if (exitCode !== undefined) process.exit(exitCode)
 }

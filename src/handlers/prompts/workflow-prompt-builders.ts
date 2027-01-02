@@ -68,7 +68,7 @@ ${registryHint}- If you lose track of your project number, workspace, or agent I
 ${markUntrustedContent(entrySummary)}
 
 **Execution:**
-- **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`mj.core.createEntry({ content: "...", entry_type: "retrospective", tags: ["session-summary"], auto_context: { commits: ["<sha>"] }${attributionArgs}${target === 'team' ? ', share_with_team: true' : ''} })\` (omit \`auto_context\` on zero-commit sessions).
+- **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`${target === 'team' ? 'mj.team.teamCreateEntry' : 'mj.core.createEntry'}({ content: "...", entry_type: "retrospective", tags: ["session-summary"], auto_context: { commits: ["<sha>"] }${attributionArgs} })\` (omit \`auto_context\` on zero-commit sessions).
 - **Option 2 (CLI Scratch File):** Write markdown file (with YAML frontmatter) to your scratch directory (e.g. \`<scratch_dir>\`) then execute: \`memory-journal-mcp entry create ${target === 'team' ? '--team ' : ''}${cliFlags}--file <scratch_dir>/session.md\``
 }
 
@@ -134,8 +134,8 @@ Look at the tags and structure of the target entry:
 
 **Step 3: Execute the Update**
 - You MUST pass the existing \`version\` as the \`expected_version\` parameter to prevent concurrent overwrites.
-- Ensure you write the full updated \`content\` string to a markdown file in your scratch directory.
-- If you want to modify fields like tags, trust, or impact, simply add a YAML frontmatter block (\`---\`... \`---\`) to the top of your markdown file. Otherwise, omit it to preserve existing values.
+- **Option 1 (Code Mode / MCP Tool):** Pass \`content\` and any updated fields directly as arguments (no scratch file or frontmatter needed).
+- **Option 2 (CLI Scratch File):** Write the full updated \`content\` string to a markdown file in your scratch directory. To modify fields like tags, trust, or impact, add a YAML frontmatter block (\`---\`... \`---\`) at the top of the markdown file; otherwise omit it to preserve existing values.
 
 **Rules:**
 ${registryHint}- If you lose track of your project number, workspace, or agent ID, read the \`memory://agent-context/{repo}\` resource to retrieve it instead of reloading the full briefing (which wastes tokens)
@@ -178,6 +178,6 @@ Just provide a concise markdown description of the specific architectural decisi
 ${registryHint}- If you lose track of your project number, workspace, or agent ID, read the \`memory://agent-context/{repo}\` resource to retrieve it instead of reloading the full briefing (which wastes tokens)
 
 **Execution:**
-- **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`mj.core.createEntry({ content: "...", entry_type: "project_decision", tags: ["tag1"]${attributionArgs}${target === 'team' ? ', share_with_team: true' : ''} })\`.
+- **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`${target === 'team' ? 'mj.team.teamCreateEntry' : 'mj.core.createEntry'}({ content: "...", entry_type: "project_decision", tags: ["tag1"]${attributionArgs} })\`.
 - **Option 2 (CLI Scratch File):** Write markdown file (with YAML frontmatter) to your scratch directory (e.g. \`<scratch_dir>\`) then execute: \`memory-journal-mcp entry create ${target === 'team' ? '--team ' : ''}${cliFlags}--file <scratch_dir>/entry.md\``
 }

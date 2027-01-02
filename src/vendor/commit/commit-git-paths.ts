@@ -1,12 +1,22 @@
 // @ts-nocheck
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fatalError } from './commit-cli-schema.js';
-import { isGlobTarget, isSensitiveRepoPath, redactSensitiveText, stripWin32TrailingDotsAndSpaces } from './commit-security.js';
+import { isGlobTarget, stripWin32TrailingDotsAndSpaces, tryRealpath } from './commit-security.js';
 
 export { isGlobTarget };
+export {
+  findAlreadyStagedDeletionMap,
+  findAlreadyStagedDeletions,
+  findScratchInDirOrGlobTargets,
+  findTrackedIndexPathMap,
+  findTrackedIndexPaths,
+  findUnmergedPaths,
+  isAlreadyStagedDeletion,
+} from './commit-git-queries.js';
 
+const SCRATCH_FAST_RE = /scratch/i;
 const SCRATCH_SEGMENT_RE = /(?:^|\/)scratch(?:\/|$)/;
 const SCRATCH_FILE_RE = /(?:^|\/)[^/]*scratch\.[cm]?[jt]s$/;
 
@@ -14,8 +24,16 @@ export function normalizeRelGitPath(relPath: string): string {
   return relPath.replace(/\\/g, '/');
 }
 
-function tryRealpath(p: string): string | null {
-  try { return fs.realpathSync.native(p); } catch { return null; }
+const MAX_CANON_CACHE = 128;
+// [INVARIANT]: Process-lifetime 128-entry FIFO cache assuming static symlinks (no invalidation hook); resolveCanonicalPath walks ancestors for non-existent leaf paths.
+const canonPathCache = new Map<string, string | null>();
+
+function cacheCanonPath(key: string, real: string): void {
+  if (canonPathCache.size >= MAX_CANON_CACHE) {
+    const oldest = canonPathCache.keys().next().value;
+    if (oldest !== undefined) canonPathCache.delete(oldest);
+  }
+  canonPathCache.set(key, real);
 }
 
 export function resolveCanonicalPath(targetPath: string): string | null {
@@ -23,8 +41,10 @@ export function resolveCanonicalPath(targetPath: string): string | null {
   const trailing: string[] = [];
   let current = abs;
   while (true) {
-    const real = tryRealpath(current);
+    const cached = canonPathCache.get(current);
+    const real = cached !== undefined ? cached : tryRealpath(current);
     if (real !== null) {
+      if (cached === undefined) cacheCanonPath(current, real);
       return trailing.length === 0 ? real : path.join(real, ...trailing.reverse());
     }
     const parent = path.dirname(current);
@@ -34,15 +54,17 @@ export function resolveCanonicalPath(targetPath: string): string | null {
   }
 }
 
-function foldPathForCompare(p: string): string {
+export function foldPathForCompare(p: string): string {
   return process.platform === 'win32' ? p.toLowerCase() : p;
 }
 
-function isStrictlyUnderLexicalDir(normParent: string, normChild: string): boolean {
-  const foldedParent = foldPathForCompare(normParent);
-  const foldedChild = foldPathForCompare(normChild);
+function isStrictlyUnderFoldedDir(foldedParent: string, foldedChild: string): boolean {
   const prefix = foldedParent.endsWith(path.sep) ? foldedParent : `${foldedParent}${path.sep}`;
-  return foldedChild.startsWith(prefix);
+  return foldedChild.length > prefix.length && foldedChild.startsWith(prefix);
+}
+
+function isStrictlyUnderLexicalDir(normParent: string, normChild: string): boolean {
+  return isStrictlyUnderFoldedDir(foldPathForCompare(normParent), foldPathForCompare(normChild));
 }
 
 function resolveCanonicalParentPath(absTarget: string): string | null {
@@ -69,6 +91,7 @@ function computeValidatedRel(base: string, target: string): string | null {
   return normalizeRelGitPath(rel);
 }
 
+// [INVARIANT]: 3-stage fallback canonicalizes only the parent dir for file targets (preserving symlink filenames so outside symlinks cannot dereference into the repo) and dereferences the final segment only when statSync confirms a directory.
 export function getValidatedRepoRelPath(baseDir: string, targetPath: string): string | null {
   const absTarget = path.resolve(baseDir, targetPath);
   const lexicalRel = computeValidatedRel(baseDir, absTarget);
@@ -92,6 +115,7 @@ export interface AddPathProbe {
   realPath?: string | null;
 }
 
+// [SIDE-EFFECT]: Populates probeOut (lstat/realPath) on all platforms—including early returns—so commit-stage callers avoid redundant syscalls.
 function resolveWindowsDiskCasing(
   absPath: string,
   normRoot: string,
@@ -125,8 +149,10 @@ export function normalizeAddPathForGit(
 ): string {
   const abs = path.resolve(cwd, rawPath);
   const normRoot = path.resolve(repoRoot);
-  if (foldPathForCompare(abs) === foldPathForCompare(normRoot)) return normRoot;
-  if (isStrictlyUnderLexicalDir(normRoot, abs)) return resolveWindowsDiskCasing(abs, normRoot, precomputedCanonRoot, probeOut);
+  const foldedAbs = foldPathForCompare(abs);
+  const foldedRoot = foldPathForCompare(normRoot);
+  if (foldedAbs === foldedRoot) return normRoot;
+  if (isStrictlyUnderFoldedDir(foldedRoot, foldedAbs)) return resolveWindowsDiskCasing(abs, normRoot, precomputedCanonRoot, probeOut);
   if (isSameResolvedPath(abs, normRoot)) return normRoot;
   const relFromRoot = getValidatedRepoRelPath(normRoot, abs);
   return relFromRoot !== null
@@ -141,6 +167,7 @@ export function anyPathTargetsDir(baseDir: string, paths: readonly string[], tar
   for (const p of paths) {
     const abs = path.resolve(baseDir, p);
     if (foldPathForCompare(abs) === foldedTarget) return true;
+    // [INVARIANT]: Skips canonicalization for lexically nested children assuming no symlink under targetDir loops back to targetDir.
     if (isStrictlyUnderLexicalDir(normTarget, abs)) continue;
     if (canonTarget === undefined) canonTarget = resolveCanonicalPath(normTarget);
     if (canonTarget === null) continue;
@@ -155,6 +182,8 @@ export function hasGitDirEnvOverride(): boolean {
     Boolean(process.env['GIT_WORK_TREE']?.length) ||
     Boolean(process.env['GIT_COMMON_DIR']?.length);
 }
+
+const GIT_REV_PARSE_TIMEOUT_MS = 10_000;
 
 /**
  * [INTENT]: Resolve `.git` directory without spawning `git rev-parse --git-dir` on standard
@@ -173,7 +202,14 @@ export function resolveGitDir(cwd: string): string | null {
     }
   }
   try {
-    const gitDir = execFileSync('git', ['rev-parse', '--git-dir'], { encoding: 'utf-8', cwd, windowsHide: true }).trim();
+    const gitDir = execFileSync('git', ['--no-optional-locks', 'rev-parse', '--git-dir'], {
+      encoding: 'utf-8',
+      cwd,
+      shell: false,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: GIT_REV_PARSE_TIMEOUT_MS,
+      windowsHide: true,
+    }).trim();
     return gitDir.length > 0 ? path.resolve(cwd, gitDir) : null;
   } catch {
     return null;
@@ -213,6 +249,7 @@ function hasInterveningGitEntry(cwd: string, candidateRoot: string): boolean {
   return hasInterveningGitEntryLexical(canonCwd, canonCandidate);
 }
 
+// [INVARIANT]: Fast path requires no GIT_* env override, a real non-symlink .git directory, and no intervening .git entry (lexical or canonical) so worktrees, submodules, and nested repos fall back to git rev-parse --show-toplevel.
 function canUseDotGitParentAsRoot(cwd: string, resolvedGitDir: string): boolean {
   if (hasGitDirEnvOverride() || path.basename(resolvedGitDir).toLowerCase() !== '.git') {
     return false;
@@ -232,9 +269,12 @@ export function resolveRepoRootForGuard(cwd: string, resolvedGitDir: string | nu
       return path.dirname(resolvedGitDir);
     }
     try {
-      const topLevel = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      const topLevel = execFileSync('git', ['--no-optional-locks', 'rev-parse', '--show-toplevel'], {
         encoding: 'utf-8',
         cwd,
+        shell: false,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: GIT_REV_PARSE_TIMEOUT_MS,
         windowsHide: true,
       }).trim();
       if (topLevel.length > 0) {
@@ -247,7 +287,9 @@ export function resolveRepoRootForGuard(cwd: string, resolvedGitDir: string | nu
   return cwd;
 }
 
+// [INVARIANT]: SCRATCH_FAST_RE must remain a superset of all scratch rules, and stripWin32TrailingDotsAndSpaces prevents Win32 trailing-dot/space evasion.
 export function isScratchRepoPath(filepath: string): boolean {
+  if (!SCRATCH_FAST_RE.test(filepath)) return false;
   const normalized = normalizeRelGitPath(filepath)
     .split('/')
     .map((seg) => stripWin32TrailingDotsAndSpaces(seg).toLowerCase())
@@ -299,180 +341,4 @@ export function chunkByPathspecCharBudget<T>(
   }
   if (current.length > 0) batches.push(current);
   return batches;
-}
-
-function queryMatchingGitRelPathMap(
-  cwd: string,
-  candidates: ReadonlyArray<{ original: string; relPosix: string }>,
-  gitArgsPrefix: readonly string[]
-): Map<string, string> {
-  const matched = new Map<string, string>();
-  if (candidates.length === 0) return matched;
-  try {
-    const prefix = process.platform === 'win32' ? ':(icase,literal)' : ':(literal)';
-    const hitMap = new Map<string, string>();
-    const batches = chunkByPathspecCharBudget(candidates, (c) => prefix.length + c.relPosix.length + 3);
-    for (const chunk of batches) {
-      const pathspecs = chunk.map((c) => `${prefix}${c.relPosix}`);
-      const res = spawnSync('git', [...gitArgsPrefix, '--', ...pathspecs], {
-        cwd,
-        encoding: 'utf8',
-        timeout: 10000,
-        windowsHide: true,
-      });
-      if (res.status !== 0 || typeof res.stdout !== 'string') {
-        const detail = res.error?.message || (typeof res.stderr === 'string' ? res.stderr.trim() : '') || `exit ${String(res.status)}`;
-        console.warn(`⚠️ Git pathspec lookup failed: ${redactSensitiveText(detail)}`);
-        break;
-      }
-      for (const rawHit of res.stdout.split('\0')) {
-        if (rawHit.length > 0) hitMap.set(foldPathForCompare(rawHit), rawHit);
-      }
-    }
-    for (const item of candidates) {
-      const canonicalRel = hitMap.get(foldPathForCompare(item.relPosix));
-      if (canonicalRel !== undefined) {
-        matched.set(item.original, path.resolve(cwd, canonicalRel));
-      }
-    }
-  } catch (err: unknown) {
-    console.warn(`⚠️ Git pathspec lookup failed: ${redactSensitiveText(err instanceof Error ? err.message : String(err))}`);
-    return matched;
-  }
-  return matched;
-}
-
-function resolveTargetsForGitQuery(
-  cwd: string,
-  targetPaths: readonly string[],
-  onlyMissing: boolean,
-  resolvedGitDir?: string | null
-): { queryCwd: string; candidates: Array<{ original: string; relPosix: string }> } {
-  const filtered: string[] = [];
-  const cwdCandidates: Array<{ original: string; relPosix: string }> = [];
-  let hasEscapedTarget = false;
-  for (const targetPath of targetPaths) {
-    if (onlyMissing && fs.lstatSync(path.resolve(cwd, targetPath), { throwIfNoEntry: false }) !== undefined) continue;
-    filtered.push(targetPath);
-    const relPosix = getValidatedRepoRelPath(cwd, targetPath);
-    if (relPosix !== null) cwdCandidates.push({ original: targetPath, relPosix });
-    else hasEscapedTarget = true;
-  }
-  if (!hasEscapedTarget) return { queryCwd: cwd, candidates: cwdCandidates };
-  const gitDir = resolvedGitDir !== undefined ? resolvedGitDir : resolveGitDir(cwd);
-  const repoRoot = resolveRepoRootForGuard(cwd, gitDir);
-  if (isSameResolvedPath(repoRoot, cwd)) return { queryCwd: cwd, candidates: cwdCandidates };
-  const repoCandidates: Array<{ original: string; relPosix: string }> = [];
-  for (const targetPath of filtered) {
-    const relPosix = getValidatedRepoRelPath(repoRoot, path.resolve(cwd, targetPath));
-    if (relPosix !== null) repoCandidates.push({ original: targetPath, relPosix });
-  }
-  return { queryCwd: repoRoot, candidates: repoCandidates };
-}
-
-/**
- * [INTENT]: Batched single-subprocess detector returning input -> canonical disk/index path for `--add`
- * targets that are missing on disk and already staged as deletions (`D  <path>`), preventing `git add` exit 128.
- */
-export function findAlreadyStagedDeletionMap(
-  cwd: string,
-  targetPaths: readonly string[],
-  resolvedGitDir?: string | null,
-  assumeMissing = false
-): Map<string, string> {
-  const { queryCwd, candidates } = resolveTargetsForGitQuery(cwd, targetPaths, !assumeMissing, resolvedGitDir);
-  return queryMatchingGitRelPathMap(queryCwd, candidates, ['diff', '--cached', '--relative', '--name-only', '--diff-filter=D', '-z']);
-}
-
-export function findAlreadyStagedDeletions(
-  cwd: string,
-  targetPaths: readonly string[],
-  resolvedGitDir?: string | null
-): Set<string> {
-  return new Set(findAlreadyStagedDeletionMap(cwd, targetPaths, resolvedGitDir).keys());
-}
-
-export function findTrackedIndexPathMap(
-  cwd: string,
-  targetPaths: readonly string[],
-  resolvedGitDir?: string | null
-): Map<string, string> {
-  const { queryCwd, candidates } = resolveTargetsForGitQuery(cwd, targetPaths, false, resolvedGitDir);
-  return queryMatchingGitRelPathMap(queryCwd, candidates, ['ls-files', '-z']);
-}
-
-export function findTrackedIndexPaths(
-  cwd: string,
-  targetPaths: readonly string[],
-  resolvedGitDir?: string | null
-): Set<string> {
-  return new Set(findTrackedIndexPathMap(cwd, targetPaths, resolvedGitDir).keys());
-}
-
-export function isAlreadyStagedDeletion(cwd: string, targetPath: string): boolean {
-  return findAlreadyStagedDeletions(cwd, [targetPath]).has(targetPath);
-}
-
-export function findScratchInDirOrGlobTargets(cwd: string, targetPaths: readonly string[]): string[] {
-  const targets: string[] = [];
-  for (const p of targetPaths) {
-    if (isGlobTarget(p)) { targets.push(p); continue; }
-    const st = fs.statSync(path.resolve(cwd, p), { throwIfNoEntry: false });
-    if (st !== undefined && st.isDirectory()) targets.push(p);
-  }
-  if (targets.length === 0) return [];
-  const res = spawnSync('git', ['status', '-z', '-uall', '--', ...targets], {
-    cwd,
-    encoding: 'utf8',
-    timeout: 10000,
-    maxBuffer: 16 * 1024 * 1024,
-    windowsHide: true,
-  });
-  if (res.error !== undefined || res.status !== 0 || typeof res.stdout !== 'string') {
-    const detail = res.error?.message || (typeof res.stderr === 'string' ? res.stderr.trim() : '') || `exit ${String(res.status)}`;
-    throw new Error(`Failed pre-stage status check in '${cwd}': ${detail}`);
-  }
-  const parts = res.stdout.split('\0');
-  const scratchHits: string[] = [];
-  let i = 0;
-  while (i < parts.length) {
-    const part = parts[i];
-    if (!part) { i++; continue; }
-    const indexStatus = part[0];
-    const workTreeStatus = part[1];
-    const filepath = part.substring(3);
-    if (indexStatus !== 'D' && workTreeStatus !== 'D' && (isScratchRepoPath(filepath) || isSensitiveRepoPath(filepath))) {
-      scratchHits.push(filepath);
-    }
-    i += indexStatus === 'R' || indexStatus === 'C' || workTreeStatus === 'R' || workTreeStatus === 'C' ? 2 : 1;
-  }
-  return scratchHits;
-}
-
-/**
- * [INTENT]: Detect unmerged conflict entries (`UU`/`AA`/`DD`) in `.git/index` before
- * `git add` can silently mark conflicts resolved (e.g. `git stash pop` conflicts).
- */
-export function findUnmergedPaths(cwd: string): string[] {
-  const res = spawnSync('git', ['ls-files', '-u', '-z', '--full-name', '--', ':(top)'], {
-    cwd,
-    encoding: 'utf8',
-    timeout: 10000,
-    maxBuffer: 16 * 1024 * 1024,
-    windowsHide: true,
-  });
-  if (res.error !== undefined || res.status !== 0 || typeof res.stdout !== 'string') {
-    const detail = res.error?.message || (typeof res.stderr === 'string' ? res.stderr.trim() : '') || `exit ${String(res.status)}`;
-    throw new Error(`Failed unmerged index check in '${cwd}': ${detail}`);
-  }
-  if (res.stdout.length === 0) return [];
-  const unmerged = new Set<string>();
-  for (const record of res.stdout.split('\0')) {
-    if (!record) continue;
-    const tabIdx = record.indexOf('\t');
-    if (tabIdx !== -1 && tabIdx + 1 < record.length) {
-      unmerged.add(record.slice(tabIdx + 1));
-    }
-  }
-  return Array.from(unmerged);
 }

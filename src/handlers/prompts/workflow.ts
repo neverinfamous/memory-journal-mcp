@@ -18,6 +18,10 @@ import {
 import { ValidationError } from '../../types/errors.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
+    sanitizeDisplayIdentifier,
+    sanitizeErrorEchoToken,
+} from '../resources/fencing-helpers.js'
+import {
     findCanonicalRegistryKey,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
@@ -41,11 +45,13 @@ function validateWorkflowRegistryProject(
             const digits = rawWorkspace.startsWith('#') ? rawWorkspace.slice(1) : rawWorkspace
             const rawWsNum = parseCanonicalPositiveInt(digits)
             if (rawWsNum === undefined) {
-                throw new ValidationError(`Invalid numeric workspace_id "${rawWorkspace}".`)
+                throw new ValidationError(
+                    `Invalid numeric workspace_id "${sanitizeDisplayIdentifier(rawWorkspace, 64)}".`
+                )
             }
             if (rawWsNum !== numericProject) {
                 throw new ValidationError(
-                    `workspace_id "${rawWorkspace}" conflicts with project_number ${String(numericProject)}.`
+                    `workspace_id "${sanitizeDisplayIdentifier(rawWorkspace, 64)}" conflicts with project_number ${String(numericProject)}.`
                 )
             }
             const uniqueOwner = uniqueWorkspaceForProject(rawWsNum, registry)
@@ -68,7 +74,7 @@ function validateWorkflowRegistryProject(
     }
     if (projectOwners.length > 1) {
         throw new ValidationError(
-            `project_number ${String(numericProject)} is shared by multiple workspaces (${projectOwners.join(', ')}); pass workspace_id explicitly.`
+            `project_number ${String(numericProject)} is shared by multiple workspaces (${projectOwners.map((owner) => sanitizeErrorEchoToken(owner, 64)).join(', ')}); pass workspace_id explicitly.`
         )
     }
 }
@@ -92,7 +98,7 @@ function sanitizeWorkflowRawWorkspaceArg(rawWsInput: string | undefined): string
         rawWorkspace !== '' &&
         isForbiddenProjectKey(rawWsInput)
     ) {
-        throw new ValidationError(`Invalid workspace_id '${rawWorkspace}'.`)
+        throw new ValidationError(`Invalid workspace_id '${sanitizeDisplayIdentifier(rawWorkspace, 64)}'.`)
     }
     return rawWorkspace
 }
@@ -123,7 +129,7 @@ function resolveWorkflowPromptScope(
         const parsedNum = projMatch?.[1] !== undefined ? parseCanonicalPositiveInt(projMatch[1]) : undefined
         if (parsedNum === undefined || !Number.isSafeInteger(parsedNum) || parsedNum <= 0) {
             throw new ValidationError(
-                `Invalid project_number "${rawProject}": must be a positive integer.`
+                `Invalid project_number "${sanitizeDisplayIdentifier(rawProject, 64)}": must be a positive integer.`
             )
         }
         numericProject = parsedNum
@@ -141,7 +147,9 @@ function resolveWorkflowPromptScope(
     ) {
         const parsedWsNum = parseCanonicalPositiveInt(rawWorkspace)
         if (parsedWsNum === undefined) {
-            throw new ValidationError(`Invalid numeric workspace_id "${rawWorkspace}".`)
+            throw new ValidationError(
+                `Invalid numeric workspace_id "${sanitizeDisplayIdentifier(rawWorkspace, 64)}".`
+            )
         }
         validateWorkflowRegistryProject(rawWorkspace, parsedWsNum, registry)
     }
@@ -208,9 +216,6 @@ function buildScopedWorkflowPromptDef(
     }
 }
 
-/**
- * Get workflow prompt definitions
- */
 export function getWorkflowPromptDefinitions(): InternalPromptDef[] {
     return [
         buildScopedWorkflowPromptDef(

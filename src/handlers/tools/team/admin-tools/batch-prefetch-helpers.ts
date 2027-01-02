@@ -27,7 +27,7 @@ export function prefetchTeamEntriesMap(
     return null
 }
 
-/** Enforce concrete workspace isolation against a row prefetched under wildcard scope (`'*'`). */
+/** [BOUNDARY] Enforce concrete workspace isolation on wildcard (`'*'`) prefetches (`workspaceId === undefined` allowed for legacy/mock rows). */
 export function validateTeamEntryWorkspaceScope(
     rawExisting: JournalEntry | null | undefined,
     wsId: string
@@ -45,13 +45,12 @@ export function createScopedTeamRoleLookup(
     defaultRole: 'admin' | 'member' | 'viewer' | 'denied',
     rbacActive: boolean
 ): (workspaceId: string | undefined) => TeamRole | null {
-    const cache = new Map<string, TeamRole | null>()
+    const cache = new Map<string | undefined, TeamRole | null>()
     return (workspaceId: string | undefined): TeamRole | null => {
         if (!rbacActive) return null
-        const key = workspaceId ?? '__default__'
-        if (cache.has(key)) return cache.get(key) ?? null
+        if (cache.has(workspaceId)) return cache.get(workspaceId) ?? null
         const role = resolveScopedTeamRole(teamDb, currentUser, defaultRole, workspaceId, true)
-        cache.set(key, role)
+        cache.set(workspaceId, role)
         return role
     }
 }
@@ -115,13 +114,15 @@ export function createScopedAuthorCanonicalizer(
         authors.add(rawAuthor)
     }
 
-    const resolvedCache = new Map<string, string>()
+    const resolvedCache = new Map<string, Map<string, string>>()
     if (typeof teamDb.resolveAuthors === 'function') {
         for (const [ws, authors] of byWs) {
             const batchMap = teamDb.resolveAuthors([...authors], ws)
+            const wsCache = new Map<string, string>()
             for (const author of authors) {
-                resolvedCache.set(`${ws}\0${author}`, batchMap.get(author) ?? author)
+                wsCache.set(author, batchMap.get(author) ?? author)
             }
+            resolvedCache.set(ws, wsCache)
         }
     }
 
@@ -130,11 +131,15 @@ export function createScopedAuthorCanonicalizer(
         if (trimmedWs === undefined || trimmedWs === '' || trimmedWs === '*') {
             return author
         }
-        const key = `${trimmedWs}\0${author}`
-        const cached = resolvedCache.get(key)
+        let wsCache = resolvedCache.get(trimmedWs)
+        const cached = wsCache?.get(author)
         if (cached !== undefined) return cached
         const canonical = canonicalizeTeamAuthor(teamDb, author, trimmedWs)
-        resolvedCache.set(key, canonical)
+        if (wsCache === undefined) {
+            wsCache = new Map<string, string>()
+            resolvedCache.set(trimmedWs, wsCache)
+        }
+        wsCache.set(author, canonical)
         return canonical
     }
 }

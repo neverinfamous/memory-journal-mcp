@@ -16,12 +16,15 @@ import { getBackupTools } from '../../backup.js'
 import { getTeamTools } from '../../team/index.js'
 import { getCodeModeTools } from '../../codemode/index.js'
 import { getGitTools } from '../../git.js'
+import { sanitizeErrorEchoToken } from '../../../resources/fencing-helpers.js'
 import { sanitizeHealthStatusPaths } from '../../../resources/core/health.js'
 import { readResource, getResources } from '../../../resources/index.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { isDummyToolAllowedByFilter } from '../../dummy-filter-helpers.js'
 import { registerDynamicMemoryUriRoots } from '../../../../audit/audit-file-helpers.js'
 import { isRecord } from '../../../../utils/type-guards.js'
+import { getRequestContext } from '../../../../utils/request-context.js'
+import { isEffectiveNetworkTransport } from '../../../../utils/workspace-resolver.js'
 import { handlePrompt, handleListPrompts, handleGetPrompt } from './mcp-prompt-fallbacks.js'
 import { READ_ONLY } from '../../../../utils/annotations.js'
 import {
@@ -56,8 +59,10 @@ function getMemoryRootPrefixes(): ReadonlySet<string> {
     return prefixes
 }
 
+// [SIDE-EFFECT] Registers dynamic memory:// root prefixes and dummy resource tool names with audit-file-helpers.ts at load time.
 registerDynamicMemoryUriRoots(getMemoryRootPrefixes, DUMMY_RESOURCE_TOOL_NAMES)
 
+// [BOUNDARY] Keep DUMMY_URI_CANDIDATE_KEYS precedence, blank-trimming, and ServerName/server_name skip logic synchronized with extractPrimaryResourceFallbackUri in src/audit/audit-filter-helpers.ts so pre-audit OAuth/scope checks cannot desync from handleReadResource.
 export function extractUriFromArgs(args: Record<string, unknown>): string | undefined {
     let uri: string | undefined
     for (const key of DUMMY_URI_CANDIDATE_KEYS) {
@@ -93,7 +98,7 @@ export async function tryHandleResourceUriFallback(
             handled: true,
             result: {
                 success: false,
-                error: `🛠️ AUTONOMOUS HEALING: Unsupported URI scheme in '${trimmed}'. Only 'memory://' resource URIs are supported.`,
+                error: `🛠️ AUTONOMOUS HEALING: Unsupported URI scheme in '${sanitizeErrorEchoToken(trimmed, 128)}'. Only 'memory://' resource URIs are supported.`,
                 code: 'VALIDATION_ERROR',
                 category: 'validation',
                 recoverable: true,
@@ -106,7 +111,7 @@ export async function tryHandleResourceUriFallback(
         !isDummyToolAllowedByFilter(
             'read_resource',
             context.config.filterConfig,
-            true,
+            context.config.agentHealing !== false && getRequestContext()?.agentHealing !== false,
             context.config.codemodeInternalFullAccess === true
         )
     ) {
@@ -145,7 +150,7 @@ export async function handleReadResource(
     if (uri !== undefined && uri !== '' && uri.includes('://') && !/^memory:\/\//i.test(uri)) {
         return {
             success: false,
-            error: `🛠️ AUTONOMOUS HEALING: Unsupported URI scheme in '${uri}'. Only 'memory://' resource URIs are supported.`,
+            error: `🛠️ AUTONOMOUS HEALING: Unsupported URI scheme in '${sanitizeErrorEchoToken(uri, 128)}'. Only 'memory://' resource URIs are supported.`,
             code: 'VALIDATION_ERROR',
             category: 'validation',
             recoverable: true,
@@ -186,7 +191,7 @@ export async function handleReadResource(
         }
     }
 
-    const hint = uri !== undefined && uri !== '' ? ` Requested URI: ${uri}.` : ''
+    const hint = uri !== undefined && uri !== '' ? ` Requested URI: ${sanitizeErrorEchoToken(uri, 128)}.` : ''
     return {
         success: false,
         error: `🛠️ AUTONOMOUS HEALING: '${toolName}' is an MCP protocol resource method, not an MCP tool.${hint} Use native agent tool 'read_resource' / 'read_file', or query via 'mj_execute_code'.`,
@@ -283,6 +288,20 @@ export function handleListTools(toolName: string, context?: ToolContext): unknow
     }
 }
 
+function buildServerInfoErrorFields(
+    healthReadFailed: boolean,
+    context: ToolContext | undefined,
+    healthReadError: string | undefined
+): Record<string, unknown> {
+    if (!healthReadFailed) return {}
+    return {
+        error: healthReadError ?? 'Failed to read server health status',
+        code: context === undefined ? 'CONFIGURATION_ERROR' : 'RESOURCE_ERROR',
+        category: context === undefined ? 'configuration' : 'resource',
+        recoverable: true,
+    }
+}
+
 export async function handleServerInfo(
     _params: unknown,
     toolName: string,
@@ -290,6 +309,7 @@ export async function handleServerInfo(
 ): Promise<unknown> {
     let healthData: Record<string, unknown> | undefined
     let healthReadFailed = context === undefined
+    let healthReadError: string | undefined = context === undefined ? 'Server context is unavailable' : undefined
     if (context !== undefined) {
         try {
             const res = await readResource(
@@ -303,13 +323,12 @@ export async function handleServerInfo(
                 context.config?.runtime,
                 context.teamVectorManager
             )
-            if (isRecord(res.data)) {
-                healthData = res.data
-            }
+            if (isRecord(res.data)) healthData = res.data
         } catch (err: unknown) {
             // [BOUNDARY]: Auth/permission errors must rethrow rather than degrade into fallback responses.
             if (err instanceof PermissionError || err instanceof AuthorizationError) throw err
             healthReadFailed = true
+            healthReadError = sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err))
         }
     }
 
@@ -318,16 +337,13 @@ export async function handleServerInfo(
         try {
             dbHealth = sanitizeHealthStatusPaths(
                 context.db.getHealthStatus(),
-                context.config?.runtime?.networkTransport === true
+                isEffectiveNetworkTransport(context.config?.runtime)
             )
         } catch (err: unknown) {
             healthReadFailed = true
-            dbHealth = {
-                status: 'degraded',
-                error: sanitizeErrorMessageForResponse(
-                err instanceof Error ? err.message : String(err)
-            ),
-            }
+            const msg = sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err))
+            healthReadError = healthReadError ?? msg
+            dbHealth = { status: 'degraded', error: msg }
         }
     }
     const reportedStatus =
@@ -339,6 +355,7 @@ export async function handleServerInfo(
 
     return {
         success: !healthReadFailed,
+        ...buildServerInfoErrorFields(healthReadFailed, context, healthReadError),
         status: reportedStatus,
         server: {
             name: 'memory-journal-mcp',

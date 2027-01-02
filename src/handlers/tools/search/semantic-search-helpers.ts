@@ -10,15 +10,6 @@ import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, alignedProjectFilter } from '../../../utils/write-scope.js'
 import type { SemanticSearchResult } from '../../../vector/vector-search-manager/index.js'
-
-const VECTOR_UNAVAILABLE_ERROR = {
-    success: false,
-    error: 'Vector manager unavailable',
-    code: 'CONFIGURATION_ERROR',
-    category: 'configuration',
-    suggestion: 'Ensure vector search is enabled and initialized before calling semantic_search.',
-    recoverable: true,
-} as const
 import { progressiveSearchVectorResults } from './semantic-candidate-hydration.js'
 import {
     passMetadataFilters,
@@ -30,7 +21,17 @@ import {
     type ISearchFilters,
 } from './helpers.js'
 import { prefetchAnchorsForChunk } from './team-search-helpers.js'
+import { computeStatelessQueryId } from './feedback.js'
 import { SemanticSearchSchema } from './schemas.js'
+
+const VECTOR_UNAVAILABLE_ERROR = {
+    success: false,
+    error: 'Vector manager unavailable',
+    code: 'CONFIGURATION_ERROR',
+    category: 'configuration',
+    suggestion: 'Ensure vector search is enabled and initialized before calling semantic_search.',
+    recoverable: true,
+} as const
 
 type SemanticSearchInput = z.infer<typeof SemanticSearchSchema>
 type VectorManager = NonNullable<ToolContext['vectorManager']>
@@ -71,7 +72,10 @@ function validateSemanticSearchPreconditions(
     return undefined
 }
 
-function computeSemanticInternalLimit(input: SemanticSearchInput): number {
+function computeSemanticInternalLimit(input: SemanticSearchInput): {
+    internalLimit: number
+    hasPostFilters: boolean
+} {
     const hasFilters =
         input.is_personal !== undefined ||
         input.tags !== undefined ||
@@ -82,7 +86,17 @@ function computeSemanticInternalLimit(input: SemanticSearchInput): number {
         input.issue_number !== undefined ||
         input.pr_number !== undefined ||
         input.workflow_run_id !== undefined
-    return hasFilters ? Math.min(Math.max(input.limit * 10, 100), 1000) : input.limit * 2
+    if (hasFilters) {
+        return {
+            internalLimit: Math.min(Math.max(input.limit * 10, 100), 1000),
+            hasPostFilters: true,
+        }
+    }
+    // Use a modest oversample when only default non-archived exclusion is active.
+    const internalLimit = !input.include_archived
+        ? Math.min(Math.max(input.limit * 3, 30), 300)
+        : input.limit * 2
+    return { internalLimit, hasPostFilters: !input.include_archived }
 }
 
 function buildPersonalSemanticSearch(
@@ -92,6 +106,7 @@ function buildPersonalSemanticSearch(
     wsId: string,
     projectNumber: number | undefined,
     internalLimit: number,
+    hasPostFilters: boolean,
     threshold: number,
     filterOptions: ISearchFilters
 ):
@@ -101,7 +116,6 @@ function buildPersonalSemanticSearch(
       }
     | { errorResponse: Record<string, unknown> } {
     if (input.entry_id === undefined) {
-        const hasPostFilters = internalLimit > input.limit * 2
         const hasTagFilters =
             (input.tags !== undefined && input.tags.length > 0) ||
             (input.exclude_tags !== undefined && input.exclude_tags.length > 0)
@@ -159,6 +173,7 @@ async function runSemanticSearchQueries(
     wsId: string,
     projectNumber: number | undefined,
     internalLimit: number,
+    hasPostFilters: boolean,
     filterOptions: ISearchFilters,
     includeTeam: boolean
 ): Promise<
@@ -181,6 +196,7 @@ async function runSemanticSearchQueries(
         wsId,
         projectNumber,
         internalLimit,
+        hasPostFilters,
         threshold,
         filterOptions
     )
@@ -350,9 +366,13 @@ function mergeAndFormatSemanticResponse(
               )
             : personalEntries.slice(0, input.limit)
     const hint = buildSemanticSearchHint(vectorManager, entries, input)
+    const hasTextQuery = typeof input.query === 'string' && input.query !== ''
     return {
         success: true,
         query: input.query,
+        ...(hasTextQuery
+            ? { query_id: computeStatelessQueryId(wsId, input.query ?? '', 'semantic_search') }
+            : {}),
         ...(input.entry_id !== undefined ? { entryId: input.entry_id } : {}),
         entries,
         count: entries.length,
@@ -370,13 +390,12 @@ export async function executeSemanticSearch(
     const { vectorManager } = context
     try {
         const rawInput = SemanticSearchSchema.parse(params ?? {})
-        const trimmedQuery = rawInput.query?.trim()
-        const input: SemanticSearchInput = { ...rawInput }
-        if (trimmedQuery !== undefined && trimmedQuery !== '') {
-            input.query = trimmedQuery
-        } else {
-            Reflect.deleteProperty(input, 'query')
-        }
+        const { query: rawQuery, ...restInput } = rawInput
+        const trimmedQuery = rawQuery?.trim()
+        const input: SemanticSearchInput =
+            trimmedQuery !== undefined && trimmedQuery !== ''
+                ? { ...restInput, query: trimmedQuery }
+                : restInput
         const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
         const projectNumber = alignedProjectFilter(
             wsId,
@@ -409,7 +428,7 @@ export async function executeSemanticSearch(
             )
         }
 
-        const internalLimit = computeSemanticInternalLimit(input)
+        const { internalLimit, hasPostFilters } = computeSemanticInternalLimit(input)
         const filterOptions = buildSemanticFilterOptions(
             input,
             wsId,
@@ -424,6 +443,7 @@ export async function executeSemanticSearch(
             wsId,
             projectNumber,
             internalLimit,
+            hasPostFilters,
             filterOptions,
             includeTeam
         )
@@ -438,6 +458,7 @@ export async function executeSemanticSearch(
             queryOutcome
         )
     } catch (err) {
+        // [BOUNDARY] Rethrow PermissionError instead of formatting so callers enforce authz boundaries.
         if (err instanceof PermissionError) throw err
         return formatHandlerError(err)
     }

@@ -42,7 +42,7 @@ export const TeamLinkEntriesSchema = z.preprocess(
                     .default('references')
             ),
             description: z.string().max(2000).optional(),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+            project_number: StrictProjectNumberSchema,
             workspace_id: StrictWorkspaceIdSchema.optional(),
             session_id: z.string().max(255).optional(),
         })
@@ -79,8 +79,12 @@ export const TeamLinkEntriesSchemaMcp = z.preprocess(
             .describe(
                 'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
             ),
-        session_id: z.string().optional().describe('Agent session ID for thread isolation'),
-    })
+        session_id: z
+            .string()
+            .optional()
+            .describe('Optional agent session ID accepted for schema/interceptor parity (does not isolate operations)'),
+    // [INVARIANT] Preserve unknown/conflicting alias keys so strict handler parsing fails closed.
+    }).loose()
 )
 
 /** team_unlink_entries — strict */
@@ -94,7 +98,7 @@ export const TeamUnlinkEntriesSchema = z.preprocess(
                 normalizeTeamLinkRelationshipType,
                 z.enum(CANONICAL_REL_ENUM, { error: relationshipTypeEnumError }).optional()
             ),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+            project_number: StrictProjectNumberSchema,
             workspace_id: StrictWorkspaceIdSchema.optional(),
             session_id: z.string().max(255).optional(),
         })
@@ -128,8 +132,12 @@ export const TeamUnlinkEntriesSchemaMcp = z.preprocess(
             .describe(
                 'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
             ),
-        session_id: z.string().optional().describe('Agent session ID for thread isolation'),
-    })
+        session_id: z
+            .string()
+            .optional()
+            .describe('Optional agent session ID accepted for schema/interceptor parity (does not isolate operations)'),
+    // [INVARIANT] Preserve unknown/conflicting alias keys so strict handler parsing fails closed.
+    }).loose()
 )
 
 /** team_visualize_relationships — strict */
@@ -147,7 +155,7 @@ export const TeamVisualizeRelationshipsSchema = z.preprocess(
             limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional(),
             include_content: z.boolean().optional().default(true),
             format: z.enum(['mermaid', 'edges', 'both']).optional().default('both'),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+            project_number: StrictProjectNumberSchema,
             workspace_id: StrictWorkspaceIdSchema.optional().describe(
                 'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
             ),
@@ -187,7 +195,10 @@ export const TeamVisualizeRelationshipsSchemaMcp = z.object({
         .describe(
             'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
         ),
-    session_id: z.string().optional().describe('Optional agent session ID for thread isolation'),
+    session_id: z
+        .string()
+        .optional()
+        .describe('Optional agent session ID accepted for schema/interceptor parity (does not isolate operations)'),
 })
 
 export const TeamLinkEntriesOutputSchema = z

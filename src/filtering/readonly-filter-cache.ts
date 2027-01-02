@@ -60,7 +60,12 @@ function computeReadonlyFilterState(
 let lastReadonlyRaw: string | undefined
 let lastReadonlyState: ReadonlyFilterState | undefined
 
-/** Return memoized readonly filter state for a raw filter expression. */
+/**
+ * Return memoized readonly filter state for a raw filter expression.
+ * [INVARIANT] Returned `postIncluded` set and `EMPTY_STATE`/`FAIL_CLOSED_STATE` singletons are shared
+ * by reference (do not mutate); inputs exceeding `MAX_READONLY_RAW_LENGTH` fail closed to read-only.
+ * Memoization keys solely on `raw`, so callers must supply a pure, invariant `ops` implementation.
+ */
 export function getCachedReadonlyFilterState(
     raw: string | undefined,
     ops: ReadonlyFilterOps

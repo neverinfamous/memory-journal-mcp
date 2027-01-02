@@ -1,26 +1,25 @@
 import * as path from 'node:path'
-import type { AuditConfig } from '../audit/index.js'
 import type { CliCommandLike, ConfigResolver } from '../utils/config-resolver.js'
 import { defaultDbPath } from './default-paths.js'
 import { logger } from '../utils/logger.js'
+import { isSafeCliPath } from '../utils/config-file-safety.js'
 import { parseByteSizeValue } from '../codemode/shared-context-parsers.js'
 import type { ServerOptions } from '../server/mcp-server/types.js'
 import {
     assertAdditionalTeamDbIsNotSymlink,
-    parseAdditionalTeamDbsOption,
-    parseAllowedIoRootsOption,
     parseImportanceThresholdOption,
     parseLogLevelOption,
     resolveTransportOption,
 } from './server-options-parsers.js'
+import { buildAuditConfigOption, buildPathListOptionsGroup } from './server-options-paths.js'
 
 import {
     buildLifecycleOptionsGroup,
     buildOAuthOptionsGroup,
     collectCliEnvBriefingOverrides,
     collectCliEnvServerBaseline,
-    resolveAuditLogEnvKey,
     resolveDatabasePaths,
+    resolveDefaultOrgOption,
     resolveInstructionLevelOption,
     resolveMaxToolInputElementsOption,
     resolveNonBlankStringOption,
@@ -47,9 +46,12 @@ function resolveOptionalPathOption(
     if (typeof val !== 'string') {
         throw new Error(`Invalid ${cliKey}: expected string, got ${typeof val}`)
     }
+    if (val !== '' && val.trim() !== '' && !isSafeCliPath(val)) {
+        throw new Error(`Invalid unsafe ${cliKey} path.`)
+    }
     const trimmed = val.trim()
     if (trimmed === '') {
-        if (resolver.isCliProvided(cliKey) || resolver.hasConfigFileKey(cliKey)) {
+        if (val !== '' || resolver.isCliProvided(cliKey) || resolver.hasConfigFileKey(cliKey)) {
             throw new Error(`Invalid blank ${cliKey} path.`)
         }
         return undefined
@@ -147,6 +149,7 @@ function resolveEnvironmentOverrides(
     logLevel: ReturnType<typeof parseLogLevelOption> | undefined
     codemodeMaxResultSize: number | undefined
     authScopes: string | undefined
+    metricsPort: number | undefined
 } {
     const envUpdates: Record<string, string> = {}
     const rejectBlankMaxResult =
@@ -175,12 +178,13 @@ function resolveEnvironmentOverrides(
         envUpdates['CODE_MODE_MAX_RESULT_SIZE'] = String(codemodeMaxResultSize)
     }
 
+    // [INTENT] Port 0 requests an OS-assigned ephemeral port.
     const metricsPort = catchConfig(
-        () => resolver.resolveStringOrNumber('metricsPort', 'MJ_METRICS_PORT'),
+        () => resolver.resolveInt('metricsPort', 'MJ_METRICS_PORT', 0, 65535),
         undefined
     )
-    if (metricsPort !== undefined && String(metricsPort).trim() !== '') {
-        envUpdates['MJ_METRICS_PORT'] = String(metricsPort).trim()
+    if (metricsPort !== undefined) {
+        envUpdates['MJ_METRICS_PORT'] = String(metricsPort)
     }
 
     const rejectBlankAuthScopes =
@@ -209,105 +213,7 @@ function resolveEnvironmentOverrides(
         logLevel,
         codemodeMaxResultSize,
         authScopes: authScopes?.trim(),
-    }
-}
-
-function parseAuditLogPathOption(val: unknown): string {
-    if (typeof val !== 'string') {
-        throw new Error(`Invalid --audit-log: expected string path, got ${typeof val}.`)
-    }
-    const trimmed = val.trim()
-    if (trimmed === '') {
-        throw new Error('Invalid blank --audit-log path.')
-    }
-    return trimmed
-}
-
-function buildAuditConfigOption(resolver: ConfigResolver, catchConfig: CatchConfig): AuditConfig | undefined {
-    const auditLogEnvKey = resolveAuditLogEnvKey(resolver.env ?? process.env)
-    const auditLogPath = catchConfig(
-        () => resolver.resolve<string>('auditLog', auditLogEnvKey, parseAuditLogPathOption),
-        undefined
-    )
-    if (!auditLogPath) return undefined
-    return {
-        enabled: true,
-        logPath: auditLogPath,
-        redact: catchConfig(() => resolver.resolveBool('auditRedact', 'AUDIT_REDACT') ?? true, true),
-        auditReads: catchConfig(() => resolver.resolveBool('auditReads', 'AUDIT_READS') ?? false, false),
-        maxSizeBytes: catchConfig(() => resolver.resolveInt('auditLogMaxSize', 'AUDIT_LOG_MAX_SIZE', 1024, 1024 * 1024 * 1024) ?? 10485760, 10485760),
-    }
-}
-
-function resolveRawWithWhitespaceEnvGuard(
-    resolver: ConfigResolver,
-    key: string,
-    envKey: string
-): unknown {
-    if (!resolver.isCliProvided(key)) {
-        const rawEnv = (resolver.env ?? process.env)[envKey]
-        if (rawEnv !== undefined && rawEnv !== '' && rawEnv.trim() === '') {
-            return rawEnv
-        }
-    }
-    return resolver.resolve(key, envKey)
-}
-
-function hasExplicitCliOrConfigWithoutEnv(
-    resolver: ConfigResolver,
-    key: string,
-    envKey: string
-): boolean {
-    if (resolver.isCliProvided(key)) return true
-    const rawEnv = (resolver.env ?? process.env)[envKey]
-    if (rawEnv !== undefined && rawEnv !== '') return true
-    return resolver.hasConfigFileKey(key)
-}
-
-function buildPathListOptionsGroup(
-    resolver: ConfigResolver,
-    catchConfig: CatchConfig
-): {
-    additionalTeamDbs: Record<string, string> | undefined
-    allowedIoRoots: string[] | undefined
-} {
-    return {
-        additionalTeamDbs: catchConfig(
-            () =>
-                parseAdditionalTeamDbsOption(
-                    resolveRawWithWhitespaceEnvGuard(
-                        resolver,
-                        'additionalTeamDbs',
-                        'ADDITIONAL_TEAM_DBS'
-                    ),
-                    {
-                        rejectBlank: hasExplicitCliOrConfigWithoutEnv(
-                            resolver,
-                            'additionalTeamDbs',
-                            'ADDITIONAL_TEAM_DBS'
-                        ),
-                    }
-                ),
-            undefined
-        ),
-        allowedIoRoots: catchConfig(
-            () =>
-                parseAllowedIoRootsOption(
-                    resolveRawWithWhitespaceEnvGuard(
-                        resolver,
-                        'allowedIoRoots',
-                        'ALLOWED_IO_ROOTS'
-                    ),
-                    {
-                        rejectBlank: hasExplicitCliOrConfigWithoutEnv(
-                            resolver,
-                            'allowedIoRoots',
-                            'ALLOWED_IO_ROOTS'
-                        ),
-                    }
-                ),
-            undefined
-        ),
+        metricsPort,
     }
 }
 
@@ -330,12 +236,14 @@ function assembleServerOptions(params: {
     briefingConfig: NonNullable<ServerOptions['briefingConfig']>
     briefingOverrides: ServerOptions['briefingOverrides']
     cliEnvBaseline: NonNullable<ServerOptions['cliEnvBaseline']>
+    metricsPort: number | undefined
 }): ServerOptions {
     const {
         resolver, catchConfig, transport, statelessHttp, host, db, testDb, teamDb, testTeamDb,
         instructionLevel, projectRegistry, defaultWorkspaceId, defaultProjectNumber,
-        toolFilter, pathListGroup, briefingConfig, briefingOverrides, cliEnvBaseline,
+        toolFilter, pathListGroup, briefingConfig, briefingOverrides, cliEnvBaseline, metricsPort,
     } = params
+    const defaultOrg = resolveDefaultOrgOption(resolver, catchConfig)
     return {
         transport,
         port: catchConfig(() => resolver.resolveInt('port', 'PORT', 1, 65535) ?? 3000, 3000),
@@ -350,6 +258,7 @@ function assembleServerOptions(params: {
         toolFilter,
         defaultProjectNumber,
         defaultWorkspaceId,
+        ...(defaultOrg !== undefined ? { defaultOrg } : {}),
         autoRebuildIndex: catchConfig(() => resolver.resolveBool('autoRebuildIndex', 'AUTO_REBUILD_INDEX') ?? false, false),
         autoUpgradeVectors: catchConfig(() => resolver.resolveBool('autoUpgradeVectors', 'AUTO_UPGRADE_VECTORS') ?? false, false),
         codemodeInternalFullAccess: catchConfig(() => resolver.resolveBool('codemodeInternalFullAccess', 'CODEMODE_INTERNAL_FULL_ACCESS') ?? false, false),
@@ -365,7 +274,7 @@ function assembleServerOptions(params: {
         maxToolInputElements: resolveMaxToolInputElementsOption(resolver, catchConfig),
         agentHealing: catchConfig(() => resolver.resolveBool('agentHealing', 'MCP_AGENT_HEALING') ?? true, true),
         ...buildOAuthOptionsGroup(resolver, catchConfig),
-        ...buildLifecycleOptionsGroup(resolver, catchConfig),
+        ...buildLifecycleOptionsGroup(resolver, catchConfig, { metricsPort }),
     }
 }
 
@@ -387,9 +296,9 @@ function resolveServerOptionsCore(
     codemodeMaxResultSize: number | undefined
     authScopes: string | undefined
 } {
-    const host = resolveServerHostOption(activeResolver, catchConfig)
+    const host = resolveServerHostOption(activeResolver, catchConfig, isNetworkTransport)
     const { db, testDb, teamDb, testTeamDb } = resolveDatabasePaths(activeResolver, catchConfig)
-    const { envUpdates, logLevel, codemodeMaxResultSize, authScopes } = resolveEnvironmentOverrides(activeResolver, catchConfig)
+    const { envUpdates, logLevel, codemodeMaxResultSize, authScopes, metricsPort } = resolveEnvironmentOverrides(activeResolver, catchConfig)
     const instructionLevel = resolveInstructionLevelOption(activeResolver, catchConfig)
     const pathListGroup = buildPathListOptionsGroup(activeResolver, catchConfig)
     const httpAllowedRoots = isNetworkTransport ? (pathListGroup.allowedIoRoots ?? []) : undefined
@@ -421,7 +330,7 @@ function resolveServerOptionsCore(
     const serverOptions = assembleServerOptions({
         resolver: activeResolver, catchConfig, transport, statelessHttp, host, db, testDb, teamDb, testTeamDb,
         instructionLevel, projectRegistry, defaultWorkspaceId, defaultProjectNumber,
-        toolFilter, pathListGroup, briefingConfig, briefingOverrides, cliEnvBaseline,
+        toolFilter, pathListGroup, briefingConfig, briefingOverrides, cliEnvBaseline, metricsPort,
     })
     return { serverOptions, db, teamDb, host, envUpdates, logLevel, codemodeMaxResultSize, authScopes }
 }
@@ -454,6 +363,7 @@ export function buildServerOptions(
     const transport = resolveTransportOption(resolver, catchConfig)
     const statelessHttp = catchConfig(() => resolver.resolveBool('stateless', 'STATELESS') ?? false, false)
     const isNetworkTransport = transport === 'http' || statelessHttp
+    // [BOUNDARY] Network transports drop implicit config-file discovery unless --config or MEMORY_JOURNAL_CONFIG is explicitly set.
     const activeResolver =
         isNetworkTransport && !resolver.isExplicitConfig ? resolver.cloneWithoutConfigFile() : resolver
 
@@ -469,6 +379,7 @@ export function buildServerOptions(
         ...(authScopes !== undefined ? { authScopes } : {}),
     }
 
+    // [SIDE-EFFECT] Mutates resolver.env ?? process.env and global logger level unless applyEnvUpdates: false, dumpConfig: true, or errors exist.
     if (buildOptions?.applyEnvUpdates !== false && options['dumpConfig'] !== true && configErrors.length === 0) {
         const targetEnv = resolver.env ?? process.env
         for (const [envKey, envVal] of Object.entries(envUpdates)) {

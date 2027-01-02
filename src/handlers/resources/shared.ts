@@ -6,7 +6,9 @@
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import { ValidationError } from '../../types/errors.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 export {
     safeDecodeUriSegment,
     fenceUntrustedInline,
@@ -20,12 +22,14 @@ import type { GitHubIntegration } from '../../github/github-integration/index.js
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { ConfigManager } from '../../utils/config-manager.js'
 import { isValidProjectPath } from '../../utils/project-registry-guards.js'
+import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { exactRegistryKey } from '../../utils/write-scope.js'
 import type { BriefingConfig } from './briefing-config.js'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
 import {
     findCanonicalRegistryKey,
     getActiveSessionProject,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     resolveWorkspaceFromFilePath,
     sanitizeScopeConfigForNetwork,
@@ -101,19 +105,19 @@ export async function resolveScopedGitHubRepo(
         return {
             data: withResourceTokenMeta({
                 error: 'GitHub integration not available',
-                hint: `Workspace '${effectiveTarget}' does not have a registered repository path.`,
+                hint: `Workspace '${fenceNonCanonicalRefOrKey(effectiveTarget)}' does not have a registered repository path.`,
             }),
             annotations: { lastModified },
         }
     }
     const configuredDefault =
         context.briefingConfig?.defaultWorkspaceId?.trim().toLowerCase() === 'default'
-    const isNetworkTransport = context.runtime?.networkTransport === true
+    const isNetworkTransport = isEffectiveNetworkTransport(context.runtime)
     if (hasRegistry || configuredDefault || isNetworkTransport || (ws !== 'default' && ws !== '*')) {
         return {
             data: withResourceTokenMeta({
                 error: 'GitHub integration not available',
-                hint: `Workspace '${ws}' does not have a registered repository path.`,
+                hint: `Workspace '${fenceNonCanonicalRefOrKey(ws)}' does not have a registered repository path.`,
             }),
             annotations: { lastModified },
         }
@@ -184,8 +188,7 @@ export function resourceWorkspace(context: {
     }
     const bySessionProject = uniqueFor(sessionCtx.projectNumber)
     if (bySessionProject !== undefined) return bySessionProject
-    const suppressHostCwd =
-        isRecord(context.runtime) && context.runtime['networkTransport'] === true
+    const suppressHostCwd = isEffectiveNetworkTransport(context.runtime)
     if (
         !suppressHostCwd &&
         !configuredDefault &&
@@ -251,8 +254,9 @@ export function resourceProjectNumber(
         try {
             const owner = workspaceForProject(projNum, registry)
             return owner === undefined || sameWorkspaceScope(owner, canonical, registry)
-        } catch {
-            return false
+        } catch (err: unknown) {
+            if (err instanceof ValidationError) return false
+            throw err
         }
     }
 
@@ -284,8 +288,8 @@ export function buildRestrictedProjectSlugChecker(
     briefingConfig: BriefingConfig | undefined,
     runtime: ServerRuntime | undefined
 ): ((slug: string) => boolean) | undefined {
-    if (runtime?.networkTransport !== true) return undefined
-    const mgr = runtime.configManager
+    if (!isEffectiveNetworkTransport(runtime)) return undefined
+    const mgr = runtime?.configManager
     if (mgr instanceof ConfigManager) {
         return (slug: string): boolean => mgr.hasRestrictedNetworkProjectKey(slug)
     }
@@ -293,7 +297,19 @@ export function buildRestrictedProjectSlugChecker(
     if (rawReg === undefined) return undefined
     const roots = briefingConfig?.allowedIoRoots ?? []
     return (slug: string): boolean => {
-        const key = exactRegistryKey(slug, rawReg)
+        const trimmed = slug.trim()
+        const numericTarget = /^#?(\d+)$/.exec(trimmed)
+        const parsedNum =
+            numericTarget?.[1] !== undefined
+                ? parseCanonicalPositiveInt(numericTarget[1])
+                : undefined
+        let key = exactRegistryKey(trimmed, rawReg)
+        if (key === undefined && parsedNum !== undefined) {
+            const matches = Object.keys(rawReg).filter(
+                (k) => rawReg[k]?.project_number === parsedNum
+            )
+            if (matches.length === 1) key = matches[0]
+        }
         const rawPath = key !== undefined ? rawReg[key]?.path : undefined
         return typeof rawPath === 'string' && rawPath !== '' && !isValidProjectPath(rawPath, roots)
     }
@@ -319,9 +335,9 @@ export interface InternalResourceDef {
     title: string
     description: string
     mimeType: string
-    icons?: McpIcon[] // MCP icons
+    icons?: McpIcon[]
     annotations?: {
-        audience?: ('user' | 'assistant')[]
+        audience?: readonly ('user' | 'assistant')[]
         priority?: number
         lastModified?: string
         autoRead?: boolean
@@ -358,7 +374,7 @@ const ALLOWED_PIN_SESSION_ONLY_KEYS = new Set(['pin_session'])
 
 /**
  * Strictly validate query parameter keys on a resource URI against an explicit allowlist,
- * rejecting unknown or duplicate keys with `ProtocolErrorCode.InvalidParams`.
+ * rejecting URI fragments (`#`), unknown keys, or duplicate keys with `ProtocolErrorCode.InvalidParams`.
  */
 export function parseAllowedResourceQuery(
     uri: string,
@@ -366,11 +382,15 @@ export function parseAllowedResourceQuery(
     resourceLabel: string,
     unknownKeyHint?: (key: string) => string
 ): URLSearchParams {
-    const hashIdx = uri.indexOf('#')
-    const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
-    const queryIdx = withoutHash.indexOf('?')
+    if (uri.includes('#')) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            `${resourceLabel} resources do not accept URI fragments.`
+        )
+    }
+    const queryIdx = uri.indexOf('?')
     if (queryIdx === -1) return new URLSearchParams()
-    const params = new URLSearchParams(withoutHash.slice(queryIdx + 1))
+    const params = new URLSearchParams(uri.slice(queryIdx + 1))
     const seenKeys = new Set<string>()
     for (const key of params.keys()) {
         if (!allowedKeys.has(key)) {
@@ -396,8 +416,9 @@ export function parseAllowedResourceQuery(
 }
 
 /**
- * Strictly parse `?pin_session=true|false` from a resource URI, rejecting unknown keys,
- * duplicates, or non-boolean values with `ProtocolErrorCode.InvalidParams`. Defaults to `true`.
+ * Strictly parse `?pin_session=true|false` from a resource URI, rejecting URI fragments (`#`),
+ * unknown keys, duplicates, or non-boolean values with `ProtocolErrorCode.InvalidParams`
+ * (via `parseAllowedResourceQuery`). Defaults to `true`.
  */
 export function parsePinSessionOption(
     uri: string,
@@ -407,7 +428,7 @@ export function parsePinSessionOption(
     const params = parseAllowedResourceQuery(uri, allowedKeys, resourceLabel)
     const raw = params.get('pin_session')
     if (raw === null) return true
-    const normalized = raw.trim().toLowerCase()
+    const normalized = raw.toLowerCase()
     if (normalized === 'true') return true
     if (normalized === 'false') return false
     throw new ProtocolError(

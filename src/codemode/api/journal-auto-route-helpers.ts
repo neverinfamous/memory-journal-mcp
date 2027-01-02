@@ -78,7 +78,7 @@ export function extractAutoRouteUseTestDb(normalized: Record<string, unknown>): 
     }
     const top = scan(normalized)
     if (top !== undefined) return top
-    let cur: unknown = normalized['filter']
+    let cur = normalized['filter']
     for (let depth = 0; depth < 5 && isRecord(cur); depth++) {
         const nested = scan(cur)
         if (nested !== undefined) return nested

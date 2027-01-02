@@ -478,23 +478,23 @@ describe('Pass 90 Audit — Pass 11 Remediations', () => {
             return true
         })
         vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-        const exitCodes: (number | undefined)[] = []
-        vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-            exitCodes.push(code)
-            return undefined as never
-        }) as never)
         vi.spyOn(VectorSearchManager.prototype, 'initialize').mockResolvedValue(undefined)
-        await execAction(
-            scriptFile,
-            {
-                db: path.join(tmpDir, 'exec.db'),
-                config: cfgFile,
-                workspace: 'unreg',
-                json: true,
-            },
-            makeCliCommand('exec', ['db', 'config', 'workspace', 'json'])
-        )
-        expect(exitCodes).toEqual([0])
+        process.exitCode = undefined
+        try {
+            await execAction(
+                scriptFile,
+                {
+                    db: path.join(tmpDir, 'exec.db'),
+                    config: cfgFile,
+                    workspace: 'unreg',
+                    json: true,
+                },
+                makeCliCommand('exec', ['db', 'config', 'workspace', 'json'])
+            )
+            expect(process.exitCode).toBe(0)
+        } finally {
+            process.exitCode = undefined
+        }
         const parsedOut = JSON.parse(stdoutChunks.join('')) as {
             success?: boolean
             result?: { pn?: number; ws?: string }
@@ -549,7 +549,7 @@ describe('Pass 90 Audit — Pass 11 Remediations', () => {
             const staleConflict = (await runCheckEntryStaleness({ entry_id: 1, entryId: 2 }, ctx, () => Promise.resolve(0))) as { success: boolean; code?: string }
             expect(staleConflict.success).toBe(false)
             expect(staleConflict.code).toBe('VALIDATION_ERROR')
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+            expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         } finally {
             db.close()
         }

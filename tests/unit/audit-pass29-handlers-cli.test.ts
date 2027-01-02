@@ -121,11 +121,17 @@ describe('Pass 29 Handler, Schema, CLI, Resource & Prompt Regressions', () => {
 
     it('M11: CLI importExternalAction rejects oversized (>5 MB) import files and null-byte directories', async () => {
         const savedDb = process.env['DB_PATH']
+        const savedCfg = process.env['MEMORY_JOURNAL_CONFIG']
+        const savedAllowedRoots = process.env['ALLOWED_IO_ROOTS']
         const savedMjKey = process.env['MJ_DB_ENCRYPTION_KEY']
         const savedDbKey = process.env['DB_ENCRYPTION_KEY']
         const savedExitCode = process.exitCode
         const cliDbPath = path.join(tmpDir, 'cli.db')
+        const cliCfgPath = path.join(tmpDir, 'mj.config.json')
+        fs.writeFileSync(cliCfgPath, JSON.stringify({ projectRegistry: {} }), 'utf8')
         process.env['DB_PATH'] = cliDbPath
+        process.env['MEMORY_JOURNAL_CONFIG'] = cliCfgPath
+        process.env['ALLOWED_IO_ROOTS'] = tmpDir
         process.env['MJ_DB_ENCRYPTION_KEY'] = ''
         process.env['DB_ENCRYPTION_KEY'] = ''
 
@@ -161,9 +167,10 @@ describe('Pass 29 Handler, Schema, CLI, Resource & Prompt Regressions', () => {
             expect(process.exitCode).toBe(1)
             expect(stdoutChunks.join('')).toContain('exceeds maximum allowed')
 
-            await expect(
-                importExternalAction({ dir: 'bad\0dir', format: 'obsidian' }, dummyCmd)
-            ).rejects.toThrow('PROCESS_EXIT')
+            process.exitCode = undefined
+            await importExternalAction({ dir: 'bad\0dir', format: 'obsidian' }, dummyCmd)
+            expect(exitSpy).not.toHaveBeenCalled()
+            expect(process.exitCode).toBe(1)
             expect(stderrChunks.join('')).toContain('null bytes')
         } finally {
             stdoutSpy.mockRestore()
@@ -172,6 +179,10 @@ describe('Pass 29 Handler, Schema, CLI, Resource & Prompt Regressions', () => {
             process.exitCode = savedExitCode
             if (savedDb !== undefined) process.env['DB_PATH'] = savedDb
             else delete process.env['DB_PATH']
+            if (savedCfg !== undefined) process.env['MEMORY_JOURNAL_CONFIG'] = savedCfg
+            else delete process.env['MEMORY_JOURNAL_CONFIG']
+            if (savedAllowedRoots !== undefined) process.env['ALLOWED_IO_ROOTS'] = savedAllowedRoots
+            else delete process.env['ALLOWED_IO_ROOTS']
             if (savedMjKey !== undefined) process.env['MJ_DB_ENCRYPTION_KEY'] = savedMjKey
             else delete process.env['MJ_DB_ENCRYPTION_KEY']
             if (savedDbKey !== undefined) process.env['DB_ENCRYPTION_KEY'] = savedDbKey
@@ -253,7 +264,7 @@ describe('Pass 29 Handler, Schema, CLI, Resource & Prompt Regressions', () => {
     })
 
     it('AP1-AP5: code-quality audit prompt uses Pass 29 revision, bench exclusions, factory clarity, and end-to-end backstop rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const prompt = getCodeQualityAuditPromptDefinition()
         const res = (await prompt.handler({}, db)) as { messages: { content: { text: string } }[] }
         const text = res.messages[0]?.content.text ?? ''

@@ -11,11 +11,12 @@ import { AUTHOR_CONTROL_CHAR_RE, strictAuthorField } from './alias-schemas.js'
 const authorAliases = ['path', 'target', 'target_user', 'user', 'name', 'account', 'username', 'member']
 const roleAliases = ['keep', 'mode', 'type', 'level', 'permission']
 
+// [INVARIANT] Bypassed when agentHealing === false; conflicting alias keys are intentionally retained so strict Zod rejects ambiguous payloads.
 function preprocessMember(val: unknown): unknown {
     if (!isRecord(val)) return val
+    if (getRequestContext()?.agentHealing === false) return val
 
     const obj: Record<string, unknown> = { ...val }
-    if (getRequestContext()?.agentHealing === false) return val
 
     let modified = false
     for (const key of authorAliases) {
@@ -23,7 +24,7 @@ function preprocessMember(val: unknown): unknown {
             obj['author'] = obj[key]
             Reflect.deleteProperty(obj, key)
             modified = true
-            break
+            continue
         }
         if (obj[key] !== undefined && obj['author'] === obj[key]) {
             Reflect.deleteProperty(obj, key)
@@ -35,7 +36,7 @@ function preprocessMember(val: unknown): unknown {
             obj['role'] = obj[key]
             Reflect.deleteProperty(obj, key)
             modified = true
-            break
+            continue
         }
         if (obj[key] !== undefined && obj['role'] === obj[key]) {
             Reflect.deleteProperty(obj, key)

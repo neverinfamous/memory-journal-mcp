@@ -5,6 +5,7 @@ import { getVectorTools } from './vector-tools.js'
 import { getMiscTools } from './misc-tools.js'
 import { getLifecycleTools } from './lifecycle-tools.js'
 import { getProjectTools } from './project-tools.js'
+import { getConsolidationTools } from './consolidation-tools.js'
 import {
     updateConfigurationSchema,
     updateConfigurationSchemaMcp,
@@ -35,6 +36,7 @@ export function getAdminTools(context: ToolContext): ToolDefinition[] {
         ...getMiscTools(context),
         ...getLifecycleTools(context),
         ...getProjectTools(context),
+        ...getConsolidationTools(context),
         {
             name: 'update_configuration',
             title: 'Update Server Configuration',

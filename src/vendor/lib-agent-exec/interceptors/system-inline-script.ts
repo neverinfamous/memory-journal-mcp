@@ -36,7 +36,7 @@ const TSNODE_INLINE_VAL_FLAGS: ReadonlySet<string> = new Set([
   '-r', '--require', '-P', '--project', '-O', '--compiler-options',
 ]);
 const PY_INLINE_VAL_FLAGS: ReadonlySet<string> = new Set([
-  '-W', '-X', '--check-hash-based-pycs', '-Q', '-m',
+  '-W', '-X', '--check-hash-based-pycs', '-Q',
 ]);
 const INLINE_PRE_VALUE_FLAGS_BY_INTERPRETER: Record<string, ReadonlySet<string>> = {
   node: NODE_INLINE_VAL_FLAGS,
@@ -51,6 +51,7 @@ function hasPyInlineFlag(arg: string): boolean {
   return arg === '-c' || arg === '--command' || arg.startsWith('--command=') || classifyShortInlineFlag('python', arg) !== null;
 }
 
+// [SIDE-EFFECT]: Writes temp scripts, mutates `ctx.args`/`ctx.envOverrides`/`ctx.payload.args`; skips host probes for unsafe or non-host POSIX paths.
 export function rewriteInlineInterpreterScripts(ctx: ExecutionContext, isCommand: boolean, originalCmd: string): void {
   if (!isCommand) return;
   const interpreterName = originalCmd.replace(WIN_SCRIPT_EXT_RE, '').toLowerCase();
@@ -68,6 +69,7 @@ export function rewriteInlineInterpreterScripts(ctx: ExecutionContext, isCommand
     if (!hasExternalScratchScript && GEMINI_SCRATCH_RE.test(arg)) hasExternalScratchScript = true;
     if (!stopInlineFlagScan && !hasInlineFlag) {
       if (arg === '--') { stopInlineFlagScan = true; continue; }
+      if (isPython && arg.startsWith('-m')) { stopInlineFlagScan = true; continue; }
       const matchedInline = isPython
         ? hasPyInlineFlag(arg)
         : (JS_INLINE_FLAG_SET.has(arg) || arg.startsWith('--eval=') || arg.startsWith('--print=') || classifyShortInlineFlag(interpreterName, arg) !== null);
@@ -114,15 +116,16 @@ function normalizeHostMntPath(raw: string): string {
 }
 
 function extractBunCwdArg(args: readonly string[]): string | undefined {
+  let lastCwd: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--' || JS_INLINE_FLAG_SET.has(a) || a.startsWith('--eval=') || a.startsWith('--print=') || classifyShortInlineFlag('bun', a) !== null) break;
-    if (a.startsWith('--cwd=')) return a.slice('--cwd='.length).trim();
-    if (a === '--cwd' && args[i + 1] !== undefined) return args[i + 1]?.trim();
+    if (a.startsWith('--cwd=')) { lastCwd = a.slice('--cwd='.length).trim(); continue; }
+    if (a === '--cwd' && args[i + 1] !== undefined) { lastCwd = args[++i]?.trim(); continue; }
     if (BUN_INLINE_VAL_FLAGS.has(a)) { i++; continue; }
     if (!a.startsWith('-')) break;
   }
-  return undefined;
+  return lastCwd;
 }
 
 function resolveInlineCwd(ctx: ExecutionContext, interpreterName: string): { cwd: string; skipHostProbe: boolean } {

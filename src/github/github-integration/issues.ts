@@ -1,9 +1,11 @@
 import { logger } from '../../utils/logger.js'
+import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { isRecord } from '../../utils/type-guards.js'
 import type { GitHubClient } from './client.js'
 import type { GitHubIssue } from '../../types/index.js'
 import type { IssueDetails } from './types.js'
 import {
+    clampPositiveLimit,
     extractCachedLimitedSlice,
     isCachedGitHubIssues,
     isCachedIssueComments,
@@ -42,8 +44,9 @@ export class IssuesManager {
         if (!this.client.octokit) {
             throw new Error('GitHub API not available')
         }
+        if (Number.isFinite(limit) && limit <= 0) return []
 
-        const cappedLimit = Math.min(Math.max(1, limit), 100)
+        const cappedLimit = clampPositiveLimit(limit, 20, 100)
         const cacheKey = `issues:${owner}:${repo}:${state}`
         const cached = extractCachedLimitedSlice(
             this.client.getCached(cacheKey),
@@ -53,43 +56,57 @@ export class IssuesManager {
         if (cached !== null) return cached
 
         try {
-            const perPage = Math.min(cappedLimit + 5, 100)
-            const response = await this.client.octokit.issues.listForRepo({
-                owner,
-                repo,
-                state,
-                per_page: perPage,
-                sort: 'updated',
-                direction: 'desc',
-                request: { signal: abortSignal },
-            })
+            const perPage = 100
+            // [INVARIANT] GitHub /issues mixes PRs with issues; cap at 300 raw items and store exhaustive=false with result.length so partial results never satisfy larger limits.
+            const maxPages = 3
+            const collected: GitHubIssue[] = []
+            let exhaustive = false
+            for (let page = 1; page <= maxPages; page++) {
+                // eslint-disable-next-line no-await-in-loop -- Bounded pagination stops once cappedLimit non-PR issues are collected
+                const response = await this.client.octokit.issues.listForRepo({
+                    owner,
+                    repo,
+                    state,
+                    per_page: perPage,
+                    page,
+                    sort: 'updated',
+                    direction: 'desc',
+                    request: { signal: abortSignal },
+                })
+                for (const issue of response.data) {
+                    if (issue.pull_request) continue
+                    collected.push({
+                        number: issue.number,
+                        title: issue.title,
+                        url: issue.html_url,
+                        state: issue.state === 'open' ? ('OPEN' as const) : ('CLOSED' as const),
+                        milestone: issue.milestone
+                            ? {
+                                  number: issue.milestone.number,
+                                  title: issue.milestone.title,
+                              }
+                            : null,
+                    })
+                    if (collected.length >= cappedLimit) break
+                }
+                if (collected.length >= cappedLimit) break
+                if (response.data.length < perPage) {
+                    exhaustive = true
+                    break
+                }
+            }
 
-            const result = response.data
-                .filter((issue) => !issue.pull_request)
-                .slice(0, cappedLimit)
-                .map((issue) => ({
-                    number: issue.number,
-                    title: issue.title,
-                    url: issue.html_url,
-                    state: issue.state === 'open' ? ('OPEN' as const) : ('CLOSED' as const),
-                    milestone: issue.milestone
-                        ? {
-                              number: issue.milestone.number,
-                              title: issue.milestone.title,
-                          }
-                        : null,
-                }))
-
+            const result = collected.slice(0, cappedLimit)
             this.client.setCache(cacheKey, {
-                requestedLimit: cappedLimit,
+                requestedLimit: exhaustive || result.length >= cappedLimit ? cappedLimit : result.length,
                 items: result,
-                exhaustive: response.data.length < perPage,
+                exhaustive,
             })
             return result
         } catch (error) {
             logger.error('Failed to get issues', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
             })
             throw error
         }
@@ -146,7 +163,7 @@ export class IssuesManager {
             logger.error('Failed to get issue details', {
                 module: 'GitHub',
                 entityId: issueNumber,
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
             })
             throw error
         }
@@ -203,7 +220,7 @@ export class IssuesManager {
             logger.error('Failed to get issue/PR summary', {
                 module: 'GitHub',
                 entityId: issueNumber,
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
             })
             throw error
         }
@@ -215,8 +232,8 @@ export class IssuesManager {
         issueNumber: number,
         limit = 30
     ): Promise<{ author: string; body: string; createdAt: string }[]> {
-        const _limit = Math.min(limit, 100)
-        if (_limit <= 0) return []
+        if (Number.isFinite(limit) && limit <= 0) return []
+        const cappedLimit = clampPositiveLimit(limit, 30, 100)
         if (!this.client.octokit) {
             throw new Error('GitHub API not available')
         }
@@ -224,13 +241,13 @@ export class IssuesManager {
         const cacheKey = `issue-comments:${owner}:${repo}:${String(issueNumber)}`
         const cached = extractCachedLimitedSlice(
             this.client.getCached(cacheKey),
-            _limit,
+            cappedLimit,
             isCachedIssueComments
         )
         if (cached !== null) return cached
 
         try {
-            const perPage = Math.min(Math.max(1, _limit), 100)
+            const perPage = Math.min(Math.max(1, cappedLimit), 100)
             const response = await this.client.octokit.issues.listComments({
                 owner,
                 repo,
@@ -256,7 +273,7 @@ export class IssuesManager {
             logger.error('Failed to get issue comments', {
                 module: 'GitHub',
                 entityId: issueNumber,
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
             })
             throw error
         }
@@ -270,7 +287,7 @@ export class IssuesManager {
         labels?: string[],
         assignees?: string[],
         milestone?: number
-    ): Promise<{ number: number; url: string; title: string; nodeId: string } | null> {
+    ): Promise<{ number: number; url: string; title: string; nodeId: string }> {
         if (!this.client.octokit) {
             logger.error('Cannot create issue: GitHub API not available', { module: 'GitHub' })
             throw new Error('GitHub API not available')
@@ -302,7 +319,7 @@ export class IssuesManager {
         } catch (error) {
             logger.error('Failed to create issue', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
                 context: { title, owner, repo },
             })
             throw error
@@ -321,7 +338,7 @@ export class IssuesManager {
         repo: string,
         issueNumber: number,
         comment?: string
-    ): Promise<{ success: boolean; url: string } | null> {
+    ): Promise<{ success: boolean; url: string }> {
         if (!this.client.octokit) {
             logger.error('Cannot close issue: GitHub API not available', { module: 'GitHub' })
             throw new Error('GitHub API not available')
@@ -358,7 +375,7 @@ export class IssuesManager {
             logger.error('Failed to close issue', {
                 module: 'GitHub',
                 entityId: issueNumber,
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorForLogging(error instanceof Error ? error.message : String(error)),
             })
             throw error
         } finally {

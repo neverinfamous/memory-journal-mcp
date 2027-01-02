@@ -11,9 +11,6 @@ export function getExpectedUserVersion(isTeam: boolean): number {
     return LATEST_MIGRATION_VERSION * 2 + (isTeam ? 1 : 0)
 }
 
-/**
- * Ensures the schema_migrations table exists.
- */
 function ensureMigrationsTable(db: Database): void {
     db.exec(`
         CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -25,7 +22,6 @@ function ensureMigrationsTable(db: Database): void {
     `)
 }
 
-/** True when a table with the given name exists in the database. */
 function tableExists(db: Database, name: string): boolean {
     const row = db
         .prepare<unknown[], { name: string }>(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
@@ -41,35 +37,28 @@ function detectAppliedVersions(
     db: Database,
     columns: Set<string>
 ): { version: number; name: string }[] {
-    // Version 1 is applied if memory_journal exists
     const versions: { version: number; name: string }[] = [{ version: 1, name: '001-init' }]
 
-    // Version 2: significance_type and auto_context
     if (columns.has('significance_type') && columns.has('auto_context')) {
         versions.push({ version: 2, name: '002-add-significance-and-context' })
     }
 
-    // Version 3: deleted_at and is_archived
     if (columns.has('deleted_at') && columns.has('is_archived')) {
         versions.push({ version: 3, name: '003-add-deleted-and-archived' })
     }
 
-    // Version 4: github fields
     if (columns.has('project_number') && columns.has('project_owner')) {
         versions.push({ version: 4, name: '004-add-github-and-workflow-integration' })
     }
 
-    // Version 5: entry_revisions table
     if (tableExists(db, 'entry_revisions')) {
         versions.push({ version: 5, name: '005-add-entry-revisions' })
     }
 
-    // Version 6: analytics_snapshots table
     if (tableExists(db, 'analytics_snapshots')) {
         versions.push({ version: 6, name: '006-add-analytics-snapshots' })
     }
 
-    // Version 7: author (for team columns)
     if (columns.has('author')) {
         versions.push({ version: 7, name: '007-add-team-author' })
     }
@@ -101,7 +90,7 @@ function retrofitPreMigrationDb(db: Database): void {
         ensureMigrationsTable(db)
 
         const tableInfo = db.prepare<unknown[], { name: string }>('PRAGMA table_info(memory_journal)').all()
-        const columns = new Set(tableInfo.map((row) => row.name))
+        const columns = new Set(tableInfo.map((row) => row.name.toLowerCase()))
         const retrofittedVersions = detectAppliedVersions(db, columns)
 
         const insertStmt = db.prepare(
@@ -126,11 +115,15 @@ export const MigrationManager = {
      */
     runMigrations(db: Database, isTeam = false): void {
         const expectedUserVersion = getExpectedUserVersion(isTeam)
-        if (
+        const rawInitial = db.pragma('user_version', { simple: true })
+        const initialUserVersion =
+            typeof rawInitial === 'number' && Number.isSafeInteger(rawInitial) ? rawInitial : 0
+        // [INVARIANT] Non-team open accepts team-bit-set user_version; tableExists guards wiped DBs; LSB stays monotonic.
+        const alreadySatisfied =
             expectedUserVersion > 0 &&
-            db.pragma('user_version', { simple: true }) === expectedUserVersion &&
-            tableExists(db, 'memory_journal')
-        ) {
+            (initialUserVersion === expectedUserVersion ||
+                (!isTeam && initialUserVersion === getExpectedUserVersion(true)))
+        if (alreadySatisfied && tableExists(db, 'memory_journal')) {
             return
         }
 
@@ -165,13 +158,23 @@ export const MigrationManager = {
             }
 
             if (expectedUserVersion > 0 && tableExists(db, 'memory_journal')) {
-                db.pragma(`user_version = ${String(expectedUserVersion)}`)
+                const rawCurrent = db.pragma('user_version', { simple: true })
+                const currentUserVersion =
+                    typeof rawCurrent === 'number' && Number.isSafeInteger(rawCurrent)
+                        ? rawCurrent
+                        : 0
+                const nextUserVersion = isTeam
+                    ? Math.max(currentUserVersion | 1, expectedUserVersion)
+                    : Math.max(currentUserVersion, expectedUserVersion)
+                if (nextUserVersion !== currentUserVersion) {
+                    db.pragma(`user_version = ${String(nextUserVersion)}`)
+                }
             }
         })
     },
 
     /**
-     * Applies team-specific migrations (such as adding the author column).
+     * Runs all pending migrations including team-only migrations (7: author, 20: origin_personal_id).
      */
     applyTeamMigrations(db: Database): void {
         this.runMigrations(db, true)

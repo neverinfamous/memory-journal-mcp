@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { logger } from '../../utils/logger.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { isWinReservedDeviceName } from '../../utils/path-safety.js'
 
 /** Base backoff (ms) between embedding-model load retries; multiplied by the attempt number. */
 export const MODEL_LOAD_RETRY_DELAY_MS = 250
@@ -28,7 +29,8 @@ export function asNumberArrayLike(val: unknown): ArrayLike<number> | undefined {
         isRecord(val) &&
         typeof val['length'] === 'number' &&
         Number.isInteger(val['length']) &&
-        val['length'] >= 0
+        val['length'] >= 0 &&
+        val['length'] <= 65_536
     ) {
         const len = val['length']
         const arr = new Float32Array(len)
@@ -96,7 +98,7 @@ export async function invokeSingleEmbeddingPipeline(
     return new Float32Array(data)
 }
 
-export function dbPathFromAdapter(adapter: { getDbPath?: () => string }): string | undefined {
+function dbPathFromAdapter(adapter: { getDbPath?: () => string }): string | undefined {
     if (typeof adapter.getDbPath !== 'function') {
         return undefined
     }
@@ -119,12 +121,66 @@ export function resolveEmbeddingCacheDir(dbPath: string | undefined): string {
     return path.join(os.homedir(), '.cache', 'huggingface')
 }
 
+// eslint-disable-next-line no-control-regex -- reject C0/C1 control characters in model identifiers
+const MODEL_CONTROL_CHAR_RE = /[\x00-\x1f\x7f-\x9f]/
+const ENCODED_TRAVERSAL_RE = /%(?:2e|2f|5c|00)/i
+
+// [BOUNDARY] Enforces cache-root path containment, Win32 reserved-device names, and rejects encoded path separators/traversal.
+function resolveSafeModelPaths(
+    cacheDir: string,
+    modelName: string
+): { onnxPath: string; configPath: string } | null {
+    if (
+        modelName === '' ||
+        modelName.includes('\\') ||
+        modelName.includes(':') ||
+        MODEL_CONTROL_CHAR_RE.test(modelName) ||
+        ENCODED_TRAVERSAL_RE.test(modelName)
+    ) {
+        return null
+    }
+    const modelParts = modelName.split('/')
+    for (const part of modelParts) {
+        if (
+            part === '' ||
+            part === '.' ||
+            part === '..' ||
+            part.endsWith('.') ||
+            part.endsWith(' ') ||
+            isWinReservedDeviceName(part)
+        ) {
+            return null
+        }
+    }
+    const resolvedCacheDir = path.resolve(cacheDir)
+    const modelDir = path.resolve(resolvedCacheDir, ...modelParts)
+    const rel = path.relative(resolvedCacheDir, modelDir)
+    if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+        return null
+    }
+    return {
+        onnxPath: path.join(modelDir, 'onnx', 'model.onnx'),
+        configPath: path.join(modelDir, 'config.json'),
+    }
+}
+
+function isContainedRegularFileSync(rootReal: string, filePath: string): boolean {
+    const st = fs.lstatSync(filePath, { throwIfNoEntry: false })
+    if (st === undefined || st.isSymbolicLink() || !st.isFile()) return false
+    const fileReal = fs.realpathSync.native(filePath)
+    const rel = path.relative(rootReal, fileReal)
+    return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+}
+
 export function isModelCachedOnDisk(cacheDir: string, modelName: string): boolean {
     try {
-        const modelParts = modelName.split('/')
-        const onnxPath = path.join(cacheDir, ...modelParts, 'onnx', 'model.onnx')
-        const configPath = path.join(cacheDir, ...modelParts, 'config.json')
-        return fs.existsSync(onnxPath) && fs.existsSync(configPath)
+        const paths = resolveSafeModelPaths(cacheDir, modelName)
+        if (paths === null) return false
+        const rootReal = fs.realpathSync.native(path.resolve(cacheDir))
+        return (
+            isContainedRegularFileSync(rootReal, paths.onnxPath) &&
+            isContainedRegularFileSync(rootReal, paths.configPath)
+        )
     } catch (err) {
         logger.debug('Failed to check whether embedding model is cached on disk', {
             module: 'VectorSearch',
@@ -136,15 +192,26 @@ export function isModelCachedOnDisk(cacheDir: string, modelName: string): boolea
     }
 }
 
+async function isContainedRegularFileAsync(rootReal: string, filePath: string): Promise<boolean> {
+    const st = await fs.promises.lstat(filePath)
+    if (st.isSymbolicLink() || !st.isFile()) return false
+    const fileReal = await fs.promises.realpath(filePath)
+    const rel = path.relative(rootReal, fileReal)
+    return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+}
+
 export async function isModelCachedOnDiskAsync(cacheDir: string, modelName: string): Promise<boolean> {
     try {
-        const modelParts = modelName.split('/')
-        const onnxPath = path.join(cacheDir, ...modelParts, 'onnx', 'model.onnx')
-        const configPath = path.join(cacheDir, ...modelParts, 'config.json')
-        await Promise.all([fs.promises.access(onnxPath), fs.promises.access(configPath)])
-        return true
+        const paths = resolveSafeModelPaths(cacheDir, modelName)
+        if (paths === null) return false
+        const rootReal = await fs.promises.realpath(path.resolve(cacheDir))
+        const [onnxOk, configOk] = await Promise.all([
+            isContainedRegularFileAsync(rootReal, paths.onnxPath),
+            isContainedRegularFileAsync(rootReal, paths.configPath),
+        ])
+        return onnxOk && configOk
     } catch (err: unknown) {
-        const code: unknown =
+        const code =
             typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined
         if (code !== 'ENOENT') {
             logger.debug('Failed to check whether embedding model is cached on disk', {
@@ -158,7 +225,7 @@ export async function isModelCachedOnDiskAsync(cacheDir: string, modelName: stri
     }
 }
 
-export function isTransientFileLockError(err: unknown): boolean {
+function isTransientFileLockError(err: unknown): boolean {
     const msg = err instanceof Error ? err.message : String(err)
     return msg.includes('EPERM') || msg.includes('EBUSY') || msg.includes('EACCES')
 }
@@ -171,14 +238,18 @@ export async function loadPipelineWithRetry(
     attempt = 1,
     maxAttempts = 5
 ): Promise<unknown> {
+    const initialAllowRemote = transformersModule.env['allowRemoteModels']
+    let succeeded = false
     try {
-        // [INVARIANT] Transient EPERM/EBUSY/EACCES retries briefly enable allowRemoteModels to repair partial caches, then re-lock once cached.
+        // [INVARIANT] On retry when cachedLocally is false and not cached on disk, allowRemoteModels stays true to repair partial caches; cachedLocally=true re-locks before pipeline().
         if (attempt > 1 && (cachedLocally || (await isModelCachedOnDiskAsync(cacheDir, modelName)))) {
             transformersModule.env['allowRemoteModels'] = false
         }
-        return await transformersModule.pipeline('feature-extraction', modelName, {
+        const result = await transformersModule.pipeline('feature-extraction', modelName, {
             dtype: 'fp32',
         })
+        succeeded = true
+        return result
     } catch (pipelineErr) {
         if (attempt < maxAttempts && isTransientFileLockError(pipelineErr)) {
             transformersModule.env['allowRemoteModels'] = true
@@ -186,7 +257,7 @@ export async function loadPipelineWithRetry(
                 const timer = setTimeout(r, MODEL_LOAD_RETRY_DELAY_MS * attempt)
                 timer.unref()
             })
-            return loadPipelineWithRetry(
+            const retryResult = await loadPipelineWithRetry(
                 transformersModule,
                 modelName,
                 cacheDir,
@@ -194,8 +265,14 @@ export async function loadPipelineWithRetry(
                 attempt + 1,
                 maxAttempts
             )
+            succeeded = true
+            return retryResult
         }
         throw pipelineErr
+    } finally {
+        if (!succeeded && attempt === 1) {
+            transformersModule.env['allowRemoteModels'] = initialAllowRemote
+        }
     }
 }
 
@@ -208,9 +285,15 @@ export async function loadDefaultEmbeddingSession(
     onPipelineLoaded: (pipeline: unknown) => void
 ): Promise<number> {
     const cacheDir = resolveEmbeddingCacheDir(dbPathFromAdapter(dbAdapter))
+    if (resolveSafeModelPaths(cacheDir, modelName) === null) {
+        // eslint-disable-next-line no-control-regex -- strip C0/C1 control chars from untrusted model name
+        const safeLabel = modelName.replace(/[\x00-\x1f\x7f-\x9f]/g, '').slice(0, 128)
+        throw new Error(`Invalid embedding model name: ${safeLabel}`)
+    }
     const transformersModule = existingTransformers ?? (await loadTransformersModule())
     onTransformersLoaded(transformersModule)
     const cachedLocally = await isModelCachedOnDiskAsync(cacheDir, modelName)
+    // [SIDE-EFFECT] transformersModule.env is process-global singleton state; callers must hold withModelLoadLock across concurrent instances.
     transformersModule.env['allowRemoteModels'] = !cachedLocally
     transformersModule.env['cacheDir'] = cacheDir
     transformersModule.env['localModelPath'] = cacheDir
@@ -221,6 +304,9 @@ export async function loadDefaultEmbeddingSession(
     logger.info('Embedding model loaded')
 
     const testVec = await invokeSingleEmbeddingPipeline(pipeline, 'test')
+    if (testVec.length === 0 || !Number.isSafeInteger(testVec.length)) {
+        throw new Error(`Invalid embedding dimensions (${String(testVec.length)}) returned for ${modelName}`)
+    }
     logger.info(`Detected ${String(testVec.length)} dimensions for ${modelName}`)
     return testVec.length
 }

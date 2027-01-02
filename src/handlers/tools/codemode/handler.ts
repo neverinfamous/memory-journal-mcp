@@ -10,6 +10,7 @@ import { getRequestContext, requestContextStorage } from '../../../utils/request
 import { getAuthContext } from '../../../auth/auth-context.js'
 import { ConfigurationError, ValidationError } from '../../../types/errors.js'
 import {
+    isEffectiveNetworkTransport,
     loadProjectRegistryFromConfig,
     resolveEffectiveProjectRegistry,
 } from '../../../utils/workspace-resolver.js'
@@ -21,6 +22,7 @@ import {
 } from '../../../codemode/normalizers/project-alias-helpers.js'
 import type { SandboxResult } from '../../../codemode/types.js'
 
+// [SIDE-EFFECT] Wires the config-backed fallback registry loader into project-alias-helpers.ts at load time to break circular imports.
 setFallbackProjectRegistryLoader(loadProjectRegistryFromConfig)
 
 import { ExecuteCodeSchema, ExecuteCodeSchemaMcp } from './schemas.js'
@@ -317,21 +319,27 @@ async function executeSandboxedInvocation(options: {
         throw new ValidationError("Conflicting values provided for 'auto_version' and 'autoVersion'.")
     }
     let mutatedDuringRun = false
-    const { userContext, requestedMaxResultSize, pinnedWorkspace, pinnedProject, projectRegistry } =
-        buildSandboxUserContext(
-            input,
-            sessionContext,
-            projectId,
-            numericProjectId,
-            workspaceId
-        )
-    const isNetwork = context.config?.runtime?.networkTransport === true
+    const {
+        userContext,
+        requestedMaxResultSize,
+        pinnedWorkspace,
+        pinnedProject,
+        rawProjectRegistry,
+        projectRegistry,
+    } = buildSandboxUserContext(
+        input,
+        sessionContext,
+        projectId,
+        numericProjectId,
+        workspaceId
+    )
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     return await runWithCodemodeInvocation(
         {
             sessionContext, projectId, workspaceId, explicitWorkspace, explicitProject, sessionId,
             autoVersion: input.auto_version ?? input.autoVersion ?? true,
             dryRun: isDryRun,
-            projectRegistry,
+            projectRegistry: rawProjectRegistry,
             onMutatingDispatch: () => { mutatedDuringRun = true },
         },
         () =>
@@ -341,8 +349,8 @@ async function executeSandboxedInvocation(options: {
                 userContext, isSandboxReadonly, isDryRun, useTestDb, sessionId,
                 requestedMaxResultSize, maxToolInputElements: context.config?.maxToolInputElements,
                 pinnedWorkspace, pinnedProject, sandboxProjectRegistry: projectRegistry,
-                healingEnabled: context.config?.agentHealing !== false,
-                projectRegistry,
+                healingEnabled: context.config?.agentHealing !== false && getRequestContext()?.agentHealing !== false,
+                projectRegistry: rawProjectRegistry,
                 forceBindRegistry: isNetwork,
                 rawParams,
                 forbidMutatingRecovery,
@@ -380,13 +388,14 @@ async function executeCodeModeHandler(
                 ? isFilterEffectivelyReadOnly(filterConfig)
                 : false
         const effectiveReadonly = readonlyRequested || isGlobalReadonly
-        const healingEnabled = context.config?.agentHealing !== false
-        const isNetwork = context.config?.runtime?.networkTransport === true
+        const healingEnabled = context.config?.agentHealing !== false && getRequestContext()?.agentHealing !== false
+        const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
         const effectivePreRegistry = resolveEffectiveProjectRegistry(
             context.config?.projectRegistry,
             context.config?.runtime,
             context.config?.allowedIoRoots
         )
+        // [INVARIANT] Pre-session payload recovery must run under the network-filtered registry before resolveCodeModeSessionContext.
         const payloadRes = runWithScopedRegistry(effectivePreRegistry, isNetwork, () =>
             resolveExecutionPayload(input, params, healingEnabled, start, effectiveReadonly, true)
         )
@@ -396,7 +405,7 @@ async function executeCodeModeHandler(
         const finalIsDryRun = isDryRun || payloadRes.nestedFlags?.dryRun === true
         const finalUseTestDb = useTestDb || payloadRes.nestedFlags?.useTestDb === true
 
-        const validation = securityManager.validateCode(executionCode)
+        const validation = securityManager.validateCode(executionCode, healingEnabled)
         if (!validation.valid) return buildSecurityErrorResult(`Security validation failed: ${validation.errors.join(', ')}`)
 
         const sessionRes = await resolveCodeModeSessionContext(context, input)

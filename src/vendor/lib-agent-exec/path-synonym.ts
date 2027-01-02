@@ -61,6 +61,7 @@ function resolveSegmentSynonyms(current: string, synonyms: readonly string[], re
   return null;
 }
 
+// [BOUNDARY]: Caps synonym recursion at `depth > 4`; optional `cwd` enforces lexical and realpath containment.
 export function resolvePathWithDirectorySynonyms(resolvedPath: string, allowDirectories = false, cache?: PathProbeCache, depth = 0, cwd?: string): string | null {
   if (depth > 4) return null;
   const boundaryCwd = resolveBoundaryCwd(cwd);
@@ -140,6 +141,7 @@ function getBuildSwapRegexes(): ReadonlyArray<[string, readonly string[], RegExp
   return cachedBuildSwapRegexes;
 }
 
+// [BOUNDARY]: Swaps dist/build/out/src segments within optional `cwd` containment; skips src->build swaps for dirs/non-JS files.
 export function resolveBuildSrcSwap(resolvedPath: string, allowDirectories = false, cache?: PathProbeCache, cwd?: string): string | null {
   const boundaryCwd = resolveBoundaryCwd(cwd);
   const targetPath = boundaryCwd !== undefined ? (isCanonicalAbsPath(resolvedPath) ? resolvedPath : path.resolve(resolvedPath)) : resolvedPath;

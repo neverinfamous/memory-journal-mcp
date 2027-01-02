@@ -7,11 +7,16 @@ import { wrapResult } from './worker-result-proxy.js'
 import { wrapPromise, LAZY_GROUP_METHOD_NAMES } from './proxy-helpers.js'
 import { deepFreezeContextClone, IMMUTABLE_PROXY_TRAPS } from './worker/result-proxy-aliases.js'
 import { createNullProtoRecord } from '../utils/type-guards.js'
+import { sanitizeValidationToken } from './normalizers/shared-utils.js'
+import { toSnakeCaseKey } from '../utils/snake-case-key.js'
 import { PACKAGE_VERSION } from './package-version.js'
 import { JOURNAL_TABLES, getSchemaHelp, listJournalTables } from './api/schema-help.js'
 
 export type InvokeRpcFn = (group: string, method: string, args: unknown[]) => Promise<unknown>
 export type SafeRpcCallFn = (group: string, method: string, args: unknown[]) => Promise<unknown>
+
+export const FORBIDDEN_PROXY_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
+export const SAFE_FN_PROPS: ReadonlySet<string> = new Set(['bind', 'call', 'apply', 'toString', 'name', 'length'])
 
 function unavailableTool(tool: string): Promise<unknown> {
     return wrapPromise(
@@ -20,6 +25,8 @@ function unavailableTool(tool: string): Promise<unknown> {
                 success: false,
                 error: `Tool '${tool}' is not available in this sandbox.`,
                 code: 'TOOL_DISABLED',
+                category: 'authorization',
+                recoverable: false,
                 _healing_note: `🛠️ AUTONOMOUS HEALING: 'mj.projects' requires '${tool}' to be enabled in the active tool filter.`,
             })
         ),
@@ -46,10 +53,8 @@ const PROJECT_CREATE_METHODS = new Set(['create', 'createproject', 'register', '
 const PROJECT_DELETE_METHODS = new Set([
     'delete',
     'deleteproject',
-    'deleteall',
     'remove',
     'removeproject',
-    'removeall',
 ])
 const TAG_LIST_METHODS = new Set([
     'list',
@@ -123,7 +128,9 @@ export function createSchemaProxy(_safeRpcCall: SafeRpcCallFn): object {
             if (p === 'help' || p === 'describe' || p === 'describeTable' || p === 'getSchema') return schemaHelp
             if (p === 'listTables') return listJournalTables
             if (p === 'tables') return JOURNAL_TABLES
-            if (p in Function.prototype) return Reflect.get(Function.prototype, p) as unknown
+            if (typeof p === 'string' && SAFE_FN_PROPS.has(p)) {
+                return Reflect.get(Function.prototype, p) as unknown
+            }
             return undefined
         },
     })
@@ -196,17 +203,15 @@ export function createProjectsProxy(
         apply: (_t, _thisArg, args: unknown[]) => adminListProjects(...args),
         get(t, p): unknown {
             if (p === LAZY_GROUP_METHOD_NAMES) return PROJECTS_LAZY_METHOD_NAMES
-            if (typeof p === 'symbol' || p === 'then') return undefined
-            if (p in t) return Reflect.get(t, p) as unknown
-            if (typeof p === 'string') {
-                const compact = compactMethodName(p)
-                if (PROJECT_DELETE_METHODS.has(compact)) return adminDeleteProject
-                if (PROJECT_LIST_METHODS.has(compact)) return adminListProjects
-                if (PROJECT_GET_METHODS.has(compact)) return adminGetProject
-                if (PROJECT_UPDATE_METHODS.has(compact)) return adminUpdateProject
-                if (PROJECT_CREATE_METHODS.has(compact)) return adminRegisterProject
-            }
-            return Reflect.get(t, p) as unknown
+            if (typeof p === 'symbol' || p === 'then' || FORBIDDEN_PROXY_KEYS.has(p)) return undefined
+            if (Object.hasOwn(t, p) || SAFE_FN_PROPS.has(p)) return Reflect.get(t, p) as unknown
+            const compact = compactMethodName(p)
+            if (PROJECT_DELETE_METHODS.has(compact)) return adminDeleteProject
+            if (PROJECT_LIST_METHODS.has(compact)) return adminListProjects
+            if (PROJECT_GET_METHODS.has(compact)) return adminGetProject
+            if (PROJECT_UPDATE_METHODS.has(compact)) return adminUpdateProject
+            if (PROJECT_CREATE_METHODS.has(compact)) return adminRegisterProject
+            return undefined
         },
     })
 }
@@ -222,7 +227,15 @@ export function createTagsProxy(
         ? (...args: unknown[]): Promise<unknown> => invokeRpc('core', 'list_tags', args)
         : (): Promise<unknown> =>
               wrapPromise(
-                  Promise.resolve(wrapResult({ success: false, code: 'CONFIGURATION_ERROR', error: 'list_tags is not enabled' })),
+                  Promise.resolve(
+                      wrapResult({
+                          success: false,
+                          code: 'CONFIGURATION_ERROR',
+                          category: 'configuration',
+                          recoverable: false,
+                          error: 'list_tags is not enabled',
+                      })
+                  ),
                   'list_tags'
               )
 
@@ -230,7 +243,15 @@ export function createTagsProxy(
         ? (...args: unknown[]): Promise<unknown> => invokeRpc('admin', 'merge_tags', args)
         : (): Promise<unknown> =>
               wrapPromise(
-                  Promise.resolve(wrapResult({ success: false, code: 'CONFIGURATION_ERROR', error: 'merge_tags is not enabled' })),
+                  Promise.resolve(
+                      wrapResult({
+                          success: false,
+                          code: 'CONFIGURATION_ERROR',
+                          category: 'configuration',
+                          recoverable: false,
+                          error: 'merge_tags is not enabled',
+                      })
+                  ),
                   'merge_tags'
               )
 
@@ -253,14 +274,12 @@ export function createTagsProxy(
         apply: (_t, _thisArg, args: unknown[]) => coreListTags(...args),
         get(t, p): unknown {
             if (p === LAZY_GROUP_METHOD_NAMES) return TAGS_LAZY_METHOD_NAMES
-            if (typeof p === 'symbol' || p === 'then') return undefined
-            if (p in t) return Reflect.get(t, p) as unknown
-            if (typeof p === 'string') {
-                const compact = compactMethodName(p)
-                if (TAG_MERGE_METHODS.has(compact)) return adminMergeTags
-                if (TAG_LIST_METHODS.has(compact)) return coreListTags
-            }
-            return Reflect.get(t, p) as unknown
+            if (typeof p === 'symbol' || p === 'then' || FORBIDDEN_PROXY_KEYS.has(p)) return undefined
+            if (Object.hasOwn(t, p) || SAFE_FN_PROPS.has(p)) return Reflect.get(t, p) as unknown
+            const compact = compactMethodName(p)
+            if (TAG_MERGE_METHODS.has(compact)) return adminMergeTags
+            if (TAG_LIST_METHODS.has(compact)) return coreListTags
+            return undefined
         },
     })
 }
@@ -276,7 +295,15 @@ export function createSystemProxy(
         ? (...args: unknown[]): Promise<unknown> => invokeRpc('analytics', 'get_statistics', args)
         : (): Promise<unknown> =>
               wrapPromise(
-                  Promise.resolve(wrapResult({ success: false, code: 'CONFIGURATION_ERROR', error: 'get_statistics is not enabled' })),
+                  Promise.resolve(
+                      wrapResult({
+                          success: false,
+                          code: 'CONFIGURATION_ERROR',
+                          category: 'configuration',
+                          recoverable: false,
+                          error: 'get_statistics is not enabled',
+                      })
+                  ),
                   'get_statistics'
               )
 
@@ -293,12 +320,10 @@ export function createSystemProxy(
         apply: (_t, _thisArg, args: unknown[]) => getStats(...args),
         get(t, p): unknown {
             if (p === LAZY_GROUP_METHOD_NAMES) return SYSTEM_LAZY_METHOD_NAMES
-            if (typeof p === 'symbol' || p === 'then') return undefined
-            if (p in t) return Reflect.get(t, p) as unknown
-            if (typeof p === 'string') {
-                if (SYSTEM_STATS_METHODS.has(compactMethodName(p))) return getStats
-            }
-            return Reflect.get(t, p) as unknown
+            if (typeof p === 'symbol' || p === 'then' || FORBIDDEN_PROXY_KEYS.has(p)) return undefined
+            if (Object.hasOwn(t, p) || SAFE_FN_PROPS.has(p)) return Reflect.get(t, p) as unknown
+            if (SYSTEM_STATS_METHODS.has(compactMethodName(p))) return getStats
+            return undefined
         },
     })
 }
@@ -330,10 +355,11 @@ function buildContextProxyHandler(
     getContextRpc: (keyOrObj?: unknown) => Promise<unknown>
 ): ProxyHandler<(...args: unknown[]) => Promise<unknown>> {
     const resolveContextProp = (t: (...args: unknown[]) => Promise<unknown>, p: string): unknown => {
+        if (FORBIDDEN_PROXY_KEYS.has(p)) return undefined
         if (p === 'length' || p === 'name') return Reflect.get(t, p) as unknown
         if (CONTEXT_METHOD_KEYS.has(p)) return getContextRpc
         if (Object.hasOwn(contextData, p)) return contextData[p]
-        return Reflect.get(t, p) as unknown
+        return SAFE_FN_PROPS.has(p) ? (Reflect.get(t, p) as unknown) : undefined
     }
     return {
         ...IMMUTABLE_PROXY_TRAPS,
@@ -344,10 +370,11 @@ function buildContextProxyHandler(
             return resolveContextProp(t, p)
         },
         has(t, p): boolean {
+            if (typeof p === 'string' && FORBIDDEN_PROXY_KEYS.has(p)) return false
             if (typeof p === 'string' && (CONTEXT_METHOD_KEYS.has(p) || Object.hasOwn(contextData, p))) {
                 return true
             }
-            return Reflect.has(t, p)
+            return typeof p === 'string' && SAFE_FN_PROPS.has(p) ? Reflect.has(t, p) : false
         },
         ownKeys(t): (string | symbol)[] {
             return Array.from(
@@ -377,6 +404,7 @@ function buildContextProxyHandler(
 
 /**
  * Builds the `mj.context` virtual namespace proxy and `getContext` RPC helper.
+ * [INVARIANT] `isAlreadyDeepFrozen = true` skips `deepFreezeContextClone` and only shallow-freezes the top-level record, so callers must pass already deep-frozen nested values.
  */
 export function createContextNamespaceProxy(
     contextObj?: Record<string, unknown>,
@@ -410,17 +438,15 @@ export function createContextNamespaceProxy(
             if (Object.hasOwn(contextData, keyOrObj)) {
                 return wrapPromise(Promise.resolve(wrapResult(contextData[keyOrObj])), 'get_context')
             }
-            const snakeKey = /[A-Z]/.test(keyOrObj)
-                ? keyOrObj.replace(/[A-Z]/g, (l) => `_${l.toLowerCase()}`)
-                : undefined
-            if (snakeKey !== undefined && Object.hasOwn(contextData, snakeKey)) {
+            const snakeKey = toSnakeCaseKey(keyOrObj)
+            if (snakeKey !== keyOrObj && Object.hasOwn(contextData, snakeKey)) {
                 return wrapPromise(Promise.resolve(wrapResult(contextData[snakeKey])), 'get_context')
             }
             return wrapPromise(
                 Promise.resolve(
                     wrapResult({
                         success: false,
-                        error: `Context key '${keyOrObj}' was not found`,
+                        error: `Context key '${sanitizeValidationToken(keyOrObj)}' was not found`,
                         code: 'RESOURCE_NOT_FOUND',
                         category: 'resource',
                         recoverable: true,

@@ -4,9 +4,10 @@ import path from 'node:path'
 process.env['DISABLE_ISSUE_LOGGING'] ??= 'true'
 
 const rawPlaywrightWorkers = process.env.PLAYWRIGHT_WORKERS
-// [INTENT] Default to 3 workers on Windows (4 on Linux/macOS). Eager ONNX model loading and
-// bundled skill catalog scans are opted out for E2E servers (lazy-on-first-use preserved),
-// keeping concurrent worker startup contention-free while PLAYWRIGHT_WORKERS=1 still overrides.
+// [INTENT] Default to 3 workers on Windows (4 on Linux/macOS). VECTOR_EAGER_INIT='false' defers
+// ONNX model loading (lazy-on-first-use preserved), whereas DISABLE_BUNDLED_SKILLS='true' disables
+// shipped bundled skills completely unless overridden per spec, keeping startup contention-free
+// while PLAYWRIGHT_WORKERS=1 still overrides.
 let WORKERS = process.platform === 'win32' ? 3 : 4
 if (rawPlaywrightWorkers !== undefined && rawPlaywrightWorkers.trim() !== '') {
     const trimmedWorkers = rawPlaywrightWorkers.trim()

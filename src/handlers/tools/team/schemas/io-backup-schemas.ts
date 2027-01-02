@@ -21,7 +21,7 @@ export const TeamExportEntriesSchema = z
         entry_type: z.enum(ENTRY_TYPES).optional(),
         tags: z.array(StrictTagNameSchema).max(100).optional(),
         limit: z.preprocess(coerceIntString, z.number().int().min(1).max(5000)).optional().default(100),
-        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+        project_number: StrictProjectNumberSchema,
         workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()

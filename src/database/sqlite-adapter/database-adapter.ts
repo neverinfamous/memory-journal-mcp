@@ -2,6 +2,9 @@ import type {
     JournalEntry,
     EntryType,
     ImportanceResult,
+    EntryFeedbackDetail,
+    RecordEntryFeedbackInput,
+    RecordEntryFeedbackResult,
     EntryRevision,
     AnchorStatus,
     Anchor,
@@ -147,6 +150,7 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
         return this.entriesMgr.updateEntry(id, updates)
     }
 
+    // [SIDE-EFFECT] Vector-delete failures do not roll back entry deletion; orphan vectors are reported via `warning`.
     deleteEntry(id: number, permanent = false, workspaceId?: string): { success: boolean; warning?: string } {
         return this.executeInTransaction(() => {
             const success = this.entriesMgr.deleteEntry(id, permanent, workspaceId)
@@ -157,7 +161,7 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
             } catch (err) {
                 const message = err instanceof Error ? err.message : String(err)
                 logger.warning('Failed to delete vector for deleted entry', {
-                    module: 'SqliteAdapter',
+                    module: 'DatabaseAdapter',
                     entryId: id,
                     error: message,
                 })
@@ -187,9 +191,16 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
         limit: number,
         workspaceId?: string,
         projectNumber?: number,
-        sessionId?: string
+        sessionId?: string,
+        statusFilter?: 'pending' | 'stale' | 'all'
     ): { id: number; timestamp: string }[] {
-        return this.entriesMgr.getRecentAnchoredEntries(limit, workspaceId, projectNumber, sessionId)
+        return this.entriesMgr.getRecentAnchoredEntries(
+            limit,
+            workspaceId,
+            projectNumber,
+            sessionId,
+            statusFilter
+        )
     }
 
     getEntriesByIdsIncludeDeleted(ids: number[], workspaceId?: string): Map<number, JournalEntry> {
@@ -422,5 +433,13 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
 
     getLatestEntryPerProject(): Map<string, { id: number; timestamp: string; entryType: string }> {
         return this.entriesMgr.getLatestEntryPerProject()
+    }
+
+    recordEntryFeedback(input: RecordEntryFeedbackInput): RecordEntryFeedbackResult {
+        return this.entriesMgr.recordEntryFeedback(input)
+    }
+
+    getEntryFeedback(entryId: number, workspaceId?: string): EntryFeedbackDetail | null {
+        return this.entriesMgr.getEntryFeedback(entryId, workspaceId)
     }
 }

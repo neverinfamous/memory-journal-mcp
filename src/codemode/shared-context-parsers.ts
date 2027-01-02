@@ -1,6 +1,7 @@
 /**
  * Shared zero-dependency context and byte-limit parsers used by both the host Code Mode
  * dispatcher (`sandbox-user-context.ts`) and worker nested execution (`nested-exec-payload.ts`).
+ * [BOUNDARY] Worker-thread safe (zero host imports; bundled into `dist/worker-script.js`).
  */
 
 import {
@@ -12,6 +13,7 @@ function isPlainContextRecord(val: unknown): val is Record<string, unknown> {
     return typeof val === 'object' && val !== null && !Array.isArray(val)
 }
 
+/** [INVARIANT] Drops own `__proto__`, `constructor`, and `prototype` keys to prevent prototype pollution. */
 function stripDangerousOwnKeys(record: Record<string, unknown>): Record<string, unknown> {
     const clean: Record<string, unknown> = {}
     for (const key of Object.keys(record)) {
@@ -64,6 +66,7 @@ export const MAX_NESTED_CONTEXT_JSON_ELEMENTS = 2_000
 /**
  * Single-pass $O(N)$ pre-`JSON.parse` structural depth and element-count check
  * so stringified `context` payloads cannot amplify past object bounds.
+ * [INVARIANT] Rejects over-depth or over-element inputs before `JSON.parse` runs (DoS guard).
  */
 export function checkJsonStringStructuralBounds(
     trimmed: string,
@@ -226,6 +229,14 @@ const OPTIONAL_QUERY_SEARCH_FIELDS = [
     'validation_status',
     'include_highlights',
     'include_neighbors',
+    'issue_number',
+    'pr_number',
+    'pr_status',
+    'workflow_run_id',
+    'include_facets',
+    'fts_weight',
+    'semantic_weight',
+    'exact_match',
 ] as const
 
 const QUERY_SEARCH_CAMEL_ALIASES: readonly (readonly [string, string])[] = [
@@ -252,6 +263,14 @@ const QUERY_SEARCH_CAMEL_ALIASES: readonly (readonly [string, string])[] = [
     ['validationStatus', 'validation_status'],
     ['includeHighlights', 'include_highlights'],
     ['includeNeighbors', 'include_neighbors'],
+    ['issueNumber', 'issue_number'],
+    ['prNumber', 'pr_number'],
+    ['prStatus', 'pr_status'],
+    ['workflowRunId', 'workflow_run_id'],
+    ['includeFacets', 'include_facets'],
+    ['ftsWeight', 'fts_weight'],
+    ['semanticWeight', 'semantic_weight'],
+    ['exactMatch', 'exact_match'],
 ]
 
 /** Forwards supported `searchEntries` filters and explicit `limit` onto a synthesized query payload. */

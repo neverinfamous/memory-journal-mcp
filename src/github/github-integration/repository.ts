@@ -4,7 +4,12 @@ import { sanitizeRemoteUrl } from '../../utils/security-utils.js'
 import type { GitHubClient } from './client.js'
 import type { RepoInfo, LocalGitStatus } from './types.js'
 import type { GitHubWorkflowRun } from '../../types/index.js'
-import { extractCachedLimitedSlice, isCachedRepoInfo, isCachedWorkflowRuns } from './cache-helpers.js'
+import {
+    clampPositiveLimit,
+    extractCachedLimitedSlice,
+    isCachedRepoInfo,
+    isCachedWorkflowRuns,
+} from './cache-helpers.js'
 
 function normalizeWorkflowStatus(status: string | null): GitHubWorkflowRun['status'] {
     switch (status) {
@@ -31,7 +36,7 @@ function normalizeWorkflowConclusion(conclusion: string | null): GitHubWorkflowR
     }
 }
 
-const RESOLVES_ISSUE_PATTERN = /(?:fix|fixes|resolve|resolves|close|closes)\s+#(\d+)/gi
+const RESOLVES_ISSUE_PATTERN = /\b(?:fix|fixes|resolve|resolves|close|closes)\s+#(\d+)\b/gi
 
 /** Extract unique issue numbers referenced by "fixes #N"-style keywords in commit messages. */
 function extractResolvedIssueNumbers(messages: string[]): number[] {
@@ -40,7 +45,7 @@ function extractResolvedIssueNumbers(messages: string[]): number[] {
         if (!message.includes('#')) continue
         for (const match of message.matchAll(RESOLVES_ISSUE_PATTERN)) {
             const num = parseInt(match[1] ?? '', 10)
-            if (!isNaN(num)) {
+            if (Number.isSafeInteger(num) && num > 0) {
                 seen.add(num)
             }
         }
@@ -54,6 +59,9 @@ export class RepositoryManager {
     async getRepoInfo(): Promise<RepoInfo> {
         const cached = this.getCachedRepoInfo()
         if (cached) return cached
+        if (this.client.localGitDisabled || this.client.git === null) {
+            return { owner: null, repo: null, branch: null, remoteUrl: null }
+        }
 
         try {
             const [branchSettled, remotesSettled] = await Promise.allSettled([
@@ -80,6 +88,7 @@ export class RepositoryManager {
                 error: error instanceof Error ? error.message : String(error),
             })
             const emptyRepoInfo: RepoInfo = { owner: null, repo: null, branch: null, remoteUrl: null }
+            // [SIDE-EFFECT] Negative-caches empty RepoInfo on any git failure for CACHE_TTL_MS (5 min).
             this.client.setCache('repoInfo', emptyRepoInfo)
             return emptyRepoInfo
         }
@@ -100,11 +109,11 @@ export class RepositoryManager {
     } {
         if (!remoteUrl) return { owner: null, repo: null }
 
-        if (remoteUrl.startsWith('git@github.com:')) {
-            const pathPart = remoteUrl.replace('git@github.com:', '').replace(/\.git$/i, '')
+        if (remoteUrl.slice(0, 15).toLowerCase() === 'git@github.com:') {
+            const pathPart = remoteUrl.slice(15).replace(/\.git$/i, '')
             const parts = pathPart.split('/')
-            if (parts.length >= 2) {
-                return { owner: parts[0] ?? null, repo: parts[1] ?? null }
+            if (parts.length === 2 && parts[0] && parts[1]) {
+                return { owner: parts[0], repo: parts[1] }
             }
         }
 
@@ -113,12 +122,11 @@ export class RepositoryManager {
             if (url.hostname === 'github.com' || url.hostname === 'www.github.com') {
                 const path = url.pathname.replace(/\.git$/i, '').replace(/^\//, '')
                 const parts = path.split('/')
-                if (parts.length >= 2) {
-                    return { owner: parts[0] ?? null, repo: parts[1] ?? null }
+                if (parts.length === 2 && parts[0] && parts[1]) {
+                    return { owner: parts[0], repo: parts[1] }
                 }
             }
         } catch (parseError) {
-            // Not a valid URL
             logger.debug('Remote URL is not a parseable URL', {
                 module: 'GitHub',
                 error: parseError instanceof Error ? parseError.message : String(parseError),
@@ -138,8 +146,9 @@ export class RepositoryManager {
             logger.debug('GitHub API not available - no token', { module: 'GitHub' })
             throw new Error('GitHub API not available')
         }
+        if (Number.isFinite(limit) && limit <= 0) return []
 
-        const cappedLimit = Math.min(Math.max(1, limit), 100)
+        const cappedLimit = clampPositiveLimit(limit, 10, 100)
         const cacheKey = `workflows:${owner}:${repo}`
         const cached = extractCachedLimitedSlice(
             this.client.getCached(cacheKey),
@@ -177,13 +186,23 @@ export class RepositoryManager {
         } catch (error) {
             logger.error('Failed to get workflow runs', {
                 module: 'GitHub',
-                error: error instanceof Error ? error.message : String(error),
+                error: sanitizeErrorMessageForResponse(
+                    error instanceof Error ? error.message : String(error)
+                ),
             })
             throw error
         }
     }
 
     async getLocalGitStatus(options?: { includeResolvedIssues?: boolean }): Promise<LocalGitStatus> {
+        if (this.client.localGitDisabled || this.client.git === null) {
+            return {
+                modified: 0,
+                untracked: 0,
+                isClean: false,
+                error: 'Local git status is disabled on network transport without an absolute working directory.',
+            }
+        }
         try {
             const includeResolved = options?.includeResolvedIssues ?? true
             const [statusSettled, logSettled] = await Promise.allSettled([

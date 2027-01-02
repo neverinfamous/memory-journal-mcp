@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { type z } from 'zod';
-import { match, P } from 'ts-pattern';
 import { VALID_CATEGORIES } from './commit-journal.js';
 import { redactSensitiveText } from './commit-security.js';
 
@@ -15,7 +14,10 @@ export const CANONICAL_SIGNIFICANCE_TYPES = [
   'release',
   'security',
 ] as const;
-const CANONICAL_SIGNIFICANCE_SET: ReadonlySet<string> = new Set(CANONICAL_SIGNIFICANCE_TYPES);
+const CANONICAL_SIGNIFICANCE_MAP: ReadonlyMap<string, (typeof CANONICAL_SIGNIFICANCE_TYPES)[number]> = new Map(
+  CANONICAL_SIGNIFICANCE_TYPES.map((t) => [t, t])
+);
+const CR_OR_CRLF_RE = /\r\n?/g;
 const SIGNIFICANCE_ALIAS_MAP: Readonly<Record<string, (typeof CANONICAL_SIGNIFICANCE_TYPES)[number]>> = {
   important: 'milestone',
   major: 'breakthrough',
@@ -28,16 +30,54 @@ const SIGNIFICANCE_ALIAS_MAP: Readonly<Record<string, (typeof CANONICAL_SIGNIFIC
 export const CANONICAL_POSITIVE_INT_RE = /^[1-9]\d*$/;
 const CANONICAL_DECIMAL_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
+function stripAnsiAndControlChars(raw: string, maxLen?: number): string {
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code === 0x1b && raw.charCodeAt(i + 1) === 0x5b) {
+      i += 2;
+      while (i < raw.length) {
+        const c = raw.charCodeAt(i);
+        if (c >= 0x40 && c <= 0x7e) break;
+        if (c < 0x20 || c > 0x3f) {
+          i--;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+      continue;
+    }
+    out += raw[i] ?? '';
+    // [INVARIANT]: Stop at maxLen + 1 ('>', not '>=') so sanitizeEchoedCliValue and sanitizeCliDiagnosticLine detect truncation via stripped.length > maxLen and append '...'.
+    if (maxLen !== undefined && out.length > maxLen) break;
+  }
+  return out;
+}
+
+export function sanitizeEchoedCliValue(raw: string | undefined, maxLen = 120): string {
+  if (raw === undefined) return '';
+  const stripped = stripAnsiAndControlChars(raw, maxLen);
+  const capped = stripped.length > maxLen ? `${stripped.slice(0, maxLen)}...` : stripped;
+  return redactSensitiveText(capped);
+}
+
+export function sanitizeCliDiagnosticLine(line: string, maxLen = 512): string {
+  const stripped = stripAnsiAndControlChars(line, maxLen);
+  const capped = stripped.length > maxLen ? `${stripped.slice(0, maxLen)}...` : stripped;
+  return redactSensitiveText(capped);
+}
+
 export function resolveJournalSignificance(
   raw: string
 ): { valid: boolean; canonical?: (typeof CANONICAL_SIGNIFICANCE_TYPES)[number]; aliased?: boolean } {
   const trimmed = raw.trim();
   const lower = trimmed.toLowerCase();
-  if (CANONICAL_SIGNIFICANCE_SET.has(lower)) {
-    const matched = CANONICAL_SIGNIFICANCE_TYPES.find((t) => t === lower);
-    if (matched !== undefined) {
-      return { valid: true, canonical: matched, aliased: trimmed !== matched };
-    }
+  const matched = CANONICAL_SIGNIFICANCE_MAP.get(lower);
+  if (matched !== undefined) {
+    return { valid: true, canonical: matched, aliased: trimmed !== matched };
   }
   if (Object.hasOwn(SIGNIFICANCE_ALIAS_MAP, lower)) {
     const mapped = SIGNIFICANCE_ALIAS_MAP[lower];
@@ -71,11 +111,18 @@ export function resolveCommitInvocationLabel(argv1: string | undefined = process
   ) {
     return 'pnpm exec tsx scripts/commit.ts';
   }
+  if (normalized.endsWith('/dist/commit.js')) {
+    return 'node dist/commit.js';
+  }
+  if (normalized.endsWith('/bin/commit.ts')) {
+    return 'bun bin/commit.ts';
+  }
   return 'bun commit.ts';
 }
 
 export function normalizeLineEndings(text: string): string {
-  return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (!text.includes('\r')) return text;
+  return text.replace(CR_OR_CRLF_RE, '\n');
 }
 
 // [INVARIANT]: parseCanonicalPositiveInt/parseStrictScoreNumber return NaN (never throwing) so Zod emits invalid_type matched by formatZodValidationIssue.
@@ -101,7 +148,8 @@ export function parseStrictScoreNumber(val: unknown): unknown {
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (!CANONICAL_DECIMAL_RE.test(trimmed)) return Number.NaN;
-    return Number(trimmed);
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : Number.NaN;
   }
   return Number.NaN;
 }
@@ -156,17 +204,26 @@ Options:
   --journal              Automatically create a memory journal entry for this commit (auto-populates file anchors).
   --journal-project <id> Specify the project ID for the journal entry (auto-resolved from projectRegistry if omitted).
   --session-id <id>      Conversation/session ID to attach to the automated journal entry.
-  --tags <tag>           Add tag(s) to the automated journal entry (alias: --tag; repeatable or comma-separated; max 100 chars/tag).
-  --relate <id[:type]>   Link commit journal entry to an existing entry (e.g. '14653:evolves_from'; repeatable/comma-separated; aliases resolves/depends_on/relates_to/related_to/builds_on supported).
+  --tags <tag>           Add tag(s) to the automated journal entry (alias: --tag; repeatable, comma-, or whitespace-separated; strips outer brackets/quotes; max 100 chars/tag).
+  --relate <id[:type]>   Link commit journal entry to an existing entry (e.g. '14653:evolves_from'; repeatable/comma-separated; types: 'evolves_from' | 'references' | 'implements' | 'clarifies' | 'response_to' | 'blocked_by' | 'resolved' | 'caused'; aliases resolves/depends_on/relates_to/related_to/builds_on supported).
   --no-auto-link         Disable frontmatter auto_link: true heuristic linking in the automated journal entry.
   --dry-run-links        Forward --dry-run-links to memory-journal-mcp entry create (preview suggested_links without persisting).
+  --amend                Amend the local unpushed tip commit (reuses HEAD message/history when omitted; updates journal/audit SHAs).
+  --rescore <sha>        Rewrite History-Impact (and optional --category) on a local unpushed commit via zero-shell Git plumbing (7-40 hex SHA; allows only --cwd/--strict-impact/--category/--impact/--journal-project/--help).
+  --strict-impact        Fail pre-commit when a non-breaking feat/perf commit is scored below 0.4 (env: COMMIT_STRICT_IMPACT=1).
   --help                 Show this help message.
+
+Environment:
+  COMMIT_STRICT_IMPACT   Set to 1/true (0/false/unset disables) to fail pre-commit when non-breaking feat/perf impact < 0.4.
+  COMMIT_USE_SOURCE      Set to 1/true to route runner wrappers to bin/commit.ts (direct node dist/commit.js warns).
+  MEMORY_JOURNAL_CONFIG  Explicit path to memory-journal.config.json/.yaml for projectRegistry resolution.
+  PROJECT_REGISTRY       Inline JSON object providing projectRegistry overrides (use MEMORY_JOURNAL_CONFIG for file paths).
   
 🤖 AI AGENT INSTRUCTIONS:
 - MULTI-LINE HISTORY: ALWAYS write history to a temporary file outside the repo (e.g. \`<scratch_dir>/hist.txt\`) and use \`--history-file <path>\` instead of \`--history\` to prevent shell escaping failures.
 - MESSAGE FORMAT: The commit message (\`--msg\` or first positional argument) MUST strictly follow conventional commits: \`type(scope): subject\`.
 - REQUIRED FLAGS: You MUST provide \`--impact\` (\`--confidence\` auto-computes from audit history and \`--validation\` defaults to \`passed\` when omitted).
-- IMPACT SCORING: Release notes omit non-fix commits scored below 0.4 (fix/security and breaking changes are exempt). Score user-visible \`feat\`/\`perf\` commits at 0.4 or higher; a CHANGELOG ADVISORY warning is printed when you do not.
+- IMPACT SCORING: Release notes omit non-fix commits scored below 0.4 (fix/security and breaking changes are exempt). Score user-visible \`feat\`/\`perf\` commits at 0.4 or higher; a CHANGELOG ADVISORY warning is printed when you do not (or pass \`--strict-impact\` / \`COMMIT_STRICT_IMPACT=1\` to block pre-commit, \`--amend --impact <n>\` for local HEAD, or \`--rescore <sha> --impact <n>\` for older local commits).
 - STAGING: Stage ONLY explicit modified files using \`--add <path>\` (or additional positional arguments) to keep commits atomic; avoid wildcard \`--add .\`.
 - EXAMPLE: ${invocation} "fix(cli): resolve option errors" --history-file "<scratch_dir>/hist.txt" --impact 0.6 --add "src/index.ts"`;
 }
@@ -176,72 +233,48 @@ export function showHelpAndExit(): never {
   process.exit(0);
 }
 
+function formatRangeIssue(err: z.ZodIssue, kind: 'too_small' | 'too_big'): string | null {
+  if (err.code !== kind) return null;
+  const raw = err.code === 'too_small' ? err.minimum : err.maximum;
+  const op = err.code === 'too_small' ? (err.inclusive ? '>=' : '>') : (err.inclusive ? '<=' : '<');
+  const prefix = err.code === 'too_small' ? 'Too small:' : 'Too big:';
+  if (!err.message.startsWith(prefix)) return err.message;
+  if (err.origin === 'string') return `${prefix} expected string length to be ${op}${raw}`;
+  if (err.origin === 'array') return `${prefix} expected array length to be ${op}${raw}`;
+  if (err.origin === 'number' || err.origin === 'int') return `${prefix} expected number to be ${op}${raw}`;
+  return err.message;
+}
+
 export function formatZodValidationIssue(
   err: z.ZodIssue,
   mergedValues: { validation?: string | undefined; category?: string | undefined }
 ): string {
-  return match(err)
-    .with({ code: 'too_small', origin: 'string' }, (e) =>
-      e.message.startsWith('Too small:')
-        ? `Too small: expected string length to be ${e.inclusive ? '>=' : '>'}${e.minimum}`
-        : e.message
-    )
-    .with({ code: 'too_small', origin: 'array' }, (e) =>
-      e.message.startsWith('Too small:')
-        ? `Too small: expected array length to be ${e.inclusive ? '>=' : '>'}${e.minimum}`
-        : e.message
-    )
-    .with({ code: 'too_small', origin: P.union('number', 'int') }, (e) =>
-      e.message.startsWith('Too small:')
-        ? `Too small: expected number to be ${e.inclusive ? '>=' : '>'}${e.minimum}`
-        : e.message
-    )
-    .with({ code: 'too_big', origin: 'string' }, (e) =>
-      e.message.startsWith('Too big:')
-        ? `Too big: expected string length to be ${e.inclusive ? '<=' : '<'}${e.maximum}`
-        : e.message
-    )
-    .with({ code: 'too_big', origin: 'array' }, (e) =>
-      e.message.startsWith('Too big:')
-        ? `Too big: expected array length to be ${e.inclusive ? '<=' : '<'}${e.maximum}`
-        : e.message
-    )
-    .with({ code: 'too_big', origin: P.union('number', 'int') }, (e) =>
-      e.message.startsWith('Too big:')
-        ? `Too big: expected number to be ${e.inclusive ? '<=' : '<'}${e.maximum}`
-        : e.message
-    )
-    .with({ code: 'unrecognized_keys' }, (e) => `Unrecognized keys: ${e.keys.join(', ')}`)
-    .with({ code: P.string, path: ['validation'] }, () => {
-      const states = VALIDATION_STATES.map((v) => `'--validation ${v}'`).join(', ');
-      if (mergedValues.validation === undefined) {
-        return `Missing required flag. You MUST append one of: ${states} to your command.`;
+  if (err.code === 'too_small' || err.code === 'too_big') {
+    return formatRangeIssue(err, err.code) ?? err.message;
+  }
+  if (err.code === 'unrecognized_keys') {
+    return `Unrecognized keys: ${err.keys.join(', ')}`;
+  }
+  if (err.path.length === 1 && err.path[0] === 'validation') {
+    const states = VALIDATION_STATES.map((v) => `'--validation ${v}'`).join(', ');
+    return `Invalid validation status '${sanitizeEchoedCliValue(mergedValues.validation)}'. You MUST append one of: ${states} to your command.`;
+  }
+  if (err.path.length === 1 && err.path[0] === 'category') {
+    return `Invalid explicit category '${sanitizeEchoedCliValue(mergedValues.category)}'. Must be one of: ${VALID_CATEGORIES.join(', ')}`;
+  }
+  if (err.code === 'invalid_type') {
+    if (err.path.length === 3 && err.path[0] === 'relate' && typeof err.path[1] === 'number' && err.path[2] === 'targetId') {
+      return 'Invalid entry ID in --relate. Expected a positive integer entry ID (e.g. 14653:evolves_from).';
+    }
+    if (/received nan\b/i.test(err.message)) {
+      return `Invalid data type for --${String(err.path[0])}. Expected a number, but received a non-numeric value.`;
+    }
+    if (/received undefined\b/i.test(err.message)) {
+      if (err.path.length === 1 && err.path[0] === 'impact') {
+        return `Missing required flag. You MUST append an impact score (e.g. '--impact 0.5').`;
       }
-      return `Invalid validation status '${mergedValues.validation}'. You MUST append one of: ${states} to your command.`;
-    })
-    .with(
-      { code: P.string, path: ['category'] },
-      () => `Invalid explicit category '${mergedValues.category}'. Must be one of: ${VALID_CATEGORIES.join(', ')}`
-    )
-    .with(
-      { code: 'invalid_type', path: ['relate', P.number, 'targetId'] },
-      () => 'Invalid entry ID in --relate. Expected a positive integer entry ID (e.g. 14653:evolves_from).'
-    )
-    .with(
-      { code: 'invalid_type', message: P.when((m: string) => /received nan\b/i.test(m)) },
-      (e) => `Invalid data type for --${String(e.path[0])}. Expected a number, but received a non-numeric value.`
-    )
-    .with(
-      { code: 'invalid_type', path: ['impact'], message: P.when((m: string) => /received undefined\b/i.test(m)) },
-      () => `Missing required flag. You MUST append an impact score (e.g. '--impact 0.5').`
-    )
-    .with(
-      { code: 'invalid_type', path: ['confidence'], message: P.when((m: string) => /received undefined\b/i.test(m)) },
-      () => `Missing required flag. You MUST append a confidence score (e.g. '--confidence 1.0').`
-    )
-    .with(
-      { code: 'invalid_type', message: P.when((m: string) => /received undefined\b/i.test(m)) },
-      () => `Missing required flag.`
-    )
-    .otherwise((e) => e.message);
+      return `Missing required flag.`;
+    }
+  }
+  return err.message;
 }

@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { createFastGitRepo } from '../helpers/git-test-repo.js'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/server'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -44,28 +44,12 @@ function parseMcpToolPayload(res: Awaited<ReturnType<Client['callTool']>>): Reco
     return {}
 }
 
-const FAST_GIT_ENV: NodeJS.ProcessEnv = {
-    ...process.env,
-    GIT_AUTHOR_NAME: 'Test User',
-    GIT_AUTHOR_EMAIL: 'test@example.com',
-    GIT_COMMITTER_NAME: 'Test User',
-    GIT_COMMITTER_EMAIL: 'test@example.com',
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: 'commit.gpgsign',
-    GIT_CONFIG_VALUE_0: 'false',
-}
-
 function initTempGitRepo(rootDir: string): string {
     const repoDir = path.join(rootDir, 'test-repo')
-    fs.mkdirSync(repoDir, { recursive: true })
-    execFileSync('git', ['init'], { cwd: repoDir, env: FAST_GIT_ENV, stdio: 'ignore', windowsHide: true })
-    fs.writeFileSync(path.join(repoDir, 'README.md'), 'hello\n', 'utf-8')
-    execFileSync('git', ['add', 'README.md'], { cwd: repoDir, env: FAST_GIT_ENV, stdio: 'ignore', windowsHide: true })
-    execFileSync('git', ['commit', '-m', 'feat(core): initial commit'], { cwd: repoDir, env: FAST_GIT_ENV, stdio: 'ignore', windowsHide: true })
-    execFileSync('git', ['tag', 'v1.0.0'], { cwd: repoDir, env: FAST_GIT_ENV, stdio: 'ignore', windowsHide: true })
-    fs.writeFileSync(path.join(repoDir, 'README.md'), 'hello world\n', 'utf-8')
-    execFileSync('git', ['add', 'README.md'], { cwd: repoDir, env: FAST_GIT_ENV, stdio: 'ignore', windowsHide: true })
-    execFileSync('git', ['commit', '-m', 'fix(core): update readme'], { cwd: repoDir, env: FAST_GIT_ENV, stdio: 'ignore', windowsHide: true })
+    createFastGitRepo(repoDir, [
+        { message: 'feat(core): initial commit', files: { 'README.md': 'hello\n' }, tag: 'v1.0.0' },
+        { message: 'fix(core): update readme', files: { 'README.md': 'hello world\n' } },
+    ])
     return repoDir
 }
 

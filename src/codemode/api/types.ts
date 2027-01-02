@@ -11,8 +11,8 @@ import {
     readFileDefaultWorkspaceEntry,
 } from '../../utils/config-manager-helpers.js'
 import {
-    findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,
+    findSlugEquivalentKeyConflict,
     isForbiddenProjectKey,
     isValidProjectPath,
     parseAuditMatchersRecord,
@@ -36,7 +36,6 @@ export type ProjectArrayItem = ProjectInfo & { name: string; projectNumber?: num
  */
 export type ToolDispatcher = (name: string, args: unknown) => Promise<unknown>
 
-/** Type alias for group API record */
 export type GroupApiRecord = Record<string, (...args: unknown[]) => Promise<unknown>>
 
 /** Supplies the live project registry from server config (ToolContext / ConfigManager). */
@@ -79,11 +78,16 @@ export function partitionDiskRegistryForNetwork(
     hiddenRegistry: Record<string, unknown>
 } {
     if (networkTransport !== true) {
-        return { visibleRegistry: { ...rawRegistry }, hiddenRegistry: {} }
+        const cleanRegistry = createNullProtoRecord()
+        for (const [key, val] of Object.entries(rawRegistry)) {
+            if (PROTO_KEYS.has(key)) continue
+            cleanRegistry[key] = val
+        }
+        return { visibleRegistry: cleanRegistry, hiddenRegistry: createNullProtoRecord() }
     }
     const roots = allowedIoRoots !== undefined ? [...allowedIoRoots] : []
-    const visibleRegistry: Record<string, unknown> = {}
-    const hiddenRegistry: Record<string, unknown> = {}
+    const visibleRegistry = createNullProtoRecord()
+    const hiddenRegistry = createNullProtoRecord()
     for (const [key, val] of Object.entries(rawRegistry)) {
         if (PROTO_KEYS.has(key)) continue
         const rawPath = isRecord(val) && typeof val['path'] === 'string' ? val['path'] : ''
@@ -117,7 +121,7 @@ export function checkHiddenNetworkRegistryConflict(
     }
     if (
         Object.hasOwn(hiddenRegistry, targetName) ||
-        findCaseInsensitiveKeyConflict(guardHidden, targetName) !== undefined
+        findSlugEquivalentKeyConflict(guardHidden, targetName) !== undefined
     ) {
         return 'Project name conflicts with an existing out-of-sandbox registration.'
     }
@@ -130,6 +134,10 @@ export function checkHiddenNetworkRegistryConflict(
     return undefined
 }
 
+/**
+ * [SIDE-EFFECT] Mutates `config` default/legacy keys in place when matching `change`.
+ * [BOUNDARY] Redacts `ValidationError` messages in `networkTransport` mode to avoid leaking out-of-sandbox registry keys.
+ */
 export function syncDiskTopLevelDefaultsAndValidate(
     config: Record<string, unknown>,
     fullNextRegistry: Record<string, unknown>,
@@ -141,7 +149,9 @@ export function syncDiskTopLevelDefaultsAndValidate(
         const rawWs = readFileDefaultWorkspaceEntry(config).value
         const curWs = typeof rawWs === 'string' ? rawWs.trim() : undefined
         const curProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(config).value)
-        const matchesWs = curWs?.toLowerCase() === change.from.toLowerCase()
+        const matchesWs =
+            curWs?.toLowerCase().replace(/_/g, '-') ===
+            change.from.trim().toLowerCase().replace(/_/g, '-')
         const matchesProj =
             change.previousProjectNumber !== undefined && curProj === change.previousProjectNumber
         if (matchesWs || matchesProj) {
@@ -243,7 +253,7 @@ export function checkRegistryConflicts(
     if (existingName !== undefined && targetName !== existingName && Object.hasOwn(registry, targetName)) {
         return `Project '${targetName}' already exists; refusing to overwrite it.`
     }
-    const keyConflict = findCaseInsensitiveKeyConflict(guardReg, targetName, existingName ?? targetName)
+    const keyConflict = findSlugEquivalentKeyConflict(guardReg, targetName, existingName ?? targetName)
     if (keyConflict !== undefined) {
         return `Project '${keyConflict}' already exists (conflicts with '${targetName}').`
     }
@@ -271,7 +281,7 @@ export async function recordProjectInitEntry(
         }
     }
     try {
-        const res: unknown = await createEntryFn({
+        const res = await createEntryFn({
             entryType: 'project_decision',
             significanceType: 'architecture',
             content: `Initialized project ${name}`,
@@ -340,6 +350,11 @@ export function createGetProjectFn(
                 const numVal = parsePositiveProjectNumber(searchVal)
                 const strVal = String(searchVal).trim().toLowerCase()
                 const projects = await listProjectsFn()
+                if (isRecord(projects) && projects['success'] === false) {
+                    const errCode = typeof projects['code'] === 'string' ? projects['code'] : undefined
+                    const errMsg = typeof projects['error'] === 'string' ? projects['error'] : 'Project registry unavailable'
+                    throw new Error(errCode !== undefined ? `${errCode}: ${errMsg}` : errMsg)
+                }
                 if (Array.isArray(projects)) {
                     const exactMatch: unknown = projects.find((p: unknown) => {
                         if (!isRecord(p)) return false
@@ -365,7 +380,7 @@ export function createGetProjectFn(
  * runtime mutations propagate via config, never via process.env.
  */
 export function parseProjectRegistry(source?: unknown): unknown[] | undefined {
-    let parsed: unknown = source
+    let parsed = source
     if (source === undefined || typeof source === 'string') {
         const raw = typeof source === 'string' ? source : process.env['PROJECT_REGISTRY']
         if (raw === undefined || raw.trim() === '') return undefined
@@ -382,9 +397,9 @@ export function parseProjectRegistry(source?: unknown): unknown[] | undefined {
     const arr: ProjectArrayItem[] = Object.entries(parsed).map(([name, val]) => {
         const info: ProjectInfo = isRecord(val) ? val : {}
         return {
+            ...info,
             name,
             ...(info.project_number !== undefined ? { projectNumber: info.project_number } : {}),
-            ...info,
         }
     })
     return arr

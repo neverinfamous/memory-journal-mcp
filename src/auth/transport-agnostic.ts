@@ -29,8 +29,6 @@ export function extractBearerToken(authHeader: string | undefined): string | nul
     return token.length > 0 ? token : null
 }
 
-// Transport-Agnostic Auth Context
-
 /**
  * Transport-agnostic authenticated request context.
  * Usable by Express middleware, Streamable HTTP, or any future transport.
@@ -115,7 +113,7 @@ export async function validateAuth(
 
 /**
  * Format an OAuth error for HTTP response.
- * Transport-agnostic — returns status and body without Express dependency.
+ * [BOUNDARY] Transport-agnostic (no Express dependency); masks `error.message` for `httpStatus >= 500` and non-OAuth errors so internal details never leak.
  */
 export function formatOAuthError(error: unknown): {
     status: number
@@ -167,12 +165,12 @@ export function formatOAuthError(error: unknown): {
             status: error.httpStatus,
             body: {
                 error: errorCode,
-                error_description: error.message,
+                error_description:
+                    error.httpStatus >= 500 ? 'Internal authentication error' : error.message,
             },
         }
     }
 
-    // Generic error
     return {
         status: 500,
         body: {

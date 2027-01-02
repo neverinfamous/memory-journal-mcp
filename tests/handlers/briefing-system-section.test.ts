@@ -283,7 +283,7 @@ describe('buildBriefingSystemSummary', () => {
             )
             expect(result.testHealth).toBeNull()
             expect(debugSpy).toHaveBeenCalledWith(
-                'Failed to load briefing test health summary',
+                'Failed to parse coverage-summary.json; falling back to README badges',
                 expect.objectContaining({
                     module: 'BRIEFING',
                     error: expect.any(String),
@@ -403,5 +403,106 @@ describe('buildBriefingSystemSummary', () => {
                 process.env['VITEST'] = prevVitest
             }
         }
+    })
+
+    it('does not negative-cache null when fetchGitHistoryFromRepoAsync fails transiently', async () => {
+        const prevVitest = process.env['VITEST']
+        delete process.env['VITEST']
+        const uniqueRoot = path.join(os.tmpdir(), `mj-no-neg-cache-${crypto.randomUUID()}`)
+        const fetchSpy = vi
+            .spyOn(systemSectionHelpers, 'fetchGitHistoryFromRepoAsync')
+            .mockRejectedValueOnce(new Error('git timeout'))
+            .mockResolvedValueOnce({
+                stats: { total: 1, highImpact: 1, lowImpact: 0, avgConfidence: 1.0 },
+                commits: [{ hash: 'def67890', type: 'fix', isBreaking: false, message: 'fix: recovered' }],
+            })
+        try {
+            const cfg = {
+                commitCount: 3,
+                entryCount: 3,
+                includeTeam: false,
+                issueCount: 0,
+                prCount: 0,
+                prStatusBreakdown: false,
+                workflowCount: 0,
+                workflowStatusBreakdown: false,
+                copilotReviews: false,
+            }
+            const r1 = await buildBriefingSystemSummary(cfg, null, uniqueRoot, 0, 'ws', { lite: true })
+            const r2 = await buildBriefingSystemSummary(cfg, null, uniqueRoot, 0, 'ws', { lite: true })
+            expect(r1.gitHistory).toBeNull()
+            expect(r2.gitHistory?.commits[0]?.hash).toBe('def67890')
+            expect(fetchSpy).toHaveBeenCalledTimes(2)
+        } finally {
+            fetchSpy.mockRestore()
+            if (prevVitest !== undefined) {
+                process.env['VITEST'] = prevVitest
+            }
+        }
+    })
+
+    it('skips git history subprocess when commitCount is NaN, Infinity, or fractional < 1', async () => {
+        const prevVitest = process.env['VITEST']
+        delete process.env['VITEST']
+        const uniqueRoot = path.join(os.tmpdir(), `mj-invalid-count-${crypto.randomUUID()}`)
+        const fetchSpy = vi.spyOn(systemSectionHelpers, 'fetchGitHistoryFromRepoAsync')
+        try {
+            for (const badCount of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0.5]) {
+                const res = await buildBriefingSystemSummary(
+                    {
+                        commitCount: badCount,
+                        entryCount: 3,
+                        includeTeam: false,
+                        issueCount: 0,
+                        prCount: 0,
+                        prStatusBreakdown: false,
+                        workflowCount: 0,
+                        workflowStatusBreakdown: false,
+                        copilotReviews: false,
+                    },
+                    null,
+                    uniqueRoot,
+                    0,
+                    'ws',
+                    { lite: true }
+                )
+                expect(res.gitHistory).toBeNull()
+            }
+            expect(fetchSpy).not.toHaveBeenCalled()
+        } finally {
+            fetchSpy.mockRestore()
+            if (prevVitest !== undefined) {
+                process.env['VITEST'] = prevVitest
+            }
+        }
+    })
+
+    it('readContainedBoundedFileAsync rejects colon, control chars, trailing dot/space, and Win32 reserved segments', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `mj-safe-seg-${crypto.randomUUID()}-`))
+        try {
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['a:stream'], 64, 'prefix')).toBeNull()
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['bad\x01name'], 64, 'prefix')).toBeNull()
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['trailing.'], 64, 'prefix')).toBeNull()
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['trailing '], 64, 'prefix')).toBeNull()
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['CON'], 64, 'prefix')).toBeNull()
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['NUL.txt'], 64, 'prefix')).toBeNull()
+            expect(await systemSectionHelpers.readContainedBoundedFileAsync(tmpRoot, ['COM1'], 64, 'prefix')).toBeNull()
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('parseTestHealth returns 0 instead of Infinity for oversized badge digit strings', () => {
+        const huge = '9'.repeat(320)
+        const result = parseTestHealth(
+            `![Tests](https://img.shields.io/badge/Tests-${huge}_passed-green) ![E2E](https://img.shields.io/badge/E2E_Tests-${huge}_passed-green)`
+        )
+        expect(result).toEqual({ unitTests: 0, e2eTests: 0, coverage: 0 })
+    })
+
+    it('parseGitCommitLines floors fractional commitCount (0.5 -> 0, 1.5 -> 1)', () => {
+        const sample = 'abc12345\x1ffeat: one\x1f0.5\ndef67890\x1ffeat: two\x1f0.5'
+        expect(systemSectionHelpers.parseGitCommitLines(sample, 0.5).commits).toHaveLength(0)
+        expect(systemSectionHelpers.parseGitCommitLines(sample, 1.5).commits).toHaveLength(1)
     })
 })

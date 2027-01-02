@@ -73,12 +73,17 @@ export const NON_PRIMARY_ARRAY_KEYS: ReadonlySet<string> = new Set([
     'suggested_links',
     'audit_profile',
     'drifted_files',
+    'cross_project_bridges',
+    'cross_session_bridges',
+    'shared_tags',
 ])
 
 export interface ResultProxyMemo {
     primaryArr?: unknown[] | null
     projectsDictItems?: unknown[]
     dictItems?: unknown[]
+    derivedAliases?: Map<string, unknown>
+    boundMethods?: Map<PropertyKey, unknown>
 }
 
 export function getMemoProjectsDictItems(
@@ -254,16 +259,42 @@ function resolveEntryAndChangelogAliasProp(
     return { matched: false }
 }
 
+function getMemoDerivedAlias(
+    memo: ResultProxyMemo | undefined,
+    key: string,
+    compute: () => unknown
+): unknown {
+    if (memo === undefined) return compute()
+    memo.derivedAliases ??= new Map<string, unknown>()
+    if (memo.derivedAliases.has(key)) return memo.derivedAliases.get(key)
+    const value = compute()
+    memo.derivedAliases.set(key, value)
+    return value
+}
+
 function resolveCollectionAndGraphAliasProp(
     targetRecord: Record<string, unknown>,
     prop: string | symbol,
-    wrapResultFn: (val: unknown) => unknown
+    wrapResultFn: (val: unknown) => unknown,
+    memo?: ResultProxyMemo
 ): AliasMatch {
     if (prop === 'entryIds' && 'entries' in targetRecord && Array.isArray(targetRecord['entries'])) {
-        return { matched: true, value: wrapResultFn(targetRecord['entries'].filter(hasNumberId).map((e) => e.id)) }
+        const entriesArr: unknown[] = targetRecord['entries']
+        return {
+            matched: true,
+            value: getMemoDerivedAlias(memo, 'entryIds:entries', () =>
+                wrapResultFn(entriesArr.filter(hasNumberId).map((e) => e.id))
+            ),
+        }
     }
     if (prop === 'entryIds' && 'updated' in targetRecord && Array.isArray(targetRecord['updated'])) {
-        return { matched: true, value: wrapResultFn(targetRecord['updated'].filter(hasNumberId).map((e) => e.id)) }
+        const updatedArr: unknown[] = targetRecord['updated']
+        return {
+            matched: true,
+            value: getMemoDerivedAlias(memo, 'entryIds:updated', () =>
+                wrapResultFn(updatedArr.filter(hasNumberId).map((e) => e.id))
+            ),
+        }
     }
     if (prop === 'deletedIds' && 'deleted' in targetRecord && Array.isArray(targetRecord['deleted'])) {
         return { matched: true, value: wrapResultFn(targetRecord['deleted']) }
@@ -272,36 +303,48 @@ function resolveCollectionAndGraphAliasProp(
         return { matched: true, value: targetRecord['count'] }
     }
     if (prop === 'revisions' && 'history' in targetRecord && Array.isArray(targetRecord['history'])) {
-        const revisions = targetRecord['history'].filter(isObject).map(
-            (h) =>
-                new Proxy(!Object.isExtensible(h) ? { ...h } : h, {
-                    ...IMMUTABLE_PROXY_TRAPS,
-                    has(t: Record<string, unknown>, p: string | symbol): boolean {
-                        return p === 'revisionNumber' || p === 'contentSnapshot' || p in t
-                    },
-                    get(t: Record<string, unknown>, p: string | symbol): unknown {
-                        if (p === 'revisionNumber') return t['revisionId']
-                        if (p === 'contentSnapshot') return t['content']
-                        const val: unknown = Reflect.get(t, p)
-                        return val !== null && typeof val === 'object' ? wrapResultFn(val) : val
-                    },
-                })
-        )
-        return { matched: true, value: wrapResultFn(revisions) }
+        const historyArr: unknown[] = targetRecord['history']
+        return {
+            matched: true,
+            value: getMemoDerivedAlias(memo, 'revisions', () => {
+                const revisions = historyArr.filter(isObject).map(
+                    (h) =>
+                        new Proxy(!Object.isExtensible(h) ? { ...h } : h, {
+                            ...IMMUTABLE_PROXY_TRAPS,
+                            has(t: Record<string, unknown>, p: string | symbol): boolean {
+                                return p === 'revisionNumber' || p === 'contentSnapshot' || p in t
+                            },
+                            get(t: Record<string, unknown>, p: string | symbol): unknown {
+                                if (p === 'revisionNumber') return t['revisionId']
+                                if (p === 'contentSnapshot') return t['content']
+                                const val: unknown = Reflect.get(t, p)
+                                return val !== null && typeof val === 'object' ? wrapResultFn(val) : val
+                            },
+                        })
+                )
+                return wrapResultFn(revisions)
+            }),
+        }
     }
     if (prop === 'relationships' && 'edges' in targetRecord && Array.isArray(targetRecord['edges'])) {
-        const relationships = targetRecord['edges'].filter(isObject).map((edge) => ({
-            fromEntryId: edge['from'],
-            toEntryId: edge['to'],
-            sourceId: edge['from'],
-            targetId: edge['to'],
-            relationshipType: edge['type'],
-            relationType: edge['type'],
-            from: edge['from'],
-            to: edge['to'],
-            type: edge['type'],
-        }))
-        return { matched: true, value: wrapResultFn(relationships) }
+        const edgesArr: unknown[] = targetRecord['edges']
+        return {
+            matched: true,
+            value: getMemoDerivedAlias(memo, 'relationships', () => {
+                const relationships = edgesArr.filter(isObject).map((edge) => ({
+                    fromEntryId: edge['from'],
+                    toEntryId: edge['to'],
+                    sourceId: edge['from'],
+                    targetId: edge['to'],
+                    relationshipType: edge['type'],
+                    relationType: edge['type'],
+                    from: edge['from'],
+                    to: edge['to'],
+                    type: edge['type'],
+                }))
+                return wrapResultFn(relationships)
+            }),
+        }
     }
     return { matched: false }
 }
@@ -309,11 +352,12 @@ function resolveCollectionAndGraphAliasProp(
 export function resolveWrappedAliasProp(
     targetRecord: Record<string, unknown>,
     prop: string | symbol,
-    wrapResultFn: (val: unknown) => unknown
+    wrapResultFn: (val: unknown) => unknown,
+    memo?: ResultProxyMemo
 ): AliasMatch {
     const entryOrChangelog = resolveEntryAndChangelogAliasProp(targetRecord, prop, wrapResultFn)
     if (entryOrChangelog.matched) return entryOrChangelog
-    return resolveCollectionAndGraphAliasProp(targetRecord, prop, wrapResultFn)
+    return resolveCollectionAndGraphAliasProp(targetRecord, prop, wrapResultFn, memo)
 }
 
 const MAX_CONTEXT_FREEZE_DEPTH = 64
@@ -336,6 +380,7 @@ function deepFreezeContextValue(
     return deepFreezeContextRecord(value, seen, depth)
 }
 
+// [BOUNDARY] Host-injected __mj_* routing keys are stripped when cloning context so internal workspace/registry metadata cannot leak to sandboxed code.
 const INTERNAL_MJ_CONTEXT_KEYS = new Set([
     '__mj_workspace_id',
     '__mj_project_number',

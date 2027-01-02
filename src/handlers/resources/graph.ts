@@ -19,19 +19,80 @@ import {
     safeDecodeUriSegment,
     withResourceTokenMeta,
 } from './shared.js'
-import { markUntrustedContentInline } from '../../utils/security-utils.js'
+import {
+    fenceNonCanonicalRefOrKey,
+    markUntrustedContent,
+    markUntrustedContentInline,
+} from '../../utils/security-utils.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { logger } from '../../utils/logger.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { buildGraphNeighborhoodMarkdown } from './graph-neighborhood.js'
-import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
+import { fenceUntrustedInline, sanitizeDisplayIdentifier } from './fencing-helpers.js'
 import { hasInvalidRepoPathSegments, isForbiddenProjectKey } from '../../utils/write-scope.js'
+
+import type { JournalEntry } from '../../types/index.js'
+
+function fenceWorkflowActionEntry(
+    e: JournalEntry
+): Omit<JournalEntry, 'entryType' | 'significanceType' | 'validationStatus'> & {
+    entryType: string
+    significanceType: string | null
+    validationStatus?: string
+} {
+    return {
+        ...e,
+        entryType: fenceNonCanonicalRefOrKey(e.entryType),
+        ...(e.significanceType !== undefined && e.significanceType !== null
+            ? { significanceType: fenceNonCanonicalRefOrKey(e.significanceType) }
+            : {}),
+        ...(e.workspaceId !== undefined
+            ? { workspaceId: fenceNonCanonicalRefOrKey(e.workspaceId) }
+            : {}),
+        ...(e.validationStatus !== undefined && e.validationStatus !== null
+            ? { validationStatus: fenceNonCanonicalRefOrKey(e.validationStatus) }
+            : {}),
+        timestamp: fenceNonCanonicalRefOrKey(e.timestamp, true),
+        content: markUntrustedContent(e.content),
+        ...(Array.isArray(e.tags) ? { tags: e.tags.map((t) => fenceUntrustedInline(t)) } : {}),
+        ...(e.autoContext !== undefined && e.autoContext !== null
+            ? { autoContext: markUntrustedContent(e.autoContext) }
+            : {}),
+        ...(e.workflowName !== undefined && e.workflowName !== null
+            ? { workflowName: markUntrustedContentInline(e.workflowName) }
+            : {}),
+        ...(e.workflowStatus !== undefined && e.workflowStatus !== null
+            ? { workflowStatus: markUntrustedContentInline(e.workflowStatus) }
+            : {}),
+        ...(e.prStatus !== undefined && e.prStatus !== null
+            ? { prStatus: markUntrustedContentInline(e.prStatus) }
+            : {}),
+        ...(e.projectOwner !== undefined && e.projectOwner !== null
+            ? { projectOwner: markUntrustedContentInline(e.projectOwner) }
+            : {}),
+        ...(e.issueUrl !== undefined && e.issueUrl !== null
+            ? { issueUrl: markUntrustedContentInline(e.issueUrl) }
+            : {}),
+        ...(e.prUrl !== undefined && e.prUrl !== null
+            ? { prUrl: markUntrustedContentInline(e.prUrl) }
+            : {}),
+        ...(e.sessionId !== undefined && e.sessionId !== null
+            ? { sessionId: markUntrustedContentInline(e.sessionId) }
+            : {}),
+    }
+}
 
 /** memory://graph resources (static + dynamic repo template). */
 export function getGraphNeighborhoodResourceDefinitions(): InternalResourceDef[] {
     const handler = (uri: string, context: ResourceContext): ResourceResult => {
-        const match = /^memory:\/\/graph(?:\/(.+))?$/.exec(getBaseUri(uri))
-        const repo = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+        const match = /^memory:\/\/(?:journal\/)?graph(?:\/(.+))?$/.exec(getBaseUri(uri))
+        if (match === null) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                'Invalid repository name in memory://graph/{+repo}.'
+            )
+        }
+        const repo = match[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
         return { data: buildGraphNeighborhoodMarkdown(uri, context, repo) }
     }
     const base = {
@@ -65,12 +126,24 @@ const EMPTY_ACTIONS_QUERY_KEYS = new Set<string>()
 function parseRecentActionsTargetRepo(uri: string): string | undefined {
     parseAllowedResourceQuery(uri, EMPTY_ACTIONS_QUERY_KEYS, 'memory://actions/recent')
     const match = /^memory:\/\/actions\/recent(?:\/(.+))?$/.exec(getBaseUri(uri))
+    if (match === null) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Invalid repository name for memory://actions/recent/{+repo}.'
+        )
+    }
     const decodedActionRepo =
-        match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+        match[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
     if (decodedActionRepo !== undefined && decodedActionRepo.length > 255) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Repository name exceeds maximum length of 255 characters for memory://actions/recent/{+repo}.'
+        )
+    }
+    if (decodedActionRepo?.trim() === '*') {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Wildcard "*" is not supported for memory://actions/recent/{+repo}.'
         )
     }
     if (
@@ -86,9 +159,7 @@ function parseRecentActionsTargetRepo(uri: string): string | undefined {
     return rawTarget !== '' ? rawTarget : undefined
 }
 
-/**
- * Get graph resource definitions
- */
+// [BOUNDARY] Explicit `targetRepo` fails closed (`InvalidParams`/`InternalError`, rejecting >255 chars, `*`, forbidden keys); omitted `targetRepo` degrades to DB (`source: 'database'`).
 export function getGraphResourceDefinitions(): InternalResourceDef[] {
     return [
         {
@@ -113,7 +184,7 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
                             id: -1 * run.id,
                             entryType: 'tool_output',
                             content: `Workflow: ${markUntrustedContentInline(run.name)}\nStatus: ${markUntrustedContentInline(run.status)}\nConclusion: ${run.conclusion ? markUntrustedContentInline(run.conclusion) : 'pending'}\nBranch: ${markUntrustedContentInline(run.headBranch)}\nURL: ${markUntrustedContentInline(run.url)}`,
-                            timestamp: run.createdAt,
+                            timestamp: fenceNonCanonicalRefOrKey(run.createdAt, true),
                             isPersonal: false,
                             significanceType: null,
                             workflowRunId: run.id,
@@ -147,7 +218,11 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
                     })
                 }
 
-                const entries = context.db.getWorkflowActionEntries(10, resourceWorkspace(context))
+                const rawEntries = context.db.getWorkflowActionEntries(
+                    10,
+                    resourceWorkspace(context)
+                )
+                const entries = rawEntries.map(fenceWorkflowActionEntry)
                 const data = { entries, count: entries.length, source: 'database' }
                 return { data: withResourceTokenMeta(data) }
             },

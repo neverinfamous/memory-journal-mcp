@@ -1,6 +1,7 @@
 import { getGitHubIntegration } from '../github/github-integration/index.js'
 import type { ToolContext } from '../types/index.js'
 import { activeProjectRegistry, uniqueWorkspaceForProject } from './write-scope.js'
+import { isEffectiveNetworkTransport } from './workspace-resolver.js'
 
 /** Resolve normalized GitHub hostname (stripping protocol, credentials, paths, queries, and trailing slashes). */
 export function resolveGithubHost(rawEnv = process.env['GITHUB_HOST']): string {
@@ -45,8 +46,8 @@ async function resolveIssueUrlFromRepoPath(
  *
  * If `existingUrl` is already provided, returns it unchanged.
  * If `issueNumber` is provided, looks up the corresponding repository via
- * project registry mappings or falls back to the globally cached repo info
- * when the call does not target `'default'`, `'*'`, or a different workspace path.
+ * project registry mappings or (on stdio only, when both `projectNumber` and `workspaceId`
+ * are omitted) falls back to the globally cached repo info.
  *
  * @returns The resolved issue URL, or undefined if not resolvable
  */
@@ -83,7 +84,7 @@ export async function resolveIssueUrl(
     }
 
     // 2. Omitted project number and workspace may use the process repo cache (stdio only).
-    if (context.github && context.config?.runtime?.networkTransport !== true) {
+    if (context.github && !isEffectiveNetworkTransport(context.config?.runtime)) {
         const host = resolveGithubHost()
         const cachedRepo =
             context.github.getCachedRepoInfo() ?? (await context.github.getRepoInfo())

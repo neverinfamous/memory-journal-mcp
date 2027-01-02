@@ -11,6 +11,7 @@ import {
     workspacesForProject,
 } from '../../utils/write-scope.js'
 import { findCanonicalRegistryKey, resolveWorkspaceId } from '../../utils/workspace-resolver.js'
+import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import { updateEntryOptionsSchema } from '../schemas.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { CliExitError } from './db-core.js'
@@ -62,30 +63,52 @@ export function validateCliUpdateArgsAndTarget(
     }
 
     for (const wsCandidate of [options.workspaceId, options.workspace, options.workspace_id]) {
-        if (typeof wsCandidate === 'string' && wsCandidate.trim() === '') {
+        if (typeof wsCandidate !== 'string') continue
+        if (wsCandidate.trim() === '') {
             throw new ValidationError('Workspace cannot be blank.')
+        }
+        if (wsCandidate.trim() === '*') {
+            throw new ValidationError(
+                "workspace_id '*' cannot be used to update an entry. Pass a concrete workspace.",
+                { workspaceId: '*' }
+            )
+        }
+        if (isForbiddenProjectKey(wsCandidate)) {
+            throw new ValidationError('Invalid workspace identifier.')
         }
     }
     const rawWorkspaceOpt = options.workspaceId ?? options.workspace ?? options.workspace_id
-    if (rawWorkspaceOpt?.trim() === '*') {
+    for (const targetCandidate of [options.targetWorkspace, options.target_workspace]) {
+        if (typeof targetCandidate !== 'string') continue
+        const trimmedCandidate = targetCandidate.trim()
+        if (trimmedCandidate === '') {
+            throw new ValidationError('target_workspace cannot be blank.', {
+                targetWorkspace: targetCandidate,
+            })
+        }
+        if (trimmedCandidate === '*') {
+            throw new ValidationError(
+                "target_workspace '*' cannot be used to update an entry. Pass a concrete workspace.",
+                { targetWorkspace: '*' }
+            )
+        }
+        if (isForbiddenProjectKey(targetCandidate)) {
+            throw new ValidationError('Invalid target_workspace identifier.', {
+                targetWorkspace: targetCandidate,
+            })
+        }
+    }
+    if (
+        options.targetWorkspace !== undefined &&
+        options.target_workspace !== undefined &&
+        options.targetWorkspace.trim() !== options.target_workspace.trim()
+    ) {
         throw new ValidationError(
-            "workspace_id '*' cannot be used to update an entry. Pass a concrete workspace.",
-            { workspaceId: '*' }
+            'Conflicting CLI options for target_workspace: --target-workspace and target_workspace have different values. Provide only one or matching values.'
         )
     }
     const rawTargetWsOpt = options.targetWorkspace ?? options.target_workspace
     const trimmedTargetWs = rawTargetWsOpt?.trim()
-    if (trimmedTargetWs === '*') {
-        throw new ValidationError(
-            "target_workspace '*' cannot be used to update an entry. Pass a concrete workspace.",
-            { targetWorkspace: '*' }
-        )
-    }
-    if (rawTargetWsOpt !== undefined && (trimmedTargetWs === undefined || trimmedTargetWs === '')) {
-        throw new ValidationError('target_workspace cannot be blank.', {
-            targetWorkspace: rawTargetWsOpt,
-        })
-    }
 
     return { entryId, version, rawWorkspaceOpt, trimmedTargetWs }
 }
@@ -305,6 +328,7 @@ export function buildCliEntryUpdateObject(
             existingEntry?.workspaceId !== undefined &&
             !sameCliWorkspaceScope(existingEntry.workspaceId, targetWorkspace, registry)
         ) {
+            // [INVARIANT] Internal sentinel paired with targetWorkspaceId to bypass same-workspace guard after ownership check.
             updates.workspaceId = '*'
             updates.targetWorkspaceId = targetWorkspace
             if (payload.hasExplicitProject !== true) {

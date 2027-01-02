@@ -15,6 +15,7 @@ import { z } from 'zod'
 import { hasRawUriTraversalSegments } from '../audit/audit-line-parser.js'
 import { auditOperation } from '../audit/interceptor.js'
 import { InsufficientScopeError } from '../auth/errors.js'
+import { isEffectiveNetworkTransport } from '../utils/workspace-resolver.js'
 import { enforceAccessBoundary } from '../auth/validation.js'
 import {
     AuthorizationError,
@@ -23,7 +24,11 @@ import {
     ResourceNotFoundError,
     ValidationError,
 } from '../types/errors.js'
-import { formatHandlerError, formatZodError } from '../utils/error-helpers.js'
+import {
+    formatHandlerError,
+    formatZodError,
+    HOST_FILESYSTEM_PATH_RE,
+} from '../utils/error-helpers.js'
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
 import { getRequestContext, requestContextStorage } from '../utils/request-context.js'
 import {
@@ -34,16 +39,28 @@ import {
 import { getBaseUri } from '../handlers/resources/fencing-helpers.js'
 import type { ResourceDefinition, ResourceReadHandler } from './registration.js'
 
+function scrubResourceErrorMessage(message: string): string {
+    return sanitizeErrorForLogging(message).replace(HOST_FILESYSTEM_PATH_RE, '<sanitized_path>')
+}
+
 /**
- * Map domain/validation resource-read and subscription exceptions to scrubbed JSON-RPC ProtocolError codes.
+ * Rethrow a ProtocolError after scrubbing secrets/host paths and dropping any non-undefined `data` payload.
+ */
+export function rethrowScrubbedProtocolError(error: ProtocolError): never {
+    const scrubbed = scrubResourceErrorMessage(error.message)
+    // [BOUNDARY] Always drop error.data on rethrown ProtocolError so paths/secrets cannot leak via data.
+    if (scrubbed !== error.message || error.data !== undefined) {
+        throw new ProtocolError(error.code, scrubbed)
+    }
+    throw error
+}
+
+/**
+ * Map domain/validation resource-read and subscription exceptions to scrubbed JSON-RPC ProtocolError codes (rethrowing auth/config errors unwrapped).
  */
 export function mapResourceReadError(error: unknown): never {
     if (error instanceof ProtocolError) {
-        const scrubbed = sanitizeErrorForLogging(error.message)
-        if (scrubbed !== error.message) {
-            throw new ProtocolError(error.code, scrubbed)
-        }
-        throw error
+        rethrowScrubbedProtocolError(error)
     }
     if (
         error instanceof InsufficientScopeError ||
@@ -56,19 +73,19 @@ export function mapResourceReadError(error: unknown): never {
     if (error instanceof ResourceNotFoundError) {
         throw new ProtocolError(
             ProtocolErrorCode.ResourceNotFound,
-            sanitizeErrorForLogging(error.message)
+            scrubResourceErrorMessage(error.message)
         )
     }
     if (error instanceof ValidationError) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            sanitizeErrorForLogging(error.message)
+            scrubResourceErrorMessage(error.message)
         )
     }
     if (error instanceof z.ZodError) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            sanitizeErrorForLogging(formatZodError(error))
+            scrubResourceErrorMessage(formatZodError(error))
         )
     }
     throw new ProtocolError(ProtocolErrorCode.InternalError, formatHandlerError(error).error)
@@ -108,11 +125,12 @@ function isRequestHandlerMap(value: unknown): value is RequestHandlerMap {
     return true
 }
 
-function getServerRequestHandlers(server: McpServer): RequestHandlerMap | undefined {
+export function getServerRequestHandlers(server: McpServer): RequestHandlerMap | undefined {
     if (!('server' in server) || !isPlainRecord(server.server)) {
         return undefined
     }
     const rawServer: object = server.server
+    // [BOUNDARY] Relies on private MCP SDK `_requestHandlers`; upgrade changes silently skip query stripping if renamed.
     const handlers: unknown = Reflect.get(rawServer, '_requestHandlers')
     if (isRequestHandlerMap(handlers)) {
         return handlers
@@ -120,7 +138,7 @@ function getServerRequestHandlers(server: McpServer): RequestHandlerMap | undefi
     return undefined
 }
 
-function runWithResourceFenceNonce<T>(
+export function runWithFenceNonce<T>(
     fn: () => Promise<T>,
     isNetworkTransport = false
 ): Promise<T> {
@@ -151,7 +169,7 @@ export function createAuditedResourceCallback(
     runtime: ServerRuntime | undefined
 ): (matchedUri: URL) => ReturnType<ResourceReadHandler> {
     return async (matchedUri: URL) =>
-        runWithResourceFenceNonce(async () => {
+        runWithFenceNonce(async () => {
             if (!runtime) {
                 throw new ConfigurationError(
                     'ServerRuntime is logically required for secure resource execution.'
@@ -179,7 +197,7 @@ export function createAuditedResourceCallback(
                     runtime,
                 }
             )
-        }, runtime?.networkTransport === true)
+        }, isEffectiveNetworkTransport(runtime))
 }
 
 function recordUnrecordedResourceError(
@@ -211,16 +229,42 @@ async function executeResourceReadWithTelemetry(
         recorded: false,
         ...(parsedUri !== undefined ? { uri: parsedUri } : {}),
     }
-    return runWithResourceFenceNonce(() =>
+    return runWithFenceNonce(() =>
         pendingResourceReadStorage.run(requestState, async () => {
             try {
+                enforceAccessBoundary(rawUri, 'resource', undefined, runtime?.auditLogger)
                 return await originalHandler(request, extra)
             } catch (error) {
                 recordUnrecordedResourceError(runtime, rawUri, requestState)
                 mapResourceReadError(error)
             }
         })
-    , runtime?.networkTransport === true)
+    , isEffectiveNetworkTransport(runtime))
+}
+
+function rejectInvalidResourceUri(
+    request: unknown,
+    extra: unknown,
+    rawUri: string,
+    message: string,
+    runtime?: ServerRuntime
+): Promise<unknown> {
+    return executeResourceReadWithTelemetry(
+        async () =>
+            auditOperation(
+                runtime?.auditLogger ?? null,
+                'resource',
+                rawUri,
+                () => {
+                    throw new ProtocolError(ProtocolErrorCode.InvalidParams, message)
+                },
+                { resourceUri: rawUri, ...(runtime !== undefined ? { runtime } : {}) }
+            ),
+        request,
+        extra,
+        rawUri,
+        runtime
+    )
 }
 
 /**
@@ -237,40 +281,33 @@ export function attachResourceQueryHandler(server: McpServer, runtime?: ServerRu
     if (originalHandler === undefined) return
 
     wrappedResourceServers.add(rawServer)
-    requestHandlers.set('resources/read', (request: unknown, extra: unknown) => {
+    requestHandlers.set('resources/read', (request, extra) => {
         if (!isPlainRecord(request) || !isPlainRecord(request['params'])) {
+            enforceAccessBoundary('resources/read', 'protocol', undefined, runtime?.auditLogger)
             return originalHandler(request, extra)
         }
         const rawUri = request['params']['uri']
         if (typeof rawUri !== 'string') {
+            enforceAccessBoundary('resources/read', 'protocol', undefined, runtime?.auditLogger)
             return originalHandler(request, extra)
         }
-        if (Buffer.byteLength(rawUri, 'utf8') > 8_192) {
-            throw new ProtocolError(
-                ProtocolErrorCode.InvalidParams,
-                'Resource URI exceeds maximum allowed length (8192 bytes)'
+        if (rawUri.length * 3 > 8_192 && Buffer.byteLength(rawUri, 'utf8') > 8_192) {
+            return Promise.reject(
+                new ProtocolError(
+                    ProtocolErrorCode.InvalidParams,
+                    'Resource URI exceeds maximum allowed length (8192 bytes)'
+                )
             )
         }
         if (hasRawUriTraversalSegments(rawUri)) {
-            return executeResourceReadWithTelemetry(
-                async () => {
-                    enforceAccessBoundary(rawUri, 'resource', undefined, runtime?.auditLogger)
-                    return auditOperation(
-                        runtime?.auditLogger ?? null,
-                        'resource',
-                        rawUri,
-                        () => {
-                            throw new ProtocolError(
-                                ProtocolErrorCode.InvalidParams,
-                                'Invalid resource URI path segments'
-                            )
-                        },
-                        { resourceUri: rawUri, ...(runtime !== undefined ? { runtime } : {}) }
-                    )
-                },
+            return rejectInvalidResourceUri(request, extra, rawUri, 'Invalid resource URI path segments', runtime)
+        }
+        if (rawUri !== rawUri.trim()) {
+            return rejectInvalidResourceUri(
                 request,
                 extra,
                 rawUri,
+                'Resource URI must not contain leading or trailing whitespace',
                 runtime
             )
         }

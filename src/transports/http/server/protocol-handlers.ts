@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import type { Express } from 'express'
 import type { McpServerFactory } from '../../../server/mcp-server/index.js'
+import { logger } from '../../../utils/logger.js'
 import type { HttpTransportConfig } from '../types.js'
 import {
     createDeleteHandler,
@@ -46,8 +47,8 @@ export function registerMcpProtocolRoutes(
 
     // checkRateLimit is app middleware in http-transport.ts, installed before these routes.
     // Calling it again here would consume two tokens for every request.
-    /* codeql[js/missing-rate-limiting] */ app.get('/mcp', handleStatefulGet)
-    /* codeql[js/missing-rate-limiting] */ app.get('/sse', handleStatefulGet)
+    /* codeql[js/missing-rate-limiting] -- checkRateLimit app middleware in http-transport.ts runs before GET /mcp */ app.get('/mcp', handleStatefulGet)
+    /* codeql[js/missing-rate-limiting] -- checkRateLimit app middleware in http-transport.ts runs before GET /sse */ app.get('/sse', handleStatefulGet)
 
     const handlePost = createPostHandler(
         state,
@@ -56,9 +57,9 @@ export function registerMcpProtocolRoutes(
         statelessMcpHandler
     )
 
-    /* codeql[js/missing-rate-limiting] */ app.post('/mcp', handlePost)
-    /* codeql[js/missing-rate-limiting] */ app.post('/sse', handlePost)
-    /* codeql[js/missing-rate-limiting] */ app.post('/messages', handlePost)
+    /* codeql[js/missing-rate-limiting] -- checkRateLimit app middleware in http-transport.ts runs before POST /mcp */ app.post('/mcp', handlePost)
+    /* codeql[js/missing-rate-limiting] -- checkRateLimit app middleware in http-transport.ts runs before POST /sse */ app.post('/sse', handlePost)
+    /* codeql[js/missing-rate-limiting] -- checkRateLimit app middleware in http-transport.ts runs before POST /messages */ app.post('/messages', handlePost)
 
     const handleDelete = createDeleteHandler(state, verifySessionOwner)
     // codeql[js/missing-rate-limiting] -- per-IP checkRateLimit app middleware (http-transport.ts) covers DELETE /mcp unless enableRateLimit is false.
@@ -70,9 +71,17 @@ export function registerMcpProtocolRoutes(
         sseTransports.clear()
         state.sessionOwners.clear()
         state.sessionLastActivity.clear()
-        await Promise.allSettled([
+        const closeResults = await Promise.allSettled([
             closeStatelessHandler(),
             ...transportsToClose.map((transport) => transport.close()),
         ])
+        for (const result of closeResults) {
+            if (result.status === 'rejected') {
+                logger.error('Error closing HTTP protocol handler/transport', {
+                    module: 'HTTP',
+                    error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+                })
+            }
+        }
     }
 }

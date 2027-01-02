@@ -26,6 +26,7 @@ export function prePruneBackupName(now: Date): string {
     return `pre-prune-${now.toISOString().replace(/[:.]/g, '-')}`
 }
 
+// [INVARIANT] `backups` must be sorted newest-first (as returned by db.listBackups()) so .slice(keepCount) deletes oldest snapshots.
 export function prePruneBackupPathsToDelete(
     backups: { filename: string; path: string }[],
     keepCount = PRE_PRUNE_KEEP
@@ -50,8 +51,6 @@ async function rotatePrePruneBackups(db: IDatabaseAdapter): Promise<void> {
     )
 }
 
-// Types
-
 export interface AutoPruneOptions {
     /** Archive active entries older than this many days */
     archiveOlderThanDays: number
@@ -61,7 +60,7 @@ export interface AutoPruneOptions {
     hardDeleteOlderThanDays: number
     /** Importance score threshold — entries scoring below this are archived/pruned */
     importanceThreshold: number
-    /** If true, return candidates but do not soft-delete or create backups */
+    /** If true, log candidates and return counts without archiving, deleting, or creating backups */
     dryRun?: boolean | undefined
     /** Tags to exclude from auto-prune */
     excludeTags?: string[] | undefined
@@ -85,8 +84,6 @@ export interface AutoPruneResult {
     /** True when skipped fail-fast because another live auto-prune is already running on this adapter. */
     alreadyInProgress?: boolean
 }
-
-// Core
 
 async function createPrePruneSafetyBackup(db: IDatabaseAdapter): Promise<{ backupFile: string | null; aborted: boolean }> {
     try {
@@ -241,7 +238,7 @@ function probeLifecycleHasCandidates(db: IDatabaseAdapter, options: AutoPruneOpt
 /**
  * Run the auto-prune sweep against the database.
  *
- * Delegates the importance-based candidate selection and soft-delete to the
+ * Delegates the importance-based candidate selection and lifecycle transitions (archive, soft-delete, hard-delete) to the
  * adapter's `executeDataLifecycle()` method, which uses the same SQL CTE and
  * expression as `calculateImportance()`. This avoids per-entry round-trips
  * and keeps all raw SQL inside the adapter layer.

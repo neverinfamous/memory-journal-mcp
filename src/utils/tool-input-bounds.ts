@@ -13,7 +13,7 @@ export const DEFAULT_MAX_TOOL_INPUT_ELEMENTS = 25_000
 
 /**
  * Resolves the configured `maxToolInputElements` option into the value passed to `McpServer`.
- * - `undefined` -> `DEFAULT_MAX_TOOL_INPUT_ELEMENTS` (25,000)
+ * - `undefined`, `NaN`, or negative number -> `DEFAULT_MAX_TOOL_INPUT_ELEMENTS` (25,000)
  * - `0` or `Infinity` -> `Infinity` (disables the element limit check)
  * - positive number -> passed through as-is
  */
@@ -27,6 +27,7 @@ export function resolveEffectiveMaxToolInputElements(configured: number | undefi
 const POP_ANCESTOR = Symbol('popAncestor')
 const CANONICAL_INDEX_RE = /^(?:0|[1-9]\d{0,9})$/
 
+// [BOUNDARY] Cache intrinsic prototype descriptors at module load and pair with node:util/types brand checks to defeat spoofed getters.
 const mapSizeDesc = Object.getOwnPropertyDescriptor(Map.prototype, 'size')
 const setSizeDesc = Object.getOwnPropertyDescriptor(Set.prototype, 'size')
 const typedArrayProto: unknown = Object.getPrototypeOf(Uint8Array.prototype)
@@ -185,6 +186,7 @@ interface InputBoundsTraversalState {
     active: WeakSet<object> | undefined
 }
 
+// [INVARIANT] Fails closed on deeply nested inputs exceeding 64 levels.
 const MAX_TOOL_INPUT_DEPTH = 64
 
 function pushObjectChildren(
@@ -210,6 +212,7 @@ function visitNativeErrorNode(
 ): boolean {
     const msg: unknown = Reflect.get(cur, 'message')
     const stk: unknown = Reflect.get(cur, 'stack')
+    // [INVARIANT] Fail closed immediately on Error.message / Error.stack > 65_536 chars regardless of caller maxElements.
     const msgCost = typeof msg === 'string' && msg.length > 65_536 ? maxElements + 1 : 0
     const stkCost = typeof stk === 'string' && stk.length > 65_536 ? maxElements + 1 : 0
     state.count += 1 + msgCost + stkCost
@@ -351,8 +354,12 @@ export function canReuseInputBoundsMark(
  * TypedArray/ArrayBuffer/Map/Set/String/Array expando bounds) and aborts above `maxElements`.
  */
 export function exceedsMaxToolInputElements(value: unknown, maxElements: number): boolean {
-    if (!Number.isFinite(maxElements) || maxElements < 0) return false
-    if (value === null || typeof value !== 'object') return maxElements < 1
+    if (maxElements === Infinity) return false
+    const effectiveMax =
+        !Number.isFinite(maxElements) || maxElements < 0
+            ? DEFAULT_MAX_TOOL_INPUT_ELEMENTS
+            : maxElements
+    if (value === null || typeof value !== 'object') return effectiveMax < 1
     const stack: unknown[] = [value]
     const state: InputBoundsTraversalState = {
         count: 0,
@@ -370,11 +377,11 @@ export function exceedsMaxToolInputElements(value: unknown, maxElements: number)
         }
         if (cur === null || typeof cur !== 'object') {
             state.count++
-            if (state.count > maxElements) return true
+            if (state.count > effectiveMax) return true
             continue
         }
         if (state.active?.has(cur)) continue
-        if (visitInputContainerNode(cur, maxElements, state, stack)) {
+        if (visitInputContainerNode(cur, effectiveMax, state, stack)) {
             return true
         }
         if (cur === state.root && stack.length > 0 && state.active === undefined) {

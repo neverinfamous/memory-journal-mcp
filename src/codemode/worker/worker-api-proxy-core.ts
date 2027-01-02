@@ -8,6 +8,7 @@
  */
 
 import { createNullProtoRecord } from '../../utils/type-guards.js'
+import { toSnakeCaseKey } from '../../utils/snake-case-key.js'
 import { wrapResult } from '../worker-result-proxy.js'
 import { METHOD_ALIASES } from '../constants/method-aliases.js'
 import {
@@ -17,6 +18,7 @@ import {
     type CachedGroupMeta,
     getCanonicalHelpGroups,
     getOrBuildWorkerMethodsMeta,
+    formatAvailableMethodsPreview,
     wrapPromise,
     attachMethodIntrospection,
     createGetConfigInterceptor,
@@ -24,6 +26,7 @@ import {
     createReadResourceInterceptor,
 } from '../proxy-helpers.js'
 import {
+    FORBIDDEN_PROXY_KEYS,
     createSchemaProxy,
     createProjectsProxy,
     createTagsProxy,
@@ -93,9 +96,13 @@ function createUnknownGroupMethodFallback(
     resolvedKey: string
 ): (...args: unknown[]) => Promise<unknown> {
     const { group, methodNames, schemas, readonlyMode } = ctx
-    const available = methodNames.join(', ') || 'none'
+    const available = formatAvailableMethodsPreview(methodNames, group, key)
+    const fallbackSchema = resolveFallbackSchema(schemas, group, key, resolvedKey)
+    const hasSchemaCatalog = schemas !== undefined && Object.keys(schemas).length > 0
+    // [INTENT] Only claim readonly-blocked when the operation exists in the schema catalog (or no catalog was supplied);
+    // misspelled/non-existent methods (e.g. getGitHubIssues vs getGithubIssues) must report 'not found' with Available list.
     const reason =
-        readonlyMode === true
+        readonlyMode === true && (fallbackSchema !== undefined || !hasSchemaCatalog)
             ? `🛠️ AUTONOMOUS HEALING: Operation '${key}' is blocked in readonly mode. Read operations only.`
             : methodNames.length === 0
               ? `🛠️ AUTONOMOUS HEALING: Operation '${key}' is not available — this group has no methods (read-only mode?). Available: ${available}.`
@@ -117,7 +124,7 @@ function createUnknownGroupMethodFallback(
         fallbackFn,
         group,
         key,
-        () => resolveFallbackSchema(schemas, group, key, resolvedKey) ?? 'unknown',
+        () => fallbackSchema ?? 'unknown',
         reason
     )
     return fallbackFn
@@ -133,7 +140,7 @@ function resolveGroupNamespaceProperty(
     if (cached !== undefined || resolvedCache.has(key)) return cached
 
     const resolved = computeGroupNamespaceProperty(ctx, target, key)
-    if (resolved !== undefined) {
+    if (resolvedCache.size < 256) {
         resolvedCache.set(key, resolved)
     }
     return resolved
@@ -145,10 +152,11 @@ function computeGroupNamespaceProperty(
     key: string
 ): unknown {
     const { group, methods, methodToGroup, api, createMethodProxyFn } = ctx
+    if (FORBIDDEN_PROXY_KEYS.has(key)) return undefined
     if (key in target) return Reflect.get(target, key) as unknown
 
     if (/[A-Z]/.test(key)) {
-        const snakeKey = key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+        const snakeKey = toSnakeCaseKey(key)
         if (snakeKey in target) return Reflect.get(target, snakeKey) as unknown
     }
 
@@ -157,7 +165,7 @@ function computeGroupNamespaceProperty(
     const aliasTarget = aliases !== undefined && Object.hasOwn(aliases, key) ? aliases[key] : undefined
     if (aliasTarget !== undefined) {
         const canonicalCamel = aliasTarget
-        const canonicalSnake = canonicalCamel.replace(/[A-Z]/g, (l) => `_${l.toLowerCase()}`)
+        const canonicalSnake = toSnakeCaseKey(canonicalCamel)
         if (canonicalSnake in target) return Reflect.get(target, canonicalSnake) as unknown
         if (canonicalCamel in target) return Reflect.get(target, canonicalCamel) as unknown
         resolvedKey = canonicalCamel
@@ -178,14 +186,14 @@ function computeGroupNamespaceProperty(
                     success: false,
                     error: 'Maintenance call is not available',
                     code: 'VALIDATION_ERROR',
+                    category: 'validation',
+                    recoverable: false,
                 })
         }
     }
-    if (resolvedKey === 'then') return undefined
+    if (resolvedKey === 'then') return undefined // [INVARIANT] Prevent Promise/async-return thenable assimilation.
 
-    const snakeKey = /[A-Z]/.test(resolvedKey)
-        ? resolvedKey.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
-        : resolvedKey
+    const snakeKey = /[A-Z]/.test(resolvedKey) ? toSnakeCaseKey(resolvedKey) : resolvedKey
     if (group === 'team') {
         const teamMethods = methods['team'] ?? []
         const teamSnakeKey = snakeKey.startsWith('team_') ? snakeKey : `team_${snakeKey}`
@@ -195,7 +203,7 @@ function computeGroupNamespaceProperty(
         if (teamMethods.includes(snakeKey)) {
             return createMethodProxyFn('team', snakeKey, resolvedKey)
         }
-        return createUnknownGroupMethodFallback(ctx, key, resolvedKey)
+        return ctx.healingEnabled ? createUnknownGroupMethodFallback(ctx, key, resolvedKey) : undefined
     }
 
     const directGroup = methodToGroup.get(snakeKey)
@@ -210,7 +218,7 @@ function computeGroupNamespaceProperty(
         return createMethodProxyFn('_topLevel', snakeKey, resolvedKey)
     }
 
-    return createUnknownGroupMethodFallback(ctx, key, resolvedKey)
+    return ctx.healingEnabled ? createUnknownGroupMethodFallback(ctx, key, resolvedKey) : undefined
 }
 
 function createGroupHelpFn(group: string, frozenMethods: readonly string[]): () => Promise<unknown> {
@@ -231,7 +239,8 @@ function createGroupNamespaceProxy(ctx: GroupProxyContext, meta: CachedGroupMeta
     const resolvedCache = new Map<string, unknown>()
     const helpFn = createGroupHelpFn(group, frozenMethods)
 
-    const groupCallable = function (): void {
+    // [INVARIANT] Arrow target omits non-configurable own `prototype` so `has`/`ownKeys`/`getOwnPropertyDescriptor` can block `FORBIDDEN_PROXY_KEYS`.
+    const groupCallable = (): void => {
         /* callable namespace target */
     }
     Object.defineProperty(groupCallable, 'help', { value: helpFn, enumerable: false, configurable: true, writable: true })
@@ -243,6 +252,7 @@ function createGroupNamespaceProxy(ctx: GroupProxyContext, meta: CachedGroupMeta
     })
 
     const resolveGroupMember = (target: object, prop: string): unknown => {
+        if (FORBIDDEN_PROXY_KEYS.has(prop)) return undefined
         if (resolvedCache.has(prop)) return resolvedCache.get(prop)
         if (methodSet.has(prop)) {
             const fn = createMethodProxyFn(group, prop)
@@ -255,8 +265,11 @@ function createGroupNamespaceProxy(ctx: GroupProxyContext, meta: CachedGroupMeta
     return new Proxy(groupCallable, {
         ownKeys: () => ownKeyList,
         has: (target, prop): boolean =>
-            typeof prop === 'string' && (methodSet.has(prop) || prop in target),
+            typeof prop === 'string' && !FORBIDDEN_PROXY_KEYS.has(prop) && (methodSet.has(prop) || prop in target),
         getOwnPropertyDescriptor(target, prop): PropertyDescriptor | undefined {
+            if (typeof prop === 'string' && FORBIDDEN_PROXY_KEYS.has(prop)) {
+                return undefined
+            }
             const targetDesc = Reflect.getOwnPropertyDescriptor(target, prop)
             if (targetDesc !== undefined && !targetDesc.configurable) {
                 return targetDesc
@@ -272,18 +285,15 @@ function createGroupNamespaceProxy(ctx: GroupProxyContext, meta: CachedGroupMeta
             return targetDesc
         },
         apply(_target, _thisArg, _args: unknown[]): Promise<unknown> {
-            return wrapPromise(
-                Promise.resolve(
-                    wrapResult({
-                        success: false,
-                        error: `Group '${group}' is a tool namespace, not a function. Available methods in '${group}': ${frozenMethods.join(', ')}.`,
-                        code: 'VALIDATION_ERROR',
-                        category: 'validation',
-                        recoverable: true,
-                    })
-                ),
-                group
-            )
+            const errPayload = {
+                success: false,
+                error: `Group '${group}' is a tool namespace, not a function. Available methods in '${group}': ${formatAvailableMethodsPreview(frozenMethods, group)}.`,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: true,
+            }
+            if (!ctx.healingEnabled) return Promise.resolve(errPayload)
+            return wrapPromise(Promise.resolve(wrapResult(errPayload)), group)
         },
         get(target: object, prop: string | symbol): unknown {
             if (prop === LAZY_GROUP_METHOD_NAMES) return frozenMethods
@@ -336,7 +346,7 @@ function formatRpcExecutionError(err: unknown): Record<string, unknown> {
         success: false,
         error: err instanceof Error ? err.message : String(err),
         code: isValidation ? 'VALIDATION_ERROR' : 'EXECUTION_ERROR',
-        category: isValidation ? 'validation' : 'execution',
+        category: isValidation ? 'validation' : 'internal',
         recoverable: true,
     }
 }
@@ -376,6 +386,7 @@ function createVirtualPropResolver(
         }
         if (prop === 'context' || prop === 'getContext' || prop === 'get_context') {
             if (!healingEnabled) {
+                if (prop !== 'context') return undefined
                 const c = createContextProxy(contextObj, isAlreadyDeepFrozen, false)
                 cache.set('context', c)
                 return c
@@ -427,7 +438,10 @@ export function buildWorkerApiProxyCore(
         rpcCall(group, method, args).catch(formatRpcExecutionError)
     const invokeRpc = (g: string, m: string, args: unknown[]): Promise<unknown> => {
         try {
-            if (!healingEnabled || interceptRpcArgs === undefined) {
+            if (!healingEnabled) {
+                return safeRpcCall(g, m, args)
+            }
+            if (interceptRpcArgs === undefined) {
                 return wrapPromise(safeRpcCall(g, m, args).then(wrapResult), m)
             }
             const canonicalMethod = METHOD_ALIASES[g]?.[m] ?? m
@@ -437,7 +451,10 @@ export function buildWorkerApiProxyCore(
             }
             return wrapPromise(safeRpcCall(g, m, intercept.args).then(wrapResult), m)
         } catch (err: unknown) {
-            return wrapPromise(Promise.resolve(wrapResult(formatRpcExecutionError(err))), m)
+            const formatted = formatRpcExecutionError(err)
+            return healingEnabled
+                ? wrapPromise(Promise.resolve(wrapResult(formatted)), m)
+                : Promise.resolve(formatted)
         }
     }
     const createMethodProxyFn = createMethodProxyFactory(schemas, invokeRpc)

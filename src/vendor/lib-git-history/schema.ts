@@ -1,19 +1,34 @@
 // @ts-nocheck
 import { z } from 'zod';
-import { MAX_ARRAY_LENGTH, MAX_PARSED_FILES } from './constants.js';
+import { MAX_ARRAY_LENGTH, MAX_PARSED_FILES, MAX_RECORD_KEYS, MAX_RECORD_KEY_LEN } from './constants.js';
 import { copySafePlainValue, hasControlChar } from './security-utils.js';
 
 export const commitSizeSchema = z.enum(['XS', 'S', 'M', 'L', 'XL']);
 
-const safeRecordKeySchema = z.string().max(256).refine(
+const safeRecordKeySchema = z.string().max(MAX_RECORD_KEY_LEN).refine(
   (k) => k !== '__proto__' && k !== 'constructor' && k !== 'prototype',
   { message: 'Unsafe prototype property key' },
 );
+// [BOUNDARY]: Pre-check prototype, own __proto__, and MAX_RECORD_KEYS before .pipe(z.record(...)) to prevent prototype pollution and key-flood DoS.
 const noProtoRecord = <V extends z.ZodTypeAny>(valSchema: V): z.ZodType<Record<string, z.infer<V>>> =>
-  z.unknown().refine(
-    (v) => typeof v === 'object' && v !== null && !Array.isArray(v) && !Object.hasOwn(v, '__proto__'),
-    { message: 'Unsafe __proto__ property key' },
-  ).pipe(z.record(safeRecordKeySchema, valSchema));
+  z.unknown().superRefine((v, ctx) => {
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) {
+      ctx.addIssue({ code: 'custom', message: 'Expected object' });
+      return;
+    }
+    const proto: unknown = Object.getPrototypeOf(v);
+    if (proto !== null && proto !== Object.prototype) {
+      ctx.addIssue({ code: 'custom', message: 'Expected object' });
+      return;
+    }
+    if (Object.hasOwn(v, '__proto__')) {
+      ctx.addIssue({ code: 'custom', message: 'Unsafe __proto__ property key' });
+      return;
+    }
+    if (Object.getOwnPropertyNames(v).length > MAX_RECORD_KEYS) {
+      ctx.addIssue({ code: 'custom', message: 'Record exceeds key limit' });
+    }
+  }).pipe(z.record(safeRecordKeySchema, valSchema));
 
 export const fileStatusSchema = z.object({
   status: z.string().min(1),
@@ -26,6 +41,7 @@ export const fileStatusSchema = z.object({
   language: z.string().optional(),
 }).strict();
 
+// [INVARIANT]: Keep field changes in lockstep with parser-batch.ts (collectCommitEntryIssues), cache.ts / cache-hydrate.ts (projections/hydration/CACHE_SCHEMA_VERSION), and security-sqlite.ts (CREATE_COMMITS_TABLE_SQL).
 export const entrySchema = z.object({
   commit: z.string().min(1),
   parents: z.array(z.string()).max(MAX_ARRAY_LENGTH).optional(),
@@ -71,7 +87,7 @@ export const entrySchema = z.object({
   coAuthors: z.array(z.string()).max(MAX_ARRAY_LENGTH).optional(),
   reviewers: z.array(z.string()).max(MAX_ARRAY_LENGTH).optional(),
   associatedIssues: z.array(z.object({
-    issue: z.string(),
+    issue: z.string().min(1),
     action: z.string().nullable()
   }).strict()).max(MAX_ARRAY_LENGTH).optional(),
   slackId: z.string().optional(),
@@ -154,6 +170,28 @@ export const cliArgsSchema = z.object({
   uncommitted: z.boolean().optional(),
   cwd: nonBlankStringSchema,
   cwds: z.array(nonBlankRequiredStringSchema).max(64).optional(),
-}).strict();
+}).strict().superRefine((data, ctx) => {
+  if (data.cwds && data.cwds.length > 1 && !data.uncommitted) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['cwds'],
+      message: 'Multiple --cwd flags are only supported with --uncommitted.',
+    });
+  }
+  if (data['files-only'] && !data.uncommitted) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['files-only'],
+      message: '--files-only is only supported with --uncommitted.',
+    });
+  }
+  if (data.search && data.grep) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['search'],
+      message: 'Cannot combine --search and --grep; use one or the other.',
+    });
+  }
+});
 
 export type CliArgs = z.infer<typeof cliArgsSchema>;

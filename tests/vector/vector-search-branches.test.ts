@@ -60,7 +60,7 @@ describe('VectorSearchManager — branch coverage', () => {
             Object.assign(manager, { initialized: true })
         })
 
-        await expect(manager.addEntry({ id: 1, content: 'test' } as any)).rejects.toThrow('Vector search not initialized properly. Cannot rebuild index.')
+        await expect(manager.addEntry({ id: 1, content: 'test' } as any)).rejects.toThrow('Vector search not initialized properly. Cannot generate embedding.')
         expect(initSpy).toHaveBeenCalled()
     })
 
@@ -71,7 +71,7 @@ describe('VectorSearchManager — branch coverage', () => {
             Object.assign(manager, { initialized: true })
         })
 
-        await expect(manager.search('query')).rejects.toThrow('Vector search not initialized properly. Cannot rebuild index.')
+        await expect(manager.search('query')).rejects.toThrow('Vector search not initialized properly. Cannot generate embedding.')
         expect(initSpy).toHaveBeenCalled()
     })
 })

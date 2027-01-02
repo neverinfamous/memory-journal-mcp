@@ -1,7 +1,7 @@
 import type { ToolContext } from '../../../types/index.js'
 import {
     findCanonicalRegistryKey,
-    isNetworkTransportRuntime,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     resolveProjectContext,
     type loadProjectRegistryFromConfig,
@@ -131,6 +131,7 @@ function resolveCandidateScope(
     return { candidateWs, candidateProj }
 }
 
+// [BOUNDARY] Canonicalizes foreign-owner `owner/repo` slugs, rejects explicit `'default'` without a positive `project_number`, and omits `entryProjectNumber` in `pairCallerWorkspace` when `callerWorkspace` lacks `inputProjectNumber`.
 export function resolveIssueEntryScope(
     context: ToolContext,
     resolvedRepo: string | undefined,
@@ -165,7 +166,7 @@ export function resolveIssueEntryScope(
         }
     }
 
-    const isNetwork = isNetworkTransportRuntime(context.config?.runtime)
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     const registry = resolveEffectiveProjectRegistry(
         context.config?.projectRegistry,
         context.config?.runtime,

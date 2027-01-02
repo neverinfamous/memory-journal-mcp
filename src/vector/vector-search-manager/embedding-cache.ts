@@ -52,13 +52,19 @@ export async function getOrComputeCachedEmbedding(
     }
 
     const promise = computeRaw().then((vec) => {
-        setSharedCachedEmbedding(cacheKey, vec)
+        // [INVARIANT] Identity check prevents computations started before clearSharedEmbeddingCache() from repopulating or deleting newer entries.
+        if (INFLIGHT_EMBEDDINGS.get(cacheKey) === promise) {
+            setSharedCachedEmbedding(cacheKey, vec)
+        }
         return vec
     })
     INFLIGHT_EMBEDDINGS.set(cacheKey, promise)
     try {
         return (await promise).slice()
     } finally {
-        INFLIGHT_EMBEDDINGS.delete(cacheKey)
+        // [INVARIANT] Identity check prevents computations started before clearSharedEmbeddingCache() from repopulating or deleting newer entries.
+        if (INFLIGHT_EMBEDDINGS.get(cacheKey) === promise) {
+            INFLIGHT_EMBEDDINGS.delete(cacheKey)
+        }
     }
 }

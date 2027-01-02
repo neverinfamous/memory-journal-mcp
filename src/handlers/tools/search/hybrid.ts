@@ -4,7 +4,7 @@
  * Combines FTS5 (keyword) and semantic (vector) search results
  * using Reciprocal Rank Fusion for optimal relevance ranking.
  *
- * RRF formula: score(d) = Σ 1 / (k + rank_i(d))
+ * RRF formula: score(d) = Σ weight_i / (k + rank_i(d))
  * where k=60 is a tuning constant (standard in literature).
  */
 
@@ -29,7 +29,6 @@ import { logger } from '../../../utils/logger.js'
 /** RRF tuning constant (standard value from Cormack et al. 2009) */
 const RRF_K = 60
 
-/** Over-fetch multiplier for each source before fusion */
 const OVERFETCH_MULTIPLIER = 2
 
 export interface RRFResult {
@@ -176,7 +175,7 @@ function hydrateQualifiedStoreCandidates(
     })
     const fetchedMap =
         missingIds.length > 0
-            ? store.getEntriesByIds(missingIds, options.workspaceId ?? 'default')
+            ? store.getEntriesByIds(missingIds, options.workspaceId)
             : new Map<number, JournalEntry>()
 
     const hydratedById = new Map<number, JournalEntry>()
@@ -291,6 +290,10 @@ function compareHybridCandidates(
     const tsA = a.timestamp ?? ''
     const tsB = b.timestamp ?? ''
     if (tsB !== tsA) return tsB > tsA ? 1 : -1
+    const aNum = typeof rawA === 'number' ? rawA : Number(aIdStr)
+    const bNum = typeof rawB === 'number' ? rawB : Number(bIdStr)
+    if (Number.isFinite(aNum) && Number.isFinite(bNum) && bNum !== aNum) return bNum - aNum
+    if (a.source !== b.source) return a.source === 'personal' ? -1 : 1
     return 0
 }
 
@@ -373,6 +376,7 @@ function fuseHybridStoreResults(
 } {
     const ftsWeight = options.ftsWeight ?? 1.0
     const semanticWeight = options.semanticWeight ?? 1.0
+    // [INTENT] Halve FTS RRF weight on degraded OR-fallback (`fts_relaxed`) relative to exact FTS/semantic matches.
     const personalFtsWeight =
         personalStoreRes.ftsResults.matchStrategy === 'fts_relaxed' ? ftsWeight * 0.5 : ftsWeight
     const teamFtsWeight =

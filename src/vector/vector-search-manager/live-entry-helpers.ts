@@ -9,7 +9,7 @@ import { invokeSingleEmbeddingPipeline } from './model-cache.js'
 
 export const DISPOSED_MANAGER_ERROR = 'VectorSearchManager has been disposed'
 
-/** Flush queued entry deletions that occurred while a vector rebuild was running. */
+/** Flush queued entry deletions that occurred while mutations or a vector rebuild were running. */
 export function flushPendingVectorRemovals(
     dbAdapter: IDatabaseAdapter,
     pendingRemovedIds: Set<number>
@@ -62,7 +62,7 @@ export function isEntryLiveForVectorUpsert(
 
 /**
  * Filter a batch of computed vectors against concurrent tombstones and live SQLite rows
- * using PK-only `getActiveEntryIds` when available (falling back to `getEntriesByIds`/`getEntryById`).
+ * [BOUNDARY] The final unfiltered `return remaining` fallback exists solely for minimal mock adapters lacking live-entry lookup methods.
  */
 export function filterLiveVectorsForUpsert(
     dbAdapter: IDatabaseAdapter,
@@ -106,7 +106,7 @@ export async function generateValidatedSingleEmbedding(opts: {
     if (opts.isDisposed()) throw new Error(DISPOSED_MANAGER_ERROR)
     const dims = opts.getDimensions()
     if (dims === null || dims <= 0) {
-        throw new Error('Vector search not initialized properly. Cannot rebuild index.')
+        throw new Error('Vector search not initialized properly. Cannot generate embedding.')
     }
     const hasCustom =
         typeof opts.hasCustomGenerator === 'function'

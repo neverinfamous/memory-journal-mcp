@@ -19,8 +19,11 @@ import * as path from 'node:path'
 import { getAuthContext } from '../auth/auth-context.js'
 import { hasScope, SCOPES } from '../auth/scopes.js'
 import { getGrantedAuthScopes } from '../auth/validation.js'
+import { getRequestContext } from '../utils/request-context.js'
+import { HOST_FILESYSTEM_PATH_RE } from '../utils/error-helpers.js'
 import { redactHomePaths } from '../handlers/resources/core/briefing/preview-helpers.js'
 import { sanitizeDisplayIdentifier } from '../handlers/resources/fencing-helpers.js'
+import { stripAnsiAndControlChars } from '../utils/sanitize-value-helpers.js'
 import {
     parseAllowedResourceQuery,
     type InternalResourceDef,
@@ -29,13 +32,15 @@ import {
 } from '../handlers/resources/shared.js'
 import { ICON_ADMIN } from '../constants/icons.js'
 import { ASSISTANT_FOCUSED, withCacheHints } from '../utils/resource-annotations.js'
-import { SENSITIVE_KEY_RE, sanitizeErrorForLogging } from '../utils/security-utils.js'
+import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
-import { isCrossRealmDate, isCrossRealmError, tryResolveToJson } from '../utils/sanitize-value-helpers.js'
+import { isEffectiveNetworkTransport } from '../utils/workspace-resolver.js'
 import { sliceUntrustedInline } from '../handlers/resources/uri-and-fencing.js'
 import { ValidationError } from '../types/errors.js'
 import type { AuditLogger } from './audit-logger.js'
 import type { AuditEntry } from './types.js'
+import { scrubAuditNode, type AuditNodeScrubOptions } from './audit-arg-scrubber.js'
+import { sanitizeSandboxAuditMetrics } from '../observability/sandbox-metrics.js'
 import {
     applyActiveSessionScopeFallback,
     compileAuditSearchFilters,
@@ -44,6 +49,7 @@ import {
 } from './audit-query-helpers.js'
 
 const ALLOWED_AUDIT_QUERY_KEYS = new Set(['workspace_id', 'project_number'])
+const SIMPLE_AUDIT_SCOPE_RE = /^[a-z]*$/
 
 export function validateAuditResourceQueryParams(uri: string): ReturnType<typeof extractAuditScopeFromUriDetails> {
     parseAllowedResourceQuery(uri, ALLOWED_AUDIT_QUERY_KEYS, 'memory://audit')
@@ -61,10 +67,11 @@ export function validateAuditResourceQueryParams(uri: string): ReturnType<typeof
     return details
 }
 
+// [BOUNDARY] project_number=0 skips throwing in validateAuditResourceQueryParams, suppresses active-session fallback via explicitInvalidProject, and is restored as 0 in the returned scope filter.
 function parseAuditResourceQueryScope(uri: string, runtime?: object | null): { workspaceId?: string; projectNumber?: number } {
     const details = validateAuditResourceQueryParams(uri)
     const scopeFilter = applyActiveSessionScopeFallback(
-        details.scope, undefined, details.explicitWildcardWorkspace, runtime, details.explicitInvalidProject
+        details.scope, getRequestContext(), details.explicitWildcardWorkspace, runtime, details.explicitInvalidProject
     )
     const proj = details.explicitZeroProject === true ? 0 : scopeFilter.projectNumber
     return {
@@ -124,7 +131,7 @@ const MAX_AUDIT_EGRESS_SCOPES = 32
 const scrubAuditText = (raw: string): string =>
     sanitizeErrorForLogging(
         raw.length > MAX_AUDIT_EGRESS_RAW_CHARS ? raw.slice(0, MAX_AUDIT_EGRESS_RAW_CHARS) : raw
-    )
+    ).replace(HOST_FILESYSTEM_PATH_RE, '<sanitized_path>')
 
 function fenceNonCanonicalAuditId(value: unknown): string {
     if (typeof value !== 'string') return ''
@@ -138,133 +145,20 @@ const MAX_AUDIT_EGRESS_ARRAY_ITEMS = 50
 const MAX_AUDIT_EGRESS_OBJECT_KEYS = 50
 const MAX_AUDIT_EGRESS_TOTAL_NODES = 250
 
-function sanitizeAuditMapNode(
-    value: Map<unknown, unknown>,
-    depth: number,
-    seen: WeakSet<object>,
-    budget: { count: number }
-): Record<string, unknown> {
-    const out = createNullProtoRecord()
-    let count = 0
-    for (const [mk, mv] of value.entries()) {
-        if (count++ >= MAX_AUDIT_EGRESS_OBJECT_KEYS || budget.count >= MAX_AUDIT_EGRESS_TOTAL_NODES) {
-            out['_truncatedKeys'] = Math.max(0, value.size - (count - 1))
-            break
-        }
-        const rawKey = String(mk)
-        if (rawKey === 'toJSON' || typeof mv === 'function') continue
-        const safeKey = fenceNonCanonicalAuditId(rawKey)
-        out[safeKey] =
-            SENSITIVE_KEY_RE.test(rawKey) || (safeKey !== rawKey && SENSITIVE_KEY_RE.test(safeKey))
-                ? '[REDACTED]'
-                : sanitizeAuditArgNode(mv, depth + 1, seen, budget)
-    }
-    return out
-}
-
-function sanitizeAuditSetNode(
-    value: Set<unknown>,
-    depth: number,
-    seen: WeakSet<object>,
-    budget: { count: number }
-): unknown[] {
-    const out: unknown[] = []
-    let count = 0
-    for (const item of value.values()) {
-        if (count >= MAX_AUDIT_EGRESS_ARRAY_ITEMS) break
-        out.push(sanitizeAuditArgNode(item, depth + 1, seen, budget))
-        count++
-    }
-    if (value.size > MAX_AUDIT_EGRESS_ARRAY_ITEMS) {
-        out.push(`...[+${String(value.size - MAX_AUDIT_EGRESS_ARRAY_ITEMS)} more]`)
-    }
-    return out
-}
-
-function sanitizeAuditArgNode(
-    value: unknown,
-    depth: number,
-    seen: WeakSet<object>,
-    budget: { count: number }
-): unknown {
-    if (typeof value === 'string') {
-        return sliceUntrustedInline(scrubAuditText(value), 2048, '...')
-    }
-    if (typeof value === 'function') return '[Function]'
-    if (typeof value === 'bigint') return value.toString()
-    if (value === null || typeof value !== 'object') return value
-    if (seen.has(value)) return '[Circular]'
-    if (depth >= 6 || budget.count >= MAX_AUDIT_EGRESS_TOTAL_NODES) return '[Truncated]'
-    budget.count++
-
-    if (ArrayBuffer.isView(value)) return `[Binary: ${String(value.byteLength)} bytes]`
-    if (isCrossRealmDate(value)) {
-        return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
-    }
-    if (value instanceof URL) {
-        return sliceUntrustedInline(scrubAuditText(value.href), 2048, '...')
-    }
-    if (isCrossRealmError(value)) {
-        return sliceUntrustedInline(scrubAuditText(`${value.name}: ${value.message}`), 2048, '...')
-    }
-
-    seen.add(value)
-    try {
-        if (value instanceof Set) {
-            return sanitizeAuditSetNode(value, depth, seen, budget)
-        }
-        if (value instanceof Map) {
-            return sanitizeAuditMapNode(value, depth, seen, budget)
-        }
-        if (Array.isArray(value)) {
-            const limit = Math.min(value.length, MAX_AUDIT_EGRESS_ARRAY_ITEMS)
-            const out: unknown[] = []
-            for (let i = 0; i < limit; i++) {
-                out.push(sanitizeAuditArgNode(value[i], depth + 1, seen, budget))
-            }
-            if (value.length > MAX_AUDIT_EGRESS_ARRAY_ITEMS) {
-                out.push(`...[+${String(value.length - MAX_AUDIT_EGRESS_ARRAY_ITEMS)} more]`)
-            }
-            return out
-        }
-        const jsonRes = tryResolveToJson(value)
-        if (jsonRes.resolved) {
-            return sanitizeAuditArgNode(jsonRes.value, depth + 1, seen, budget)
-        }
-        const out = createNullProtoRecord()
-        if (isRecord(value)) {
-            let processed = 0
-            let totalOwnKeys = 0
-            for (const k in value) {
-                if (!Object.hasOwn(value, k)) continue
-                totalOwnKeys++
-                if (processed >= MAX_AUDIT_EGRESS_OBJECT_KEYS) continue
-                processed++
-                const v = value[k]
-                if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') {
-                    continue
-                }
-                const safeKey = fenceNonCanonicalAuditId(k)
-                out[safeKey] =
-                    SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
-                        ? '[REDACTED]'
-                        : sanitizeAuditArgNode(v, depth + 1, seen, budget)
-            }
-            if (totalOwnKeys > MAX_AUDIT_EGRESS_OBJECT_KEYS) {
-                out['_truncatedKeys'] = totalOwnKeys - MAX_AUDIT_EGRESS_OBJECT_KEYS
-            }
-        }
-        return out
-    } finally {
-        seen.delete(value)
-    }
+const EGRESS_SCRUB_OPTIONS: AuditNodeScrubOptions = {
+    formatString: (value) => sliceUntrustedInline(scrubAuditText(value), 2048, '...'),
+    formatKey: fenceNonCanonicalAuditId,
+    maxArrayItems: MAX_AUDIT_EGRESS_ARRAY_ITEMS,
+    maxObjectKeys: MAX_AUDIT_EGRESS_OBJECT_KEYS,
+    maxTotalNodes: MAX_AUDIT_EGRESS_TOTAL_NODES,
+    maxDepth: 6,
 }
 
 /** Fence untrusted non-canonical audit fields and scrub secret tokens before MCP egress. */
 export function sanitizeAuditEntryForEgress(e: AuditEntry): AuditEntry {
     let cleanArgs: Record<string, unknown> | undefined
     if (isRecord(e.args)) {
-        const sanitized = sanitizeAuditArgNode(e.args, 0, new WeakSet(), { count: 0 })
+        const sanitized = scrubAuditNode(e.args, 0, new WeakSet(), { count: 0 }, EGRESS_SCRUB_OPTIONS)
         if (isRecord(sanitized)) {
             cleanArgs = sanitized
         } else {
@@ -315,6 +209,9 @@ export function sanitizeAuditEntryForEgress(e: AuditEntry): AuditEntry {
     if (typeof e.error === 'string') {
         base.error = sliceUntrustedInline(scrubAuditText(e.error), 2048, '...')
     }
+    const safeSandbox = sanitizeSandboxAuditMetrics(e.sandboxMetrics)
+    if (safeSandbox !== undefined) base.sandboxMetrics = safeSandbox
+    if (e.useTestDb === true) base.useTestDb = true
     if (cleanArgs !== undefined) base.args = cleanArgs
     return base
 }
@@ -324,7 +221,7 @@ function formatAuditEntryYaml(e: AuditEntry, preSanitized = false): string {
     const tsOut = ISO_AUDIT_TS_RE.test(safe.timestamp)
         ? safe.timestamp
         : JSON.stringify(safe.timestamp)
-    const scopeOut = /^[a-z]*$/.test(safe.scope) ? safe.scope : JSON.stringify(safe.scope)
+    const scopeOut = SIMPLE_AUDIT_SCOPE_RE.test(safe.scope) ? safe.scope : JSON.stringify(safe.scope)
     const parts: string[] = [
         `- timestamp: ${tsOut}`,
         `  tool: ${JSON.stringify(safe.tool)}`,
@@ -336,11 +233,19 @@ function formatAuditEntryYaml(e: AuditEntry, preSanitized = false): string {
     if (safe.error) {
         parts.push(`  error: ${JSON.stringify(safe.error)}`)
     }
+    if (safe.sandboxMetrics !== undefined) {
+        const sm = safe.sandboxMetrics
+        const flags = `${sm.timedOut === true ? ' timed_out=true' : ''}${sm.workerRestarted === true ? ' restarted=true' : ''}`
+        parts.push(`  sandbox_metrics: wall=${String(sm.wallTimeMs)}ms cpu=${String(sm.cpuTimeMs)}ms mem=${String(sm.memoryUsedMb)}MB rpc=${String(sm.rpcCalls ?? 0)}${flags}`)
+    }
     if (safe.workspaceId !== undefined) {
         parts.push(`  workspace_id: ${JSON.stringify(safe.workspaceId)}`)
     }
     if (safe.projectNumber !== undefined) {
         parts.push(`  project_number: ${String(safe.projectNumber)}`)
+    }
+    if (safe.useTestDb === true) {
+        parts.push('  use_test_db: true')
     }
     if (safe.tokenEstimate !== undefined) {
         parts.push(`  token_estimate: ${String(safe.tokenEstimate)}`)
@@ -351,10 +256,10 @@ function formatAuditEntryYaml(e: AuditEntry, preSanitized = false): string {
     return parts.join('\n')
 }
 
+// [BOUNDARY] Network non-admin callers receive basename-only log paths to prevent host filesystem path disclosure.
 function sanitizeAuditLogPath(rawPath: string, runtime?: object | null): string {
-    if (rawPath === '' || rawPath === 'stderr') return rawPath
-    const isNetwork =
-        isRecord(runtime) && runtime['networkTransport'] === true
+    if (rawPath === '' || rawPath.toLowerCase() === 'stderr') return rawPath
+    const isNetwork = isEffectiveNetworkTransport(runtime)
     const auth = getAuthContext()
     const granted = getGrantedAuthScopes(auth)
     const isAdmin =
@@ -385,13 +290,16 @@ async function handleAuditResourceRead(
         }
     }
 
-    const displayLogPath = sanitizeAuditLogPath(auditLogger.config.logPath, runtime)
+    const displayLogPath = stripAnsiAndControlChars(
+        sanitizeAuditLogPath(auditLogger.config.logPath, runtime),
+        { preserveNewlines: false }
+    )
     const entries = await fetchAuditEntries(auditLogger, scopeFilter)
     if (entries.length === 0) {
         const note =
             typeof auditLogger.isStderrOnly === 'function' && auditLogger.isStderrOnly()
                 ? 'note: AUDIT_LOG_PATH=stderr is write-only; historical telemetry events are emitted to stderr rather than buffered on disk.'
-                : 'note: No write/admin operations have been audited yet.'
+                : 'note: No audited operations have been recorded yet.'
         return {
             data: `audit_log: ${displayLogPath}\nentries: 0\n${note}`,
             annotations: { lastModified },
@@ -440,7 +348,7 @@ export function getAuditResourceDef(getLogger: () => AuditLogger | null): Intern
         name: 'Audit Log',
         title: 'Operational Telemetry Log (last 50 entries)',
         description:
-            'Last 50 write/admin tool call telemetry entries from the JSONL log. ' +
+            'Last 50 audited tool call telemetry entries from the JSONL log. ' +
             'Each entry includes tool name, scope, duration, token estimates, and error status. ' +
             'Includes a session summary with total token consumption and error count.',
         mimeType: 'text/plain',

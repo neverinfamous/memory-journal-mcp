@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { logger } from '../../utils/logger.js'
 import { assertNoPathTraversal } from '../../utils/security-utils.js'
+import { isWinReservedDeviceName } from '../../utils/path-safety.js'
 import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
 import type { IDatabaseConnection } from '../core/interfaces.js'
 import { hasSqlCipherKey } from './sqlcipher-key.js'
@@ -58,11 +59,15 @@ export async function unlinkWithSidecars(filePath: string): Promise<void> {
 }
 
 /** Truncate the WAL. Throws unless the driver explicitly confirms `busy === 0`. */
-export function assertWalCheckpointComplete(ctx: IDatabaseConnection): void {
+export function assertWalCheckpointComplete(
+    ctx: IDatabaseConnection,
+    operation: 'exportToFile' | 'restoreFromFile' = 'exportToFile'
+): void {
+    const action = operation === 'restoreFromFile' ? 'restore' : 'backup'
     try {
         let firstRow: unknown
         if (typeof ctx.getNativeDb === 'function') {
-            const ckpt: unknown = ctx.getNativeDb().pragma('wal_checkpoint(TRUNCATE)')
+            const ckpt = ctx.getNativeDb().pragma('wal_checkpoint(TRUNCATE)')
             firstRow = Array.isArray(ckpt) ? ckpt[0] : undefined
         } else {
             const results = ctx.exec('PRAGMA wal_checkpoint(TRUNCATE)')
@@ -82,18 +87,18 @@ export function assertWalCheckpointComplete(ctx: IDatabaseConnection): void {
                 : undefined
         if (busy !== 0) {
             throw new Error(
-                `WAL checkpoint incomplete (busy=${String(busy)}), backup aborted to prevent stale data`
+                `WAL checkpoint incomplete (busy=${String(busy)}), ${action} aborted to prevent stale data`
             )
         }
     } catch (checkpointErr) {
         const err =
             checkpointErr instanceof Error ? checkpointErr.message : String(checkpointErr)
-        logger.error('WAL checkpoint failed, aborting backup', {
+        logger.error(`WAL checkpoint failed, aborting ${action}`, {
             module: 'SqliteAdapter',
-            operation: 'exportToFile',
+            operation,
             error: err,
         })
-        throw new Error(`WAL checkpoint failed, backup aborted to prevent stale data: ${err}`, {
+        throw new Error(`WAL checkpoint failed, ${action} aborted to prevent stale data: ${err}`, {
             cause: checkpointErr,
         })
     }
@@ -146,20 +151,17 @@ export async function writeVerifiedBackupFile(
 /** Control characters and Unicode line/paragraph separators disallowed in backup filenames */
 export const BACKUP_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
 
-const WIN_RESERVED_RESTORE_RE =
-    /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
-
 function hasUnsafeRestoreSegment(name: string): boolean {
     return (
         BACKUP_CONTROL_CHAR_RE.test(name) ||
         name.includes(':') ||
         /[. ]$/.test(name) ||
         /%(?:2f|5c|2e|00)/i.test(name) ||
-        WIN_RESERVED_RESTORE_RE.test(path.win32.basename(name))
+        isWinReservedDeviceName(path.win32.basename(name).trim())
     )
 }
 
-/** Validate `filename` against traversal and symlinks inside `backupsDir`, and verify SQLite integrity. */
+/** Validate `filename` against traversal and symlinks inside `backupsDir`, and verify SQLite integrity (unless `options?.skipIntegrityCheck` is `true`). */
 export async function resolveValidatedRestorePath(
     backupsDir: string,
     filename: string,

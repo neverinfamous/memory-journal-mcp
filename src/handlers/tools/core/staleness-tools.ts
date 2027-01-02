@@ -124,15 +124,16 @@ export const MarkAnchorsStaleSchema = z.preprocess(
                 .min(1)
                 .max(MAX_QUERY_LIMIT),
             workspace_id: StrictWorkspaceIdSchema.optional(),
-            project_number: StrictProjectNumberSchema.optional(),
+            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
         })
         .strict()
 )
 
 export const MarkAnchorsStaleSchemaMcp = z.preprocess(
     preprocessMarkAnchorsStale,
-    z.object({
-        updates: z
+    z
+        .object({
+            updates: z
             .array(
                 z
                     .object({
@@ -159,7 +160,7 @@ export const MarkAnchorsStaleSchemaMcp = z.preprocess(
         project_number: relaxedNumber()
             .optional()
             .describe('Optional numeric project ID to scope the anchor update'),
-    })
+    }).loose()
 )
 
 const DownstreamImpactItemSchema = z.object({
@@ -226,7 +227,7 @@ export function getStalenessTools(context: ToolContext): ToolDefinition[] {
                             error: 'No anchors were updated',
                             code: 'RESOURCE_NOT_FOUND',
                             category: 'resource',
-                            suggestion: 'Verify the entry IDs and workspace_id/project_number, then retry.',
+                            suggestion: 'Verify the anchor IDs (entry_anchors.id) and workspace_id/project_number, then retry.',
                             recoverable: true,
                             updated_count: 0,
                             ...(missingIds.length > 0 ? { not_found_ids: missingIds } : {}),

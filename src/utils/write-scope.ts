@@ -2,8 +2,10 @@ import {
     findCanonicalRegistryKey,
     isNetworkTransportRuntime,
     loadProjectRegistryFromConfig,
+    readRuntimeAllowedIoRoots,
 } from './workspace-resolver.js'
 import { computeFilteredRegistryEntries } from './project-registry-guards.js'
+import { buildAllowedRootsCacheKey } from './path-safety.js'
 import { getRequestContext } from './request-context.js'
 import type { ProjectRegistryEntry } from '../types/index.js'
 import {
@@ -11,6 +13,7 @@ import {
     exactRegistryKey,
     hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
+    isRegistryDeeplyFrozen,
     isUntaintedBlankString,
     MAX_WORKSPACE_ID_LENGTH,
     PROJECT_KEY_CONTROL_CHAR_RE,
@@ -23,11 +26,16 @@ import {
     type ProjectRegistry,
 } from './workspace-registry-match.js'
 
+export function isDefaultWorkspaceName(value: unknown): boolean {
+    return typeof value === 'string' && value.trim().toLowerCase() === 'default'
+}
+
 export {
     concreteWorkspace,
     exactRegistryKey,
     hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
+    isRegistryDeeplyFrozen,
     isUntaintedBlankString,
     MAX_WORKSPACE_ID_LENGTH,
     PROJECT_KEY_CONTROL_CHAR_RE,
@@ -49,6 +57,7 @@ const WRITE_SCOPE_FILTER_TTL_MS = 1000
 const WRITE_SCOPE_FILTER_CACHE = new WeakMap<
     object,
     {
+        cachedAt: number
         expiresAt: number
         rootsKey: string
         keptAll: boolean
@@ -61,12 +70,12 @@ function filterProjectRegistryEntries(
     allowedIoRoots: readonly string[] | undefined
 ): ProjectRegistry | undefined {
     if (registry === undefined || allowedIoRoots === undefined) return registry
-    const rootsKey = allowedIoRoots.join('\0')
+    const rootsKey = buildAllowedRootsCacheKey(allowedIoRoots)
     const now = Date.now()
-    const isFrozenInput = Object.isFrozen(registry)
+    const isFrozenInput = isRegistryDeeplyFrozen(registry)
     if (isFrozenInput) {
         const cached = WRITE_SCOPE_FILTER_CACHE.get(registry)
-        if (cached?.rootsKey === rootsKey && now < cached.expiresAt) {
+        if (cached?.rootsKey === rootsKey && now >= cached.cachedAt && now < cached.expiresAt) {
             if (cached.keptAll) return registry
             if (cached.frozenOut !== undefined) return cached.frozenOut
         }
@@ -74,6 +83,7 @@ function filterProjectRegistryEntries(
     const { keptAll, frozenOut } = computeFilteredRegistryEntries(registry, allowedIoRoots)
     if (isFrozenInput) {
         WRITE_SCOPE_FILTER_CACHE.set(registry, {
+            cachedAt: now,
             expiresAt: now + WRITE_SCOPE_FILTER_TTL_MS,
             rootsKey,
             keptAll,
@@ -83,6 +93,7 @@ function filterProjectRegistryEntries(
     return keptAll ? registry : frozenOut
 }
 
+// [BOUNDARY] Object context enforces allowedIoRoots on network transport; boolean only gates ambient fallback.
 export function activeProjectRegistry(
     registry?: Record<string, ProjectRegistryEntry>,
     suppressOrContext?: boolean | RegistryScopeContext
@@ -101,7 +112,10 @@ export function activeProjectRegistry(
             isNetworkTransportRuntime(suppressOrContext.runtime) ||
             reqCtx?.networkTransport === true
         if (isNet) {
-            return filterProjectRegistryEntries(registry, suppressOrContext.allowedIoRoots)
+            const allowedIoRoots =
+                suppressOrContext.allowedIoRoots ??
+                readRuntimeAllowedIoRoots(suppressOrContext.runtime)
+            return filterProjectRegistryEntries(registry, allowedIoRoots)
         }
         if (registry !== undefined) return registry
         return reqCtx?.hasProjectRegistry === true ? undefined : loadProjectRegistryFromConfig()

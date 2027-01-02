@@ -1,5 +1,6 @@
 /**
  * Settled-result unpacking for the briefing GitHub section.
+ * [INVARIANT] Deduplicates per-run Copilot summary loads, clamps resolved-issue counts against fetched slices, and preserves degradation flags.
  */
 
 import type { GitHubIntegration } from '../../../../github/github-integration/index.js'
@@ -167,18 +168,20 @@ export async function loadActivePr(
     options?: {
         includeCopilot?: boolean
         includeCi?: boolean
+        skipCiFetch?: boolean
         prefetchedRuns?: CiResult['runs']
         loadCopilotSummary?: CopilotSummaryLoader
     },
 ): Promise<BriefingGitHub['activePr']> {
     const activePrData =
-        localBranch !== undefined && localBranch !== '' && allPrs !== undefined
-            ? allPrs.find((pr) => pr.headRef === localBranch)
+        typeof localBranch === 'string' && localBranch !== '' && allPrs !== undefined
+            ? allPrs.find((pr) => pr.state === 'OPEN' && pr.headRef === localBranch)
             : undefined
     if (activePrData === undefined) return undefined
 
     const includeCopilot = options?.includeCopilot ?? true
     const includeCi = options?.includeCi ?? true
+    const shouldFetchCi = includeCi && options?.skipCiFetch !== true
     const [review, ciStatus] = await Promise.all([
         includeCopilot
             ? readReviewSummary(
@@ -189,7 +192,7 @@ export async function loadActivePr(
                   options?.loadCopilotSummary,
               )
             : Promise.resolve({ reviewStatus: undefined, commentCount: 0 }),
-        includeCi
+        shouldFetchCi
             ? readPullRequestCi(
                   github,
                   owner,
@@ -243,6 +246,7 @@ async function readPullRequestCi(
     headRef: string | undefined,
     prefetchedRuns?: CiResult['runs'],
 ): Promise<string | undefined> {
+    if (typeof headRef !== 'string' || headRef === '') return undefined
     try {
         const runs = prefetchedRuns ?? (await github.getWorkflowRuns(owner, repo, 20))
         const prRun = runs.find((run) => run.headBranch === headRef)
@@ -391,7 +395,14 @@ export async function fetchCopilotReviews(
     try {
         const prefetchedPrs =
             prefetchedPrsPromise !== undefined
-                ? await prefetchedPrsPromise.catch(() => undefined)
+                ? await prefetchedPrsPromise.catch((error: unknown) => {
+                      logger.debug('Prefetched PRs failed; falling back to direct fetch', {
+                          module: 'BRIEFING',
+                          operation: 'copilot-reviews',
+                          error: error instanceof Error ? error.message : String(error),
+                      })
+                      return undefined
+                  })
                 : undefined
         const recentPrs = prefetchedPrs ?? (await github.getPullRequests(owner, repo, 'all', 10))
         const loader = loadCopilotSummary ?? createCopilotSummaryLoader(github, owner, repo)
@@ -408,7 +419,9 @@ export async function fetchCopilotReviews(
         logger.debug('Failed to fetch Copilot reviews', {
             module: 'BRIEFING',
             operation: 'copilot-reviews',
-            error,
+            error: sanitizeErrorMessageForResponse(
+                error instanceof Error ? error.message : String(error)
+            ),
         })
         return { degraded: true }
     }

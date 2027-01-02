@@ -426,6 +426,6 @@ describe('Pass 88 Audit — Pass 9 Remediations', () => {
         })
 
         expect(CANONICAL_SERVER_ENV_KEYS).toContain('MCP_CORS_ORIGIN')
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
     })
 })

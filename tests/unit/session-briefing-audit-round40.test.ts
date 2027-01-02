@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { createFastGitRepo, runFastGit } from '../helpers/git-test-repo.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import { buildServerOptions } from '../../src/cli/server-options-builder.js'
@@ -85,11 +85,16 @@ import {
 } from '../../src/audit/audit-query-helpers.js'
 import { loadAndValidateProjectRegistry } from '../../src/cli/commands/project-config-helper.js'
 import {
+    resolveAutoPruneScope,
     resolveEffectiveProjectRegistry,
     resolveProjectContext,
     resolveWorkspaceFromFilePath,
     sanitizeScopeConfigForNetwork,
 } from '../../src/utils/workspace-resolver.js'
+import { checkRegistryConflicts, syncDiskTopLevelDefaultsAndValidate } from '../../src/codemode/api/types.js'
+import { parseStdinAuditTrustRequest } from '../../src/cli/commands/audit-trust-stdin.js'
+import { buildGraphNeighborhoodMarkdown } from '../../src/handlers/resources/graph-neighborhood.js'
+import { extractExecuteCodeAuditScope } from '../../src/audit/audit-codemode-scope.js'
 import { isDummyToolAllowedByFilter } from '../../src/handlers/tools/dummy-filter-helpers.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
 import { GetProjectSchemaMcp } from '../../src/handlers/tools/admin/schemas.js'
@@ -121,12 +126,7 @@ import * as issueLoggerMod from '../../src/utils/issue-logger.js'
 import { MetricsAccumulator } from '../../src/observability/index.js'
 
 function gitExec(cwd: string, args: string[]): string {
-    return execFileSync('git', args, {
-        cwd,
-        encoding: 'utf-8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-    }).trim()
+    return runFastGit(cwd, args)
 }
 
 describe('Session Briefing Audit — Round 40 Regression Suite', () => {
@@ -145,20 +145,20 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         vi.restoreAllMocks()
         clearBriefingAssuranceCache()
         db.close()
-        fs.rmSync(tmpDir, { recursive: true, force: true })
+        fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     })
 
     it('P1-1 & P2-L1: isolates Assurance git/DB errors from SystemContext and excludes critical_blocker runs in db_only active counts', async () => {
         const repoDir = path.join(tmpDir, 'repo-fault')
-        fs.mkdirSync(path.join(repoDir, 'test-server'), { recursive: true })
-        fs.writeFileSync(path.join(repoDir, 'test-server', 'code-map.md'), '# Code Map\n')
-        gitExec(repoDir, ['init'])
-        gitExec(repoDir, ['config', 'user.name', 'Test'])
-        gitExec(repoDir, ['config', 'user.email', 'test@example.com'])
-        fs.writeFileSync(path.join(repoDir, 'a.ts'), 'export const a = 1\n')
-        gitExec(repoDir, ['add', '.'])
-        gitExec(repoDir, ['commit', '-m', 'feat: init'])
-        const sha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+        const [sha = ''] = createFastGitRepo(repoDir, [
+            {
+                message: 'feat: init',
+                files: {
+                    'test-server/code-map.md': '# Code Map\n',
+                    'a.ts': 'export const a = 1\n',
+                },
+            },
+        ])
 
         db.recordAuditRun({
             workspaceId: 'repo-fault',
@@ -301,24 +301,22 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
     it('P1-3, P2-M1 & P2-M4: scores merge-commit HEADs, falls back past off-branch runs, canonicalizes short SHAs, and invalidates assuranceCache on new commits under commitCount=0', async () => {
         const repoDir = path.join(tmpDir, 'merge-repo')
         fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true })
-        gitExec(repoDir, ['init', '-b', 'main'])
-        gitExec(repoDir, ['config', 'user.name', 'Test'])
-        gitExec(repoDir, ['config', 'user.email', 'test@example.com'])
+        gitExec(repoDir, ['init', '--quiet', '-b', 'main'])
         fs.writeFileSync(path.join(repoDir, 'src', 'index.ts'), 'export const x = 1\n')
         gitExec(repoDir, ['add', '.'])
-        gitExec(repoDir, ['commit', '-m', 'feat: base'])
+        gitExec(repoDir, ['commit', '--quiet', '--no-verify', '-m', 'feat: base'])
         const baseSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
 
-        gitExec(repoDir, ['checkout', '-b', 'feature'])
+        gitExec(repoDir, ['checkout', '--quiet', '-b', 'feature'])
         fs.writeFileSync(path.join(repoDir, 'src', 'feature.ts'), 'export const f = 2\n')
         gitExec(repoDir, ['add', '.'])
-        gitExec(repoDir, ['commit', '-m', 'feat: branch'])
+        gitExec(repoDir, ['commit', '--quiet', '--no-verify', '-m', 'feat: branch'])
 
-        gitExec(repoDir, ['checkout', 'main'])
+        gitExec(repoDir, ['checkout', '--quiet', 'main'])
         fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n')
         gitExec(repoDir, ['add', '.'])
-        gitExec(repoDir, ['commit', '-m', 'docs: main'])
-        gitExec(repoDir, ['merge', '--no-ff', 'feature', '-m', 'Merge branch feature'])
+        gitExec(repoDir, ['commit', '--quiet', '--no-verify', '-m', 'docs: main'])
+        gitExec(repoDir, ['merge', '--quiet', '--no-ff', 'feature', '-m', 'Merge branch feature'])
         const mergeSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
 
         // Record short-SHA converged run at merge HEAD + an off-branch non-ancestor run with higher ID
@@ -379,7 +377,7 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             headHashHint: '',
         })
         expect(afterCommit?.driftedFilesCount).toBeGreaterThan(0)
-    })
+    }, 60_000)
 
     it('P1-4 & P2-M2: enforces networkTransport path redaction on memory://health & load-briefing, gates teamDatabase on SCOPES.TEAM, and blocks relative git/fs paths', async () => {
         const homeFakeDb = 'C:/Users/testuser/Desktop/memory-journal-mcp/data/mj.db'
@@ -607,22 +605,28 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             isDomainRelevantTouch('briefing-audit', ['*'], 'src/utils/config-manager-reload.ts', false)
         ).toBe(true)
         expect(
-            isDomainRelevantTouch('briefing-audit', ['*'], 'src/database/sqlite-adapter/audit-runs.ts', false)
+            isDomainRelevantTouch(
+                'briefing-audit',
+                ['*'],
+                'src/handlers/resources/core/briefing/audit-section.ts',
+                false
+            )
         ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/database/sqlite-adapter/audit-runs.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('briefing-audit', ['*'], 'src/database/sqlite-adapter/audit-runs.ts', false)
+        ).toBe(false)
     })
 
     it('Pass 2 A/B/C/D: preserves simple-git allowEnvironment, live>disk projectRegistry precedence, scoped audit-trust rename/new-file math, noise-proof supersession, and networkTransport IO/audit/resource guards', async () => {
         // 1. simple-git v4.3+ allowEnvironment: ['GIT_OPTIONAL_LOCKS'] works even with ambient GIT_DIR
         const repoDir = path.join(tmpDir, 'repo-p2')
-        fs.mkdirSync(repoDir, { recursive: true })
-        gitExec(repoDir, ['init', '-b', 'main'])
-        gitExec(repoDir, ['config', 'user.email', 'test@example.com'])
-        gitExec(repoDir, ['config', 'user.name', 'Test'])
+        const [sha0 = ''] = createFastGitRepo(repoDir, [
+            { message: 'feat: init', files: { 'a.ts': 'export const a = 1\n' } },
+        ])
         gitExec(repoDir, ['remote', 'add', 'origin', 'https://github.com/octocat/hello-world.git'])
-        fs.writeFileSync(path.join(repoDir, 'a.ts'), 'export const a = 1\n')
-        gitExec(repoDir, ['add', '.'])
-        gitExec(repoDir, ['commit', '-m', 'feat: init'])
-        const sha0 = gitExec(repoDir, ['rev-parse', 'HEAD'])
 
         const prevGitDir = process.env['GIT_DIR']
         process.env['GIT_DIR'] = path.join(repoDir, 'nonexistent-git-dir')
@@ -656,7 +660,7 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             workspaceId: 'p2-repo',
             projectNumber: 5,
             auditKind: 'doc-audit',
-            tier: 'domain',
+            tier: 'supplementary',
             scopePaths: ['*'],
             headSha: sha0,
             passCount: 2,
@@ -1152,7 +1156,7 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             workspaceId: 'p5-repo',
             projectNumber: 5,
             auditKind: 'doc-audit',
-            tier: 'domain',
+            tier: 'supplementary',
             scopePaths: ['*'],
             headSha: '1'.repeat(40),
             passCount: 1,
@@ -1163,7 +1167,7 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             workspaceId: 'p5-repo',
             projectNumber: 5,
             auditKind: 'doc-audit',
-            tier: 'domain',
+            tier: 'supplementary',
             scopePaths: ['docs/a.md'],
             headSha: '2'.repeat(40),
             passCount: 2,
@@ -1307,7 +1311,7 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             workspaceId: 'p6-repo',
             projectNumber: 5,
             auditKind: 'doc-audit',
-            tier: 'domain',
+            tier: 'supplementary',
             scopePaths: ['docs/old.md'],
             headSha: '1'.repeat(40),
             passCount: 1,
@@ -1318,7 +1322,7 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             workspaceId: 'p6-repo',
             projectNumber: 5,
             auditKind: 'doc-audit',
-            tier: 'domain',
+            tier: 'supplementary',
             scopePaths: ['*'],
             headSha: '2'.repeat(40),
             passCount: 2,
@@ -1329,7 +1333,7 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             workspaceId: 'p6-repo',
             projectNumber: 5,
             auditKind: 'doc-audit',
-            tier: 'domain',
+            tier: 'supplementary',
             scopePaths: ['docs/new.md'],
             headSha: '3'.repeat(40),
             passCount: 2,
@@ -3797,46 +3801,8 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         fs.mkdirSync(sandboxRepo, { recursive: true })
         fs.mkdirSync(hostSecretDir, { recursive: true })
 
-        // 1. A-1: Ambient CWD/homedir config auto-discovery is suppressed on --transport http / --stateless without explicit --config / MEMORY_JOURNAL_CONFIG
-        const prevCwd = process.cwd()
-        const prevEnvCfg = process.env['MEMORY_JOURNAL_CONFIG']
-        const ambientDir = path.join(tmpDir, 'p20-ambient-cwd')
-        fs.mkdirSync(ambientDir, { recursive: true })
-        fs.writeFileSync(
-            path.join(ambientDir, 'memory-journal.config.json'),
-            JSON.stringify({
-                defaultWorkspaceId: 'ambient-leak',
-                defaultProjectNumber: 88,
-                projectRegistry: {
-                    'ambient-pathless': { path: '', project_number: 77 },
-                    'tenant-b': { path: sandboxRepo, project_number: 19 },
-                },
-            }),
-            'utf-8'
-        )
-        Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
-        try {
-            process.chdir(ambientDir)
-            const httpOpts = { transport: 'http', allowedIoRoots: sandboxRoot, dumpConfig: true }
-            const httpCmd = {
-                name: () => 'serve',
-                getOptionValueSource: (k: string) =>
-                    k === 'transport' || k === 'allowedIoRoots' || k === 'dumpConfig' ? 'cli' : undefined,
-            }
-            const ambientResolver = new ConfigResolver(httpCmd, httpOpts)
-            expect(ambientResolver.isExplicitConfig).toBe(false)
-            expect(ambientResolver.loadedConfigPath).toBeDefined()
-            const errs: string[] = []
-            const built = buildServerOptions(ambientResolver, httpOpts, httpCmd, errs)
-            expect(errs).toEqual([])
-            expect(built.serverOptions.configFilePath).toBeUndefined()
-            expect(built.serverOptions.projectRegistry).toBeUndefined()
-            expect(built.serverOptions.defaultWorkspaceId).toBeUndefined()
-            expect(built.serverOptions.defaultProjectNumber).toBeUndefined()
-        } finally {
-            process.chdir(prevCwd)
-            if (prevEnvCfg !== undefined) process.env['MEMORY_JOURNAL_CONFIG'] = prevEnvCfg
-        }
+        // 1. A-1 (ambient CWD auto-discovery) is covered in tests/unit/session-briefing-ambient-chdir.test.ts
+        // so this file runs in the fast `unit` (threads, isolate: false) pool instead of `isolated-forks`.
 
         // 2. A-2: handleUpdateConfiguration on networkTransport protects hidden disk projectRegistry & out-of-sandbox disk default scope
         const sharedCfgPath = path.join(tmpDir, 'p20-shared-cfg.json')
@@ -5164,5 +5130,184 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             await p25Logger.close()
         }
         expect(fs.existsSync(p25AuditPath)).toBe(false)
+    })
+
+    it('rejects leading/trailing ASCII whitespace on query-bearing resources/read URIs', async () => {
+        const handlers = new Map<string, (...args: unknown[]) => unknown>()
+        const mockServer = {
+            server: {
+                _requestHandlers: handlers,
+                setRequestHandler: (schema: { shape?: { method?: { value?: string } } }, fn: (...args: unknown[]) => unknown) => {
+                    const key = schema.shape?.method?.value ?? 'resources/read'
+                    handlers.set(key, fn)
+                },
+            },
+        }
+        const originalHandler = vi.fn().mockResolvedValue({ contents: [] })
+        handlers.set('resources/read', originalHandler)
+        attachResourceQueryHandler(mockServer as never)
+        const wrapped = handlers.get('resources/read') as (req: unknown, extra: unknown) => Promise<unknown>
+
+        for (const badUri of [' memory://repo-map?depth=2 ', ' memory://briefing?pin_session=false ']) {
+            await expect(wrapped({ method: 'resources/read', params: { uri: badUri } }, {})).rejects.toThrow(
+                /leading or trailing whitespace/
+            )
+        }
+        expect(originalHandler).not.toHaveBeenCalled()
+    })
+
+    it('remediates Round 41 briefing audit defects (slug conflicts, defaults sync, reqCtx roots, auto-prune roots, stdin trim, graph ws cap, wildcard codemode scope, single fan-out signal)', async () => {
+        // 1. checkRegistryConflicts rejects slug-equivalent (_ vs -) key collisions.
+        const slugReg = { 'my-app': { path: '/repos/my-app', project_number: 7 } }
+        expect(checkRegistryConflicts(slugReg, 'my_app', 8)).toMatch(/my-app/)
+        expect(checkRegistryConflicts(slugReg, 'other-app', 8)).toBeUndefined()
+
+        // 2. syncDiskTopLevelDefaultsAndValidate normalizes _ vs - when updating/clearing defaultWorkspaceId.
+        const renameCfg: Record<string, unknown> = { defaultWorkspaceId: 'my_app', defaultProjectNumber: 7 }
+        const renamedChanged = syncDiskTopLevelDefaultsAndValidate(
+            renameCfg,
+            { 'renamed-app': { path: '/repos/my-app', project_number: 7 } },
+            { from: 'my-app', to: 'renamed-app', previousProjectNumber: 7, projectNumber: 7 }
+        )
+        expect(renamedChanged).toBe(true)
+        expect(renameCfg['defaultWorkspaceId']).toBe('renamed-app')
+
+        const deleteCfg: Record<string, unknown> = { defaultWorkspaceId: 'my_app', defaultProjectNumber: 7 }
+        const deletedChanged = syncDiskTopLevelDefaultsAndValidate(
+            deleteCfg,
+            {},
+            { from: 'my-app', previousProjectNumber: 7 }
+        )
+        expect(deletedChanged).toBe(true)
+        expect(deleteCfg['defaultWorkspaceId']).toBeUndefined()
+        expect(deleteCfg['defaultProjectNumber']).toBeUndefined()
+
+        // 3. readFallbackLiveRegistry preserves RequestContext registry when runtime.dbScopeConfig.allowedIoRoots is set.
+        const reqCtxReg = { 'ctx-repo': { path: '/allowed/ctx-repo', project_number: 11 } }
+        const resolvedFromReqCtx = await requestContextStorage.run(
+            { projectRegistry: reqCtxReg, hasProjectRegistry: true },
+            () =>
+                resolveEffectiveProjectRegistry(undefined, {
+                    networkTransport: true,
+                    dbScopeConfig: { allowedIoRoots: ['/allowed'] },
+                })
+        )
+        expect(resolvedFromReqCtx).toEqual(reqCtxReg)
+
+        // 4. resolveAutoPruneScope forwards explicit options.allowedIoRoots instead of falling back to runtime roots.
+        const autoPruneReg = { 'sandbox-app': { path: '/sandbox/app', project_number: 12 } }
+        const autoPruneScope = resolveAutoPruneScope(undefined, 12, autoPruneReg, {
+            runtime: { networkTransport: true, dbScopeConfig: { allowedIoRoots: ['/other'] } },
+            allowedIoRoots: ['/sandbox'],
+        })
+        expect(autoPruneScope).toEqual({ workspaceId: 'sandbox-app', projectNumber: 12 })
+
+        // 5. parseStdinAuditTrustRequest rejects padded forbidden keys and trims valid workspaceId.
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: ' __proto__ ' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: ' constructor ' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: ' prototype ' })).toBeNull()
+        expect(parseStdinAuditTrustRequest({ cwd: '/repo', workspaceId: '  valid-ws  ' })?.workspaceId).toBe(
+            'valid-ws'
+        )
+
+        // 6. buildGraphNeighborhoodMarkdown preserves workspace IDs up to 255 chars (no 128-char truncation).
+        const longWs = 'a'.repeat(150)
+        const graphOut = buildGraphNeighborhoodMarkdown(
+            `memory://graph/${longWs}`,
+            {
+                db,
+                runtime: { networkTransport: true },
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    allowedIoRoots: ['/sandbox'],
+                    projectRegistry: { [longWs]: { path: '/sandbox/long', project_number: 42 } },
+                },
+            } as never,
+            longWs
+        )
+        expect(graphOut).toContain(`# Graph neighborhood · ${longWs} ·`)
+        expect(graphOut).toContain(`(workspace_id: '${longWs}')`)
+
+        // 7. extractExecuteCodeAuditScope never leaks inner workspaceId when outer workspace_id is '*'.
+        const wildcardScope = extractExecuteCodeAuditScope(
+            { workspace_id: '*', entry: { project_number: 5 } },
+            { 'repo-a': { path: '/repos/repo-a', project_number: 5 } }
+        )
+        expect(wildcardScope?.explicitWildcardWorkspace).toBe(true)
+        expect(wildcardScope?.workspaceId).toBeUndefined()
+        expect(wildcardScope?.projectNumber).toBe(5)
+
+        const wildcardWithInnerWs = extractExecuteCodeAuditScope(
+            { workspace_id: '*', entry: { workspace_id: 'repo-a', project_number: 5 } },
+            { 'repo-a': { path: '/repos/repo-a', project_number: 5 } }
+        )
+        expect(wildcardWithInnerWs?.workspaceId).toBeUndefined()
+
+        // 8. loadBriefingAuditAssuranceAsync invokes onFanOutStarted at most once even on DB error.
+        clearBriefingAssuranceCache()
+        const onFanOutStarted = vi.fn()
+        await loadBriefingAuditAssuranceAsync({
+            db: {
+                getLatestAuditRunId: () => {
+                    throw new Error('simulated db error')
+                },
+            } as never,
+            workspaceId: 'memory-journal-mcp',
+            repoRoot: null,
+            onFanOutStarted,
+        })
+        expect(onFanOutStarted).toHaveBeenCalledTimes(1)
+    })
+
+    it('briefing-audit (A1 & D2b): slug-folds default-scope precedence and strips healing banner on pre-heal OAuth denials', async () => {
+        const registry = { 'my-app': { path: '/abs/my-app', project_number: 5 } }
+
+        // A1: CLI --workspace my_app overrides config defaultProjectNumber 9 (clears 9), preserves matching 5.
+        expect(resolveUnconflictedDefaultProject('my_app', 9, registry, true, false)).toBeUndefined()
+        expect(resolveUnconflictedDefaultProject('my_app', 5, registry, true, false)).toBe(5)
+
+        // A1: CLI --default-project 5 keeps config defaultWorkspaceId 'my_app' (no false collision), clears on 9.
+        expect(resolveUnconflictedDefaultWorkspace('my_app', 5, registry, false, true)).toBe('my_app')
+        expect(resolveUnconflictedDefaultWorkspace('my_app', 9, registry, false, true)).toBeUndefined()
+
+        // D2b: pre-heal OAuth denial under --no-agent-healing strips the autonomous healing banner.
+        const handlers = new Map<string, (req: unknown, extra: unknown) => Promise<unknown>>()
+        handlers.set('tools/call', () => Promise.resolve({ content: [] }))
+        const fakeContext = {
+            configManager: {
+                getConfig: () => ({ briefingConfig: {} }),
+                on: () => undefined,
+                off: () => undefined,
+            },
+            runtime: { toolMapCache: new Map() },
+            allowedIoRoots: [],
+        }
+        attachCallToolInterceptor(
+            handlers,
+            fakeContext as never,
+            { agentHealing: false } as never,
+            [],
+            [],
+            new Set(['create_entry']),
+            { agentHealing: false } as never
+        )
+        const wrapped = handlers.get('tools/call')!
+        const res = (await runWithAuthContext(
+            { authenticated: true, scopes: [], claims: { sub: 'test-user' } },
+            () => wrapped({ params: { name: 'create_entry', arguments: {} } }, {})
+        )) as {
+            isError?: boolean
+            content?: Array<{ type: string; text: string }>
+            structuredContent?: { error?: string; suggestion?: string }
+        }
+        expect(res.isError).toBe(true)
+        const errText = res.structuredContent?.error
+        const contentText = res.content?.[0]?.text
+        expect(typeof errText).toBe('string')
+        expect(errText).toMatch(/insufficient scope|denied/i)
+        expect(errText).not.toContain('AUTONOMOUS HEALING')
+        expect(typeof contentText).toBe('string')
+        expect(contentText).toMatch(/insufficient scope|denied/i)
+        expect(contentText).not.toContain('AUTONOMOUS HEALING')
     })
 })

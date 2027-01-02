@@ -21,7 +21,6 @@ import { computeMergedCompoundCursor } from './merge-cursors.js'
 import { sanitizeHighlightSnippet, type SearchHighlight } from './result-enrichment.js'
 import { Buffer } from 'node:buffer'
 
-// Helper for compound cursor encoding/decoding
 export function encodeCompoundCursor(personalCursor?: string, teamCursor?: string): string {
     return Buffer.from(JSON.stringify({ p: personalCursor, t: teamCursor })).toString('base64')
 }
@@ -248,14 +247,16 @@ function mergeFtsStoreResults(
     const isTeamDegraded = 'degraded' in teamResult && teamResult.degraded === true
     const isPersonalDegraded = 'degraded' in personalResult && personalResult.degraded === true
     const hasTextQuery = typeof query === 'string' && query.trim().length > 0
-    // [INVARIANT] FTS5 SQL queries sort by `fts.rank` when `sortBy` is `'timestamp'` (default) or `'blended'`.
-    // Preserving SQL rank order across personal+team merge keeps OFFSET cursor pagination aligned.
+    // [INVARIANT] SQL sorts by `fts.rank` (`'timestamp'`) or `fts.rank` + `importanceScore` (`'blended'`)
+    // only when FTS5 is active (`hasTextQuery && (!isPersonalDegraded || !isTeamDegraded)`).
+    // Preserving SQL rank order across personal+team merge keeps OFFSET cursor pagination aligned;
+    // filter-only or dual-degraded `'blended'` queries merge-sort by `importanceScore`.
     const preserveFtsRankOrder =
         hasTextQuery &&
         options.sortBy !== 'importance' &&
         (!isPersonalDegraded || !isTeamDegraded)
     const mergeSortBy: 'timestamp' | 'importance' | 'preserve' | undefined =
-        options.sortBy === 'blended' || preserveFtsRankOrder ? 'preserve' : options.sortBy
+        preserveFtsRankOrder ? 'preserve' : options.sortBy === 'blended' ? 'importance' : options.sortBy
     const merged = mergeAndDedup(
         personalResult.entries.map((e) => ({ ...e, source: 'personal' as const })),
         teamResult.entries.map((e) => ({

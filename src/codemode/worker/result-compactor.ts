@@ -8,6 +8,7 @@ import type { SandboxResult } from '../types.js'
 import { unwrapResultProxy } from '../worker-result-proxy.js'
 import { isCallable } from './result-proxy-aliases.js'
 import { isCrossRealmError, safeFormatSandboxError } from './script-and-metadata-cache.js'
+import { readIntrinsicBinaryByteLength, unboxPrimitiveSafely } from './rpc-bridge-intrinsics.js'
 
 const MAX_COMPACTION_DEPTH = 6
 const MAX_COMPACTION_NODES = 2_000
@@ -16,6 +17,34 @@ const COMPACTED_ARRAY_TRIGGER_LENGTH = 25
 const COMPACTED_OBJECT_MAX_KEYS = 100
 const TRUNCATED_STRING_THRESHOLD_CHARS = 400
 const TRUNCATED_STRING_PREVIEW_CHARS = 300
+const MAX_EGRESS_BIGINT_ABS = 1n << 4096n
+
+function formatBoundedBigInt(value: bigint): string {
+    if (value > MAX_EGRESS_BIGINT_ABS || value < -MAX_EGRESS_BIGINT_ABS) {
+        throw new Error('EgressLimitExceeded:bigint')
+    }
+    return value.toString()
+}
+
+function formatErrorMessageSafe(msg: unknown): string {
+    if (typeof msg === 'string') return msg
+    if (typeof msg === 'bigint') {
+        return msg > MAX_EGRESS_BIGINT_ABS || msg < -MAX_EGRESS_BIGINT_ABS
+            ? '[BigInt exceeds egress limit]'
+            : msg.toString()
+    }
+    if (typeof msg === 'object' && msg !== null && utilTypes.isBigIntObject(msg)) {
+        try {
+            const prim = BigInt.prototype.valueOf.call(msg)
+            return prim > MAX_EGRESS_BIGINT_ABS || prim < -MAX_EGRESS_BIGINT_ABS
+                ? '[BigInt exceeds egress limit]'
+                : prim.toString()
+        } catch {
+            return '[Unserializable]'
+        }
+    }
+    return String(msg)
+}
 
 class CompactionBudgetExceeded extends Error {
     constructor() {
@@ -53,7 +82,7 @@ function compactOversizedArray(
     const maxItems = arr.length > COMPACTED_ARRAY_TRIGGER_LENGTH ? COMPACTED_ARRAY_MAX_ITEMS : arr.length
     const compactedArr: unknown[] = []
     for (let i = 0; i < maxItems; i++) {
-        const item: unknown = arr[i]
+        const item = arr[i]
         if (typeof item === 'string' && item.length > TRUNCATED_STRING_THRESHOLD_CHARS) {
             consumeCompactionBudget(budget)
             compactedArr.push(
@@ -96,7 +125,7 @@ function compactOversizedObject(
                 `${v.slice(0, TRUNCATED_STRING_PREVIEW_CHARS)}... [truncated by Code Mode result size guardrail]`
         } else if (typeof v === 'bigint') {
             consumeCompactionBudget(budget)
-            compactedObj[k] = v.toString()
+            compactedObj[k] = formatBoundedBigInt(v)
         } else if (typeof v === 'object' && v !== null) {
             compactedObj[k] = compactOversizedResult(v, limitBytes, depth + 1, seen, budget)
         } else {
@@ -112,18 +141,6 @@ function compactOversizedObject(
             `⚠️ Result payload was automatically compacted because serialized payload exceeded the ${String(Math.round(limitBytes / 1024))}KB boundary. Pass 'max_result_size' in mj_execute_code (e.g. max_result_size: ${String(limitBytes * 2)}) to retrieve full contents without truncation.`
     }
     return compactedObj
-}
-
-function unboxPrimitiveSafely(
-    val: object
-): { isSymbol: true } | { isSymbol: false; prim: string | number | boolean | bigint } | undefined {
-    if (!utilTypes.isBoxedPrimitive(val)) return undefined
-    if (utilTypes.isStringObject(val)) return { isSymbol: false, prim: String.prototype.valueOf.call(val) }
-    if (utilTypes.isNumberObject(val)) return { isSymbol: false, prim: Number.prototype.valueOf.call(val) }
-    if (utilTypes.isBooleanObject(val)) return { isSymbol: false, prim: Boolean.prototype.valueOf.call(val) }
-    if (utilTypes.isBigIntObject(val)) return { isSymbol: false, prim: BigInt.prototype.valueOf.call(val) }
-    if (utilTypes.isSymbolObject(val)) return { isSymbol: true }
-    return undefined
 }
 
 /**
@@ -143,7 +160,7 @@ export function compactOversizedResult(
 ): unknown {
     consumeCompactionBudget(budget)
     const val = unwrapResultProxy(rawVal)
-    if (typeof val === 'bigint') return val.toString()
+    if (typeof val === 'bigint') return formatBoundedBigInt(val)
     if (val === null || val === undefined || typeof val !== 'object') return val
     if (depth > MAX_COMPACTION_DEPTH) return '[MaxDepthExceeded]'
     if (seen.has(val)) return '[Circular]'
@@ -163,23 +180,34 @@ export function compactOversizedResult(
         if (isCrossRealmError(val)) {
             const errObj: Record<string, unknown> = {
                 name: typeof val.name === 'string' ? val.name : 'Error',
-                message: typeof val.message === 'string' ? val.message : String(val.message),
+                message: formatErrorMessageSafe(val.message),
             }
+            // [INVARIANT] Reserve 2 slots for pre-seeded `name` and `message` so `_omitted_keys_count` matches total dropped keys.
+            const maxExtraErrKeys = Math.max(0, COMPACTED_OBJECT_MAX_KEYS - 2)
             const errKeys = Object.keys(val)
-            const maxErrKeys = errKeys.length > COMPACTED_OBJECT_MAX_KEYS ? COMPACTED_OBJECT_MAX_KEYS : errKeys.length
-            for (let i = 0; i < maxErrKeys; i++) {
-                const k = errKeys[i]
-                if (k === undefined || k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
-                consumeCompactionBudget(budget)
-                consumeCompactionKeyBytes(budget, k)
+            let copied = 0
+            let omitted = 0
+            for (const k of errKeys) {
+                if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
+                if (k === 'name' || k === 'message') continue
                 const errProp: unknown = Reflect.get(val, k)
                 if (typeof errProp === 'function') continue
+                if (copied >= maxExtraErrKeys) {
+                    omitted++
+                    continue
+                }
                 errObj[k] = errProp
+                copied++
             }
-            return compactOversizedObject(errObj, limitBytes, depth, seen, budget)
+            const compacted = compactOversizedObject(errObj, limitBytes, depth, seen, budget)
+            if (omitted > 0 && typeof compacted === 'object' && compacted !== null) {
+                Reflect.set(compacted, '_omitted_keys_count', omitted)
+            }
+            return compacted
         }
         if (ArrayBuffer.isView(val) || utilTypes.isAnyArrayBuffer(val)) {
-            return `[BinaryData(${String(val.byteLength)} bytes) truncated by Code Mode result size guardrail]`
+            const byteLen = readIntrinsicBinaryByteLength(val)
+            return `[BinaryData(${byteLen !== null ? String(byteLen) : 'unknown'} bytes) truncated by Code Mode result size guardrail]`
         }
         const boxed = unboxPrimitiveSafely(val)
         if (boxed !== undefined) {
@@ -188,7 +216,7 @@ export function compactOversizedResult(
             if (typeof prim === 'string' && prim.length > TRUNCATED_STRING_THRESHOLD_CHARS) {
                 return `${prim.slice(0, TRUNCATED_STRING_PREVIEW_CHARS)}... [truncated by Code Mode result size guardrail]`
             }
-            return typeof prim === 'bigint' ? prim.toString() : prim
+            return typeof prim === 'bigint' ? formatBoundedBigInt(prim) : prim
         }
         return compactOversizedObject(val, limitBytes, depth, seen, budget)
     } finally {
@@ -246,7 +274,7 @@ function buildReplacerErrorClone(
     egressLimit: number
 ): Record<string, unknown> {
     const errName = typeof value.name === 'string' ? value.name : 'Error'
-    const errMsg = typeof value.message === 'string' ? value.message : String(value.message)
+    const errMsg = formatErrorMessageSafe(value.message)
     state.bytes += errName.length + errMsg.length + 24
     if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
     const plainErr: Record<string, unknown> = { name: errName, message: errMsg }
@@ -292,7 +320,7 @@ function createEgressReplacer(
                     return prim
                 }
                 if (typeof prim === 'bigint') {
-                    const str = prim.toString()
+                    const str = formatBoundedBigInt(prim)
                     state.bytes += str.length + 2
                     if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
                     return str
@@ -318,7 +346,7 @@ function createEgressReplacer(
             // Fast UTF-16 code unit lower-bound in replacer; exact UTF-8 byte length is checked once on resultJson
             state.bytes += value.length + 2
         } else if (typeof value === 'bigint') {
-            const str = value.toString()
+            const str = formatBoundedBigInt(value)
             state.bytes += str.length + 2
             if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
             return str
@@ -333,17 +361,28 @@ function createEgressReplacer(
 function handleEgressSerializationFailure(
     err: unknown,
     result: SandboxResult,
-    egressLimit: number
+    egressLimit: number,
+    healingEnabled = true
 ): void {
+    const prefix = healingEnabled ? '🛠️ AUTONOMOUS HEALING: ' : ''
     if (err instanceof Error && err.message.startsWith('EgressLimitExceeded:')) {
         const actualBytesStr = err.message.split(':')[1]
-        const actualBytes =
+        if (actualBytesStr === 'bigint') {
+            if (!tryCompactIntoResult(result, egressLimit)) {
+                result.success = false
+                result.error = `${prefix}Output limit exceeded: Result contains a BigInt exceeding the maximum allowed magnitude (4096 bits). Convert or truncate BigInt values before returning.`
+                result.result = undefined
+            }
+            return
+        }
+        const parsedActualBytes =
             actualBytesStr !== undefined ? Number(actualBytesStr) : egressLimit + 1
+        const actualBytes = Number.isFinite(parsedActualBytes) ? parsedActualBytes : egressLimit + 1
         const actualKb = (actualBytes / 1024).toFixed(1)
 
         if (!tryCompactIntoResult(result, egressLimit)) {
             result.success = false
-            result.error = `🛠️ AUTONOMOUS HEALING: Output limit exceeded: Result serialization exceeded the ${String(Math.round(egressLimit / 1024))}KB boundary (Actual size: >${actualKb}KB). Please aggregate or filter your results to reduce the payload size, or pass 'max_result_size' parameter (in bytes) to accommodate larger payloads.`
+            result.error = `${prefix}Output limit exceeded: Result serialization exceeded the ${String(Math.round(egressLimit / 1024))}KB boundary (Actual size: >${actualKb}KB). Please aggregate or filter your results to reduce the payload size, or pass 'max_result_size' parameter (in bytes) to accommodate larger payloads.`
             result.result = undefined
         }
         return
@@ -366,7 +405,8 @@ const MAX_EGRESS_ERROR_CHARS = 16_384
  */
 export function serializeAndEnforceEgress(
     result: SandboxResult,
-    maxResultSize?: number
+    maxResultSize?: number,
+    healingEnabled = true
 ): void {
     if (!result.success) {
         if (typeof result.error === 'string' && result.error.length > MAX_EGRESS_ERROR_CHARS) {
@@ -395,7 +435,8 @@ export function serializeAndEnforceEgress(
                 handleEgressSerializationFailure(
                     new Error(`EgressLimitExceeded:${String(rootValue.length + 2)}`),
                     result,
-                    egressLimit
+                    egressLimit,
+                    healingEnabled
                 )
                 return
             }
@@ -404,7 +445,8 @@ export function serializeAndEnforceEgress(
                 handleEgressSerializationFailure(
                     new Error(`EgressLimitExceeded:${String(byteLength)}`),
                     result,
-                    egressLimit
+                    egressLimit,
+                    healingEnabled
                 )
             }
             return
@@ -426,6 +468,6 @@ export function serializeAndEnforceEgress(
             result.result = undefined
         }
     } catch (err) {
-        handleEgressSerializationFailure(err, result, egressLimit)
+        handleEgressSerializationFailure(err, result, egressLimit, healingEnabled)
     }
 }

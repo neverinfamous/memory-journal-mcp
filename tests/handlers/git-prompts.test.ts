@@ -48,12 +48,14 @@ describe('Git MCP Prompts (commit & quickcommit)', () => {
             /Expected one of: lint, none, full/
         )
 
+        expect(lintText).toContain("Distinct from this prompt's `validation` parameter")
         const quickText = quickDef.handler({}, db).messages[0]?.content.text ?? ''
         expect(quickText).toContain('# Quick Commit Workflow')
         expect(quickText).toContain('--validation none')
         expect(quickText).toContain('--no-history')
         expect(quickText).toContain('memory-journal-mcp commit')
         expect(quickText).not.toContain('Defaults to 0.5 if omitted')
+        expect(quickText).not.toContain("this prompt's `validation` parameter")
         expect(quickText).not.toContain('<appDataDir>\\brain\\')
     })
 })

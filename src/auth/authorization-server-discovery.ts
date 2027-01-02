@@ -22,13 +22,13 @@ function parseDiscoveryUrl(metadataUrl: string): URL {
     } catch {
         throw new ConfigurationError(`Invalid authorization server URL: ${metadataUrl}`)
     }
-    if (parsedUrl.protocol !== 'https:') {
-        throw new ConfigurationError(`Authorization server URL must use HTTPS: ${metadataUrl}`)
-    }
     if (parsedUrl.username !== '' || parsedUrl.password !== '') {
         throw new ConfigurationError(
             `Authorization server URL must not contain credentials: ${parsedUrl.origin}`
         )
+    }
+    if (parsedUrl.protocol !== 'https:') {
+        throw new ConfigurationError(`Authorization server URL must use HTTPS: ${parsedUrl.origin}`)
     }
     return parsedUrl
 }
@@ -46,14 +46,22 @@ export class AuthorizationServerDiscovery {
 
     private cachedMetadata: AuthorizationServerMetadata | null = null
     private cacheExpiry = 0
+    // [INVARIANT] `clearCache()` bumps `cacheEpoch` so an in-flight `discover()` cannot write stale metadata back.
     private cacheEpoch = 0
     private inFlightDiscover: Promise<AuthorizationServerMetadata> | null = null
 
     constructor(config: AuthServerDiscoveryConfig) {
-        // Normalize URL (remove trailing slash)
         this.authServerUrl = config.authServerUrl.replace(/\/+$/, '')
-        this.cacheTtl = config.cacheTtl ?? 3600
-        this.timeout = config.timeout ?? 5000
+        const rawCacheTtl = config.cacheTtl ?? 3600
+        if (!Number.isFinite(rawCacheTtl) || rawCacheTtl < 0) {
+            throw new ConfigurationError('Authorization server discovery cacheTtl must be a finite non-negative number')
+        }
+        const rawTimeout = config.timeout ?? 5000
+        if (!Number.isFinite(rawTimeout) || rawTimeout <= 0) {
+            throw new ConfigurationError('Authorization server discovery timeout must be a finite positive number')
+        }
+        this.cacheTtl = rawCacheTtl
+        this.timeout = rawTimeout
 
         logger.info(`Authorization Server Discovery initialized for: ${this.authServerUrl}`, {
             module: 'AUTH',
@@ -68,10 +76,11 @@ export class AuthorizationServerDiscovery {
      * Results are cached for cacheTtl seconds.
      *
      * @returns Authorization server metadata
-     * @throws AuthServerDiscoveryError if discovery fails
+     * @throws ConfigurationError | AuthServerDiscoveryError if URL/DNS validation or metadata discovery fails
      */
     async discover(): Promise<AuthorizationServerMetadata> {
-        if (this.cachedMetadata && Date.now() < this.cacheExpiry) {
+        const now = Date.now()
+        if (this.cachedMetadata && now < this.cacheExpiry && this.cacheExpiry - now <= this.cacheTtl * 1000) {
             if (logger.isLevelEnabled('debug')) {
                 logger.debug('Using cached authorization server metadata', {
                     module: 'AUTH',
@@ -195,7 +204,6 @@ export class AuthorizationServerDiscovery {
             }
         }
 
-        // Validate issuer matches the expected URL
         // Per RFC 8414 §3.3, issuer MUST be identical to the authorization server URL
         const expectedIssuer = this.authServerUrl
         const actualIssuer = metadata.issuer.replace(/\/+$/, '')
@@ -221,7 +229,7 @@ export class AuthorizationServerDiscovery {
     /**
      * Get JWKS URI from metadata
      *
-     * @throws Error if metadata not discovered or jwks_uri not present
+     * @throws ConfigurationError if metadata not discovered or jwks_uri not present
      */
     getJwksUri(): string {
         const metadata = this.getMetadata()
@@ -288,7 +296,8 @@ export class AuthorizationServerDiscovery {
     }
 
     isCacheValid(): boolean {
-        return this.cachedMetadata !== null && Date.now() < this.cacheExpiry
+        const now = Date.now()
+        return this.cachedMetadata !== null && now < this.cacheExpiry && this.cacheExpiry - now <= this.cacheTtl * 1000
     }
 
     getAuthServerUrl(): string {

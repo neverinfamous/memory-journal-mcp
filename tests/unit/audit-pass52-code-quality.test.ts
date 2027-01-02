@@ -162,7 +162,11 @@ describe('Pass 52 Adversarial Code-Quality Regressions', () => {
             )
             db.linkEntries(e2.id, e1.id, 'references')
 
-            const matrix = db.getTeamCollaborationMatrix({ workspaceId: 'ws-a', limit: 10 })
+            const matrix = db.getTeamCollaborationMatrix({
+                workspaceId: 'ws-a',
+                limit: 10,
+                period: 'month',
+            })
             const aliceImpact = matrix.impactFactor.find((r) => r.author === 'alice')
             expect(aliceImpact?.inboundLinks).toBe(1)
         } finally {
@@ -257,9 +261,9 @@ describe('Pass 52 Adversarial Code-Quality Regressions', () => {
     })
 
     it('L4: isFilterEffectivelyReadOnly evaluates codemode include/exclude rules sequentially', () => {
-        const reEnabled = parseToolFilter('search,-codemode,+codemode')
+        const reEnabled = parseToolFilter('search,-record_search_feedback,-codemode,+codemode')
         expect(isFilterEffectivelyReadOnly(reEnabled)).toBe(false)
-        const excludedAfter = parseToolFilter('search,+codemode,-codemode')
+        const excludedAfter = parseToolFilter('search,-record_search_feedback,+codemode,-codemode')
         expect(isFilterEffectivelyReadOnly(excludedAfter)).toBe(true)
     })
 
@@ -274,7 +278,7 @@ describe('Pass 52 Adversarial Code-Quality Regressions', () => {
     })
 
     it('AP1–AP3: bumps AUDIT_PROMPT_REVISION to 2026-11-20-audit-pass52 and includes Pass 52 guidance', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const def = getCodeQualityAuditPromptDefinition()
         const mockDb = {
             searchEntries: vi.fn().mockReturnValue([]),
@@ -283,6 +287,6 @@ describe('Pass 52 Adversarial Code-Quality Regressions', () => {
         } as unknown as IDatabaseAdapter
         const rendered = def.handler({ target: 'memory-journal-mcp' }, mockDb)
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
     })
 })

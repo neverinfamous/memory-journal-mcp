@@ -100,6 +100,8 @@ function skipRegexLiteral(src: string, pos: number): number {
   return i;
 }
 
+// [INVARIANT] `canRegex`, `braceDepth`, and `tplBraces` must stay synchronized so regex literals
+// are distinguished from division and template expressions resume cleanly after matching `}`.
 function tokenizeSource(src: string): Token[] {
   const tokens: Token[] = [];
   const tplBraces: number[] = [];

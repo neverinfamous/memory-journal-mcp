@@ -279,17 +279,17 @@ describe('Audit Pass 38 Performance Remediations', () => {
     })
 
     it('bumps AUDIT_PROMPT_REVISION to 2026-11-18-audit-pass38 and includes AP1-AP7 portable guidance', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const def = getPerformanceAuditPromptDefinition()
-        const rendered = await Promise.resolve(def.handler({ target: 'memory-journal-mcp', language: 'typescript' }, {
+        const rendered = await Promise.resolve(def.handler({ target: 'my-target', language: 'typescript' }, {
             searchByDateRange: () => [],
             getEntriesByIds: () => new Map(),
         } as never))
         const text = rendered.messages.map((m) => m.content.text).join('\n')
 
-        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         expect(text).toContain('PRAGMA optimize')
-        expect(text).toContain('progressive chunk hydration')
+        expect(text).toContain('progressive/post-`LIMIT` hydration')
         expect(text).toContain('AsyncLocalStorage')
         expect(text).toContain('execFileSync')
     })

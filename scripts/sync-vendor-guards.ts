@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 
@@ -97,11 +97,22 @@ function parseLockRecord(raw: string): SyncLockRecord | null {
   }
 }
 
-function inspectAndClearStaleLock(lockPath: string, isPidAlive: (pid: number) => boolean): void {
+function inspectAndClearStaleLock(
+  cwd: string,
+  lockPath: string,
+  isPidAlive: (pid: number) => boolean
+): void {
+  assertNoSymlinkInSubpath(cwd, lockPath, 'sync lock');
   const st = lstatSync(lockPath, { throwIfNoEntry: false });
   if (st === undefined) return;
   if (st.isSymbolicLink() || !st.isFile()) throw new Error(`Refusing non-regular sync lock at ${lockPath}`);
-  const existingRaw = readFileSync(lockPath, 'utf8');
+  let existingRaw: string;
+  try {
+    existingRaw = readFileSync(lockPath, 'utf8');
+  } catch (err: unknown) {
+    if (getErrCode(err) === 'ENOENT') return;
+    throw err;
+  }
   const record = parseLockRecord(existingRaw);
   if (record === null) {
     throw new Error(`Malformed sync lock at ${lockPath}; inspect or remove manually before retrying.`);
@@ -135,12 +146,13 @@ export function acquireSyncVendorLock(
 ): () => void {
   const lockPath = resolve(cwd, SYNC_LOCK_REL_PATH);
   const isPidAlive = options?.isPidAlive ?? defaultIsPidAlive;
+  assertNoSymlinkInSubpath(cwd, lockPath, 'sync lock');
   mkdirSync(dirname(lockPath), { recursive: true });
   const recordJson =
     JSON.stringify({ pid: process.pid, libs: [...libsToSync], createdAt: new Date().toISOString() }, null, 2) + '\n';
 
   if (!tryWriteLockExclusive(lockPath, recordJson)) {
-    inspectAndClearStaleLock(lockPath, isPidAlive);
+    inspectAndClearStaleLock(cwd, lockPath, isPidAlive);
     if (!tryWriteLockExclusive(lockPath, recordJson)) {
       throw new Error(`Concurrent lock contention at ${lockPath}; retry after active sync finishes.`);
     }
@@ -150,6 +162,7 @@ export function acquireSyncVendorLock(
   return (): void => {
     if (released) return;
     released = true;
+    assertNoSymlinkInSubpath(cwd, lockPath, 'sync lock');
     const st = lstatSync(lockPath, { throwIfNoEntry: false });
     if (st === undefined || st.isSymbolicLink() || !st.isFile()) return;
     let raw: string;
@@ -194,7 +207,7 @@ function resolveGitDirFast(cwd: string): string | null {
  * Reject symlinks anywhere along `rootDir` -> `targetPath` (inclusive) so an intermediate
  * symlinked directory cannot bypass leaf `lstatSync` containment checks.
  */
-export function assertNoSymlinkInSubpath(rootDir: string, targetPath: string, label: string): void {
+export function assertNoSymlinkInSubpath(rootDir: string, targetPath: string, label: string): Stats | undefined {
   const resolvedRoot = resolve(rootDir);
   const resolvedTarget = resolve(targetPath);
   const rel = relative(resolvedRoot, resolvedTarget);
@@ -205,17 +218,37 @@ export function assertNoSymlinkInSubpath(rootDir: string, targetPath: string, la
   if (rootStat?.isSymbolicLink() === true) {
     throw new Error(`Refusing symbolic link at ${label} root: ${resolvedRoot}`);
   }
-  if (rel === '') return;
+  if (rel === '') return rootStat;
   let current = resolvedRoot;
+  let leafStat: Stats | undefined;
   for (const segment of rel.split(sep)) {
     if (segment === '' || segment === '.') continue;
     current = join(current, segment);
     const st = lstatSync(current, { throwIfNoEntry: false });
-    if (st === undefined) break;
+    if (st === undefined) return undefined;
     if (st.isSymbolicLink()) {
       throw new Error(`Refusing symbolic link in ${label}: ${current}`);
     }
+    leafStat = st;
   }
+  return leafStat;
+}
+
+/**
+ * Return a copy of `process.env` with all `GIT_*` overrides stripped so subprocess probes
+ * target the intended repository rather than a caller-injected `GIT_DIR`/`GIT_WORK_TREE`.
+ */
+export function getSanitizedVendorGitEnv(readOnly = false): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (/^GIT_/i.test(key)) continue;
+    env[key] = value;
+  }
+  if (readOnly) {
+    env['GIT_OPTIONAL_LOCKS'] = '0';
+  }
+  return env;
 }
 
 /**
@@ -231,13 +264,14 @@ export function assertCleanUpstreamLibPaths(
   const normalizedDirs = [...new Set(sourceDirs.map((d) => d.replace(/\\/g, '/').replace(/\/+$/, '')))];
   const rawStatus = execFileSync(
     'git',
-    ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...normalizedDirs],
+    ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...normalizedDirs],
     {
       cwd: upstreamRoot,
       encoding: 'utf8',
       maxBuffer: GIT_STATUS_MAX_BUFFER,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      env: getSanitizedVendorGitEnv(true),
     }
   );
   const dirtySet = new Set(parseGitPorcelainZ(rawStatus));
@@ -253,13 +287,25 @@ export function assertCleanUpstreamLibPaths(
 /**
  * Refuse vendor writes while `.git/index.lock` is active or when uncommitted changes
  * touch files outside `src/vendor/VENDOR.json` and `src/vendor/<libsToSync>/`.
+ * When `options.vendorOnlyScope` is true (used by `--metadata-only`), only paths under
+ * `src/vendor` are checked for foreign dirty files so unrelated WIP outside `src/vendor/`
+ * does not block metadata-only `VENDOR.json` HEAD refreshes.
  */
-export function assertSafeSyncWorktree(cwd: string, libsToSync: readonly string[], allowDirty: boolean): void {
+export function assertSafeSyncWorktree(
+  cwd: string,
+  libsToSync: readonly string[],
+  allowDirty: boolean,
+  options?: { vendorOnlyScope?: boolean }
+): void {
   let gitDirRaw = resolveGitDirFast(cwd);
   if (gitDirRaw === null) {
     try {
-      gitDirRaw = execFileSync('git', ['rev-parse', '--git-dir'], {
-        cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      gitDirRaw = execFileSync('git', ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'rev-parse', '--git-dir'], {
+        cwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        env: getSanitizedVendorGitEnv(true),
       }).trim();
     } catch (err: unknown) {
       const status = typeof err === 'object' && err !== null && 'status' in err ? err.status : undefined;
@@ -288,8 +334,16 @@ export function assertSafeSyncWorktree(cwd: string, libsToSync: readonly string[
   }
   if (allowDirty) return;
 
-  const rawStatus = execFileSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], {
-    cwd, encoding: 'utf8', maxBuffer: GIT_STATUS_MAX_BUFFER, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
+  const statusArgs = options?.vendorOnlyScope === true
+    ? ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', 'src/vendor']
+    : ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'];
+  const rawStatus = execFileSync('git', statusArgs, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: GIT_STATUS_MAX_BUFFER,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    windowsHide: true,
+    env: getSanitizedVendorGitEnv(true),
   });
   const foreignSet = new Set(parseGitPorcelainZ(rawStatus).filter((p) => !isAllowedVendorSyncPath(p, libsToSync)));
   if (foreignSet.size === 0) return;
@@ -299,6 +353,31 @@ export function assertSafeSyncWorktree(cwd: string, libsToSync: readonly string[
   throw new Error(
     `Refusing vendor sync for [${libsToSync.join(', ')}]: foreign uncommitted changes detected (${sorted.slice(0, MAX_FOREIGN_PREVIEW).join(', ')}${extra}). Another audit or editing session may be active; defer sync or pass --allow-dirty.`
   );
+}
+
+export type MetadataOnlyCheckItem =
+  | { kind: 'ts'; destFile: string; content: string }
+  | { kind: 'doc'; destFile: string; content: string }
+  | { kind: 'copy'; srcFile: string; destFile: string };
+
+/**
+ * [INVARIANT] Read-only content-drift probe for `--metadata-only`: returns any destination
+ * file that is missing, non-regular/symlinked, or byte-different from its staged upstream output.
+ */
+export function findVendorContentDrift(writes: readonly MetadataOnlyCheckItem[]): string[] {
+  const drifted: string[] = [];
+  for (const item of writes) {
+    const st = lstatSync(item.destFile, { throwIfNoEntry: false });
+    if (st === undefined || st.isSymbolicLink() || !st.isFile()) {
+      drifted.push(item.destFile);
+      continue;
+    }
+    const nextContent = item.kind === 'copy' ? readFileSync(item.srcFile) : Buffer.from(item.content, 'utf8');
+    if (st.size !== nextContent.byteLength || !readFileSync(item.destFile).equals(nextContent)) {
+      drifted.push(item.destFile);
+    }
+  }
+  return drifted;
 }
 
 /**

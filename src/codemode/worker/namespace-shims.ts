@@ -3,9 +3,12 @@
  * delegating tool wrappers, and `context` proxy fallbacks.
  */
 
+import { toSnakeCaseKey } from '../../utils/snake-case-key.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { wrapResult } from '../worker-result-proxy.js'
+import { sanitizeValidationToken } from '../normalizers/shared-utils.js'
 import { JOURNAL_TABLES, getSchemaHelp, listJournalTables } from '../api/schema-help.js'
+import { FORBIDDEN_PROXY_KEYS, SAFE_FN_PROPS } from '../proxy-namespaces.js'
 import {
     deepFreezeContextClone,
     IMMUTABLE_PROXY_TRAPS,
@@ -13,7 +16,7 @@ import {
     READONLY_MUTATION_TRAPS,
 } from './result-proxy-aliases.js'
 
-export const DB_TO_JOURNAL: Record<string, [string, string]> = createNullProtoRecord<[string, string]>({
+export const DB_TO_JOURNAL = createNullProtoRecord<[string, string]>({
     count: ['analytics', 'getStatistics'],
     analyze: ['analytics', 'getStatistics'],
     exists: ['core', 'getEntryById'],
@@ -34,12 +37,16 @@ export function createMaintenanceUnavailableFn(name: string): () => Promise<{
     success: false
     error: string
     code: string
+    category: 'validation'
+    recoverable: false
 }> {
     if (SCHEMA_OPS_NOT_RUN.has(name)) {
         return () =>
             Promise.resolve({
                 success: false,
                 code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: false,
                 error: `Schema operation '${name}' did not run`,
             })
     }
@@ -48,6 +55,8 @@ export function createMaintenanceUnavailableFn(name: string): () => Promise<{
             success: false,
             error: 'Maintenance call is not available',
             code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: false,
         })
 }
 
@@ -67,13 +76,13 @@ export function createCallableShim(shimMj: Record<string, unknown>, fnName = 'Me
             return shimMj
         },
         get(_t, p): unknown {
-            if (p === 'then') return undefined
+            if (typeof p === 'symbol' || p === 'then' || FORBIDDEN_PROXY_KEYS.has(p)) return undefined
             if (p === 'name') return fnName
             if (p === 'length') return 0
             if (p === 'bind' || p === 'call' || p === 'apply' || p === 'toString') {
                 return Function.prototype[p].bind(callableFn)
             }
-            return typeof p === 'string' ? shimMj[p] : undefined
+            return shimMj[p]
         },
     })
 }
@@ -206,8 +215,8 @@ export function createSchemaShim(shimMj: Record<string, unknown>): object {
         apply(): unknown {
             return schemaHelpFn()
         },
-        get(_t, p: string | symbol): unknown {
-            if (p === 'then') return undefined
+        get(t, p: string | symbol): unknown {
+            if (typeof p === 'symbol' || p === 'then' || FORBIDDEN_PROXY_KEYS.has(p)) return undefined
             if (p === 'help' || p === 'describe') return schemaHelpFn
             if (p === 'listTables') return listJournalTables
             if (p === 'describeTable' || p === 'getSchema') return schemaHelpFn
@@ -226,10 +235,12 @@ export function createSchemaShim(shimMj: Record<string, unknown>): object {
                 }
                 return schemaHelpFn()
             }
-            if (typeof p === 'string' && p in Function.prototype) {
-                return Reflect.get(Function.prototype, p) as unknown
+            if (SAFE_FN_PROPS.has(p)) {
+                const fnProp: unknown = Reflect.get(t, p)
+                return fnProp
             }
-            return Reflect.get(shimMj, p) as unknown
+            const val: unknown = Reflect.get(shimMj, p)
+            return val
         },
     })
 }
@@ -275,7 +286,6 @@ export function createEmptyFallback(): unknown {
         ...IMMUTABLE_PROXY_TRAPS,
         get(t, p): unknown {
             if (p in t) return t[p]
-            if (typeof p === 'symbol') return undefined
             return undefined
         },
     })
@@ -327,22 +337,28 @@ function stringifyContextTarget(target: Record<string, unknown>): string {
 }
 
 function createContextGetFn(
-    target: Record<string, unknown>
+    target: Record<string, unknown>,
+    healingEnabled: boolean
 ): (key?: string) => Promise<unknown> {
+    const maybeWrap = (value: unknown): unknown => (healingEnabled ? wrapResult(value) : value)
     return (key?: string) => {
         if (typeof key !== 'string') {
-            return Promise.resolve(wrapResult(target))
+            return Promise.resolve(maybeWrap(target))
         }
-        const snakeKey = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
-        if (Object.hasOwn(target, key)) return Promise.resolve(wrapResult(target[key]))
-        if (snakeKey !== key && Object.hasOwn(target, snakeKey)) {
-            return Promise.resolve(wrapResult(target[snakeKey]))
+        if (Object.hasOwn(target, key)) return Promise.resolve(maybeWrap(target[key]))
+        if (healingEnabled) {
+            const snakeKey = toSnakeCaseKey(key)
+            if (snakeKey !== key && Object.hasOwn(target, snakeKey)) {
+                return Promise.resolve(wrapResult(target[snakeKey]))
+            }
         }
         return Promise.resolve(
-            wrapResult({
+            maybeWrap({
                 success: false,
-                error: `Context key '${key}' was not found`,
+                error: `Context key '${sanitizeValidationToken(key)}' was not found`,
                 code: 'RESOURCE_NOT_FOUND',
+                category: 'resource',
+                recoverable: false,
             })
         )
     }
@@ -376,14 +392,14 @@ function resolveContextProxyProp(
     }
     if (prop === 'toString') return () => stringifyContextTarget(target)
     if (prop === 'toJSON') return () => target
-    if (prop === 'get') return createContextGetFn(target)
+    if (prop === 'get') return createContextGetFn(target, healingEnabled)
     if (!healingEnabled) return undefined
     if (prop === 'getContext' || prop === 'get_context') {
-        return createContextGetFn(target)
+        return createContextGetFn(target, true)
     }
-    // [INVARIANT]: Outer MCP parameter normalization converts camelCase keys inside `context`
-    // into snake_case; fall back transparently so `context.myKey` resolves `target.my_key`.
-    const snakeProp = prop.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
+    // [INVARIANT]: When healingEnabled is true, fall back from camelCase to snake_case keys
+    // so `context.myKey` resolves `target.my_key` after outer MCP parameter normalization.
+    const snakeProp = toSnakeCaseKey(prop)
     if (snakeProp !== prop && Object.hasOwn(target, snakeProp)) {
         return target[snakeProp]
     }

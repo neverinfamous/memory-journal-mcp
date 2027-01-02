@@ -1,18 +1,11 @@
 /**
- * [INTENT] Pure runtime-update planner (`planRuntimeUpdate`), external disk-write
- * reducer (`reduceExternalDiskWrite`), and startup scope seeding reducer for `ConfigManager`.
+ * [INTENT] Pure runtime-update planner (`planRuntimeUpdate`) for `ConfigManager`.
+ * Re-exports external disk-write and startup scope-seeding reducers from `config-manager-external-reducer.ts`.
  */
 
-import type { ProjectRegistryEntry } from '../types/index.js'
 import {
     BRIEFING_CONFIG_KEY_MAP,
-    parseFileDefaultProjectNumber,
-    parseStructuralDiskRegistry,
-    readFileDefaultProjectEntry,
-    readFileDefaultWorkspaceEntry,
-    sanitizeValidWorkspaceString,
     type BriefingConfigurableKey,
-    type ConfigCliEnvBaseline,
     type ConfigState,
     type DynamicConfig,
     type FieldSource,
@@ -20,8 +13,21 @@ import {
     type ScopeActiveSource,
     type UpdateConfigOptions,
 } from './config-manager-layers.js'
-import { deriveEffectiveConfig } from './config-manager-deriver.js'
-import { filterRegistryForNetworkTransport } from './project-registry-guards.js'
+import {
+    areProjectRegistriesEqual,
+    deriveEffectiveConfig,
+} from './config-manager-deriver.js'
+import {
+    cloneProjectRegistry,
+    type ProtectedNetworkDiskScopeInfo,
+} from './config-manager-external-reducer.js'
+export {
+    reduceExternalDiskWrite,
+    reduceSeedMissingScopeDefaults,
+    type ExternalDiskWriteParams,
+    type ExternalRegistryKeyChange,
+    type ProtectedNetworkDiskScopeInfo,
+} from './config-manager-external-reducer.js'
 
 export interface PersistProvenanceFlags {
     toolFilter: boolean
@@ -29,27 +35,6 @@ export interface PersistProvenanceFlags {
     defaultWorkspaceId: boolean
     defaultProjectNumber: boolean
     briefingKeys: ReadonlySet<BriefingConfigurableKey>
-}
-
-export interface ProtectedNetworkDiskScopeInfo {
-    protected: boolean
-    diskWs: string | undefined
-    diskProj: number | undefined
-}
-
-export interface ExternalRegistryKeyChange {
-    from: string
-    to?: string | undefined
-    previousProjectNumber?: number | undefined
-    projectNumber?: number | null | undefined
-}
-
-export interface ExternalDiskWriteParams {
-    diskConfig?: Record<string, unknown> | undefined
-    visibleRegistry: Record<string, ProjectRegistryEntry>
-    change?: ExternalRegistryKeyChange | undefined
-    diskDefaultsChanged?: boolean | undefined
-    protectedDiskScope?: ProtectedNetworkDiskScopeInfo | undefined
 }
 
 export interface RuntimeUpdatePlan {
@@ -116,11 +101,12 @@ function planBriefingUpdates(
             const changed = mutatedSet.has(target) || nextVal !== prevCfg.briefingConfig[target]
             if (!changed || nextVal === undefined) continue
             fallbackActive[target] = { kind: 'runtime', value: nextVal }
-            if (persist && (mutatedSet.size === 0 || mutatedSet.has(target))) {
+            if (persist && (mutated.briefingKeys === undefined || mutatedSet.has(target))) {
                 optimisticDisk.set(target, nextVal)
                 optimisticActive[target] = { kind: 'disk' }
                 persistKeys.add(target)
             } else {
+                persistKeys.delete(target)
                 optimisticActive[target] = { kind: 'runtime', value: nextVal }
             }
         }
@@ -205,6 +191,7 @@ function planScopeUpdates(
 
 function planToolFilterAndCodemode(
     state: ConfigState,
+    prevCfg: DynamicConfig,
     patch: Partial<DynamicConfig>,
     persist: boolean,
     mutated: MutatedConfigFields
@@ -231,6 +218,7 @@ function planToolFilterAndCodemode(
             optimisticDiskToolFilter = hasNonEmpty ? nextFilter : undefined
             optimisticToolFilter = hasNonEmpty ? { kind: 'disk' } : { kind: 'runtime', value: nextFilter }
         } else {
+            persistToolFilter = false
             optimisticToolFilter = fallbackToolFilter
         }
     }
@@ -238,7 +226,11 @@ function planToolFilterAndCodemode(
     let optimisticCodemode = state.active.codemode
     let optimisticDiskCodemode = state.disk.codemodeInternalFullAccess
     let persistCodemode = state.active.codemode.kind === 'disk'
-    if ('codemodeInternalFullAccess' in patch) {
+    if (
+        'codemodeInternalFullAccess' in patch &&
+        (mutated.codemodeInternalFullAccess === true ||
+            patch.codemodeInternalFullAccess !== prevCfg.codemodeInternalFullAccess)
+    ) {
         const nextCm = patch.codemodeInternalFullAccess
         fallbackCodemode = { kind: 'runtime', value: nextCm }
         if (persist && mutated.codemodeInternalFullAccess === true && nextCm !== undefined) {
@@ -246,6 +238,7 @@ function planToolFilterAndCodemode(
             optimisticDiskCodemode = nextCm
             optimisticCodemode = { kind: 'disk' }
         } else {
+            persistCodemode = false
             optimisticCodemode = fallbackCodemode
         }
     }
@@ -273,12 +266,17 @@ export function planRuntimeUpdate(
     const mutated = collectMutatedFieldFlags(prevCfg, patch, options)
     const briefing = planBriefingUpdates(state, prevCfg, patch, persist, mutated)
     const scope = planScopeUpdates(state, prevCfg, patch, persist, mutated, options, protectedDiskScope)
-    const scalars = planToolFilterAndCodemode(state, patch, persist, mutated)
+    const scalars = planToolFilterAndCodemode(state, prevCfg, patch, persist, mutated)
     const nextRuntime = {
         ...state.runtime,
         runtimeVisibleRegistry:
-            patch.briefingConfig !== undefined && 'projectRegistry' in patch.briefingConfig
-                ? patch.briefingConfig.projectRegistry
+            patch.briefingConfig !== undefined &&
+            Object.hasOwn(patch.briefingConfig, 'projectRegistry') &&
+            !areProjectRegistriesEqual(
+                patch.briefingConfig.projectRegistry,
+                prevCfg.briefingConfig.projectRegistry
+            )
+                ? cloneProjectRegistry(patch.briefingConfig.projectRegistry)
                 : state.runtime.runtimeVisibleRegistry,
         toolFilterConfigOverride:
             'toolFilterConfig' in patch
@@ -323,164 +321,5 @@ export function planRuntimeUpdate(
             defaultProjectNumber: scope.persistProj,
             briefingKeys: briefing.persistKeys,
         },
-    }
-}
-
-function updateCliTombstones(
-    state: ConfigState,
-    params: ExternalDiskWriteParams
-): { omittedKeys: Set<string>; omittedNums: Set<number> } {
-    const omittedKeys = new Set(state.runtime.omittedVisibleCliKeys)
-    const omittedNums = new Set(state.runtime.omittedVisibleCliNumbers)
-    const isNetwork = state.cliEnv.registryAllowedRoots !== undefined
-    if (params.change !== undefined && state.cliEnv.unfilteredProjectRegistry !== undefined) {
-        const visibleCli = isNetwork
-            ? (filterRegistryForNetworkTransport(
-                  state.cliEnv.unfilteredProjectRegistry,
-                  true,
-                  state.cliEnv.registryAllowedRoots
-              ) ?? {})
-            : state.cliEnv.unfilteredProjectRegistry
-        const fromLower = params.change.from.trim().toLowerCase()
-        for (const k of Object.keys(visibleCli)) {
-            if (k.trim().toLowerCase() === fromLower) {
-                omittedKeys.add(fromLower)
-                const num = visibleCli[k]?.project_number ?? state.cliEnv.unfilteredProjectRegistry[k]?.id
-                if (typeof num === 'number') omittedNums.add(num)
-            }
-        }
-    }
-    for (const [k, entry] of Object.entries(params.visibleRegistry)) {
-        omittedKeys.delete(k.trim().toLowerCase())
-        if (typeof entry.project_number === 'number') omittedNums.delete(entry.project_number)
-    }
-    return { omittedKeys, omittedNums }
-}
-
-function applyExternalScopeChange(
-    curScope: ScopeActiveSource,
-    curWs: string | undefined,
-    curProj: number | undefined,
-    change: ExternalRegistryKeyChange | undefined
-): ScopeActiveSource {
-    if (change === undefined) return curScope
-    const matchesWs = curWs?.trim().toLowerCase() === change.from.trim().toLowerCase()
-    const matchesProj = change.previousProjectNumber !== undefined && curProj === change.previousProjectNumber
-    if (!matchesWs && !matchesProj) return curScope
-    if (change.to !== undefined) {
-        const updatedWs = matchesWs ? change.to : curWs
-        const updatedProj =
-            typeof change.projectNumber === 'number'
-                ? change.projectNumber
-                : change.projectNumber === null
-                  ? undefined
-                  : curProj
-        return {
-            ws: { kind: 'runtime', value: updatedWs },
-            proj: { kind: 'runtime', value: updatedProj },
-        }
-    }
-    return {
-        ws: { kind: 'runtime', value: matchesWs ? undefined : curWs },
-        proj: { kind: 'runtime', value: undefined },
-    }
-}
-
-/** Pure reducer for external `project-tools` / Code Mode `config.json` registry writes. */
-export function reduceExternalDiskWrite(state: ConfigState, params: ExternalDiskWriteParams): ConfigState {
-    const prevBc = deriveEffectiveConfig(state).dynamicConfig.briefingConfig
-    const nextDiskReg =
-        params.diskConfig !== undefined && 'projectRegistry' in params.diskConfig
-            ? parseStructuralDiskRegistry(params.diskConfig['projectRegistry'])
-            : state.disk.unfilteredProjectRegistry
-    const { omittedKeys, omittedNums } = updateCliTombstones(state, params)
-    let nextActiveScope = applyExternalScopeChange(
-        state.active.scope,
-        prevBc.defaultWorkspaceId,
-        prevBc.defaultProjectNumber,
-        params.change
-    )
-
-    let nextDiskRawScope = state.disk.rawScope
-    if (params.protectedDiskScope?.protected === true) {
-        nextDiskRawScope = {
-            workspaceId: params.protectedDiskScope.diskWs,
-            projectNumber: params.protectedDiskScope.diskProj,
-        }
-        nextActiveScope = {
-            ws: nextActiveScope.ws.kind === 'disk' ? { kind: 'baseline' } : nextActiveScope.ws,
-            proj: nextActiveScope.proj.kind === 'disk' ? { kind: 'baseline' } : nextActiveScope.proj,
-        }
-    } else if (params.diskConfig !== undefined) {
-        const diskWs = sanitizeValidWorkspaceString(readFileDefaultWorkspaceEntry(params.diskConfig).value)
-        const diskProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(params.diskConfig).value)
-        const afterBc = deriveEffectiveConfig({
-            ...state,
-            runtime: { ...state.runtime, runtimeVisibleRegistry: params.visibleRegistry },
-            active: { ...state.active, scope: nextActiveScope },
-        }).dynamicConfig.briefingConfig
-        // [INVARIANT] Advance diskLayer.rawScope only on self-caused defaults change or exact match with
-        // effective memory so unreloaded external disk edits still trigger reloadFromFile().
-        nextDiskRawScope = {
-            workspaceId:
-                params.diskDefaultsChanged === true || diskWs === afterBc.defaultWorkspaceId
-                    ? diskWs
-                    : state.disk.rawScope.workspaceId,
-            projectNumber:
-                params.diskDefaultsChanged === true || diskProj === afterBc.defaultProjectNumber
-                    ? diskProj
-                    : state.disk.rawScope.projectNumber,
-        }
-    }
-
-    return {
-        cliEnv: state.cliEnv,
-        disk: { ...state.disk, unfilteredProjectRegistry: nextDiskReg, rawScope: nextDiskRawScope },
-        runtime: {
-            ...state.runtime,
-            runtimeVisibleRegistry: params.visibleRegistry,
-            omittedVisibleCliKeys: omittedKeys,
-            omittedVisibleCliNumbers: omittedNums,
-        },
-        active: { ...state.active, scope: nextActiveScope },
-    }
-}
-
-/** Pure reducer for `ConfigManager.seedMissingScopeDefaults(...)`. */
-export function reduceSeedMissingScopeDefaults(
-    state: ConfigState,
-    defaults: ConfigCliEnvBaseline,
-    hasConfigFile: boolean
-): { nextState: ConfigState; changed: boolean } {
-    const nextRoots = state.cliEnv.registryAllowedRoots ?? defaults.registryAllowedRoots
-    const rootsChanged = nextRoots !== state.cliEnv.registryAllowedRoots
-    if (hasConfigFile) {
-        if (!rootsChanged) return { nextState: state, changed: false }
-        return {
-            nextState: { ...state, cliEnv: { ...state.cliEnv, registryAllowedRoots: nextRoots } },
-            changed: true,
-        }
-    }
-    const validWs = sanitizeValidWorkspaceString(defaults.defaultWorkspaceId)
-    const nextCliWs = state.cliEnv.unfilteredScope.workspaceId ?? validWs
-    const nextCliProj = state.cliEnv.unfilteredScope.projectNumber ?? defaults.defaultProjectNumber
-    const nextCliReg = state.cliEnv.unfilteredProjectRegistry ?? defaults.projectRegistry
-    const changed =
-        rootsChanged ||
-        nextCliWs !== state.cliEnv.unfilteredScope.workspaceId ||
-        nextCliProj !== state.cliEnv.unfilteredScope.projectNumber ||
-        nextCliReg !== state.cliEnv.unfilteredProjectRegistry
-    if (!changed) return { nextState: state, changed: false }
-    return {
-        nextState: {
-            ...state,
-            cliEnv: {
-                ...state.cliEnv,
-                registryAllowedRoots: nextRoots,
-                unfilteredScope: { workspaceId: nextCliWs, projectNumber: nextCliProj },
-                unfilteredProjectRegistry: nextCliReg,
-            },
-        },
-        changed: true,
     }
 }

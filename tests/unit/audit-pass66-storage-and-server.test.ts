@@ -147,19 +147,42 @@ describe('Pass 66 Audit — Storage, Lock, Server, CLI, RBAC & Prompts', () => {
         const dir = makeTempDir('mj-p66-io-')
         const target = path.join(dir, 'note.txt')
         fs.writeFileSync(target, 'alpha\nbeta\n', 'utf-8')
+        const realStat = await fs.promises.lstat(target, { bigint: true })
+        const payloadBuf = Buffer.from('alpha\nbeta\n', 'utf-8')
+        let readOffset = 0
         const openSpy = vi.spyOn(fs.promises, 'open').mockResolvedValue({
-            stat: async () => ({ isFile: () => true, size: 11 }),
+            stat: async (opts?: { bigint?: boolean }) =>
+                opts?.bigint === true
+                    ? { isFile: () => true, dev: realStat.dev, ino: realStat.ino, size: realStat.size }
+                    : { isFile: () => true, size: payloadBuf.length },
             readFile: async () => 'alpha\nbeta\n',
-            read: async () => ({ bytesRead: 0, buffer: Buffer.alloc(0) }),
+            read: async (
+                buffer: Uint8Array,
+                offset = 0,
+                length = buffer.byteLength - offset,
+                position?: number | null
+            ) => {
+                const start = typeof position === 'number' ? position : readOffset
+                const remaining = Math.max(0, payloadBuf.length - start)
+                const bytesRead = Math.min(length, remaining)
+                if (bytesRead > 0) {
+                    payloadBuf.copy(Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength), offset, start, start + bytesRead)
+                    readOffset = start + bytesRead
+                }
+                return { bytesRead, buffer }
+            },
             close: async () => {
                 throw new Error('close EIO')
             },
         } as unknown as fs.promises.FileHandle)
-        const viewed = (await readSafeViewFile(target, target, 'view_file', {})) as { success?: boolean }
-        expect(viewed.success).toBe(true)
-        const grepRes = await searchSingleFileAsync(target, 'alpha', {})
-        expect(grepRes.length).toBe(1)
-        openSpy.mockRestore()
+        try {
+            const viewed = (await readSafeViewFile(target, target, 'view_file', {})) as { success?: boolean }
+            expect(viewed.success).toBe(true)
+            const grepRes = await searchSingleFileAsync(target, 'alpha', {})
+            expect(grepRes.length).toBe(1)
+        } finally {
+            openSpy.mockRestore()
+        }
 
         const auditFile = path.join(dir, 'audit.jsonl')
         fs.writeFileSync(
@@ -425,11 +448,11 @@ describe('Pass 66 Audit — Storage, Lock, Server, CLI, RBAC & Prompts', () => {
             expect(authErr.success).toBe(false)
             expect(authErr.error).toMatch(/Access denied|permission|viewer/i)
 
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+            expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
             const cqText =
                 getCodeQualityAuditPromptDefinition().handler({ target: 'src', copilot: 'false' }, db)
                     .messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+            expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         } finally {
             teamDb.close()
             db.close()

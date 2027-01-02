@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { GIT_CMD_MAX_BUFFER, GIT_TIMEOUT_MS } from './constants.js';
-import { hasUnsafeWin32PathSyntax, isPathContained, scrubCredentialUrls } from './security-utils.js';
+import { hasUnsafeWin32PathSyntax, isPathContained, sanitizeLogText, scrubCredentialUrls } from './security-utils.js';
 
 const execFileAsync = promisify(execFile);
 const FILTER_KEY_PATTERN = '^(user\\.(name|email)|core\\.(worktree|excludesfile)|filter\\..*\\.(clean|process|smudge|required))$';
@@ -49,7 +49,8 @@ interface ParsedGitConfig {
   clearExcludesFile: boolean;
 }
 
-function parseGitConfigOutput(raw: string): ParsedGitConfig {
+/** @internal Exported for case-normalization regression tests. */
+export function parseGitConfigOutput(raw: string): ParsedGitConfig {
   const drivers = new Set<string>();
   const userLines: string[] = [];
   let worktree: string | undefined;
@@ -70,10 +71,11 @@ function parseGitConfigOutput(raw: string): ParsedGitConfig {
     }
     if (keyLower === 'core.worktree') { worktree = val; continue; }
     if (keyLower === 'core.excludesfile') {
+      // [BOUNDARY]: Always clear repo-controlled local/worktree excludesfile; clear global/system only on unsafe Win32 path syntax.
       if (scope === 'local' || scope === 'worktree' || hasUnsafeWin32PathSyntax(val)) clearExcludesFile = true;
       continue;
     }
-    if (!key.startsWith('filter.')) continue;
+    if (!keyLower.startsWith('filter.')) continue;
     const lastDot = key.lastIndexOf('.');
     if (lastDot <= 7) continue;
     const driver = key.slice(7, lastDot);
@@ -106,19 +108,19 @@ function assertContainedWorktree(cwd: string, worktree: string | undefined, base
   const rawWt = envWt ?? worktree;
   if (rawWt === undefined) return;
   if (!rawWt.trim() || hasUnsafeWin32PathSyntax(rawWt)) {
-    throw new Error(`Unsafe git worktree path rejected: ${scrubCredentialUrls(rawWt)}`);
+    throw new Error(`Unsafe git worktree path rejected: ${sanitizeLogText(scrubCredentialUrls(rawWt))}`);
   }
   const realCwd = fs.realpathSync(cwd);
   const candidate = resolveWorktreeCandidate(cwd, realCwd, rawWt, envWt !== undefined, srcEnv);
   if (hasUnsafeWin32PathSyntax(candidate) || !isPathContained(realCwd, candidate)) {
-    throw new Error(`Git worktree escapes repository root: ${scrubCredentialUrls(rawWt)}`);
+    throw new Error(`Git worktree escapes repository root: ${sanitizeLogText(scrubCredentialUrls(rawWt))}`);
   }
   let cur = candidate;
   while (true) {
     const st = fs.lstatSync(cur, { throwIfNoEntry: false });
     if (st) {
-      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`Unsafe git worktree symlink or non-directory: ${cur}`);
-      if (!isPathContained(realCwd, fs.realpathSync(cur))) throw new Error(`Git worktree realpath escapes repository root: ${rawWt}`);
+      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`Unsafe git worktree symlink or non-directory: ${sanitizeLogText(scrubCredentialUrls(cur))}`);
+      if (!isPathContained(realCwd, fs.realpathSync(cur))) throw new Error(`Git worktree realpath escapes repository root: ${sanitizeLogText(scrubCredentialUrls(rawWt))}`);
       break;
     }
     const parent = path.dirname(cur);
@@ -135,9 +137,12 @@ function applyDisabledFilterEnv(raw: string, cwd: string, baseEnv?: NodeJS.Proce
 
   const nextEnv: NodeJS.ProcessEnv = { ...srcEnv };
   const rawCount = typeof srcEnv['GIT_CONFIG_COUNT'] === 'string' ? srcEnv['GIT_CONFIG_COUNT'].trim() : '';
-  let count = NON_NEG_INT_RE.test(rawCount) ? Number.parseInt(rawCount, 10) : 0;
+  if (rawCount !== '' && !NON_NEG_INT_RE.test(rawCount)) {
+    throw new Error(`Invalid inherited GIT_CONFIG_COUNT value: ${sanitizeLogText(rawCount)}`);
+  }
+  let count = rawCount === '' ? 0 : Number.parseInt(rawCount, 10);
   if (!Number.isSafeInteger(count) || count > 1024) {
-    throw new Error(`Invalid inherited GIT_CONFIG_COUNT value: ${rawCount}`);
+    throw new Error(`Invalid inherited GIT_CONFIG_COUNT value: ${sanitizeLogText(rawCount)}`);
   }
   if (clearExcludesFile) {
     nextEnv[`GIT_CONFIG_KEY_${count}`] = 'core.excludesFile';
@@ -168,7 +173,7 @@ function formatConfigFailure(err: unknown, status?: number | null, stderr?: stri
       ? String(err)
       : (err !== undefined && err !== null ? (JSON.stringify(err) ?? typeof err) : `exit ${status ?? 'unknown'}`);
   const detail = stderr?.trim() || errStr;
-  return new Error(`Git filter config inspection failed: ${scrubCredentialUrls(detail)}`, err instanceof Error ? { cause: err } : undefined);
+  return new Error(`Git filter config inspection failed: ${sanitizeLogText(scrubCredentialUrls(detail))}`, err instanceof Error ? { cause: err } : undefined);
 }
 
 /** [INTENT]: Inspect `user.(name|email)`, validate `core.worktree`, and neutralize `core.excludesfile` / `filter.<driver>.*` in 1 config call. */
@@ -199,16 +204,16 @@ export function buildSafeUncommittedGitContext(cwd: string, baseEnv?: NodeJS.Pro
 
 /** [INTENT]: Async counterpart of `buildSafeUncommittedGitContext` for `getUncommittedStateAsync`. */
 export async function buildSafeUncommittedGitContextAsync(cwd: string, baseEnv?: NodeJS.ProcessEnv): Promise<SafeUncommittedGitContext> {
+  let stdout: string;
   try {
-    const { stdout } = await execFileAsync('git', FILTER_CONFIG_ARGS, {
+    ({ stdout } = await execFileAsync('git', FILTER_CONFIG_ARGS, {
       cwd,
       encoding: 'utf-8',
       maxBuffer: GIT_CMD_MAX_BUFFER,
       timeout: GIT_TIMEOUT_MS,
       windowsHide: true,
       ...(baseEnv ? { env: baseEnv } : {}),
-    });
-    return applyDisabledFilterEnv(stdout, cwd, baseEnv);
+    }));
   } catch (err: unknown) {
     if (err instanceof Error && 'code' in err && (err.code === 1 || err.code === 'ENOENT')) {
       assertContainedWorktree(cwd, undefined, baseEnv);
@@ -217,10 +222,5 @@ export async function buildSafeUncommittedGitContextAsync(cwd: string, baseEnv?:
     const stderr = err instanceof Error && 'stderr' in err && typeof err.stderr === 'string' ? err.stderr : '';
     throw formatConfigFailure(err, undefined, stderr);
   }
+  return applyDisabledFilterEnv(stdout, cwd, baseEnv);
 }
-
-export const buildFilterSafeGitEnv = (cwd: string, baseEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
-  buildSafeUncommittedGitContext(cwd, baseEnv).env;
-
-export const buildFilterSafeGitEnvAsync = async (cwd: string, baseEnv?: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> =>
-  (await buildSafeUncommittedGitContextAsync(cwd, baseEnv)).env;

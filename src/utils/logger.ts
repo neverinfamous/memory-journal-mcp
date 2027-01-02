@@ -14,8 +14,10 @@ import {
     MAX_LOG_SCRUB_ARRAY_ITEMS,
     MAX_LOG_SCRUB_OBJECT_KEYS,
     MAX_LOG_SCRUB_TOTAL_NODES,
+    redactUrlPassword,
     type ScrubBudget,
-    sliceForLogScrub,
+    scrubBoundedLogString,
+    stripAnsiAndControlChars,
     tryResolveToJson,
 } from './sanitize-value-helpers.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
@@ -49,14 +51,23 @@ function sanitizeLogValue(
     budget: ScrubBudget = { count: 0 }
 ): unknown {
     if (isCrossRealmError(value)) {
-        return sanitizeErrorForLogging(sliceForLogScrub(`${value.name}: ${value.message}`))
+        return stripAnsiAndControlChars(
+            scrubBoundedLogString(`${value.name}: ${value.message}`, sanitizeErrorForLogging),
+            { preserveNewlines: false }
+        )
     }
     if (isCrossRealmDate(value)) return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
     if (value instanceof URL) {
-        return sanitizeErrorForLogging(sliceForLogScrub(value.toString())).replace(/[\r\n]+/g, ' ')
+        return stripAnsiAndControlChars(
+            scrubBoundedLogString(redactUrlPassword(value), sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
+            { preserveNewlines: false }
+        )
     }
     if (typeof value === 'string') {
-        return sanitizeErrorForLogging(sliceForLogScrub(value)).replace(/[\r\n]+/g, ' ')
+        return stripAnsiAndControlChars(
+            scrubBoundedLogString(value, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
+            { preserveNewlines: false }
+        )
     }
     if (typeof value === 'function') return '[Function]'
     if (typeof value === 'bigint') return value.toString()
@@ -92,9 +103,15 @@ function sanitizeLogValue(
                     continue
                 }
                 count++
-                const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' ')
+                const safeKey = stripAnsiAndControlChars(
+                    scrubBoundedLogString(k, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
+                    { preserveNewlines: false }
+                )
                 out[safeKey] =
-                    SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
+                    (SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))) &&
+                    v !== undefined &&
+                    v !== null &&
+                    v !== ''
                         ? '[REDACTED]'
                         : sanitizeLogValue(v, seen, depth + 1, budget)
             }
@@ -106,6 +123,50 @@ function sanitizeLogValue(
     } finally {
         seen.delete(value)
     }
+}
+
+function sanitizeContextExtras(context: LogContext): Record<string, unknown> | undefined {
+    let sanitizedExtras: Record<string, unknown> | undefined
+    let rootSeen: WeakSet<object> | undefined
+    const budget: ScrubBudget = { count: 0 }
+    let keyCount = 0
+    for (const k in context) {
+        if (!Object.hasOwn(context, k)) continue
+        const v = context[k]
+        if (
+            k === 'module' ||
+            k === 'operation' ||
+            k === '__proto__' ||
+            k === 'constructor' ||
+            k === 'prototype' ||
+            k === 'toJSON' ||
+            typeof v === 'function'
+        ) {
+            continue
+        }
+        if (keyCount++ >= MAX_LOG_SCRUB_OBJECT_KEYS || budget.count >= MAX_LOG_SCRUB_TOTAL_NODES) {
+            sanitizedExtras ??= createNullProtoRecord()
+            sanitizedExtras['_truncatedKeys'] = true
+            break
+        }
+        if (sanitizedExtras === undefined || rootSeen === undefined) {
+            sanitizedExtras = createNullProtoRecord()
+            rootSeen = new WeakSet()
+            rootSeen.add(context)
+        }
+        const safeKey = stripAnsiAndControlChars(
+            scrubBoundedLogString(k, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' '),
+            { preserveNewlines: false }
+        )
+        sanitizedExtras[safeKey] =
+            (SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))) &&
+            v !== undefined &&
+            v !== null &&
+            v !== ''
+                ? '[REDACTED]'
+                : sanitizeLogValue(v, rootSeen, 0, budget)
+    }
+    return sanitizedExtras
 }
 
 class Logger {
@@ -127,57 +188,31 @@ class Logger {
         if (!this.shouldLog(level)) return
 
         // Sanitize all user-controlled inputs to prevent log injection (CodeQL js/log-injection).
-        // Each .replace() must be applied inline — CodeQL cannot track sanitization through method calls.
-        const safeMessage = sanitizeErrorForLogging(sliceForLogScrub(message)).replace(/\n|\r/g, '')
+        // Trailing .replace(/\n|\r/g, '') is applied inline because CodeQL cannot track newline sanitization through helper calls.
+        const safeMessage = stripAnsiAndControlChars(
+            scrubBoundedLogString(message, sanitizeErrorForLogging),
+            { preserveNewlines: false }
+        ).replace(/\n|\r/g, '')
         const timestamp = new Date().toISOString()
         const levelUpper = level.toUpperCase().padEnd(8)
 
         const mod = context?.module
-            ? `[${sanitizeErrorForLogging(sliceForLogScrub(context.module)).replace(/\n|\r/g, '')}]`
+            ? `[${stripAnsiAndControlChars(
+                  scrubBoundedLogString(context.module, sanitizeErrorForLogging),
+                  { preserveNewlines: false }
+              ).replace(/\n|\r/g, '')}]`
             : ''
         const op = context?.operation
-            ? `[${sanitizeErrorForLogging(sliceForLogScrub(context.operation)).replace(/\n|\r/g, '')}]`
+            ? `[${stripAnsiAndControlChars(
+                  scrubBoundedLogString(context.operation, sanitizeErrorForLogging),
+                  { preserveNewlines: false }
+              ).replace(/\n|\r/g, '')}]`
             : ''
 
         let line = `[${timestamp}] [${levelUpper}] ${mod}${op} ${safeMessage}`
 
-        // Add context as JSON if there are additional fields
         if (context !== undefined) {
-            let sanitizedExtras: Record<string, unknown> | undefined
-            let rootSeen: WeakSet<object> | undefined
-            const budget: ScrubBudget = { count: 0 }
-            let keyCount = 0
-            for (const k in context) {
-                if (!Object.hasOwn(context, k)) continue
-                const v = context[k]
-                if (
-                    k === 'module' ||
-                    k === 'operation' ||
-                    k === '__proto__' ||
-                    k === 'constructor' ||
-                    k === 'prototype' ||
-                    k === 'toJSON' ||
-                    typeof v === 'function'
-                ) {
-                    continue
-                }
-                if (keyCount++ >= MAX_LOG_SCRUB_OBJECT_KEYS || budget.count >= MAX_LOG_SCRUB_TOTAL_NODES) {
-                    sanitizedExtras ??= createNullProtoRecord()
-                    sanitizedExtras['_truncatedKeys'] = true
-                    break
-                }
-                if (sanitizedExtras === undefined || rootSeen === undefined) {
-                    sanitizedExtras = createNullProtoRecord()
-                    rootSeen = new WeakSet()
-                    rootSeen.add(context)
-                }
-                const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' ')
-                sanitizedExtras[safeKey] =
-                    SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
-                        ? '[REDACTED]'
-                        : sanitizeLogValue(v, rootSeen, 0, budget)
-            }
-
+            const sanitizedExtras = sanitizeContextExtras(context)
             if (sanitizedExtras !== undefined) {
                 try {
                     const serialized = JSON.stringify(sanitizedExtras)
@@ -237,9 +272,13 @@ class Logger {
 type LogLevelListener = (level: LogLevel) => void
 const logLevelListeners: LogLevelListener[] = []
 
-/** Register a listener notified whenever `logger.setLevel` changes the active level. */
-export function onLogLevelChange(listener: LogLevelListener): void {
+/** Register a listener notified whenever `logger.setLevel` changes the active level. Returns an unsubscribe callback. */
+export function onLogLevelChange(listener: LogLevelListener): () => void {
     logLevelListeners.push(listener)
+    return () => {
+        const idx = logLevelListeners.indexOf(listener)
+        if (idx !== -1) logLevelListeners.splice(idx, 1)
+    }
 }
 
 // Get log level from environment (validated against known levels; map 'warn' -> 'warning' for mcp-logger parity)

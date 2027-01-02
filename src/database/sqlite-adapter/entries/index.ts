@@ -1,4 +1,15 @@
-import type { JournalEntry, EntryType, ImportanceResult, EntryRevision, AnchorStatus, Anchor, ToolHandlerConfig } from '../../../types/index.js'
+import type {
+    JournalEntry,
+    EntryType,
+    ImportanceResult,
+    EntryFeedbackDetail,
+    RecordEntryFeedbackInput,
+    RecordEntryFeedbackResult,
+    EntryRevision,
+    AnchorStatus,
+    Anchor,
+    ToolHandlerConfig,
+} from '../../../types/index.js'
 import type { CreateEntryInput } from '../../core/interfaces.js'
 import type { NativeConnectionManager } from '../native-connection.js'
 import type { TagsManager } from '../tags.js'
@@ -39,6 +50,7 @@ import {
 } from './search/index.js'
 export { levenshteinDistance, buildVocabulary, findFuzzyMatches, expandFuzzyQuery } from './fuzzy-matcher.js'
 import { calculateImportance, getEntriesByIdsWithImportance, getImportanceScoresByIds } from './importance.js'
+import { getEntryFeedback, recordEntryFeedback } from './feedback.js'
 import { getGraphSummaryStats, getStatistics, type GraphSummaryStats } from './statistics.js'
 import {
     updateAnchorStatus,
@@ -209,6 +221,7 @@ export class EntriesManager {
                 excludeTags,
             })
         }
+        // [INVARIANT] Coerce `sortBy === 'blended'` (requires FTS rank) to `'importance'` when `isPersonal === undefined`.
         const recentSortBy: SortBy = sortBy === 'blended' ? 'importance' : (sortBy ?? 'timestamp')
         return getRecentEntriesQuery(
             this.sharedContext,
@@ -345,7 +358,7 @@ export class EntriesManager {
     }
 
     getStatistics(
-        timeframe: 'day' | 'week' | 'month' | 'year' = 'month',
+        groupBy: 'day' | 'week' | 'month' | 'year' = 'week',
         startDate?: string,
         endDate?: string,
         projectBreakdown?: boolean,
@@ -354,7 +367,7 @@ export class EntriesManager {
     ): Record<string, unknown> {
         return getStatistics(
             this.sharedContext,
-            timeframe,
+            groupBy,
             startDate,
             endDate,
             projectBreakdown,
@@ -396,14 +409,16 @@ export class EntriesManager {
         limit: number,
         workspaceId?: string,
         projectNumber?: number,
-        sessionId?: string
+        sessionId?: string,
+        statusFilter?: 'pending' | 'stale' | 'all'
     ): { id: number; timestamp: string }[] {
         return getRecentAnchoredEntries(
             this.sharedContext,
             limit,
             workspaceId,
             projectNumber,
-            sessionId
+            sessionId,
+            statusFilter
         )
     }
 
@@ -429,5 +444,13 @@ export class EntriesManager {
 
     getLatestEntryPerProject(): Map<string, { id: number; timestamp: string; entryType: string }> {
         return getLatestEntryPerProject(this.sharedContext)
+    }
+
+    recordEntryFeedback(input: RecordEntryFeedbackInput): RecordEntryFeedbackResult {
+        return recordEntryFeedback(this.sharedContext, input)
+    }
+
+    getEntryFeedback(entryId: number, workspaceId?: string): EntryFeedbackDetail | null {
+        return getEntryFeedback(this.sharedContext, entryId, workspaceId)
     }
 }

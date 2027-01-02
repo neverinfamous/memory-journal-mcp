@@ -3,11 +3,13 @@
  */
 
 import { z } from 'zod'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { MAX_TAG_LENGTH, TAG_CONTROL_CHAR_RE } from '../../../types/entities.js'
 import {
     FROM_ENTRY_ID_RELATIONSHIP_ERROR,
     hasRelationshipSourceKey,
+    preprocessRelationshipItem as rawPreprocessRelationshipItem,
 } from './entry-constants.js'
 export {
     ENTRY_TYPES,
@@ -31,7 +33,6 @@ export {
     hasRelationshipSourceKey,
     relationshipTypeEnumError,
     pickRecordField,
-    preprocessRelationshipItem,
     KEY_ALIAS_MAP,
     CONTENT_ALIASES,
     PASSED_VALIDATION_ALIASES,
@@ -41,6 +42,12 @@ export {
     TECHNICAL_NOTE_ALIASES,
     BUG_FIX_ALIASES,
 } from './entry-constants.js'
+
+/** Normalize relationship items during default healing; return raw input untouched when `--no-agent-healing` is active. */
+export function preprocessRelationshipItem(item: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return item
+    return rawPreprocessRelationshipItem(item)
+}
 
 /** Reject relationship items that pass `from_entry_id`/`source_id` without `targetId` (create_entry is always the source). */
 export function rejectRelationshipSourceOnlyKey(item: unknown, ctx: z.RefinementCtx): void {
@@ -53,7 +60,7 @@ export function rejectRelationshipSourceOnlyKey(item: unknown, ctx: z.Refinement
     }
 }
 
-/** Reject `cursor` + `offset` combinations when numeric cursor differs from offset or an opaque cursor accompanies a positive offset. */
+/** Reject any non-negative integer `cursor` (use `offset` instead) or any non-empty `cursor` paired with a positive `offset`. */
 export function rejectConflictingCursorOffset(
     data: { readonly cursor?: string | undefined; readonly offset: number },
     ctx: z.RefinementCtx
@@ -113,24 +120,27 @@ export function coerceIntString(val: unknown): unknown {
 }
 
 /**
- * Strict schema for project_number validation.
+ * Strict required schema for project_number validation.
  */
-export const StrictProjectNumberSchema = z
-    .preprocess(
-        coerceIntString,
-        z
-            .number({
-                error:
-                    'Missing project_number. You MUST provide a valid project_number (e.g., 1) to associate this action with a specific project context.',
-            })
-            .int({
-                error: 'Invalid project_number. Expected a positive integer (e.g., 1).',
-            })
-            .positive({
-                error: 'Invalid project_number. Expected a positive integer (e.g., 1).',
-            })
-    )
-    .optional()
+export const RequiredProjectNumberSchema = z.preprocess(
+    coerceIntString,
+    z
+        .number({
+            error:
+                'Missing project_number. You MUST provide a valid project_number (e.g., 1) to associate this action with a specific project context.',
+        })
+        .int({
+            error: 'Invalid project_number. Expected a positive integer (e.g., 1).',
+        })
+        .positive({
+            error: 'Invalid project_number. Expected a positive integer (e.g., 1).',
+        })
+)
+
+/**
+ * Strict optional schema for project_number validation.
+ */
+export const StrictProjectNumberSchema = RequiredProjectNumberSchema.optional()
 
 /** Strict non-empty, non-whitespace string validator for handler boundaries. */
 export const strictNonBlankString = (fieldName: string, maxLen: number): z.ZodString =>

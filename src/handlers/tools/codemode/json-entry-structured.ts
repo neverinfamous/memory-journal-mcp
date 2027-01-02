@@ -3,6 +3,7 @@
  */
 
 import { safeJsonForJs } from './safe-json-js.js'
+import { createNullProtoRecord } from '../../../utils/type-guards.js'
 import { appendOptionalQuerySearchFields } from '../../../codemode/shared-context-parsers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import {
@@ -40,6 +41,7 @@ export function recoverStructuredRecord(
     const target = unwrapPayloadTarget(parsed)
     const original = target !== parsed ? parsed : (outerFallback ?? parsed)
     const childParams = isRecord(target['params']) ? target['params'] : isRecord(target['args']) ? target['args'] : undefined
+    // [INVARIANT] Invoked for its fail-closed ValidationError side effect across all nested candidate containers (including childParams).
     resolveNestedControlFlags(outerFallback, original, parsed, target, childParams)
     if (
         target['tool'] !== undefined ||
@@ -79,8 +81,9 @@ function unwrapPayloadTarget(parsed: Record<string, unknown>): Record<string, un
     return parsed
 }
 
-/** [BOUNDARY] Only plain `[mj.]group.method` identifiers may be spliced into recovered code. */
+/** [BOUNDARY] Only plain `[mj.|mj_][group.]method` identifiers may be spliced into recovered code. */
 const SAFE_TOOL_IDENTIFIER = /^(?:mj[._])?[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)?$/
+const FORBIDDEN_TOOL_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype'])
 
 function resolveNamedToolIdentifier(
     target: Record<string, unknown>,
@@ -91,8 +94,12 @@ function resolveNamedToolIdentifier(
         for (const key of ['tool', 'method', 'function'] as const) {
             const val = rec[key]
             if (typeof val === 'string') {
-                if (val.trim() !== '') return val.trim()
-                continue
+                const trimmed = val.trim()
+                if (trimmed === '') continue
+                const stripped = trimmed.replace(/^mj[._]/, '')
+                const segs = stripped.split('.')
+                if (segs.some((seg) => FORBIDDEN_TOOL_SEGMENTS.has(seg))) return undefined
+                return trimmed
             }
             if (val !== undefined) return undefined
         }
@@ -163,9 +170,10 @@ function recoverNamedToolCall(target: Record<string, unknown>, original: Record<
         : isRecord(target['args'])
           ? target['args']
           : undefined
-    const toolParams: Record<string, unknown> = {}
+    const toolParams = createNullProtoRecord()
     const copyDefined = (src: Record<string, unknown>, omitOuterScope: boolean): void => {
         for (const [k, v] of Object.entries(src)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
             const norm = k.replace(/_/g, '').toLowerCase()
             if (
                 NAMED_TOOL_OMIT_KEYS.has(k) ||
@@ -183,6 +191,7 @@ function recoverNamedToolCall(target: Record<string, unknown>, original: Record<
     copyDefined(target, explicitParams !== undefined)
     if (explicitParams !== undefined) {
         for (const [k, v] of Object.entries(explicitParams)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
             const norm = k.replace(/_/g, '').toLowerCase()
             if (norm === 'readonly' || norm === 'dryrun' || norm === 'usetestdb') continue
             if (v !== undefined) toolParams[k] = v
@@ -333,6 +342,7 @@ function recoverEntryMutation(
         (op === '' || SUPPORTED_ENTRY_MUTATION_OPS.has(op)) &&
         hasEntryUpdateMetadata(signals, target, original)
     if (!hasJournalFields(signals) && !canUpdateMeta) {
+        // [BOUNDARY] Return null on empty op with learned-context aliases so natural-language synthesis handles them instead of getEntryById.
         if (op === '' && hasNonEmptyLearnedContextAlias(target, original)) return null
         if (explicitIdForMutation === undefined || explicitIdForMutation === '' || !SUPPORTED_READ_BY_ID_OPS.has(op)) return null
         const readFn = op === 'team_get_entry_by_id' ? 'mj.team.teamGetEntryById' : 'mj.core.getEntryById'

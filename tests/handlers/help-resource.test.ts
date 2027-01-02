@@ -30,7 +30,7 @@ describe('Help Resource Handlers', () => {
 
         const result = (await rootHelp!.handler('memory://help', getContext())) as any
         expect(result.data.totalGroups).toBeGreaterThan(0)
-        expect(result.data.totalTools).toBe(115)
+        expect(result.data.totalTools).toBe(117)
         expect(result.data.staticTopics).toEqual(['gotchas', 'templates'])
         expect(result.data.groups.some((g: any) => g.name === 'core')).toBe(true)
         expect(result.data.groups.some((g: any) => g.name === 'search')).toBe(true)
@@ -70,7 +70,23 @@ describe('Help Resource Handlers', () => {
         await expect(groupHelp!.handler(
             'memory://help/invalid_group_name',
             getContext()
-        )).rejects.toThrow('not found')
+        )).rejects.toThrow('Static help: gotchas, templates, audit.')
+
+        // Under a restrictive filter, disabled groups must not be re-advertised under Static help:
+        const filteredCtx: ResourceContext = {
+            db,
+            filterConfig: {
+                raw: '-team',
+                enabledTools: new Set(['create_entry']),
+                rules: [],
+            },
+        }
+        await expect(
+            groupHelp!.handler('memory://help/invalid_group_name', filteredCtx)
+        ).rejects.toSatisfy((err: unknown) => {
+            const msg = err instanceof Error ? err.message : String(err)
+            return msg.includes('Static help: gotchas, templates, audit.') && !msg.includes('team')
+        })
     })
 
     it('should return error for malformed URI in memory://help/{group}', async () => {
@@ -78,6 +94,15 @@ describe('Help Resource Handlers', () => {
         const groupHelp = defs.find((d) => d.uri === 'memory://help/{group}')
 
         await expect(groupHelp!.handler('memory://help/', getContext())).rejects.toThrow('Invalid group')
+    })
+
+    it('should reject wildcard memory://help/* with InvalidParams', async () => {
+        const defs = getHelpResourceDefinitions()
+        const groupHelp = defs.find((d) => d.uri === 'memory://help/{group}')
+
+        await expect(groupHelp!.handler('memory://help/*', getContext())).rejects.toThrow(
+            /Wildcard "\*" is not supported for memory:\/\/help\/\{group\}\./
+        )
     })
 
     it('should handle all tool groups including codemode and team', async () => {
@@ -257,11 +282,29 @@ describe('Help Resource Handlers', () => {
             expect(res.mimeType).toBe('text/markdown')
             expect(res.data).toContain(expectedHeading)
             expect(res.data).toContain('COMPLEXITY_OK')
+            expect(res.data).toContain('Comment')
+            expect(res.data.length).toBeLessThanOrEqual(22_000)
         }
 
         expect(() =>
             auditLangHelp!.handler('memory://help/audit/cobol', getContext())
         ).toThrow('not found')
+        for (const [axis, expectedPrompt] of [
+            ['code-quality', 'adversarial-audit-code-quality'],
+            ['code_quality', 'adversarial-audit-code-quality'],
+            ['comments', 'adversarial-audit-comments'],
+            ['Comments', 'adversarial-audit-comments'],
+            ['performance', 'adversarial-audit-performance'],
+            ['security', 'adversarial-audit-security'],
+        ] as const) {
+            expect(() =>
+                auditLangHelp!.handler(`memory://help/audit/${axis}`, getContext())
+            ).toThrow(
+                new RegExp(
+                    `is an audit axis, not a language — invoke the ${expectedPrompt} MCP prompt instead.*Supported languages:`
+                )
+            )
+        }
         expect(() =>
             auditLangHelp!.handler('memory://help/audit/rust?extra=1', getContext())
         ).toThrow('Query parameters are not supported')

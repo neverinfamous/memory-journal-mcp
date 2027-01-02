@@ -1,4 +1,5 @@
 import {
+    ALIASED_EXECUTE_CODE_TOOL_NAMES,
     DUMMY_DIR_LIST_TOOL_NAMES,
     DUMMY_FILE_VIEW_TOOL_NAMES,
     DUMMY_GET_PROMPT_TOOL_NAMES,
@@ -15,6 +16,7 @@ import {
     captureActiveProjectRegistryState,
     restoreActiveProjectRegistryState,
     setActiveProjectRegistry,
+    WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS,
 } from '../../../codemode/normalizers/project-alias-helpers.js'
 import type { BriefingConfig } from '../../../handlers/resources/shared.js'
 import type { ToolHandlerConfig } from '../../../types/index.js'
@@ -34,22 +36,12 @@ import {
 } from './create-scope-interceptor.js'
 import type { resolveActiveBriefingConfig } from './register-tools-helpers.js'
 import { ALREADY_HEALED_ARGS } from './healed-args-marker.js'
+import { toSnakeCaseKey } from '../../../utils/snake-case-key.js'
 import { deepCamelToSnake, FORBIDDEN_KEYS, isPlainRecord } from './call-arg-snake.js'
 
 export { ALREADY_HEALED_ARGS, deepCamelToSnake }
 
-const ALIASED_EXECUTE_CODE_NAMES = new Set([
-    'mysql_execute_code',
-    'mysqlExecuteCode',
-    'execute_code',
-    'executeCode',
-    'mjExecuteCode',
-    'mj_eval',
-    'eval_code',
-    'run_code',
-    'exec_code',
-    'code_execute',
-])
+const ALIASED_EXECUTE_CODE_NAMES = new Set(ALIASED_EXECUTE_CODE_TOOL_NAMES)
 
 const EXECUTE_CODE_TOOL_NAMES = new Set([
     'mj_execute_code',
@@ -89,12 +81,15 @@ const ALIASED_LIST_DIR_NAMES = new Set(
 )
 
 const EXECUTE_CODE_OPAQUE_KEYS = new Set(['context'])
-const GET_PROMPT_OPAQUE_KEYS = new Set(['arguments'])
+const PROJECT_MUTATION_OPAQUE_KEYS = new Set(['audit_matchers'])
 
 function resolveOpaqueTopLevelKeys(toolName: string | undefined): ReadonlySet<string> | undefined {
     if (toolName === undefined || toolName === '') return undefined
     if (EXECUTE_CODE_TOOL_NAMES.has(toolName)) return EXECUTE_CODE_OPAQUE_KEYS
-    if (GET_PROMPT_TOOL_NAMES.has(toolName)) return GET_PROMPT_OPAQUE_KEYS
+    const canonical = toSnakeCaseKey(toolName)
+    if (canonical === 'register_project' || canonical === 'update_project') {
+        return PROJECT_MUTATION_OPAQUE_KEYS
+    }
     return undefined
 }
 
@@ -119,11 +114,21 @@ function safeRegistryLookup(
     return Object.hasOwn(registry, key) && !FORBIDDEN_KEYS.has(key) ? registry[key] : undefined
 }
 
+function trimTrailingSeparators(value: string): string {
+    let end = value.length
+    while (end > 0) {
+        const ch = value.charCodeAt(end - 1)
+        if (ch !== 0x2f && ch !== 0x5c) break
+        end--
+    }
+    return end === value.length ? value : value.slice(0, end)
+}
+
 function resolveRegistryCandidate(
     strVal: string,
     registry: Record<string, { path?: string | undefined; project_number?: number | undefined } | undefined>
 ): { canonicalKey: string; entry: { path?: string | undefined; project_number?: number | undefined } | undefined } {
-    const trimmedPath = strVal.trim().replace(/[\\/]+$/, '')
+    const trimmedPath = trimTrailingSeparators(strVal.trim())
     if (isSingleSlashRepoSlug(trimmedPath)) {
         const directSlugKey = findCanonicalRegistryKey(trimmedPath, registry)
         const canonicalKey = directSlugKey ?? trimmedPath
@@ -157,7 +162,8 @@ function pickNonEmptyHint(
 function resolveProjectNumberFromHint(
     toolArgs: Record<string, unknown>,
     projectRegistry: ServerOptions['projectRegistry'],
-    suppressConfigFallback = false
+    suppressConfigFallback = false,
+    skipProjectNumberInjection = false
 ): void {
     // [INVARIANT] A `repo`/`project` string is only a lookup hint: `project_number` is assigned
     // solely after it resolves to a valid positive integer. Unresolved hints never leak
@@ -179,7 +185,7 @@ function resolveProjectNumberFromHint(
     if (repoHint === undefined) return
     const parsedHint = parseCanonicalPositiveInt(repoHint)
     if (parsedHint !== undefined) {
-        toolArgs['project_number'] = parsedHint
+        if (!skipProjectNumberInjection) toolArgs['project_number'] = parsedHint
         return
     }
 
@@ -198,7 +204,11 @@ function resolveProjectNumberFromHint(
     const sameWorkspace = existingWorkspace?.toLowerCase() === canonicalKey.toLowerCase()
     // A repo-name project_number may fill a missing workspace, not a different concrete one.
     // Explicit workspace `default` stays on that workspace.
-    if (entry?.project_number !== undefined && (workspaceMissing || sameWorkspace)) {
+    if (
+        !skipProjectNumberInjection &&
+        entry?.project_number !== undefined &&
+        (workspaceMissing || sameWorkspace)
+    ) {
         toolArgs['project_number'] = entry.project_number
     }
     if (workspaceMissing && entry !== undefined) {
@@ -283,7 +293,8 @@ export function normalizeAndAliasToolCall(
         resolveProjectNumberFromHint(
             normalized,
             registry,
-            isNetwork || suppressConfigFallback || isEffectiveNetworkTransport()
+            isNetwork || suppressConfigFallback || isEffectiveNetworkTransport(),
+            reqParams.name !== undefined && WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS.has(reqParams.name)
         )
     }
 }
@@ -307,26 +318,17 @@ export function applyCreateWorkspaceScope(
     const needsConfigClone =
         customToolHandlerConfig.briefingConfig !== liveBriefing ||
         customToolHandlerConfig.runtime !== runtime ||
-        (liveBriefing.projectRegistry !== undefined &&
-            customToolHandlerConfig.projectRegistry !== liveBriefing.projectRegistry) ||
-        (liveBriefing.defaultProjectNumber !== undefined &&
-            customToolHandlerConfig.defaultProjectNumber !== liveBriefing.defaultProjectNumber) ||
-        (liveBriefing.defaultWorkspaceId !== undefined &&
-            customToolHandlerConfig.defaultWorkspaceId !== liveBriefing.defaultWorkspaceId)
+        customToolHandlerConfig.projectRegistry !== liveBriefing.projectRegistry ||
+        customToolHandlerConfig.defaultProjectNumber !== liveBriefing.defaultProjectNumber ||
+        customToolHandlerConfig.defaultWorkspaceId !== liveBriefing.defaultWorkspaceId
     const resolverConfig = needsConfigClone
         ? {
               ...customToolHandlerConfig,
               briefingConfig: liveBriefing,
               runtime,
-              ...(liveBriefing.projectRegistry !== undefined
-                  ? { projectRegistry: liveBriefing.projectRegistry }
-                  : {}),
-              ...(liveBriefing.defaultProjectNumber !== undefined
-                  ? { defaultProjectNumber: liveBriefing.defaultProjectNumber }
-                  : {}),
-              ...(liveBriefing.defaultWorkspaceId !== undefined
-                  ? { defaultWorkspaceId: liveBriefing.defaultWorkspaceId }
-                  : {}),
+              projectRegistry: liveBriefing.projectRegistry,
+              defaultProjectNumber: liveBriefing.defaultProjectNumber,
+              defaultWorkspaceId: liveBriefing.defaultWorkspaceId,
           }
         : customToolHandlerConfig
     resolveMcpCreateWorkspaceScope(reqParams.name, reqParams.arguments, resolverConfig)
@@ -348,6 +350,7 @@ function runArgInterceptionForCall(
         return undefined
     }
 
+    // [BOUNDARY] applyArgInterceptions must remain synchronous while the module-global registry slot is bound; forceBindRegistry blocks host fallback on network transports.
     const prevRegistryState = captureActiveProjectRegistryState()
     setActiveProjectRegistry(projectRegistry, forceBindRegistry)
     let intercept: ReturnType<typeof applyArgInterceptions>
@@ -378,7 +381,8 @@ function runArgInterceptionForCall(
 }
 
 /**
- * Coerce/heal raw incoming MCP `tools/call` params using live briefing context.
+ * [INVARIANT] Coerce/heal incoming MCP `tools/call` params (unpacking array args via an initial interception pass before normalization and the main interception pass).
+ * [SIDE-EFFECT] Mark normalized objects in `ALREADY_HEALED_ARGS`.
  */
 export function healIncomingToolCallParams(
     params: ToolCallParams,
@@ -420,7 +424,12 @@ export function healIncomingToolCallParams(
     if (errResp !== undefined) return errResp
     if (isPlainRecord(params.arguments)) {
         if (params.arguments !== argsAfterNormalize && !shouldSkipProjectHintInjection(params.name)) {
-            resolveProjectNumberFromHint(params.arguments, liveBriefing.projectRegistry, isNetwork)
+            resolveProjectNumberFromHint(
+                params.arguments,
+                liveBriefing.projectRegistry,
+                isNetwork,
+                params.name !== undefined && WORKSPACE_ONLY_NO_PROJECT_NUMBER_TOOLS.has(params.name)
+            )
         }
         ALREADY_HEALED_ARGS.add(params.arguments)
     }

@@ -92,6 +92,7 @@ function resolveInsertScope(
     const omittedWorkspace = trimmedWorkspace === undefined || trimmedWorkspace.length === 0
     const effectiveRegistry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
+    // [BOUNDARY] Network transport strips removed registry default scopes so remote callers cannot inherit stale workspace/project defaults.
     const effectiveCfg =
         isNetwork && context.config !== undefined
             ? (() => {
@@ -116,7 +117,8 @@ function resolveInsertScope(
     const resolved = resolveProjectContextWithRegistry(
         resolutionInput,
         effectiveCfg,
-        effectiveRegistry
+        effectiveRegistry,
+        isNetwork
     )
     const paired = pairStoredScope(
         resolved.workspaceId,

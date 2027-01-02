@@ -16,9 +16,10 @@ import { getRequestContext } from '../utils/request-context.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { isRecord } from '../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
-import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
+import { scrubBoundedLogString } from '../utils/sanitize-value-helpers.js'
 import { scrubAuditArgs } from './audit-arg-scrubber.js'
-import { estimateTokens, estimatePayloadTokens } from '../observability/token-estimator.js'
+import { estimateErrorTokens, inspectToolResult } from './audit-result-inspector.js'
+import type { SandboxAuditMetrics } from '../observability/sandbox-metrics.js'
 import {
     applyActiveSessionScopeFallback, classifyAuditWorkspaceString, estimateOperationResultTokens,
     extractAuditScopeFromUriDetails, extractSensitiveTargetFromArgs,
@@ -29,7 +30,7 @@ import { extractEntryToResourceRewriteTarget } from './audit-filter-helpers.js'
 import { isProjectRegistryNamedCall } from './audit-line-parser.js'
 import { resolveToolCallAuditScope } from './audit-file-helpers.js'
 
-/** Tool handler function signature that the interceptor wraps */
+/** Public tool handler function signature (note: `AuditInterceptor.around()` wraps a zero-argument thunk). */
 export type AuditToolHandlerFn = (args: Record<string, unknown>) => Promise<unknown>
 
 /**
@@ -48,15 +49,9 @@ export interface AuditInterceptor {
     around<T>(toolName: string, args: unknown, fn: () => Promise<T>): Promise<T>
 }
 
-/**
- * Write/admin scopes are always audited.
- * Read scope is audited only when `auditReads` is enabled.
- */
+/** Non-read scopes are always audited; read scope is audited when auditReads is enabled or targeting a sensitive URI/prompt. */
 const ALWAYS_AUDITED_SCOPES = new Set(['write', 'admin', 'team', 'audit', 'full'])
 
-/**
- * Map a scope string to an AuditCategory.
- */
 function scopeToCategory(scope: string): AuditCategory {
     if (scope === 'admin' || scope === 'full') return 'admin'
     if (scope === 'team') return 'team'
@@ -76,57 +71,6 @@ function generateRequestId(): string {
     return `aud-${ts}-${rand}`
 }
 
-function inspectToolResult(
-    result: unknown,
-    computeTokens = true
-): {
-    success: boolean
-    error?: string
-    tokenEstimate?: number
-} {
-    let success = true
-    let error: string | undefined
-    let tokenEstimate: number | undefined
-
-    if (isRecord(result) && result['success'] === false) {
-        success = false
-        const errField = result['error']
-        if (typeof errField === 'string') {
-            error = sanitizeErrorForLogging(sliceForLogScrub(errField))
-        }
-    }
-
-    // Compute token estimate from result (uses WeakMap cache when metrics interceptor already computed it)
-    if (computeTokens) {
-        if (typeof result === 'object' && result !== null) {
-            tokenEstimate = estimatePayloadTokens(result)
-        } else if (typeof result === 'string') {
-            tokenEstimate = estimateTokens(result, 'prose')
-        }
-    }
-
-    return {
-        success,
-        ...(error !== undefined ? { error } : {}),
-        ...(tokenEstimate !== undefined ? { tokenEstimate } : {}),
-    }
-}
-
-function estimateErrorTokens(sanitizedError: string): number {
-    const errorResult = {
-        success: false,
-        error: sanitizedError,
-        code: 'INTERNAL_ERROR',
-        category: 'internal',
-        recoverable: false,
-    }
-    const enriched = JSON.stringify({
-        ...errorResult,
-        _meta: { tokenEstimate: 0 },
-    })
-    return estimateTokens(enriched, 'json')
-}
-
 function buildToolAuditEntry(params: {
     requestId: string
     toolName: string
@@ -139,6 +83,8 @@ function buildToolAuditEntry(params: {
     success: boolean
     error: string | undefined
     tokenEstimate: number | undefined
+    sandboxMetrics?: SandboxAuditMetrics | undefined
+    useTestDb?: boolean | undefined
     redact: boolean
     args: unknown
     scopeMeta: AuditScopeMetadata
@@ -187,11 +133,46 @@ function buildToolAuditEntry(params: {
         ...(sanitizedError !== undefined ? { error: sanitizedError } : {}),
         ...(scrubbedArgs !== undefined ? { args: scrubbedArgs } : {}),
         ...(tokenEstimate !== undefined ? { tokenEstimate } : {}),
+        ...(params.sandboxMetrics !== undefined ? { sandboxMetrics: params.sandboxMetrics } : {}),
         ...(scopeMeta.workspaceId !== undefined ? { workspaceId: scopeMeta.workspaceId } : {}),
         ...(scopeMeta.projectNumber !== undefined
             ? { projectNumber: scopeMeta.projectNumber }
             : {}),
+        ...(params.useTestDb === true ? { useTestDb: true } : {}),
     }
+}
+
+interface AuditedToolTarget {
+    scope: ReturnType<typeof getRequiredScope>
+    canTargetSensitiveResourceOrPrompt: boolean
+    sensitiveTarget: string | undefined
+    shouldAudit: boolean
+}
+
+function resolveAuditedToolTarget(
+    toolName: string,
+    args: unknown,
+    auditReads: boolean,
+    reqCtx: ReturnType<typeof getRequestContext>
+): AuditedToolTarget {
+    const scope = getRequiredScope(toolName)
+    const isReadScope = scope === 'read'
+    const isEntryRewrite = extractEntryToResourceRewriteTarget(toolName, args, reqCtx?.agentHealing !== false) !== undefined
+    const isPotentialSensitiveRead =
+        DUMMY_FS_TOOL_SET.has(toolName) ||
+        isEntryRewrite ||
+        /^memory:\/\//i.test(toolName) ||
+        (isReadScope &&
+            (toolName === 'read_resource' ||
+                toolName === 'get_prompt' ||
+                getToolGroup(toolName) === undefined))
+    const isNamedProj = isPotentialSensitiveRead
+        ? isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
+        : false
+    const canTargetSensitiveResourceOrPrompt = !isNamedProj && isPotentialSensitiveRead
+    const sensitiveTarget = canTargetSensitiveResourceOrPrompt ? extractSensitiveTargetFromArgs(toolName, args) : undefined
+    const shouldAudit = ALWAYS_AUDITED_SCOPES.has(scope) || auditReads || sensitiveTarget !== undefined
+    return { scope, canTargetSensitiveResourceOrPrompt, sensitiveTarget, shouldAudit }
 }
 
 async function executeAuditedTool<T>(
@@ -202,27 +183,15 @@ async function executeAuditedTool<T>(
     fn: () => Promise<T>,
     runtime?: object | null
 ): Promise<T> {
-    const scope = getRequiredScope(toolName)
-    const isReadScope = scope === 'read'
     const reqCtx = getRequestContext()
-    const isEntryRewrite = extractEntryToResourceRewriteTarget(toolName, args, reqCtx?.agentHealing !== false) !== undefined
-    const isPotentialSensitiveRead =
-        DUMMY_FS_TOOL_SET.has(toolName) ||
-        isEntryRewrite ||
-        (isReadScope &&
-            (/^memory:\/\//i.test(toolName) ||
-                toolName === 'read_resource' ||
-                toolName === 'get_prompt' ||
-                getToolGroup(toolName) === undefined))
-    const isNamedProj =
-        isPotentialSensitiveRead || ALWAYS_AUDITED_SCOPES.has(scope) || auditReads
-            ? isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
-            : false
-    const canTargetSensitiveResourceOrPrompt = !isNamedProj && isPotentialSensitiveRead
-    const sensitiveTarget = canTargetSensitiveResourceOrPrompt ? extractSensitiveTargetFromArgs(toolName, args) : undefined
+    const { scope, canTargetSensitiveResourceOrPrompt, sensitiveTarget, shouldAudit } = resolveAuditedToolTarget(
+        toolName,
+        args,
+        auditReads,
+        reqCtx
+    )
 
-    // Read-scoped tools are only audited when --audit-reads is enabled or targeting a sensitive URI/prompt
-    if (!ALWAYS_AUDITED_SCOPES.has(scope) && !auditReads && sensitiveTarget === undefined) {
+    if (!shouldAudit) {
         return fn()
     }
 
@@ -230,6 +199,7 @@ async function executeAuditedTool<T>(
     const user = authCtx?.authenticated === true ? (authCtx.claims?.sub ?? null) : null
     const scopes = getGrantedAuthScopes(authCtx)
     const sessionId = reqCtx?.sessionId
+    const useTestDb = reqCtx?.useTestDb === true ? true : undefined
     const scopeMeta = resolveToolCallAuditScope(
         toolName,
         args,
@@ -243,16 +213,18 @@ async function executeAuditedTool<T>(
     let success = false
     let error: string | undefined
     let tokenEstimate: number | undefined
+    let sandboxMetrics: SandboxAuditMetrics | undefined
 
     try {
         const result = await fn()
-        const inspected = inspectToolResult(result)
+        const inspected = inspectToolResult(result, true, toolName)
         success = inspected.success
         error = inspected.error
         tokenEstimate = inspected.tokenEstimate
+        sandboxMetrics = inspected.sandboxMetrics
         return result
     } catch (err) {
-        error = sanitizeErrorForLogging(sliceForLogScrub(err instanceof Error ? err.message : String(err)))
+        error = scrubBoundedLogString(err instanceof Error ? err.message : String(err), sanitizeErrorForLogging)
         tokenEstimate = estimateErrorTokens(error)
         throw err
     } finally {
@@ -269,6 +241,8 @@ async function executeAuditedTool<T>(
                 success,
                 error,
                 tokenEstimate,
+                sandboxMetrics,
+                useTestDb,
                 redact: auditLogger.config.redact,
                 args,
                 scopeMeta,
@@ -281,6 +255,7 @@ async function executeAuditedTool<T>(
  * Create an audit interceptor bound to the given logger.
  *
  * @param auditLogger  The JSONL audit logger
+ * @param runtime      Optional server runtime instance for per-instance scope and transport resolution
  */
 export function createAuditInterceptor(
     auditLogger: AuditLogger,
@@ -321,31 +296,20 @@ function resolveAuditOperationCategory(
     return resolveResourceAuditCategory(target, operationType)
 }
 
-function resolveAuditOperationScope(
+function mergeResourceOperationScope(
     target: string,
-    operationType: 'resource' | 'prompt',
+    optWsClass: ReturnType<typeof classifyAuditWorkspaceString> | undefined,
+    effectiveOptWs: string | undefined,
+    hasOptProj: boolean,
+    effectiveOptProj: number | undefined,
     reqCtx: ReturnType<typeof getRequestContext>,
-    options?: AuditOperationOptions
+    runtime?: object | null
 ): AuditScopeMetadata {
-    const optWsClass =
-        options?.workspaceId !== undefined
-            ? classifyAuditWorkspaceString(options.workspaceId)
-            : undefined
-    const effectiveOptWs =
-        optWsClass !== undefined && typeof optWsClass === 'object' ? optWsClass.workspaceId : undefined
-    const hasOptProj = options !== undefined && Object.hasOwn(options, 'projectNumber') && options.projectNumber !== undefined
-    const effectiveOptProj = hasOptProj ? parsePositiveProjectNumber(options.projectNumber) : undefined
-    const optInvalidProj = hasOptProj && effectiveOptProj === undefined
-    if (operationType === 'prompt') {
-        return {
-            ...(effectiveOptWs !== undefined ? { workspaceId: effectiveOptWs } : {}),
-            ...(effectiveOptProj !== undefined ? { projectNumber: effectiveOptProj } : {}),
-        }
-    }
     const uriDetails = extractAuditScopeFromUriDetails(target)
     const uriScope = uriDetails.scope
     const uriWildcard = uriDetails.explicitWildcardWorkspace
     const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
+    const optInvalidProj = hasOptProj && effectiveOptProj === undefined
     const optInvalidWs = optWsClass === 'invalid' || optWsClass === 'blank'
     const wildcardWs = optWsClass !== undefined ? optWsClass === 'wildcard' : uriWildcard
     const canInheritUriWs =
@@ -390,12 +354,44 @@ function resolveAuditOperationScope(
         (!hasOptProj &&
             !wildcardWs &&
             (optWsClass === undefined ? uriSuppress : uriDetails.explicitInvalidProject))
-    return applyActiveSessionScopeFallback(merged, reqCtx, wildcardWs, options?.runtime, suppressFallback)
+    return applyActiveSessionScopeFallback(merged, reqCtx, wildcardWs, runtime, suppressFallback)
+}
+
+function resolveAuditOperationScope(
+    target: string,
+    operationType: 'resource' | 'prompt',
+    reqCtx: ReturnType<typeof getRequestContext>,
+    options?: AuditOperationOptions
+): AuditScopeMetadata {
+    const optWsClass =
+        options?.workspaceId !== undefined
+            ? classifyAuditWorkspaceString(options.workspaceId)
+            : undefined
+    const effectiveOptWs =
+        optWsClass !== undefined && typeof optWsClass === 'object' ? optWsClass.workspaceId : undefined
+    const hasOptProj = options !== undefined && Object.hasOwn(options, 'projectNumber') && options.projectNumber !== undefined
+    const effectiveOptProj = hasOptProj ? parsePositiveProjectNumber(options.projectNumber) : undefined
+    if (operationType === 'prompt') {
+        return {
+            ...(effectiveOptWs !== undefined ? { workspaceId: effectiveOptWs } : {}),
+            ...(effectiveOptProj !== undefined ? { projectNumber: effectiveOptProj } : {}),
+        }
+    }
+    return mergeResourceOperationScope(
+        target,
+        optWsClass,
+        effectiveOptWs,
+        hasOptProj,
+        effectiveOptProj,
+        reqCtx,
+        options?.runtime
+    )
 }
 
 /**
  * Execute an operation with audit logging.
  * Intended for resources and prompts which operate outside the standard tool interceptor.
+ * [INVARIANT] Skip-path bypass returns `fn()` directly without auth/session resolution or error scrubbing when logging is disabled or non-sensitive reads are un-audited.
  */
 export async function auditOperation<T>(
     auditLogger: AuditLogger | null,
@@ -404,15 +400,15 @@ export async function auditOperation<T>(
     fn: () => Promise<T> | T,
     options?: AuditOperationOptions
 ): Promise<T> {
+    if (!auditLogger?.config.enabled) {
+        return Promise.resolve(fn())
+    }
     const target = options?.resourceUri ?? name
-    const isSensitiveResource =
-        options?.forceAudit === true ||
-        options?.capabilities?.requiresAdminScope === true ||
-        isSensitiveAuditTarget(target, options?.capabilities, operationType)
     if (
-        !auditLogger ||
-        !auditLogger.config.enabled ||
-        (!auditLogger.config.auditReads && !isSensitiveResource)
+        !auditLogger.config.auditReads &&
+        options?.forceAudit !== true &&
+        options?.capabilities?.requiresAdminScope !== true &&
+        !isSensitiveAuditTarget(target, options?.capabilities, operationType)
     ) {
         return Promise.resolve(fn())
     }
@@ -441,7 +437,8 @@ export async function auditOperation<T>(
         tokenEstimate = estimateOperationResultTokens(result, name)
         return result
     } catch (err) {
-        error = sanitizeErrorForLogging(sliceForLogScrub(err instanceof Error ? err.message : String(err)))
+        error = scrubBoundedLogString(err instanceof Error ? err.message : String(err), sanitizeErrorForLogging)
+        tokenEstimate = estimateErrorTokens(error)
         throw err
     } finally {
         const durationMs = Math.round(performance.now() - start)
@@ -463,6 +460,7 @@ export async function auditOperation<T>(
             ...(tokenEstimate !== undefined ? { tokenEstimate } : {}),
             ...(workspaceId !== undefined ? { workspaceId } : {}),
             ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...(reqCtx?.useTestDb === true ? { useTestDb: true } : {}),
         })
     }
 }

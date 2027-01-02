@@ -15,6 +15,7 @@ import {
 import { logger } from '../../../utils/logger.js'
 import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import {
     activeProjectRegistry,
@@ -23,9 +24,10 @@ import {
 import { ADMIN_IDEMPOTENT, IDEMPOTENT } from '../../../utils/annotations.js'
 
 const preprocessVectorEntryId = (val: unknown): unknown => {
+    if (getRequestContext()?.agentHealing === false) return val
     if (isRecord(val)) {
         const obj: Record<string, unknown> = { ...val }
-        if ('id' in obj && obj['entry_id'] === undefined) {
+        if (Object.hasOwn(obj, 'id') && obj['id'] !== undefined && obj['entry_id'] === undefined) {
             obj['entry_id'] = obj['id']
             delete obj['id']
             return obj
@@ -46,6 +48,7 @@ export const AddToVectorIndexSchemaMcp = z.preprocess(
                 .describe('Optional numeric project ID to scope the entry lookup'),
             workspace_id: z
                 .string()
+                .max(255)
                 .optional()
                 .describe(
                     'Optional workspace isolation identifier (e.g. "alpha", or "*" for any workspace). Do not use numeric project IDs or "workspace" as the key.'
@@ -72,6 +75,7 @@ export const RebuildVectorIndexSchemaMcp = z
             .describe('Optional numeric project ID to scope the vector index rebuild'),
         workspace_id: z
             .string()
+            .max(255)
             .optional()
             .describe(
                 'Optional workspace isolation identifier (e.g. "alpha", or "*" for all workspaces). Do not use numeric project IDs or "workspace" as the key.'

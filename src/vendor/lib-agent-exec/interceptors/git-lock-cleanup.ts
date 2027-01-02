@@ -4,6 +4,7 @@ import path from 'node:path';
 import { hasUnsafeWin32PathSyntax, isPathContained, readSmallNoFollowFile } from '../path-safety.js';
 import { deleteCachedDotGitKind, getCachedDotGitKind, setCachedDotGitKind } from './git-add-broad-scan.js';
 import { STALE_INDEX_LOCK_MS } from './git-add-guards.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const MAX_DOT_GIT_FILE_BYTES = 4096;
 
@@ -35,6 +36,7 @@ function isPathChainNoSymlinks(leafDir: string, rootDir: string): boolean {
   return false;
 }
 
+// [BOUNDARY]: Validates .git pointer files (bounded no-follow read, lexical/symlink-free ancestors, realpath containment, non-symlink HEAD) before callers unlinkSync.
 export function resolveGitIndexLockPath(lockRoot: string, preStat?: fs.Stats): string | null {
   if (lockRoot.length === 0 || lockRoot.includes('\0') || (process.platform === 'win32' && hasUnsafeWin32PathSyntax(lockRoot))) return null;
   const dotGitPath = path.join(lockRoot, '.git');
@@ -45,7 +47,7 @@ export function resolveGitIndexLockPath(lockRoot: string, preStat?: fs.Stats): s
   }
   if (dotGitStat.isFile() && dotGitStat.size <= MAX_DOT_GIT_FILE_BYTES) {
     try {
-      const content = readSmallNoFollowFile(dotGitPath, MAX_DOT_GIT_FILE_BYTES, true);
+      const content = readSmallNoFollowFile(dotGitPath, MAX_DOT_GIT_FILE_BYTES, true, dotGitStat);
       if (content === null) return null;
       const match = /^gitdir:[ \t]*([^\r\n]+)$/im.exec(content);
       const rawDir = match?.[1]?.trim();
@@ -71,7 +73,7 @@ export function resolveGitIndexLockPath(lockRoot: string, preStat?: fs.Stats): s
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
       if (code !== 'ENOENT' && code !== 'EISDIR') {
-        console.error(`⚠️ .git pointer read warning (${dotGitPath}): ${err instanceof Error ? err.message : String(err)}`);
+        console.error(`⚠️ .git pointer read warning (${sanitizeBannerToken(dotGitPath)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
       }
       return null;
     }
@@ -95,12 +97,13 @@ function resolveWorktreeIndexLock(
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT') {
-      console.error(`⚠️ Worktree index.lock probe warning (${dotGitPath}): ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Worktree index.lock probe warning (${sanitizeBannerToken(dotGitPath)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return null;
   }
 }
 
+// [SIDE-EFFECT]: Unlinks non-symlink `.git/index.lock` (direct or validated worktree `.git` pointer) older than `STALE_INDEX_LOCK_MS`, rejecting unsafe Win32 paths.
 export function cleanupStaleGitIndexLock(lockRoot: string): void {
   if (lockRoot.length === 0 || lockRoot.includes('\0') || (process.platform === 'win32' && hasUnsafeWin32PathSyntax(lockRoot))) return;
   const dotGitPath = path.join(lockRoot, '.git');
@@ -136,12 +139,9 @@ export function cleanupStaleGitIndexLock(lockRoot: string): void {
     } else {
       if (lockStats.isSymbolicLink() || !lockStats.isFile()) return;
       if (Date.now() - lockStats.mtimeMs <= STALE_INDEX_LOCK_MS) return;
-      const cachedKind = getCachedDotGitKind(dotGitPath);
-      if (cachedKind !== 'dir') {
-        const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
-        if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || !dotGitStat.isDirectory()) return;
-        setCachedDotGitKind(dotGitPath, 'dir');
-      }
+      const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
+      if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || !dotGitStat.isDirectory()) return;
+      setCachedDotGitKind(dotGitPath, 'dir');
       if (!isValidGitDir(dotGitPath, true)) return;
       lockPath = candidate;
     }
@@ -149,10 +149,11 @@ export function cleanupStaleGitIndexLock(lockRoot: string): void {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOTDIR') {
       if (code !== 'ENOENT') {
-        console.error(`⚠️ Git index.lock stat warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`);
+        console.error(`⚠️ Git index.lock stat warning (${sanitizeBannerToken(candidate)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
       }
       return;
     }
+    // [INVARIANT]: ENOTDIR on `.git/index.lock` invalidates cached `'dir'` when replaced by a worktree `.git` file.
     deleteCachedDotGitKind(dotGitPath);
     const wt = resolveWorktreeIndexLock(lockRoot, dotGitPath);
     if (wt === null) return;
@@ -163,11 +164,11 @@ export function cleanupStaleGitIndexLock(lockRoot: string): void {
   if (ageMs <= STALE_INDEX_LOCK_MS) return;
   try {
     fs.unlinkSync(lockPath);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected stale '.git/index.lock' (age: ${Math.round(ageMs / 1000)}s). Removing lock to prevent exit 128... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected stale '${sanitizeBannerToken(lockPath)}' (age: ${Math.round(ageMs / 1000)}s). Removing lock to prevent exit 128... (Frictionless Recovery)${ANSI_RESET}`);
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT') {
-      console.error(`⚠️ Stale git index.lock removal failed: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Stale git index.lock removal failed: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
   }
 }

@@ -10,15 +10,18 @@
  * stays in sync when tools are added or modified.
  */
 
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_BRIEFING } from '../../constants/icons.js'
 import { HELP_CONTENT } from '../../constants/server-instructions.js'
 import { ASSISTANT_FOCUSED, withCacheHints } from '../../utils/resource-annotations.js'
-import { logger } from '../../utils/logger.js'
-import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
-import { isRecord } from '../../utils/type-guards.js'
-import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
-import { getAllToolNames, getToolGroup, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
-import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
+import { isToolVisibleForFilter } from '../../filtering/tool-filter.js'
+import { sanitizeErrorEchoToken } from './fencing-helpers.js'
+import {
+    formatHelpLoadErrorMessage,
+    getAllToolDefinitionsAsync,
+    isStaleModuleNotFoundError,
+    type MinimalToolDef,
+} from './help-tool-loader.js'
 import {
     getBaseUri,
     safeDecodeUriSegment,
@@ -28,8 +31,6 @@ import {
     type ResourceResult,
 } from './shared.js'
 import { hasCodemodeFullAccess } from './core/instructions.js'
-import type { getTools } from '../../handlers/tools/index.js'
-import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import {
     extractParameters,
     GROUP_DESCRIPTIONS,
@@ -43,8 +44,7 @@ import {
 } from '../prompts/language-profiles/index.js'
 
 export { extractParameters, peelZodType, type ParameterInfo }
-
-const CANONICAL_TOOL_NAMES = new Set(getAllToolNames())
+export { formatHelpLoadErrorMessage, isStaleModuleNotFoundError }
 
 function filterVisibleHelpTools(
     rawTools: MinimalToolDef[],
@@ -85,7 +85,7 @@ function buildAuditProfilesOverview(): Record<string, unknown> {
     return {
         topic: 'audit',
         description:
-            'Language-specific adversarial audit checklists (COMPLEXITY_OK, Code Quality, Performance, Security, and Shift-Left graduation targets).',
+            'Language-specific adversarial audit checklists (COMPLEXITY_OK, Code Quality, Comments, Performance, Security, and Shift-Left graduation targets).',
         languages: CONCRETE_AUDIT_LANGUAGES.map((id) => {
             const profile = LANGUAGE_PROFILE_MAP.get(id)
             return {
@@ -124,7 +124,7 @@ async function handleHelpRootResource(
         .sort(([a], [b]) => HELP_GROUP_COLLATOR.compare(a, b))
         .map(([name, info]) => ({
             name,
-            description: GROUP_DESCRIPTIONS[name] ?? name,
+            description: Object.hasOwn(GROUP_DESCRIPTIONS, name) ? GROUP_DESCRIPTIONS[name] : name,
             toolCount: info.names.length,
             readOnly: info.readOnly,
             tools: info.names.sort(),
@@ -147,7 +147,7 @@ interface HelpToolDetail {
     name: string
     title: string
     description: string
-    parameters: ParameterInfo[]
+    parameters: readonly ParameterInfo[]
     annotations: {
         readOnly: boolean
         destructive: boolean
@@ -157,6 +157,10 @@ interface HelpToolDetail {
     }
     hasOutputSchema: boolean
 }
+
+const SNAKE_TO_CAMEL_RE = /_([a-z])/g
+const HELP_GROUP_URI_RE = /^memory:\/\/help\/([^/?#]+)$/
+const HELP_AUDIT_LANG_URI_RE = /^memory:\/\/help\/audit\/([^/?#]+)$/
 
 function formatGroupToolDetails(
     groupTools: MinimalToolDef[],
@@ -168,7 +172,8 @@ function formatGroupToolDetails(
         filterRaw?.trim() === 'codemode' ||
         (enabledSet !== undefined &&
             enabledSet.has('mj_execute_code') &&
-            [...enabledSet].every((t) => t === 'mj_execute_code' || t === 'update_configuration'))
+            (enabledSet.size === 1 ||
+                (enabledSet.size === 2 && enabledSet.has('update_configuration'))))
 
     return groupTools.map((tool) => {
         let displayName = tool.name
@@ -177,7 +182,7 @@ function formatGroupToolDetails(
             tool.name !== 'mj_execute_code' &&
             tool.name !== 'update_configuration'
         ) {
-            const camelCase = tool.name.replace(/_([a-z])/g, (_: string, letter: string) =>
+            const camelCase = tool.name.replace(SNAKE_TO_CAMEL_RE, (_: string, letter: string) =>
                 letter.toUpperCase()
             )
             displayName = `mj.${tool.group}.${camelCase}`
@@ -199,12 +204,43 @@ function formatGroupToolDetails(
     })
 }
 
+function throwUnknownHelpGroupError(
+    groupName: string,
+    context: ResourceContext,
+    availableGroups?: readonly string[]
+): never {
+    const staticKeys = [
+        ...[...HELP_CONTENT.keys()].filter((k) => !Object.hasOwn(GROUP_DESCRIPTIONS, k)),
+        'audit',
+    ]
+    let availableGroupsHint: string
+    if (availableGroups !== undefined) {
+        availableGroupsHint =
+            availableGroups.length > 0
+                ? ` Available groups: ${availableGroups.join(', ')}.`
+                : ' Available groups: none.'
+    // Do not advertise potentially filtered-out tool groups when a tool filter is active.
+    } else if (context.filterConfig !== undefined && context.filterConfig !== null) {
+        availableGroupsHint = ' Read memory://help for available groups.'
+    } else {
+        availableGroupsHint = ` Available groups: ${Object.keys(GROUP_DESCRIPTIONS).sort().join(', ')}.`
+    }
+    const prefix =
+        groupName === '*'
+            ? 'Wildcard "*" is not supported for memory://help/{group}.'
+            : `Group "${sanitizeErrorEchoToken(groupName, 64)}" not found.`
+    throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        `${prefix}${availableGroupsHint} Static help: ${staticKeys.join(', ')}.`
+    )
+}
+
 async function handleHelpGroupResource(
     uri: string,
     context: ResourceContext
 ): Promise<ResourceResult> {
     assertNoHelpQueryParams(uri)
-    const match = /^memory:\/\/help\/([^/?#]+)$/.exec(getBaseUri(uri))
+    const match = HELP_GROUP_URI_RE.exec(getBaseUri(uri))
     const rawGroupName = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : undefined
     const groupName = rawGroupName === 'export' ? 'io' : rawGroupName
 
@@ -226,6 +262,15 @@ async function handleHelpGroupResource(
         return { data: staticContent, mimeType: 'text/markdown' }
     }
 
+    // [INVARIANT] Reject wildcards and unknown non-group/non-static keys before triggering the
+    // lazy tools/index.js dynamic import so invalid URIs return InvalidParams even on stale dist/.
+    if (
+        groupName === '*' ||
+        (staticContent === undefined && !Object.hasOwn(GROUP_DESCRIPTIONS, groupName))
+    ) {
+        throwUnknownHelpGroupError(groupName, context)
+    }
+
     let rawTools: MinimalToolDef[]
     try {
         rawTools = await getAllToolDefinitionsAsync(context)
@@ -243,7 +288,9 @@ async function handleHelpGroupResource(
         const toolDetails = formatGroupToolDetails(groupTools, context)
         const result: Record<string, unknown> = {
             group: groupName,
-            description: GROUP_DESCRIPTIONS[groupName] ?? groupName,
+            description: Object.hasOwn(GROUP_DESCRIPTIONS, groupName)
+                ? GROUP_DESCRIPTIONS[groupName]
+                : groupName,
             toolCount: toolDetails.length,
             tools: toolDetails,
         }
@@ -257,33 +304,45 @@ async function handleHelpGroupResource(
         return { data: staticContent, mimeType: 'text/markdown' }
     }
 
-    const availableGroups = [...new Set(tools.map((t) => t.group))].sort()
-    const staticKeys = [...HELP_CONTENT.keys()]
-    throw new ProtocolError(
-        ProtocolErrorCode.InvalidParams,
-        `Group "${sanitizeDisplayIdentifier(groupName, 64)}" not found. Available groups: ${availableGroups.join(', ')}. Static help: ${staticKeys.join(', ')}.`
-    )
+    throwUnknownHelpGroupError(groupName, context, [...new Set(tools.map((t) => t.group))].sort())
 }
+
+/** [INTENT]: Maps Big Four audit axis slugs mistakenly passed as `{lang}` to their canonical MCP prompt names. */
+const AUDIT_AXIS_TO_PROMPT: ReadonlyMap<string, string> = new Map([
+    ['code-quality', 'adversarial-audit-code-quality'],
+    ['code_quality', 'adversarial-audit-code-quality'],
+    ['comments', 'adversarial-audit-comments'],
+    ['performance', 'adversarial-audit-performance'],
+    ['security', 'adversarial-audit-security'],
+])
+const MAX_AUDIT_AXIS_LENGTH = 12
 
 function handleHelpAuditLanguageResource(uri: string): ResourceResult {
     assertNoHelpQueryParams(uri)
-    const match = /^memory:\/\/help\/audit\/([^/?#]+)$/.exec(getBaseUri(uri))
+    const match = HELP_AUDIT_LANG_URI_RE.exec(getBaseUri(uri))
     const rawLang = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : undefined
     const canonical = rawLang !== undefined ? resolveConcreteAuditLanguage(rawLang) : undefined
     const profile = canonical !== undefined ? LANGUAGE_PROFILE_MAP.get(canonical) : undefined
 
     if (profile === undefined) {
+        const axisPrompt =
+            rawLang !== undefined && rawLang.length <= MAX_AUDIT_AXIS_LENGTH
+                ? AUDIT_AXIS_TO_PROMPT.get(rawLang.toLowerCase())
+                : undefined
+        const prefix =
+            rawLang === '*'
+                ? 'Wildcard "*" is not supported for memory://help/audit/{lang}.'
+                : axisPrompt !== undefined
+                  ? `"${sanitizeErrorEchoToken(rawLang ?? '', 64)}" is an audit axis, not a language — invoke the ${axisPrompt} MCP prompt instead and pass a language to memory://help/audit/{lang}.`
+                  : `Audit language "${sanitizeErrorEchoToken(rawLang ?? '', 64)}" not found.`
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            `Audit language "${sanitizeDisplayIdentifier(rawLang ?? '', 64)}" not found. Supported languages: ${CONCRETE_AUDIT_LANGUAGES.join(', ')}.`
+            `${prefix} Supported languages: ${CONCRETE_AUDIT_LANGUAGES.join(', ')}.`
         )
     }
     return { data: profile.fullMarkdown, mimeType: 'text/markdown' }
 }
 
-/**
- * Get help resource definitions
- */
 export function getHelpResourceDefinitions(): InternalResourceDef[] {
     return [
         {
@@ -302,7 +361,7 @@ export function getHelpResourceDefinitions(): InternalResourceDef[] {
             name: 'Help — Adversarial Audit Language Gates',
             title: 'Language-Specific Adversarial Audit Gates',
             description:
-                'Adversarial Code Quality, Performance, Security, and COMPLEXITY_OK audit gates for typescript, python, powershell, go, or rust.',
+                'Adversarial Code Quality, Comments, Performance, Security, and COMPLEXITY_OK audit gates for typescript, python, powershell, go, or rust.',
             mimeType: 'text/markdown',
             icons: [ICON_BRIEFING],
             annotations: withCacheHints(300_000, 'session', ASSISTANT_FOCUSED),
@@ -320,101 +379,4 @@ export function getHelpResourceDefinitions(): InternalResourceDef[] {
             handler: handleHelpGroupResource,
         },
     ]
-}
-
-/**
- * Minimal tool definition shape needed for help generation.
- * Avoids importing the full ToolDefinition type to prevent circular deps.
- */
-interface MinimalToolDef {
-    name: string
-    title: string
-    description: string
-    group: string
-    inputSchema: unknown
-    outputSchema?: unknown
-    annotations?: {
-        readOnlyHint?: boolean
-        destructiveHint?: boolean
-        idempotentHint?: boolean
-        openWorldHint?: boolean
-        sensitiveHint?: boolean
-    }
-}
-
-import { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
-
-/**
- * Cached reference to handlers/tools/index.js to avoid per-import overhead.
- */
-let toolIndexModule: { getTools: typeof getTools } | null = null
-
-/** Detect stale hashed ESM chunk import failures after an out-of-process dist/ rebuild. */
-export function isStaleModuleNotFoundError(err: unknown): boolean {
-    if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'ERR_MODULE_NOT_FOUND') {
-        return true
-    }
-    const msg = err instanceof Error ? err.message : String(err)
-    return /ERR_MODULE_NOT_FOUND|Cannot find module/i.test(msg)
-}
-
-/** Format tool-definition load errors with actionable restart guidance on stale dist/ chunks. */
-export function formatHelpLoadErrorMessage(err: unknown): string {
-    const stale = isStaleModuleNotFoundError(err)
-    const message = sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err))
-    if (stale) {
-        return `Failed to load tool definitions: ${message} 🛠️ AUTONOMOUS HEALING: dist/ was likely rebuilt while this MCP server process was running (rotating chunk hashes). Restart the memory-journal-mcp server or click Refresh in your MCP client.`
-    }
-    return `Failed to load tool definitions: ${message}`
-}
-
-/**
- * Get all tool definitions from the context's database.
- * Uses lazy dynamic import to avoid circular dependency with tools/index.ts.
- */
-async function getAllToolDefinitionsAsync(context: ResourceContext): Promise<MinimalToolDef[]> {
-    try {
-        toolIndexModule ??= await import('../../handlers/tools/index.js')
-        if (toolIndexModule === null) return []
-
-        const tools = toolIndexModule.getTools(
-            context.db,
-            null,
-            context.vectorManager,
-            context.github ?? undefined,
-            getRuntimeWrapperConfig(context.runtime),
-            context.teamDb,
-            undefined
-        )
-        return tools
-            .filter((t) => CANONICAL_TOOL_NAMES.has(t.name))
-            .map((t) => {
-                const tObj: unknown = t
-                const rawGroup = isRecord(tObj) ? tObj['group'] : undefined
-                return {
-                    name: t.name,
-                    title: t.title ?? t.name,
-                    description: t.description,
-                    group:
-                        typeof rawGroup === 'string' && rawGroup.length > 0
-                            ? rawGroup
-                            : inferGroupFromName(t.name),
-                    inputSchema: t.inputSchema,
-                    outputSchema: t.outputSchema,
-                    annotations: t.annotations,
-                }
-            })
-    } catch (e: unknown) {
-        const message = e instanceof Error ? e.message : String(e)
-        logger.error('HELP_LOAD_TOOLS_FAILED', { error: sanitizeErrorForLogging(message) })
-        throw new ProtocolError(ProtocolErrorCode.InternalError, formatHelpLoadErrorMessage(e))
-    }
-}
-
-/**
- * Infer tool group from the tool name via the canonical tool-filter lookup.
- */
-function inferGroupFromName(name: string): string {
-    if (name === 'mj_execute_code') return 'codemode'
-    return getToolGroup(name) ?? 'core'
 }

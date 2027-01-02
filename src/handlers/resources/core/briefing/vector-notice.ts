@@ -1,5 +1,7 @@
 import { logger } from '../../../../utils/logger.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
+import { resolveEffectiveProjectRegistry } from '../../../../utils/workspace-resolver.js'
+import type { ToolHandlerConfig } from '../../../../types/index.js'
 import { canAccessTeamSilently, isTeamFilterAllowed } from '../../../tools/search/team-search-helpers.js'
 import type { DEFAULT_BRIEFING_CONFIG, ResourceContext } from '../../shared.js'
 import { hasCodemodeFullAccess, resolveHintCodemodeAccess } from '../instructions.js'
@@ -13,6 +15,7 @@ export interface StaleVectorUpgradeNotice {
 }
 
 const VECTOR_NOTICE_TTL_MS = 60_000
+const VECTOR_NOTICE_MAX_ENTRIES = 64
 let staleCountCache = new WeakMap<object, Map<string, { at: number; count: number }>>()
 
 /** Clear cached stale-vector counts (e.g. after `restore_backup` replaces database contents). */
@@ -32,6 +35,31 @@ function resolveVectorNoticeCacheKey(
     return `${lane}\0${dbPathKey}`
 }
 
+function recordStaleCount(
+    vm: object,
+    cacheKey: string,
+    now: number,
+    count: number
+): void {
+    let inner = staleCountCache.get(vm)
+    if (inner === undefined) {
+        inner = new Map()
+        staleCountCache.set(vm, inner)
+    }
+    if (inner.has(cacheKey)) inner.delete(cacheKey)
+    if (inner.size >= VECTOR_NOTICE_MAX_ENTRIES) {
+        for (const [key, entry] of inner) {
+            if (now < entry.at || now - entry.at >= VECTOR_NOTICE_TTL_MS) inner.delete(key)
+        }
+        while (inner.size >= VECTOR_NOTICE_MAX_ENTRIES) {
+            const oldest = inner.keys().next().value
+            if (oldest === undefined) break
+            inner.delete(oldest)
+        }
+    }
+    inner.set(cacheKey, { at: now, count })
+}
+
 function readStaleCount(
     vm: ResourceContext['vectorManager'],
     db: ResourceContext['db'] | ResourceContext['teamDb'] | undefined,
@@ -49,8 +77,11 @@ function readStaleCount(
             return 0
         }
         const cached = hasProbe ? staleCountCache.get(vm)?.get(cacheKey) : undefined
-        if (cached !== undefined && now - cached.at < VECTOR_NOTICE_TTL_MS) {
-            return cached.count
+        if (cached !== undefined) {
+            if (now >= cached.at && now - cached.at < VECTOR_NOTICE_TTL_MS) {
+                return cached.count
+            }
+            staleCountCache.get(vm)?.delete(cacheKey)
         }
         const stats = vm.getStats()
         const count =
@@ -60,12 +91,7 @@ function readStaleCount(
                   ? stats.itemCount
                   : 0
         if (hasProbe) {
-            let inner = staleCountCache.get(vm)
-            if (inner === undefined) {
-                inner = new Map()
-                staleCountCache.set(vm, inner)
-            }
-            inner.set(cacheKey, { at: now, count })
+            recordStaleCount(vm, cacheKey, now, count)
         }
         return count
     } catch (error: unknown) {
@@ -75,6 +101,31 @@ function readStaleCount(
             error: error instanceof Error ? error.message : String(error),
         })
         return 0
+    }
+}
+
+function buildSilentTeamNoticeConfig(
+    config: typeof DEFAULT_BRIEFING_CONFIG,
+    context: ResourceContext,
+    codemodeFullAccess: boolean
+): ToolHandlerConfig {
+    return {
+        ...(config.defaultWorkspaceId !== undefined
+            ? { defaultWorkspaceId: config.defaultWorkspaceId }
+            : {}),
+        ...(config.defaultProjectNumber !== undefined
+            ? { defaultProjectNumber: config.defaultProjectNumber }
+            : {}),
+        projectRegistry: resolveEffectiveProjectRegistry(
+            config.projectRegistry,
+            context.runtime,
+            config.allowedIoRoots
+        ),
+        ...(config.allowedIoRoots !== undefined ? { allowedIoRoots: config.allowedIoRoots } : {}),
+        ...(context.runtime !== undefined ? { runtime: context.runtime } : {}),
+        teamDefaultRole: context.runtime?.teamDefaultRole ?? 'denied',
+        codemodeInternalFullAccess: codemodeFullAccess,
+        ...(context.filterConfig !== undefined ? { filterConfig: context.filterConfig } : {}),
     }
 }
 
@@ -106,22 +157,7 @@ export function collectStaleVectorUpgradeNotice(
                 'search_entries',
                 {
                     teamDb: context.teamDb,
-                    config: {
-                        ...(config.defaultWorkspaceId !== undefined
-                            ? { defaultWorkspaceId: config.defaultWorkspaceId }
-                            : {}),
-                        ...(config.defaultProjectNumber !== undefined
-                            ? { defaultProjectNumber: config.defaultProjectNumber }
-                            : {}),
-                        ...(config.projectRegistry !== undefined
-                            ? { projectRegistry: config.projectRegistry }
-                            : {}),
-                        teamDefaultRole: context.runtime?.teamDefaultRole ?? 'denied',
-                        codemodeInternalFullAccess: codemodeFullAccess,
-                        ...(context.filterConfig !== undefined
-                            ? { filterConfig: context.filterConfig }
-                            : {}),
-                    },
+                    config: buildSilentTeamNoticeConfig(config, context, codemodeFullAccess),
                 },
                 workspaceId
             ))

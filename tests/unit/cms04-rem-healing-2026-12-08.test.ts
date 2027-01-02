@@ -128,7 +128,9 @@ describe('CMS-04 REM Healing (2026-12-08)', () => {
                 },
             },
             port1,
-            { core: ['getRecentEntries'] }
+            { core: ['getRecentEntries'] },
+            undefined,
+            { interceptArgs: true }
         )
 
         try {

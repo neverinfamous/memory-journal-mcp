@@ -8,29 +8,74 @@ import { QueryError, ResourceNotFoundError, ValidationError } from '../../types/
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { runImmediateWriteTx } from './row-helpers.js'
 
+export interface RelationshipEndpointScope {
+    targetWorkspaceId?: string | undefined
+    sourceProjectNumber?: number | undefined
+    targetProjectNumber?: number | undefined
+}
+
+interface ScopedEndpointRow {
+    id: number
+    workspace_id: string
+    project_number: number | null
+}
+
 function verifyScopedEndpoints(
     db: Database,
     fromEntryId: number,
     toEntryId: number,
     workspaceId: string | undefined,
     scopeId: string | undefined,
-    scoped: boolean
+    scoped: boolean,
+    endpointScope?: RelationshipEndpointScope
 ): void {
-    const rows = db
-        .prepare<unknown[], { id: number; workspace_id: string }>(
-            `SELECT id, workspace_id FROM memory_journal WHERE id IN (?, ?) AND deleted_at IS NULL${scoped ? ' AND workspace_id = ?' : ''}`
-        )
-        .all(...(scoped ? [fromEntryId, toEntryId, scopeId] : [fromEntryId, toEntryId]))
-    let fromRowWs: string | undefined
-    let toRowWs: string | undefined
-    for (const row of rows) {
-        if (row.id === fromEntryId) fromRowWs = row.workspace_id
-        if (row.id === toEntryId) toRowWs = row.workspace_id
+    const rawTargetWs = endpointScope?.targetWorkspaceId
+    if (rawTargetWs !== undefined) {
+        const trimmedTargetWs = rawTargetWs.trim()
+        if (trimmedTargetWs === '') {
+            throw new ValidationError('target_workspace_id cannot be blank.')
+        }
+        if (trimmedTargetWs === '*') {
+            throw new ValidationError(
+                "Wildcard target_workspace_id '*' is not supported for relationship mutations. Specify a concrete target_workspace_id."
+            )
+        }
     }
-    if (fromRowWs === undefined) {
+    const targetScopeId =
+        rawTargetWs !== undefined ? effectiveWorkspace(rawTargetWs.trim()) : undefined
+
+    const rows = db
+        .prepare<unknown[], ScopedEndpointRow>(
+            'SELECT id, workspace_id, project_number FROM memory_journal WHERE id IN (?, ?) AND deleted_at IS NULL'
+        )
+        .all(fromEntryId, toEntryId)
+    let fromRow: ScopedEndpointRow | undefined
+    let toRow: ScopedEndpointRow | undefined
+    for (const row of rows) {
+        if (row.id === fromEntryId) fromRow = row
+        if (row.id === toEntryId) toRow = row
+    }
+    // [BOUNDARY] Throw ResourceNotFoundError (not ValidationError) inside the IMMEDIATE write tx
+    // to prevent cross-workspace ID existence oracles and TOCTOU soft-delete/move races.
+    if (fromRow === undefined || (scoped && fromRow.workspace_id !== scopeId)) {
         throw new ResourceNotFoundError('Entry', String(fromEntryId))
     }
-    if (toRowWs === undefined || (workspaceId === undefined && fromRowWs !== toRowWs)) {
+    if (
+        endpointScope?.sourceProjectNumber !== undefined &&
+        fromRow.project_number !== endpointScope.sourceProjectNumber
+    ) {
+        throw new ResourceNotFoundError('Entry', String(fromEntryId))
+    }
+    const expectedTargetWs =
+        targetScopeId ??
+        (scoped ? scopeId : workspaceId === undefined ? fromRow.workspace_id : undefined)
+    if (toRow === undefined || (expectedTargetWs !== undefined && toRow.workspace_id !== expectedTargetWs)) {
+        throw new ResourceNotFoundError('Entry', String(toEntryId))
+    }
+    if (
+        endpointScope?.targetProjectNumber !== undefined &&
+        toRow.project_number !== endpointScope.targetProjectNumber
+    ) {
         throw new ResourceNotFoundError('Entry', String(toEntryId))
     }
 }
@@ -41,22 +86,36 @@ export function executeLinkEntriesMutation(
     toEntryId: number,
     relationshipType: RelationshipType,
     description?: string,
-    workspaceId?: string
+    workspaceId?: string,
+    endpointScope?: RelationshipEndpointScope
 ): Relationship {
     if (fromEntryId === toEntryId) {
         throw new ValidationError(
             'Cannot create a self-referential relationship (from_entry_id === to_entry_id).'
         )
     }
+    if (endpointScope?.targetWorkspaceId?.trim() === '*') {
+        throw new ValidationError(
+            "Wildcard target_workspace_id '*' is not supported for relationship mutations. Specify a concrete target_workspace_id."
+        )
+    }
 
-    // [INVARIANT] A supplied workspace, including '', scopes both endpoints ('' is default).
-    // Omitted workspace stays unscoped so both endpoints must share one workspace. '*' stays unscoped.
+    // [INVARIANT] A supplied workspace, including '', scopes the source endpoint ('' is default).
+    // Omitted workspace stays unscoped so both endpoints must share one workspace unless targetWorkspaceId is passed. '*' stays unscoped for low-level adapter calls.
     const scopeId = workspaceId === undefined ? undefined : effectiveWorkspace(workspaceId)
     const scoped = scopeId !== undefined && scopeId !== '*'
     const createdAt = new Date().toISOString()
 
     const performInsert = (): Relationship => {
-        verifyScopedEndpoints(db, fromEntryId, toEntryId, workspaceId, scopeId, scoped)
+        verifyScopedEndpoints(
+            db,
+            fromEntryId,
+            toEntryId,
+            workspaceId,
+            scopeId,
+            scoped,
+            endpointScope
+        )
 
         const result = db
             .prepare(
@@ -114,23 +173,39 @@ export function executeUnlinkEntriesMutation(
     fromEntryId: number,
     toEntryId: number,
     relationshipType?: RelationshipType,
-    workspaceId?: string
+    workspaceId?: string,
+    endpointScope?: RelationshipEndpointScope
 ): { deletedCount: number } {
     if (fromEntryId === toEntryId) {
         throw new ValidationError(
             'Cannot unlink a self-referential relationship (from_entry_id === to_entry_id).'
         )
     }
+    // [BOUNDARY] Unlike low-level linkEntries (which permits adapter-internal '*'),
+    // unlinkEntries fails closed on '*' at both handler and adapter boundaries.
     if (workspaceId?.trim() === '*') {
         throw new ValidationError(
             "Wildcard workspace_id '*' is not supported for unlinking relationships. Specify a concrete workspace_id."
+        )
+    }
+    if (endpointScope?.targetWorkspaceId?.trim() === '*') {
+        throw new ValidationError(
+            "Wildcard target_workspace_id '*' is not supported for unlinking relationships. Specify a concrete target_workspace_id."
         )
     }
     const scopeId = workspaceId === undefined ? undefined : effectiveWorkspace(workspaceId)
     const scoped = scopeId !== undefined && scopeId !== '*'
 
     const performDelete = (): number => {
-        verifyScopedEndpoints(db, fromEntryId, toEntryId, workspaceId, scopeId, scoped)
+        verifyScopedEndpoints(
+            db,
+            fromEntryId,
+            toEntryId,
+            workspaceId,
+            scopeId,
+            scoped,
+            endpointScope
+        )
 
         const result =
             relationshipType !== undefined

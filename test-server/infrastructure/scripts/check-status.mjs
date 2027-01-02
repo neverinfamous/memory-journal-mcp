@@ -12,7 +12,7 @@ function resolveDockerCommand() {
         return { cmd: 'docker', prefixArgs: [] };
     }
     try {
-        execFileSync('docker', ['info'], { stdio: 'pipe' });
+        execFileSync('docker', ['info'], { stdio: 'pipe', timeout: 5000 });
         return { cmd: 'docker', prefixArgs: [] };
     } catch {
         return { cmd: 'wsl', prefixArgs: ['--exec', 'docker'] };
@@ -27,6 +27,7 @@ const execDocker = (args, ignoreError = false) => {
             encoding: 'utf-8',
             stdio: 'pipe',
             cwd: REPO_ROOT,
+            timeout: 15000,
         });
     } catch (e) {
         if (!ignoreError) {
@@ -37,7 +38,7 @@ const execDocker = (args, ignoreError = false) => {
 };
 
 function parseExpectedContainers() {
-    const jsonRaw = execDocker(['compose', 'config', '--format', 'json'], true);
+    const jsonRaw = execDocker(['compose', '--profile', '*', 'config', '--format', 'json'], true);
     if (jsonRaw) {
         try {
             const parsed = JSON.parse(jsonRaw);
@@ -104,16 +105,18 @@ function parseExpectedContainers() {
 }
 
 async function checkHttpEndpoint(label, url, fallbackContainer = null, fallbackArgs = []) {
-    const maxAttempts = 3;
+    // [INVARIANT]: Progressive 503 backoff (1s, 2s, 3s = 6s window) covers transient Loki /ready checks without delaying healthy 200 probes.
+    const maxAttempts = 4;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
             const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+            await res.body?.cancel().catch(() => {});
             if (res.ok) {
                 console.log(`✅ ${label.padEnd(24)} : HTTP ${res.status} (${url})`);
                 return { ok: true, usedFallback: false };
             }
             if (res.status === 503 && attempt < maxAttempts) {
-                await new Promise((r) => setTimeout(r, 1000));
+                await new Promise((r) => setTimeout(r, attempt * 1000));
                 continue;
             }
             console.log(`❌ ${label.padEnd(24)} : HTTP ${res.status} (${url})`);
@@ -205,22 +208,76 @@ const promStatus = await checkHttpEndpoint(
     'Prometheus (:9091)',
     'http://localhost:9091/-/healthy',
     'mj-prometheus',
-    ['wget', '-qO-', 'http://localhost:9090/-/healthy']
+    ['wget', '-T', '4', '-qO-', 'http://localhost:9090/-/healthy']
 );
 const grafStatus = await checkHttpEndpoint(
     'Grafana (:3002)',
     'http://localhost:3002/api/health',
     'mj-grafana',
-    ['curl', '-sf', 'http://localhost:3000/api/health']
+    ['curl', '-sf', '--max-time', '4', 'http://localhost:3000/api/health']
 );
 const lokiStatus = await checkHttpEndpoint(
     'Loki (:3102)',
     'http://localhost:3102/ready',
     'mj-prometheus',
-    ['wget', '-qO-', 'http://loki:3100/ready']
+    ['wget', '-T', '4', '-qO-', 'http://loki:3100/ready']
 );
-if (!promStatus.ok || !grafStatus.ok || !lokiStatus.ok) {
+const lokiQueryStatus = await checkHttpEndpoint(
+    'Loki Query (:3102)',
+    'http://localhost:3102/loki/api/v1/labels',
+    'mj-prometheus',
+    ['wget', '-T', '4', '-qO-', 'http://loki:3100/loki/api/v1/labels']
+);
+if (!promStatus.ok || !grafStatus.ok || !lokiStatus.ok || !lokiQueryStatus.ok) {
     allUp = false;
+}
+
+const alloyInfo = runningContainers['mj-alloy'];
+if (alloyInfo && alloyInfo.state === 'running') {
+    const alloyMetrics = execDocker(
+        ['exec', 'mj-prometheus', 'wget', '-T', '4', '-qO-', 'http://alloy:12345/metrics'],
+        true
+    );
+    if (alloyMetrics) {
+        const readBytesByPath = new Map();
+        const fileBytesByPath = new Map();
+        const metricRe = /^(loki_source_file_(?:read|file)_bytes_total)\{([^}]*)\}\s+([^\s]+)$/gm;
+        let match;
+        while ((match = metricRe.exec(alloyMetrics)) !== null) {
+            const [, metricName, labels, rawValue] = match;
+            const pathMatch = labels.match(/(?:^|,)path="([^"]+)"/);
+            const val = Number(rawValue);
+            if (!pathMatch || !Number.isFinite(val)) continue;
+            if (metricName === 'loki_source_file_read_bytes_total') {
+                readBytesByPath.set(pathMatch[1], val);
+            } else {
+                fileBytesByPath.set(pathMatch[1], val);
+            }
+        }
+        const loopedPaths = [];
+        for (const [filePath, readBytes] of readBytesByPath) {
+            const fileBytes = fileBytesByPath.get(filePath);
+            // [INVARIANT] On WSL2 9p mounts, read_bytes_total exceeding file_bytes_total indicates Alloy is looping on a rotated inode.
+            if (fileBytes !== undefined && readBytes > fileBytes) {
+                loopedPaths.push(`${filePath}: read ${readBytes} > size ${fileBytes}`);
+            }
+        }
+        if (loopedPaths.length > 0) {
+            console.log(
+                `❌ ${'Alloy Tailer'.padEnd(24)} : Rotated-inode 9p loop detected (${loopedPaths.join('; ')}) — run: docker compose up -d --force-recreate alloy loki`
+            );
+            allUp = false;
+        } else if (fileBytesByPath.size > 0) {
+            console.log(
+                `✅ ${'Alloy Tailer'.padEnd(24)} : ${fileBytesByPath.size} file(s) synced (no 9p re-read loop)`
+            );
+        }
+    } else {
+        console.log(
+            `⚠️ ${'Alloy Tailer'.padEnd(24)} : Failed to query http://alloy:12345/metrics via mj-prometheus`
+        );
+        allUp = false;
+    }
 }
 
 if (promStatus.ok) {
@@ -232,30 +289,49 @@ if (promStatus.ok) {
             });
             if (targetsRes.ok) {
                 payload = await targetsRes.json();
+            } else {
+                await targetsRes.body?.cancel().catch(() => {});
+                console.log(
+                    `⚠️ ${'Prometheus Targets'.padEnd(24)} : HTTP ${targetsRes.status} querying /api/v1/targets`
+                );
+                allUp = false;
             }
         } else {
             const raw = execDocker(
-                ['exec', 'mj-prometheus', 'wget', '-qO-', 'http://localhost:9090/api/v1/targets?state=active'],
+                ['exec', 'mj-prometheus', 'wget', '-T', '4', '-qO-', 'http://localhost:9090/api/v1/targets?state=active'],
                 true
             );
             if (raw) {
                 payload = JSON.parse(raw);
+            } else {
+                console.log(
+                    `⚠️ ${'Prometheus Targets'.padEnd(24)} : Failed to query /api/v1/targets via container fallback`
+                );
+                allUp = false;
             }
         }
         if (payload) {
             const activeTargets = payload?.data?.activeTargets || [];
             const downTargets = activeTargets.filter((t) => t.health !== 'up');
-            if (activeTargets.length > 0 && downTargets.length === 0) {
+            if (activeTargets.length === 0) {
+                console.log(
+                    `⚠️ ${'Prometheus Targets'.padEnd(24)} : No active scrape targets configured`
+                );
+                allUp = false;
+            } else if (downTargets.length === 0) {
                 console.log(`✅ ${'Prometheus Targets'.padEnd(24)} : ${activeTargets.length} target(s) all UP`);
-            } else if (downTargets.length > 0) {
+            } else {
                 console.log(
                     `⚠️ ${'Prometheus Targets'.padEnd(24)} : ${downTargets.length}/${activeTargets.length} DOWN (${downTargets.map((t) => t.lastError || t.labels?.job).join('; ')})`
                 );
                 allUp = false;
             }
         }
-    } catch {
-        // Non-fatal if targets endpoint unreachable
+    } catch (err) {
+        console.log(
+            `⚠️ ${'Prometheus Targets'.padEnd(24)} : Failed to query targets (${err instanceof Error ? err.message : String(err)})`
+        );
+        allUp = false;
     }
 }
 
@@ -275,6 +351,11 @@ if (ddInfo && ddInfo.state === 'running') {
         } else if (okChecks.length > 0) {
             console.log(`✅ ${'Datadog Integrations'.padEnd(24)} : ${okChecks.length} integration checks all OK`);
         }
+    } else {
+        console.log(
+            `⚠️ ${'Datadog Integrations'.padEnd(24)} : Failed to query mj-datadog-unified agent status`
+        );
+        allUp = false;
     }
 }
 

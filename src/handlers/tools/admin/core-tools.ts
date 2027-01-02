@@ -1,3 +1,4 @@
+// [SIDE-EFFECT] `executeDeleteEntry` treats vector index cleanup failures after `db.deleteEntry` as non-fatal (surfaced via `warning`), and `validateDeletePreconditions` matches `expected_version` across canonical registry keys before failing with `CONCURRENCY_ERROR`.
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
@@ -101,7 +102,7 @@ async function executeUpdateEntry(
     context: ToolContext
 ): Promise<Record<string, unknown>> {
     const { db, vectorManager } = context
-    let paramsToParse: unknown = params
+    let paramsToParse = params
     if (
         getRequestContext()?.agentHealing !== false &&
         isRecord(params) &&
@@ -174,6 +175,24 @@ function validateDeletePreconditions(
     existingByPk: ReturnType<ToolContext['db']['getEntryByIdIncludeDeleted']> | undefined,
     registry: ReturnType<typeof activeProjectRegistry>
 ): Record<string, unknown> | undefined {
+    // [INVARIANT] Check project ownership before `expectedVersion` so cross-project callers receive
+    // RESOURCE_NOT_FOUND rather than an existence/version oracle via CONCURRENCY_ERROR.
+    if (
+        projectNumber !== undefined &&
+        projectOwnershipMismatch(projectNumber, existingByPk?.projectNumber)
+    ) {
+        return {
+            success: false,
+            entryId,
+            permanent,
+            error: `Entry ${String(entryId)} not found`,
+            code: 'RESOURCE_NOT_FOUND',
+            category: 'resource',
+            suggestion: 'Verify the entry ID and project number, and try again',
+            recoverable: true,
+        }
+    }
+
     if (expectedVersion !== undefined) {
         let scopeMatches = wsId === '*' || existingByPk?.workspaceId === undefined
         if (!scopeMatches && existingByPk?.workspaceId !== undefined) {
@@ -194,22 +213,6 @@ function validateDeletePreconditions(
                 suggestion: 'Get the latest entry and use its version',
                 recoverable: true,
             }
-        }
-    }
-
-    if (
-        projectNumber !== undefined &&
-        projectOwnershipMismatch(projectNumber, existingByPk?.projectNumber)
-    ) {
-        return {
-            success: false,
-            entryId,
-            permanent,
-            error: `Entry ${String(entryId)} not found`,
-            code: 'RESOURCE_NOT_FOUND',
-            category: 'resource',
-            suggestion: 'Verify the entry ID and project number, and try again',
-            recoverable: true,
         }
     }
 
@@ -285,8 +288,8 @@ export function getCoreTools(context: ToolContext): ToolDefinition[] {
                 'Update an existing journal entry. When updating content, preserve the ' +
                 'existing markdown structure (## section headers). Do NOT restructure or ' +
                 'add new top-level sections unless explicitly requested. ' +
-                'Pass null to clear a metadata field. Supports content, type, tags, and ' +
-                '11 metadata fields including significance, project, issue, PR, and workflow.',
+                'Pass null to clear nullable metadata fields. Supports content, type, tags, and ' +
+                'metadata fields including significance, project, issue, PR, workflow, archive state, auto_context, scores, session_id, workspace move, and anchors.',
             group: 'admin',
             inputSchema: UpdateEntrySchemaMcp,
             outputSchema: UpdateEntryOutputSchema,

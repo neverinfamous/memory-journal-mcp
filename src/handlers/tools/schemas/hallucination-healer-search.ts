@@ -32,7 +32,7 @@ export function healTagListField(obj: Record<string, unknown>, fieldKey: string)
     if (fieldKey in obj && typeof obj[fieldKey] === 'string') {
         obj[fieldKey] = obj[fieldKey]
             .split(',')
-            .map((t: string) => t.trim())
+            .map((t) => t.trim())
             .filter(Boolean)
         modified = true
     }
@@ -106,17 +106,25 @@ export function unpackFilterContainers(obj: Record<string, unknown>): boolean {
         if (!(containerKey in obj)) continue
         const val = obj[containerKey]
         if (!isRecord(val)) continue
+        const nestedEntries = Object.entries(val)
         let hasConflict = false
-        for (const [k, v] of Object.entries(val)) {
-            if (v === undefined) continue
-            if (obj[k] === undefined) {
-                obj[k] = v
-                modified = true
-            } else if (!Object.is(obj[k], v)) {
+        for (const [k, v] of nestedEntries) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
                 hasConflict = true
+                break
+            }
+            if (v === undefined) continue
+            if (obj[k] !== undefined && !Object.is(obj[k], v)) {
+                hasConflict = true
+                break
             }
         }
         if (!hasConflict) {
+            for (const [k, v] of nestedEntries) {
+                if (v !== undefined && obj[k] === undefined) {
+                    obj[k] = v
+                }
+            }
             Reflect.deleteProperty(obj, containerKey)
             modified = true
         }
@@ -305,6 +313,8 @@ function hasAliasableTags(val: unknown): boolean {
 }
 
 function isCanonicalDirectSearchRecord(obj: Record<string, unknown>): boolean {
+    const proto: unknown = Object.getPrototypeOf(obj)
+    if (proto !== Object.prototype && proto !== null) return false
     for (const k in obj) {
         if (!Object.hasOwn(obj, k)) continue
         if (!CANONICAL_SEARCH_KEYS.has(k)) return false
@@ -323,7 +333,7 @@ function isCanonicalDirectSearchRecord(obj: Record<string, unknown>): boolean {
     }
     const arch = obj['include_archived']
     if (arch !== undefined && typeof arch !== 'boolean') return false
-    if (typeof obj['project_number'] === 'string' || typeof obj['entry_id'] === 'string') return false
+    if (typeof obj['project_number'] === 'string') return false
     const startDate = obj['start_date']
     if (typeof startDate === 'string' && (startDate.includes('T') || startDate.includes('t'))) {
         return false
@@ -362,6 +372,7 @@ export function healSearchPayload(val: unknown): unknown {
             goodKey in obj &&
             obj[goodKey] !== undefined &&
             obj[badKey] !== undefined &&
+            // [INVARIANT] Preserve conflicting alias keys so downstream .strict() Zod validation fails closed.
             !searchAliasValuesEquivalent(obj[goodKey], obj[badKey])
         ) {
             continue
@@ -379,10 +390,16 @@ export function healSearchPayload(val: unknown): unknown {
     if ('entry_type' in obj && typeof obj['entry_type'] === 'string') {
         const rawEntryType = obj['entry_type']
         if (!SEARCH_ENTRY_TYPE_SET.has(rawEntryType)) {
-            const mapped = mapKnownEntryTypeAlias(rawEntryType.toLowerCase())
-            if (mapped !== undefined && rawEntryType !== mapped.entryType) {
-                obj['entry_type'] = mapped.entryType
+            const etLower = rawEntryType.trim().toLowerCase()
+            if (SEARCH_ENTRY_TYPE_SET.has(etLower)) {
+                obj['entry_type'] = etLower
                 modified = true
+            } else {
+                const mapped = mapKnownEntryTypeAlias(etLower)
+                if (mapped !== undefined && rawEntryType !== mapped.entryType) {
+                    obj['entry_type'] = mapped.entryType
+                    modified = true
+                }
             }
         }
     }

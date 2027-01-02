@@ -18,7 +18,7 @@ import {
 import { healCodeModeScript } from '../../src/handlers/tools/codemode/code-healer.js'
 import { transformAutoReturn } from '../../src/codemode/auto-return.js'
 import {
-    createStatelessHandler,
+    createStatelessHandlerWithLifecycle,
     type McpRouteState,
 } from '../../src/transports/http/server/protocol-route-handlers.js'
 import { createPinnedJwksFetch } from '../../src/auth/jwks-custom-fetch.js'
@@ -116,7 +116,7 @@ describe('Pass 41 Audit — Sandbox Globals, Code Healer, HTTP Close & Worker Pr
         expect(autoRet).toBe('const x = `${(() => { const a = 1; return a })()}`;\nreturn x')
     })
 
-    it('H3: createStatelessHandler removes transient server from activeServers when server.server.onclose fires', async () => {
+    it('H3: createStatelessHandlerWithLifecycle removes transient server from activeServers when server.server.onclose fires', async () => {
         const createdServers: McpServer[] = []
         const activeServers = new Set<McpServer>()
         const state: McpRouteState = {
@@ -134,7 +134,7 @@ describe('Pass 41 Audit — Sandbox Globals, Code Healer, HTTP Close & Worker Pr
             sessionOwners: new Map(),
             sessionLastActivity: new Map(),
         }
-        const handler = createStatelessHandler(state)
+        const { handler, close } = createStatelessHandlerWithLifecycle(state)
         const httpServer = http.createServer((req, res) => {
             void handler(req, res)
         })
@@ -162,6 +162,7 @@ describe('Pass 41 Audit — Sandbox Globals, Code Healer, HTTP Close & Worker Pr
             }
         } finally {
             await client.close().catch(() => undefined)
+            await close().catch(() => undefined)
             await new Promise<void>((resolve, reject) => {
                 httpServer.close((err) => (err ? reject(err) : resolve()))
             })

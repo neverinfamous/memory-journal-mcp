@@ -99,6 +99,7 @@ function synthesizeContextEntryCall(
         : oversizedContextFailure()
 }
 
+// [BOUNDARY] Runs resolveNestedControlFlags fail-closed before dispatch; raw inputs and synthesized JS are capped at 50 KiB.
 export function recoverFromContextField(
     ctxVal: unknown,
     outerParams?: Record<string, unknown>,
@@ -111,6 +112,8 @@ export function recoverFromContextField(
     }
     if (!isRecord(ctxVal)) return undefined
 
+    const outerFallback = outerParams ?? {}
+    resolveNestedControlFlags(outerFallback, ctxVal)
     if (typeof ctxVal['code'] === 'string' && ctxVal['code'].trim().length > 0) {
         return Buffer.byteLength(ctxVal['code'], 'utf-8') <= MAX_RECOVERED_CONTEXT_CODE_BYTES
             ? ctxVal['code']
@@ -121,11 +124,12 @@ export function recoverFromContextField(
             ? ctxVal['script']
             : oversizedContextFailure()
     }
-    const outerFallback = outerParams ?? {}
-    resolveNestedControlFlags(outerFallback, ctxVal)
     if (hasStructuredDiscriminator(ctxVal)) {
         const recoveredCtx = extractAndRecoverRecordCode(ctxVal, outerParams)
-        return recoveredCtx ?? recoveryValidationFailure(unrecoverableMessage)
+        if (recoveredCtx === null) return recoveryValidationFailure(unrecoverableMessage)
+        return Buffer.byteLength(recoveredCtx, 'utf-8') <= MAX_RECOVERED_CONTEXT_CODE_BYTES
+            ? recoveredCtx
+            : oversizedContextFailure()
     }
     if (typeof ctxVal['query'] === 'string' && ctxVal['query'].trim().length > 0) {
         if (Buffer.byteLength(ctxVal['query'], 'utf-8') > MAX_RECOVERED_CONTEXT_CODE_BYTES) {
@@ -166,8 +170,8 @@ export function buildActiveSandboxStatusResponse(start: number): { earlyReturn: 
                     'mj.core', 'mj.search', 'mj.admin', 'mj.analytics', 'mj.relationships',
                     'mj.io', 'mj.git', 'mj.team', 'mj.backup', 'mj.github',
                 ],
-                example: 'return await mj.searchEntries({ query: "example" })',
-                discovery: 'Use mj.help() or return await mj.core.searchEntries.schema() to inspect parameters.',
+                example: 'return await mj.search.searchEntries({ query: "example" })',
+                discovery: 'Use mj.help() or return await mj.search.searchEntries.schema() to inspect parameters.',
             },
             _healing_note:
                 '🛠️ AUTONOMOUS HEALING: `mj_execute_code` was called without a `code` parameter or with an empty payload. Returned active sandbox status, available namespaces, and execution examples.',

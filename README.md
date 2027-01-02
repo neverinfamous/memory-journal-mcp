@@ -4,7 +4,7 @@
 
 [![npm](https://img.shields.io/npm/v/memory-journal-mcp)](https://www.npmjs.com/package/memory-journal-mcp) [![Docker Pulls](https://img.shields.io/docker/pulls/writenotenow/memory-journal-mcp)](https://hub.docker.com/r/writenotenow/memory-journal-mcp) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-Published-green)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.neverinfamous/memory-journal-mcp) [![GitHub Stars](https://img.shields.io/github/stars/neverinfamous/memory-journal-mcp?style=social)](https://github.com/neverinfamous/memory-journal-mcp)
-![Coverage](https://img.shields.io/badge/Coverage-89.09%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-559%20passing%20%C2%B7%200%20skipped-blue.svg) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
+![Coverage](https://img.shields.io/badge/Coverage-89.9%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-562%20passing%20%C2%B7%200%20skipped-blue.svg) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
 
 **[📚 Full Documentation (Wiki)](https://github.com/neverinfamous/memory-journal-mcp/wiki)** • **[Changelog](./CHANGELOG.md)** • **[Security](./SECURITY.md)** • **[Release Article](https://adamic.tech/articles/memory-journal-mcp-server)**
 
@@ -18,6 +18,15 @@
 
 ---
 
+**Why Memory Journal MCP?**
+- **Encrypted SQLite + Multi-Tenancy:** SQLCipher encryption at rest (`MJ_DB_ENCRYPTION_KEY`) and isolated `(workspace_id, project_number)` journals.
+- **Sandboxed Code Mode:** Execute multi-step `mj.*` scripts inside pre-warmed `worker_threads` + VM sandboxes to cut round-trips and token usage.
+- **Adaptive Briefings + Live Repo Maps:** Zero-waste `memory://briefing/{+repo}` context, `memory://repo-map/{+repo}` file trees, and Git/CI drift awareness.
+- **Hybrid Search + Knowledge Graphs:** 4-stage FTS5/trigram cascade, anchor-enriched `sqlite-vec` embeddings, and peer-trust-weighted causal relationships.
+- **Audit-Driven Trust + OAuth 2.1:** Git-anchored `audit_runs` scoring (`0.00–1.00`), 6-scope OAuth 2.1 with DNS-pinned JWKS, and Streamable HTTP/SSE/stdio.
+
+---
+
 ## 🚀 Quick Start & Deployment
 
 _Note: Configuration is resolved using strict precedence: `CLI flags > Environment Variables > Config File > Defaults` (see [`memory-journal-config-example.json`](./memory-journal-config-example.json), [`examples/configs/memory-journal.config.yaml`](./examples/configs/memory-journal.config.yaml), [`mcp-config-example.json`](./mcp-config-example.json), and [`examples/`](./examples/README.md))._
@@ -28,6 +37,8 @@ _Note: Configuration is resolved using strict precedence: `CLI flags > Environme
 ### Configure Basics Quickly
 
 > [!TIP]
+> **One-Command Client Onboarding:** Run `npx -y memory-journal-mcp init --agent <client> --register-project` (`antigravity`, `claude-code`, `cursor`, `codex`, `vscode`, `copilot`, `gemini`, or `generic`) to merge a platform-aware MCP server entry (with automatic `.bak` backup on `--force` and `--dry-run` preview) or paste the agent-driven prompt from [`docs/setup-prompt.md`](./docs/setup-prompt.md).
+>
 > `npx memory-journal-mcp project create <name> --path <repo-path> [--number <project-number>]` writes `projectRegistry` to `memory-journal.config.json` (default `~/.gemini/config/memory-journal.config.json`, or `MEMORY_JOURNAL_CONFIG`). It does not edit the `PROJECT_REGISTRY` environment variable. A `PROJECT_REGISTRY` value in the MCP client overrides the file. Leave `PROJECT_REGISTRY` unset so the server loads that file.
 
 ```json
@@ -198,7 +209,7 @@ memory-journal-mcp --transport http --port 3000 --server-host 0.0.0.0
 | `POST /mcp`                                 | JSON-RPC requests (initialize, tools/call, etc.)                  | Both                       |
 | `GET /mcp`                                  | SSE stream for server-to-client notifications                     | Stateful                   |
 | `DELETE /mcp`                               | Session termination (`204 No Content`)                            | Both                       |
-| `GET / POST /sse`                           | Legacy SSE connection & stateless/stateful POST (MCP 2024-11-05)  | GET: Stateful / POST: Both |
+| `GET / POST /sse`                           | Legacy SSE connection (MCP 2024-11-05) & JSON-RPC POST dispatch   | Stateful                   |
 | `POST /messages`                            | Legacy SSE message endpoint                                       | Stateful                   |
 | `GET /health`                               | Health check (`{ status, timestamp }`)                            | Both                       |
 | `GET /metrics`                              | Prometheus metrics export (requires flag; Bearer token or OAuth `audit` scope when auth enabled) | Both                       |
@@ -252,6 +263,7 @@ Startup auto-prune enforces two-stage data lifecycle hygiene automatically on bo
 
 | CLI Command | Purpose |
 | :--- | :--- |
+| `init` | Configure MCP client JSON/TOML settings across 8 AI agents (`--agent <client>`, `--dry-run`, `--register-project`) |
 | `serve` | Start the MCP server (`stdio` or `http` transport) |
 | `project` | Manage projects in the global registry (`list`, `create`, `update`, `delete`) |
 | `exec <file>` | Execute a Code Mode script locally without starting a server |
@@ -283,7 +295,7 @@ memory-journal-mcp admin rebuild-index --all-workspaces   # add --team for share
 | `--archive-older-than-days <days>`     | 0 (off) | Auto-archive low-importance entries older than N days on startup / prune           |
 | `--prune-older-than-days <days>`       | 0 (off) | Auto soft-delete entries older than N days on startup / prune                      |
 | `--hard-delete-older-than-days <days>` | 0 (off) | Permanently purge soft-deleted entries older than N days on startup / prune        |
-| `--prune-importance-threshold <score>` | 0.15    | Max importance score (`0.0`–`1.0`) eligible for archiving/pruning                  |
+| `--prune-importance-threshold <score>` | 0.15    | Threshold (`0.0`–`1.0`) below which entry importance scores (`0.0`–`2.07`) are eligible for archiving/pruning |
 | `--prune-dry-run`                      | false   | Log auto-prune candidates without mutating entries                                 |
 | `--prune-exclude-tags <tags>`          | —       | Comma-separated tags exempt from auto-prune (default: `[]` — only tags passed here are exempt; e.g., `architecture,important,keep,never-prune,reference,agent-friction,agent-friction-deferred` so open/deferred friction survives short retention windows; `is_archived = 1` skips re-archiving while soft-delete selects by age and importance) |
 
@@ -325,8 +337,8 @@ For production deployments, enable OAuth 2.1 authentication on the HTTP transpor
 
 | Scope   | Tool Groups                                                                                                                                                    |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read`  | `core (read-only), search (except cross_team_search), analytics, relationships (visualize_relationships), io (export_entries), git (except check_entry_staleness, record_audit_run), admin (get_project, list_projects)` |
-| `write` | `github (+ all read groups and create_entry / link_entries / unlink_entries / mark_anchors_stale / check_entry_staleness / record_audit_run / import_external / import_markdown / export_markdown)` |
+| `read`  | `core (read-only), search (except cross_team_search, record_search_feedback), analytics, relationships (visualize_relationships), io (export_entries), git (except check_entry_staleness, record_audit_run), admin (get_project, list_projects)` |
+| `write` | `github (+ all read groups and create_entry / record_search_feedback / link_entries / unlink_entries / mark_anchors_stale / check_entry_staleness / record_audit_run / import_external / import_markdown / export_markdown)` |
 | `team`  | `team (non-admin), cross_team_search (dedicated team collaboration scope; combine with read/write for personal journal access)`                                |
 | `audit` | `memory://audit`, `search_audit_log`, `memory://metrics/users`, OAuth `GET /metrics`, and Prometheus per-user metrics (included in admin/full) |
 | `admin` | `admin (except get_project / list_projects / search_audit_log), backup, codemode, team admin tools (+ all read/write/team/audit groups)`                     |
@@ -357,6 +369,8 @@ memory-journal-mcp --transport http --port 3000
 
 > [!NOTE]
 > OAuth is opt-in. When not enabled, the server falls back to simple token authentication via `MCP_AUTH_TOKEN` environment variable, or runs without authentication. For a turnkey local Keycloak OAuth 2.1 Compose setup, see [`examples/oauth-keycloak/`](./examples/oauth-keycloak/README.md).
+>
+> **Keycloak users:** Add an **Audience mapper** to your client (Client → Client scopes → dedicated scope → Add mapper → Audience) so tokens carry the `aud` claim matching `OAUTH_AUDIENCE`. See the [HTTP Transport wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki/HTTP-Transport) for scope, loopback-issuer, and Keycloak 26.6+ notes.
 
 ### 🔄 Session Management
 
@@ -380,7 +394,7 @@ Trigger either workflow on demand or via scheduled background agents in **Cursor
 /mcp:memory-journal-mcp:cms-rem-supervisor lookbackHours="24" autoRestore="true"
 ```
 
-**[Complete Automations, Hooks & Cross-Client Scheduling Guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)**
+**[Complete Automations, Hooks & Cross-Client Scheduling Guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** · **[Copyable Starter Templates (`examples/automations/`) →](./examples/automations/README.md)**
 
 ---
 
@@ -405,13 +419,13 @@ Memory Journal builds your project's long-term memory. It acts as a **Project Co
 - _"Commit the changes and record a structured journal entry with the `commit` prompt or `create_entry`."_ (Automated lifecycles)
 - _"Draw a visual graph showing how my last 10 architectural decisions relate to each other."_ (Knowledge graph)
 
-**Comprehensive access to internal state via resources (`memory://briefing`, `memory://repo-map`, `memory://workflows`, `memory://rules`, `memory://skills`, `memory://health`, `memory://help`, `memory://staleness`, `memory://graph`, GitHub status/milestones, team stats, and metrics/latency). Dynamic repo variants also support cross-repo targeting (like `memory://briefing/{+repo}`, `memory://repo-map/{+repo}`, `memory://agent-context/{+repo}`, `memory://graph/{+repo}`, or `memory://kanban/{+repo}/{project_number}`).** **[Resources documentation →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Resources)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)**
+**Comprehensive access to internal state via resources (`memory://briefing`, `memory://repo-map`, `memory://workflows`, `memory://rules`, `memory://skills`, `memory://health`, `memory://help`, `memory://help/audit/{lang}`, `memory://staleness`, `memory://graph`, GitHub status/milestones, team stats, and metrics/latency). Dynamic repo variants also support cross-repo targeting (like `memory://briefing/{+repo}`, `memory://repo-map/{+repo}`, `memory://agent-context/{+repo}`, `memory://graph/{+repo}`, or `memory://kanban/{+repo}/{project_number}`).** **[Resources documentation →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Resources)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)**
 
 ---
 
 ## 🎯 What Sets Us Apart
 
-**MCP Tools** · **Workflow Prompts** · **Resources** · **Tool Groups** · **Code Mode** · **Cognitive Automations (CMS)** · **GitHub Commander** (Issue Triage, PR Review, Milestone Sprints, Security/Quality/Perf Audits) · **GitHub Integration** (Issues, PRs, Actions, Kanban, Milestones, Insights) · **Team Collaboration** (Shared DB, Vector Search, Cross-Project Insights)
+**MCP Tools** · **Workflow Prompts** · **Resources** · **Tool Groups** · **Code Mode** · **Cognitive Automations (CMS)** · **GitHub Commander** (Issue Triage, PR Review, Milestone Sprints, Security/Quality/Comments/Perf Audits) · **GitHub Integration** (Issues, PRs, Actions, Kanban, Milestones, Insights) · **Team Collaboration** (Shared DB, Vector Search, Cross-Project Insights)
 
 | Feature                       | Description                                                                                                          |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -419,7 +433,7 @@ Memory Journal builds your project's long-term memory. It acts as a **Project Co
 | **Cognitive Automations**     | Consolidate episodic notes nightly (`CMS-02`), audit soft-deletions (`CMS-04`), and triage tagged `agent-friction` (`CMS-11` host pattern). |
 | **GitHub Integration**        | Manage Issues, PRs, Actions, Kanban boards, and milestones. Access Copilot reviews and repository insights.          |
 | **Dynamic Project Routing**   | Switch contexts seamlessly and access CI/Issue tracking across multiple repositories from a single server instance.  |
-| **Knowledge Graphs**          | Link specifications, implementations, tests, and PRs visually using Mermaid diagrams.                                |
+| **Knowledge Graphs**          | Link specifications, implementations, tests, and PRs visually with directional, peer-trust-weighted authority and supersession discounting. |
 | **Hybrid Search**             | Find entries instantly via a 4-stage FTS5/trigram cascade, structural filters, and anchor-enriched v2 chunk-pooled semantic embeddings. |
 | **Code Mode**                 | Execute multi-step operations efficiently in a sandboxed environment to reduce token usage.                          |
 | **Adaptive Session Briefing** | Deliver zero-waste workspace context dynamically: live CI health, ahead/behind & dirty-file decision overlap, live `memory://repo-map/{+repo}` & `code-map.md` pointers, `Assurance` audit-coverage rollup (`0`-run fast-path + 60s LRU), actionable config alerts, conditional blockers/decision conflicts/stale anchors, and `History-Impact` commit velocity. |
@@ -443,7 +457,7 @@ Memory Journal builds your project's long-term memory. It acts as a **Project Co
 Memory Journal supports multi-tenancy out of the box via the `workspace_id` construct, acting as a strict isolation barrier for multiple journals sharing the same SQLite database file.
 
 - **Auto-Resolution:** When `workspace_id` is omitted, the server automatically resolves the target workspace. It matches `project_number` against `PROJECT_REGISTRY` or inspects `process.cwd()` (stdio only; suppressed over HTTP/SSE) before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
-- **Data Partitioning & Cross-Workspace Queries:** Core CRUD, Soft-Delete/Restore, FTS5 Search, Vector Semantic Search (`semantic_search`), and Analytics tools enforce `workspace_id` isolation end-to-end. Read and search tools accept `workspace_id: "*"` to query across all workspaces. `create_entry` rejects `workspace_id: "*"` with `VALIDATION_ERROR`. `update_entry` with `workspace_id: "*"` and `target_workspace_id` moves an entry. `delete_entry`, `restore_entry`, and batch deletes accept `*` and then match by id without a workspace predicate.
+- **Data Partitioning & Cross-Workspace Queries:** Core CRUD, Soft-Delete/Restore, FTS5 Search, Vector Semantic Search (`semantic_search`), and Analytics tools enforce `workspace_id` isolation end-to-end. Read and search tools accept `workspace_id: "*"` to query across all workspaces. `create_entry` and `record_search_feedback` reject `workspace_id: "*"` with `VALIDATION_ERROR`. `update_entry` with `workspace_id: "*"` and `target_workspace_id` moves an entry. `delete_entry`, `restore_entry`, and batch deletes accept `*` and then match by id without a workspace predicate.
 - **Immutability & Controlled Migration:** Entries receive a `workspace_id` upon creation that standard updates cannot overwrite directly. To migrate an entry across workspaces, call `update_entry` with `workspace_id: "*"` and `target_workspace_id`.
 - **Server Config:** Set `--default-workspace-id` (or the `DEFAULT_WORKSPACE_ID` environment variable) to configure the default fallback workspace for the server instance. This lets you run multiple isolated journal interfaces on a single physical database.
 
@@ -513,7 +527,7 @@ When the user initializes the session context by executing the `load-briefing` p
 <summary><strong>View Recommended Journal &amp; Code Mode Rules</strong></summary>
 
 - **Code Mode (`mj_execute_code`)**: Pass explicit `workspace_id` + `project_number` (auto-inherited by inner `mj.*` calls), pass multi-line Markdown via `context: { content }`, and set `readonly: true` for read-only audits.
-- **Journal Writes (`mj.core.createEntry`) & Audit-Driven Trust**: Provide `session_id`, canonical `entry_type`, `significance_type` (`'architecture' | 'decision' | 'milestone' | 'breakthrough' | 'lesson_learned' | 'blocker_resolved' | 'release' | 'security'`), `impact_score`, `trust_score` grounded in `mj.git.getAuditTrust` (`0.25` unaudited baseline, `0.00` on `failed`/open Critical — never heuristic `0.90+`), `validation_status`, snake_case `anchors: [{ anchor_path, anchor_type: 'file' | 'symbol' }]`, and camelCase `relationships: [{ targetId, relationType }]` (`resolved` / `caused` / `blocked_by` / `evolves_from` / `implements` / `clarifies` / `references` / `response_to`). Omit manual `--confidence` on `memory-journal-mcp commit` (auto-computed from `audit_runs`), record completed adversarial/domain audits post-commit via `mj.git.recordAuditRun`, and omit `share_with_team` to keep routine entries in the Personal DB.
+- **Journal Writes (`mj.core.createEntry`) & Audit-Driven Trust**: Provide `session_id`, canonical `entry_type`, `significance_type` (`'architecture' | 'decision' | 'milestone' | 'breakthrough' | 'lesson_learned' | 'blocker_resolved' | 'release' | 'security'`), `impact_score`, `trust_score` grounded in `mj.git.getAuditTrust` (`0.25` unaudited baseline, `0.00` on `failed`/open Critical — never heuristic `0.90+`), `validation_status`, snake_case `anchors: [{ anchor_path, anchor_type: 'file' | 'symbol' }]`, and camelCase `relationships: [{ targetId, relationType }]` (`resolved` / `caused` / `blocked_by` / `evolves_from` / `implements` / `clarifies` / `references` / `response_to`). Omit manual `--confidence` on `memory-journal-mcp commit` (auto-computed from `audit_runs`), record completed adversarial/domain audits post-commit via `mj.git.recordAuditRun`, pass `auto_index: false` on tag/metadata-only updates, and omit `share_with_team` to keep routine entries in the Personal DB.
 - **Session Summaries**: Use `entry_type: "retrospective"`, tag `"session-summary"`, and include all 4 H2 headings (`## Accomplished`, `## Unfinished / Blocked`, `## Context for Next Session`, `## Commits`, plus `auto_context: { commits: ["<sha>"] }` when commits occurred).
 </details>
 
@@ -564,11 +578,11 @@ Control which tools are exposed using any of the 3 configuration sources (preced
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `codemode`      | Code Mode (sandboxed code execution) 🌟 **Recommended**                                                                                                                                             |
 | `core`          | Entry creation/read/history, tags, anchor staleness, test                                                                                                                                           |
-| `search`        | Text search, date range, semantic, vector stats, deleted entries, cross-team                                                                                                                        |
+| `search`        | Text search, date range, semantic, vector stats, deleted entries, cross-team, recall feedback (`record_search_feedback` + stateless `query_id`)                                                      |
 | `analytics`     | Statistics, cross-project insights                                                                                                                                                                  |
 | `relationships` | Link/unlink entries, visualize graphs                                                                                                                                                               |
 | `io`            | JSON/Markdown export, Markdown directory import/export, and external knowledge base import (Notion, Obsidian, Logseq)                                                                               |
-| `admin`         | Update configuration, project registry management, entry update/delete/restore, rebuild/add to vector index, merge tags, search audit log, auto-prune, database optimization (`optimize_database`), bulk operations (batch create/update/delete) |
+| `admin`         | Update configuration, project registry management, entry update/delete/restore, rebuild/add to vector index, merge tags, search audit log, auto-prune, database optimization (`optimize_database`), consolidation planning (`get_consolidation_plan`), bulk operations (batch create/update/delete) |
 | `github`        | Issues, PRs, context, Kanban & **Project creation**, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews**                                                                                                |
 | `git`           | Commit history, search, release info, patterns, staleness checks, audit-driven trust (`record_audit_run`, `get_audit_trust`, `list_audit_runs`)                                                       |
 | `backup`        | Backup, list, restore, cleanup                                                                                                                                                                      |
@@ -578,7 +592,7 @@ Control which tools are exposed using any of the 3 configuration sources (preced
 
 ### 🎯 Workflow Prompts
 
-Specialized workflow prompts cover session briefing, standup & retro prep, goal tracking, PR & issue command, session summaries, and journal optimization. Additional prompts support CMS REM supervision, adversarial plan reviews, multi-language code/security/performance audits (`typescript`, `python`, `powershell`, `go`, `rust`), secure commit workflows, and anti-hallucination healing. **[Complete prompts guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Prompts)** • **[Automations guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)**
+Specialized workflow prompts cover session briefing, standup & retro prep, goal tracking, PR & issue command, session summaries, journal optimization, architecture code-map maintenance (`maintain-code-map`), and audit onboarding (`onboard-audit`). Additional prompts support CMS REM supervision, adversarial plan reviews, multi-language code/comments/security/performance audits (`typescript`, `python`, `powershell`, `go`, `rust`), secure commit workflows, and anti-hallucination healing. **[Complete prompts guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Prompts)** • **[Automations guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)**
 
 ### 📡 Resources
 
@@ -592,7 +606,7 @@ See the **[Complete resources guide →](https://github.com/neverinfamous/memory
 
 Code Mode (`mj_execute_code`) runs many journal operations in one sandboxed call, so the client does not resend every tool schema. Instead of spending thousands of tokens on sequential tool calls, AI agents use a single sandboxed execution to reason faster.
 
-Code executes in a **pre-warmed `worker_threads` V8 isolate pool + secondary `vm.createContext` boundary** designed as a secure multi-tenant process isolation environment. All `mj.*` API calls execute against the journal within the sandbox, providing:
+Code executes in a **pre-warmed `worker_threads` V8 isolate pool + secondary `vm.createContext` boundary** providing an isolated thread-level V8 isolate environment. All `mj.*` API calls execute against the journal within the sandbox, providing:
 
 - **V8 code generation restrictions** — `eval()` and `Function()` construction from strings disabled at the V8 engine level via `codeGeneration: { strings: false, wasm: false }`
 - **Frozen prototypes & cross-realm constructor lockdown** — all built-in prototypes (`Object`, `Function`, `Array`, `Error`, etc.) and `mj.*` API bindings are frozen, `.constructor` is neutered on `Function`, `AsyncFunction`, `GeneratorFunction`, `AsyncGeneratorFunction`, `Generator`, and `AsyncGenerator` prototypes in both the inner `vm` realm and outer worker realm (and on `Object.prototype` in the outer worker realm, while the inner `vm` realm deletes `Object.prototype.__proto__` and freezes `Object` and `Object.prototype`) to prevent dynamic constructor chain escapes
@@ -643,11 +657,12 @@ This exposes only `mj_execute_code` and `update_configuration` to the client's `
 | `MEMORY_JOURNAL_CONFIG`                                                                                                                                                                     | Path to configuration file (`.yaml`, `.yml`, `.json`; CLI: `--config`)                                                                                                                                                                                                 |
 | `LOG_LEVEL`                                                                                                                                                                                 | Server log verbosity: `debug`, `info`, `warning`, `error` (CLI: `--log-level`, default: `info`)                                                                                                                                                                        |
 | `INSTRUCTION_LEVEL`                                                                                                                                                                         | Server instruction verbosity: `essential`, `detailed`, or `full` (CLI: `--instruction-level`, default: `detailed`)                                                                                                                                                     |
-| `TRANSPORT` / `PORT` / `MCP_HOST` / `STATELESS`                                                                                                                                             | Transport mode (`stdio` or `http`; CLI: `--transport`), HTTP port (`--port`, default: `3000`), bind address (`--server-host`, fallback: `HOST`, default: `localhost`), and stateless HTTP mode (`--stateless`, default: `false`)                                       |
+| `TRANSPORT` / `PORT` / `MCP_HOST` / `STATELESS`                                                                                                                                             | Transport mode (`stdio` or `http`; CLI: `--transport`), HTTP port (`--port`, default: `3000`), bind address (`--server-host` > `MCP_HOST` > config `serverHost` > `HOST` on network transports only, not `stdio`; default: `localhost`), and stateless HTTP mode (`--stateless`, default: `false`) |
 | `CORS_ORIGIN` / `MCP_CORS_ORIGIN` / `MCP_RATE_LIMIT_MAX`                                                                                                                                    | Allowed CORS origins (`--cors-origin`) and per-IP/minute HTTP rate limit (default: `100`)                                                                                                                                                                              |
 | `GITHUB_TOKEN`                                                                                                                                                                              | Personal access token for GitHub integrations                                                                                                                                                                                                                          |
 | `GITHUB_HOST`                                                                                                                                                                               | Hostname used in constructed GitHub issue URLs (default: `github.com`; set for GitHub Enterprise)                                                                                                                                                                      |
 | `DEFAULT_PROJECT_NUMBER`                                                                                                                                                                    | Default GitHub Project number for issue auto-assignment (CLI: `--default-project`)                                                                                                                                                                                     |
+| `DEFAULT_ORG`                                                                                                                                                                               | Default GitHub owner/organization for slug scope matching (CLI: `--default-org <org>`)                                                                                                                                                                                 |
 | `PROJECT_REGISTRY`                                                                                                                                                                          | JSON map of repo names to local paths, optional project numbers, optional `audit_profile` slugs (`1..32` supplementary/domain audit slugs, default `["doc-audit"]`), and optional `audit_matchers` path-prefix overrides (also configurable via `register_project` / `update_project`) |
 | `EMBEDDING_MODEL`                                                                                                                                                                           | HuggingFace transformers model for semantic search (CLI: `--embedding-model`, default: `Xenova/all-MiniLM-L6-v2`)                                                                                                                                                      |
 | `EMBEDDING_CACHE_DIR`                                                                                                                                                                       | Directory for cached HuggingFace ONNX model weights (default: `<dirname(DB_PATH)>/.cache/huggingface`)                                                                                                                                                                 |
@@ -713,7 +728,7 @@ See the **[Complete tools reference](https://github.com/neverinfamous/memory-jou
 
 ### Automate with GitHub Commander Workflows
 
-The server natively bundles the `memory-journal-mcp`, `datadog`, and `opentelemetry` agent skills (served via SEP-2640 and `memory://skills`; `datadog` carries the Datadog dashboards/OpenMetrics integration guidance plus upstream `dd-*` sub-skills). It also provides built-in `issue-commander`, `pr-commander`, and `cms-rem-supervisor` MCP workflow prompts for autonomous DevOps stewardship: **Issue Triage**, **Milestone Sprints**, **PR Reviews**, **Copilot Audits**, **Security Audits**, **Code Quality Audits**, **Performance Audits**, **Roadmap Kickoffs**, and **Dependency Updates**. These workflows enforce multi-gate validation (`lint`, `typecheck`, `test`, and security checks) locally during agent tasks.
+The server natively bundles the `memory-journal-mcp`, `datadog`, and `opentelemetry` agent skills (served via SEP-2640 and `memory://skills`; `datadog` carries the Datadog dashboards/OpenMetrics integration guidance plus upstream `dd-*` sub-skills). It also provides built-in `issue-commander`, `pr-commander`, and `cms-rem-supervisor` MCP workflow prompts for autonomous DevOps stewardship: **Issue Triage**, **Milestone Sprints**, **PR Reviews**, **Copilot Audits**, **Security Audits**, **Code Quality Audits**, **Comments Audits**, **Performance Audits**, **Roadmap Kickoffs**, and **Dependency Updates**. These workflows enforce multi-gate validation (`lint`, `typecheck`, `test`, and security checks) locally during agent tasks.
 
 ## 🏗️ Architecture
 
@@ -783,12 +798,13 @@ flowchart TB
 
 ### Performance Benchmarks
 
-Memory Journal is designed for extremely low overhead during AI task execution. We include a sequential `vitest bench --run --no-file-parallelism` suite (32 benchmarks across database, vector search, Code Mode sandbox, and MCP server routines; multi-iteration micro-benchmarks report normalized per-operation rates) to maintain these baseline guarantees:
+Memory Journal is designed for extremely low overhead during AI task execution. We include a sequential `vitest bench --run --no-file-parallelism` suite (41 benchmarks across 5 suites: database, vector search, MCP server routines, observability & security, and Code Mode sandbox; multi-iteration micro-benchmarks report normalized per-operation rates) to maintain these baseline guarantees:
 
-- **Database Operations (`sqlite-adapter.bench.ts`, post-seed `ANALYZE`)**: `calculateImportance` runs at **~5,084 ops/sec** (~0.21ms mean) via a 256-entry LRU prepared statement cache. `updateEntry` executes at **~1,720 ops/sec** (~0.63ms mean, ~0.71ms p75), `getRecentEntries (limit 50)` at **~2,472 ops/sec** (~0.42ms mean; **~2,676 ops/sec** / ~0.39ms scoped by workspace + project), `getEntriesByIds (batch 50)` at **~2,541 ops/sec** (~0.41ms mean), `createEntry` at **~1,058 ops/sec** (~1.03ms mean), `getNeighborSummariesForEntries (batch 20)` at **~2,240 ops/sec** (~0.48ms mean), and `searchEntries` (FTS5 BM25 + post-`LIMIT` batch importance hydration) at **~326 ops/sec** (~3.19ms mean), with filter-only `anchor_path` + `excludeInvalidatedAnchors` queries at **~1,199 ops/sec** (~0.86ms mean), compact `fts_trigram` substring / multi-token probes at **~110–116 ops/sec** (~8.93–9.44ms mean), and relaxed multi-term + `blended` scoring at **~79 ops/sec** (~13.13ms mean).
-- **Vector Search Engine (`vector-search.bench.ts`, 1,000 indexed entries, post-seed `ANALYZE`)**: `addEntry` runs at **~2,972 ops/sec** (~0.38ms mean, ~0.41ms p75) via `sqlite-vec` (`vec0` with `chunk_size=256`), `splitIntoEmbeddingChunks + meanPoolAndNormalize` runs at **~103,968 ops/sec** (~0.0103ms mean), and k-NN similarity `search` with batch entry hydration runs at **~532 ops/sec** (~2.00ms mean; **~306 ops/sec** / ~3.44ms scoped by workspace + project; **~317 ops/sec** / ~3.28ms on 2% selectivity small-workspace proportional k-NN jumps).
-- **Core MCP Routines (`mcp-server.bench.ts`)**: `getTools` uses cached O(1) dispatch (**~24.71M ops/sec**, ~0.0001ms; **~16.25M ops/sec** filtered `-team,-github` via `WeakMap` cache). Full end-to-end `callTool` invocations (including interceptor, token estimation, and project registry resolution) run at **~1,302 ops/sec** (~0.85ms) for `get_recent_entries` (**~1,681 ops/sec** / ~0.62ms with `progressToken`), **~1,076 ops/sec** (~1.03ms mean, ~1.19ms p75) for `create_entry`, **~239 ops/sec** (~6.91ms mean, ~5.35ms p75) for `batch_create_entries (5 entries)`, **~222 ops/sec** (~4.82ms mean) for `callTool concurrent burst (10x read)`, and **~576 ops/sec** (~1.82ms mean) for `search_entries` (rotating 8-term cache-miss workload).
-- **Code Mode Sandbox (`codemode-sandbox.bench.ts`)**: `getOrCreateCodemodeBundle` (warm cache hit) runs at **~3.90M ops/sec** (~0.0003ms), `healCodeModeScript` at **~425,730 ops/sec** (~0.0026ms no-op fast path) / **~83,508 ops/sec** (~0.0132ms import rewrite), `validateSandboxCode` at **~140,080 ops/sec** (~0.0080ms), `callTool mj_execute_code` (warm worker scalar) at **~648 ops/sec** (~1.81ms), warm worker RPC at **~487 ops/sec** (~2.28ms), and 4x concurrent burst at **~151 ops/sec** (~7.83ms).
+- **Database Operations (`sqlite-adapter.bench.ts`, post-seed `ANALYZE`)**: `calculateImportance` runs at **~2,858 ops/sec** (~0.37ms mean, ~0.37ms p75) with directional peer-trust authority, supersession discounting, and recall feedback via a 256-entry LRU prepared statement cache. `updateEntry` executes at **~2,268 ops/sec** (~0.46ms mean, ~0.55ms p75), `getRecentEntries (limit 50)` at **~2,717 ops/sec** (~0.39ms mean; **~2,911 ops/sec** / ~0.36ms scoped by workspace + project), `getEntriesByIds (batch 50)` at **~2,681 ops/sec** (~0.39ms mean), `createEntry` at **~1,201 ops/sec** (~0.87ms mean), `getNeighborSummariesForEntries (batch 20)` at **~2,451 ops/sec** (~0.43ms mean), and `searchEntries` (FTS5 BM25 + post-`LIMIT` batch importance hydration) at **~317 ops/sec** (~3.26ms mean), with filter-only `anchor_path` + `excludeInvalidatedAnchors` queries at **~996 ops/sec** (~1.04ms mean), compact `fts_trigram` substring / multi-token probes at **~122–124 ops/sec** (~8.35–8.45ms mean), and relaxed multi-term + `blended` scoring at **~67 ops/sec** (~15.43ms mean).
+- **Vector Search Engine (`vector-search.bench.ts`, 1,000 indexed entries, post-seed `ANALYZE`)**: `addEntry` runs at **~4,090 ops/sec** (~0.26ms mean, ~0.30ms p75) via `sqlite-vec` (`vec0` with `chunk_size=256`), `splitIntoEmbeddingChunks + meanPoolAndNormalize` runs at **~92,436 ops/sec** (~0.0111ms mean), and k-NN similarity `search` with batch entry hydration runs at **~840 ops/sec** (~1.24ms mean; **~377 ops/sec** / ~2.76ms scoped by workspace + project; **~366 ops/sec** / ~2.81ms on 2% selectivity small-workspace proportional k-NN jumps).
+- **Core MCP Routines (`mcp-server.bench.ts`)**: `getTools` uses cached O(1) dispatch (**~26.14M ops/sec**, <0.0001ms; **~16.49M ops/sec** filtered `-team,-github` via `WeakMap` cache). Full end-to-end `callTool` invocations (including interceptor, token estimation, and project registry resolution) run at **~1,766 ops/sec** (~0.60ms) for `get_recent_entries` (**~1,805 ops/sec** / ~0.60ms with `progressToken`), **~1,411 ops/sec** (~0.76ms mean, ~0.82ms p75) for `create_entry`, **~383 ops/sec** (~2.66ms mean, ~2.93ms p75) for `batch_create_entries (5 entries)`, **~259 ops/sec** (~4.13ms mean) for `callTool concurrent burst (10x read)`, and **~488 ops/sec** (~2.17ms mean) for `search_entries` (rotating 8-term cache-miss workload).
+- **Observability & Security (`observability-and-security.bench.ts`)**: `MetricsAccumulator.record()` runs at **~4.28M ops/sec** (~0.0003ms, lazy epoch-ms timestamps + rotating 16-tool steady-state window), `formatPrometheusMetrics()` at **~49,741 ops/sec** (~0.0219ms), `estimateTokens(prose)` at **~8.07M ops/sec** (~0.0001ms), `estimatePayloadTokens` (uncached distinct payloads) at **~1.17M ops/sec** (~0.0016ms small) / **~66,476 ops/sec** (~0.0167ms 50-entry), `markUntrustedContent(clean)` at **~296,990 ops/sec** (~0.0057ms, live `AsyncLocalStorage` 128-bit nonce context), `stripNestedFenceTags(spoofed tag)` at **~1.31M ops/sec** (~0.0009ms), `exceedsMaxToolInputElements(flat & 100-entry)` at **~3,775 ops/sec** (~0.2710ms), and `path & network safety checks` at **~208,105 ops/sec** (~0.0052ms).
+- **Code Mode Sandbox (`codemode-sandbox.bench.ts`)**: `getOrCreateCodemodeBundle` (warm cache hit) runs at **~4.39M ops/sec** (~0.0002ms), `healCodeModeScript` at **~596,766 ops/sec** (~0.0017ms no-op fast path) / **~77,598 ops/sec** (~0.0151ms import rewrite), `validateSandboxCode` at **~147,526 ops/sec** (~0.0070ms), `callTool mj_execute_code` (warm worker scalar) at **~700 ops/sec** (~1.51ms), warm worker RPC at **~425 ops/sec** (~2.46ms), and 4x concurrent burst at **~180 ops/sec** (~6.03ms).
 
 To run the benchmarking suite locally:
 
@@ -839,7 +855,7 @@ pnpm run test:e2e  # End-to-end HTTP/SSE transport tests
 - **[Session Briefings Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** - Adaptive briefing anatomy, 14-day graph pivots, stale-anchor lifecycle, and zero-waste tuning
 - **[Repo Maps Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)** - Live file trees, single-pass git recency, SQLite entry-anchor rollups, curated/header labels, and code-map discovery
 - **[Audit-Driven Trust Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Audit-Driven-Trust)** - Dynamic `0.00–1.00` assurance scoring (`audit_runs`), `501`-commit Git SHA-ancestry decay, `audit_profile` configuration, and auto-computed commit `--confidence`
-- **[Examples & Deployment Templates](./examples/README.md)** - Prometheus/Grafana/Loki/Datadog stack, Keycloak OAuth 2.1, and YAML config
+- **[Examples & Deployment Templates](./examples/README.md)** - Prometheus/Grafana/Loki/Datadog stack, Keycloak OAuth 2.1, YAML config, and portable CMS automation/hook templates (`examples/automations/`)
 - **[Automations Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** - Nightly CMS consolidation (`CMS-02`), REM self-healing supervisor (`CMS-04`), optional Experience-Plane friction triage (`CMS-11`), and cross-client scheduling
 - **[Deployment Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Deployment)** - CI/CD pipeline, environments, and version bump checklist
 - **[Docker Hub](https://hub.docker.com/r/writenotenow/memory-journal-mcp)** - Container images

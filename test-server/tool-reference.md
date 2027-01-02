@@ -41,8 +41,8 @@ Entry lifecycle — create, retrieve, tags, and test.
 
 | Tool                   | Description                                                                        |
 | ---------------------- | ---------------------------------------------------------------------------------- |
-| `create_entry`         | Create a new journal entry with context and tags. Supports `workspace_id` for multi-tenancy, `auto_link: true` for deterministic same-session/shared-anchor linking, and returns `suggested_links` when `relationships` is omitted. |
-| `get_entry_by_id`      | Get a specific journal entry by ID with full details, relationships, and persisted `anchors` (`source: "team"` queries Team DB; supports `compact`/`max_content_chars`). |
+| `create_entry`         | Create a new journal entry with context and tags. Supports `workspace_id` for multi-tenancy, `auto_link: true` for deterministic same-session/shared-anchor linking, optional `auto_index` (default `true`; pass `false` to skip vector indexing), and returns `suggested_links` when `relationships` is omitted. |
+| `get_entry_by_id`      | Get a specific journal entry by ID with full details, relationships, persisted `anchors`, `importanceBreakdown.{feedbackModifier,supersessionModifier}`, and optional recall `feedback` (`source: "team"` queries Team DB; supports `compact`/`max_content_chars`). |
 | `get_recent_entries`   | Get recent journal entries. Supports `sort_by` (timestamp or importance), `exclude_tags`, `compact`/`max_content_chars`/`max_content_bytes`, cursor pagination, and `workspace_id`. |
 | `get_entry_history`    | Get the revision history of a specific journal entry (capped at 10 revisions).     |
 | `test_simple`          | Simple test tool that just returns a message.                                      |
@@ -59,12 +59,13 @@ Full-text, date-range, and semantic/vector search.
 
 | Tool                     | Description                                                                                                                                                                                              |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search_entries`         | Search journal entries. Use `mode` (`auto`, `fts`, `semantic`, `hybrid`). Supports `workspace_id`, trigram/relaxed cascade (`matchStrategy`), structural filters (`anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`), `compact`/`max_content_chars`/`max_content_bytes`, `include_neighbors`, `sort_by`, cursor pagination, facets, and universal highlights. |
+| `search_entries`         | Search journal entries. Use `mode` (`auto`, `fts`, `semantic`, `hybrid`). Returns stateless 16-hex `query_id` on text queries. Supports `workspace_id`, trigram/relaxed cascade (`matchStrategy`), structural filters (`anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`), `compact`/`max_content_chars`/`max_content_bytes`, `include_neighbors`, `sort_by`, cursor pagination, facets, and universal highlights. |
 | `search_by_date_range`   | Search journal entries within a date range with optional filters, `workspace_id`, `sort_by`, `compact`/`max_content_chars`/`max_content_bytes`, and cursor pagination.                                                                                                |
-| `semantic_search`        | Perform semantic/vector search on journal entries using AI embeddings (chunk-pooled with anchor paths).                                                                                                              |
+| `semantic_search`        | Perform semantic/vector search on journal entries using AI embeddings (chunk-pooled with anchor paths; returns stateless 16-hex `query_id` on text queries).                                                                                                              |
 | `get_vector_index_stats` | Get statistics about the semantic search vector index (item count, model, dimensions, `formatVersionStale`, `rebuildInProgress`, `rebuildProgress`).                                                                                   |
 | `list_deleted_entries`   | List recently soft-deleted entries that can be restored.                                                                                                                                                 |
 | `cross_team_search`      | Search across multiple configured team databases simultaneously (supports structural filters, `compact`, `max_content_chars`, `max_content_bytes`, `include_neighbors`, `matchStrategy`). Returns results with `team_db` labels. Read-only and degrades gracefully. |
+| `record_search_feedback` | Record recall usefulness feedback (`useful: true \| false`) or clear feedback (`reset: true`) for 1–50 Personal DB entries returned by `search_entries` or `semantic_search`, calibrating bounded `(0.85, 1.15)` importance modifiers. |
 
 ---
 
@@ -74,8 +75,8 @@ Statistics, cross-project insights, and analytics.
 
 | Tool                         | Description                                                                 |
 | ---------------------------- | --------------------------------------------------------------------------- |
-| `get_statistics`             | Get journal statistics and analytics (supports `workspace_id` filtering). |
-| `get_cross_project_insights` | Analyze patterns across all GitHub Projects tracked in journal entries.     |
+| `get_statistics`             | Get journal statistics and analytics (supports `workspace_id` filtering and returns recall `feedbackSummary`). |
+| `get_cross_project_insights` | Analyze patterns across all GitHub Projects tracked in journal entries (plus `cross_project_bridges`, `cross_session_bridges`, and `shared_tags` on Personal unscoped wildcard calls). |
 
 ---
 
@@ -85,9 +86,9 @@ Link entries and visualize knowledge graphs.
 
 | Tool                      | Description                                                      |
 | ------------------------- | ---------------------------------------------------------------- |
-| `link_entries`            | Create a relationship between two journal entries.               |
-| `unlink_entries`          | Remove one or all directed relationships between two journal entries (`deleted`, `deleted_count`). |
-| `visualize_relationships` | Generate a Mermaid/edges visualization of entry relationships (`include_content: false` default, `format`, `source: "team"`). |
+| `link_entries`            | Create an idempotent relationship between two journal entries (supports opt-in `target_workspace_id` and `target_project_number` for Personal cross-workspace links). |
+| `unlink_entries`          | Remove one or all directed relationships between two journal entries (`deleted`, `deleted_count`; supports opt-in `target_workspace_id` and `target_project_number` for Personal cross-workspace unlinks). |
+| `visualize_relationships` | Generate a Mermaid/edges visualization of entry relationships (`include_content: false` default, `format`, `source: "team"`, `cross_workspace_only: true` on Personal wildcard `"*"`, multi-workspace Mermaid `subgraph` blocks, and `nodes[].metadata.{workspace_id, project_number}`). |
 
 ---
 
@@ -112,7 +113,7 @@ Entry mutations, vector index management, tag maintenance, and audit log search.
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `update_configuration` | Dynamically update the running server configuration (`tool_filter`, briefing depth/toggles, and default workspace/project) without restarting. |
 | `register_project`     | Register a new project in the global registry (supports optional `audit_profile?: string[]` of `1..32` lowercase slugs matching `/^[a-z][a-z0-9-]{1,63}$/`, default `["doc-audit"]`, and optional `audit_matchers?: Record<string, string[]>` path-prefix overrides for non-Big-Four slugs). This is required before the agent can switch context to this repository. |
-| `update_project`       | Update the details (path, number, name, optional `audit_profile?: string[]` of `1..32` lowercase slugs, or optional `audit_matchers?: Record<string, string[]> \| null` where `null` clears overrides, preserved when omitted) of an existing project in the registry. |
+| `update_project`       | Update the details (path, number, name, optional `audit_profile?: string[] \| null` of `1..32` lowercase slugs (where `null` clears back to default), or optional `audit_matchers?: Record<string, string[]> \| null` where `null` clears overrides, preserved when omitted) of an existing project in the registry. |
 | `delete_project`       | Remove a project from the global registry.                                                                                                                             |
 | `get_project`          | Get details of a specific registered project (including optional `audit_profile?: string[]` and `audit_matchers?: Record<string, string[]>`).                           |
 | `list_projects`        | List all registered projects (including each project's optional `audit_profile?: string[]` and `audit_matchers?: Record<string, string[]>`).                            |
@@ -122,11 +123,12 @@ Entry mutations, vector index management, tag maintenance, and audit log search.
 | `merge_tags`           | Merge one tag into another to consolidate similar tags (e.g., merge "phase-2" into "phase2"). The source tag is deleted after merge.                                   |
 | `rebuild_vector_index` | Rebuild the semantic search vector index from all existing entries (accepts `workspace_id: '*'` and `background: true` for single-flight async host rebuilds).        |
 | `add_to_vector_index`  | Add a specific entry to the semantic search vector index.                                                                                                              |
-| `batch_create_entries` | Create multiple journal entries at once (Max 50 per batch). Ideal for data imports or bulk processing.                                                                  |
+| `batch_create_entries` | Create multiple journal entries at once (Max 50 per batch; supports optional top-level and per-item `auto_index` default `true` — pass `false` to skip vector indexing, including shared team mirrors). Ideal for data imports or bulk processing. |
 | `batch_update_entries` | Update multiple existing journal entries in a single transaction (Max 50 per batch; supports per-item `anchors` replacement with vector re-indexing and optional per-item `auto_index` override default `true`). Pass `expected_version` per entry for optimistic locking. |
 | `batch_delete_entries` | Delete multiple existing journal entries in a single transaction (Max 50 per batch).                                                                                    |
 | `run_auto_prune`       | Manually trigger the auto-prune background job to soft-delete or hard-delete stale entries based on importance thresholds and configured intervals (`target`: `'personal'` \| `'team'` \| `'both'`). Supports `dry_run` preview mode; concurrent live calls on the same adapter return fail-fast `CONFLICT` (`alreadyInProgress: true`; `dry_run: true` skips the guard). |
-| `optimize_database`    | Run physical SQLite integrity/foreign-key checks, prune dead zero-usage tags, clean stale vectors, compact FTS5 indexes, refresh query planner stats, checkpoint WAL, and conditionally `VACUUM`. |
+| `optimize_database`    | Run physical SQLite integrity/foreign-key checks, prune dead zero-usage tags, clean stale vectors, compact FTS5 indexes, refresh query planner stats, checkpoint WAL, and conditionally `VACUUM` (plus advisory `auditLedgerHealth` on Personal DB). |
+| `get_consolidation_plan` | Run a deterministic, read-only SQLite scan returning scope mismatches, non-primary entry types, failed non-zero trust rows, `>14d` compaction backlogs, recent `14d` orphans, synonym tag clusters, pending/stale anchor backlogs by workspace (`anchorBacklog`), and `audit_runs` ledger anomalies. |
 | `search_audit_log`     | Search operational telemetry audit logs by tool name, user, date range, status, or category. Returns the most recent matches up to the limit.                          |
 
 ---
@@ -170,10 +172,10 @@ Commit history mining, release tracking, commit analytics, anchor staleness, and
 | `get_release_info`        | Get the latest 10 commits at a git reference (branch, tag, or commit; defaults to HEAD).                                                   |
 | `get_unreleased_commits`  | Track commits since the latest reachable SemVer tag (default 100, max 5000; falls back to recent commits when untagged).                  |
 | `analyze_commit_patterns` | Analyze commit history for type, author, breaking-change, line-delta, impact, and category breakdowns (default `maxCount`: 50, max 10000). |
-| `check_entry_staleness`   | Evaluate journal entry anchor staleness against git history since `max(entry timestamp, reviewed_at)` (`500`-commit fail-closed scan, ignoring `docs`/`style`/`chore(docs\|badges)` commits, reverting `stale` → `valid` when 0 semantic commits remain, and optionally surfacing 1-hop `impacted_entries` via `include_downstream_impact: true`). |
-| `record_audit_run`        | Record a verified audit execution (`audit_runs`) for a registered `(workspace_id, project_number)` pair with SHA verification, monotonic outcome/finding rules (`{ critical, high, moderate, low }`), optional `model` provenance (`"<model>"` or `"<model> (<effort>)"`), and optional same-workspace `entry_id` linkage. |
+| `check_entry_staleness`   | Evaluate journal entry anchor staleness against git history since `max(entry timestamp, reviewed_at)` (`500`-commit fail-closed scan, `entry_ids` `1–25`, `status_filter` `"pending" \| "stale" \| "all"`, `limit` `1–50` [default `20` single-workspace / `8` multi-workspace, capped at `20` on `"*"` scans], ignoring `docs`/`style`/`chore(docs\|badges)` commits, reverting `stale` → `valid` when 0 semantic commits remain, optionally omitting unchanged rows via `transitions_only: true` while returning `summary` `{ checked, changed, invalidated, errors, unchangedOmitted }`, and optionally surfacing 1-hop `impacted_entries` via `include_downstream_impact: true`). |
+| `record_audit_run`        | Record a verified audit execution (`audit_runs`) for a registered `(workspace_id, project_number)` pair with SHA verification, monotonic outcome/finding rules (`{ critical, high, moderate, low }`; `medium` accepted as alias for `moderate`), optional `model` provenance (`"<model>"` or `"<model> (<effort>)"`), and optional same-workspace `entry_id` linkage. |
 | `get_audit_trust`         | Compute workspace or file-scoped audit-driven trust score (`0.25` baseline, `0.00` Critical cap, Big Four + supplementary profile + per-project `audit_matchers` isolation + `501`-commit SHA-ancestry decay + `by_audit_kind.*.latest_model` + new-file `ls-tree` guard). |
-| `list_audit_runs`         | List recorded audit runs for a workspace (or `workspace_id: '*'` across all workspaces) with optional `audit_kind`, `tier`, `outcome`, `model`, `limit` (`1..500`, default `50`), and `offset` filtering. |
+| `list_audit_runs`         | List recorded audit runs for a workspace (or `workspace_id: '*'` across all workspaces) with optional `audit_kind`, `tier`, `outcome`, `model`, `head_sha` (7–40 hex exact/prefix), `since` (ISO-8601 `audited_at >= since`), `limit` (`1..500`, default `50`), and `offset` filtering. |
 
 ---
 
@@ -198,7 +200,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 
 | Tool                   | Description                                                                                     |
 | ---------------------- | ----------------------------------------------------------------------------------------------- |
-| `team_create_entry`    | Create an entry in the team database for sharing with collaborators (supports `workspace_id`, `author`, `anchors`, `auto_link`, `significance_type`, `auto_context`, `relationships`, `trust_score`, `impact_score`, `session_id`, and `validation_status`). |
+| `team_create_entry`    | Create an entry in the team database for sharing with collaborators (supports `workspace_id`, `author`, `anchors`, `auto_link`, optional `auto_index` default `true`, `significance_type`, `auto_context`, `relationships`, `trust_score`, `impact_score`, `session_id`, and `validation_status`). |
 | `team_get_entry_by_id` | Get a specific team entry by ID with full details including relationships, importance score, and persisted `anchors` (optional `session_id` for silent team fallback parity). |
 | `team_get_recent`      | Get recent entries from the team database. Supports `sort_by` (`timestamp`, `importance`, or `blended`), `exclude_tags`, `include_archived`, and cursor pagination.        |
 | `team_list_tags`       | List all tags used in the team database with usage counts (optional `limit` 1–5000, `workspace_id`, `project_number`). |
@@ -217,9 +219,9 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `team_update_entry` | Update a team entry (content, type, tags, `anchors` replacement with vector re-indexing, optional `auto_index` default `true` — pass `false` to skip vector re-indexing on tag/metadata-only edits, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup and is immutable). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
 | `team_delete_entry` | Soft-delete a team entry (marks as deleted, preservable).                                                                                                 |
-| `team_restore_entry`| Restore a soft-deleted team entry. Requires TEAM_DB_PATH.                                                                                                 |
-| `team_merge_tags`   | Merge a source tag into a target tag in the team database.                                                                                                |
-| `team_batch_create_entries` | Create multiple team journal entries at once (Max 50 per batch). Ideal for data imports or bulk processing.                                                                  |
+| `team_restore_entry` | Restore a soft-deleted team entry. Requires TEAM_DB_PATH.                                                                                                 |
+| `team_merge_tags`   | Merge a source tag into a target tag in the team database. Admins only.                                                                                   |
+| `team_batch_create_entries` | Create multiple team journal entries at once (Max 50 per batch; supports optional top-level and per-item `auto_index` default `true` — pass `false` to skip vector indexing). Ideal for data imports or bulk processing. |
 | `team_batch_update_entries` | Update multiple existing team journal entries in a single transaction (Max 50 per batch; supports per-item `anchors` replacement with vector re-indexing and optional per-item `auto_index` override default `true`). Pass `expected_version` per entry for optimistic locking. |
 | `team_batch_delete_entries` | Delete multiple existing team journal entries in a single transaction (Max 50 per batch).                                                                                    |
 
@@ -244,7 +246,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | Tool                   | Description                                                                                     |
 | ---------------------- | ----------------------------------------------------------------------------------------------- |
 | `team_export_entries`  | Export team entries in JSON or Markdown format with optional date range, type, and tag filters. |
-| `team_export_markdown` | Export team journal to a structured directory of Markdown files.                                |
+| `team_export_markdown` | Export team journal to a structured directory of Markdown files. Admins only.                   |
 | `team_import_markdown` | Import team entries from a structured directory of Markdown files.                              |
 | `team_import_external` | Import knowledge management exports (Notion, Obsidian, Logseq) into the team journal.           |
 
@@ -252,8 +254,8 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 
 | Tool                | Description                                            |
 | ------------------- | ------------------------------------------------------ |
-| `team_backup`       | Create a timestamped backup of the team database.      |
-| `team_list_backups` | List all available backup files for the team database. |
+| `team_backup`       | Create a timestamped backup of the team database. Admins only. |
+| `team_list_backups` | List all available backup files for the team database. Admins only. |
 
 ### Vector
 
@@ -261,7 +263,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `team_semantic_search`        | Perform semantic/vector search on team entries using AI embeddings. Requires TEAM_DB_PATH.                |
 | `team_get_vector_index_stats` | Get statistics about the team vector search index (item count, model, dimensions, `formatVersionStale`, `rebuildInProgress`, `rebuildProgress`). Requires TEAM_DB_PATH. |
-| `team_rebuild_vector_index`   | Rebuild the team semantic search vector index from all existing team entries (accepts `workspace_id: '*'` and `background: true` for single-flight async host rebuilds). Requires TEAM_DB_PATH. |
+| `team_rebuild_vector_index`   | Rebuild the team semantic search vector index from all existing team entries (accepts `workspace_id: '*'` and `background: true` for single-flight async host rebuilds). Requires TEAM_DB_PATH. Admins only. |
 | `team_add_to_vector_index`    | Add a specific team entry to the semantic search vector index. Requires TEAM_DB_PATH.                     |
 
 

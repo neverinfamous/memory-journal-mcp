@@ -5,6 +5,12 @@ import type { OptimizeDatabaseOptions, OptimizeDatabaseResult } from '../core/in
 import type { NativeConnectionManager } from './native-connection.js'
 import type { VectorOperations } from './vector-operations.js'
 import { isMissingTableError } from './schema-errors.js'
+import {
+    buildConsolidationPlan,
+    checkAuditLedgerAnomalies,
+    type ConsolidationPlanOptions,
+    type ConsolidationPlanResult,
+} from './consolidation-plan.js'
 import { runImmediateWriteTx } from './row-helpers.js'
 import { logger } from '../../utils/logger.js'
 
@@ -27,7 +33,7 @@ function extractRowInt(row: unknown, key: string, fallback = 0): number {
 }
 
 function readPragmaInt(db: Database, command: string): number {
-    const val: unknown = db.pragma(command, { simple: true })
+    const val = db.pragma(command, { simple: true })
     if (typeof val === 'number' && Number.isFinite(val)) return val
     if (typeof val === 'bigint') return Number(val)
     return 0
@@ -193,9 +199,9 @@ function runWalTruncateCheckpoint(db: Database): {
     walLogPages: number
     walCheckpointedPages: number
 } {
-    const rawWal: unknown = db.pragma('wal_checkpoint(TRUNCATE)')
+    const rawWal = db.pragma('wal_checkpoint(TRUNCATE)')
     const walRow: unknown = Array.isArray(rawWal) ? rawWal[0] : rawWal
-    const walBusy = extractRowInt(walRow, 'busy', 0)
+    const walBusy = extractRowInt(walRow, 'busy', -1)
     const walLogPages = extractRowInt(walRow, 'log', -1)
     const walCheckpointedPages = extractRowInt(walRow, 'checkpointed', -1)
     return {
@@ -340,7 +346,11 @@ export class MaintenanceOperations {
 
     optimizeDatabase(options: OptimizeDatabaseOptions = {}): OptimizeDatabaseResult {
         const vacuumMode = options.vacuum ?? 'auto'
-        const freelistThreshold = options.freelistThreshold ?? DEFAULT_VACUUM_FREELIST_THRESHOLD
+        const rawThreshold = options.freelistThreshold ?? DEFAULT_VACUUM_FREELIST_THRESHOLD
+        const freelistThreshold =
+            Number.isFinite(rawThreshold) && rawThreshold >= 0 && rawThreshold <= 1
+                ? rawThreshold
+                : DEFAULT_VACUUM_FREELIST_THRESHOLD
         const dryRun = options.dryRun ?? false
 
         const db = this.connection.getNativeDb()
@@ -370,9 +380,20 @@ export class MaintenanceOperations {
         )
 
         if (dryRun) {
-            return buildDryRunResult(db, before, vacuumPlan.skippedReason)
+            const dryResult = buildDryRunResult(db, before, vacuumPlan.skippedReason)
+            return options.projectRegistry !== undefined
+                ? { ...dryResult, auditLedgerHealth: checkAuditLedgerAnomalies(db, options.projectRegistry) }
+                : dryResult
         }
 
-        return executeLiveOptimize(db, this.vectorOps, dbPath, isMemoryDb, before, vacuumPlan)
+        const liveResult = executeLiveOptimize(db, this.vectorOps, dbPath, isMemoryDb, before, vacuumPlan)
+        return options.projectRegistry !== undefined
+            ? { ...liveResult, auditLedgerHealth: checkAuditLedgerAnomalies(db, options.projectRegistry) }
+            : liveResult
+    }
+
+    getConsolidationPlan(options?: ConsolidationPlanOptions): ConsolidationPlanResult {
+        const db = this.connection.getNativeDb()
+        return buildConsolidationPlan(db, options)
     }
 }

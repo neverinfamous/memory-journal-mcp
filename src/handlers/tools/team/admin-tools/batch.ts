@@ -66,6 +66,7 @@ async function indexUpdatedTeamBatchEntries(
     })
 }
 
+// [SIDE-EFFECT] Calls `triggerTeamNotifications(context)` before throwing `AggregateError` on partial failure so subscribers observe committed updates.
 async function executeTeamBatchUpdate(
     context: ToolContext,
     teamDb: TeamDbInstance,
@@ -142,7 +143,7 @@ export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'team_batch_create_entries',
             title: 'Team Batch Create Entries',
-            description: 'Create multiple team journal entries at once. Max 50 per batch. Select the most accurate entry_type for each. REQUIRED: You MUST include project_number. REQUIRED: You MUST include impact_score, trust_score, and validation_status. REQUIRED: Pass relationships: [{ targetId, relationType }] per entry to link entries to previous context.',
+            description: 'Create multiple team journal entries at once. Max 50 per batch. Select the most accurate entry_type for each. project_number is auto-resolved for registered workspaces (required only when unresolvable). Recommended (optional): impact_score, trust_score, validation_status, and relationships: [{ targetId, relationType }] per entry.',
             group: 'team',
             inputSchema: TeamBatchCreateEntriesSchemaMcp,
             outputSchema: TeamBatchCreateEntriesOutputSchema,
@@ -160,7 +161,7 @@ export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'team_batch_update_entries',
             title: 'Team Batch Update Entries',
-            description: 'Update multiple existing team journal entries in a single transaction. Max 50 per batch. Can only update entries you authored. Pass expected_version for optimistic locking.',
+            description: 'Update multiple existing team journal entries in a single transaction. Max 50 per batch. Entries can be updated by their author or a team admin. Pass expected_version for optimistic locking.',
             group: 'team',
             inputSchema: TeamBatchUpdateEntriesSchemaMcp,
             outputSchema: TeamBatchUpdateEntriesOutputSchema,
@@ -178,7 +179,7 @@ export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'team_batch_delete_entries',
             title: 'Team Batch Delete Entries',
-            description: 'Delete multiple existing team journal entries in a single transaction. Max 50 per batch. Can only delete entries you authored.',
+            description: 'Delete multiple existing team journal entries in a single transaction. Max 50 per batch. Entries can be deleted by their author or a team admin (permanent delete requires admin).',
             group: 'team',
             inputSchema: TeamBatchDeleteEntriesSchemaMcp,
             outputSchema: TeamBatchDeleteEntriesOutputSchema,

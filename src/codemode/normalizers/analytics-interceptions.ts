@@ -1,7 +1,7 @@
 /**
  * Analytics Tool Argument Interceptions & Synonym Healing
  *
- * [BOUNDARY] Zero external dependencies so `dist/worker-script.js` remains standalone.
+ * [BOUNDARY] Host-side analytics argument normalizer imported by `domain-tool-interceptions.ts`; keep dependency-light and side-effect-free.
  */
 
 import {

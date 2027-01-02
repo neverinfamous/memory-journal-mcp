@@ -17,7 +17,7 @@ const NO_INLINE_COMMAND: InlineCommand = { hasInlineCmd: false, inlineFlag: '', 
 interface DerivedSyncState {
   cmdBasename: string;
   ctxArgsRef: string[];
-  ctxArgsSnapshot: string[] | null;
+  ctxArgsSnapshot: string[];
 }
 
 function sameArgs(a: readonly string[], b: readonly string[]): boolean {
@@ -29,22 +29,23 @@ function sameArgs(a: readonly string[], b: readonly string[]): boolean {
 }
 
 function syncDerivedArgs(ctx: ExecutionContext, derived: ReturnType<typeof buildSystemCommandContext>, prev: DerivedSyncState): void {
-  const hasEmbedded = derived.embeddedArgs.length > 0;
   if (
     ctx.cmdBasename === prev.cmdBasename &&
     ctx.args === prev.ctxArgsRef &&
-    (!hasEmbedded || (prev.ctxArgsSnapshot !== null && sameArgs(ctx.args, prev.ctxArgsSnapshot)))
+    sameArgs(ctx.args, prev.ctxArgsSnapshot)
   ) {
     return;
   }
   prev.cmdBasename = ctx.cmdBasename;
   prev.ctxArgsRef = ctx.args;
-  prev.ctxArgsSnapshot = hasEmbedded ? [...ctx.args] : null;
+  prev.ctxArgsSnapshot = [...ctx.args];
   derived.cmdBasename = ctx.cmdBasename;
   derived.cmd = ctx.cmdBasename.toLowerCase();
-  derived.args = hasEmbedded ? [...derived.embeddedArgs, ...ctx.args] : ctx.args;
+  derived.args = ctx.args;
+  derived.invalidatePositionalArgs();
 }
 
+// [INTENT]: Orchestrates quote healing, package-runner unwrapping, eval/shell/timeout/path healing, mutating guards, command arms, structural routing, and inline script rewriting; eval, mutating, command-arm, structural, and pipe guards may exit.
 export function systemInterceptor(ctx: ExecutionContext): void {
   const resolvedCwd = ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined;
   healFragmentedQuoteArgs(ctx);
@@ -55,7 +56,7 @@ export function systemInterceptor(ctx: ExecutionContext): void {
   const syncState: DerivedSyncState = {
     cmdBasename: ctx.cmdBasename,
     ctxArgsRef: ctx.args,
-    ctxArgsSnapshot: derived.embeddedArgs.length > 0 ? [...ctx.args] : null,
+    ctxArgsSnapshot: [...ctx.args],
   };
   routeEmbeddedShellTools(derived.payload, resolvedCwd);
   extendPayloadTimeouts(derived, resolvedCwd, precomputedNestedExec);
@@ -77,7 +78,7 @@ export function systemInterceptor(ctx: ExecutionContext): void {
   const preStructCmd = ctx.cmdBasename.toLowerCase();
   let activeDerived = derived;
   runStructuralInterceptors(ctx, derived, inline);
-  // [INVARIANT]: Second pass after wsl/wsl.exe unwrapping must mirror primary pipeline stages before rewriteInlineInterpreterScripts so unwrapped commands cannot bypass guards.
+  // [INVARIANT]: Second pass after wsl/wsl.exe unwrapping mirrors primary stages (excluding quote-heal, eval-only heal, and space-command routing).
   if (ctx.payload.type === 'command' && (preStructCmd === 'wsl' || preStructCmd === 'wsl.exe')) {
     const postStructCmd = ctx.cmdBasename.toLowerCase();
     if (postStructCmd !== preStructCmd && postStructCmd !== 'wsl' && postStructCmd !== 'wsl.exe') {
@@ -87,7 +88,7 @@ export function systemInterceptor(ctx: ExecutionContext): void {
       const uSync: DerivedSyncState = {
         cmdBasename: ctx.cmdBasename,
         ctxArgsRef: ctx.args,
-        ctxArgsSnapshot: uDerived.embeddedArgs.length > 0 ? [...ctx.args] : null,
+        ctxArgsSnapshot: [...ctx.args],
       };
       extendPayloadTimeouts(uDerived, resolvedCwd, uNestedExec);
       healPathHallucinations(ctx);

@@ -1,6 +1,6 @@
 /**
  * Parsers, validators, and precedence helpers for structured server options (project registry,
- * additional team DBs, allowed IO roots). Each throws a descriptive Error on invalid input.
+ * team DBs, IO roots). Parsers/validators throw on invalid input; precedence helpers resolve or delegate to `catchConfig`.
  */
 
 import * as path from 'node:path'
@@ -14,18 +14,62 @@ import {
     MAX_AUDIT_MATCHER_KEYS,
     MAX_AUDIT_MATCHER_PREFIXES,
     MAX_AUDIT_PROFILE_ITEMS,
-    findCaseInsensitiveKeyConflict,
-    findProjectNumberConflict,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+    assertNoForbiddenRawRegistryKeys,
+    deepFreezeProjectRegistryEntry,
     isForbiddenProjectKey,
     isValidProjectPath,
     parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../utils/project-registry-guards.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
+import { createNullProtoRecord } from '../utils/type-guards.js'
+import { isSafeCliPath } from '../utils/config-file-safety.js'
+import {
+    hasTrailingDotOrSpaceSegment,
+    hasUncOrWinDevicePrefix,
+    hasUnsafeAdsColon,
+    hasWinReservedDeviceSegment,
+} from '../utils/path-safety.js'
 
 function isNodeErrorCode(err: unknown, code: string): boolean {
     if (typeof err !== 'object' || err === null || !('code' in err)) return false
     return err.code === code
+}
+
+function assertAdditionalTeamDbPathSafe(rawPath: string): void {
+    if (
+        !isSafeCliPath(rawPath) ||
+        rawPath.split(/[\\/]/).includes('..') ||
+        hasUncOrWinDevicePrefix(rawPath, []) ||
+        hasUnsafeAdsColon(rawPath) ||
+        hasWinReservedDeviceSegment(rawPath) ||
+        hasTrailingDotOrSpaceSegment(rawPath)
+    ) {
+        throw new Error(`Invalid additional team DB path: ${rawPath}`)
+    }
+}
+
+const DARWIN_OS_SYMLINK_DIRS = new Set(['/var', '/tmp', '/etc'])
+
+function assertAdditionalTeamDbAncestorsNotSymlink(
+    resolvedPath: string,
+    lstat: (targetPath: string) => { isSymbolicLink: () => boolean },
+    label = 'Additional team DB path',
+    checkedDirs?: Set<string>
+): void {
+    let cur = path.dirname(resolvedPath)
+    while (true) {
+        if (checkedDirs?.has(cur)) break
+        const isDarwinRootAlias = process.platform === 'darwin' && DARWIN_OS_SYMLINK_DIRS.has(cur)
+        if (!isDarwinRootAlias) {
+            assertAdditionalTeamDbIsNotSymlink(cur, lstat, label)
+        }
+        checkedDirs?.add(cur)
+        const parent = path.dirname(cur)
+        if (parent === cur) break
+        cur = parent
+    }
 }
 
 /**
@@ -34,7 +78,8 @@ function isNodeErrorCode(err: unknown, code: string): boolean {
  */
 export function assertAdditionalTeamDbIsNotSymlink(
     resolvedPath: string,
-    lstat: (targetPath: string) => { isSymbolicLink: () => boolean }
+    lstat: (targetPath: string) => { isSymbolicLink: () => boolean },
+    label = 'Additional team DB path'
 ): void {
     let stat: { isSymbolicLink: () => boolean }
     try {
@@ -44,7 +89,7 @@ export function assertAdditionalTeamDbIsNotSymlink(
         throw err
     }
     if (stat.isSymbolicLink()) {
-        throw new Error(`Additional team DB path cannot be a symlink: ${resolvedPath}`)
+        throw new Error(`${label} cannot be a symlink: ${resolvedPath}`)
     }
 }
 
@@ -52,7 +97,7 @@ const PROJECT_REGISTRY_SCHEMA = z.record(
     z.string().max(255),
     z
         .object({
-            path: z.string().min(1),
+            path: z.string().min(1).max(4096),
             project_number: z.number().optional(),
             audit_profile: z
                 .array(z.string().regex(AUDIT_PROFILE_SLUG_RE))
@@ -68,26 +113,69 @@ const PROJECT_REGISTRY_SCHEMA = z.record(
         })
         .strict()
 )
-const ADDITIONAL_TEAM_DBS_SCHEMA = z.record(z.string().min(1), z.string().min(1))
+const ADDITIONAL_TEAM_DBS_SCHEMA = z.record(z.string().min(1).max(255), z.string().min(1).max(4096))
+
+function resolveValidatedProjectPath(key: string, entryPath: string, checkedDirs?: Set<string>): string {
+    if (!path.isAbsolute(entryPath)) throw new Error(`Project registry path must be an absolute path: ${entryPath}`)
+    if (!isValidProjectPath(entryPath)) {
+        throw new Error(`Invalid or unsafe project registry path for '${key}': ${entryPath}`)
+    }
+    const resolvedPath = path.resolve(entryPath)
+    assertAdditionalTeamDbAncestorsNotSymlink(resolvedPath, fs.lstatSync, 'Project registry path', checkedDirs)
+    let stat: fs.Stats | undefined
+    try {
+        stat = fs.lstatSync(resolvedPath)
+    } catch (e) {
+        if (!isNodeErrorCode(e, 'ENOENT')) {
+            throw new Error(`Project registry path error: ${resolvedPath}`, { cause: e })
+        }
+    }
+    if (stat !== undefined) {
+        if (stat.isSymbolicLink()) throw new Error(`Project registry path cannot be a symlink: ${resolvedPath}`)
+        if (!stat.isDirectory()) throw new Error(`Project registry path is not a directory: ${resolvedPath}`)
+    }
+    return resolvedPath
+}
 
 /** Validate and normalise a project registry object without mutating process.env. */
 export function validateProjectRegistryObject(
-    raw: unknown
+    raw: unknown,
+    options?: { rejectBlank?: boolean }
 ): Record<string, ProjectRegistryEntry> | undefined {
-    if (raw === undefined || raw === null || raw === '') return undefined
+    if (raw === undefined || raw === null) return undefined
+    if (typeof raw === 'string' && raw.trim() === '') {
+        if (options?.rejectBlank === true || raw !== '') {
+            throw new Error('PROJECT_REGISTRY cannot be empty or whitespace.')
+        }
+        return undefined
+    }
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('PROJECT_REGISTRY environment variable exceeds size limit (50KB)')
     try {
-        const safeParsed: unknown =
-            typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw))
+        const safeParsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
+        // [INVARIANT] Reject forbidden raw keys before PROJECT_REGISTRY_SCHEMA.parse because Zod v4 z.record() silently strips own __proto__.
+        assertNoForbiddenRawRegistryKeys(safeParsed)
         const validated: Record<string, ProjectRegistryEntry> = PROJECT_REGISTRY_SCHEMA.parse(safeParsed)
+        const out = createNullProtoRecord<ProjectRegistryEntry>()
+        const seenLowerKeys = new Map<string, string>()
+        const seenSlugKeys = new Map<string, string>()
+        const seenProjectNumbers = new Map<number, string>()
+        const checkedDirs = new Set<string>()
         for (const key of Object.keys(validated)) {
             if (isForbiddenProjectKey(key)) {
                 throw new Error(`Invalid project registry key: '${key}'`)
             }
-            const keyConflict = findCaseInsensitiveKeyConflict(validated, key, key)
+            const lowerKey = key.trim().toLowerCase()
+            const keyConflict = seenLowerKeys.get(lowerKey)
             if (keyConflict !== undefined) {
                 throw new Error(`Duplicate project registry key '${key}' conflicts with '${keyConflict}'`)
             }
+            const slugKey = lowerKey.replace(/_/g, '-')
+            const slugConflict = seenSlugKeys.get(slugKey)
+            if (slugConflict !== undefined) {
+                throw new Error(`Duplicate project registry key '${key}' conflicts with '${slugConflict}'`)
+            }
+            seenLowerKeys.set(lowerKey, key)
+            seenSlugKeys.set(slugKey, key)
             const entry = validated[key]
             if (entry === undefined) continue
             if (entry.audit_profile !== undefined) {
@@ -112,47 +200,19 @@ export function validateProjectRegistryObject(
                 if (parsePositiveProjectNumber(entry.project_number) === undefined) {
                     throw new Error(`Invalid project_number for project '${key}': expected a positive safe integer`)
                 }
-                const numConflict = findProjectNumberConflict(validated, entry.project_number, [key])
+                const numConflict = seenProjectNumbers.get(entry.project_number)
                 if (numConflict !== undefined) {
                     throw new Error(`Duplicate project_number ${String(entry.project_number)} in project '${key}' conflicts with '${numConflict}'`)
                 }
+                seenProjectNumbers.set(entry.project_number, key)
             }
-            if (!entry.path) continue
-            if (!path.isAbsolute(entry.path)) throw new Error(`Project registry path must be an absolute path: ${entry.path}`)
-            if (!isValidProjectPath(entry.path)) {
-                throw new Error(`Invalid or unsafe project registry path for '${key}': ${entry.path}`)
-            }
-            const resolvedPath = path.resolve(entry.path)
-            let stat: fs.Stats | undefined
-            try {
-                stat = fs.lstatSync(resolvedPath)
-            } catch (e) {
-                if (!isNodeErrorCode(e, 'ENOENT')) {
-                    throw new Error(`Project registry path error: ${resolvedPath}`, { cause: e })
-                }
-            }
-            if (stat !== undefined) {
-                if (stat.isSymbolicLink()) throw new Error(`Project registry path cannot be a symlink: ${resolvedPath}`)
-                if (!stat.isDirectory()) throw new Error(`Project registry path is not a directory: ${resolvedPath}`)
-            }
-            entry.path = resolvedPath
+            if (entry.path) entry.path = resolveValidatedProjectPath(key, entry.path, checkedDirs)
+            out[key] = deepFreezeProjectRegistryEntry(entry)
         }
-        return Object.freeze(validated)
+        return Object.freeze(out)
     } catch (e: unknown) {
         throw new Error(`Failed to parse PROJECT_REGISTRY: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
     }
-}
-
-/** Validate and normalise PROJECT_REGISTRY; also mirrors the validated value into env. */
-export function parseProjectRegistryOption(
-    raw: unknown,
-    env: NodeJS.ProcessEnv = process.env
-): Record<string, ProjectRegistryEntry> | undefined {
-    const validated = validateProjectRegistryObject(raw)
-    if (validated !== undefined) {
-        env['PROJECT_REGISTRY'] = JSON.stringify(validated)
-    }
-    return validated
 }
 
 /** Validate ADDITIONAL_TEAM_DBS (label -> absolute path, no symlinks). */
@@ -169,8 +229,8 @@ export function parseAdditionalTeamDbsOption(
     }
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('ADDITIONAL_TEAM_DBS exceeds size limit')
     try {
-        const safeParsed: unknown =
-            typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw))
+        const safeParsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
+        // [INVARIANT] Reject forbidden raw keys before ADDITIONAL_TEAM_DBS_SCHEMA.parse because Zod v4 z.record() silently strips own __proto__.
         if (typeof safeParsed === 'object' && safeParsed !== null && !Array.isArray(safeParsed)) {
             for (const rawKey of Object.keys(safeParsed)) {
                 if (isForbiddenProjectKey(rawKey) || rawKey.trim() === '') {
@@ -179,18 +239,21 @@ export function parseAdditionalTeamDbsOption(
             }
         }
         const validated = ADDITIONAL_TEAM_DBS_SCHEMA.parse(safeParsed)
-        const out: Record<string, string> = {}
-        Object.setPrototypeOf(out, null)
+        const out = createNullProtoRecord<string>()
+        const checkedDirs = new Set<string>()
         for (const [label, dbPath] of Object.entries(validated)) {
             if (isForbiddenProjectKey(label) || label.trim() === '') {
                 throw new Error(`Invalid additional team DB label: '${label}'.`)
             }
             if (!path.isAbsolute(dbPath)) throw new Error(`Additional team DB path must be absolute: ${dbPath}`)
+            assertAdditionalTeamDbPathSafe(dbPath)
             const resolvedPath = path.resolve(dbPath)
+            assertAdditionalTeamDbPathSafe(resolvedPath)
+            assertAdditionalTeamDbAncestorsNotSymlink(resolvedPath, (targetPath) => fs.lstatSync(targetPath), undefined, checkedDirs)
             assertAdditionalTeamDbIsNotSymlink(resolvedPath, (targetPath) => fs.lstatSync(targetPath))
             out[label] = resolvedPath
         }
-        return out
+        return Object.freeze(out)
     } catch (e) {
         throw new Error(`Failed to parse ADDITIONAL_TEAM_DBS: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
     }
@@ -215,7 +278,17 @@ export function parseAllowedIoRootsOption(
             if (raw.trim().startsWith('[')) {
                 parsed = JSON.parse(raw)
             } else {
-                parsed = raw.split(',').map((s) => s.trim()).filter(Boolean)
+                if (PROJECT_KEY_CONTROL_CHAR_RE.test(raw)) {
+                    throw new Error('Invalid path syntax in ALLOWED_IO_ROOTS')
+                }
+                const items = raw
+                    .split(',')
+                    .map((s) => s.replace(/^ +| +$/g, ''))
+                    .filter(Boolean)
+                if (items.length === 0) {
+                    throw new Error('Must contain at least one absolute path')
+                }
+                parsed = items
             }
         }
         if (Array.isArray(parsed)) {
@@ -224,8 +297,23 @@ export function parseAllowedIoRootsOption(
             }
             const validPaths: string[] = []
             for (const p of parsed) {
-                if (typeof p !== 'string' || !path.isAbsolute(p)) {
-                    throw new Error('All paths must be absolute')
+                if (typeof p !== 'string' || p.length === 0 || p.length > 4096) {
+                    throw new Error('All paths must be absolute and at most 4096 characters')
+                }
+                if (
+                    !isSafeCliPath(p) ||
+                    hasUncOrWinDevicePrefix(p, []) ||
+                    hasUnsafeAdsColon(p) ||
+                    hasWinReservedDeviceSegment(p) ||
+                    hasTrailingDotOrSpaceSegment(p)
+                ) {
+                    throw new Error('Invalid path syntax in ALLOWED_IO_ROOTS')
+                }
+                if (!path.isAbsolute(p)) {
+                    throw new Error('All paths must be absolute and at most 4096 characters')
+                }
+                if (p.split(/[\\/]/).includes('..')) {
+                    throw new Error('Invalid path syntax in ALLOWED_IO_ROOTS')
                 }
                 validPaths.push(p)
             }
@@ -291,9 +379,32 @@ export function parseLogLevelOption(
     throw new Error(`Invalid log level '${str}'. Use debug, info, warning, or error.`)
 }
 
+function normalizeRegistrySlug(key: string): string {
+    return key.trim().toLowerCase().replace(/_/g, '-')
+}
+
+function hasDefaultScopeConflict(
+    wsSlug: string,
+    defaultProjectNumber: number,
+    projectRegistry: Record<string, ProjectRegistryEntry> | undefined
+): boolean {
+    const entries = projectRegistry !== undefined ? Object.entries(projectRegistry) : []
+    const matched = entries.find(([key]) => normalizeRegistrySlug(key) === wsSlug)
+    if (matched !== undefined) {
+        const regNum = matched[1].project_number
+        if (regNum !== undefined && regNum !== null) {
+            return regNum !== defaultProjectNumber
+        }
+    }
+    return entries.some(
+        ([key, entry]) =>
+            normalizeRegistrySlug(key) !== wsSlug && entry.project_number === defaultProjectNumber
+    )
+}
+
 /**
  * Clear a lower-precedence project number when a higher-precedence workspace override selects `'default'`,
- * a workspace mapped to another project number, or a workspace differing from another project's ID.
+ * a workspace mapped to another project number, or a project number already registered to another workspace.
  */
 export function resolveUnconflictedDefaultProject(
     defaultWorkspaceId: string | undefined,
@@ -310,20 +421,11 @@ export function resolveUnconflictedDefaultProject(
     ) {
         return defaultProjectNumber
     }
-    const lowerWs = defaultWorkspaceId.toLowerCase()
-    if (lowerWs === 'default') return undefined
-    const entries = projectRegistry !== undefined ? Object.entries(projectRegistry) : []
-    const matched = entries.find(([key]) => key.toLowerCase() === lowerWs)
-    if (matched !== undefined) {
-        const regNum = matched[1].project_number
-        if (regNum !== undefined && regNum !== null) {
-            return regNum !== defaultProjectNumber ? undefined : defaultProjectNumber
-        }
-    }
-    const collidesOther = entries.some(
-        ([key, entry]) => key.toLowerCase() !== lowerWs && entry.project_number === defaultProjectNumber
-    )
-    return collidesOther ? undefined : defaultProjectNumber
+    const wsSlug = normalizeRegistrySlug(defaultWorkspaceId)
+    if (wsSlug === 'default') return undefined
+    return hasDefaultScopeConflict(wsSlug, defaultProjectNumber, projectRegistry)
+        ? undefined
+        : defaultProjectNumber
 }
 
 /**
@@ -345,19 +447,10 @@ export function resolveUnconflictedDefaultWorkspace(
     ) {
         return defaultWorkspaceId
     }
-    const lowerWs = defaultWorkspaceId.toLowerCase()
-    const entries = projectRegistry !== undefined ? Object.entries(projectRegistry) : []
-    const matched = entries.find(([key]) => key.toLowerCase() === lowerWs)
-    if (matched !== undefined) {
-        const regNum = matched[1].project_number
-        if (regNum !== undefined && regNum !== null) {
-            return regNum !== defaultProjectNumber ? undefined : defaultWorkspaceId
-        }
-    }
-    const collidesOther = entries.some(
-        ([key, entry]) => key.toLowerCase() !== lowerWs && entry.project_number === defaultProjectNumber
-    )
-    return collidesOther ? undefined : defaultWorkspaceId
+    const wsSlug = normalizeRegistrySlug(defaultWorkspaceId)
+    return hasDefaultScopeConflict(wsSlug, defaultProjectNumber, projectRegistry)
+        ? undefined
+        : defaultWorkspaceId
 }
 
 const transportSchema = z.enum(['stdio', 'http'])

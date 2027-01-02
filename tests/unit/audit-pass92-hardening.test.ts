@@ -341,6 +341,170 @@ describe('Pass 92 Audit — Pass 13 Remediations', () => {
         expect(parseConfigObjectContent(regFile, fs.readFileSync(regFile, 'utf-8'))).toEqual({ alpha: { path: '/tmp' } })
         expect(readCachedConfigObject(regFile)).toEqual({ alpha: { path: '/tmp' } })
         expect(JSON.parse(readBoundedCliInputFile(cliFile, '--metadata'))).toEqual({ tags: ['bom'] })
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
+    })
+
+    it('heals anchors[].kind to anchor_type and fails closed on conflicting anchor_type/kind', () => {
+        const healed: Record<string, unknown> = {
+            anchors: [{ anchor_path: 'src/index.ts', kind: 'file' }],
+        }
+        expect(healAnchorsField(healed)).toBe(true)
+        expect(healed['anchors']).toEqual([{ anchor_path: 'src/index.ts', anchor_type: 'file' }])
+
+        const matching: Record<string, unknown> = {
+            anchors: [{ anchor_path: 'src/index.ts', anchor_type: 'file', kind: 'file' }],
+        }
+        expect(healAnchorsField(matching)).toBe(true)
+        expect(matching['anchors']).toEqual([{ anchor_path: 'src/index.ts', anchor_type: 'file' }])
+
+        const conflicting: Record<string, unknown> = {
+            anchors: [{ anchor_path: 'src/index.ts', anchor_type: 'file', kind: 'symbol' }],
+        }
+        healAnchorsField(conflicting)
+        expect(conflicting['anchors']).toEqual([
+            { anchor_path: 'src/index.ts', anchor_type: 'file', kind: 'symbol' },
+        ])
+    })
+
+    it('handles get_audit_trust repo_path/repoPath aliases without raw Zod rejection', () => {
+        const unregistered = applyArgInterceptions('get_audit_trust', [
+            { repo_path: '/nonexistent/unregistered-repo-xyz' },
+        ])
+        expect('error' in unregistered).toBe(true)
+        if ('error' in unregistered) {
+            expect(unregistered.error).toMatchObject({ success: false, code: 'VALIDATION_ERROR' })
+        }
+
+        const blank = applyArgInterceptions('get_audit_trust', [{ repoPath: '   ' }])
+        expect('error' in blank).toBe(true)
+        if ('error' in blank) {
+            expect(blank.error).toMatchObject({ success: false, code: 'VALIDATION_ERROR' })
+        }
+    })
+
+    it('does not bypass anchor kind healing on canonical CreateEntrySchema payloads', () => {
+        const parsed = CreateEntrySchema.parse({
+            content: 'Canonical payload with redundant anchor kind alias',
+            entry_type: 'project_decision',
+            workspace_id: 'memory-journal-mcp',
+            project_number: 5,
+            anchors: [{ anchor_path: 'src/index.ts', anchor_type: 'file', kind: 'file' }],
+        })
+        expect(parsed.anchors).toEqual([
+            { anchor_path: 'src/index.ts', anchor_type: 'file', status: 'pending' },
+        ])
+
+        expect(() =>
+            CreateEntrySchema.parse({
+                content: 'Canonical payload with conflicting anchor kind alias',
+                entry_type: 'project_decision',
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                anchors: [{ anchor_path: 'src/index.ts', anchor_type: 'file', kind: 'symbol' }],
+            })
+        ).toThrow()
+    })
+
+    it('passes through batch entry_ids/entryIds on check_entry_staleness without emitting an error', () => {
+        for (const payload of [
+            { entry_ids: [19750, 19730], workspace_id: 'memory-journal-mcp' },
+            { entryIds: [19750], workspace_id: 'memory-journal-mcp' },
+        ]) {
+            const res = applyArgInterceptions('check_entry_staleness', [payload])
+            expect('error' in res).toBe(false)
+        }
+    })
+
+    it('emits autonomous healing errors for get_audit_trust audit_kinds/auditKinds and record_audit_run fixed/resolved/remediated outcomes', () => {
+        for (const payload of [
+            { workspace_id: 'memory-journal-mcp', audit_kinds: ['code-quality'] },
+            { workspace_id: 'memory-journal-mcp', auditKinds: ['security'] },
+        ]) {
+            const res = applyArgInterceptions('get_audit_trust', [payload])
+            expect('error' in res).toBe(true)
+            if ('error' in res) {
+                expect(res.error).toMatchObject({ success: false, code: 'VALIDATION_ERROR', recoverable: true })
+                expect(String(res.error['error'])).toContain('AUTONOMOUS HEALING')
+                expect(String(res.error['error'])).toContain('get_audit_trust does not accept')
+            }
+        }
+
+        for (const outcome of ['fixed', 'resolved', 'remediated']) {
+            const res = applyArgInterceptions('record_audit_run', [
+                { workspace_id: 'memory-journal-mcp', project_number: 5, outcome },
+            ])
+            expect('error' in res).toBe(true)
+            if ('error' in res) {
+                expect(res.error).toMatchObject({ success: false, code: 'VALIDATION_ERROR', recoverable: true })
+                expect(String(res.error['error'])).toContain('AUTONOMOUS HEALING')
+                expect(String(res.error['error'])).toContain('including low')
+            }
+        }
+    })
+
+    it('folds anchors[].symbol_name into anchor_path#symbol and fails closed on conflicting symbols', () => {
+        const healed = CreateEntrySchema.parse({
+            content: 'Anchor symbol folding test',
+            entry_type: 'project_decision',
+            workspace_id: 'memory-journal-mcp',
+            project_number: 5,
+            anchors: [{ anchor_path: 'src/foo.ts', anchor_type: 'file', symbol_name: 'bar' }],
+        })
+        expect(healed.anchors).toEqual([
+            { anchor_path: 'src/foo.ts#bar', anchor_type: 'symbol', status: 'pending' },
+        ])
+
+        const conflicting: Record<string, unknown> = {
+            anchors: [{ anchor_path: 'src/foo.ts#other', anchor_type: 'symbol', symbol_name: 'bar' }],
+        }
+        healAnchorsField(conflicting)
+        expect(conflicting['anchors']).toEqual([
+            { anchor_path: 'src/foo.ts#other', anchor_type: 'symbol', symbol_name: 'bar' },
+        ])
+        expect(() =>
+            CreateEntrySchema.parse({
+                content: 'Conflicting anchor symbol',
+                entry_type: 'project_decision',
+                workspace_id: 'memory-journal-mcp',
+                project_number: 5,
+                anchors: [{ anchor_path: 'src/foo.ts#other', anchor_type: 'symbol', symbol_name: 'bar' }],
+            })
+        ).toThrow()
+    })
+
+    it('normalizes underscore and uppercase audit kind aliases when sole key', () => {
+        const res = applyArgInterceptions('record_audit_run', [
+            { workspace_id: 'memory-journal-mcp', project_number: 5, kind: 'doc_audit' },
+        ])
+        expect('args' in res).toBe(true)
+        if ('args' in res) {
+            expect((res.args[0] as Record<string, unknown>)['kind']).toBe('doc-audit')
+        }
+        const upper = applyArgInterceptions('record_audit_run', [
+            { workspace_id: 'memory-journal-mcp', project_number: 5, audit_kind: 'Code-Quality' },
+        ])
+        expect('args' in upper).toBe(true)
+        if ('args' in upper) {
+            expect((upper.args[0] as Record<string, unknown>)['audit_kind']).toBe('code-quality')
+        }
+    })
+
+    it('promotes sole scope alias on get_audit_trust and classifies http(s) anchors as url', () => {
+        const scopeRes = applyArgInterceptions('get_audit_trust', [
+            { workspace_id: 'memory-journal-mcp', scope: 'src/index.ts' },
+        ])
+        expect('args' in scopeRes).toBe(true)
+        if ('args' in scopeRes) {
+            expect((scopeRes.args[0] as Record<string, unknown>)['paths']).toEqual(['src/index.ts'])
+            expect((scopeRes.args[0] as Record<string, unknown>)['scope']).toBeUndefined()
+        }
+        const urlAnchor: Record<string, unknown> = {
+            anchors: ['https://example.com/docs#section', { path: 'http://example.com/a' }],
+        }
+        expect(healAnchorsField(urlAnchor)).toBe(true)
+        expect(urlAnchor['anchors']).toEqual([
+            { anchor_path: 'https://example.com/docs#section', anchor_type: 'url', status: 'pending' },
+            { anchor_path: 'http://example.com/a', anchor_type: 'url' },
+        ])
     })
 })

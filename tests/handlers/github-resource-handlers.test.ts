@@ -307,6 +307,7 @@ describe('GitHub Resource Handlers', () => {
             }
             expect(caught.code).toBe(ProtocolErrorCode.ResourceNotFound)
             expect(caught.message).toContain('not found')
+            expect(caught.data).toEqual({ uri: 'memory://milestones/999' })
         })
     })
 
@@ -323,7 +324,18 @@ describe('GitHub Resource Handlers', () => {
                     columns: [
                         {
                             status: 'Todo',
-                            items: [{ id: 'I1', type: 'ISSUE', title: 'Task', number: 1 }],
+                            items: [
+                                {
+                                    id: 'I1',
+                                    type: 'ISSUE',
+                                    title: 'Task',
+                                    url: 'https://github.com/testowner/testrepo/issues/1',
+                                    status: 'Todo',
+                                    createdAt: '2026-01-01T00:00:00Z',
+                                    updatedAt: '2026-01-01T00:00:00Z',
+                                    number: 1,
+                                },
+                            ],
                         },
                     ],
                     statusOptions: [],

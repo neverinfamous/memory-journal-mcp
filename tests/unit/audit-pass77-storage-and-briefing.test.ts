@@ -158,7 +158,15 @@ describe('Pass 77 Audit — Storage, Briefing, Resources & Utilities', () => {
             expect(() => membersMgr.addMember('bob', 'member')).toThrow(/admin/)
             const admin = membersMgr.addMember('alice', 'admin')
             expect(admin.role).toBe('admin')
-            expect(() => membersMgr.addMember('ALICE', 'member')).toThrow(/already exists/)
+            let dupMemberError: unknown
+            try {
+                membersMgr.addMember('ALICE', 'member')
+            } catch (err) {
+                dupMemberError = err
+            }
+            expect(dupMemberError).toBeInstanceOf(Error)
+            expect((dupMemberError as { message?: string }).message).toMatch(/already exists/)
+            expect(dupMemberError).toMatchObject({ code: 'CONFLICT', category: 'conflict' })
             const cnt = nativeTeam.prepare('SELECT COUNT(*) AS c FROM team_members').get() as { c: number }
             expect(cnt.c).toBe(1)
 

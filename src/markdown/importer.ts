@@ -10,12 +10,14 @@ import * as fsPromises from 'node:fs/promises'
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'
 import type { VectorSearchManager } from '../vector/vector-search-manager/index.js'
 import type { JournalEntry, ToolHandlerConfig } from '../types/index.js'
+import { ValidationError } from '../types/errors.js'
 import {
     applyImportedRelationshipBatch,
     validateDryRunRelationships,
     type PendingRelationshipLink,
 } from './import-relationships.js'
 import { type FrontmatterAnchor } from './frontmatter.js'
+import { logger } from '../utils/logger.js'
 import { readAndParseMarkdownFile } from './import-file-reader.js'
 import {
     assertSafeDirectoryPathAsync,
@@ -38,7 +40,7 @@ import {
     type ImportedVectorItem,
 } from './importer-scope.js'
 
-// Types
+const MAX_IMPORT_DIR_ENTRIES = 10_000
 
 /** Options for the import operation */
 export interface ImportOptions {
@@ -46,7 +48,7 @@ export interface ImportOptions {
     dry_run?: boolean
     /** Maximum files to process */
     limit?: number
-    /** Author name for new entries (team journal) */
+    /** Author name for new entries and ownership checks on updates (team journal) */
     author?: string
     /** Whether newly created entries are marked personal (pass false for team imports) */
     isPersonal?: boolean
@@ -74,8 +76,6 @@ export interface ImportResult {
     dry_run: boolean
 }
 
-// Importer
-
 export interface ParsedFile {
     filename: string
     body: string
@@ -102,13 +102,15 @@ export async function importMarkdownEntries(
     allowedRoots: string[]
 ): Promise<ImportResult> {
     const { dry_run = false, limit = 100 } = options
+    if (!Number.isSafeInteger(limit) || limit < 0) {
+        throw new ValidationError(`Invalid import limit: ${String(limit)}. Must be a non-negative safe integer.`)
+    }
 
     await assertSafeDirectoryPathAsync(sourceDir, allowedRoots)
     const pinnedSourceDir = await fsPromises.realpath(sourceDir)
     await assertSafeDirectoryPathAsync(pinnedSourceDir, allowedRoots)
 
     const allMdFiles: string[] = []
-    const MAX_IMPORT_DIR_ENTRIES = 10_000
     let scannedEntries = 0
     const dir = await fsPromises.opendir(pinnedSourceDir)
     try {
@@ -121,11 +123,17 @@ export async function importMarkdownEntries(
         }
     } finally {
         if (typeof dir.close === 'function') {
-            await dir.close().catch(() => undefined)
+            await dir.close().catch((err: unknown) => {
+                logger.debug('Failed to close import directory handle', {
+                    module: 'MarkdownImport',
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            })
         }
     }
+    const safeLimit = Math.min(limit, MAX_IMPORT_DIR_ENTRIES)
     allMdFiles.sort((a, b) => NUMERIC_FILENAME_COLLATOR.compare(a, b))
-    const mdFiles = allMdFiles.slice(0, Math.max(0, limit))
+    const mdFiles = allMdFiles.slice(0, safeLimit)
 
     const result: ImportResult = {
         success: true,
@@ -164,6 +172,7 @@ export async function importMarkdownEntries(
     result.success = result.success && batchResult.success
     result.created += batchResult.created
     result.updated += batchResult.updated
+    result.skipped += batchResult.skipped
     result.relationshipsLinked += batchResult.relationshipsLinked
     result.vectorsIndexed += batchResult.vectorsIndexed
     result.errors.push(...batchResult.errors)
@@ -198,8 +207,18 @@ function runDryRunImportValidation(
         }
         const storedProj = effectiveProjNum ?? existing?.projectNumber ?? undefined
         if (file.metadata.mj_id !== undefined) {
+            const ws = effectiveWsId ?? 'default'
+            const prevScope = inBatchScopes.get(file.metadata.mj_id)
+            if (
+                prevScope !== undefined &&
+                (prevScope.workspaceId !== ws || prevScope.projectNumber !== storedProj)
+            ) {
+                throw new ValidationError(
+                    `Duplicate mj_id ${String(file.metadata.mj_id)} in dry-run batch with conflicting scope`
+                )
+            }
             inBatchScopes.set(file.metadata.mj_id, {
-                workspaceId: effectiveWsId ?? 'default',
+                workspaceId: ws,
                 ...(storedProj !== undefined ? { projectNumber: storedProj } : {}),
             })
         }
@@ -288,6 +307,7 @@ function upsertParsedFile(
     }
 }
 
+// [INVARIANT] Three-phase write order: creates/unbatched updates populate idRemap first, applyBatchImportUpdates flushes queued updates next, and applyImportedRelationshipBatch runs last so cross-file and forward mj_id links resolve against the full idRemap.
 function runImportWriteTransaction(
     files: ParsedFile[],
     db: IDatabaseAdapter,
@@ -367,8 +387,13 @@ export async function processImportBatch(
     vectorManager: VectorSearchManager | undefined
 ): Promise<ImportResult> {
     const { dry_run = false, limit } = options
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) {
+        throw new ValidationError(`Invalid import limit: ${String(limit)}. Must be a non-negative safe integer.`)
+    }
+    const effectiveLimit =
+        limit === undefined ? MAX_IMPORT_DIR_ENTRIES : Math.min(limit, MAX_IMPORT_DIR_ENTRIES)
     // [BOUNDARY] Direct callers (e.g. team import) bypass the directory scan, so enforce limit here too.
-    const files = limit !== undefined ? parsedFiles.slice(0, Math.max(0, limit)) : parsedFiles
+    const files = parsedFiles.slice(0, effectiveLimit)
 
     const result: ImportResult = {
         success: true,
@@ -382,10 +407,11 @@ export async function processImportBatch(
     }
 
     const vectorQueue: ImportedVectorItem[] = []
-    const prefetchedById = prefetchImportedEntriesById(db, files)
-    const batchAuthorCache = createImportBatchAuthorCache(db, files, options)
 
+    // [BOUNDARY] DB writes and relationship links run atomically inside executeInTransaction; indexImportedEntries runs post-commit so async vector errors record in result.errors without reverting persisted SQLite rows.
     db.executeInTransaction(() => {
+        const prefetchedById = prefetchImportedEntriesById(db, files)
+        const batchAuthorCache = createImportBatchAuthorCache(db, files, options)
         if (dry_run) {
             runDryRunImportValidation(files, db, options, prefetchedById, batchAuthorCache, result)
             return

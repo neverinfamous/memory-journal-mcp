@@ -10,6 +10,7 @@
  */
 
 import type { ToolGroup } from '../types/index.js'
+import { logger } from '../utils/logger.js'
 
 /**
  * Standard OAuth scopes for memory-journal-mcp
@@ -64,7 +65,9 @@ export const TOOL_GROUP_SCOPES: Record<ToolGroup, StandardScope> = {
 }
 
 /**
- * Per-tool scope overrides. These tools require different scopes than their group default.
+ * Per-tool scope entries that override group defaults, pin group-matching tools
+ * explicitly (e.g., `team_import_markdown`, `cross_team_search`, `mj_execute_code`),
+ * or cover synthetic/alias fallbacks.
  */
 export const TOOL_SCOPE_OVERRIDES: Record<string, StandardScope> = {
     import_markdown: SCOPES.WRITE,
@@ -78,6 +81,7 @@ export const TOOL_SCOPE_OVERRIDES: Record<string, StandardScope> = {
     team_remove_member: SCOPES.ADMIN,
     team_update_member_role: SCOPES.ADMIN,
     team_backup: SCOPES.ADMIN,
+    team_list_backups: SCOPES.ADMIN,
     team_merge_tags: SCOPES.ADMIN,
     team_rebuild_vector_index: SCOPES.ADMIN,
     team_export_markdown: SCOPES.ADMIN,
@@ -92,6 +96,7 @@ export const TOOL_SCOPE_OVERRIDES: Record<string, StandardScope> = {
     link_entries: SCOPES.WRITE,
     unlink_entries: SCOPES.WRITE,
     export_markdown: SCOPES.WRITE,
+    record_search_feedback: SCOPES.WRITE,
     cross_team_search: SCOPES.TEAM,
 
     // Synthetic & healing fallback tools
@@ -104,6 +109,15 @@ export const TOOL_SCOPE_OVERRIDES: Record<string, StandardScope> = {
     // Dotted Code Mode tools
     'mj.core.createEntry': SCOPES.WRITE,
     'mj.core.create_entry': SCOPES.WRITE,
+    'mj.core.recordSearchFeedback': SCOPES.WRITE,
+    'mj.core.record_search_feedback': SCOPES.WRITE,
+    'mj.search.recordSearchFeedback': SCOPES.WRITE,
+    'mj.search.record_search_feedback': SCOPES.WRITE,
+    'mj.search.feedback': SCOPES.WRITE,
+    'mj.search.searchFeedback': SCOPES.WRITE,
+    'mj.search.search_feedback': SCOPES.WRITE,
+    'mj.search.rateSearch': SCOPES.WRITE,
+    'mj.search.rate_search': SCOPES.WRITE,
     'mj.core.searchEntries': SCOPES.READ,
     'mj.core.search_entries': SCOPES.READ,
     'mj.core.getRecentEntries': SCOPES.READ,
@@ -137,6 +151,11 @@ export const TOOL_SCOPE_OVERRIDES: Record<string, StandardScope> = {
 
     // Prefixed Code Mode fallback tools
     mj_core_create_entry: SCOPES.WRITE,
+    mj_core_record_search_feedback: SCOPES.WRITE,
+    mj_search_record_search_feedback: SCOPES.WRITE,
+    mj_search_feedback: SCOPES.WRITE,
+    mj_search_search_feedback: SCOPES.WRITE,
+    mj_search_rate_search: SCOPES.WRITE,
     mj_core_search_entries: SCOPES.READ,
     mj_core_get_recent_entries: SCOPES.READ,
     mj_core_get_entry_by_id: SCOPES.READ,
@@ -181,28 +200,25 @@ const groupsForScope = (maxScope: StandardScope): ToolGroup[] => {
 }
 
 /**
- * Tool groups accessible with read scope (read-only operations)
+ * Tool groups whose default scope is `read` (mutating tools inside them are elevated via `TOOL_SCOPE_OVERRIDES`).
  */
-export const READ_SCOPE_GROUPS: ToolGroup[] = groupsForScope(SCOPES.READ)
+export const READ_SCOPE_GROUPS = groupsForScope(SCOPES.READ)
 
 /**
  * Tool groups accessible with write scope (read + write operations)
  */
-export const WRITE_SCOPE_GROUPS: ToolGroup[] = groupsForScope(SCOPES.WRITE)
+export const WRITE_SCOPE_GROUPS = groupsForScope(SCOPES.WRITE)
 
 /**
  * Tool groups accessible with admin scope (all operations)
  */
-export const ADMIN_SCOPE_GROUPS: ToolGroup[] = groupsForScope(SCOPES.ADMIN)
+export const ADMIN_SCOPE_GROUPS = groupsForScope(SCOPES.ADMIN)
 
 /**
  * Parse a scope string (space-delimited) into an array
  */
 export function parseScopes(scopeString: string): string[] {
-    return scopeString
-        .split(/\s+/)
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0)
+    return scopeString.split(/\s+/).filter((s) => s.length > 0)
 }
 
 /**
@@ -212,14 +228,17 @@ export function parseScopes(scopeString: string): string[] {
 export function resolveEnvAuthScopes(
     envScopes: string | undefined = process.env['MCP_AUTH_SCOPES']
 ): string[] {
-    const parsed = envScopes
-        ? envScopes
-              .split(/[\s,]+/)
-              .map((s) => s.trim())
-              .filter(Boolean)
-        : []
+    const parsed = envScopes ? envScopes.split(/[\s,]+/).filter(Boolean) : []
     if (parsed.length === 0) return [SCOPES.READ]
-    return parsed.every((s) => isValidScope(s)) ? parsed : [SCOPES.READ]
+    const invalidScopes = parsed.filter((s) => !isValidScope(s))
+    if (invalidScopes.length > 0) {
+        logger.warning(
+            `Invalid MCP_AUTH_SCOPES detected: ${invalidScopes.join(', ')}. Falling back to safe defaults.`,
+            { module: 'Auth' }
+        )
+        return [SCOPES.READ]
+    }
+    return parsed
 }
 
 /**
@@ -292,15 +311,16 @@ export function hasReadScope(scopes: string[]): boolean {
 }
 
 /**
- * Get tool groups accessible with given scopes
+ * Get tool groups accessible with given scopes.
+ * [AGENT-HINT] `SCOPES.TEAM` is added explicitly while `SCOPES.AUDIT` is omitted (there is no `audit` tool group; `search_audit_log` lives in `TOOL_GROUPS.admin` and is downgraded to `SCOPES.AUDIT` via `TOOL_SCOPE_OVERRIDES`).
  */
 export function getAccessibleToolGroups(scopes: string[]): ToolGroup[] {
-    if (scopes.includes(SCOPES.FULL) || hasAdminScope(scopes)) {
+    if (hasAdminScope(scopes)) {
         return [...ADMIN_SCOPE_GROUPS]
     }
-    const groups = hasWriteScope(scopes)
+    const groups = scopes.includes(SCOPES.WRITE)
         ? [...WRITE_SCOPE_GROUPS]
-        : hasReadScope(scopes)
+        : scopes.includes(SCOPES.READ)
           ? [...READ_SCOPE_GROUPS]
           : []
     if (scopes.includes(SCOPES.TEAM) && !groups.includes('team')) {

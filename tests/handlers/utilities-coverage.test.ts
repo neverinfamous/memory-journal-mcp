@@ -22,13 +22,29 @@ describe('utilities coverage', () => {
         try {
             let time = Date.now()
             vi.spyOn(Date, 'now').mockImplementation(() => time)
+            const rulesBuf = Buffer.from('rules content', 'utf8')
+            let readCalled = false
             const fileMock = {
-                stat: vi.fn().mockResolvedValue({ mtimeMs: 1234, size: 100 }),
-                readFile: vi.fn().mockResolvedValue('rules content'),
+                stat: vi.fn().mockResolvedValue({ isFile: () => true, mtimeMs: 1234, size: rulesBuf.length }),
+                read: vi.fn().mockImplementation(async (targetBuf: Buffer) => {
+                    if (readCalled) return { bytesRead: 0, buffer: targetBuf }
+                    readCalled = true
+                    rulesBuf.copy(targetBuf, 0)
+                    return { bytesRead: rulesBuf.length, buffer: targetBuf }
+                }),
                 close: vi.fn().mockResolvedValue(undefined),
             }
-            vi.spyOn(fs.promises, 'open').mockResolvedValue(fileMock as any)
-            vi.spyOn(fs.promises, 'stat').mockResolvedValue({ mtimeMs: 1234, size: 100 } as never)
+            vi.spyOn(fs.promises, 'open').mockImplementation(async () => {
+                readCalled = false
+                return fileMock as any
+            })
+            vi.spyOn(fs.promises, 'lstat').mockResolvedValue({
+                isFile: () => true,
+                isSymbolicLink: () => false,
+                mtimeMs: 1234,
+                size: rulesBuf.length,
+            } as never)
+            vi.spyOn(fs.promises, 'stat').mockResolvedValue({ mtimeMs: 1234, size: rulesBuf.length } as never)
 
             const dummyAllowedContext = {
                 briefingConfig: { allowedIoRoots: [process.cwd()] },
@@ -40,13 +56,13 @@ describe('utilities coverage', () => {
 
             // 2. Cache hit (advance time by 1ms)
             time += 1
-            fileMock.readFile.mockResolvedValue('should not happen')
+            fileMock.read.mockRejectedValueOnce(new Error('should not happen'))
             const result2 = (await rulesResource.handler('mem', dummyAllowedContext)) as any
             expect(result2.data).toBe('rules content')
 
             // 3. Error handling (cache expired)
             time += 10 * 60 * 1000
-            fileMock.readFile.mockRejectedValue('String error read')
+            fileMock.read.mockRejectedValue('String error read')
             await expect(rulesResource.handler('mem', dummyAllowedContext)).rejects.toThrow('Could not read rules file')
         } finally {
             if (previousRulesFilePath === undefined) {

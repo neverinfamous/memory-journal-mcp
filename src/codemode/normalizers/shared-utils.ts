@@ -27,6 +27,19 @@ export function logNormalizerDebug(message: string, context?: Record<string, unk
     normalizerDebugLogger?.(message, context)
 }
 
+export function sanitizeValidationToken(raw: string, maxLen = 64): string {
+    if (maxLen <= 0) return ''
+    let out = ''
+    for (let i = 0; i < raw.length && out.length < maxLen; i++) {
+        const code = raw.charCodeAt(i)
+        if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+            continue
+        }
+        out += raw.charAt(i)
+    }
+    return out
+}
+
 export function safeString(val: unknown): string {
     if (typeof val === 'string') return val
     if (typeof val === 'number' || typeof val === 'boolean') return String(val)
@@ -45,7 +58,7 @@ export function safeString(val: unknown): string {
  * Maps hallucinated parameter names to their canonical equivalents.
  * Only applied when the canonical name is not already present.
  */
-export const PARAM_ALIASES: Record<string, string> = createNullProtoRecord<string>({
+export const PARAM_ALIASES = createNullProtoRecord<string>({
     text: 'content',
     body: 'content',
     note: 'content',
@@ -92,10 +105,10 @@ export const PARAM_ALIASES: Record<string, string> = createNullProtoRecord<strin
 
 /**
  * Common hallucinated entry types -> canonical types.
- * [INVARIANT] Single source of truth for Code Mode entry-type aliasing (key-normalizer and
- * generic-field-aliases both consume this map).
+ * [INVARIANT] Single source of truth for Code Mode entry-type aliasing (`key-normalizer`,
+ * `key-normalizer-postprocess`, `entry-mutation-synthesis`, and `generic-interceptions-fastpath`).
  */
-export const ENTRY_TYPE_ALIASES: Record<string, string> = createNullProtoRecord<string>({
+export const ENTRY_TYPE_ALIASES = createNullProtoRecord<string>({
     'session-summary': 'retrospective',
     'session_summary': 'retrospective',
     'team-session-summary': 'retrospective',
@@ -383,10 +396,32 @@ export function isDbSourceSelector(
     if (
         obj['entry_id'] !== undefined ||
         obj['entryId'] !== undefined ||
-        obj['id'] !== undefined
+        obj['id'] !== undefined ||
+        obj['entry_ids'] !== undefined ||
+        obj['entryIds'] !== undefined ||
+        obj['ids'] !== undefined
     ) {
         return true
     }
     if (hasDiscriminator !== undefined) return hasDiscriminator
     return DB_SOURCE_DISCRIMINATOR_KEYS.some((k) => obj[k] !== undefined)
+}
+
+/** Move the first defined alias key value onto `targetKey` when absent and delete the alias key. */
+export function remapKeys(
+    obj: Record<string, unknown>,
+    fromKeys: readonly string[],
+    targetKey: string
+): void {
+    for (const k of fromKeys) {
+        if (obj[k] !== undefined && obj[targetKey] === undefined) {
+            obj[targetKey] = obj[k]
+            Reflect.deleteProperty(obj, k)
+        }
+    }
+}
+
+/** Return true when any key in `keys` is defined on `obj`. */
+export function hasAnyKey(obj: Record<string, unknown>, keys: readonly string[]): boolean {
+    return keys.some((k) => obj[k] !== undefined)
 }

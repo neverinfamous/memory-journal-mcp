@@ -17,6 +17,7 @@ import { findBlockedSecondaryToolTarget } from '../../../handlers/tools/call-gua
 import type { FallbackAccessTarget } from './fallback-interceptors.js'
 import type { PromptDefinition } from '../../registration.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 import type { ToolRegistration, ToolHandlerConfig, ToolContext } from '../../../types/index.js'
 
@@ -47,7 +48,7 @@ async function tryAutonomousUnknownToolFallback(
             undefined,
             options.transport === 'http' ||
                 options.statelessHttp === true ||
-                runtime.networkTransport
+                isEffectiveNetworkTransport(runtime)
         )
     )
     const toolContext: ToolContext = {
@@ -98,7 +99,7 @@ function buildToolNotFoundErrorPayload(
         success: false,
         error: `MCP error -32602: Tool ${requestedTool} not found`,
         code: 'TOOL_NOT_FOUND',
-        category: 'hallucination',
+        category: 'validation',
         suggestion,
         recoverable: false,
     }
@@ -144,7 +145,10 @@ function resolveBlockedShimResponse(
     )
 }
 
-/** Healing fallbacks and a structured TOOL_NOT_FOUND response for tools that are not registered. */
+/**
+ * Healing fallbacks and a structured TOOL_NOT_FOUND response for tools that are not registered.
+ * [BOUNDARY] `findBlockedSecondaryToolTarget` and `isAutonomousShimBlockedByFilter` must run before autonomous fallback dispatch; `logAgentIssue` is gated on `healingEnabled`.
+ */
 export async function handleUnknownTool(
     requestedTool: string,
     toolArgs: Record<string, unknown>,

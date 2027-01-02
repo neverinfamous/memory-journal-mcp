@@ -1,3 +1,8 @@
+/**
+ * SQL literal masking and entry-table scope helpers for Code Mode validation.
+ * [BOUNDARY] Worker-thread safe: zero host or npm imports.
+ */
+
 export const ENTRY_TABLE_NAMES = new Set([
     'memory_journal',
     'entries',
@@ -13,6 +18,7 @@ export function isSingleSqlStringLiteral(raw: string): boolean {
     return SINGLE_SQL_STRING_LITERAL_RE.test(raw.trim())
 }
 
+/** [INVARIANT] `nextIndex` points to the last consumed character (callers must advance past it via `for`-loop `i++` rather than re-reading `nextIndex`). */
 export function advanceQuotedChar(sql: string, i: number, quote: string): { nextIndex: number; closed: boolean } {
     const ch = sql[i] ?? ''
     if (ch === '\\' && i + 1 < sql.length) {
@@ -27,7 +33,7 @@ export function advanceQuotedChar(sql: string, i: number, quote: string): { next
     return { nextIndex: i, closed: false }
 }
 
-function unquoteSqlLiteral(raw: string): string {
+export function unquoteSqlLiteral(raw: string): string {
     if (raw.length < 2) return raw
     const quote = raw[0] ?? ''
     const inner = raw.slice(1, -1)
@@ -69,7 +75,7 @@ export function stripBalancedOuterParens(raw: string): string {
 
 export function findTopLevelSqlKeyword(
     sql: string,
-    keyword: 'WHERE' | 'SET' | 'LIMIT' | 'ORDER' | 'VALUES',
+    keyword: 'WHERE' | 'SET' | 'LIMIT' | 'ORDER' | 'VALUES' | 'FROM',
     startIndex = 0
 ): number {
     let quote: string | null = null
@@ -240,9 +246,8 @@ export function scopeFromInsertLiterals(cleanSql: string): Record<string, unknow
     const trailing = cleanSql.slice(valGroup.endIdx + 1).replace(/;\s*$/, '').trim()
     if (trailing !== '' && !/^RETURNING\b/i.test(trailing)) return {}
 
-    const columns = colGroup.inner
-        .split(',')
-        .map((column) => column.trim().replace(/[`"']/g, '').toLowerCase())
+    const columns = splitSqlValueList(colGroup.inner)
+        .map((column) => column.trim().replace(/[`"'[\]]/g, '').toLowerCase())
     const values = splitSqlValueList(valGroup.inner)
     const scope: Record<string, unknown> = {}
     for (let i = 0; i < columns.length; i++) {

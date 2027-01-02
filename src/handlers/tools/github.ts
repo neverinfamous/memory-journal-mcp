@@ -17,7 +17,6 @@ import { getGitHubMilestoneTools } from './github/milestone-tools.js'
 import { getGitHubInsightsTools } from './github/insights-tools.js'
 import { getCopilotReviewTools } from './github/copilot-tools.js'
 
-// Re-export schemas used by other modules
 export {
     GitHubIssueOutputSchema,
     GitHubPullRequestOutputSchema,

@@ -8,7 +8,7 @@ Portable, self-hosted observability templates for monitoring `memory-journal-mcp
 
 | File | Purpose |
 | --- | --- |
-| [`docker-compose.monitoring.yml`](./docker-compose.monitoring.yml) | Runs `memory-journal-mcp` (`:3000` + `:9465`), Prometheus (`v3.17.0` on `:9090`), Loki (`3.7.11` on `:3100`), Grafana Alloy (`v1.23.0`), and Grafana (`13.4.0` on `:3001`). |
+| [`docker-compose.monitoring.yml`](./docker-compose.monitoring.yml) | Runs `memory-journal-mcp` (`:3000` + `:9465`), Prometheus (`v3.17.0` on `:9090`), Loki (`3.7.11` on `:3100`), Grafana Alloy (`v1.23.0`), and Grafana (`13.4.1` on `:3001`). |
 | [`prometheus.yml`](./prometheus.yml) | Scrapes `memory-journal-mcp:9465/metrics` every 15s using Bearer token authentication from `/etc/prometheus/metrics.token`. |
 | [`alloy-config.alloy`](./alloy-config.alloy) | Tails JSONL audit events from `/var/log/memory-journal/mcp-audit.jsonl`, promotes structured labels (`tool`, `category`, `scope`, `success`), and ships logs to Loki. |
 | [`datadog-labels.yml`](./datadog-labels.yml) | Docker Compose overlay adding Datadog OpenMetrics Autodiscovery v2 labels (`max_returned_metrics: 10000`) and log collection metadata. |
@@ -28,7 +28,8 @@ Because the standalone Prometheus metrics server enforces fail-closed authentica
 
 ```bash
 TOKEN=$(openssl rand -hex 32)
-printf 'MCP_AUTH_TOKEN=%s\nGF_ADMIN_PASSWORD=admin\nDD_REPORTED_HOSTNAME=memory-journal-mcp-host\n' "$TOKEN" > examples/observability/.env
+GF_PASS=$(openssl rand -hex 16)
+printf 'MCP_AUTH_TOKEN=%s\nGF_ADMIN_PASSWORD=%s\nDD_REPORTED_HOSTNAME=memory-journal-mcp-host\n' "$TOKEN" "$GF_PASS" > examples/observability/.env
 printf '%s' "$TOKEN" > examples/observability/metrics.token
 ```
 
@@ -62,4 +63,4 @@ docker compose \
 - **Fail-Closed Non-Loopback Metrics**: Standalone `MJ_METRICS_PORT` (`9465`) binds to `127.0.0.1` by default. Setting `MJ_METRICS_HOST=0.0.0.0` inside Docker requires a non-placeholder `MCP_AUTH_TOKEN` (`MCP_AUTH_SCOPES=full` enables per-user breakdown via `audit` scope).
 - **OAuth 2.1 Mode**: When `--oauth-enabled` is used **without** a static `MCP_AUTH_TOKEN`, `memory-journal-mcp` skips the standalone `:9465` port fail-closed; configure Prometheus/scrapers to hit the OAuth-protected `GET /metrics` endpoint on the HTTP transport (`:3000`) with an `audit`-scoped token instead.
 - **Resource URI Cardinality Normalization**: Query parameters (`?session_id=...`) and `#fragments` are stripped before recording `mcp_resource_reads_total{resource}`, preventing dynamic session URIs from exhausting metric cardinality.
-- **Single-Source Datadog Collection**: When using `datadog-labels.yml` for OpenMetrics Autodiscovery v2, do not simultaneously mount a static `openmetrics.d/conf.yaml` targeting the same container.
+- **Single-Source Datadog Collection**: When using `datadog-labels.yml` for OpenMetrics Autodiscovery v2, do not simultaneously mount a static `openmetrics.d/conf.yaml` targeting the same container, and do not set `DD_EXTRA_PERFORMANCE_METRICS` (Datadog Agent 7.x logs it as an unknown environment variable).

@@ -26,6 +26,7 @@ import { hasUnsafeWin32PathSyntax, isPathContained, isRealPathContained } from '
 import { findNeighborFilePath } from './path-neighbor.js';
 import { resolveBuildSrcSwap, resolvePathWithDirectorySynonyms } from './path-synonym.js';
 import { healEvalCodePathHallucinations } from './path-eval-healer.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 import {
   CODE_MODULE_EXTENSIONS,
   FILE_TOOLS,
@@ -67,11 +68,13 @@ function isDisallowedNodeHealTarget(base: string, candidatePath: string): boolea
 type ResolvedState = { resolvedArgs: string[]; resolvedCounts: Map<string, number> };
 type GetResolvedState = () => ResolvedState;
 
+const SKIP_VALID_FILE_REWRITE_INTERPRETERS: ReadonlySet<string> = new Set(['node', 'js', 'javascript', 'tsx', 'ts-node']);
+
 function healEvalPayload(ctx: ExecutionContext, cwd: string): void {
   if (ctx.payload.type !== 'eval' || typeof ctx.payload.code !== 'string') return;
   const { effectiveInterpreter } = resolveEvalExecutionTarget(ctx.payload);
   const skipValidFileRewrite = ctx.payload.target !== 'wsl2'
-    && ['node', 'js', 'javascript', 'tsx', 'ts-node'].includes(effectiveInterpreter.toLowerCase());
+    && SKIP_VALID_FILE_REWRITE_INTERPRETERS.has(effectiveInterpreter.toLowerCase());
   const deferredLogs: string[] = [];
   ctx.payload.code = healEvalCodePathHallucinations(
     ctx.payload.code,
@@ -101,7 +104,7 @@ function healBackupPaths(args: string[], skip: ReadonlySet<number>, cwd: string,
     if (!isPathContained(candidateResolved, cwd) || statPathKind(candidateResolved, cache) === null || !isRealPathContained(candidateResolved, cwd, cache.realpaths, cache)) continue;
     args[index] = preserveQuotes(arg, candidateRaw);
     syncArgs();
-    console.error(`\n   💡 AGENT HINT: 'backups' directory was found at 'data/backups'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-correcting path to data/backups.\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'backups' directory was found at 'data/backups'.\n   🛠️ AUTONOMOUS HEALING: Auto-correcting path to data/backups.${ANSI_RESET}`);
   }
 }
 
@@ -116,9 +119,15 @@ function healMcpConfigPaths(args: string[], skip: ReadonlySet<number>, cwd: stri
     const resolved = path.isAbsolute(hostRaw) ? path.normalize(hostRaw) : path.resolve(cwd, hostRaw);
     if (hasUnsafeWin32PathSyntax(resolved) || statPathKind(resolved, cache) !== null) continue;
     const sep = arg.includes('\\') && !arg.includes('/') ? '\\' : '/';
-    args[index] = arg.replace(MCP_CONFIG_SEP_RE, `.gemini${sep}antigravity-ide${sep}mcp_config.json`);
+    const candidateArg = arg.replace(MCP_CONFIG_SEP_RE, `.gemini${sep}antigravity-ide${sep}mcp_config.json`);
+    const candidateRaw = stripEdgeQuotes(candidateArg);
+    if (hasUnsafeWin32PathSyntax(candidateRaw)) continue;
+    const candidateHost = normalizeMntPathForHost(candidateRaw);
+    const candidateResolved = path.isAbsolute(candidateHost) ? path.normalize(candidateHost) : path.resolve(cwd, candidateHost);
+    if (hasUnsafeWin32PathSyntax(candidateResolved) || !isPathContained(candidateResolved, path.dirname(resolved)) || statPathKind(candidateResolved, cache) === null || !isRealPathContained(candidateResolved, path.dirname(resolved), cache.realpaths, cache)) continue;
+    args[index] = candidateArg;
     syncArgs();
-    console.error(`\n   💡 AGENT HINT: 'mcp_config.json' is located in '.gemini/antigravity-ide/mcp_config.json', not directly under '.gemini'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-correcting path to .gemini/antigravity-ide/mcp_config.json... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'mcp_config.json' is located in '.gemini/antigravity-ide/mcp_config.json', not directly under '.gemini'.\n   🛠️ AUTONOMOUS HEALING: Auto-correcting path to .gemini/antigravity-ide/mcp_config.json... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 
@@ -312,7 +321,20 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
   for (let index = 0; index < args.length; index += 1) {
     if (skip.has(index)) continue;
     const arg = args[index];
-    if (shouldSkipArg(arg) || arg === undefined) continue;
+    if (arg === undefined) continue;
+    if (shouldSkipArg(arg)) {
+      // [INVARIANT]: Split space-joined multi-target strings that include a glob token alongside >= 2 existing files so downstream search/glob healers handle each target individually.
+      if (
+        (arg.includes('*') || arg.includes('?')) &&
+        arg.includes(' ') &&
+        !arg.startsWith('-') &&
+        !arg.includes('://') &&
+        trySplitJoinedMultiTarget(args, base, index, arg, cwd, skip, syncArgs, probeCache, ensureResolved)
+      ) {
+        index -= 1;
+      }
+      continue;
+    }
     const rawPath = stripEdgeQuotes(arg);
     if (hasUnsafeWin32PathSyntax(rawPath)) {
       if (rawPath.includes(' ') && trySplitJoinedMultiTarget(args, base, index, arg, cwd, skip, syncArgs, probeCache, ensureResolved)) index -= 1;
@@ -324,7 +346,7 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
     const wslNormalized = isWslPath ? normalizeMntPathForHost(rawPath) : rawPath;
     const resolved = path.isAbsolute(wslNormalized) ? path.normalize(wslNormalized) : path.resolve(cwd, wslNormalized);
     if (resolved !== rawPath && hasUnsafeWin32PathSyntax(resolved)) continue;
-    const existingKind = statPathKind(resolved, probeCache);
+    const existingKind = statPathKind(resolved, probeCache, true);
     if (existingKind !== null) {
       if (existingKind === 'dir' && isGrepTool && !grepHasRecurse) { pendingGrepRecurse = true; recurseDirArg ??= arg; }
       continue;
@@ -356,8 +378,26 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
     args.unshift('-r');
     syncArgs();
     if (recurseDirArg !== null) logPathHeal(`'grep' called on directory '${recurseDirArg}' without recursive flag.`, `Auto-injecting '-r' to search directory recursively... (Frictionless Recovery)`);
-    else console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-injecting '-r' to search directory recursively... (Frictionless Recovery)\x1b[0m`);
+    else console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-injecting '-r' to search directory recursively... (Frictionless Recovery)${ANSI_RESET}`);
   }
+}
+
+const SED_IN_PLACE_SHORT_RE = /^-[a-zA-Z]*i/;
+
+function isWriteCapableInvocation(base: string, args: readonly string[]): boolean {
+  for (const a of args) {
+    if (a === '--') break;
+    if (base === 'sed') {
+      if (a === '--in-place' || a.startsWith('--in-place=') || (!a.startsWith('--') && SED_IN_PLACE_SHORT_RE.test(a))) return true;
+    } else if (base === 'prettier') {
+      if (a === '--write' || a === '-w') return true;
+    } else if (base === 'eslint') {
+      if (a === '--fix' || a === '--fix-dry-run' || a === '--fix-type' || a.startsWith('--fix-type=')) return true;
+    } else if (base === 'awk' && (a === '-i' || a.startsWith('-i') || a === '--include' || a.startsWith('--include='))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function healPathHallucinations(ctx: ExecutionContext): void {
@@ -397,6 +437,8 @@ export function healPathHallucinations(ctx: ExecutionContext): void {
   skipFlagValues(base, args, skip);
   if (base === 'bun' && skipBunPositionals(args, skip)) return;
   if (base === 'node') skipNodeTail(args, skip);
+  // [INVARIANT]: Fuzzy neighbor/synonym/extension/backup/MCP-config healing must never retarget a write-capable invocation (`sed -i`, `prettier --write`, `eslint --fix`, `awk -i inplace`) to a file the caller never named.
+  if (isWriteCapableInvocation(base, args)) return;
   const probeCache = createPathProbeCache();
   healBackupPaths(args, skip, cwd, syncArgs, probeCache);
   healMcpConfigPaths(args, skip, cwd, syncArgs, probeCache);

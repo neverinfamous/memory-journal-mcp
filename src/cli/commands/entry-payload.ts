@@ -10,17 +10,20 @@ import type { ServerOptions } from '../../server/mcp-server/types.js'
 import { resolveProjectContext } from '../../utils/workspace-resolver.js'
 import { activeProjectRegistry, pairStoredScope } from '../../utils/write-scope.js'
 import { ValidationError } from '../../types/errors.js'
-import { logger } from '../../utils/logger.js'
-import * as yaml from 'yaml'
+import { isRecord } from '../../utils/type-guards.js'
 import type { BaseEntryOptionsSchema } from '../schemas.js'
 import { readBoundedCliInputFile, readPipedStdinWithTimeout } from './cli-input-reader.js'
 import { CliExitError, getCliCommandDb } from './db-core.js'
 import {
+    MAX_ENTRY_RELATIONSHIPS,
+    assertNoForbiddenProtoKeys,
     createNullProtoRecord,
+    parseFrontmatter,
+    parseMetadataAnchors,
     sanitizeProtoSafeRecord,
 } from './entry-payload-parsers.js'
+export { parseFrontmatter }
 import {
-    UNKNOWN_RECORD_SCHEMA,
     applyCliEntryFlagAliases,
     parseRelationshipArray,
     relationshipsFromMetadata,
@@ -31,7 +34,6 @@ import {
     type HealedEntryOptions,
 } from './entry-payload-helpers.js'
 
-const MAX_FRONTMATTER_BYTES = 64 * 1024
 const POSITIVE_INT_RE = /^[1-9]\d*$/
 
 export interface EntryPayload {
@@ -69,6 +71,10 @@ export async function getDb(
     return { db, config: serverOptions }
 }
 
+/**
+ * [BOUNDARY] Gates interactive `@clack/prompts` input on TTY/CI/TERM.
+ * [INVARIANT] Clones options before alias normalization so normalization does not mutate callers' objects (interactive prompt fallback still assigns `options.title`).
+ */
 export async function parseContent(options: HealedEntryOptions): Promise<string> {
     const normalizedOptions: HealedEntryOptions = { ...options }
     applyCliEntryFlagAliases(normalizedOptions)
@@ -90,8 +96,10 @@ export async function parseContent(options: HealedEntryOptions): Promise<string>
     } else if (
         options.json !== true &&
         process.stdout.isTTY &&
+        process.stderr.isTTY &&
         !process.env['CI'] &&
-        !process.env['NonInteractive']
+        !process.env['NonInteractive'] &&
+        process.env['TERM']?.trim().toLowerCase() !== 'dumb'
     ) {
         const p = await import('@clack/prompts')
         p.intro('Interactive Entry Creation', { output: process.stderr })
@@ -136,72 +144,6 @@ export async function parseContent(options: HealedEntryOptions): Promise<string>
     throw new CliExitError(1)
 }
 
-function findFrontmatterClose(content: string, openLen: number): { yamlEnd: number; endOffset: number } | null {
-    const emptyCloseEnd = openLen + 3
-    if (content.startsWith('---', openLen)) {
-        const nextChar = content[emptyCloseEnd]
-        const crlfFollow = nextChar === '\r' && content[emptyCloseEnd + 1] === '\n'
-        if (emptyCloseEnd === content.length || nextChar === '\n' || crlfFollow) {
-            const endOffset = emptyCloseEnd === content.length ? emptyCloseEnd : crlfFollow ? emptyCloseEnd + 2 : emptyCloseEnd + 1
-            return { yamlEnd: openLen, endOffset }
-        }
-    }
-    let searchFrom = openLen
-    while (searchFrom < content.length) {
-        const nlIdx = content.indexOf('\n---', searchFrom)
-        if (nlIdx === -1) return null
-        const afterDashes = nlIdx + 4
-        const nextChar = content[afterDashes]
-        const crlfFollow = nextChar === '\r' && content[afterDashes + 1] === '\n'
-        if (afterDashes === content.length || nextChar === '\n' || crlfFollow) {
-            const endOffset = afterDashes === content.length ? afterDashes : crlfFollow ? afterDashes + 2 : afterDashes + 1
-            const yamlEnd = nlIdx > openLen && content[nlIdx - 1] === '\r' ? nlIdx - 1 : nlIdx
-            return { yamlEnd, endOffset }
-        }
-        searchFrom = nlIdx + 4
-    }
-    return null
-}
-
-export function parseFrontmatter(rawContent: string): {
-    frontmatter: Record<string, unknown>
-    body: string
-} {
-    const content = rawContent.startsWith('\uFEFF') ? rawContent.slice(1) : rawContent
-    const openLen = content.startsWith('---\r\n') ? 5 : content.startsWith('---\n') ? 4 : 0
-    if (openLen === 0) {
-        return { frontmatter: createNullProtoRecord(), body: rawContent }
-    }
-    const closed = findFrontmatterClose(content, openLen)
-    if (closed === null) {
-        return { frontmatter: createNullProtoRecord(), body: rawContent }
-    }
-    const yamlStr = content.slice(openLen, closed.yamlEnd)
-    if (Buffer.byteLength(yamlStr, 'utf8') > MAX_FRONTMATTER_BYTES) {
-        throw new ValidationError(
-            `Frontmatter exceeds maximum size of ${String(MAX_FRONTMATTER_BYTES)} bytes.`
-        )
-    }
-    const body = content.slice(closed.endOffset).trimStart()
-    try {
-        const parsed: unknown = yaml.parse(yamlStr, { maxAliasCount: 25 })
-        if (parsed === null || parsed === undefined) {
-            return { frontmatter: createNullProtoRecord(), body }
-        }
-        const parsedRec = UNKNOWN_RECORD_SCHEMA.safeParse(parsed)
-        if (!parsedRec.success) {
-            return { frontmatter: createNullProtoRecord(), body: rawContent }
-        }
-        return { frontmatter: sanitizeProtoSafeRecord(parsedRec.data), body }
-    } catch (err) {
-        logger.debug('Frontmatter YAML parse failed; treating as body content', {
-            module: 'CLIEntryPayload',
-            error: err instanceof Error ? err.message : String(err),
-        })
-    }
-    return { frontmatter: createNullProtoRecord(), body: rawContent }
-}
-
 export function parseRelatedTo(relatedToStr: unknown): number[] {
     if (relatedToStr === undefined || relatedToStr === null) return []
     if (typeof relatedToStr !== 'string') {
@@ -211,9 +153,13 @@ export function parseRelatedTo(relatedToStr: unknown): number[] {
     if (trimmedAll === '') {
         throw new ValidationError('Invalid --related-to value: cannot be blank.')
     }
-    return trimmedAll
-        .split(',')
-        .map((s) => {
+    const tokens = trimmedAll.split(',')
+    if (tokens.length > MAX_ENTRY_RELATIONSHIPS) {
+        throw new ValidationError(
+            `Too many --related-to entries (${String(tokens.length)}). Maximum allowed is ${String(MAX_ENTRY_RELATIONSHIPS)}.`
+        )
+    }
+    return tokens.map((s) => {
             const token = s.trim()
             if (token === '' || !POSITIVE_INT_RE.test(token)) {
                 throw new ValidationError(
@@ -234,6 +180,11 @@ export function parseRelationships(
     relationshipsStr: unknown,
     relFileStr: unknown
 ): { target_id: number; relation_type: RelationshipType }[] {
+    if (typeof relationshipsStr === 'string' && typeof relFileStr === 'string') {
+        throw new ValidationError(
+            'Conflicting CLI options: cannot specify both --relationships/--rel and --rel-file.'
+        )
+    }
     let str = relationshipsStr
     const source = typeof relFileStr === 'string' ? '--rel-file' : '--relationships'
     if (typeof relFileStr === 'string') {
@@ -263,6 +214,7 @@ export function parseRelationships(
     return parseRelationshipArray(parsed, source)
 }
 
+/** [BOUNDARY] Rejects forbidden prototype keys (`__proto__`, `constructor`, `prototype`) in parsed JSON metadata. */
 export function parseMetadata(metadataFile: unknown): Record<string, unknown> {
     if (typeof metadataFile !== 'string') return createNullProtoRecord()
     let parsed: unknown
@@ -274,8 +226,9 @@ export function parseMetadata(metadataFile: unknown): Record<string, unknown> {
             `Failed to parse --metadata JSON: ${e instanceof Error ? e.message : String(e)}`
         )
     }
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-        return sanitizeProtoSafeRecord(UNKNOWN_RECORD_SCHEMA.parse(parsed))
+    if (isRecord(parsed)) {
+        assertNoForbiddenProtoKeys(parsed, '--metadata')
+        return sanitizeProtoSafeRecord(parsed)
     }
     throw new ValidationError('Failed to parse --metadata JSON: expected a JSON object')
 }
@@ -311,6 +264,11 @@ function parseMetadataRelatedTo(raw: unknown): number[] {
             'Invalid metadata related_to: expected an array of positive integers.'
         )
     }
+    if (raw.length > MAX_ENTRY_RELATIONSHIPS) {
+        throw new ValidationError(
+            `Too many metadata related_to entries (${String(raw.length)}). Maximum allowed is ${String(MAX_ENTRY_RELATIONSHIPS)}.`
+        )
+    }
     return raw.map((item) => {
         if (typeof item === 'number') {
             if (Number.isSafeInteger(item) && item > 0) {
@@ -334,7 +292,8 @@ function parseMetadataRelatedTo(raw: unknown): number[] {
 
 function resolvePayloadRelationships(
     options: HealedEntryOptions,
-    metadata: Record<string, unknown>
+    metadata: Record<string, unknown>,
+    preParsedRelationships?: { target_id: number; relation_type: RelationshipType }[]
 ): {
     relationships: { target_id: number; relation_type: RelationshipType }[]
     relatedIds: number[]
@@ -345,11 +304,13 @@ function resolvePayloadRelationships(
         throw new ValidationError('Invalid metadata.relationships: expected an array.')
     }
     const hasCliRels = options.relationships !== undefined || options.relFile !== undefined
-    const relationships = hasCliRels
-        ? parseRelationships(options.relationships, options.relFile)
-        : Array.isArray(rawMetaRels)
-          ? relationshipsFromMetadata(rawMetaRels)
-          : []
+    const relationships =
+        preParsedRelationships ??
+        (hasCliRels
+            ? parseRelationships(options.relationships, options.relFile)
+            : Array.isArray(rawMetaRels)
+              ? relationshipsFromMetadata(rawMetaRels)
+              : [])
 
     let relatedIds = parseRelatedTo(options.relatedTo)
     if (metadata['related_to'] !== undefined && metadata['related_to'] !== null) {
@@ -358,63 +319,12 @@ function resolvePayloadRelationships(
             relatedIds = metaRelatedIds
         }
     }
+    if (relationships.length + relatedIds.length > MAX_ENTRY_RELATIONSHIPS) {
+        throw new ValidationError(
+            `Too many combined relationships and related_to entries (${String(relationships.length + relatedIds.length)}). Maximum allowed is ${String(MAX_ENTRY_RELATIONSHIPS)}.`
+        )
+    }
     return { relationships, relatedIds }
-}
-
-const ANCHOR_PATH_KEYS = [
-    'anchor_path', 'anchorPath', 'path', 'file', 'file_path', 'filepath',
-    'filePath', 'value', 'target', 'uri', 'location',
-] as const
-
-function normalizeEntryAnchor(rawPath: string, rawType?: unknown): { anchor_path: string; anchor_type: string } {
-    const normalizedPath = rawPath.trim().replace(/\\/g, '/')
-    const customType = typeof rawType === 'string' && rawType.trim().length > 0 ? rawType.trim() : undefined
-    return { anchor_path: normalizedPath, anchor_type: customType ?? (normalizedPath.includes('#') ? 'symbol' : 'file') }
-}
-
-function extractAnchorPathFromObject(rec: Record<string, unknown>): string | undefined {
-    for (const k of ANCHOR_PATH_KEYS) {
-        const v = rec[k]
-        if (typeof v === 'string' && v.trim().length > 0) {
-            return v
-        }
-    }
-    return undefined
-}
-
-function parseMetadataAnchors(
-    raw: unknown
-): { anchor_path: string; anchor_type: string }[] | undefined {
-    if (raw === undefined || raw === null) return undefined
-    if (!Array.isArray(raw)) {
-        throw new ValidationError('Invalid metadata.anchors: expected an array of anchor strings or objects.')
-    }
-    if (raw.length === 0) return undefined
-    const parsed: { anchor_path: string; anchor_type: string }[] = []
-    for (const item of raw) {
-        if (typeof item === 'string') {
-            if (item.trim().length === 0) {
-                throw new ValidationError('Invalid metadata.anchors entry: anchor path cannot be blank.')
-            }
-            parsed.push(normalizeEntryAnchor(item))
-            continue
-        }
-        if (typeof item !== 'object' || item === null || Array.isArray(item)) {
-            throw new ValidationError('Invalid metadata.anchors entry: expected string or object.')
-        }
-        const parsedRec = UNKNOWN_RECORD_SCHEMA.safeParse(item)
-        if (!parsedRec.success) {
-            throw new ValidationError('Invalid metadata.anchors entry: malformed anchor object.')
-        }
-        const rec = parsedRec.data
-        const pathRaw = extractAnchorPathFromObject(rec)
-        if (pathRaw === undefined) {
-            throw new ValidationError('Invalid metadata.anchors entry: missing non-empty anchor path.')
-        }
-        const typeRaw = rec['anchor_type'] ?? rec['anchorType'] ?? rec['type']
-        parsed.push(normalizeEntryAnchor(pathRaw, typeRaw))
-    }
-    return parsed.length > 0 ? parsed : undefined
 }
 
 export function buildEntryPayload(
@@ -422,7 +332,8 @@ export function buildEntryPayload(
     metadata: Record<string, unknown>,
     config?: ToolHandlerConfig,
     _content?: string,
-    fallbackWorkspaceId?: string
+    fallbackWorkspaceId?: string,
+    preParsedRelationships?: { target_id: number; relation_type: RelationshipType }[]
 ): EntryPayload {
     const normalizedOptions: HealedEntryOptions = { ...options }
     applyCliEntryFlagAliases(normalizedOptions)
@@ -446,7 +357,11 @@ export function buildEntryPayload(
         normalizedOptions.autoContextFile,
         metadata
     )
-    const { relationships, relatedIds } = resolvePayloadRelationships(normalizedOptions, metadata)
+    const { relationships, relatedIds } = resolvePayloadRelationships(
+        normalizedOptions,
+        metadata,
+        preParsedRelationships
+    )
     const anchors = parseMetadataAnchors(metadata['anchors'])
 
     const autoLink =

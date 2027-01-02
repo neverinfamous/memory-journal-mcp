@@ -1,5 +1,6 @@
 /**
- * Briefing Resource — Barrel
+ * Briefing Resource — Entrypoint & Composition
+ * [INVARIANT] Resolves scope pre-fan-out, suppresses link hints when read-only, and passes dirty paths only when git status is healthy.
  *
  * Composes the sub-modules (GitHub, context, user message) into
  * `briefingResource` and `dynamicBriefingResource` exported for MCP registration.
@@ -20,6 +21,7 @@ import {
     safeDecodeUriSegment,
 } from '../../shared.js'
 import { isFilterEffectivelyReadOnly } from '../../../../filtering/tool-filter.js'
+import { sanitizeScopeConfigForNetwork } from '../../../../utils/workspace-resolver.js'
 import type { BriefingConfig, InternalResourceDef, ResourceContext, ResourceResult } from '../../shared.js'
 import type { buildGitHubSection } from './github-section.js'
 import {
@@ -313,7 +315,7 @@ function buildBriefingSyncSections(
         : undefined
     const insights =
         config.insights !== false && hasBriefingJournalData(journal)
-            ? buildInsightsSection(context, activeWorkspaceId, { includeTopImportance: false })
+            ? buildInsightsSection(context, journal.workspaceId, { includeTopImportance: false })
             : null
     return { journal, team, insights }
 }
@@ -323,7 +325,8 @@ async function buildBriefingData(
     targetRepo?: string,
     options?: { pinSession?: boolean }
 ): Promise<ResourceResult> {
-    const config = { ...DEFAULT_BRIEFING_CONFIG, ...context.briefingConfig }
+    const sanitizedConfig = sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime)
+    const config = { ...DEFAULT_BRIEFING_CONFIG, ...sanitizedConfig }
     const {
         registry,
         hasRegistry,

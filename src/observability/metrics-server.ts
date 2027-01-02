@@ -4,6 +4,7 @@ import { hasScope, SCOPES } from '../auth/scopes.js';
 import { logger } from '../utils/logger.js';
 import { isPlaceholderAuthToken } from '../utils/security-utils.js';
 import { getErrnoCode } from '../utils/type-guards.js';
+import { extractSafeHostHeader } from '../utils/network-safety.js';
 import type { ServerRuntime } from '../utils/maintenance-lock.js';
 import { formatPrometheusMetrics } from './prometheus-formatter.js';
 
@@ -44,39 +45,18 @@ function isWildcardBindHost(host: string): boolean {
     return h === '0.0.0.0' || h === '::' || h === '[::]';
 }
 
-function extractHostWithoutPort(hostHeader: string): string | null {
-    const trimmed = hostHeader.trim().toLowerCase();
-    if (trimmed.length === 0 || /\s/.test(trimmed) || /[@/?#\\]/.test(trimmed)) return null;
-    if (trimmed === '::1') return '::1';
-    try {
-        const parsed = new URL(`http://${trimmed}`);
-        if (
-            parsed.username !== '' ||
-            parsed.password !== '' ||
-            parsed.pathname !== '/' ||
-            parsed.search !== '' ||
-            parsed.hash !== ''
-        ) {
-            return null;
-        }
-        const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-        return host.length > 0 ? host : null;
-    } catch {
-        return null;
-    }
-}
-
 function isLoopbackHostHeader(
     hostHeader: string | string[] | undefined,
     allowMissingHost = true
 ): boolean {
     if (hostHeader === undefined) return allowMissingHost;
     if (Array.isArray(hostHeader)) return false;
-    const hostPart = extractHostWithoutPort(hostHeader);
+    const hostPart = extractSafeHostHeader(hostHeader);
     if (hostPart === null) return false;
     return hostPart === 'localhost' || hostPart === '127.0.0.1' || hostPart === '::1';
 }
 
+// [BOUNDARY] DNS-rebinding guard: loopback binds reject non-loopback Host even with auth; missing Host denied when auth is enabled or non-loopback.
 function isMetricsHostHeaderAllowed(
     hostHeader: string | string[] | undefined,
     boundHost: string,
@@ -87,7 +67,7 @@ function isMetricsHostHeaderAllowed(
     if (isLoopbackHostHeader(hostHeader, allowMissingHost)) return true;
     if (isLoopbackBind || !hasAuthToken) return false;
     if (hostHeader === undefined || Array.isArray(hostHeader)) return false;
-    const parsed = extractHostWithoutPort(hostHeader);
+    const parsed = extractSafeHostHeader(hostHeader);
     if (parsed === null) return false;
     if (isWildcardBindHost(boundHost)) return true;
     const normalizedBound = boundHost.replace(/^\[|\]$/g, '').trim().toLowerCase();
@@ -129,7 +109,7 @@ function resolveMetricsServerConfig(
             ? options.authToken
             : undefined;
     const rawHost = process.env['MJ_METRICS_HOST']?.trim();
-    const host = rawHost !== undefined && rawHost !== '' ? rawHost : '127.0.0.1';
+    const host = rawHost !== undefined && rawHost !== '' ? rawHost.replace(/^\[|\]$/g, '') : '127.0.0.1';
     const isLoopbackBind = isLoopbackBindHost(host);
     if (!isLoopbackBind && authToken === undefined) {
         throw new Error(
@@ -198,14 +178,82 @@ function parseMetricsPathname(rawUrl: string | undefined): string {
     }
 }
 
+const METRICS_RATE_WINDOW_MS = 60_000;
+const METRICS_RATE_MAX_REQUESTS = 120;
+const METRICS_RATE_MAX_KEYS = 1024;
+const METRICS_RATE_SWEEP_INTERVAL_MS = 5_000;
+
+interface MetricsRateLimiterState {
+    buckets: Map<string, { count: number; resetAt: number }>;
+    nextSweepAt: number;
+}
+
+function createMetricsRateLimiter(): MetricsRateLimiterState {
+    return { buckets: new Map(), nextSweepAt: 0 };
+}
+
+function checkMetricsRateLimit(
+    limiter: MetricsRateLimiterState,
+    ip: string
+): { allowed: boolean; retryAfterSec: number } {
+    const now = Date.now();
+    const existing = limiter.buckets.get(ip);
+    if (
+        existing !== undefined &&
+        now < existing.resetAt &&
+        existing.resetAt - now <= METRICS_RATE_WINDOW_MS
+    ) {
+        if (existing.count >= METRICS_RATE_MAX_REQUESTS) {
+            return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - now) / 1000)) };
+        }
+        existing.count++;
+        return { allowed: true, retryAfterSec: 0 };
+    }
+    if (existing !== undefined) {
+        limiter.buckets.delete(ip);
+    }
+    if (limiter.buckets.size >= METRICS_RATE_MAX_KEYS) {
+        if (
+            now >= limiter.nextSweepAt ||
+            limiter.nextSweepAt - now > METRICS_RATE_SWEEP_INTERVAL_MS
+        ) {
+            limiter.nextSweepAt = now + METRICS_RATE_SWEEP_INTERVAL_MS;
+            for (const [k, v] of limiter.buckets) {
+                if (now >= v.resetAt || v.resetAt - now > METRICS_RATE_WINDOW_MS) {
+                    limiter.buckets.delete(k);
+                }
+            }
+        }
+        if (limiter.buckets.size >= METRICS_RATE_MAX_KEYS) {
+            const oldestKey = limiter.buckets.keys().next().value;
+            if (oldestKey !== undefined) limiter.buckets.delete(oldestKey);
+        }
+    }
+    limiter.buckets.set(ip, { count: 1, resetAt: now + METRICS_RATE_WINDOW_MS });
+    return { allowed: true, retryAfterSec: 0 };
+}
+
 function handleMetricsRequest(
     req: http.IncomingMessage,
     res: http.ServerResponse,
     runtime: ServerRuntime,
-    config: ResolvedMetricsServerConfig
+    config: ResolvedMetricsServerConfig,
+    limiter: MetricsRateLimiterState
 ): void {
     const { host, isLoopbackBind, authToken } = config;
     const method = req.method ?? '';
+    const clientIp = req.socket.remoteAddress ?? 'unknown';
+    const rate = checkMetricsRateLimit(limiter, clientIp);
+    if (!rate.allowed) {
+        res.writeHead(429, {
+            'Retry-After': String(rate.retryAfterSec),
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(method === 'HEAD' ? undefined : 'Too Many Requests');
+        return;
+    }
     if (!isMetricsHostHeaderAllowed(req.headers.host, host, isLoopbackBind, authToken !== undefined)) {
         res.writeHead(403, {
             'Content-Type': 'text/plain; charset=utf-8',
@@ -305,6 +353,11 @@ function createMetricsShutdown(
     };
 }
 
+/**
+ * Start the standalone Prometheus `/metrics` HTTP server.
+ * [BOUNDARY] Non-loopback binds require a non-placeholder bearer token; user breakdown requires `audit` scope.
+ * [SIDE-EFFECT] Binds a TCP listener with `server.unref()` and returns an idempotent close callback.
+ */
 export function startMetricsServer(
     runtime: ServerRuntime,
     metricsPort?: number,
@@ -314,8 +367,9 @@ export function startMetricsServer(
     const { port, host } = config;
     const state = { closed: false, listenFailed: false };
 
+    const rateLimiter = createMetricsRateLimiter();
     const server = http.createServer((req, res) => {
-        handleMetricsRequest(req, res, runtime, config);
+        handleMetricsRequest(req, res, runtime, config, rateLimiter);
     });
     server.requestTimeout = 30_000;
     server.keepAliveTimeout = 65_000;

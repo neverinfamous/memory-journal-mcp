@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ProtocolError, ProtocolErrorCode, type McpServer } from '@modelcontextprotocol/server'
 import { validateResourceSubscription } from '../../src/handlers/resources/index.js'
-import { handleSubscribeRequest } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
+import { handleSubscribeRequest, handleUnsubscribeRequest } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
+import { SubscriptionManager } from '../../src/server/subscription-manager.js'
 import { ResourceNotFoundError, PermissionError } from '../../src/types/errors.js'
 import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
@@ -159,5 +160,62 @@ describe('validateResourceSubscription', () => {
         }
         expect(caught).toBeInstanceOf(ProtocolError)
         expect((caught as ProtocolError).code).toBe(ProtocolErrorCode.InvalidRequest)
+    })
+
+    it('rejects leading/trailing whitespace-padded URIs in validate, unsubscribe, and SubscriptionManager', async () => {
+        const configManager = new ConfigManager({
+            rawToolFilter: undefined,
+            toolFilterConfig: null,
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+        })
+        const context = {
+            runtime: mockRuntime,
+            configManager,
+            allowedIoRoots: [],
+            teamDb: null,
+        } as unknown as ServerContext
+        const options = {
+            transport: 'stdio',
+            dbPath: ':memory:',
+        } as ServerOptions
+        const sendResourceUpdated = vi.fn().mockResolvedValue(undefined)
+        const mockServer = { server: { sendResourceUpdated } } as unknown as McpServer
+        const manager = new SubscriptionManager()
+        manager.registerServer('session-1', mockServer)
+
+        for (const paddedUri of [' memory://recent', 'memory://recent ', '  memory://recent  ']) {
+            let validateErr: unknown
+            try {
+                validateResourceSubscription(paddedUri, mockRuntime)
+            } catch (err: unknown) {
+                validateErr = err
+            }
+            expect(validateErr).toBeInstanceOf(ProtocolError)
+            expect((validateErr as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
+
+            let unsubErr: unknown
+            try {
+                handleUnsubscribeRequest(context, options, paddedUri, {})
+            } catch (err: unknown) {
+                unsubErr = err
+            }
+            expect(unsubErr).toBeInstanceOf(ProtocolError)
+            expect((unsubErr as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
+
+            expect(manager.subscribe(paddedUri, 'session-1')).toBe(false)
+        }
+
+        let fragErr: unknown
+        try {
+            handleUnsubscribeRequest(context, options, 'memory://briefing#frag', {})
+        } catch (err: unknown) {
+            fragErr = err
+        }
+        expect(fragErr).toBeInstanceOf(ProtocolError)
+        expect((fragErr as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
+        expect((fragErr as ProtocolError).message).toMatch(/fragments/i)
+
+        await manager.notifyResourceUpdated('memory://recent')
+        expect(sendResourceUpdated).not.toHaveBeenCalled()
     })
 })

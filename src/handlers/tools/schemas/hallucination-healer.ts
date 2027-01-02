@@ -44,7 +44,10 @@ import {
 import { logger } from '../../../utils/logger.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 import { SDK_PREPROCESSED_ARGS } from '../../../server/mcp-server/tool-registration/healed-args-marker.js'
-import { getActiveProjectRegistry } from '../../../codemode/worker/registry-state.js'
+import {
+    getActiveProjectRegistry,
+    hasActiveProjectRegistry,
+} from '../../../codemode/worker/registry-state.js'
 import {
     hasAccomplishedLikeHeader,
     healSessionSummaryContent,
@@ -64,7 +67,11 @@ function healEntryTypeField(obj: Record<string, unknown>): boolean {
     if (!('entry_type' in obj) || typeof obj['entry_type'] !== 'string') return false
     const rawEntryType = obj['entry_type']
     if (ENTRY_TYPE_SET.has(rawEntryType)) return false
-    const etLower = rawEntryType.toLowerCase()
+    const etLower = rawEntryType.trim().toLowerCase()
+    if (ENTRY_TYPE_SET.has(etLower)) {
+        obj['entry_type'] = etLower
+        return true
+    }
     const mapped = mapKnownEntryTypeAlias(etLower)
     if (mapped !== undefined) {
         obj['entry_type'] = mapped.entryType
@@ -118,8 +125,8 @@ function healTagsAndEntryType(obj: Record<string, unknown>): boolean {
 function healWorkspaceAndProjectContext(obj: Record<string, unknown>): boolean {
     const normalized = normalizeProjectFields(obj)
 
-    // Only infer workspace/project from environment/cwd for entry creation payloads;
-    // exclude ID-based mutations/reads and search queries from automatic CWD/keyword injection.
+    // Only infer workspace/project from MCP_WORKSPACE_ID and registered lookups (no CWD or keyword injection)
+    // for entry creation payloads; exclude ID-based mutations/reads and search queries.
     const isSearchOrIdTarget =
         'entry_id' in obj ||
         'entryId' in obj ||
@@ -144,12 +151,28 @@ function healNestedContainersAndEntryIds(obj: Record<string, unknown>): boolean 
 
     const rawNestedEntry = obj['entry']
     if (isRecord(rawNestedEntry)) {
-        const nested = rawNestedEntry
-        Reflect.deleteProperty(obj, 'entry')
-        for (const [k, v] of Object.entries(nested)) {
-            if (obj[k] === undefined && v !== undefined) obj[k] = v
+        const nestedEntries = Object.entries(rawNestedEntry)
+        let hasConflict = false
+        for (const [k, v] of nestedEntries) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+                hasConflict = true
+                break
+            }
+            if (v === undefined) continue
+            if (obj[k] !== undefined && !Object.is(obj[k], v)) {
+                hasConflict = true
+                break
+            }
         }
-        modified = true
+        if (!hasConflict) {
+            for (const [k, v] of nestedEntries) {
+                if (v !== undefined && obj[k] === undefined) {
+                    obj[k] = v
+                }
+            }
+            Reflect.deleteProperty(obj, 'entry')
+            modified = true
+        }
     }
 
     if (unpackFilterContainers(obj)) modified = true
@@ -246,6 +269,7 @@ function remapAgentKeyAliases(obj: Record<string, unknown>): boolean {
             goodKey in obj &&
             obj[goodKey] !== undefined &&
             obj[badKey] !== undefined &&
+            // [INVARIANT] Preserve conflicting alias keys so downstream .strict() Zod validation fails closed.
             !aliasValuesEquivalent(obj[goodKey], obj[badKey])
         ) {
             continue
@@ -258,6 +282,7 @@ function remapAgentKeyAliases(obj: Record<string, unknown>): boolean {
 }
 
 const NO_AGENT_REGISTRY = Symbol('no-agent-registry')
+const UNBOUND_AGENT_REGISTRY = Symbol('unbound-agent-registry')
 const UNMODIFIED_AGENT_HEAL_CACHE = new WeakMap<object, unknown>()
 
 /** Shared preprocessor to heal common LLM hallucinations in payloads before Zod validation. */
@@ -266,11 +291,21 @@ export function healAgentHallucinations(val: unknown): unknown {
     if (!isRecord(val)) return val
     if (SDK_PREPROCESSED_ARGS.has(val)) return val
 
-    const rawReg = getActiveProjectRegistry()
-    const regKey = rawReg ?? NO_AGENT_REGISTRY
-    if (UNMODIFIED_AGENT_HEAL_CACHE.get(val) === regKey) return val
-    if (isCanonicalDirectAgentRecord(val, rawReg !== undefined)) {
-        UNMODIFIED_AGENT_HEAL_CACHE.set(val, regKey)
+    const isBound = hasActiveProjectRegistry()
+    const rawReg = isBound ? getActiveProjectRegistry() : undefined
+    const regKey = isBound ? (rawReg ?? NO_AGENT_REGISTRY) : UNBOUND_AGENT_REGISTRY
+    const envWorkspace = process.env['MCP_WORKSPACE_ID']
+    if (
+        (val['workspace_id'] !== undefined || envWorkspace === undefined) &&
+        UNMODIFIED_AGENT_HEAL_CACHE.get(val) === regKey
+    ) {
+        return val
+    }
+    // [INVARIANT] Unbound registry state (`!isBound`) fails closed by passing `hasRegistry = true` (requiring `project_number` alongside `workspace_id`) so callers never skip `loadProjectRegistryFromConfig()`, and stays keyed on `UNBOUND_AGENT_REGISTRY` distinct from `NO_AGENT_REGISTRY` in `UNMODIFIED_AGENT_HEAL_CACHE`.
+    if (isCanonicalDirectAgentRecord(val, rawReg !== undefined || !isBound)) {
+        if (val['workspace_id'] !== undefined || envWorkspace === undefined) {
+            UNMODIFIED_AGENT_HEAL_CACHE.set(val, regKey)
+        }
         return val
     }
 
@@ -297,7 +332,8 @@ export function healAgentHallucinations(val: unknown): unknown {
             if (!(key in obj)) continue
             if (
                 key === 'entry' &&
-                (typeof obj[key] === 'number' ||
+                (isRecord(obj[key]) ||
+                    typeof obj[key] === 'number' ||
                     (obj['entry_id'] !== undefined &&
                         typeof obj[key] === 'string' &&
                         /^\d+$/.test(obj[key].trim())))
@@ -317,6 +353,7 @@ export function healAgentHallucinations(val: unknown): unknown {
         }
     }
 
+    // [INVARIANT] Stage order matters: anchors/metadata/tags/entry_type healing precede synthesizeFallbackAnchorContent and healSessionSummaryPayload; healWorkspaceAndProjectContext runs last.
     if (healTitleAndAutoContext(obj)) modified = true
     if (healRelationshipFields(obj)) modified = true
     if (healAnchorsField(obj)) modified = true

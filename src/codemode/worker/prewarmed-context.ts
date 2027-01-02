@@ -1,6 +1,6 @@
 /**
  * Off-critical-path 1-slot pre-warming for single-use hardened VM contexts.
- * Worker-thread safe (imports `node:vm` only).
+ * Worker-thread safe (imports `node:vm` and `./prototype-hardening.js`, which uses `node:path`).
  *
  * [INVARIANT] Every execution still receives a brand-new single-use `vm.Context`
  * hardened by `freezeInnerVmContext`; pre-warming only shifts `vm.createContext()`
@@ -40,7 +40,7 @@ export function takePrewarmedContext(): PrewarmedVmContext {
 
 /**
  * Schedule off-critical-path creation of the next single-use hardened context
- * via `hostSetImmediate` when the 1-slot cache is empty and hardening succeeded.
+ * via `scheduleImmediate` when the 1-slot cache is empty and hardening succeeded.
  */
 export function schedulePrewarmContext(
     scheduleImmediate: (cb: () => void) => unknown,

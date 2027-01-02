@@ -235,6 +235,22 @@ export function captureChunksPrefixAndDrop(
   retainBoundaryTailFromChunks(state, boundaryLen);
 }
 
+export const MAX_BINARY_BOUNDARY_BYTES = 4096;
+
+// [INVARIANT]: Wait until bufferedLen >= truncateAtBytes + boundaryLen so any boundary starting at <= truncateAtBytes is complete before truncation triggers.
+export function shouldTruncateBinaryTail(
+  bufferedLen: number,
+  boundaryLen: number,
+  truncateAtBytes?: number,
+): boolean {
+  if (truncateAtBytes === undefined) return false;
+  const threshold = truncateAtBytes + boundaryLen;
+  if (!Number.isSafeInteger(threshold)) {
+    throw new Error(`Invalid binary truncation threshold: ${String(threshold)}`);
+  }
+  return bufferedLen >= threshold;
+}
+
 export function drainBinaryChunks(
   state: BinaryStreamState,
   boundary: Buffer,
@@ -242,7 +258,9 @@ export function drainBinaryChunks(
   truncateAtBytes?: number,
 ): Buffer[] {
   assertValidStreamLimits(maxBufferLimit, truncateAtBytes);
-  if (boundary.length === 0) throw new Error('boundary must not be empty');
+  if (boundary.length === 0 || boundary.length > MAX_BINARY_BOUNDARY_BYTES) {
+    throw new Error(`boundary length must be between 1 and ${MAX_BINARY_BOUNDARY_BYTES} bytes`);
+  }
   const emitted: Buffer[] = [];
   const pendingBuffer =
     state.chunks.length === 1 && state.chunks[0] !== undefined
@@ -281,11 +299,11 @@ export function drainBinaryChunks(
   }
 
   const remainingLen = pendingBuffer.length - cursor;
-  if (truncateAtBytes !== undefined && remainingLen > 0 && remainingLen >= truncateAtBytes) {
+  if (truncateAtBytes !== undefined && shouldTruncateBinaryTail(remainingLen, boundary.length, truncateAtBytes)) {
     capturePrefixAndDrop(state, pendingBuffer, cursor, boundary.length, truncateAtBytes);
     return emitted;
   }
-  if (remainingLen >= maxBufferLimit) {
+  if (remainingLen >= maxBufferLimit && (truncateAtBytes === undefined || truncateAtBytes > maxBufferLimit)) {
     console.warn(`Warning: Git binary buffer exceeded ${Math.round(maxBufferLimit / 1024 / 1024)}MB. Dropping buffer to prevent memory exhaustion.`);
     state.droppingMassiveRecord = true;
     retainBoundaryTail(state, pendingBuffer.subarray(cursor), boundary.length);

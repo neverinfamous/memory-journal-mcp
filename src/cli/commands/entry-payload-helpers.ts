@@ -3,13 +3,22 @@ import type { EntryType, SignificanceType } from '../../types/index.js'
 import { ENTRY_TYPES, SIGNIFICANCE_TYPES } from '../../types/entities.js'
 import { ValidationError } from '../../types/errors.js'
 import { normalizeSignificanceValue } from '../../handlers/tools/schemas/constants-and-primitives.js'
-import { createEntryOptionsSchema } from '../schemas.js'
+import type { createEntryOptionsSchema } from '../schemas.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
+import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { readBoundedCliInputFile } from './cli-input-reader.js'
 import {
+    applyCliEntryFlagAliases,
+    assertNoInvalidCliValidationOption,
+    extractHealedEntryOptions,
+    extractLooseCliOptions,
+    type HealedEntryOptions,
+} from './entry-option-aliases.js'
+import {
     CLI_MAX_CONTENT_LENGTH,
     UNKNOWN_RECORD_SCHEMA,
+    assertNoForbiddenProtoKeys,
     entryTypeSchema,
     firstNonBlankString,
     normalizeValidationStatus,
@@ -20,7 +29,11 @@ import {
 } from './entry-payload-parsers.js'
 
 export {
+    applyCliEntryFlagAliases,
+    assertNoInvalidCliValidationOption,
     CLI_MAX_CONTENT_LENGTH,
+    extractHealedEntryOptions,
+    extractLooseCliOptions,
     UNKNOWN_RECORD_SCHEMA,
     entryTypeSchema,
     firstNonBlankString,
@@ -29,146 +42,58 @@ export {
     relationTypeSchema,
     relationshipsFromMetadata,
     validateCliEntryContent,
+    type HealedEntryOptions,
 }
 
 const TAG_SPLIT_RE = /[,\s]+/
 const PROJECT_PREFIX_RE = /^p/i
 const PREFIXED_POSITIVE_INT_RE = /^p?[1-9]\d*$/i
+const MAX_AUTO_CONTEXT_LENGTH = 100_000
+const MAX_ENTRY_TAGS = 100
+const MAX_ENTRY_TAG_LENGTH = 100
+const MAX_SESSION_ID_LENGTH = 255
 
-export type HealedEntryOptions = z.infer<typeof createEntryOptionsSchema> & {
-    tag?: string | undefined
-    contentFile?: string | undefined
-    body?: string | undefined
+function serializeValidatedAutoContextObject(value: unknown, sourceLabel: string): string {
+    if (!isRecord(value)) {
+        throw new ValidationError(`${sourceLabel} must be a JSON object.`)
+    }
+    assertNoForbiddenProtoKeys(value, sourceLabel)
+    let serialized: string | undefined
+    try {
+        serialized = JSON.stringify(value)
+    } catch {
+        throw new ValidationError(`Invalid JSON-serializable value in ${sourceLabel}.`)
+    }
+    if (serialized === undefined) {
+        throw new ValidationError(`Invalid JSON-serializable value in ${sourceLabel}.`)
+    }
+    return serialized
 }
 
-export function extractLooseCliOptions<T extends z.ZodRawShape>(
-    schema: z.ZodObject<T>,
-    raw: unknown
-): z.infer<ReturnType<z.ZodObject<T>['loose']>> {
-    const looseSchema = schema.loose()
-    if (!isRecord(raw)) {
-        return looseSchema.parse({})
+function validateAutoContextJson(raw: string, sourceLabel: string): void {
+    let parsed: unknown
+    try {
+        parsed = JSON.parse(raw)
+    } catch {
+        throw new ValidationError(`Invalid JSON syntax in ${sourceLabel}.`)
     }
-    const parsed = looseSchema.safeParse(raw)
-    if (parsed.success) {
-        return parsed.data
+    if (!isRecord(parsed)) {
+        throw new ValidationError(`${sourceLabel} must be a JSON object.`)
     }
-    for (const issue of parsed.error.issues) {
-        const key = issue.path[0]
-        if (key === 'validationStatus' || key === 'validation_status' || key === 'validation') {
-            normalizeValidationStatus(raw[key])
-        }
-    }
-    const issueMessages = parsed.error.issues
-        .map((issue) => `${issue.path.map(String).join('.')}: ${issue.message}`)
-        .join('; ')
-    throw new ValidationError(`Invalid CLI entry options: ${issueMessages}`)
+    assertNoForbiddenProtoKeys(parsed, sourceLabel)
 }
 
-/** Reject unrecognized CLI validation flags stripped during loose option extraction. */
-export function assertNoInvalidCliValidationOption(
+function normalizeMetadataAutoContext(
     raw: unknown,
-    extracted: Record<string, unknown>
-): void {
-    if (!isRecord(raw)) return
-    for (const k of ['validationStatus', 'validation_status', 'validation'] as const) {
-        const rawVal = raw[k]
-        if (rawVal !== undefined && rawVal !== null && rawVal !== '' && extracted[k] === undefined) {
-            normalizeValidationStatus(rawVal)
+    sourceLabel: string
+): { serialized: string; needsJsonParse: boolean } {
+    if (typeof raw === 'string') {
+        if (raw.trim() === '') {
+            throw new ValidationError(`${sourceLabel} cannot be blank.`)
         }
+        return { serialized: raw, needsJsonParse: true }
     }
-}
-
-export function extractHealedEntryOptions(raw: unknown): HealedEntryOptions {
-    const out: HealedEntryOptions = { ...extractLooseCliOptions(createEntryOptionsSchema, raw) }
-    if (isRecord(raw)) {
-        if (typeof raw['tag'] === 'string') out.tag = raw['tag']
-        if (typeof raw['contentFile'] === 'string') out.contentFile = raw['contentFile']
-        if (typeof raw['body'] === 'string') out.body = raw['body']
-        assertNoInvalidCliValidationOption(raw, out)
-    }
-    return out
-}
-
-/** Normalize CLI flag aliases (--tag, --content-file, --body, --validation, --significance, --workspace, --summary, --description) and positional content. */
-export function applyCliEntryFlagAliases(
-    options: HealedEntryOptions,
-    restArgs: unknown[] = []
-): void {
-    if (
-        options.workspace_id !== undefined &&
-        options.workspaceId === undefined &&
-        options.workspace_id.trim() !== ''
-    ) {
-        options.workspaceId = options.workspace_id
-    }
-    if (
-        options.workspace !== undefined &&
-        options.workspaceId === undefined &&
-        options.workspace.trim() !== ''
-    ) {
-        options.workspaceId = options.workspace
-    }
-    if (options.tag !== undefined && options.tags === undefined) options.tags = options.tag
-    if (options.contentFile !== undefined && options.file === undefined) {
-        options.file = options.contentFile
-    }
-    if (options.body !== undefined && options.content === undefined) options.content = options.body
-    if (options.validation !== undefined && options.validationStatus === undefined) {
-        options.validationStatus = options.validation
-    }
-    if (options.validation_status !== undefined && options.validationStatus === undefined) {
-        options.validationStatus = options.validation_status
-    }
-    if (options.significance !== undefined && options.significanceType === undefined) {
-        options.significanceType = options.significance
-    }
-    if (options.significance_type !== undefined && options.significanceType === undefined) {
-        options.significanceType = options.significance_type
-    }
-    if (options.trust !== undefined && options.trustScore === undefined) {
-        options.trustScore = options.trust
-    }
-    if (options.impact !== undefined && options.impactScore === undefined) {
-        options.impactScore = options.impact
-    }
-    if (options.session !== undefined && options.sessionId === undefined) {
-        options.sessionId = options.session
-    }
-    if (options.rel !== undefined && options.relationships === undefined) {
-        options.relationships = options.rel
-    }
-
-    if (options.content === undefined && options.file === undefined && restArgs.length > 0) {
-        const rawParts: unknown[] = []
-        for (const arg of restArgs) {
-            if (Array.isArray(arg)) {
-                for (const item of arg) rawParts.push(item)
-            } else {
-                rawParts.push(arg)
-            }
-        }
-        const positionalParts = rawParts.filter(
-            (arg): arg is string => typeof arg === 'string' && arg.trim() !== ''
-        )
-        if (positionalParts.length > 0) {
-            options.content = positionalParts.join(' ')
-        }
-    }
-    if (
-        options.description !== undefined &&
-        options.content === undefined &&
-        options.file === undefined
-    ) {
-        options.content = options.description
-    }
-    if (options.summary !== undefined && options.title === undefined) {
-        options.title = options.summary
-    }
-}
-
-function stringifyMetadataValue(value: unknown): string {
-    return typeof value === 'string' ? value : JSON.stringify(value)
+    return { serialized: serializeValidatedAutoContextObject(raw, sourceLabel), needsJsonParse: false }
 }
 
 /** Auto-context from CLI option, --auto-context-file, or metadata (auto_context / autoContext). */
@@ -177,28 +102,65 @@ export function resolveAutoContext(
     autoContextFile: string | undefined,
     metadata: Record<string, unknown>
 ): string | undefined {
+    if (autoContext !== undefined && autoContextFile !== undefined) {
+        throw new ValidationError(
+            'Conflicting CLI options: cannot specify both --auto-context and --auto-context-file.'
+        )
+    }
     let autoContextStr = autoContext
+    let sourceLabel = '--auto-context'
+    let needsJsonParse = autoContextStr !== undefined
+    if (autoContext?.trim() === '') {
+        throw new ValidationError('--auto-context cannot be blank.')
+    }
     if (autoContextFile !== undefined) {
+        sourceLabel = '--auto-context-file'
+        needsJsonParse = true
         try {
             autoContextStr = readBoundedCliInputFile(autoContextFile, '--auto-context-file')
         } catch (e) {
+            if (e instanceof ValidationError) throw e
             throw new Error(
                 `Failed to read --auto-context-file: ${e instanceof Error ? e.message : String(e)}`,
                 { cause: e }
             )
         }
-    } else if (
-        autoContextStr === undefined &&
-        metadata['auto_context'] !== undefined &&
-        metadata['auto_context'] !== null
-    ) {
-        autoContextStr = stringifyMetadataValue(metadata['auto_context'])
-    } else if (
-        autoContextStr === undefined &&
-        metadata['autoContext'] !== undefined &&
-        metadata['autoContext'] !== null
-    ) {
-        autoContextStr = stringifyMetadataValue(metadata['autoContext'])
+        if (autoContextStr.trim() === '') {
+            throw new ValidationError('--auto-context-file cannot be blank.')
+        }
+    } else if (autoContextStr === undefined) {
+        const hasSnake = metadata['auto_context'] !== undefined && metadata['auto_context'] !== null
+        const hasCamel = metadata['autoContext'] !== undefined && metadata['autoContext'] !== null
+        if (hasSnake && hasCamel) {
+            const snake = normalizeMetadataAutoContext(metadata['auto_context'], 'metadata.auto_context')
+            const camel = normalizeMetadataAutoContext(metadata['autoContext'], 'metadata.autoContext')
+            if (snake.serialized !== camel.serialized) {
+                throw new ValidationError(
+                    'Conflicting metadata keys: auto_context and autoContext have different values.'
+                )
+            }
+            autoContextStr = snake.serialized
+            sourceLabel = 'metadata.auto_context'
+            needsJsonParse = snake.needsJsonParse
+        } else if (hasSnake) {
+            const res = normalizeMetadataAutoContext(metadata['auto_context'], 'metadata.auto_context')
+            autoContextStr = res.serialized
+            sourceLabel = 'metadata.auto_context'
+            needsJsonParse = res.needsJsonParse
+        } else if (hasCamel) {
+            const res = normalizeMetadataAutoContext(metadata['autoContext'], 'metadata.autoContext')
+            autoContextStr = res.serialized
+            sourceLabel = 'metadata.autoContext'
+            needsJsonParse = res.needsJsonParse
+        }
+    }
+    if (autoContextStr !== undefined && autoContextStr.length > MAX_AUTO_CONTEXT_LENGTH) {
+        throw new ValidationError(
+            `auto_context exceeds maximum length of ${String(MAX_AUTO_CONTEXT_LENGTH)} characters.`
+        )
+    }
+    if (autoContextStr !== undefined && needsJsonParse) {
+        validateAutoContextJson(autoContextStr, sourceLabel)
     }
     return autoContextStr
 }
@@ -224,16 +186,33 @@ export function resolveEntryTypeAndTags(
         entryType = parsed.data
     }
 
-    const tagsStr = options.tags
+    const tagsStr = options.tags ?? options.tag
     let tags: string[] | undefined
     if (tagsStr !== undefined) {
-        tags = tagsStr
-            .split(TAG_SPLIT_RE)
-            .map((t) => t.trim())
-            .filter(Boolean)
+        tags = []
+        for (const rawTag of tagsStr.split(TAG_SPLIT_RE)) {
+            const trimmed = rawTag.trim()
+            if (trimmed.length === 0) continue
+            if (tags.length >= MAX_ENTRY_TAGS) {
+                throw new ValidationError(
+                    `Too many tags (exceeds maximum allowed of ${String(MAX_ENTRY_TAGS)}).`
+                )
+            }
+            if (trimmed.length > MAX_ENTRY_TAG_LENGTH) {
+                throw new ValidationError(
+                    `Tag exceeds maximum length of ${String(MAX_ENTRY_TAG_LENGTH)} characters.`
+                )
+            }
+            tags.push(trimmed)
+        }
     } else if (metadata['tags'] !== undefined && metadata['tags'] !== null) {
         if (!Array.isArray(metadata['tags'])) {
             throw new ValidationError('Invalid metadata.tags: expected an array of non-empty strings.')
+        }
+        if (metadata['tags'].length > MAX_ENTRY_TAGS) {
+            throw new ValidationError(
+                `Too many tags (${String(metadata['tags'].length)}). Maximum allowed is ${String(MAX_ENTRY_TAGS)}.`
+            )
         }
         tags = metadata['tags'].map((t, idx) => {
             if (typeof t !== 'string' || t.trim().length === 0) {
@@ -241,7 +220,13 @@ export function resolveEntryTypeAndTags(
                     `Invalid metadata.tags[${String(idx)}]: expected a non-empty string.`
                 )
             }
-            return t.trim()
+            const trimmed = t.trim()
+            if (trimmed.length > MAX_ENTRY_TAG_LENGTH) {
+                throw new ValidationError(
+                    `Tag exceeds maximum length of ${String(MAX_ENTRY_TAG_LENGTH)} characters.`
+                )
+            }
+            return trimmed
         })
     }
     return { entryType, tags }
@@ -264,12 +249,17 @@ function parseStrictPositiveProjectNumber(raw: unknown): number | undefined {
 }
 
 function firstDefinedProjectRaw(...values: readonly unknown[]): unknown {
+    let firstBlank: unknown
     for (const val of values) {
         if (val === undefined || val === null) continue
-        if (typeof val === 'string' && val.trim().length === 0) continue
+        // [INTENT] Skip blank alias strings when a non-blank sibling alias exists; preserve lone blank to fail closed.
+        if (typeof val === 'string' && val.trim().length === 0) {
+            if (firstBlank === undefined) firstBlank = val
+            continue
+        }
         return val
     }
-    return undefined
+    return firstBlank
 }
 
 export function resolveExplicitProjectAndWorkspace(
@@ -289,22 +279,39 @@ export function resolveExplicitProjectAndWorkspace(
     const optsRec = UNKNOWN_RECORD_SCHEMA.parse(options)
     const cliWsCandidates = [optsRec['workspaceId'], optsRec['workspace_id'], optsRec['workspace']]
     for (const candidate of cliWsCandidates) {
-        if (typeof candidate === 'string' && candidate.trim() === '') {
+        if (typeof candidate !== 'string') continue
+        const trimmed = candidate.trim()
+        if (trimmed === '') {
             throw new ValidationError('Workspace cannot be blank.')
+        }
+        if (trimmed === '*') {
+            throw new ValidationError(
+                "Workspace '*' cannot be used for entry writes. Pass a concrete workspace.",
+                { workspaceId: '*' }
+            )
+        }
+        if (isForbiddenProjectKey(candidate)) {
+            throw new ValidationError('Invalid workspace identifier.')
+        }
+    }
+    const metaWsCandidates = [metadata['workspace_id'], metadata['workspaceId'], metadata['workspace']]
+    for (const candidate of metaWsCandidates) {
+        if (typeof candidate !== 'string') continue
+        const trimmed = candidate.trim()
+        if (trimmed === '*') {
+            throw new ValidationError(
+                "Workspace '*' cannot be used for entry writes. Pass a concrete workspace.",
+                { workspaceId: '*' }
+            )
+        }
+        if (trimmed !== '' && isForbiddenProjectKey(candidate)) {
+            throw new ValidationError('Invalid workspace identifier.')
         }
     }
     const explicitWorkspaceId = firstNonBlankString(
         ...cliWsCandidates,
-        metadata['workspace_id'],
-        metadata['workspaceId'],
-        metadata['workspace']
+        ...metaWsCandidates
     )
-    if (explicitWorkspaceId === '*') {
-        throw new ValidationError(
-            "Workspace '*' cannot be used for entry writes. Pass a concrete workspace.",
-            { workspaceId: '*' }
-        )
-    }
     return { explicitProjectNum, explicitWorkspaceId }
 }
 
@@ -337,13 +344,13 @@ function resolveSignificanceType(
     return matched
 }
 
-const CANONICAL_SCORE_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/
+const CANONICAL_SCORE_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/
 
 function parseStrictUnitScore(raw: unknown, label: string): number | undefined {
     if (raw === undefined || raw === null) return undefined
     let parsed: number
     if (typeof raw === 'number') {
-        parsed = raw
+        parsed = Object.is(raw, -0) ? 0 : raw
     } else if (typeof raw === 'string') {
         const trimmed = raw.trim()
         parsed = CANONICAL_SCORE_RE.test(trimmed) ? Number(trimmed) : Number.NaN
@@ -376,6 +383,7 @@ export function resolveScoresAndValidation(
         options.trustScore ??
         options.trust_score ??
         options.confidence ??
+        options.trust ??
         metadata['trust'] ??
         metadata['trustScore'] ??
         metadata['trust_score'] ??
@@ -385,6 +393,7 @@ export function resolveScoresAndValidation(
     const impactRaw =
         options.impactScore ??
         options.impact_score ??
+        options.impact ??
         metadata['impact'] ??
         metadata['impactScore'] ??
         metadata['impact_score']
@@ -399,7 +408,7 @@ export function resolveScoresAndValidation(
         metadata['validation']
     const validationStatus = normalizeValidationStatus(valStatusRaw)
 
-    for (const cliSession of [options.sessionId, options.session_id]) {
+    for (const cliSession of [options.sessionId, options.session_id, options.session]) {
         if (typeof cliSession === 'string' && cliSession.trim() === '') {
             throw new ValidationError('Session ID cannot be blank.')
         }
@@ -407,9 +416,15 @@ export function resolveScoresAndValidation(
     const sessionId = firstNonBlankString(
         options.sessionId,
         options.session_id,
+        options.session,
         metadata['session_id'],
         metadata['sessionId']
     )
+    if (sessionId !== undefined && sessionId.length > MAX_SESSION_ID_LENGTH) {
+        throw new ValidationError(
+            `Session ID exceeds maximum length of ${String(MAX_SESSION_ID_LENGTH)} characters.`
+        )
+    }
 
     return {
         trustScore,

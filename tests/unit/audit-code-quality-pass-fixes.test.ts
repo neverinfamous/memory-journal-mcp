@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { createFastGitRepo } from '../helpers/git-test-repo.js'
 import { describe, expect, it, vi } from 'vitest'
 import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
 import { WorkerSandboxPool } from '../../src/codemode/worker-sandbox-pool.js'
@@ -124,18 +124,11 @@ describe('Code-quality audit pass regression tests', () => {
         const dbPath = path.join(tmpDir, 'journal.db')
         const configPath = path.join(tmpDir, 'memory-journal.config.json')
         const unregisteredCwd = path.join(tmpDir, 'unregistered')
-        fs.mkdirSync(unregisteredCwd, { recursive: true })
-        execFileSync('git', ['init'], { cwd: unregisteredCwd, windowsHide: true })
-        execFileSync('git', ['config', 'user.name', 'Test'], { cwd: unregisteredCwd, windowsHide: true })
-        execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: unregisteredCwd, windowsHide: true })
-        fs.writeFileSync(path.join(unregisteredCwd, 'README.md'), '# Test\n', 'utf-8')
-        execFileSync('git', ['add', 'README.md'], { cwd: unregisteredCwd, windowsHide: true })
-        execFileSync('git', ['commit', '-m', 'init'], { cwd: unregisteredCwd, windowsHide: true })
-        const headSha = execFileSync('git', ['rev-parse', 'HEAD'], {
-            cwd: unregisteredCwd,
-            encoding: 'utf-8',
-            windowsHide: true,
-        }).trim()
+        const [headSha = ''] = createFastGitRepo(
+            unregisteredCwd,
+            [{ message: 'init', files: { 'README.md': '# Test\n' } }],
+            { checkout: false }
+        )
 
         const db = new DatabaseAdapter(dbPath)
         await db.initialize()

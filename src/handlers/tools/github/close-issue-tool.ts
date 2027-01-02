@@ -6,6 +6,7 @@ import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { logger } from '../../../utils/logger.js'
 import { OPEN_WORLD_WRITE } from '../../../utils/annotations.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { getRequestContext } from '../../../utils/request-context.js'
@@ -84,6 +85,7 @@ interface ResolvedCloseIssueRepo {
     github: NonNullable<ToolContext['github']>
 }
 
+// [SIDE-EFFECT] Asymmetric two-phase outbox compensation: deletes the entry on thrown error (logging and suppressing rollback failures so the original closeIssue error propagates, which may leave a `[PENDING]` orphan), or retains it stamped `[FAILED]` on falsy return.
 async function dispatchCloseIssueOnGitHub(
     db: ToolContext['db'],
     resolved: ResolvedCloseIssueRepo,
@@ -102,10 +104,17 @@ async function dispatchCloseIssueOnGitHub(
             comment
         )
     } catch (err) {
-        db.deleteEntry(entryId, false, workspaceId)
+        try {
+            db.deleteEntry(entryId, false, workspaceId)
+        } catch (cleanupErr) {
+            logger.warning(
+                `Failed to roll back outbox entry ${String(entryId)} after closeIssue error: ${cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)}`,
+                { module: 'CloseGitHubIssue' }
+            )
+        }
         throw err
     }
-    if (!result) {
+    if (result === null || result === undefined) {
         db.updateEntry(entryId, {
             content:
                 entryContent +
@@ -256,7 +265,7 @@ const CloseGitHubIssueSchemaMcp = z.object({
     resolution_notes: z.string().optional().describe('Notes about how the issue was resolved'),
     comment: z.string().optional().describe('Comment to add to the issue before closing'),
     move_to_done: z.boolean().optional().default(false).describe('Move the associated Kanban item to "Done" column'),
-    project_number: relaxedNumber().optional().describe('GitHub Project number (required if move_to_done is true, or uses DEFAULT_PROJECT_NUMBER)'),
+    project_number: relaxedNumber().optional().describe('GitHub Project number (required if move_to_done is true unless registered for the repository in projectRegistry)'),
     workspace_id: z.string().optional().describe('Workspace identifier (defaults to current project)'),
     owner: z.string().optional().describe('Repository owner - LEAVE EMPTY to auto-detect'),
     repo: z.string().optional().describe('Repository name - LEAVE EMPTY to auto-detect'),

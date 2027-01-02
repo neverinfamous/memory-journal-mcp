@@ -29,6 +29,7 @@ export class PathTraversalError extends SecurityError {
 
 /**
  * Reject encoded separators/dots/nulls and `..` segments, returning the decoded directory path.
+ * [INVARIANT] `skipRawDotCheck = true` skips raw `..` checks when `decodedDir === dirPath` and requires callers to have already run `hasUnsafeRawPathSegments(dirPath, true)`.
  * @throws PathTraversalError on any traversal indicator
  */
 export function decodeSafeDirPath(dirPath: string, skipRawDotCheck = false): string {
@@ -97,7 +98,7 @@ function resolveRealTargetPath(targetInput: string): string {
 
     if (!existingRealPath) {
         try {
-            existingRealPath = fs.realpathSync.native(currentDir) // root resolution
+            existingRealPath = fs.realpathSync.native(currentDir)
         } catch {
             existingRealPath = currentDir
         }
@@ -110,17 +111,17 @@ function resolveRealTargetPath(targetInput: string): string {
 
 const ALLOWED_ROOTS_CACHE_TTL_MS = 2_000
 const ALLOWED_ROOTS_CACHE_MAX = 128
-const allowedRootsCache = new Map<string, { expiresAt: number; roots: string[] }>()
+const allowedRootsCache = new Map<string, { expiresAt: number; roots: readonly string[] }>()
 
 export function buildAllowedRootsCacheKey(rawRoots: readonly string[]): string {
     const hasRelative = rawRoots.some((r) => !selectPathModule(r).isAbsolute(r))
     return hasRelative ? `${process.cwd()}\0${rawRoots.join('\0')}` : rawRoots.join('\0')
 }
 
-export function getCachedAllowedRoots(cacheKey: string, now = Date.now()): string[] | undefined {
+export function getCachedAllowedRoots(cacheKey: string, now = Date.now()): readonly string[] | undefined {
     const cached = allowedRootsCache.get(cacheKey)
     if (cached === undefined) return undefined
-    if (cached.expiresAt > now) {
+    if (cached.expiresAt > now && cached.expiresAt - now <= ALLOWED_ROOTS_CACHE_TTL_MS) {
         allowedRootsCache.delete(cacheKey)
         allowedRootsCache.set(cacheKey, cached)
         return cached.roots
@@ -133,7 +134,7 @@ export function setCachedAllowedRoots(cacheKey: string, roots: string[], now = D
     allowedRootsCache.delete(cacheKey)
     if (allowedRootsCache.size >= ALLOWED_ROOTS_CACHE_MAX) {
         for (const [k, v] of allowedRootsCache) {
-            if (v.expiresAt <= now) allowedRootsCache.delete(k)
+            if (v.expiresAt <= now || v.expiresAt - now > ALLOWED_ROOTS_CACHE_TTL_MS) allowedRootsCache.delete(k)
         }
         while (allowedRootsCache.size >= ALLOWED_ROOTS_CACHE_MAX) {
             const oldestKey = allowedRootsCache.keys().next().value
@@ -141,11 +142,14 @@ export function setCachedAllowedRoots(cacheKey: string, roots: string[], now = D
             allowedRootsCache.delete(oldestKey)
         }
     }
-    allowedRootsCache.set(cacheKey, { expiresAt: now + ALLOWED_ROOTS_CACHE_TTL_MS, roots })
+    allowedRootsCache.set(cacheKey, {
+        expiresAt: now + ALLOWED_ROOTS_CACHE_TTL_MS,
+        roots: Object.freeze([...roots]),
+    })
 }
 
 /** Resolve configured IO roots to real paths (cached 2s per rawRoots tuple; fails closed if empty or unresolvable). */
-function resolveAllowedRoots(rawRoots: string[]): string[] {
+function resolveAllowedRoots(rawRoots: string[]): readonly string[] {
     if (rawRoots.length === 0) {
         throw new PathTraversalError(
             'No allowed input/output roots configured for sandbox boundary. Please configure ALLOWED_IO_ROOTS env variable or pass --allowed-io-roots with absolute paths (e.g. C:\\my\\path) to enable filesystem operations.'
@@ -158,6 +162,7 @@ function resolveAllowedRoots(rawRoots: string[]): string[] {
 
     const allowedRoots: string[] = []
     for (const root of rawRoots) {
+        if (root.trim() === '') continue
         const pathMod = selectPathModule(root)
         const normalizedRoot = pathMod === path.win32 ? root.replace(/\//g, '\\') : root
         const resolvedRoot = pathMod.resolve(normalizedRoot)
@@ -182,28 +187,35 @@ function resolveAllowedRoots(rawRoots: string[]): string[] {
 
 export const WIN_DRIVE_PATH_RE = /^[a-zA-Z]:[\\/]/
 
-function pathIsInsideRoot(root: string, targetPath: string): boolean {
-    const winSyntax = WIN_DRIVE_PATH_RE.test(root) || WIN_DRIVE_PATH_RE.test(targetPath)
-    const pathMod = winSyntax ? path.win32 : path
-    const caseFold = winSyntax || process.platform === 'win32'
-    const rawRoot = winSyntax ? root.replace(/\//g, '\\') : root
-    const rawTarget = winSyntax ? targetPath.replace(/\//g, '\\') : targetPath
-    const normalizedRoot = caseFold ? pathMod.resolve(rawRoot).toLowerCase() : pathMod.resolve(rawRoot)
-    const normalizedTarget = caseFold ? pathMod.resolve(rawTarget).toLowerCase() : pathMod.resolve(rawTarget)
-    const rel = pathMod.relative(normalizedRoot, normalizedTarget)
-    return rel !== '..' && !rel.startsWith(`..${pathMod.sep}`) && !pathMod.isAbsolute(rel)
+function isNormalizedPathInsideRoot(normalizedRoot: string, normalizedTarget: string, sep: string): boolean {
+    if (normalizedTarget === normalizedRoot) return true
+    if (!normalizedTarget.startsWith(normalizedRoot)) return false
+    return normalizedRoot.endsWith(sep) || normalizedTarget.charCodeAt(normalizedRoot.length) === sep.charCodeAt(0)
 }
 
 /** Returns true when `targetPath` resolves structurally inside at least one root in `allowedRoots`. */
-export function isWithinAllowedRoots(targetPath: string, allowedRoots: string[]): boolean {
-    return allowedRoots.some((root) => pathIsInsideRoot(root, targetPath))
+export function isWithinAllowedRoots(targetPath: string, allowedRoots: readonly string[]): boolean {
+    const targetIsWin = WIN_DRIVE_PATH_RE.test(targetPath)
+    let winTarget: string | undefined
+    let posixTarget: string | undefined
+    for (const root of allowedRoots) {
+        const winSyntax = targetIsWin || WIN_DRIVE_PATH_RE.test(root)
+        const pathMod = winSyntax ? path.win32 : path
+        const caseFold = winSyntax || process.platform === 'win32'
+        const normalizedTarget = winSyntax
+            ? (winTarget ??= path.win32.resolve(targetPath).toLowerCase())
+            : (posixTarget ??= caseFold ? pathMod.resolve(targetPath).toLowerCase() : pathMod.resolve(targetPath))
+        const normalizedRoot = caseFold ? pathMod.resolve(root).toLowerCase() : pathMod.resolve(root)
+        if (isNormalizedPathInsideRoot(normalizedRoot, normalizedTarget, pathMod.sep)) return true
+    }
+    return false
 }
 
 const WIN_RESERVED_DEVICE_BASE_RE =
-    /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])$/i
+    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])$/i
 
 export const WIN_RESERVED_DEVICE_RE =
-    /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])\s*(?:\..*)?$/i
+    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])\s*(?:\..*)?$/i
 
 export function isWinReservedDeviceName(segment: string): boolean {
     const dotIdx = segment.indexOf('.')
@@ -229,9 +241,13 @@ function trimTrailingSlashes(value: string): string {
     return end === value.length ? value : value.slice(0, end)
 }
 export const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
+const WIN_DRIVE_PREFIX_RE = /^[A-Za-z]:(?=[\\/])/
 
 export function hasUnsafeAdsColon(dirPath: string): boolean {
-    return WIN_DRIVE_RELATIVE_RE.test(dirPath.trimStart()) || dirPath.replace(/^[A-Za-z]:(?=[\\/])/, '').includes(':')
+    const colonIdx = dirPath.indexOf(':')
+    if (colonIdx === -1) return false
+    if (WIN_DRIVE_RELATIVE_RE.test(dirPath.trimStart())) return true
+    return dirPath.replace(WIN_DRIVE_PREFIX_RE, '').includes(':')
 }
 
 export function hasTrailingDotOrSpaceSegment(targetPath: string): boolean {
@@ -276,7 +292,7 @@ export function stripWinTrailingDotsAndSpaces(targetPath: string): string {
 
 /**
  * Returns true if any non-drive path segment matches a Win32 reserved device name
- * (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, including trailing dots/spaces).
+ * (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0`–`COM9`/`¹²³`, `LPT0`–`LPT9`/`¹²³`, incl. trailing dots/spaces).
  */
 export function hasWinReservedDeviceSegment(targetPath: string): boolean {
     const segments = targetPath.split(/[\\/]/)
@@ -467,7 +483,6 @@ export function assertSafeFilePath(filePath: string, providedRoots: string[]): v
         throw new PathTraversalError(filePath)
     }
     const pathMod: typeof path = WIN_DRIVE_PATH_RE.test(filePath) ? path.win32 : path
-    // First ensure the logical directory path is within boundaries
     const rawDir = pathMod.dirname(filePath)
     assertSafeDirectoryPath(rawDir, providedRoots)
 

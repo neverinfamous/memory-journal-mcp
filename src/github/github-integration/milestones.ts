@@ -3,6 +3,7 @@ import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import type { GitHubClient } from './client.js'
 import type { GitHubMilestone } from '../../types/index.js'
 import {
+    clampPositiveLimit,
     extractCachedLimitedSlice,
     isCachedGitHubMilestoneOrNull,
     isCachedGitHubMilestones,
@@ -51,8 +52,9 @@ export class MilestonesManager {
         if (!this.client.octokit) {
             throw new Error('GitHub API not available')
         }
+        if (Number.isFinite(limit) && limit <= 0) return []
 
-        const cappedLimit = Math.min(Math.max(1, limit), 100)
+        const cappedLimit = clampPositiveLimit(limit, 20, 100)
         const cacheKey = `milestones:${owner}:${repo}:${state}`
         const cached = extractCachedLimitedSlice(
             this.client.getCached(cacheKey),
@@ -117,6 +119,7 @@ export class MilestonesManager {
             return milestone
         } catch (error) {
             if (error instanceof Error && 'status' in error && error.status === 404) {
+                // [SIDE-EFFECT] Negative-caches 404 responses as null for CACHE_TTL_MS.
                 this.client.setCache(cacheKey, null)
                 return null
             }
@@ -137,7 +140,7 @@ export class MilestonesManager {
         title: string,
         description?: string,
         dueOn?: string
-    ): Promise<GitHubMilestone | null> {
+    ): Promise<GitHubMilestone> {
         if (!this.client.octokit) {
             logger.error('Cannot create milestone: GitHub API not available', {
                 module: 'GitHub',

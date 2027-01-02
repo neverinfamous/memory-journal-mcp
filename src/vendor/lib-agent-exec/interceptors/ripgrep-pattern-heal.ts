@@ -1,5 +1,6 @@
 // @ts-nocheck
-import { convertToWindowsPath, extractLeadingShortFlags, inspectCombinedShortFlag } from '../command-utils.js';
+import { convertToWindowsPath, extractLeadingShortFlags, hasSearchFixedStringsFlag, inspectCombinedShortFlag } from '../command-utils.js';
+import { hasContentSearchFlag, stripConflictingRipgrepFilesFlag } from './ripgrep-files-flag.js';
 import {
   KNOWN_RG_LONG_FLAGS,
   RG_VALUE_FLAG_SET,
@@ -8,11 +9,13 @@ import {
   unquoteRgArg,
 } from './ripgrep-hyphen-heal.js';
 import { type ExecutionContext } from './types.js';
-import { KNOWN_POSIX_ROOT_DIRS_REGEX, formatFragmentedSearchPatternError, hasBackslashRegexEscape, hasFragmentedBackslashPatternParts, hasUnambiguousRegexMeta, hasUnmistakableStructuredPathPrefix, hasUriOrNonDriveColon, isGlobPathArg, isLikelyDirectoryArg, isObviousDirectoryArg, isSecondExistingTargetOnly, statPathKindOnDisk } from './search-path-utils.js';
+import { KNOWN_POSIX_ROOT_DIRS_REGEX, formatFragmentedSearchPatternError, hasBackslashRegexEscape, hasFragmentedBackslashPatternParts, hasUnambiguousRegexMeta, hasUnmistakableStructuredPathPrefix, hasUriOrNonDriveColon, isGlobPathArg, isLikelyDirectoryArg, isObviousDirectoryArg, isSecondExistingTargetOnly, joinRecombinedSearchPatternParts, statPathKindOnDisk } from './search-path-utils.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+import { exitBlockedInterceptor } from './utils.js';
 
 export { KNOWN_RG_LONG_FLAGS };
 
-const RG_META_FLAGS = new Set(['-h', '--help', '-V', '--version', '--type-list', '--pcre2-version', '--files']);
+const RG_HELP_OR_VERSION_FLAGS = new Set(['-h', '--help', '-V', '--version', '--type-list', '--pcre2-version']);
 const RG_SHORT_KV_RE = /^-[a-zA-Z0-9]+=/;
 const RG_SHORT_FLAG_RE = /^-[a-zA-Z0-9]+$/;
 const RG_LONG_FLAG_RE = /^--[a-zA-Z0-9-]+(?:=|$)/;
@@ -26,7 +29,8 @@ const WS_CHAR_RE = /\s/;
 const STRIP_STRUCTURED_META_RE = /[+[\]]/g;
 
 function isRgSeparateValueFlag(arg: string): boolean {
-  return inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET).takesSeparateValue;
+  const info = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET);
+  return info.takesSeparateValue && (arg.startsWith('--') || RG_SHORT_FLAG_RE.test(info.shortPrefix));
 }
 
 export interface RipgrepSearchFlags {
@@ -39,22 +43,6 @@ export interface RipgrepSearchFlags {
   hasHyphenCandidate: boolean;
   positionalArgs: string[];
   patternIdx: number;
-}
-
-function scanPreDoubleDashFlags(args: readonly string[]): { hasPatternFlag: boolean; hasFiles: boolean; hasGlob: boolean } {
-  let hasPatternFlag = false, hasFiles = false, hasGlob = false;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined || arg === '--') break;
-    if (arg === '--files') hasFiles = true;
-    const shortInfo = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET);
-    if (arg === '-g' || arg === '--glob' || arg === '--iglob' || arg.startsWith('-g=') || arg.startsWith('--glob=') || arg.startsWith('--iglob=') || shortInfo.tailChar === 'g') hasGlob = true;
-    if (arg === '-e' || (arg.startsWith('-e') && !arg.startsWith('--')) || arg === '--regexp' || arg.startsWith('--regexp=') || arg === '-f' || (arg.startsWith('-f') && !arg.startsWith('--')) || arg === '--file' || arg.startsWith('--file=') || shortInfo.tailChar === 'e' || shortInfo.tailChar === 'f') {
-      hasPatternFlag = true;
-    }
-    if (shortInfo.takesSeparateValue) i++;
-  }
-  return { hasPatternFlag, hasFiles, hasGlob };
 }
 
 function resolveCtxCwd(ctx: ExecutionContext): string | undefined {
@@ -71,20 +59,23 @@ export function readRipgrepSearchFlags(ctx: ExecutionContext): RipgrepSearchFlag
     if (arg === undefined) continue;
     if (!seenDoubleDash && arg === '--') { seenDoubleDash = true; continue; }
     if (!seenDoubleDash && arg.startsWith('-')) {
-      if (RG_META_FLAGS.has(arg)) hasHelpOrVersion = true;
+      if (RG_HELP_OR_VERSION_FLAGS.has(arg)) hasHelpOrVersion = true;
       if (arg === '--files') hasFiles = true;
       const shortInfo = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET);
-      if (arg === '-g' || arg === '--glob' || arg === '--iglob' || arg.startsWith('-g=') || arg.startsWith('--glob=') || arg.startsWith('--iglob=') || shortInfo.tailChar === 'g') hasGlob = true;
+      const validShortCluster = !arg.startsWith('--') && RG_SHORT_FLAG_RE.test(shortInfo.shortPrefix);
+      const shortTailChar = validShortCluster ? shortInfo.tailChar : undefined;
+      const shortTakesSeparateValue = shortInfo.takesSeparateValue && (arg.startsWith('--') || validShortCluster);
+      if (arg === '-g' || arg === '--glob' || arg === '--iglob' || arg.startsWith('-g=') || arg.startsWith('--glob=') || arg.startsWith('--iglob=') || shortTailChar === 'g') hasGlob = true;
       const isSeparateE = arg === '-e' || arg === '--regexp';
       const isFileFlag = arg === '-f' || (arg.startsWith('-f') && !arg.startsWith('--')) || arg === '--file' || arg.startsWith('--file=');
-      if (isSeparateE || (arg.startsWith('-e') && !arg.startsWith('--')) || arg.startsWith('--regexp=') || isFileFlag || shortInfo.tailChar === 'e' || shortInfo.tailChar === 'f') {
+      if (isSeparateE || (arg.startsWith('-e') && !arg.startsWith('--')) || arg.startsWith('--regexp=') || isFileFlag || shortTailChar === 'e' || shortTailChar === 'f') {
         hasPatternFlag = true;
-        if (isFileFlag || shortInfo.tailChar === 'f') sawFileFlag = true;
+        if (isFileFlag || shortTailChar === 'f') sawFileFlag = true;
       }
       if (!hasNonStandardDashArg && !(arg.startsWith('--') ? RG_LONG_FLAG_RE.test(arg) : RG_SHORT_FLAG_RE.test(arg))) hasNonStandardDashArg = true;
-      if (!hasHyphenCandidate && !shortInfo.takesSeparateValue && isRgHyphenCandidateFlag(arg)) hasHyphenCandidate = true;
-      if (shortInfo.takesSeparateValue) {
-        if ((isSeparateE || (shortInfo.tailChar === 'e' && !isFileFlag)) && firstEValIdx === -1 && i + 1 < args.length) firstEValIdx = i + 1;
+      if (!hasHyphenCandidate && !shortTakesSeparateValue && isRgHyphenCandidateFlag(arg)) hasHyphenCandidate = true;
+      if (shortTakesSeparateValue) {
+        if ((isSeparateE || (shortTailChar === 'e' && !isFileFlag)) && firstEValIdx === -1 && i + 1 < args.length) firstEValIdx = i + 1;
         i++;
       }
       continue;
@@ -112,6 +103,7 @@ function isConfirmedDirForFiles(arg: string, cwd?: string, kindCache?: Map<strin
   if (isAnchoredDirectoryArg(arg)) return true;
   const cachedKind = statPathKindOnDisk(arg, cwd, kindCache);
   if (cachedKind !== 'none') return cachedKind === 'dir';
+  // [INVARIANT]: When cwd itself is absent on disk, unanchored likely-dir args fall through as confirmed rather than failing closed.
   return statPathKindOnDisk('.', cwd, kindCache) === 'none';
 }
 
@@ -124,7 +116,7 @@ function isRipgrepPathLikeWithCache(arg: string, cwd: string | undefined, kindCa
         || (arg.charCodeAt(0) === 46 && REL_DOT_SLASH_RE.test(arg));
       if ((isExplicitRelOrDrive || !hasBackslashRegexEscape(arg, cwd, kindCache)) && (
         arg === '.' || arg === '..'
-        || arg.startsWith('./') || arg.startsWith('../')
+        || arg.startsWith('./') || arg.startsWith('../') || arg.startsWith('.\\') || arg.startsWith('..\\')
         || arg.endsWith('/') || arg.endsWith('\\')
         || WIN_DRIVE_COLON_RE.test(arg)
         || arg.startsWith('/mnt/')
@@ -193,7 +185,7 @@ function swapRipgrepReversedArgs(
   ctx.args[idx0] = secondVal;
   ctx.args[idx1] = tmp;
   syncCommandArgs(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in 'rg' (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in 'rg' (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)${ANSI_RESET}`);
   return [second, first];
 }
 
@@ -201,12 +193,12 @@ function injectRipgrepFilesForGlobs(
   ctx: ExecutionContext, hasStdin: boolean, hasPatternFlag: boolean, hasFiles: boolean, hasGlob: boolean,
   positionalArgs: string[], getCache: () => Map<string, 'dir' | 'file' | 'none'>,
 ): string[] {
-  if (hasStdin || hasPatternFlag || hasFiles || !hasGlob) return positionalArgs;
+  if (hasStdin || hasPatternFlag || hasFiles || !hasGlob || hasContentSearchFlag(ctx.args)) return positionalArgs;
   if (positionalArgs.length === 0) {
     ctx.args.unshift('--files');
     ctx.args.push('.');
     syncCommandArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected 'rg' with glob flag but no search pattern. Auto-injecting '--files' and '.' to search filenames... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected 'rg' with glob flag but no search pattern. Auto-injecting '--files' and '.' to search filenames... (Frictionless Recovery)${ANSI_RESET}`);
     return ['.'];
   }
   const cwd = resolveCtxCwd(ctx);
@@ -215,13 +207,13 @@ function injectRipgrepFilesForGlobs(
   if (positionalArgs.length === 1 && onlyConfirmedDirs) {
     ctx.args.unshift('--files');
     syncCommandArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected 'rg' with glob flag and target path but no search pattern. Auto-injecting '--files' to search filenames... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected 'rg' with glob flag and target path but no search pattern. Auto-injecting '--files' to search filenames... (Frictionless Recovery)${ANSI_RESET}`);
     return positionalArgs;
   }
   if (positionalArgs.length >= 2 && onlyConfirmedDirs) {
     ctx.args.unshift('--files');
     syncCommandArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected 'rg' with glob flag and directory targets but no search pattern. Auto-injecting '--files' to search filenames... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected 'rg' with glob flag and directory targets but no search pattern. Auto-injecting '--files' to search filenames... (Frictionless Recovery)${ANSI_RESET}`);
   }
   return positionalArgs;
 }
@@ -240,8 +232,10 @@ function recombineRipgrepPositionalPattern(
     if (intermediate !== undefined && isRipgrepPathLikeWithCache(intermediate, cwd, kindCache)) return;
   }
   const patternParts = positionalArgs.slice(0, -1);
-  const candidateIdxs = collectRgPositionalIndices(ctx.args).indices.slice(0, patternParts.length);
+  const { indices, doubleDashIdx } = collectRgPositionalIndices(ctx.args);
+  const candidateIdxs = indices.slice(0, patternParts.length);
   if (candidateIdxs.length !== patternParts.length) return;
+  if (doubleDashIdx !== -1 && (candidateIdxs[0] ?? -1) < doubleDashIdx && (candidateIdxs[candidateIdxs.length - 1] ?? -1) > doubleDashIdx) return;
   recombineIndexedPattern(ctx, candidateIdxs, patternParts);
 }
 
@@ -253,23 +247,25 @@ function collectNonFlagIndices(args: readonly string[]): number[] {
     if (arg === '--') break;
     if (isRgSeparateValueFlag(arg)) { i++; continue; }
     const shortPrefix = arg.startsWith('-') && !arg.startsWith('--') ? extractLeadingShortFlags('rg', arg) : arg;
-    if (RG_SHORT_KV_RE.test(arg) || shortPrefix.length < arg.length || RG_SHORT_FLAG_RE.test(arg) || (arg.startsWith('--') && RG_LONG_FLAG_RE.test(arg))) continue;
+    const isShortWithAttached = arg.startsWith('-') && !arg.startsWith('--') && shortPrefix.length < arg.length && RG_SHORT_FLAG_RE.test(shortPrefix);
+    if (RG_SHORT_KV_RE.test(arg) || isShortWithAttached || RG_SHORT_FLAG_RE.test(arg) || (arg.startsWith('--') && RG_LONG_FLAG_RE.test(arg))) continue;
     nonFlagIndices.push(i);
   }
   return nonFlagIndices;
 }
 
+// [SIDE-EFFECT]: Mutates ctx.args/ctx.payload.args and exits (exitBlockedInterceptor(1)) on fragmented backslash pattern parts.
 function recombineIndexedPattern(ctx: ExecutionContext, candidateIdxs: readonly number[], patternParts: readonly string[]): void {
   if (hasFragmentedBackslashPatternParts(patternParts)) {
     console.error(formatFragmentedSearchPatternError('rg'));
-    process.exit(1);
+    exitBlockedInterceptor(1);
   }
-  const combinedPattern = patternParts.join(' ');
+  const combinedPattern = hasSearchFixedStringsFlag('rg', ctx.args) ? patternParts.join(' ') : joinRecombinedSearchPatternParts(patternParts);
   const firstIdx = candidateIdxs[0];
   const removeSet = new Set(candidateIdxs.slice(1));
   ctx.args = ctx.args.map((arg, idx) => (idx === firstIdx ? combinedPattern : arg)).filter((_arg, idx) => !removeSet.has(idx));
   syncCommandArgs(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected unquoted multi-word search pattern in 'rg'. Recombining into a single pattern... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected unquoted multi-word search pattern in 'rg'. Recombining into a single pattern... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 function recombineRipgrepNonFlagPattern(
@@ -355,9 +351,9 @@ function promoteMixedPositionalPatternBeforeE(
     }
     if (arg.length === 0 || arg === '~' || arg.startsWith('~/')) continue;
     if (process.platform === 'win32' && arg.startsWith('/') && !WIN_MNT_CWD_RE.test(arg)) continue;
-    if (!isRipgrepPathLikeWithCache(arg, hostCwd, cache)) {
-      (promoteIndices ??= new Set<number>()).add(i);
-    }
+    const hasSep = arg === '.' || arg === '..' || arg.includes('/') || arg.includes('\\') || WIN_DRIVE_COLON_RE.test(arg);
+    if ((hasSep || statPathKindOnDisk(arg, hostCwd, cache) !== 'none') && isRipgrepPathLikeWithCache(arg, hostCwd, cache)) continue;
+    (promoteIndices ??= new Set<number>()).add(i);
   }
   if (promoteIndices === undefined) return false;
   const nextArgs: string[] = [];
@@ -369,7 +365,7 @@ function promoteMixedPositionalPatternBeforeE(
   }
   ctx.args = nextArgs;
   syncCommandArgs(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected positional search pattern before '-e'/'--regexp' in 'rg'. Prefixing with '-e' so it is not treated as a file path... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected positional search pattern before '-e'/'--regexp' in 'rg'. Prefixing with '-e' so it is not treated as a file path... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }
 
@@ -378,41 +374,54 @@ export interface RipgrepPatternShapeState {
   flags?: RipgrepSearchFlags;
 }
 
+// [INTENT]: Ordered multi-pass rewrite pipeline; returns `hasHelpOrVersion || hasFiles` to suppress downstream pattern-mode and `--no-messages` rewrites, and returns early if `promoteMixedPositionalPatternBeforeE` mutates.
 export function healRipgrepPatternShape(
   ctx: ExecutionContext, hasStdin: boolean, flags: RipgrepSearchFlags,
   kindCacheOrGetter?: Map<string, 'dir' | 'file' | 'none'> | (() => Map<string, 'dir' | 'file' | 'none'>),
   state?: RipgrepPatternShapeState,
 ): boolean {
+  if (flags.hasHelpOrVersion) return true;
   let localCache: Map<string, 'dir' | 'file' | 'none'> | undefined = typeof kindCacheOrGetter === 'function' ? undefined : kindCacheOrGetter;
   const getCache = (): Map<string, 'dir' | 'file' | 'none'> => (localCache ??= typeof kindCacheOrGetter === 'function' ? kindCacheOrGetter() : new Map<string, 'dir' | 'file' | 'none'>());
-  if (promoteMixedPositionalPatternBeforeE(ctx, flags, getCache)) {
+  let activeFlags = flags;
+  const strippedFiles = stripConflictingRipgrepFilesFlag(ctx, {
+    hasPatternFlag: activeFlags.hasPatternFlag,
+    hasFiles: activeFlags.hasFiles,
+    positionalArgs: activeFlags.positionalArgs,
+    rawCwd: resolveCtxCwd(ctx),
+    getCache,
+    isPathLike: isRipgrepPathLikeWithCache,
+    syncArgs: () => syncCommandArgs(ctx),
+  });
+  if (strippedFiles) activeFlags = readRipgrepSearchFlags(ctx);
+  if (promoteMixedPositionalPatternBeforeE(ctx, activeFlags, getCache)) {
     if (state !== undefined) {
       state.mutated = true;
       state.flags = readRipgrepSearchFlags(ctx);
     }
-    return flags.hasHelpOrVersion || flags.hasFiles;
+    return activeFlags.hasHelpOrVersion || activeFlags.hasFiles;
   }
-  const swapped = !hasStdin && !flags.hasPatternFlag && !flags.hasFiles && flags.positionalArgs.length === 2
-    ? swapRipgrepReversedArgs(ctx, hasStdin, flags.hasPatternFlag, flags.hasFiles, flags.positionalArgs, getCache)
-    : flags.positionalArgs;
-  let mutated = swapped !== flags.positionalArgs;
+  const swapped = !hasStdin && !activeFlags.hasPatternFlag && !activeFlags.hasFiles && activeFlags.positionalArgs.length === 2
+    ? swapRipgrepReversedArgs(ctx, hasStdin, activeFlags.hasPatternFlag, activeFlags.hasFiles, activeFlags.positionalArgs, getCache)
+    : activeFlags.positionalArgs;
+  let mutated = strippedFiles || swapped !== activeFlags.positionalArgs;
   const preGlobLen = ctx.args.length;
-  const positionalArgs = !hasStdin && !flags.hasPatternFlag && !flags.hasFiles && flags.hasGlob
-    ? injectRipgrepFilesForGlobs(ctx, hasStdin, flags.hasPatternFlag, flags.hasFiles, flags.hasGlob, swapped, getCache)
+  const positionalArgs = !hasStdin && !activeFlags.hasPatternFlag && !activeFlags.hasFiles && activeFlags.hasGlob
+    ? injectRipgrepFilesForGlobs(ctx, hasStdin, activeFlags.hasPatternFlag, activeFlags.hasFiles, activeFlags.hasGlob, swapped, getCache)
     : swapped;
   if (ctx.args.length !== preGlobLen) mutated = true;
-  const hasFiles = flags.hasFiles || (ctx.args.length !== preGlobLen && scanPreDoubleDashFlags(ctx.args).hasFiles);
+  const hasFiles = activeFlags.hasFiles || (ctx.args.length !== preGlobLen && ctx.args[0] === '--files');
   const preRecombineLen = ctx.args.length;
-  if (!flags.hasPatternFlag && !hasFiles && positionalArgs.length > 2) recombineRipgrepPositionalPattern(ctx, flags.hasPatternFlag, hasFiles, positionalArgs, getCache);
-  const mayHaveNonStandardDash = !mutated ? flags.hasNonStandardDashArg : ctx.args.some(a => a.startsWith('-') && !RG_SHORT_FLAG_RE.test(a) && !(a.startsWith('--') && RG_LONG_FLAG_RE.test(a)));
-  const needNonFlagPass = mayHaveNonStandardDash || (positionalArgs.length > 2 && flags.hasDoubleDash);
-  if (ctx.args.length === preRecombineLen && !flags.hasPatternFlag && !hasFiles && ctx.args.length >= 3 && needNonFlagPass) {
-    recombineRipgrepNonFlagPattern(ctx, flags.hasPatternFlag, hasFiles, getCache);
-  }
+  const ddNow = ctx.args.indexOf('--'); const preDdLimit = ddNow === -1 ? ctx.args.length : ddNow;
+  const mayHaveNonStandardDash = !mutated ? activeFlags.hasNonStandardDashArg : ctx.args.slice(0, preDdLimit).some(a => a.startsWith('-') && !RG_SHORT_FLAG_RE.test(a) && !(a.startsWith('--') && RG_LONG_FLAG_RE.test(a)));
+  const canRecombine = !activeFlags.hasPatternFlag && !hasFiles;
+  if (mayHaveNonStandardDash && canRecombine && ctx.args.length >= 3) recombineRipgrepNonFlagPattern(ctx, activeFlags.hasPatternFlag, hasFiles, getCache);
+  if (ctx.args.length === preRecombineLen && canRecombine && positionalArgs.length > 2) recombineRipgrepPositionalPattern(ctx, activeFlags.hasPatternFlag, hasFiles, positionalArgs, getCache);
+  if (ctx.args.length === preRecombineLen && !mayHaveNonStandardDash && canRecombine && ctx.args.length >= 3 && positionalArgs.length > 2 && activeFlags.hasDoubleDash) recombineRipgrepNonFlagPattern(ctx, activeFlags.hasPatternFlag, hasFiles, getCache);
   if (ctx.args.length !== preRecombineLen) mutated = true;
-  const hasHelpOrVersion = flags.hasHelpOrVersion || hasFiles;
+  const hasHelpOrVersion = activeFlags.hasHelpOrVersion || hasFiles;
   const preHyphenLen = ctx.args.length;
-  const postShapeFlags = mutated ? readRipgrepSearchFlags(ctx) : flags;
+  const postShapeFlags = mutated ? readRipgrepSearchFlags(ctx) : activeFlags;
   let cachedCwd: ReturnType<typeof resolveCtxCwd>;
   let resolvedCwdOnce = false;
   const getCtxCwd = (): ReturnType<typeof resolveCtxCwd> => {
@@ -421,7 +430,7 @@ export function healRipgrepPatternShape(
   };
   healRipgrepHyphenPatterns(
     ctx,
-    flags.hasPatternFlag,
+    activeFlags.hasPatternFlag,
     hasHelpOrVersion,
     postShapeFlags.hasDoubleDash,
     postShapeFlags.hasHyphenCandidate,

@@ -7,6 +7,7 @@ import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { PACKAGE_VERSION } from '../package-version.js'
 import { createPreparedStatementShim } from './node-shims.js'
 import { createSchemaShim } from './namespace-shims.js'
+import { FORBIDDEN_PROXY_KEYS, SAFE_FN_PROPS } from '../proxy-namespaces.js'
 import { IMMUTABLE_PROXY_TRAPS, isCallable } from './result-proxy-aliases.js'
 
 function getGroupProp(target: Record<string, unknown>, group: string, prop: string): unknown {
@@ -69,8 +70,8 @@ export function createAdaptersShim(prop: string): object {
         ...IMMUTABLE_PROXY_TRAPS,
         apply: () => returnAdapters(),
         get(t, p): unknown {
-            if (typeof p === 'symbol' || p === 'then') return undefined
-            if (p in t) return Reflect.get(t, p) as unknown
+            if (typeof p === 'symbol' || p === 'then' || FORBIDDEN_PROXY_KEYS.has(p)) return undefined
+            if (Object.hasOwn(t, p) || SAFE_FN_PROPS.has(p)) return Reflect.get(t, p) as unknown
             return returnAdapters
         },
     })
@@ -149,7 +150,7 @@ export function createDbDomainProxy(
         {
             ...IMMUTABLE_PROXY_TRAPS,
             get(_t, dbProp): unknown {
-                if (typeof dbProp === 'symbol' || dbProp === 'then') return undefined
+                if (typeof dbProp === 'symbol' || dbProp === 'then' || FORBIDDEN_PROXY_KEYS.has(dbProp)) return undefined
                 if (dbProp === 'schema') return createSchemaShim(shimMj)
                 if (dbProp === 'help' || dbProp === 'describe') {
                     const helpFn = target['help']
@@ -161,6 +162,8 @@ export function createDbDomainProxy(
                     return () => ({
                         success: false,
                         code: 'VALIDATION_ERROR',
+                        category: 'validation',
+                        recoverable: false,
                         error: `${dbProp} is not executed in the sandbox`,
                     })
                 }
@@ -225,7 +228,7 @@ export function createSystemDatabaseDomainProxy(
     return new Proxy(dbShim, {
         ...IMMUTABLE_PROXY_TRAPS,
         get(t, p): unknown {
-            if (typeof p === 'symbol' || p === 'then') return undefined
+            if (typeof p === 'symbol' || p === 'then' || FORBIDDEN_PROXY_KEYS.has(p)) return undefined
             if (typeof p === 'string' && Object.hasOwn(t, p)) return t[p]
             return (..._args: unknown[]) =>
                 Promise.resolve({

@@ -72,7 +72,8 @@ async function assertConsistentGitScopeAsync(
     registry: ToolHandlerConfig['projectRegistry'],
     pNum: number | undefined,
     trimmedRawTarget: string | undefined,
-    target: string | undefined
+    target: string | undefined,
+    networkTransport = false
 ): Promise<void> {
     if (
         !registry ||
@@ -96,7 +97,7 @@ async function assertConsistentGitScopeAsync(
         )
     }
     if (target === undefined || target === '') return
-    const matchedKey = await findMatchedRegistryKeyAsync(registry, target)
+    const matchedKey = await findMatchedRegistryKeyAsync(registry, target, false, networkTransport)
     if (matchedKey !== undefined) {
         const registeredProj = registry[matchedKey]?.project_number
         if (registeredProj !== undefined && registeredProj !== pNum) {
@@ -124,6 +125,7 @@ async function assertSafeGitTargetDirectoryAsync(
         await assertSafeDirectoryPathAsync(target, allowedRoots)
         return await pathExistsAsync(target)
     } catch (err: unknown) {
+        // [INVARIANT] Let bare unregistered workspace names (e.g. 'test-ws') fall through to ValidationError when server cwd is outside allowedRoots, while path-like traversals, encodings, ADS colons, and Windows device names still fail closed.
         if (
             !isPathLikeGitTarget(target) &&
             err instanceof PathTraversalError &&
@@ -158,11 +160,12 @@ async function validateExplicitGitCwdAsync(
         throw new Error(`Git working directory does not exist: ${cwdPath}`)
     }
     if (registry && (pNum !== undefined || target !== undefined)) {
-        const cwdMatch = await findMatchedRegistryKeyAsync(registry, cwdPath, true)
+        const netTransport = isEffectiveNetworkTransport(config?.runtime)
+        const cwdMatch = await findMatchedRegistryKeyAsync(registry, cwdPath, true, netTransport)
         if (cwdMatch === undefined) {
             const targetReg =
                 target !== undefined
-                    ? await findMatchedRegistryKeyAsync(registry, target)
+                    ? await findMatchedRegistryKeyAsync(registry, target, false, netTransport)
                     : undefined
             if (targetReg !== undefined) {
                 throw new ValidationError(
@@ -196,7 +199,8 @@ async function validateExplicitGitCwdAsync(
             }
         }
         if (target !== undefined && cwdMatch !== undefined) {
-            const targetMatch = (await findMatchedRegistryKeyAsync(registry, target)) ?? target
+            const targetMatch =
+                (await findMatchedRegistryKeyAsync(registry, target, false, netTransport)) ?? target
             if (targetMatch.toLowerCase() !== cwdMatch.toLowerCase()) {
                 throw new ValidationError(
                     `cwd '${cwdPath}' (workspace '${cwdMatch}') does not match target workspace '${target}'.`
@@ -405,7 +409,13 @@ export async function resolveGitWorkingDirAsync(
             ? undefined
             : trimmedRawTarget
     const pNum = parseGitProjectNumber(input.project_number)
-    await assertConsistentGitScopeAsync(registry, pNum, trimmedRawTarget, target)
+    await assertConsistentGitScopeAsync(
+        registry,
+        pNum,
+        trimmedRawTarget,
+        target,
+        isEffectiveNetworkTransport(config?.runtime)
+    )
     if (input.cwd !== undefined) {
         return validateExplicitGitCwdAsync(input.cwd, target, pNum, registry, config)
     }

@@ -10,6 +10,7 @@ import type { ToolHandlerConfig } from '../../types/index.js'
 import type { ServerContext } from '../../server/mcp-server/types.js'
 import { ConfigResolver } from '../../utils/config-resolver.js'
 import { findCanonicalRegistryKey } from '../../utils/workspace-resolver.js'
+import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from '../../utils/write-scope.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { dumpConfigAndExit } from '../dump-config.js'
@@ -27,6 +28,7 @@ interface PreparedExecConfig {
     explicitDefaultProject: boolean
 }
 
+// [SIDE-EFFECT] Mutates `serverOptions.defaultWorkspaceId` and clears `serverOptions.defaultProjectNumber` in place when `--workspace` switches away from the configured default workspace.
 function validateExecScope(
     options: ExecOptions,
     command: Command,
@@ -35,9 +37,13 @@ function validateExecScope(
 ): { execWorkspaceId: string | undefined; explicitDefaultProject: boolean } {
     if (options.workspace?.trim() === '') {
         configErrors.push("Invalid --workspace '': expected a non-empty workspace identifier.")
+    } else if (options.workspace !== undefined && isForbiddenProjectKey(options.workspace)) {
+        configErrors.push("Invalid --workspace: forbidden identifier, control characters, or exceeds 255 characters.")
     }
     if (options.defaultWorkspaceId?.trim() === '') {
         configErrors.push("Invalid --default-workspace-id '': expected a non-empty workspace identifier.")
+    } else if (options.defaultWorkspaceId !== undefined && isForbiddenProjectKey(options.defaultWorkspaceId)) {
+        configErrors.push("Invalid --default-workspace-id: forbidden identifier, control characters, or exceeds 255 characters.")
     }
     if (options.workspace?.trim() === '*' || options.defaultWorkspaceId?.trim() === '*') {
         configErrors.push("Wildcard '*' is not allowed for --workspace or --default-workspace-id.")
@@ -69,13 +75,14 @@ function validateExecScope(
     return { execWorkspaceId, explicitDefaultProject }
 }
 
-function prepareExecServerOptions(options: ExecOptions, command: Command): PreparedExecConfig {
+async function prepareExecServerOptions(
+    options: ExecOptions,
+    command: Command
+): Promise<PreparedExecConfig | null> {
     let resolver: ConfigResolver
-    const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-    const configPath = options.config ?? (envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
     const configErrors: string[] = []
     try {
-        resolver = new ConfigResolver(command, options, configPath)
+        resolver = new ConfigResolver(command, options, options.config)
     } catch (err) {
         configErrors.push(err instanceof Error ? err.message : String(err))
         resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
@@ -92,12 +99,17 @@ function prepareExecServerOptions(options: ExecOptions, command: Command): Prepa
         configErrors.forEach((err) => process.stderr.write(` - ${formatCliError(err)}\n`))
         process.exit(1)
     }
-    if (options.dumpConfig === true) {
-        dumpConfigAndExit(dumpConfigPayload)
-    }
     // Override config-sourced test databases for exec unless explicitly passed on the CLI
     if (options.testDb === undefined) serverOptions.testDbPath = undefined
     if (options.testTeamDb === undefined) serverOptions.testTeamDbPath = undefined
+    if (options.dumpConfig === true) {
+        dumpConfigPayload['defaultWorkspaceId'] = serverOptions.defaultWorkspaceId
+        dumpConfigPayload['defaultProjectNumber'] = serverOptions.defaultProjectNumber
+        dumpConfigPayload['testDbPath'] = serverOptions.testDbPath
+        dumpConfigPayload['testTeamDbPath'] = serverOptions.testTeamDbPath
+        await dumpConfigAndExit(dumpConfigPayload)
+        return null
+    }
     return { serverOptions, execWorkspaceId, explicitDefaultProject }
 }
 
@@ -179,15 +191,18 @@ async function cleanupExecResources(context: ServerContext): Promise<boolean> {
     runStep('configManager.close', () => {
         context.configManager.close()
     })
+    const asyncTeardown: Promise<void>[] = [runAsyncStep('flushAgentIssues', flushAgentIssues)]
     if (context.runtime.auditLogger) {
         const auditLogger = context.runtime.auditLogger
-        await runAsyncStep('auditLogger.close', () => auditLogger.close())
+        asyncTeardown.push(runAsyncStep('auditLogger.close', () => auditLogger.close()))
     }
     if (context.activeMetricsPath) {
         const metricsPath = context.activeMetricsPath
-        await runAsyncStep('metrics.saveToFile', () => context.runtime.metrics.saveToFile(metricsPath))
+        asyncTeardown.push(
+            runAsyncStep('metrics.saveToFile', () => context.runtime.metrics.saveToFile(metricsPath))
+        )
     }
-    await flushAgentIssues().catch(() => undefined)
+    await Promise.all(asyncTeardown)
     runStep('disposeCodemodeResources', () => {
         disposeCodemodeResources()
     })
@@ -202,8 +217,8 @@ async function cleanupExecResources(context: ServerContext): Promise<boolean> {
 }
 
 export async function execAction(scriptPath: string, options: ExecOptions, command: Command): Promise<void> {
-    const prepared = prepareExecServerOptions(options, command)
-    if (options.dumpConfig === true) return
+    const prepared = await prepareExecServerOptions(options, command)
+    if (prepared === null) return
     const { serverOptions, execWorkspaceId, explicitDefaultProject } = prepared
     const scriptContent = readExecScriptOrExit(scriptPath)
     const context = await initializeDependencies(serverOptions)
@@ -253,7 +268,19 @@ export async function execAction(scriptPath: string, options: ExecOptions, comma
             exitCode === 0
                 ? 'Execution completed (status: success).'
                 : 'Execution failed (status: error).'
-        writeCliResult(result, options.json, execSummary)
+        if (exitCode !== 0 && options.json === false) {
+            const errDetail =
+                typeof result === 'object' &&
+                result !== null &&
+                'error' in result &&
+                typeof result.error === 'string' &&
+                result.error.trim() !== ''
+                    ? ` (${formatCliError(result.error)})`
+                    : ''
+            process.stderr.write(`Execution failed (status: error)${errDetail}.\n`)
+        } else {
+            writeCliResult(result, options.json, execSummary)
+        }
     } catch (error) {
         process.stderr.write(`Execution failed: ${formatCliError(error)}\n`)
         exitCode = 1
@@ -266,6 +293,6 @@ export async function execAction(scriptPath: string, options: ExecOptions, comma
         }
     }
     if (!shuttingDown) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }

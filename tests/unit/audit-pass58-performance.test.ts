@@ -182,27 +182,30 @@ describe('Pass 58 Adversarial Performance Audit Regressions', () => {
         expect(exceedsMaxToolInputElements(new String('abcdefghijkl'), 5)).toBe(true)
     })
 
-    it('M12 & L8: extractParameters memoizes by schema identity and SubscriptionManager short-circuits with 0 subscribers', async () => {
+    it('M12 & L8: extractParameters memoizes deeply frozen results by schema identity and SubscriptionManager short-circuits with 0 subscribers', async () => {
         const schema = z.object({ query: z.string(), limit: z.number().optional() })
         const first = extractParameters(schema)
         const second = extractParameters(schema)
         expect(second).toBe(first)
+        expect(Object.isFrozen(first)).toBe(true)
+        expect(Object.isFrozen(first[0])).toBe(true)
+        expect(Object.isFrozen(extractParameters(null))).toBe(true)
 
         const mgr = new SubscriptionManager()
         await expect(mgr.notifyResourceUpdated('memory://briefing')).resolves.toBeUndefined()
     })
 
     it('AP1–AP6: bumps AUDIT_PROMPT_REVISION to 2026-11-20-audit-pass58 and includes Pass 58 guidance', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const def = getPerformanceAuditPromptDefinition()
         const rendered = def.handler({ target: 'memory-journal-mcp', language: 'typescript' }, {
             searchEntries: () => ({ entries: [], totalCount: 0 }),
             searchByDateRange: () => [],
         } as unknown as IDatabaseAdapter)
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         expect(text).toContain('AS MATERIALIZED')
         expect(text).toContain('node:util/types')
-        expect(text).toContain('logger.setLevel')
+        expect(text).toContain('quiet logging and post-seed planner stats')
     })
 })

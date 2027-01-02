@@ -4,7 +4,7 @@
 
 import * as http from 'node:http'
 import * as net from 'node:net'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import { startMetricsServer } from '../../src/observability/metrics-server.js'
 
@@ -117,6 +117,28 @@ describe('startMetricsServer timeouts & routing', () => {
             expect(postHealthRes.headers['allow']).toBe('GET, HEAD')
         } finally {
             await stop()
+        }
+    })
+
+    it('normalizes bracketed IPv6 MJ_METRICS_HOST ([::1]) before server.listen()', async () => {
+        const previousHost = process.env['MJ_METRICS_HOST']
+        const listenSpy = vi.spyOn(http.Server.prototype, 'listen')
+        let stop: (() => Promise<void>) | undefined
+        try {
+            process.env['MJ_METRICS_HOST'] = '[::1]'
+            const runtime = new ServerRuntime()
+            stop = startMetricsServer(runtime, 0)
+            expect(listenSpy).toHaveBeenCalledWith(0, '::1', expect.any(Function))
+        } finally {
+            listenSpy.mockRestore()
+            if (previousHost === undefined) {
+                delete process.env['MJ_METRICS_HOST']
+            } else {
+                process.env['MJ_METRICS_HOST'] = previousHost
+            }
+            if (stop !== undefined) {
+                await stop()
+            }
         }
     })
 })

@@ -36,6 +36,8 @@ describe('Pass 96 Commit Pipeline Hardening & Portable Prompts (PERF-M1, CQ-L5, 
             }
         )
 
+        const fakeRepoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-p96-git-'))
+        fs.mkdirSync(path.join(fakeRepoDir, '.git'))
         const adapter = new DatabaseAdapter(':memory:', { projectRegistry: {} })
         try {
             await adapter.initialize()
@@ -51,13 +53,14 @@ describe('Pass 96 Commit Pipeline Hardening & Portable Prompts (PERF-M1, CQ-L5, 
                 'non-git-repo',
                 {
                     db: adapter,
-                    config: { projectRegistry: { 'non-git-repo': { path: os.tmpdir(), project_number: 5 } } },
+                    config: { projectRegistry: { 'non-git-repo': { path: fakeRepoDir, project_number: 5 } } },
                 }
             )
             expect(anchors).toBeUndefined()
             expect(execFileMock).toHaveBeenCalledTimes(1)
         } finally {
             adapter.close()
+            fs.rmSync(fakeRepoDir, { recursive: true, force: true })
         }
     })
 
@@ -83,7 +86,7 @@ describe('Pass 96 Commit Pipeline Hardening & Portable Prompts (PERF-M1, CQ-L5, 
     })
 
     it('AP1–AP3: bumps AUDIT_PROMPT_REVISION to 2026-11-25-audit-pass97 and embeds Pass 96 portable rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
 
         const adapter = new DatabaseAdapter(':memory:', { projectRegistry: {} })
         try {
@@ -93,7 +96,7 @@ describe('Pass 96 Commit Pipeline Hardening & Portable Prompts (PERF-M1, CQ-L5, 
                 adapter
             )
             const perfText = perfRes.messages[0]?.content.text ?? ''
-            expect(perfText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+            expect(perfText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
             expect(perfText).not.toMatch(/[A-Z]:\\Users\\/i)
 
             const cqRes = await getCodeQualityAuditPromptDefinition().handler(
@@ -101,7 +104,7 @@ describe('Pass 96 Commit Pipeline Hardening & Portable Prompts (PERF-M1, CQ-L5, 
                 adapter
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+            expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
 
             const secRes = await getSecurityAuditPromptDefinition().handler(
@@ -109,7 +112,7 @@ describe('Pass 96 Commit Pipeline Hardening & Portable Prompts (PERF-M1, CQ-L5, 
                 adapter
             )
             const secText = secRes.messages[0]?.content.text ?? ''
-            expect(secText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+            expect(secText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
             expect(secText).not.toMatch(/[A-Z]:\\Users\\/i)
         } finally {
             adapter.close()

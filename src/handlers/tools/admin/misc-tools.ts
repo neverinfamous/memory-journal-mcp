@@ -42,7 +42,7 @@ export const MergeTagsSchemaMcp = z.preprocess(
             source_tag: z
                 .union([z.string(), z.number()])
                 .describe(
-                    'Tag to merge from (will be deleted). Anti-Hallucination Hint: use source_tag or old_tag'
+                    'Tag to merge from (deleted only if no remaining entries reference it). Anti-Hallucination Hint: use source_tag or old_tag'
                 ),
             target_tag: z
                 .union([z.string(), z.number()])
@@ -52,6 +52,7 @@ export const MergeTagsSchemaMcp = z.preprocess(
             project_number: relaxedNumber().optional(),
             workspace_id: z
                 .string()
+                .max(255)
                 .optional()
                 .describe('Workspace whose entries are retagged'),
         })
@@ -78,7 +79,7 @@ function executeMergeTags(
     context: ToolContext
 ): Record<string, unknown> | ErrorResponse {
     const { db } = context
-    let healedParams: unknown = params
+    let healedParams = params
     try {
         healedParams = healAgentHallucinations(params)
         const input = MergeTagsSchema.parse(healedParams)
@@ -278,7 +279,7 @@ export function getMiscTools(context: ToolContext): ToolDefinition[] {
             name: 'merge_tags',
             title: 'Merge Tags',
             description:
-                'Merge one tag into another to consolidate similar tags (e.g., merge "phase-2" into "phase2"). The source tag is deleted after merge. Only updates non-deleted entries.',
+                'Merge one tag into another to consolidate similar tags (e.g., merge "phase-2" into "phase2"). The source tag is deleted only if no remaining entries (e.g., soft-deleted or outside the target workspace_id/project_number scope) still reference it. Only updates non-deleted entries.',
             group: 'admin',
             inputSchema: MergeTagsSchemaMcp,
             outputSchema: MergeTagsOutputSchema,

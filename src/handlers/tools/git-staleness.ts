@@ -1,12 +1,10 @@
-import { execFile } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { promisify } from 'node:util'
-
-const execFileAsync = promisify(execFile)
 import type { AnchorStatus, ToolContext, ToolHandlerConfig } from '../../types/index.js'
 import type { DownstreamImpactEntry, IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
+import { assertSafeDirectoryPathAsync, fenceNonCanonicalRefOrKey, PathTraversalError } from '../../utils/security-utils.js'
+import { verifySafeLocalGitRootFromStatAsync } from '../resources/repo-map/git-files.js'
 import { ValidationError, ResourceNotFoundError } from '../../types/errors.js'
 import {
     findCanonicalRegistryKey,
@@ -19,13 +17,21 @@ import {
     CheckEntryStalenessParseSchema,
 } from './git-schemas.js'
 import {
-    assertAnchorWithinRealWorkspaceRoot,
+    awaitAllSettledOrThrow,
+    filterAnchorJobsByStatus,
+    resolveAnchorExistenceWithWikiFallback,
+    resolveBatchTargetsByWorkspace,
+    runAnchorChunksSequentially,
+    tryRealpathAsync,
+    type StalenessStatusFilter,
+} from './git-staleness-batch.js'
+export { readLatestGitTag } from './git-staleness-batch.js'
+import {
     buildAnchorJobsForTargets,
     buildCachedCommitCounter,
     collectWorkspaceDownstreamImpact,
     flushPendingAnchorUpdates,
     formatStalenessResponse,
-    isOutsideRoot,
     resolveCompanionWikiRoot,
     resolvePrefetchedLookup,
     resolveSafeStalenessAnchorFile,
@@ -38,80 +44,6 @@ import {
 export { stalenessFailure, type PrefetchedCommitFiles, type StalenessCheckRow } from './git-staleness-prefetch.js'
 export { resolveGitWorkingDir, type GitWorkingDirInput } from './git-workdir.js'
 export { resolveGitWorkingDirAsync } from './git-workdir-async.js'
-import { getSanitizedGitEnv } from './git-workdir.js'
-
-function stderrText(err: unknown): string {
-    if (typeof err !== 'object' || err === null || !('stderr' in err)) return ''
-    const stderr = err.stderr
-    if (typeof stderr === 'string') return stderr
-    if (stderr instanceof Uint8Array) return new TextDecoder().decode(stderr)
-    return ''
-}
-
-/** Read the latest git tag, returning `null` when `git describe` finds no tags; other errors propagate. */
-export async function readLatestGitTag(cwd: string): Promise<string | null> {
-    try {
-        const { stdout } = await execFileAsync('git', ['--no-optional-locks', 'describe', '--tags', '--abbrev=0'], {
-            cwd,
-            encoding: 'utf-8',
-            windowsHide: true,
-            timeout: 5000,
-            env: getSanitizedGitEnv(),
-        })
-        const described = stdout.trim()
-        return described === '' || described.startsWith('-') ? null : described
-    } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err)
-        const combined = `${message}\n${stderrText(err)}`
-        if (combined.includes('No names found')) return null
-        if (/not a git repository/i.test(combined)) {
-            throw new ValidationError(
-                `Git command failed because '${cwd}' is not a valid git repository. Pass a registered repo, project_number, or valid git cwd.`
-            )
-        }
-        throw err
-    }
-}
-
-async function tryRealpathAsync(targetPath: string): Promise<string | undefined> {
-    try {
-        return await fs.promises.realpath(targetPath)
-    } catch {
-        return undefined
-    }
-}
-
-async function resolveAnchorExistenceWithWikiFallback(
-    resolvedRoot: string,
-    fullPath: string,
-    relAnchorFile: string,
-    rawAnchorPath: string,
-    precomputedRealRoot: string | undefined,
-    countCommitsSince: (anchorPath: string, since: string) => Promise<number>,
-    wikiFallback: CompanionWikiFallback | undefined
-): Promise<{ isDeleted: boolean; activeCountCommits: (anchorPath: string, since: string) => Promise<number> }> {
-    const isDeleted = await assertAnchorWithinRealWorkspaceRoot(
-        resolvedRoot,
-        fullPath,
-        rawAnchorPath,
-        precomputedRealRoot
-    )
-    if (isDeleted && wikiFallback !== undefined) {
-        const wikiFullPath = path.resolve(wikiFallback.wikiRoot, relAnchorFile)
-        if (!isOutsideRoot(wikiFallback.wikiRoot, wikiFullPath)) {
-            const wikiDeleted = await assertAnchorWithinRealWorkspaceRoot(
-                wikiFallback.wikiRoot,
-                wikiFullPath,
-                rawAnchorPath,
-                wikiFallback.wikiRealRoot
-            )
-            if (!wikiDeleted) {
-                return { isDeleted: false, activeCountCommits: wikiFallback.countCommitsSince }
-            }
-        }
-    }
-    return { isDeleted, activeCountCommits: countCommitsSince }
-}
 
 export async function evaluateAnchorStaleness(
     db: Pick<IDatabaseAdapter, 'updateAnchorStatus'>,
@@ -166,7 +98,7 @@ export async function evaluateAnchorStaleness(
 
         return {
             anchorId: anchor.id ?? 0,
-            path: anchor.anchorPath,
+            path: fenceNonCanonicalRefOrKey(anchor.anchorPath),
             oldStatus: anchor.status,
             newStatus,
             commitsSince,
@@ -185,7 +117,6 @@ export async function evaluateAnchorStaleness(
     }
 }
 
-/** Resolve target workspaces to scan during `check_entry_staleness`. */
 export function resolveStalenessTargetWorkspaces(
     db: Pick<IDatabaseAdapter, 'getEntryByIdIncludeDeleted'>,
     rawWs: string | undefined,
@@ -224,7 +155,8 @@ function collectStalenessTargetsForWorkspace(
     rawProj: number | undefined,
     resolvedEntryId: number | undefined,
     maxRecentEntries = 20,
-    sessionId?: string
+    sessionId?: string,
+    statusFilter?: StalenessStatusFilter
 ): { id: number; timestamp: string }[] {
     if (resolvedEntryId !== undefined) {
         const isWildcard = rawWs?.trim() === '*'
@@ -237,7 +169,13 @@ function collectStalenessTargetsForWorkspace(
     }
     const projectNumber = typeof rawProj === 'number' ? rawProj : undefined
     if (typeof db.getRecentAnchoredEntries === 'function') {
-        return db.getRecentAnchoredEntries(maxRecentEntries, wsId, projectNumber, sessionId)
+        return db.getRecentAnchoredEntries(
+            maxRecentEntries,
+            wsId,
+            projectNumber,
+            sessionId,
+            statusFilter
+        )
     }
     const { entries: recent } = db.getRecentEntries(maxRecentEntries, undefined, undefined, undefined, false, wsId, projectNumber)
     const trimmedSession = sessionId !== undefined && sessionId.trim() !== '' ? sessionId.trim() : undefined
@@ -245,81 +183,78 @@ function collectStalenessTargetsForWorkspace(
     return filtered.map((r) => ({ id: r.id, timestamp: r.timestamp }))
 }
 
-async function awaitAllSettledOrThrow<T>(tasks: readonly Promise<T>[]): Promise<T[]> {
-    const settled = await Promise.allSettled(tasks)
-    const values: T[] = []
-    for (const outcome of settled) {
-        if (outcome.status === 'rejected') {
-            throw outcome.reason instanceof Error
-                ? outcome.reason
-                : new Error(String(outcome.reason))
-        }
-        values.push(outcome.value)
-    }
-    return values
-}
-
-async function runAnchorChunkSettled(
-    db: IDatabaseAdapter,
-    chunk: readonly { anchor: { id?: number; anchorPath: string; status: AnchorStatus }; entryTimestamp: string }[],
-    registryPath: string,
-    cachedCountCommits: (anchorPath: string, since: string) => Promise<number>,
+// [BOUNDARY] Wildcard '*' scans soft-skip missing, outside-root, or unsafe-.git workspaces; single-workspace calls fail closed with redacted paths on networkTransport.
+async function resolveStalenessWorkspaceRoot(
     wsId: string,
-    precomputedRealRoot: string,
-    pendingUpdates: { anchorId: number; status: AnchorStatus }[],
-    wikiFallback?: CompanionWikiFallback
-): Promise<StalenessCheckRow[]> {
-    return awaitAllSettledOrThrow(
-        chunk.map(({ anchor, entryTimestamp }) =>
-            evaluateAnchorStaleness(
-                db, anchor, entryTimestamp, registryPath, cachedCountCommits,
-                wsId, precomputedRealRoot, pendingUpdates, wikiFallback
+    rawWs: string | undefined,
+    registry: ToolHandlerConfig['projectRegistry'] | undefined,
+    networkTransport: boolean,
+    allowedIoRoots?: readonly string[]
+): Promise<{ registryPath: string; precomputedRealRoot: string } | null> {
+    const canonicalWs = findCanonicalRegistryKey(wsId, registry) ?? wsId
+    const registryPath = registry?.[canonicalWs]?.path
+    const precomputedRealRoot =
+        registryPath !== undefined && registryPath.length > 0
+            ? await tryRealpathAsync(path.resolve(registryPath))
+            : undefined
+    if (registryPath === undefined || registryPath.length === 0 || precomputedRealRoot === undefined) {
+        if (rawWs?.trim() === '*') return null
+        throw new ValidationError(
+            registryPath !== undefined && registryPath.length > 0
+                ? networkTransport
+                    ? `Registered repository path for workspace '${wsId}' does not exist.`
+                    : `Registered repository path for workspace '${wsId}' does not exist: ${registryPath}`
+                : `No registered repository path for workspace '${wsId}'. Register the project path before checking its anchors.`
+        )
+    }
+    if (allowedIoRoots !== undefined && allowedIoRoots.length > 0) {
+        try {
+            await assertSafeDirectoryPathAsync(precomputedRealRoot, [...allowedIoRoots])
+        } catch (err: unknown) {
+            if (!(err instanceof PathTraversalError)) throw err
+            if (rawWs?.trim() === '*') return null
+            throw new ValidationError(
+                networkTransport
+                    ? `Registered repository path for workspace '${wsId}' is outside allowed IO roots.`
+                    : `Registered repository path for workspace '${wsId}' is outside allowed IO roots: ${registryPath}`
             )
-        )
-    )
-}
-
-async function runAnchorChunksSequentially(
-    db: IDatabaseAdapter,
-    anchorJobs: readonly { anchor: { id?: number; anchorPath: string; status: AnchorStatus }; entryTimestamp: string }[],
-    registryPath: string,
-    cachedCountCommits: (anchorPath: string, since: string) => Promise<number>,
-    wsId: string,
-    precomputedRealRoot: string,
-    pendingUpdates: { anchorId: number; status: AnchorStatus }[],
-    wikiFallback?: CompanionWikiFallback
-): Promise<StalenessCheckRow[]> {
-    const STALENESS_CONCURRENCY = 8
-    const chunks: (typeof anchorJobs)[] = []
-    for (let i = 0; i < anchorJobs.length; i += STALENESS_CONCURRENCY) {
-        chunks.push(anchorJobs.slice(i, i + STALENESS_CONCURRENCY))
+        }
     }
-    const rows: StalenessCheckRow[] = []
-    await chunks.reduce(async (prev, chunk) => {
-        await prev
-        rows.push(
-            ...(await runAnchorChunkSettled(
-                db,
-                chunk,
-                registryPath,
-                cachedCountCommits,
-                wsId,
-                precomputedRealRoot,
-                pendingUpdates,
-                wikiFallback
-            ))
-        )
-    }, Promise.resolve())
-    return rows
+    let dotGitStat: fs.Stats | null | 'error'
+    try {
+        dotGitStat = await fs.promises.lstat(path.join(precomputedRealRoot, '.git'))
+    } catch (err: unknown) {
+        dotGitStat =
+            typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT'
+                ? null
+                : 'error'
+    }
+    // [INVARIANT] When dotGitStat === null (no direct .git), downstream staleness git spawns set
+    // GIT_CEILING_DIRECTORIES = path.dirname(precomputedRealRoot) so git cannot walk up to an unverified ancestor .git.
+    if (dotGitStat !== null) {
+        const isSafe =
+            dotGitStat !== 'error' &&
+            (await verifySafeLocalGitRootFromStatAsync(precomputedRealRoot, dotGitStat, allowedIoRoots))
+        if (!isSafe) {
+            if (rawWs?.trim() === '*') return null
+            throw new ValidationError(
+                networkTransport
+                    ? `Registered repository path for workspace '${wsId}' has an unsafe .git configuration.`
+                    : `Registered repository path for workspace '${wsId}' has an unsafe .git configuration: ${registryPath}`
+            )
+        }
+    }
+    return { registryPath, precomputedRealRoot }
 }
 
-/** Evaluate all anchors in a single workspace and report whether it was skipped for missing a path. */
-export async function evaluateWorkspaceAnchors(options: {
+export interface EvaluateWorkspaceAnchorsOptions {
     db: IDatabaseAdapter
     wsId: string
     rawWs: string | undefined
     rawProj: number | undefined
     resolvedEntryId: number | undefined
+    preResolvedTargets?: readonly { id: number; timestamp: string }[] | undefined
+    statusFilter?: StalenessStatusFilter | undefined
     sessionId?: string | undefined
     includeInvalidated?: boolean | undefined
     includeDownstreamImpact?: boolean | undefined
@@ -332,48 +267,53 @@ export async function evaluateWorkspaceAnchors(options: {
     prefetchCommitsSince?:
         | ((since: string, cwd: string, maxCount: number) => Promise<PrefetchedCommitFiles[]>)
         | undefined
-}): Promise<{
+}
+
+/** Evaluate all anchors in a single workspace and report whether a wildcard scan skipped it (missing path, outside allowedIoRoots, or unsafe .git). */
+export async function evaluateWorkspaceAnchors(
+    options: EvaluateWorkspaceAnchorsOptions
+): Promise<{
     rows: StalenessCheckRow[]
     skipped: boolean
     impactedEntries?: DownstreamImpactEntry[] | undefined
 }> {
     const {
-        db, wsId, rawWs, rawProj, resolvedEntryId, sessionId, includeInvalidated = false,
+        db, wsId, rawWs, rawProj, resolvedEntryId, preResolvedTargets, statusFilter, sessionId, includeInvalidated = false,
         includeDownstreamImpact = false, registry, allowedIoRoots, networkTransport = false, maxRecentEntries,
         maxCommitsPerAnchor = 25, countCommitsSince, prefetchCommitsSince,
     } = options
-    const canonicalWs = findCanonicalRegistryKey(wsId, registry) ?? wsId
-    const registryPath = registry?.[canonicalWs]?.path
-    const precomputedRealRoot =
-        registryPath !== undefined && registryPath.length > 0
-            ? await tryRealpathAsync(path.resolve(registryPath))
-            : undefined
-    if (registryPath === undefined || registryPath.length === 0 || precomputedRealRoot === undefined) {
-        if (rawWs?.trim() === '*') return { rows: [], skipped: true }
-        throw new ValidationError(
-            registryPath !== undefined && registryPath.length > 0
-                ? networkTransport
-                    ? `Registered repository path for workspace '${wsId}' does not exist.`
-                    : `Registered repository path for workspace '${wsId}' does not exist: ${registryPath}`
-                : `No registered repository path for workspace '${wsId}'. Register the project path before checking its anchors.`
-        )
-    }
+    const rootInfo = await resolveStalenessWorkspaceRoot(wsId, rawWs, registry, networkTransport, allowedIoRoots)
+    if (rootInfo === null) return { rows: [], skipped: true }
+    const { precomputedRealRoot } = rootInfo
 
-    const targets = collectStalenessTargetsForWorkspace(
-        db, wsId, rawWs, rawProj, resolvedEntryId, maxRecentEntries ?? 20, sessionId
+    const targets =
+        preResolvedTargets !== undefined
+            ? [...preResolvedTargets]
+            : collectStalenessTargetsForWorkspace(
+                  db,
+                  wsId,
+                  rawWs,
+                  rawProj,
+                  resolvedEntryId,
+                  maxRecentEntries ?? 20,
+                  sessionId,
+                  statusFilter
+              )
+    const anchorJobs = filterAnchorJobsByStatus(
+        buildAnchorJobsForTargets(db, wsId, targets, includeInvalidated),
+        statusFilter
     )
-    const anchorJobs = buildAnchorJobsForTargets(db, wsId, targets, includeInvalidated)
     const [companionSettled, lookupSettled] = await Promise.allSettled([
         anchorJobs.length > 0
-            ? resolveCompanionWikiRoot(path.resolve(registryPath), allowedIoRoots)
+            ? resolveCompanionWikiRoot(precomputedRealRoot, allowedIoRoots)
             : Promise.resolve(undefined),
-        resolvePrefetchedLookup(anchorJobs, registryPath, maxCommitsPerAnchor, prefetchCommitsSince),
+        resolvePrefetchedLookup(anchorJobs, precomputedRealRoot, maxCommitsPerAnchor, prefetchCommitsSince),
     ])
     if (companionSettled.status === 'rejected') throw companionSettled.reason
     if (lookupSettled.status === 'rejected') throw lookupSettled.reason
     const companionWiki = companionSettled.value
     const fastLookup = lookupSettled.value
-    const cachedCountCommits = buildCachedCommitCounter(registryPath, countCommitsSince, fastLookup)
+    const cachedCountCommits = buildCachedCommitCounter(precomputedRealRoot, countCommitsSince, fastLookup)
     const wikiFallback: CompanionWikiFallback | undefined =
         companionWiki !== undefined
             ? {
@@ -384,7 +324,12 @@ export async function evaluateWorkspaceAnchors(options: {
             : undefined
     const pendingUpdates: { anchorId: number; status: AnchorStatus }[] = []
     const rows = await runAnchorChunksSequentially(
-        db, anchorJobs, registryPath, cachedCountCommits, wsId, precomputedRealRoot, pendingUpdates, wikiFallback
+        anchorJobs,
+        ({ anchor, entryTimestamp }) =>
+            evaluateAnchorStaleness(
+                db, anchor, entryTimestamp, precomputedRealRoot, cachedCountCommits,
+                wsId, precomputedRealRoot, pendingUpdates, wikiFallback
+            )
     )
     flushPendingAnchorUpdates(db, wsId, pendingUpdates)
     const impactedEntries = collectWorkspaceDownstreamImpact(
@@ -393,7 +338,23 @@ export async function evaluateWorkspaceAnchors(options: {
     return { rows, skipped: false, ...(impactedEntries !== undefined ? { impactedEntries } : {}) }
 }
 
-/** Execute `check_entry_staleness` across target workspaces and format the aggregate result. */
+async function evaluateWorkspaceBatches(
+    targetWorkspaces: readonly string[],
+    buildOptions: (wsId: string) => EvaluateWorkspaceAnchorsOptions
+): Promise<Awaited<ReturnType<typeof evaluateWorkspaceAnchors>>[]> {
+    const WORKSPACE_STALENESS_CONCURRENCY = 4
+    const outcomes: Awaited<ReturnType<typeof evaluateWorkspaceAnchors>>[] = []
+    for (let i = 0; i < targetWorkspaces.length; i += WORKSPACE_STALENESS_CONCURRENCY) {
+        const batch = targetWorkspaces.slice(i, i + WORKSPACE_STALENESS_CONCURRENCY)
+        // eslint-disable-next-line no-await-in-loop -- bounded workspace concurrency prevents git subprocess thrashing on wildcard '*'
+        const batchOutcomes = await awaitAllSettledOrThrow(
+            batch.map((wsId) => evaluateWorkspaceAnchors(buildOptions(wsId)))
+        )
+        outcomes.push(...batchOutcomes)
+    }
+    return outcomes
+}
+
 export async function runCheckEntryStaleness(
     params: unknown,
     context: ToolContext,
@@ -410,12 +371,22 @@ export async function runCheckEntryStaleness(
         )
         assertNoStalenessAliasConflicts(parsed, registry)
         const resolvedEntryId = parsed.entry_id ?? parsed.entryId
+        const resolvedEntryIds = parsed.entry_ids ?? parsed.entryIds
+        const statusFilter = parsed.status_filter ?? parsed.statusFilter
         const rawWs = (parsed.workspace_id ?? parsed.workspaceId)?.trim()
         const rawProj = parsed.project_number ?? parsed.projectNumber
         const includeInvalidated = parsed.include_invalidated ?? parsed.includeInvalidated ?? false
         const includeDownstreamImpact =
             parsed.include_downstream_impact ?? parsed.includeDownstreamImpact ?? false
-        const targetWorkspaces = resolveStalenessTargetWorkspaces(context.db, rawWs, rawProj, resolvedEntryId, registry, context.config)
+        const transitionsOnly = parsed.transitions_only ?? parsed.transitionsOnly ?? false
+        const batchPlan =
+            resolvedEntryIds !== undefined
+                ? resolveBatchTargetsByWorkspace(context.db, resolvedEntryIds, rawWs, rawProj, context.config)
+                : undefined
+        const targetWorkspaces =
+            batchPlan !== undefined
+                ? batchPlan.workspaces
+                : resolveStalenessTargetWorkspaces(context.db, rawWs, rawProj, resolvedEntryId, registry, context.config)
 
         const defaultMaxRecentEntries = targetWorkspaces.length > 1 ? 8 : 20
         const maxPerWorkspace = targetWorkspaces.length > 1 ? 20 : 50
@@ -424,35 +395,28 @@ export async function runCheckEntryStaleness(
                 ? Math.min(parsed.limit, maxPerWorkspace)
                 : defaultMaxRecentEntries
         const maxCommitsPerAnchor = targetWorkspaces.length > 1 ? 5 : 25
-        const WORKSPACE_STALENESS_CONCURRENCY = 4
-        const outcomes: Awaited<ReturnType<typeof evaluateWorkspaceAnchors>>[] = []
-        for (let i = 0; i < targetWorkspaces.length; i += WORKSPACE_STALENESS_CONCURRENCY) {
-            const batch = targetWorkspaces.slice(i, i + WORKSPACE_STALENESS_CONCURRENCY)
-            // eslint-disable-next-line no-await-in-loop -- bounded workspace concurrency prevents git subprocess thrashing on wildcard '*'
-            const batchOutcomes = await awaitAllSettledOrThrow(
-                batch.map((wsId) =>
-                    evaluateWorkspaceAnchors({
-                        db: context.db,
-                        wsId,
-                        rawWs,
-                        rawProj,
-                        resolvedEntryId,
-                        includeInvalidated,
-                        includeDownstreamImpact,
-                        ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
-                        registry,
-                        ...(context.config?.allowedIoRoots !== undefined ? { allowedIoRoots: context.config.allowedIoRoots } : {}),
-                        networkTransport: isNetwork,
-                        maxRecentEntries,
-                        maxCommitsPerAnchor,
-                        countCommitsSince: (anchorPath, since, cwd) => countCommits(anchorPath, since, cwd, maxCommitsPerAnchor),
-                        ...(prefetchCommits !== undefined ? { prefetchCommitsSince: prefetchCommits } : {}),
-                    })
-                )
-            )
-            outcomes.push(...batchOutcomes)
-        }
-        return formatStalenessResponse(targetWorkspaces, outcomes)
+        const outcomes = await evaluateWorkspaceBatches(targetWorkspaces, (wsId) => ({
+            db: context.db,
+            wsId,
+            rawWs,
+            rawProj,
+            resolvedEntryId,
+            ...(batchPlan !== undefined
+                ? { preResolvedTargets: batchPlan.targetsByWorkspace.get(wsId) }
+                : {}),
+            ...(statusFilter !== undefined ? { statusFilter } : {}),
+            includeInvalidated,
+            includeDownstreamImpact,
+            ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
+            registry,
+            ...(context.config?.allowedIoRoots !== undefined ? { allowedIoRoots: context.config.allowedIoRoots } : {}),
+            networkTransport: isNetwork,
+            maxRecentEntries,
+            maxCommitsPerAnchor,
+            countCommitsSince: (anchorPath, since, cwd) => countCommits(anchorPath, since, cwd, maxCommitsPerAnchor),
+            ...(prefetchCommits !== undefined ? { prefetchCommitsSince: prefetchCommits } : {}),
+        }))
+        return formatStalenessResponse(targetWorkspaces, outcomes, transitionsOnly)
     } catch (err) {
         return formatHandlerError(err)
     }

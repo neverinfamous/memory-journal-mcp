@@ -1,5 +1,6 @@
-import { QueryError, ValidationError } from '../../types/errors.js'
+import { MemoryJournalMcpError, QueryError, ValidationError } from '../../types/errors.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
+import { isForbiddenProjectKey } from '../../utils/write-scope.js'
 import { isMissingTableError } from './schema-errors.js'
 import { bucketInParams, getSingleRow, runImmediateWriteTx, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
 import type { IDatabaseConnection, AuthorAlias } from '../core/interfaces.js'
@@ -24,7 +25,10 @@ export class AliasManager {
     }
 
     addAlias(alias: string, canonicalAuthor: string, createdBy?: string, workspaceId?: string): AuthorAlias {
-        if (workspaceId?.trim() === '*') {
+        if (
+            workspaceId?.trim() === '*' ||
+            (workspaceId !== undefined && isForbiddenProjectKey(workspaceId))
+        ) {
             throw new ValidationError(
                 "Aliases are stored per workspace; workspaceId '*' is not a valid destination. Provide a concrete workspace."
             )
@@ -72,8 +76,14 @@ export class AliasManager {
             }
             return this.mapToAuthorAlias(row)
         } catch (error) {
+            if (error instanceof MemoryJournalMcpError) {
+                throw error
+            }
             if (error instanceof Error && error.message.includes('UNIQUE constraint failed')) {
-                throw new QueryError(`Alias '${alias}' already exists`)
+                throw new MemoryJournalMcpError(`Alias '${alias}' already exists`, 'CONFLICT', 'conflict', {
+                    suggestion: 'Choose a different alias or remove the existing alias first.',
+                    recoverable: false,
+                })
             }
             if (error instanceof Error) {
                 throw new QueryError(`Failed to add author alias: ${error.message}`)
@@ -83,13 +93,17 @@ export class AliasManager {
     }
 
     removeAlias(alias: string, workspaceId?: string): boolean {
-        if (workspaceId?.trim() === '*') {
+        if (
+            workspaceId?.trim() === '*' ||
+            (workspaceId !== undefined && isForbiddenProjectKey(workspaceId))
+        ) {
             throw new ValidationError(
                 "Wildcard workspace_id '*' is not allowed when removing an author alias."
             )
         }
         try {
             const scopeId = effectiveWorkspace(workspaceId)
+            // [BOUNDARY] Only 'default' scope may delete legacy workspace_id IS NULL shared aliases (prefer concrete 'default').
             const isDefaultScope = scopeId === 'default'
             const deleteSql = isDefaultScope
                 ? `DELETE FROM author_aliases WHERE id = (SELECT id FROM author_aliases WHERE alias = ? COLLATE NOCASE AND (workspace_id = ? OR workspace_id IS NULL) ORDER BY workspace_id DESC LIMIT 1)`
@@ -135,7 +149,7 @@ export class AliasManager {
             if (clauses.length > 0) {
                 query += ` WHERE ${clauses.join(' AND ')}`
             }
-            query += ` ORDER BY canonical_author ASC, alias ASC`
+            query += ` ORDER BY canonical_author ASC, alias ASC, id ASC`
 
             const nativeDb = this.db.getNativeDb?.()
             if (nativeDb !== undefined) {
@@ -194,7 +208,6 @@ export class AliasManager {
             }
             return rawAuthor
         } catch (error) {
-            // If table doesn't exist yet, just return the raw author
             if (isMissingTableError(error)) {
                 return rawAuthor
             }
@@ -209,7 +222,6 @@ export class AliasManager {
         const resultMap = new Map<string, string>()
         if (rawAuthors.length === 0) return resultMap
 
-        // Pre-fill with original authors as fallback
         for (const author of rawAuthors) {
             resultMap.set(author, author)
         }
@@ -254,7 +266,6 @@ export class AliasManager {
                 }
             }
         } catch (error) {
-            // Ignore missing table
             if (!isMissingTableError(error)) {
                 throw error
             }
@@ -264,6 +275,9 @@ export class AliasManager {
     }
 
     consolidateAuthors(canonicalAuthor: string, workspaceId?: string, projectNumber?: number | null): number {
+        if (workspaceId?.trim() === '*' || (workspaceId !== undefined && isForbiddenProjectKey(workspaceId))) {
+            throw new ValidationError("consolidateAuthors requires a concrete workspaceId; '*' or reserved keys are not allowed.")
+        }
         if (projectNumber !== undefined && projectNumber !== null && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
             return 0
         }
@@ -277,6 +291,7 @@ export class AliasManager {
             const aliasScopeClause = scoped
                 ? ' AND (aa.workspace_id IS NULL OR aa.workspace_id = ?)'
                 : ''
+            // [INVARIANT] `ORDER BY aa.workspace_id DESC LIMIT 1` relies on SQLite sorting non-NULL workspace IDs ahead of NULL so concrete workspace aliases override global ones.
             const updateSql = `UPDATE memory_journal
                  SET author = ?
                  WHERE deleted_at IS NULL${journalFilter}

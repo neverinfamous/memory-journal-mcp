@@ -4,7 +4,7 @@ import type { JournalEntry } from '../../types/index.js'
 import type { ProgressContext } from '../../utils/progress-utils.js'
 
 import {
-    DEFAULT_MODEL, type BackgroundRebuildStartResult, type SemanticSearchResult,
+    DEFAULT_MODEL, MAX_VECTOR_SEARCH_LIMIT, type BackgroundRebuildStartResult, type SemanticSearchResult,
     type VectorRebuildOptions, type VectorRebuildProgress,
 } from './types.js'
 import { rebuildIndex, verifyVecTableSchema } from './rebuild.js'
@@ -30,13 +30,10 @@ function isMissingDbAdapter(instance: object): boolean {
     return val === undefined || val === null
 }
 
-const MAX_VECTOR_SEARCH_LIMIT = 10_000
-
 export class VectorSearchManager {
     private dbAdapter: IDatabaseAdapter
     private modelName: string
     private dimensions: number | null = null
-    // Lazy-loaded dependencies
     private pipeline: unknown = null
     private transformers: TransformersPipelineModule | null = null
     private initializationPromise: Promise<void> | null = null
@@ -130,6 +127,7 @@ export class VectorSearchManager {
             hasCustomEmbeddingFn: this.generateEmbedding !== VectorSearchManager.prototype.generateEmbedding,
             generateProbe: () => this.generateEmbedding('test'),
             loadDefaultModel: () => this.loadDefaultEmbeddingModel(),
+            // [INVARIANT] Setting pipeline=true marks custom init complete (!== null) while keeping typeof !== 'function' for hasCustomEmbeddingGenerator().
             setCustomProbeResult: (dims) => { this.dimensions = dims; this.pipeline = true },
             isDisposed: () => this.disposed,
             verifyAndCreateVecTable: () => { this.verifyAndCreateVecTable() },
@@ -188,7 +186,6 @@ export class VectorSearchManager {
         )
     }
 
-    /** Generate an embedding for text. */
     public generateEmbedding(
         text: string,
         options?: { bypassQueryCache?: boolean }
@@ -281,7 +278,7 @@ export class VectorSearchManager {
         )
     }
 
-    /** Remove an entry from the vector index. */
+    /** Remove an entry from the vector index (tracks tombstone in `pendingRemovedIds` during active mutations/rebuilds). */
     public removeEntry(entryId: number): boolean {
         if (this.disposed || isMissingDbAdapter(this)) return false
         if (this.pendingMutationCount > 0 || this.rebuildActiveCount > 0) {
@@ -321,7 +318,6 @@ export class VectorSearchManager {
         })
     }
 
-    /** Search for similar entries by text query. */
     public search(
         query: string, limit = 10, threshold = 0.0, workspaceId?: string, projectNumber?: number
     ): Promise<SemanticSearchResult[]> {
@@ -368,7 +364,6 @@ export class VectorSearchManager {
         return isEmbeddingFormatVersionStale(this.dbAdapter)
     }
 
-    /** Helper to get vector search statistics */
     public getStats(): VectorStatsSnapshot {
         return collectVectorStatsSnapshot(
             this.dbAdapter,
@@ -408,6 +403,7 @@ export class VectorSearchManager {
 
     private enqueueMutation<T>(fn: () => Promise<T>): Promise<T> {
         if (this.disposed) return Promise.reject(new Error(DISPOSED_MANAGER_ERROR))
+        // [INVARIANT] Increment synchronously before any await (relied on by markRemoved); pendingRemovedIds flushes only when both counters hit 0.
         this.pendingMutationCount++
         const run = async (): Promise<T> => {
             try {

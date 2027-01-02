@@ -46,6 +46,7 @@ export class MaintenanceManager {
         }
     }
 
+    // [INVARIANT] Pair yieldJob/resumeJob strictly; activeJobDepth tracks ALS re-entrancy so activeJobs never deadlocks drains.
     yieldJob(): void {
         this.activeJobs--
         this.maybeResolveWaiter()
@@ -60,6 +61,7 @@ export class MaintenanceManager {
             throw new MemoryJournalMcpError('Maintenance lock is already acquired.', 'LOCK_ACQUIRED', 'internal')
         }
         this.inMaintenanceMode = true
+        // [INVARIANT] Clamp selfJobs >= 1 (acquiring maintenance caller counts as 1 active job).
         const selfJobs = Math.max(1, this.activeJobDepth.getStore() ?? 0)
         this.maintenanceTargetJobs = selfJobs
 

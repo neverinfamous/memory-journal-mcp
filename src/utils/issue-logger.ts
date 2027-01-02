@@ -3,12 +3,13 @@ import * as fsPromises from 'node:fs/promises'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SENSITIVE_KEY_RE, sanitizeErrorForLogging } from './security-utils.js'
-import { isCrossRealmDate, isCrossRealmError, tryResolveToJson } from './sanitize-value-helpers.js'
+import { redactUrlPassword } from '../audit/audit-arg-scrubber.js'
+import { isCrossRealmDate, isCrossRealmError, stripAnsiAndControlChars, tryResolveToJson } from './sanitize-value-helpers.js'
 import { createNullProtoRecord, getErrnoCode, isRecord } from './type-guards.js'
 import { getRequestContext } from './request-context.js'
 
 const SENSITIVE_CLI_FLAG_RE =
-    /^--(?:[a-z0-9_-]+[-_])?(?:auth[-_]?token|token|secret|password|passwd|passphrase|api[-_]?key|apikey|webhook[-_]?auth|encryption[-_]?key|private[-_]?key|key)(?:=(.*))?$/i
+    /^--(?:[a-z0-9_-]+[-_])?(?:auth[-_]?token|authorization|auth[-_]?header|bearer|token|client[-_]?secret|secret|password|passwd|passphrase|api[-_]?key|apikey|webhook[-_]?auth|webhook[-_]?url|encryption[-_]?key|private[-_]?key|credential|cookie|key)(?:=(.*))?$/i
 
 const MAX_ISSUE_STRING_LENGTH = 500
 const MAX_ISSUE_RAW_SCRUB_CHARS = 1024
@@ -19,8 +20,11 @@ const MAX_ISSUE_LOG_BYTES = 10 * 1024 * 1024
 const MAX_ISSUE_ARCHIVES = 3
 
 function scrubAndTruncateIssueString(val: string, maxLen = MAX_ISSUE_STRING_LENGTH): string {
-    const bounded = val.length > MAX_ISSUE_RAW_SCRUB_CHARS ? val.slice(0, MAX_ISSUE_RAW_SCRUB_CHARS) : val
-    const clean = sanitizeErrorForLogging(bounded)
+    const rawCap = Math.max(MAX_ISSUE_RAW_SCRUB_CHARS, maxLen) + 1024
+    const bounded = val.length > rawCap ? val.slice(0, rawCap) : val
+    const clean = stripAnsiAndControlChars(sanitizeErrorForLogging(bounded), {
+        preserveNewlines: false,
+    })
     return clean.length > maxLen || val.length > maxLen ? `${clean.slice(0, maxLen)}...[truncated]` : clean
 }
 
@@ -36,6 +40,17 @@ function sanitizeCliArgList(
     for (let i = 0; i < limit; i++) {
         const item = args[i]
         if (redactNext) {
+            if (typeof item === 'string' && SENSITIVE_CLI_FLAG_RE.exec(item) !== null) {
+                const eqIdx = item.indexOf('=')
+                if (eqIdx !== -1) {
+                    out.push(`${item.slice(0, eqIdx + 1)}[REDACTED]`)
+                    redactNext = false
+                } else {
+                    out.push(item)
+                    redactNext = true
+                }
+                continue
+            }
             out.push('[REDACTED]')
             redactNext = false
             continue
@@ -78,7 +93,7 @@ export function sanitizeIssueInput(
     if (isCrossRealmDate(value)) {
         return Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()
     }
-    if (value instanceof URL) return scrubAndTruncateIssueString(value.href)
+    if (value instanceof URL) return scrubAndTruncateIssueString(redactUrlPassword(value))
     if (isCrossRealmError(value)) return scrubAndTruncateIssueString(`${value.name}: ${value.message}`)
     if (seen.has(value)) return '[Circular]'
     budget.count++
@@ -197,6 +212,63 @@ async function rotateIssueLogIfNeeded(logFile: string): Promise<boolean> {
     }
 }
 
+async function openIssueLogForAppend(
+    logFile: string
+): Promise<{ fh: fsPromises.FileHandle; stat?: fs.BigIntStats } | undefined> {
+    const useWin32StatPair = (fs.constants.O_NOFOLLOW ?? 0) === 0
+    if (!useWin32StatPair) {
+        const noFollowNonBlock = (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0)
+        try {
+            const fh = await fsPromises.open(
+                logFile,
+                fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | noFollowNonBlock,
+                0o600
+            )
+            return { fh }
+        } catch (err: unknown) {
+            const errCode = getErrnoCode(err)
+            if (errCode === 'ELOOP' || errCode === 'ENXIO') return undefined
+            throw err
+        }
+    }
+    try {
+        const fh = await fsPromises.open(
+            logFile,
+            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+            0o600
+        )
+        return { fh }
+    } catch (err: unknown) {
+        const errCode = getErrnoCode(err)
+        if (errCode === 'ELOOP' || errCode === 'ENXIO') return undefined
+        if (errCode !== 'EEXIST') throw err
+        // Open existing file first, then verify via fstat + post-open lstat dev/ino match.
+        const fh = await fsPromises.open(
+            logFile,
+            fs.constants.O_WRONLY | fs.constants.O_APPEND,
+            0o600
+        )
+        try {
+            const fhStat = await fh.stat({ bigint: true })
+            const postLstat = await fsPromises.lstat(logFile, { bigint: true })
+            if (
+                !fhStat.isFile() ||
+                postLstat.isSymbolicLink() ||
+                !postLstat.isFile() ||
+                postLstat.dev !== fhStat.dev ||
+                postLstat.ino !== fhStat.ino
+            ) {
+                await fh.close().catch(() => undefined)
+                return undefined
+            }
+            return { fh, stat: fhStat }
+        } catch (verifyErr: unknown) {
+            await fh.close().catch(() => undefined)
+            throw verifyErr
+        }
+    }
+}
+
 async function drainIssueQueue(): Promise<void> {
     if (pendingLines.length - pendingLinesHead === 0) return
     const batch =
@@ -213,27 +285,29 @@ async function drainIssueQueue(): Promise<void> {
         }
         const logFile = path.join(logsDir, 'agent-issues.jsonl')
         if (!(await rotateIssueLogIfNeeded(logFile))) return
-        const fh = await fsPromises.open(
-            logFile,
-            fs.constants.O_WRONLY |
-                fs.constants.O_CREAT |
-                fs.constants.O_APPEND |
-                (fs.constants.O_NOFOLLOW ?? 0),
-            0o600
-        )
+        const opened = await openIssueLogForAppend(logFile)
+        if (opened === undefined) return
+        const { fh } = opened
         try {
-            const fhStat = await fh.stat()
+            const fhStat = opened.stat ?? (await fh.stat({ bigint: true }))
             if (!fhStat.isFile()) return
-            await fh.writeFile(batch, 'utf8')
-            if (process.platform !== 'win32' && (fhStat.mode & 0o777) !== 0o600) {
+            if (process.platform !== 'win32' && (Number(fhStat.mode) & 0o777) !== 0o600) {
                 await fh.chmod(0o600).catch(() => undefined)
             }
+            await fh.writeFile(batch, 'utf8')
         } finally {
             await fh.close().catch(() => undefined)
         }
     } catch (e) {
-        // Fail silently so we don't crash the main process if logging fails
-        console.error('Failed to write to agent-issues.jsonl:', e)
+        if (getErrnoCode(e) === 'ENOENT') {
+            logsDirEnsured = false
+        }
+        // Log sanitized error to stderr rather than rethrowing so logging failures do not crash the process.
+        const safeErr = stripAnsiAndControlChars(
+            sanitizeErrorForLogging(e instanceof Error ? e.message : String(e)),
+            { preserveNewlines: false }
+        )
+        console.error('Failed to write to agent-issues.jsonl:', safeErr)
     }
 }
 
@@ -265,6 +339,7 @@ function isTestDbIssueInput(input: unknown): boolean {
     }
 }
 
+// [SIDE-EFFECT] Fire-and-forget microtask write/rotation to logs/agent-issues.jsonl (10 MB x 3, 1000-line drop cap); suppressed in test env and use_test_db. Call flushAgentIssues() on teardown.
 export function logAgentIssue(
     issue: Omit<AgentIssue, 'timestamp' | 'level'>,
     dedupError?: unknown

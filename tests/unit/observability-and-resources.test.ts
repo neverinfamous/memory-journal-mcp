@@ -294,6 +294,25 @@ describe('Observability, SSE Transport, Utils & Catalog Resource', () => {
             expect(mdFiltered).toContain('(disabled)')
         })
 
+        it('should sanitize activeFilterRaw against Markdown code-span breakout', async () => {
+            const defs = getToolsCatalogResourceDefinitions()
+            const catalogDef = defs[0]!
+            const baseFilter = parseToolFilter('starter')
+            const maliciousFilter = {
+                ...baseFilter,
+                raw: 'starter`\n## Injected\u0000\u2028',
+            }
+
+            const md = (await catalogDef.handler('memory://tools/available', {
+                db,
+                filterConfig: maliciousFilter,
+            })) as string
+
+            const activeFilterLine = md.split('\n').find((l) => l.startsWith('Active filter:'))
+            expect(activeFilterLine).toBe("Active filter: `starter' ## Injected`")
+            expect(md).not.toContain('\n## Injected')
+        })
+
         it('should compute milestoneCompletionPct and resolveGitHubRepo edge cases', async () => {
             expect(milestoneCompletionPct(0, 0)).toBe(0)
             expect(milestoneCompletionPct(2, 8)).toBe(80)

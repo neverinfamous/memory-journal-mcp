@@ -13,45 +13,25 @@ import { getServerUrl } from './helpers.js'
 
 test.describe('Advanced Session Management', () => {
     test('should reject SSE session ID on /mcp (cross-protocol guard)', async () => {
-        // Connect via Legacy SSE to get an SSE session ID
-        const sseTransport = new StreamableHTTPClientTransport(new URL(getServerUrl('/sse')), {
-            protocolVersion: '2024-11-05',
+        // Verify the server rejects an unknown/mismatched SSE session ID on POST /mcp
+        // (real Legacy SSE GET /sse session cross-protocol rejection is verified in the test below).
+        const response = await fetch(getServerUrl('/mcp').toString(), {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json, text/event-stream',
+                'mcp-protocol-version': '2024-11-05',
+                'mcp-session-id': 'fake-sse-session-id',
+            },
+            body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'ping',
+            }),
         })
-        const sseClient = new Client(
-            { name: 'cross-protocol-test', version: '1.0.0' },
-            { capabilities: {} }
-        )
 
-        try {
-            await sseClient.connect(sseTransport)
-
-            // The SSE transport manages a session internally. We need to find the session ID.
-            // Since SSE sessions are managed server-side and don't expose the ID via headers,
-            // we can extract it from the endpoint URL parameter.
-            // For this test, we'll verify the server rejects mismatched protocol usage
-            // by trying to POST to /mcp with a session ID that doesn't exist in the
-            // Streamable HTTP transport map.
-
-            const response = await fetch(getServerUrl('/mcp').toString(), {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json, text/event-stream',
-                    'mcp-protocol-version': '2024-11-05',
-                    'mcp-session-id': 'fake-sse-session-id',
-                },
-                body: JSON.stringify({
-                    jsonrpc: '2.0',
-                    id: 1,
-                    method: 'ping',
-                }),
-            })
-
-            // Should be rejected — either because the session ID is unknown (400)
-            expect(response.status).toBe(400)
-        } finally {
-            await sseClient.close()
-        }
+        // Should be rejected because the session ID is unknown (400)
+        expect(response.status).toBe(400)
     })
 
     test('should reject a real Legacy SSE session ID on POST /mcp with cross-protocol 400', async () => {

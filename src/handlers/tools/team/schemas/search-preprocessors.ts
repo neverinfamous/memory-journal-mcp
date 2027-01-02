@@ -16,7 +16,7 @@ import { isRecord } from '../../../../utils/type-guards.js'
 const TEAM_SEARCH_QUERY_ALIASES = ['q', 'text', 'message', 'description', 'content'] as const
 const TEAM_SEMANTIC_QUERY_ALIASES = ['q', 'text', 'message', 'description'] as const
 
-/** Preprocessor for team_get_recent: normalizes `sort_by` and `include_archived` aliases. */
+/** Preprocessor for team_get_recent: normalizes `sort_by`, `include_archived`, and numeric/offset `cursor` aliases. */
 export function preprocessTeamSortByOnly(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
@@ -26,7 +26,11 @@ export function preprocessTeamSortByOnly(val: unknown): unknown {
         val['sort'] !== undefined ||
         val['order'] !== undefined ||
         val['order_by'] !== undefined ||
-        (rawSortBy !== undefined && rawSortBy !== 'timestamp' && rawSortBy !== 'importance') ||
+        val['sortBy'] !== undefined ||
+        (rawSortBy !== undefined &&
+            rawSortBy !== 'timestamp' &&
+            rawSortBy !== 'importance' &&
+            rawSortBy !== 'blended') ||
         val['archived'] !== undefined ||
         val['is_archived'] !== undefined ||
         val['isArchived'] !== undefined ||
@@ -90,8 +94,9 @@ export function preprocessSemanticSearchQuery(val: unknown): unknown {
     return foldFirstQueryAlias(healSearchPayload(val), TEAM_SEMANTIC_QUERY_ALIASES)
 }
 
-/** Map legacy relationship aliases used in team_link_entries / team_unlink_entries to canonical relationship types. */
+/** Map legacy relationship aliases used in team_link_entries, team_unlink_entries, and team_visualize_relationships to canonical relationship types (bypassed when request context sets agentHealing: false). */
 export function normalizeTeamLinkRelationshipType(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
     if (val === 'resolves') return 'resolved'
     if (val === 'relates_to' || val === 'related_to' || val === 'duplicates') return 'references'
     if (val === 'depends_on') return 'blocked_by'
@@ -137,6 +142,7 @@ function normalizeAliasGroup(
             firstVal = transformed
             hasFirst = true
         } else if (!Object.is(transformed, firstVal)) {
+            // [INVARIANT] Leave conflicting aliases intact so downstream `.strict()` validation fails closed.
             return
         }
     }
@@ -149,7 +155,7 @@ function normalizeAliasGroup(
     target[canonicalKey] = firstVal
 }
 
-/** Preprocessor for TeamLinkEntriesSchema & TeamLinkEntriesSchemaMcp: normalizes aliases while preserving conflicting or unknown keys for .strict(). */
+/** Preprocessor for TeamLinkEntriesSchema & TeamLinkEntriesSchemaMcp (`.loose()` passes conflicting/unknown keys through so downstream strict handler parsing fails closed). */
 export function preprocessTeamLinkEntries(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
@@ -174,7 +180,7 @@ export function preprocessTeamUnlinkEntries(val: unknown): unknown {
     return cloned ?? val
 }
 
-/** Preprocessor for TeamVisualizeRelationshipsSchema: coerces and clamps `limit` (1-500), normalizes `format`, and canonicalizes `relationship_type` aliases while preserving unknown keys for `.strict()`. */
+/** Preprocessor for TeamVisualizeRelationshipsSchema: coerces positive-int `limit` strings and caps upper bound at 500, normalizes `format`, and canonicalizes `relationship_type` aliases while preserving unknown keys for `.strict()`. */
 export function preprocessTeamVisualizeRelationships(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val

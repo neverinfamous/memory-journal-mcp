@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { runFastGit } from '../../helpers/git-test-repo.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Command } from 'commander'
@@ -25,13 +26,31 @@ import {
     parseStaticTreeLabelsAsync,
 } from '../../../src/handlers/resources/repo-map/labels.js'
 import { buildPromptsMarkdownTable, buildResourcesMarkdownTable } from '../../../scripts/update-code-map.js'
-import { getOrCreateInflightGitRecency } from '../../../src/handlers/resources/repo-map/cache.js'
+import {
+    getCachedScan,
+    getOrCreateInflightGitRecency,
+    setCachedScan,
+} from '../../../src/handlers/resources/repo-map/cache.js'
+import { logger } from '../../../src/utils/logger.js'
+import {
+    buildRepoMapGitEnv,
+    loadGitAllowedPathsAsync,
+    parseGitAllowedPathsOutput,
+    verifySafeLocalGitDirAsync,
+} from '../../../src/handlers/resources/repo-map/git-files.js'
 import * as gitRecencyModule from '../../../src/handlers/resources/repo-map/git-recency.js'
 import { parseGitRecencyOutput } from '../../../src/handlers/resources/repo-map/git-recency.js'
 import {
+    detectCodeMapSummaryAsync as detectCodeMapSummaryAsyncDirect,
+    readSmallRegularFileAsync as readSmallRegularFileAsyncDirect,
+    resolveSafeSubpathAsync as resolveSafeSubpathAsyncDirect,
+} from '../../../src/handlers/resources/repo-map/file-reader.js'
+import {
     clearRepoMapCache,
+    getRepoMapResourceDefinitions,
     parseRepoMapQueryOptions,
 } from '../../../src/handlers/resources/repo-map/index.js'
+import { parseRepoMapQueryOptions as parseRepoMapQueryOptionsDirect } from '../../../src/handlers/resources/repo-map/query-options.js'
 import { renderRepoMapMarkdown } from '../../../src/handlers/resources/repo-map/renderer.js'
 import {
     isOsJunkFileName,
@@ -1087,21 +1106,26 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             expect(payload.workspaceId).toBe('cli-repo')
             expect(payload.markdown).toContain('# Repo Map · cli-repo · root')
 
-            await expect(repoMapAction({ path: '   ', anchors: false }, dummyCmd)).rejects.toThrow(
-                'EXIT:1'
-            )
-            expect(stderrChunks.join('')).toContain("Invalid --path ''")
+            const prevExitCode = process.exitCode
+            try {
+                process.exitCode = undefined
+                await repoMapAction({ path: '   ', anchors: false }, dummyCmd)
+                expect(process.exitCode).toBe(1)
+                expect(stderrChunks.join('')).toContain("Invalid --path ''")
 
-            await expect(repoMapAction({ depth: 9, anchors: false }, dummyCmd)).rejects.toThrow(
-                'EXIT:1'
-            )
-            expect(stderrChunks.join('')).toContain("Invalid --depth '9'")
+                process.exitCode = undefined
+                await repoMapAction({ depth: 9, anchors: false }, dummyCmd)
+                expect(process.exitCode).toBe(1)
+                expect(stderrChunks.join('')).toContain("Invalid --depth '9'")
 
-            await expect(
-                repoMapAction({ maxEntries: 999, anchors: false }, dummyCmd)
-            ).rejects.toThrow('EXIT:1')
-            expect(stderrChunks.join('')).toContain("Invalid --max-entries '999'")
-            expect(exitSpy).toHaveBeenCalledWith(1)
+                process.exitCode = undefined
+                await repoMapAction({ maxEntries: 999, anchors: false }, dummyCmd)
+                expect(process.exitCode).toBe(1)
+                expect(stderrChunks.join('')).toContain("Invalid --max-entries '999'")
+                expect(exitSpy).not.toHaveBeenCalled()
+            } finally {
+                process.exitCode = prevExitCode
+            }
         } finally {
             stdoutSpy.mockRestore()
             stderrSpy.mockRestore()
@@ -1412,14 +1436,21 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             configPath: undefined,
         } as unknown as ReturnType<typeof dbHelperModule.resolveCliServerOptions>)
         const stdoutChunks: string[] = []
-        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((
+            chunk: string | Uint8Array,
+            encodingOrCb?: unknown,
+            cb?: unknown
+        ) => {
             stdoutChunks.push(String(chunk))
+            const done = typeof encodingOrCb === 'function' ? encodingOrCb : typeof cb === 'function' ? cb : undefined
+            if (typeof done === 'function') (done as () => void)()
             return true
-        })
+        }) as typeof process.stdout.write)
         const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
         const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code) => {
             throw new Error(`EXIT:${String(code ?? 0)}`)
         })
+        const prevExitCode = process.exitCode
         try {
             await expect(
                 repoMapAction({ dumpConfig: true, anchors: true }, dummyCmd)
@@ -1427,11 +1458,12 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             expect(stdoutChunks.join('')).toContain('remote-only-default')
             expect(getDbSpy).not.toHaveBeenCalled()
 
-            await expect(
-                repoMapAction({ repo: 'nonexistent-repo', anchors: true }, dummyCmd)
-            ).rejects.toThrow('EXIT:1')
+            process.exitCode = undefined
+            await repoMapAction({ repo: 'nonexistent-repo', anchors: true }, dummyCmd)
+            expect(process.exitCode).toBe(1)
             expect(getDbSpy).not.toHaveBeenCalled()
         } finally {
+            process.exitCode = prevExitCode
             exitSpy.mockRestore()
             stdoutSpy.mockRestore()
             stderrSpy.mockRestore()
@@ -1507,8 +1539,8 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
                 anchors: null,
             })
             expect(truncatedMd).toContain('2+ files')
-            expect(buildResourcesMarkdownTable()).toContain('| URI | Name |')
-            expect(buildPromptsMarkdownTable()).toContain('| Prompt | Description |')
+            expect(await buildResourcesMarkdownTable()).toContain('| URI | Name |')
+            expect(await buildPromptsMarkdownTable()).toContain('| Prompt | Description |')
         } finally {
             fs.rmSync(miscDir, { recursive: true, force: true })
         }
@@ -1624,7 +1656,11 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         expect(isSecretFileName('mcp_config_example.bak.json')).toBe(false)
         expect(isSecretFileName('cursor-mcp-example.json')).toBe(false)
         expect(isSecretFileName('memory-journal-config-example.json')).toBe(false)
-        expect(isSecretFileName('memory-journal.config.yaml')).toBe(false)
+        expect(isSecretFileName('memory-journal.config.yaml')).toBe(true)
+        expect(isSecretFileName('memory-journal.config.yml')).toBe(true)
+        expect(isSecretFileName('memory-journal.config.example.yaml')).toBe(false)
+        expect(isSecretFileName('secrets.env.prod')).toBe(true)
+        expect(isSecretFileName('secrets.env.example')).toBe(false)
         expect(isSecretFileName('config.bak.json')).toBe(false)
         expect(isSecretFileName('AGENTS.bak.md')).toBe(false)
         expect(isOsJunkFileName('.DS_Store')).toBe(true)
@@ -1732,34 +1768,37 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
             throw new Error(`EXIT:${String(code ?? 0)}`)
         }) as never)
+        const prevExitCode = process.exitCode
         const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
         try {
-            await expect(
-                repoMapAction({ repo: 'demo-repo', path: '../outside', anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
-            await expect(
-                repoMapAction({ repo: 'foo/../bar', anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
-            await expect(
-                repoMapAction({ repo: 'demo-repo', workspace: 'foo/../bar', anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
-            await expect(
-                repoMapAction({ repo: 'demo-repo', depth: Number.NaN, anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
-            await expect(
-                repoMapAction({ repo: 'demo-repo', depth: 2.5, anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
-            await expect(
-                repoMapAction({ repo: 'demo-repo', maxEntries: Number.NaN, anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
-            await expect(
-                repoMapAction({ repo: 'demo-repo', maxEntries: 10.5, anchors: true }, new Command())
-            ).rejects.toThrow('EXIT:1')
+            process.exitCode = undefined
+            await repoMapAction({ repo: 'demo-repo', path: '../outside', anchors: true }, new Command())
+            expect(process.exitCode).toBe(1)
+            for (const opts of [
+                { repo: 'foo/../bar', anchors: true },
+                { repo: 'demo-repo', workspace: 'foo/../bar', anchors: true },
+            ]) {
+                process.exitCode = undefined
+                await repoMapAction(opts as never, new Command())
+                expect(process.exitCode).toBe(1)
+            }
+            for (const opts of [
+                { repo: 'demo-repo', depth: Number.NaN, anchors: true },
+                { repo: 'demo-repo', depth: 2.5, anchors: true },
+                { repo: 'demo-repo', maxEntries: Number.NaN, anchors: true },
+                { repo: 'demo-repo', maxEntries: 10.5, anchors: true },
+            ]) {
+                process.exitCode = undefined
+                await repoMapAction(opts as never, new Command())
+                expect(process.exitCode).toBe(1)
+            }
+            expect(exitSpy).not.toHaveBeenCalled()
             expect(() =>
                 resolveCliRepoTarget({}, { defaultWorkspaceId: 'foo/../bar', projectRegistry: {} })
             ).toThrow(/Invalid default workspace/)
             expect(getDbSpy).not.toHaveBeenCalled()
         } finally {
+            process.exitCode = prevExitCode
             exitSpy.mockRestore()
             stderrSpy.mockRestore()
             getDbSpy.mockRestore()
@@ -1784,6 +1823,327 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             ).toEqual({ workspaceId: 'default' })
         } finally {
             clearActiveSessionProject(rt)
+        }
+    })
+
+    it('blocks oauth_creds.json / google_accounts.json and respects .gitignore allowlists in Git repos', async () => {
+        expect(isSecretFileName('oauth_creds.json')).toBe(true)
+        expect(isSecretFileName('google_accounts.json')).toBe(true)
+
+        const parsed = parseGitAllowedPathsOutput(
+            'README.md\0config/sidecars/a/sidecar.json\0docs/v1..v2-migration.md\0../escape\0a/../b\0',
+            false
+        )
+        expect(parsed.files.has('README.md')).toBe(true)
+        expect(parsed.files.has('config/sidecars/a/sidecar.json')).toBe(true)
+        expect(parsed.files.has('docs/v1..v2-migration.md')).toBe(true)
+        expect(parsed.files.has('../escape')).toBe(false)
+        expect(parsed.files.has('a/../b')).toBe(false)
+        expect(parsed.dirs.has('config')).toBe(true)
+        expect(parsed.dirs.has('config/sidecars')).toBe(true)
+        expect(parsed.dirs.has('config/sidecars/a')).toBe(true)
+        expect(parsed.dirs.has('docs')).toBe(true)
+
+        const winParsed = parseGitAllowedPathsOutput('src/App.ts\0', true)
+        expect(winParsed.caseInsensitive).toBe(true)
+        expect(winParsed.files.has('src/app.ts')).toBe(true)
+        expect(winParsed.dirs.has('src')).toBe(true)
+
+        const gitRepo = fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-git-${crypto.randomUUID()}-`))
+        try {
+            runFastGit(gitRepo, ['init', '--quiet'])
+            fs.mkdirSync(path.join(gitRepo, 'config'), { recursive: true })
+            fs.mkdirSync(path.join(gitRepo, 'antigravity-runtime', 'nested'), { recursive: true })
+            fs.writeFileSync(
+                path.join(gitRepo, '.gitignore'),
+                '*\n!.gitignore\n!config/\n!config/AGENTS.md\n',
+                'utf8'
+            )
+            fs.writeFileSync(path.join(gitRepo, 'config', 'AGENTS.md'), '# Rules\n', 'utf8')
+            fs.writeFileSync(path.join(gitRepo, 'oauth_creds.json'), '{"token":"x"}\n', 'utf8')
+            fs.writeFileSync(
+                path.join(gitRepo, 'antigravity-runtime', 'nested', 'state.bin'),
+                'ignored',
+                'utf8'
+            )
+
+            const canonical = fs.realpathSync(gitRepo)
+            const scanned = await scanRepositoryTreeAsync(canonical, '', 3, canonical)
+            expect(scanned.walkTruncated).toBe(false)
+            const names = scanned.nodes.map((n) => n.name)
+            expect(names).toContain('.gitignore')
+            expect(names).toContain('config')
+            expect(names).not.toContain('antigravity-runtime')
+            expect(names).not.toContain('oauth_creds.json')
+            expect(scanned.totalFiles).toBe(2)
+        } finally {
+            fs.rmSync(gitRepo, { recursive: true, force: true })
+        }
+    })
+
+    it('rejects symlinked .git, malicious gitdir: targets, and parent .git traversal (H1/M1)', async () => {
+        const base = fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-h1-${crypto.randomUUID()}-`))
+        try {
+            const parentRepo = path.join(base, 'parent-repo')
+            const nestedNonGit = path.join(parentRepo, 'sub')
+            const outsideGit = path.join(base, 'outside-git')
+            const symlinkRepo = path.join(base, 'symlink-repo')
+            const uncRepo = path.join(base, 'unc-repo')
+            const escapeRepo = path.join(base, 'escape-repo')
+            const worktreeRepo = path.join(base, 'wt-repo')
+            const validWtTarget = path.join(base, 'allowed-root', 'wt-gitdir')
+            const allowedRoot = path.join(base, 'allowed-root')
+
+            fs.mkdirSync(nestedNonGit, { recursive: true })
+            fs.mkdirSync(outsideGit, { recursive: true })
+            fs.mkdirSync(symlinkRepo, { recursive: true })
+            fs.mkdirSync(uncRepo, { recursive: true })
+            fs.mkdirSync(escapeRepo, { recursive: true })
+            fs.mkdirSync(worktreeRepo, { recursive: true })
+            fs.mkdirSync(validWtTarget, { recursive: true })
+
+            // Parent repo has .git and a commit; nested non-git sub must NOT walk upward.
+            runFastGit(parentRepo, ['init', '--quiet'])
+            runFastGit(parentRepo, ['config', 'user.email', 'test@example.com'])
+            runFastGit(parentRepo, ['config', 'user.name', 'Test'])
+            fs.writeFileSync(path.join(nestedNonGit, 'file.ts'), 'export const x = 1\n', 'utf8')
+            runFastGit(parentRepo, ['add', '.'])
+            runFastGit(parentRepo, ['commit', '--quiet', '-m', 'init'])
+
+            expect(await verifySafeLocalGitDirAsync(nestedNonGit)).toBe(false)
+            expect(await loadGitAllowedPathsAsync(nestedNonGit, '')).toBeNull()
+            const subRecency = await gitRecencyModule.fetchGitRecencyAsync(nestedNonGit)
+            expect(subRecency.gitAvailable).toBe(false)
+            expect(buildRepoMapGitEnv(nestedNonGit).GIT_CEILING_DIRECTORIES).toBe(path.dirname(nestedNonGit))
+
+            // Symlinked .git directory must be rejected.
+            const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+            fs.symlinkSync(outsideGit, path.join(symlinkRepo, '.git'), linkType)
+            expect(await verifySafeLocalGitDirAsync(symlinkRepo)).toBe(false)
+
+            // Regular .git file with UNC, mixed-slash UNC, device prefix, ADS, or escaping relative gitdir: must be rejected.
+            fs.writeFileSync(
+                path.join(uncRepo, '.git'),
+                'gitdir: \\\\attacker.example\\share\\git\n',
+                'utf8'
+            )
+            expect(await verifySafeLocalGitDirAsync(uncRepo, [allowedRoot])).toBe(false)
+
+            fs.writeFileSync(
+                path.join(uncRepo, '.git'),
+                'gitdir: \\/attacker.example/share/git\n',
+                'utf8'
+            )
+            expect(await verifySafeLocalGitDirAsync(uncRepo, [allowedRoot])).toBe(false)
+
+            fs.writeFileSync(
+                path.join(uncRepo, '.git'),
+                'gitdir: /\\attacker.example/share/git\n',
+                'utf8'
+            )
+            expect(await verifySafeLocalGitDirAsync(uncRepo, [allowedRoot])).toBe(false)
+
+            fs.writeFileSync(path.join(escapeRepo, '.git'), 'gitdir: ../outside-git\n', 'utf8')
+            expect(await verifySafeLocalGitDirAsync(escapeRepo)).toBe(false)
+            expect(await verifySafeLocalGitDirAsync(escapeRepo, [allowedRoot])).toBe(false)
+
+            fs.writeFileSync(path.join(escapeRepo, '.git'), 'gitdir: file.txt:stream\n', 'utf8')
+            expect(await verifySafeLocalGitDirAsync(escapeRepo, [allowedRoot])).toBe(false)
+
+            // Valid worktree gitdir inside allowedIoRoots passes; without allowedIoRoots it fails closed.
+            fs.writeFileSync(path.join(worktreeRepo, '.git'), `gitdir: ${validWtTarget}\n`, 'utf8')
+            expect(await verifySafeLocalGitDirAsync(worktreeRepo)).toBe(false)
+            expect(await verifySafeLocalGitDirAsync(worktreeRepo, [allowedRoot])).toBe(true)
+
+            // Valid local .git directory passes.
+            expect(await verifySafeLocalGitDirAsync(parentRepo)).toBe(true)
+            const validRecency = await gitRecencyModule.fetchGitRecencyAsync(parentRepo)
+            expect(validRecency.gitAvailable).toBe(true)
+            expect(validRecency.byFile.size).toBeGreaterThanOrEqual(1)
+
+            // Local core.abbrev < 7 must still produce >=7-char SHAs via -c core.abbrev=7.
+            runFastGit(parentRepo, ['config', 'core.abbrev', '4'])
+            const abbrevRecency = await gitRecencyModule.fetchGitRecencyAsync(parentRepo)
+            expect(abbrevRecency.gitAvailable).toBe(true)
+            expect(abbrevRecency.byFile.size).toBeGreaterThanOrEqual(1)
+
+            // Static source contract check: both git-files.ts and git-recency.ts disable core.fsmonitor.
+            const gitFilesSrc = fs.readFileSync(
+                path.resolve(process.cwd(), 'src/handlers/resources/repo-map/git-files.ts'),
+                'utf8'
+            )
+            const gitRecencySrc = fs.readFileSync(
+                path.resolve(process.cwd(), 'src/handlers/resources/repo-map/git-recency.ts'),
+                'utf8'
+            )
+            expect(gitFilesSrc).toContain("'core.fsmonitor=false'")
+            expect(gitFilesSrc).toContain("'--literal-pathspecs'")
+            expect(gitRecencySrc).toContain("'core.fsmonitor=false'")
+            expect(gitRecencySrc).toContain("'core.abbrev=7'")
+        } finally {
+            fs.rmSync(base, { recursive: true, force: true })
+        }
+    })
+
+    it('matches bracketed subpaths literally when loading git-allowed paths', async () => {
+        const bracketRepo = fs.mkdtempSync(path.join(os.tmpdir(), `mj-repomap-literal-${crypto.randomUUID()}-`))
+        try {
+            const pageDir = path.join(bracketRepo, 'src', 'app', 'users', '[id]')
+            fs.mkdirSync(pageDir, { recursive: true })
+            fs.writeFileSync(path.join(pageDir, 'page.ts'), 'export default function Page() {}\n', 'utf8')
+            runFastGit(bracketRepo, ['init'])
+            runFastGit(bracketRepo, ['add', '.'])
+
+            const allowed = await loadGitAllowedPathsAsync(bracketRepo, 'src/app/users/[id]')
+            expect(allowed).not.toBeNull()
+            expect(allowed?.files.has('src/app/users/[id]/page.ts')).toBe(true)
+            expect(allowed?.dirs.has('src/app/users/[id]')).toBe(true)
+        } finally {
+            fs.rmSync(bracketRepo, { recursive: true, force: true })
+        }
+    })
+
+    it('rejects numeric project lookups on network transports when the registry path fails validation', async () => {
+        const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-outside-${crypto.randomUUID()}-`))
+        try {
+            const httpRuntime = new ServerRuntime()
+            httpRuntime.networkTransport = true
+            await expect(
+                readResource(
+                    'memory://repo-map/5',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    {
+                        allowedIoRoots: [repoDir],
+                        projectRegistry: {
+                            'memory-journal-mcp': {
+                                path: outsideDir,
+                                project_number: 5,
+                            },
+                        },
+                    },
+                    httpRuntime
+                )
+            ).rejects.toThrow(/path safety validation/i)
+        } finally {
+            fs.rmSync(outsideDir, { recursive: true, force: true })
+        }
+    })
+
+    it('stops parsing code-map H2 headings once 6 headings are collected', () => {
+        const md = [
+            '> Last updated: December 27, 2026',
+            '## Section 1',
+            '## Section 2',
+            '## Section 3',
+            '## Section 4',
+            '## Section 5',
+            '## Section 6',
+            '## Section 7',
+            '## Section 8',
+        ].join('\n')
+        const summary = parseCodeMapSummaryContent('test-server/code-map.md', md)
+        expect(summary.lastUpdated).toBe('December 27, 2026')
+        expect(summary.sections).toEqual([
+            'Section 1',
+            'Section 2',
+            'Section 3',
+            'Section 4',
+            'Section 5',
+            'Section 6',
+        ])
+    })
+
+    it('keeps query-options and file-reader direct exports identical to index/async-scanner re-exports', () => {
+        expect(parseRepoMapQueryOptions).toBe(parseRepoMapQueryOptionsDirect)
+        expect(detectCodeMapSummaryAsync).toBe(detectCodeMapSummaryAsyncDirect)
+        expect(readSmallRegularFileAsync).toBe(readSmallRegularFileAsyncDirect)
+        expect(resolveSafeSubpathAsync).toBe(resolveSafeSubpathAsyncDirect)
+    })
+
+    it('rejects trailing-slash and line-separator repo-map URIs instead of falling back', async () => {
+        const dynamicDef = getRepoMapResourceDefinitions()[1]
+        if (dynamicDef === undefined) {
+            throw new Error('Expected dynamic repo-map resource definition')
+        }
+        const ctx = { db, resourceCount: 1 }
+
+        await expect(readResource('memory://repo-map/', db)).rejects.toMatchObject({
+            code: 'RESOURCE_NOT_FOUND',
+        })
+        await expect(dynamicDef.handler('memory://repo-map/', ctx)).rejects.toMatchObject({
+            code: -32602,
+            message: expect.stringMatching(/Invalid repository name/i),
+        })
+        await expect(dynamicDef.handler('memory://journal/repo-map/', ctx)).rejects.toMatchObject({
+            code: -32602,
+            message: expect.stringMatching(/Invalid repository name/i),
+        })
+        await expect(dynamicDef.handler('memory://repo-map/foo\u2028bar', ctx)).rejects.toMatchObject({
+            code: -32602,
+        })
+    })
+
+    it('rejects hash-prefixed depth and max_entries query parameters', () => {
+        expect(() => parseRepoMapQueryOptions('memory://repo-map?depth=%232')).toThrow(
+            /Invalid 'depth' query parameter/i
+        )
+        expect(() => parseRepoMapQueryOptions('memory://repo-map?max_entries=%2350')).toThrow(
+            /Invalid 'max_entries' query parameter/i
+        )
+    })
+
+    it('evicts cached repo-map entries when Date.now() jumps backwards past TTL window', () => {
+        const nowSpy = vi.spyOn(Date, 'now')
+        try {
+            nowSpy.mockReturnValue(1_000_000)
+            setCachedScan('clock-skew-key', {
+                rootPath: repoDir,
+                relSubpath: '',
+                totalFiles: 0,
+                truncated: false,
+                entries: [],
+                dirsByRelPath: new Map(),
+            })
+            expect(getCachedScan('clock-skew-key')).toBeDefined()
+
+            nowSpy.mockReturnValue(500_000)
+            expect(getCachedScan('clock-skew-key')).toBeUndefined()
+        } finally {
+            nowSpy.mockRestore()
+            clearRepoMapCache()
+        }
+    })
+
+    it('logs unexpected non-ENOENT/ENOTDIR/ELOOP errors in readSmallRegularFileAsync', async () => {
+        const target = path.join(repoDir, 'README.md')
+        const debugSpy = vi.spyOn(logger, 'debug').mockImplementation(() => {})
+        const lstatSpy = vi.spyOn(fs.promises, 'lstat')
+        try {
+            const eacces = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+            lstatSpy.mockRejectedValueOnce(eacces)
+            expect(await readSmallRegularFileAsync(repoDir, target, 128)).toBeNull()
+            expect(debugSpy).toHaveBeenCalledTimes(1)
+            expect(debugSpy).toHaveBeenCalledWith(
+                'Repo-map file read failed',
+                expect.objectContaining({
+                    module: 'RepoMap',
+                    file: 'README.md',
+                    code: 'EACCES',
+                })
+            )
+
+            debugSpy.mockClear()
+            const enoent = Object.assign(new Error('no such file'), { code: 'ENOENT' })
+            lstatSpy.mockRejectedValueOnce(enoent)
+            expect(await readSmallRegularFileAsync(repoDir, target, 128)).toBeNull()
+            expect(debugSpy).not.toHaveBeenCalled()
+        } finally {
+            lstatSpy.mockRestore()
+            debugSpy.mockRestore()
         }
     })
 })

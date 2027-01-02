@@ -1,9 +1,3 @@
-/**
- * Memory Journal MCP Server - Kanban Template Resource Definitions
- *
- * Preserves cache immutability when stripping large item bodies.
- */
-
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_GITHUB } from '../../constants/icons.js'
 import { MEDIUM_PRIORITY, withCacheHints } from '../../utils/resource-annotations.js'
@@ -56,6 +50,7 @@ function validateKanbanTargetScope(
     const directKey = registry !== undefined ? findCanonicalRegistryKey(targetRepo, registry) : undefined
     let scopeWorkspace = directKey ?? targetRepo
     if (registry !== undefined && directKey === undefined) {
+        // [BOUNDARY] Map owner/repo slugs to registered short keys so pairStoredScope enforces project_number isolation, and cap reflected slug length in error messages.
         const slashParts = targetRepo.split('/')
         const ownerPart = slashParts[0]
         const repoPart = slashParts[1]
@@ -104,7 +99,7 @@ export function sanitizeKanbanBoard(board: KanbanBoard): KanbanBoard {
             items: column.items.map((item) => ({
                 id: item.id,
                 title: fenceInline(item.title),
-                url: item.url,
+                url: fenceInline(item.url),
                 type: item.type,
                 status: item.status !== null ? fenceKanbanStatus(item.status) : null,
                 createdAt: item.createdAt,
@@ -177,8 +172,9 @@ async function handleKanbanResource(uri: string, context: ResourceContext): Prom
     const board = await github.getProjectKanban(owner, projectNumber, repo)
     if (!board) {
         throw new ProtocolError(
-            ProtocolErrorCode.InternalError,
-            `Project #${String(projectNumber)} not found or Status field not configured`
+            ProtocolErrorCode.ResourceNotFound,
+            `Project #${String(projectNumber)} not found or Status field not configured`,
+            { uri }
         )
     }
 

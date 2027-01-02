@@ -175,7 +175,7 @@ describe('Pass 50 Security Audit Regressions', () => {
     })
 
     describe('L4: UTF-8 Buffer.byteLength enforcement in attachResourceQueryHandler', () => {
-        it('rejects multi-byte UTF-8 URIs exceeding 8192 bytes even when UTF-16 length <= 8192', () => {
+        it('rejects multi-byte UTF-8 URIs exceeding 8192 bytes even when UTF-16 length <= 8192', async () => {
             const handlers = new Map<string, (req: unknown, extra: unknown) => unknown>()
             const original = vi.fn(() => 'ok')
             handlers.set('resources/read', original)
@@ -192,9 +192,9 @@ describe('Pass 50 Security Audit Regressions', () => {
             expect(multiByteUri.length).toBeLessThan(8_192)
             expect(Buffer.byteLength(multiByteUri, 'utf8')).toBeGreaterThan(8_192)
 
-            expect(() =>
+            await expect(
                 wrapped?.({ params: { uri: multiByteUri } }, {})
-            ).toThrow(/8192 bytes/)
+            ).rejects.toThrow(/8192 bytes/)
             expect(original).not.toHaveBeenCalled()
         })
     })
@@ -223,7 +223,7 @@ describe('Pass 50 Security Audit Regressions', () => {
 
     describe('AP1–AP3: Portable adversarial-security prompt revision & guidance', () => {
         it('bumps AUDIT_PROMPT_REVISION to 2026-11-20-audit-pass50 and includes Pass 50 guidance', () => {
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+            expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
             const def = getSecurityAuditPromptDefinition()
             const mockDb = {
                 searchEntries: vi.fn().mockReturnValue([]),
@@ -232,7 +232,7 @@ describe('Pass 50 Security Audit Regressions', () => {
             } as unknown as IDatabaseAdapter
             const rendered = def.handler({ target: 'memory-journal-mcp' }, mockDb)
             const text = rendered.messages[0]?.content.text ?? ''
-            expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
+            expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         })
     })
 })

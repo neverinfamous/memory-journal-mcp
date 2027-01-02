@@ -5,7 +5,8 @@
 
 import { types as utilTypes } from 'node:util'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
-import { isPlainRecord, matchesNormalizedModeFlagKey } from './nested-exec-validation.js'
+import { matchesNormalizedModeFlagKey } from './nested-exec-validation.js'
+import { unboxPrimitiveSafely } from './rpc-bridge-intrinsics.js'
 
 const NESTED_OPT_CONFLICT_GROUPS: readonly (readonly string[])[] = [
     ['workspace_id', 'workspaceId', 'workspace', 'project_name', 'projectName'],
@@ -84,18 +85,12 @@ export function mergeNestedArgAndOptions(
 const MAX_SNAPSHOT_DEPTH = 12
 const MAX_SNAPSHOT_NODES = 2_000
 const MAX_SNAPSHOT_BYTES = 128 * 1024
+const MAX_SNAPSHOT_BIGINT_ABS = 1n << 4096n
 
-/** Unboxes boxed primitives via intrinsic slot accessors without invoking subclass `valueOf()` overrides. */
-function unboxPrimitiveSafely(
-    val: object
-): { isSymbol: true } | { isSymbol: false; prim: string | number | boolean | bigint } | undefined {
-    if (!utilTypes.isBoxedPrimitive(val)) return undefined
-    if (utilTypes.isStringObject(val)) return { isSymbol: false, prim: String.prototype.valueOf.call(val) }
-    if (utilTypes.isNumberObject(val)) return { isSymbol: false, prim: Number.prototype.valueOf.call(val) }
-    if (utilTypes.isBooleanObject(val)) return { isSymbol: false, prim: Boolean.prototype.valueOf.call(val) }
-    if (utilTypes.isBigIntObject(val)) return { isSymbol: false, prim: BigInt.prototype.valueOf.call(val) }
-    if (utilTypes.isSymbolObject(val)) return { isSymbol: true }
-    return undefined
+function assertSafeSnapshotBigInt(val: bigint): void {
+    if (val > MAX_SNAPSHOT_BIGINT_ABS || val < -MAX_SNAPSHOT_BIGINT_ABS) {
+        throw new Error('Nested executeCode argument exceeds snapshot BigInt magnitude limit')
+    }
 }
 
 interface SnapshotBudget {
@@ -104,7 +99,7 @@ interface SnapshotBudget {
 }
 
 function snapshotPlainRecord(
-    val: Record<string, unknown>,
+    val: object,
     depth: number,
     budget: SnapshotBudget,
     active: WeakSet<object>
@@ -129,7 +124,7 @@ function snapshotPlainRecord(
             if (budget.remainingBytes < 0) {
                 throw new Error('Nested executeCode argument exceeds snapshot byte limit')
             }
-            snap[key] = snapshotUntrustedValue(val[key], depth + 1, budget, active)
+            snap[key] = snapshotUntrustedValue(Reflect.get(val, key), depth + 1, budget, active)
         }
         return snap
     } finally {
@@ -142,9 +137,6 @@ function guardBinaryOrBoxedSnapshotValue(
     budget: SnapshotBudget
 ): { handled: boolean; unboxed?: unknown } {
     if (ArrayBuffer.isView(val) || utilTypes.isAnyArrayBuffer(val)) {
-        if (val.byteLength > budget.remainingBytes || val.byteLength > budget.remaining) {
-            throw new Error('Nested executeCode argument exceeds snapshot bounds')
-        }
         throw new Error('Nested executeCode argument does not support binary buffers')
     }
     const boxed = unboxPrimitiveSafely(val)
@@ -153,6 +145,9 @@ function guardBinaryOrBoxedSnapshotValue(
             throw new Error(
                 'Nested executeCode arguments must be plain data (functions and symbols are not allowed)'
             )
+        }
+        if (typeof boxed.prim === 'bigint') {
+            assertSafeSnapshotBigInt(boxed.prim)
         }
         if (typeof boxed.prim === 'string') {
             budget.remainingBytes -= Buffer.byteLength(boxed.prim, 'utf8')
@@ -181,6 +176,10 @@ function snapshotUntrustedValue(
     if (typeof val === 'function' || typeof val === 'symbol') {
         throw new Error('Nested executeCode arguments must be plain data (functions and symbols are not allowed)')
     }
+    if (typeof val === 'bigint') {
+        assertSafeSnapshotBigInt(val)
+        return val
+    }
     if (val === null || typeof val !== 'object') return val
     if (depth >= MAX_SNAPSHOT_DEPTH || budget.remaining <= 0) {
         throw new Error('Nested executeCode argument exceeds snapshot bounds')
@@ -198,7 +197,7 @@ function snapshotUntrustedValue(
         budget.remaining -= Math.max(1, len)
         active.add(val)
         try {
-            const out: unknown[] = new Array<unknown>(len)
+            const out = new Array<unknown>(len)
             for (let i = 0; i < len; i++) {
                 out[i] = snapshotUntrustedValue(val[i], depth + 1, budget, active)
             }
@@ -207,16 +206,20 @@ function snapshotUntrustedValue(
             active.delete(val)
         }
     }
-    if (!isPlainRecord(val)) return val
     return snapshotPlainRecord(val, depth, budget, active)
 }
 
+// [BOUNDARY] Deep-copies untrusted VM args into bounded null-prototype clones (depth/node/byte/BigInt caps) to block TOCTOU getters, proto pollution, and DoS.
 function snapshotUntrustedArg(arg: unknown): {
     safeArg: unknown
     argRec: Record<string, unknown> | undefined
 } {
     if (typeof arg === 'function' || typeof arg === 'symbol') {
         throw new Error('Nested executeCode arguments must be plain data (functions and symbols are not allowed)')
+    }
+    if (typeof arg === 'bigint') {
+        assertSafeSnapshotBigInt(arg)
+        return { safeArg: arg, argRec: undefined }
     }
     if (typeof arg === 'string') {
         if (Buffer.byteLength(arg, 'utf8') > MAX_SNAPSHOT_BYTES) {
@@ -240,7 +243,7 @@ function snapshotUntrustedArg(arg: unknown): {
         )
         return { safeArg: snapArr, argRec: undefined }
     }
-    if (!isPlainRecord(arg)) return { safeArg: arg, argRec: undefined }
+    if (arg === null || typeof arg !== 'object') return { safeArg: arg, argRec: undefined }
     const snap = snapshotPlainRecord(
         arg,
         0,

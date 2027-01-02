@@ -23,15 +23,15 @@ import {
     resolveTeamMutationProjectNumber,
 } from './team-pk-scope-helpers.js'
 import { createTeamMergeTagsTool } from './merge-tags-tool.js'
+import { executeTeamRestoreEntry } from './restore-entry.js'
 import { DESTRUCTIVE, WRITE } from '../../../../utils/annotations.js'
 import { healExistingSessionSummaryUpdateContent } from '../../schemas.js'
 import {
-     hasNonProjectTeamUpdateFields,
+    hasNonProjectTeamUpdateFields,
     TeamUpdateEntrySchema,
     TeamUpdateEntrySchemaMcp,
     TeamDeleteEntrySchema,
     TeamDeleteEntrySchemaMcp,
-    TeamRestoreEntrySchema,
     TeamRestoreEntrySchemaMcp,
     TeamUpdateOutputSchema,
     TeamDeleteOutputSchema,
@@ -286,6 +286,9 @@ function executeTeamDeleteEntry(
             recoverable: true,
         }
     }
+    const denied = checkSingleTeamOwnership(teamDb, context, entry_id, 'delete', wsId)
+    if (denied !== null) return denied
+
     if (expected_version !== undefined && existing.version !== expected_version) {
         return {
             success: false,
@@ -296,9 +299,6 @@ function executeTeamDeleteEntry(
             recoverable: true,
         }
     }
-
-    const denied = checkSingleTeamOwnership(teamDb, context, entry_id, 'delete', wsId)
-    if (denied !== null) return denied
 
     const deleted = teamDb.deleteEntry(entry_id, false, wsId)
     if (!deleted.success) {
@@ -324,96 +324,6 @@ function executeTeamDeleteEntry(
     }
 }
 
-function teamRestoreNotFoundResponse(
-    entryId: number,
-    error: string,
-    suggestion: string
-): Record<string, unknown> {
-    return {
-        success: false,
-        entryId,
-        error,
-        code: 'RESOURCE_NOT_FOUND',
-        category: 'resource',
-        suggestion,
-        recoverable: true,
-    }
-}
-
-async function executeTeamRestoreEntry(
-    teamDb: NonNullable<ToolContext['teamDb']>,
-    context: ToolContext,
-    params: unknown
-): Promise<unknown> {
-    const { entry_id, project_number, workspace_id } = TeamRestoreEntrySchema.parse(params)
-
-    let wsId = resolveWriteWorkspaceId(workspace_id, project_number, context.config)
-    const existing = teamDb.getEntryByIdIncludeDeleted(entry_id, wsId)
-    const projectNumber = resolveTeamMutationProjectNumber(
-        context,
-        wsId,
-        project_number,
-        workspace_id,
-        existing?.projectNumber
-    )
-    if (projectNumber === undefined || projectNumber === null) {
-        return missingProjectNumberResponse()
-    }
-    wsId = resolveWriteWorkspaceId(
-        workspace_id ?? existing?.workspaceId,
-        projectNumber,
-        context.config
-    )
-
-    if (
-        !existing ||
-        (existing.projectNumber !== projectNumber &&
-            !canRealignOrphanedRegisteredProject(context, wsId, projectNumber, existing))
-    ) {
-        return teamRestoreNotFoundResponse(
-            entry_id,
-            `Team entry ${String(entry_id)} not found or lacks permission for project ${String(projectNumber)}`,
-            'Verify the team entry ID and project number, and try again'
-        )
-    }
-
-    const denied = checkSingleTeamOwnership(teamDb, context, entry_id, 'restore', wsId)
-    if (denied !== null) return denied
-
-    const success = teamDb.restoreEntry(entry_id, wsId)
-    if (!success) {
-        return teamRestoreNotFoundResponse(
-            entry_id,
-            `Team entry ${String(entry_id)} not found or not deleted`,
-            'Verify the team entry ID and that it is currently soft-deleted'
-        )
-    }
-
-    let indexStatus: string | undefined
-    let warning: string | undefined
-    if (context.teamVectorManager !== undefined) {
-        const restored = teamDb.getEntryById(entry_id, wsId)
-        if (restored !== null && restored !== undefined) {
-            try {
-                await context.teamVectorManager.addEntry(restored)
-                indexStatus = 'success'
-            } catch (vecErr) {
-                indexStatus = 'failed'
-                warning = sanitizeErrorMessageForResponse(`Team vector re-indexing failed: ${vecErr instanceof Error ? vecErr.message : String(vecErr)}`)
-            }
-        }
-    }
-
-    triggerTeamNotifications(context)
-
-    return {
-        success: true,
-        entryId: entry_id,
-        ...(indexStatus !== undefined ? { indexStatus } : {}),
-        ...(warning !== undefined ? { warning } : {}),
-    }
-}
-
 export function getTeamAdminCrudTools(context: ToolContext): ToolDefinition[] {
     const { teamDb } = context
 
@@ -426,7 +336,7 @@ export function getTeamAdminCrudTools(context: ToolContext): ToolDefinition[] {
                 'structure (## section headers). Do NOT restructure or add new top-level sections ' +
                 'unless explicitly requested. Pass expected_version for optimistic locking. ' +
                 'Pass null to clear a metadata field. Supports content, type, tags, and ' +
-                '11 metadata fields. Requires TEAM_DB_PATH.',
+                'metadata fields. Requires TEAM_DB_PATH.',
             group: 'team',
             inputSchema: TeamUpdateEntrySchemaMcp,
             outputSchema: TeamUpdateOutputSchema,

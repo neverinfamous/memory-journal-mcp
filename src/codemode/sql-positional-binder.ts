@@ -65,7 +65,8 @@ interface PlaceholderBindResult {
 
 /**
  * Binds positional and named values against placeholder columns. Fails when any placeholder is
- * left unbound or names no column; surplus trailing positional binds are ignored.
+ * left unbound or names no column (directly in record-bind fallback, or via `onBind` for named
+ * and positional binds); surplus trailing positional binds are ignored.
  */
 function bindPlaceholders(
     cleanSql: string,
@@ -161,6 +162,7 @@ function parseUpdate(cleanSql: string, args: unknown[]): ParsedSql {
     if (!bindRes.ok || !parseUpdateSetLiterals(cleanSql, setFields)) return UNMAPPED
 
     const payload: Record<string, unknown> = { ...setFields }
+    // [INVARIANT] Move `SET workspace_id = ...` to `target_workspace_id` so destination moves never collide with source `WHERE workspace_id`.
     if (typeof payload['workspace_id'] === 'string' && payload['workspace_id'] !== '') {
         payload['target_workspace_id'] ??= payload['workspace_id']
         Reflect.deleteProperty(payload, 'workspace_id')
@@ -180,7 +182,7 @@ function parseUpdate(cleanSql: string, args: unknown[]): ParsedSql {
               ? whereLiteralScope['project_number']
               : undefined
     const setProj = readAssignedProjectNumber(setFields['project_number'])
-    if (setProj !== undefined && whereProj !== undefined && Number(setProj) !== whereProj) {
+    if (setProj !== undefined && whereProj !== undefined && setProj !== whereProj) {
         return UNMAPPED
     }
     const lockedScope: SqlLockedScope = {
@@ -292,7 +294,7 @@ function parseInsert(cleanSql: string, args: unknown[]): ParsedSql {
 
 function parseWhereOnly(cleanSql: string, args: unknown[], action: 'delete' | 'get_by_id'): ParsedSql {
     if (action === 'get_by_id') {
-        const fromIdx = cleanSql.search(/\bFROM\b/i)
+        const fromIdx = findTopLevelSqlKeyword(cleanSql, 'FROM')
         const selectSlice = fromIdx >= 0 ? cleanSql.slice(0, fromIdx) : cleanSql
         if (/\b(?:COUNT|SUM|AVG|MIN|MAX)\s*\(/i.test(selectSlice)) return UNMAPPED
     }

@@ -6,6 +6,7 @@ import { bucketInParams, DUAL_IN_PARAM_BUCKETS } from './row-helpers.js'
 import {
     executeLinkEntriesMutation,
     executeUnlinkEntriesMutation,
+    type RelationshipEndpointScope,
 } from './relationship-mutations.js'
 import {
     queryActiveThreads,
@@ -60,7 +61,8 @@ export class RelationshipsManager {
         toEntryId: number,
         relationshipType: RelationshipType,
         description?: string,
-        workspaceId?: string
+        workspaceId?: string,
+        endpointScope?: RelationshipEndpointScope
     ): Relationship {
         const inserted = executeLinkEntriesMutation(
             this.db,
@@ -68,7 +70,8 @@ export class RelationshipsManager {
             toEntryId,
             relationshipType,
             description,
-            workspaceId
+            workspaceId,
+            endpointScope
         )
         if (inserted.duplicate !== true) {
             this.ctx.scheduleSave()
@@ -80,14 +83,16 @@ export class RelationshipsManager {
         fromEntryId: number,
         toEntryId: number,
         relationshipType?: RelationshipType,
-        workspaceId?: string
+        workspaceId?: string,
+        endpointScope?: RelationshipEndpointScope
     ): { deletedCount: number } {
         const res = executeUnlinkEntriesMutation(
             this.db,
             fromEntryId,
             toEntryId,
             relationshipType,
-            workspaceId
+            workspaceId,
+            endpointScope
         )
         if (res.deletedCount > 0) {
             this.ctx.scheduleSave()
@@ -96,8 +101,8 @@ export class RelationshipsManager {
     }
 
     /**
-     * Relationships touching an entry. When `workspaceId` is provided (and not '*'), only
-     * relationships whose both endpoints are in that workspace are returned.
+     * Relationships touching an entry. Omitted or blank `workspaceId` defaults to `'default'`;
+     * unless `workspaceId === '*'`, both endpoints must belong to that effective workspace.
      */
     getRelationships(entryId: number, workspaceId?: string): Relationship[] {
         if (!Number.isSafeInteger(entryId) || entryId <= 0) return []
@@ -109,19 +114,20 @@ export class RelationshipsManager {
         const buildParams = (first: unknown[]): unknown[] => (scoped ? [...first, scopeId, scopeId] : first)
         const rows = this.db
             .prepare<unknown[], Relationship>(
-                `SELECT r.id, r.from_entry_id as fromEntryId, r.to_entry_id as toEntryId,
+                `SELECT r.id as id, r.from_entry_id as fromEntryId, r.to_entry_id as toEntryId,
                         r.relationship_type as relationshipType, r.description, r.created_at as createdAt
                  FROM relationships r
                  CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id
                  CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id
                  WHERE r.from_entry_id = ? AND r.from_entry_id != r.to_entry_id AND ${peerFilter}
                  UNION ALL
-                 SELECT r.id, r.from_entry_id as fromEntryId, r.to_entry_id as toEntryId,
+                 SELECT r.id as id, r.from_entry_id as fromEntryId, r.to_entry_id as toEntryId,
                         r.relationship_type as relationshipType, r.description, r.created_at as createdAt
                  FROM relationships r
                  CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id
                  CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id
-                 WHERE r.to_entry_id = ? AND r.from_entry_id != ? AND ${peerFilter}`
+                 WHERE r.to_entry_id = ? AND r.from_entry_id != ? AND ${peerFilter}
+                 ORDER BY id ASC`
             )
             .all(...buildParams([entryId]), ...buildParams([entryId, entryId]))
 
@@ -193,6 +199,12 @@ export class RelationshipsManager {
             }
         }
 
+        for (const list of result.values()) {
+            if (list.length > 1) {
+                list.sort((a, b) => a.id - b.id)
+            }
+        }
+
         return result
     }
 
@@ -215,6 +227,7 @@ export class RelationshipsManager {
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
         const baseActiveFilter = `endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.is_archived = 0 AND peer.is_archived = 0`
+        // [INTENT] Wildcard ('*') hub counts intentionally include cross-workspace bridge edges.
         const peerFilter = scoped
             ? `${baseActiveFilter} AND endpoint.workspace_id = ? AND peer.workspace_id = ?`
             : baseActiveFilter
@@ -273,6 +286,7 @@ export class RelationshipsManager {
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
         const filter = scoped ? ' AND e.workspace_id = ?' : ''
+        // [INTENT] Wildcard ('*') orphan counts treat cross-workspace bridge edges as linked.
         const peerFilter = scoped ? ' AND p.workspace_id = ?' : ''
         const params: unknown[] = scoped ? [scopeId, scopeId, scopeId] : []
 

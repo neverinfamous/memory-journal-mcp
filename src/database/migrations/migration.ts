@@ -22,6 +22,7 @@ export interface Migration {
 
 /**
  * Helper to add a column idempotently.
+ * [BOUNDARY] `table` and `columnDef` are interpolated into SQL and must only receive static migration literals.
  */
 export function addColumnIfNotExists(db: Database, table: string, columnDef: string, columnName: string): void {
     const tableInfo = db.prepare<unknown[], { name: string }>(`PRAGMA table_info(${table})`).all()

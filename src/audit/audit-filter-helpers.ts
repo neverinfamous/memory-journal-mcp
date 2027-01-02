@@ -1,5 +1,6 @@
 /**
- * Pre-compiled filter matching helpers for JSONL audit log searches.
+ * Pre-compiled filter matching helpers for JSONL audit log searches, sensitive
+ * URI/prompt target extraction, normalization, category resolution, and scope re-exports.
  */
 
 import {
@@ -186,7 +187,10 @@ const FILE_VIEW_URI_KEYS = [
     'absolute_path', 'AbsolutePath', 'file', 'File', 'filename', 'file_name', 'fileName',
 ] as const
 
-/** Extract a `memory://` resource URI from file-view fallback tool arguments (matching `handleViewFile`'s primary string precedence). */
+/**
+ * [BOUNDARY] Extract a `memory://` URI from file-view fallback args (matching `handleViewFile` key precedence);
+ * returning on the first defined string key (even non-`memory://`) blocks lower-precedence decoy spoofing.
+ */
 export function extractMemoryUriFromFileViewArgs(toolArgs: Record<string, unknown>): string | undefined {
     for (const key of FILE_VIEW_URI_KEYS) {
         const direct =

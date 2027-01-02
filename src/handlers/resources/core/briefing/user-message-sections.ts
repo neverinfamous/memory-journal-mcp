@@ -14,9 +14,11 @@ import {
 } from './graph-pivots-section.js'
 import { fenceNonCanonicalRefOrKey } from '../../../../utils/security-utils.js'
 import { isForbiddenProjectKey } from '../../../../utils/write-scope.js'
+import { normalizeSqliteUtcTimestamp } from '../../../tools/git-staleness-noise.js'
 import {
     escapeCell,
     escapeLinkLabel,
+    fenceUntrustedInline,
     fenceUntrustedList,
     sanitizeDisplayIdentifier,
 } from '../../fencing-helpers.js'
@@ -69,12 +71,12 @@ export interface BriefingUserMessageOptions {
 }
 
 /** [BOUNDARY] Only render workflow links that point at github.com without markdown/control chars. */
-const SAFE_GITHUB_URL_RE = /^https:\/\/github\.com\/[^\s()<>[\]|\\'"\p{Cc}\p{Zl}\p{Zp}]+$/u
+const SAFE_GITHUB_URL_RE = /^https:\/\/github\.com\/[^\s()<>[\]|\\'"`\p{Cc}\p{Zl}\p{Zp}]+$/u
 
 /** Compute a short relative-age string (e.g. '3d ago', '5h ago') from an ISO timestamp */
 export const relativeAge = (isoTimestamp: string): string | null => {
     try {
-        const diffMs = Date.now() - new Date(isoTimestamp).getTime()
+        const diffMs = Date.now() - new Date(normalizeSqliteUtcTimestamp(isoTimestamp)).getTime()
         if (!Number.isFinite(diffMs) || diffMs < 0) return null
         const minutes = Math.floor(diffMs / 60_000)
         if (minutes < 60) return `${String(minutes)}m ago`
@@ -83,6 +85,7 @@ export const relativeAge = (isoTimestamp: string): string | null => {
         const days = Math.floor(hours / 24)
         return `${String(days)}d ago`
     } catch {
+        // Non-string or unexpected runtime timestamp value; treat as unavailable.
         return null
     }
 }
@@ -113,9 +116,9 @@ export function formatCiDisplay(opts: BriefingUserMessageOptions): string {
             ciDisplay = formatWorkflowCounts(ws, opts.ciStatus)
         }
     } else if (opts.ciStatus === 'failing' && github?.ciName) {
-        ciDisplay = `❌ ${github.ciName} (build failed)`
+        ciDisplay = `❌ ${fenceUntrustedInline(github.ciName)} (build failed)`
     } else if (opts.ciStatus === 'passing' && github?.ciName) {
-        ciDisplay = `✅ ${github.ciName} (passing)`
+        ciDisplay = `✅ ${fenceUntrustedInline(github.ciName)} (passing)`
     }
 
     const ciAge = github?.ciUpdatedAt ? relativeAge(github.ciUpdatedAt) : null
@@ -228,7 +231,7 @@ function formatActivePrLine(apr: NonNullable<BriefingGitHub['activePr']>): strin
             : 'CI: Unknown'
         details.push(escapeCell(ciStr))
     }
-    const suffix = details.length > 0 ? details.join(' · ') : escapeCell(apr.title)
+    const suffix = details.length > 0 ? details.join(' · ') : escapeCell(fenceUntrustedInline(apr.title))
     return `Current PR (#${String(apr.number)}): ${suffix}`
 }
 
@@ -291,7 +294,7 @@ export function buildJournalParts(opts: BriefingUserMessageOptions): string[] {
         journalParts.push('Latest: No entries yet')
     }
     if (summaryPreviews && summaryPreviews.length > 0) {
-        // The Graph row's Expand line already names the expansion tool when pivots are on.
+        // Omit summaryHint when graph pivots are on (Graph row already points to visualize_relationships).
         const summaryTool =
             opts.toolHints?.summary ??
             (opts.toolNaming === 'codemode' ? 'mj.core.getEntryById' : 'get_entry_by_id')

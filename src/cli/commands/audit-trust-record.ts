@@ -2,12 +2,10 @@
  * Lightweight standalone `--record-stdin-json` recorder for `dist/cli/commands/audit-trust.js`.
  *
  * [BOUNDARY] Zero ONNX, Commander, or MCP SDK imports so Bun/external CLI bridges can persist
- * validated `audit_runs` rows into encrypted SQLCipher or plaintext SQLite databases in `< 100ms`
+ * validated `audit_runs` rows into encrypted SQLCipher or plaintext SQLite databases
  * with 100% validation parity against MCP `executeRecordAuditRun`.
  */
 
-import * as fs from 'node:fs'
-import * as fsPromises from 'node:fs/promises'
 import * as path from 'node:path'
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import { DatabaseAdapter } from '../../database/sqlite-adapter/database-adapter.js'
@@ -16,105 +14,35 @@ import {
     type ValidatedRecordAuditRun,
 } from '../../handlers/tools/audit-trust-schemas.js'
 import { verifyGitCommitShaAsync } from '../../handlers/tools/audit-trust-git.js'
+import { resolveSafeLocalGitRootAsync } from '../../handlers/resources/repo-map/git-files.js'
 import { ValidationError } from '../../types/errors.js'
 import type { ProjectRegistryEntry } from '../../types/index.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
 import { logger } from '../../utils/logger.js'
 import {
     findProjectNumberConflict,
+    isForbiddenProjectKey,
     isValidProjectPath,
-    parseAuditMatchersRecord,
-    parseAuditProfileArray,
+    PROJECT_KEY_CONTROL_CHAR_RE,
 } from '../../utils/project-registry-guards.js'
-import { readCachedConfigObject } from '../../utils/registry-config-file.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
-import { defaultDbPath } from '../default-paths.js'
 import {
-    discoverDefaultConfigPath,
-    parseEnvProjectRegistry,
+    MAX_CLI_PATH_LENGTH,
+    assertJsonMaxDepth,
+    isSafeCliPath,
     readBoundedStdin,
+    resolveAuditCliDbAndRegistry,
     withScopedSqlCipherEnv,
 } from './audit-trust-env.js'
-
-function buildCleanRegistry(
-    rawReg: Record<string, unknown> | undefined
-): Record<string, ProjectRegistryEntry> | undefined {
-    if (rawReg === undefined) return undefined
-    const clean = createNullProtoRecord<ProjectRegistryEntry>()
-    for (const [k, v] of Object.entries(rawReg)) {
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype' || !isRecord(v)) continue
-        const prof = parseAuditProfileArray(v['audit_profile'])
-        const matchers = parseAuditMatchersRecord(v['audit_matchers'])
-        clean[k] = {
-            path: typeof v['path'] === 'string' ? v['path'] : '',
-            ...(typeof v['project_number'] === 'number' ? { project_number: v['project_number'] } : {}),
-            ...(prof !== undefined ? { audit_profile: prof } : {}),
-            ...(matchers !== undefined ? { audit_matchers: matchers } : {}),
-        }
-    }
-    return clean
-}
+import { stripAnsiAndControlChars } from './cli-output.js'
 
 function resolveRecordDbAndRegistry(
     cwd: string,
-    configPath?: string
+    configPath?: string,
+    env: NodeJS.ProcessEnv = process.env
 ): { dbPath: string; registry: Record<string, ProjectRegistryEntry> | undefined } {
-    const hasExplicitConfig = configPath !== undefined && configPath.trim() !== ''
-    const resolvedConfigFile = hasExplicitConfig
-        ? path.resolve(configPath.trim())
-        : discoverDefaultConfigPath(cwd)
-    let configObj: Record<string, unknown> | undefined
-    try {
-        configObj = readCachedConfigObject(resolvedConfigFile)
-    } catch (err: unknown) {
-        if (hasExplicitConfig) {
-            throw new ValidationError(
-                `Failed to read config file '${resolvedConfigFile}': ${err instanceof Error ? err.message : String(err)}`
-            )
-        }
-        configObj = undefined
-    }
-    const envDb = process.env['DB_PATH']?.trim()
-    const rawCfgDb =
-        (typeof configObj?.['db'] === 'string' && configObj['db'].trim() !== ''
-            ? configObj['db'].trim()
-            : undefined) ??
-        (typeof configObj?.['database'] === 'string' && configObj['database'].trim() !== ''
-            ? configObj['database'].trim()
-            : undefined) ??
-        (typeof configObj?.['dbPath'] === 'string' && configObj['dbPath'].trim() !== ''
-            ? configObj['dbPath'].trim()
-            : undefined)
-    const resolveCfgDb = (p: string): string =>
-        path.isAbsolute(p) ? p : path.resolve(path.dirname(resolvedConfigFile), p)
-    const candidateDb = hasExplicitConfig
-        ? rawCfgDb !== undefined
-            ? resolveCfgDb(rawCfgDb)
-            : envDb !== undefined && envDb !== ''
-              ? path.resolve(cwd, envDb)
-              : path.resolve(cwd, defaultDbPath)
-        : envDb !== undefined && envDb !== ''
-          ? path.resolve(cwd, envDb)
-          : rawCfgDb !== undefined
-            ? resolveCfgDb(rawCfgDb)
-            : path.resolve(cwd, defaultDbPath)
-    const dbStat = fs.lstatSync(candidateDb, { throwIfNoEntry: false })
-    if (dbStat === undefined || dbStat.isSymbolicLink() || !dbStat.isFile()) {
-        throw new ValidationError(`Database file not found or unsafe: '${candidateDb}'.`)
-    }
-    const rawReg =
-        (!hasExplicitConfig ? parseEnvProjectRegistry() : undefined) ??
-        (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
-    return { dbPath: candidateDb, registry: buildCleanRegistry(rawReg) }
-}
-
-async function hasLocalGitDirAsync(dirPath: string | undefined): Promise<boolean> {
-    if (dirPath === undefined || dirPath.trim() === '') return false
-    return fsPromises.access(path.join(dirPath, '.git')).then(
-        () => true,
-        () => false
-    )
+    return resolveAuditCliDbAndRegistry(cwd, configPath, env)
 }
 
 async function resolveVerifiedRegistryTargetAsync(
@@ -145,8 +73,15 @@ async function resolveVerifiedRegistryTargetAsync(
         )
     }
     let headSha = validated.headSha
-    if (isValidProjectPath(regEntry.path) && (await hasLocalGitDirAsync(regEntry.path))) {
-        headSha = await verifyGitCommitShaAsync(regEntry.path, validated.headSha)
+    if (isValidProjectPath(regEntry.path)) {
+        const safeGitRoot = await resolveSafeLocalGitRootAsync(regEntry.path)
+        if (safeGitRoot !== null) {
+            headSha = await verifyGitCommitShaAsync(
+                safeGitRoot,
+                validated.headSha,
+                path.dirname(safeGitRoot)
+            )
+        }
     }
     return { canonicalKey, headSha }
 }
@@ -170,44 +105,69 @@ function serializeCliAuditRunRecord(created: AuditRunRecord): Record<string, unk
     }
 }
 
+function readSafePayloadPath(
+    rawPayload: Record<string, unknown>,
+    key: 'cwd' | 'config_path' | 'configPath'
+): string | undefined {
+    if (!Object.hasOwn(rawPayload, key) || rawPayload[key] === undefined) return undefined
+    const v = rawPayload[key]
+    if (typeof v !== 'string') {
+        throw new ValidationError(`record-stdin-json requires a non-empty string ${key} when provided.`)
+    }
+    const label = key === 'cwd' ? 'cwd path' : key
+    if (v.length > MAX_CLI_PATH_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(v)) {
+        throw new ValidationError(`record-stdin-json received an unsafe ${label}.`)
+    }
+    const trimmed = v.trim()
+    if (trimmed === '') {
+        throw new ValidationError(`record-stdin-json requires a non-empty string ${key} when provided.`)
+    }
+    if (!isSafeCliPath(v)) {
+        throw new ValidationError(`record-stdin-json received an unsafe ${label}.`)
+    }
+    return trimmed
+}
+
 function resolveRecordPayloadLocation(rawPayload: Record<string, unknown>): {
     cwd: string
     configPath: string | undefined
 } {
-    let cwd = process.cwd()
-    if (Object.hasOwn(rawPayload, 'cwd') && rawPayload['cwd'] !== undefined) {
-        const rawCwd = rawPayload['cwd']
-        if (typeof rawCwd !== 'string' || rawCwd.trim() === '') {
-            throw new ValidationError('record-stdin-json requires a non-empty string cwd when provided.')
-        }
-        cwd = path.resolve(rawCwd.trim())
-    }
-    const hasSnakeCfg = Object.hasOwn(rawPayload, 'config_path') && rawPayload['config_path'] !== undefined
-    const hasCamelCfg = Object.hasOwn(rawPayload, 'configPath') && rawPayload['configPath'] !== undefined
-    let snakeCfg: string | undefined
-    if (hasSnakeCfg) {
-        const v = rawPayload['config_path']
-        if (typeof v !== 'string' || v.trim() === '') {
-            throw new ValidationError('record-stdin-json requires a non-empty string config_path when provided.')
-        }
-        snakeCfg = v.trim()
-    }
-    let camelCfg: string | undefined
-    if (hasCamelCfg) {
-        const v = rawPayload['configPath']
-        if (typeof v !== 'string' || v.trim() === '') {
-            throw new ValidationError('record-stdin-json requires a non-empty string configPath when provided.')
-        }
-        camelCfg = v.trim()
-    }
+    const cwdValue = readSafePayloadPath(rawPayload, 'cwd')
+    const cwd = cwdValue !== undefined ? path.resolve(cwdValue) : process.cwd()
+    const snakeCfg = readSafePayloadPath(rawPayload, 'config_path')
+    const camelCfg = readSafePayloadPath(rawPayload, 'configPath')
     if (snakeCfg !== undefined && camelCfg !== undefined && snakeCfg !== camelCfg) {
         throw new ValidationError("Conflicting values provided for 'config_path' and 'configPath'.")
     }
     return { cwd, configPath: snakeCfg ?? camelCfg }
 }
 
+const COUNT_OBJECT_KEYS = new Set(['open_counts', 'openCounts', 'fixed_counts', 'fixedCounts'])
+
+function assertNoForbiddenNestedCountKeys(key: string, value: unknown): void {
+    if (!COUNT_OBJECT_KEYS.has(key) || !isRecord(value)) return
+    for (const nestedKey of Object.keys(value)) {
+        if (isForbiddenProjectKey(nestedKey)) {
+            const safeKey = stripAnsiAndControlChars(nestedKey, { preserveNewlines: false }).slice(0, 200)
+            throw new ValidationError(`Forbidden nested key '${safeKey}' in '${key}'.`)
+        }
+    }
+}
+
+function formatRecordError(err: unknown): ReturnType<typeof formatHandlerError> {
+    const formatted = formatHandlerError(err)
+    return {
+        ...formatted,
+        error: stripAnsiAndControlChars(formatted.error, { preserveNewlines: true }),
+        ...(typeof formatted.suggestion === 'string'
+            ? { suggestion: stripAnsiAndControlChars(formatted.suggestion, { preserveNewlines: true }) }
+            : {}),
+    }
+}
+
 export async function recordAuditRunFromPayload(
-    rawPayload: unknown
+    rawPayload: unknown,
+    env: NodeJS.ProcessEnv = process.env
 ): Promise<Record<string, unknown>> {
     const prevLevel = logger.getLevel()
     logger.setLevel('error')
@@ -219,15 +179,20 @@ export async function recordAuditRunFromPayload(
 
         const runInputObj = createNullProtoRecord()
         for (const [k, v] of Object.entries(rawPayload)) {
+            if (isForbiddenProjectKey(k)) {
+                const safeKey = stripAnsiAndControlChars(k, { preserveNewlines: false }).slice(0, 200)
+                throw new ValidationError(`Forbidden payload key '${safeKey}'.`)
+            }
+            assertNoForbiddenNestedCountKeys(k, v)
             if (k === 'cwd' || k === 'config_path' || k === 'configPath') continue
             runInputObj[k] = v
         }
 
-        const { dbPath, registry } = resolveRecordDbAndRegistry(cwd, configPath)
+        const { dbPath, registry } = resolveRecordDbAndRegistry(cwd, configPath, env)
         const validated = parseRecordAuditRunInput(runInputObj, registry)
         const { canonicalKey, headSha } = await resolveVerifiedRegistryTargetAsync(validated, registry)
 
-        const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, cwd)
+        const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, cwd, env)
         try {
             const db = new DatabaseAdapter(dbPath)
             try {
@@ -260,7 +225,7 @@ export async function recordAuditRunFromPayload(
             restoreCipherEnv()
         }
     } catch (err: unknown) {
-        return { ...formatHandlerError(err) }
+        return { ...formatRecordError(err) }
     } finally {
         logger.setLevel(prevLevel)
     }
@@ -269,6 +234,7 @@ export async function recordAuditRunFromPayload(
 export async function runRecordStdinJsonCli(): Promise<void> {
     try {
         const raw = await readBoundedStdin()
+        assertJsonMaxDepth(raw)
         const parsedJson: unknown = JSON.parse(raw)
         const result = await recordAuditRunFromPayload(parsedJson)
         process.stdout.write(`${JSON.stringify(result)}\n`)
@@ -276,7 +242,7 @@ export async function runRecordStdinJsonCli(): Promise<void> {
             process.exitCode = 1
         }
     } catch (err: unknown) {
-        process.stdout.write(`${JSON.stringify(formatHandlerError(err))}\n`)
+        process.stdout.write(`${JSON.stringify(formatRecordError(err))}\n`)
         process.exitCode = 1
     }
 }

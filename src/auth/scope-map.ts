@@ -31,11 +31,10 @@ export const DUMMY_FS_TOOL_SET = new Set<string>([
 /**
  * Map from tool name to required minimum scope.
  * Built by inverting TOOL_GROUPS (group → tools[]) and
- * TOOL_GROUP_SCOPES (group → scope).
+ * TOOL_GROUP_SCOPES (group → scope), then applying TOOL_SCOPE_OVERRIDES.
  */
 const toolScopeMap = new Map<string, StandardScope>()
 
-// Build the reverse map at module load
 for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
     if (!isToolGroup(group)) continue
     const scope = TOOL_GROUP_SCOPES[group]
@@ -44,7 +43,6 @@ for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
     }
 }
 
-// Per-tool scope overrides
 for (const [toolName, scope] of Object.entries(TOOL_SCOPE_OVERRIDES)) {
     toolScopeMap.set(toolName, scope)
 }
@@ -91,6 +89,8 @@ const CORE_MUTATING_LEADING_VERBS = [
     'insert',
     'drop',
     'purge',
+    'record',
+    'rate',
 ]
 
 /** Leading verb of a dotted/underscored Code Mode method (e.g. `mj.core.setStatus` -> `set`). */
@@ -110,24 +110,31 @@ function scopeForCoreMethod(toolName: string): StandardScope {
     return SCOPES.ADMIN
 }
 
+const ASCII_PERCENT_ESCAPE_RE = /%([0-7][0-9A-Fa-f])/g
+const PROMPT_MJ_PREFIX_RE = /^mj[_-]/i
+const PROMPT_CAMEL_BOUNDARY_RE = /([a-z])([A-Z])/g
+const PROMPT_UNDERSCORE_RE = /_/g
+
+function safeDecodeUriPart(raw: string): string {
+    try {
+        return decodeURIComponent(raw)
+    } catch {
+        // [BOUNDARY] When malformed multi-byte `%FF` escapes appear alongside valid ASCII `%74`/`%2F`
+        // escapes, still decode valid 7-bit ASCII escapes so restricted `/team` or `/audit` prefixes cannot be masked.
+        return raw.replace(ASCII_PERCENT_ESCAPE_RE, (_m, hex: string) =>
+            String.fromCharCode(Number.parseInt(hex, 16))
+        )
+    }
+}
+
 /** Canonicalize a `memory://` URI (strip WHATWG URL-ignored `[\t\r\n]`, trim, lowercase scheme/host, decode percent escapes, collapse dot segments, strip fragment). */
 export function canonicalizeMemoryResourceUri(rawUri: string): string {
     const trimmed = rawUri.replace(/[\t\r\n]+/g, '').trim().replace(/#.*$/, '')
     if (!/^memory:\/\//i.test(trimmed)) return trimmed
     try {
         const parsed = new URL(trimmed)
-        let decodedPath = parsed.pathname
-        try {
-            decodedPath = decodeURIComponent(parsed.pathname)
-        } catch {
-            // Keep raw pathname if percent-encoding is malformed
-        }
-        let decodedHost = parsed.hostname
-        try {
-            decodedHost = decodeURIComponent(parsed.hostname)
-        } catch {
-            // Keep raw hostname if percent-encoding is malformed
-        }
+        const decodedPath = safeDecodeUriPart(parsed.pathname)
+        const decodedHost = safeDecodeUriPart(parsed.hostname)
         const normalizedHost = decodedHost.toLowerCase()
         const normalizedSegments: string[] = []
         for (const seg of decodedPath.split('/')) {
@@ -149,38 +156,51 @@ export function canonicalizeMemoryResourceUri(rawUri: string): string {
 export function normalizePromptAliasForScope(name: string): string {
     return name
         .trim()
-        .replace(/^mj[_-]/i, '')
-        .replace(/([a-z])([A-Z])/g, '$1-$2')
-        .replace(/_/g, '-')
+        .replace(PROMPT_MJ_PREFIX_RE, '')
+        .replace(PROMPT_CAMEL_BOUNDARY_RE, '$1-$2')
+        .replace(PROMPT_UNDERSCORE_RE, '-')
         .toLowerCase()
 }
 
-/** Resource URIs that require a non-READ scope. */
+export function isTeamResourceUri(normalizedTarget: string): boolean {
+    const lowerTarget = normalizedTarget.toLowerCase()
+    return (
+        lowerTarget === 'memory://team' ||
+        lowerTarget.startsWith('memory://team/') ||
+        lowerTarget.startsWith('memory://team?') ||
+        lowerTarget === 'memory://insights/team-collaboration' ||
+        lowerTarget.startsWith('memory://insights/team-collaboration/') ||
+        lowerTarget.startsWith('memory://insights/team-collaboration?')
+    )
+}
+
+export function isAuditResourceUri(normalizedTarget: string): boolean {
+    const lowerTarget = normalizedTarget.toLowerCase()
+    return (
+        lowerTarget === 'memory://audit' ||
+        lowerTarget.startsWith('memory://audit/') ||
+        lowerTarget.startsWith('memory://audit?') ||
+        lowerTarget === 'memory://metrics/users' ||
+        lowerTarget.startsWith('memory://metrics/users/') ||
+        lowerTarget.startsWith('memory://metrics/users?')
+    )
+}
+
+/** Canonicalize a raw `memory://` URI and resolve its required StandardScope (`team`, `audit`, or `read` default). */
 function scopeForResourceUri(uri: string): StandardScope {
-    const baseUri = canonicalizeMemoryResourceUri(uri).toLowerCase()
-    if (
-        baseUri === 'memory://team' ||
-        baseUri.startsWith('memory://team/') ||
-        baseUri.startsWith('memory://team?') ||
-        baseUri === 'memory://insights/team-collaboration' ||
-        baseUri.startsWith('memory://insights/team-collaboration/') ||
-        baseUri.startsWith('memory://insights/team-collaboration?')
-    ) {
+    const baseUri = canonicalizeMemoryResourceUri(uri)
+    if (isTeamResourceUri(baseUri)) {
         return SCOPES.TEAM
     }
-    if (
-        baseUri === 'memory://audit' ||
-        baseUri.startsWith('memory://audit/') ||
-        baseUri.startsWith('memory://audit?') ||
-        baseUri === 'memory://metrics/users' ||
-        baseUri.startsWith('memory://metrics/users/') ||
-        baseUri.startsWith('memory://metrics/users?')
-    ) {
+    if (isAuditResourceUri(baseUri)) {
         return SCOPES.AUDIT
     }
     return SCOPES.READ
 }
 
+// [INVARIANT] READ/TEAM/ADMIN prompt sets must stay in parity with registered prompt
+// capabilities (`requiresTeamScope` / `requiresAdminScope`) in `src/handlers/prompts/`;
+// any unmapped prompt fails closed in `getRequiredScope`.
 export const READ_PROMPT_NAMES = new Set([
     'load-briefing',
     'briefing',
@@ -203,11 +223,13 @@ export const READ_PROMPT_NAMES = new Set([
     'pr-retrospective',
     'adversarial-plan-review',
     'adversarial-audit-code-quality',
+    'adversarial-audit-comments',
     'adversarial-audit-security',
     'adversarial-audit-performance',
     'adversarial-audit-seo',
     'adversarial-audit-skill',
     'adversarial-build-skill',
+    'maintain-code-map',
 ])
 
 export const TEAM_PROMPT_NAMES = new Set([
@@ -224,9 +246,11 @@ export const ADMIN_PROMPT_NAMES = new Set([
     'project-setup',
     'optimize-journal',
     'cms-rem-supervisor',
+    'onboard-audit',
     'project_setup',
     'optimize_journal',
     'cms_rem_supervisor',
+    'onboard_audit',
 ])
 
 export const ALL_KNOWN_PROMPT_NAMES = new Set([
@@ -242,7 +266,7 @@ export function getRequiredScope(toolName: string): StandardScope {
         return scope
     }
 
-    // Dynamic fallback for synthetic & dotted Code Mode tools
+    // [INVARIANT] Keep toolScopeMap ahead of prefix fallbacks (TOOL_SCOPE_OVERRIDES) and DUMMY_SQL_EXEC_SET/DUMMY_FS_TOOL_SET/DUMMY_ENTRY_CREATE_SET/prompt sets ahead of DUMMY_HEALING_TOOL_NAMES (superset containing higher-privilege dummy names).
     if (trimmedName.startsWith('mj.admin.') || trimmedName.startsWith('mj_admin_')) {
         return SCOPES.ADMIN
     }
@@ -258,16 +282,13 @@ export function getRequiredScope(toolName: string): StandardScope {
     if (/^memory:\/\//i.test(trimmedName)) {
         return scopeForResourceUri(trimmedName)
     }
+    if (TEAM_PROMPT_NAMES.has(trimmedName)) return SCOPES.TEAM
+    if (ADMIN_PROMPT_NAMES.has(trimmedName)) return SCOPES.ADMIN
+    if (READ_PROMPT_NAMES.has(trimmedName)) return SCOPES.READ
     const normalizedPrompt = normalizePromptAliasForScope(trimmedName)
-    if (TEAM_PROMPT_NAMES.has(trimmedName) || TEAM_PROMPT_NAMES.has(normalizedPrompt)) {
-        return SCOPES.TEAM
-    }
-    if (ADMIN_PROMPT_NAMES.has(trimmedName) || ADMIN_PROMPT_NAMES.has(normalizedPrompt)) {
-        return SCOPES.ADMIN
-    }
-    if (READ_PROMPT_NAMES.has(trimmedName) || READ_PROMPT_NAMES.has(normalizedPrompt)) {
-        return SCOPES.READ
-    }
+    if (TEAM_PROMPT_NAMES.has(normalizedPrompt)) return SCOPES.TEAM
+    if (ADMIN_PROMPT_NAMES.has(normalizedPrompt)) return SCOPES.ADMIN
+    if (READ_PROMPT_NAMES.has(normalizedPrompt)) return SCOPES.READ
     if (
         DUMMY_HEALING_TOOL_NAMES.has(trimmedName) ||
         projectAliasTarget(trimmedName) !== undefined

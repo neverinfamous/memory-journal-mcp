@@ -9,6 +9,7 @@ import type { ToolDefinition } from '../../types/index.js'
 import type { ToolGroup } from '../../types/filtering.js'
 import type { ProgressContext } from '../../utils/progress-utils.js'
 import { METHOD_ALIASES } from '../api-constants.js'
+import { formatReadResourceError } from '../proxy-helpers.js'
 import { getZodTypeString } from '../type-generator.js'
 import type {
     ToolDispatcher,
@@ -83,7 +84,7 @@ export class JournalApi {
         this.registryOpsConfig = registryOpsConfig
         this.hasDispatcher = dispatcher !== undefined
         this.healingEnabled = healingEnabled
-        this.toolsKey = `${healingEnabled ? '1' : '0'}:${computeToolsCacheKey(tools)}`
+        this.toolsKey = `${healingEnabled ? '1' : '0'}:${this.hasDispatcher ? '1' : '0'}:${computeToolsCacheKey(tools)}`
         this.toolsByGroup = new Map()
         for (const tool of tools) {
             if (tool.group === 'codemode') continue
@@ -126,6 +127,7 @@ export class JournalApi {
         }
 
         if (this.healingEnabled) {
+            // [INVARIANT] Run cross-group and project/team aliases before method aliases so targets exist on each group object.
             this.wireCrossGroupAliases()
             this.wireProjectAndTeamAliases()
             this.wireMethodAliases()
@@ -190,20 +192,49 @@ export class JournalApi {
     }
 
     private wireMethodAliases(): void {
-        const maintenanceUnavailable = (): Promise<{ success: false; error: string; code: string }> =>
+        const maintenanceUnavailable = (): Promise<{
+            success: false
+            error: string
+            code: string
+            category: string
+            recoverable: boolean
+        }> =>
             Promise.resolve({
                 success: false,
                 error: 'Maintenance call is not available',
                 code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: false,
+            })
+        const readResource = (uri?: unknown): Promise<{
+            success: false
+            error: string
+            code: string
+            category: string
+            recoverable: boolean
+        }> =>
+            Promise.resolve({
+                success: false,
+                error: formatReadResourceError(typeof uri === 'string' ? uri : undefined),
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: true,
             })
         for (const [groupName, aliases] of Object.entries(METHOD_ALIASES)) {
             const groupApi = this.groupApiMap[groupName]
             if (!groupApi) continue
+            const aliasTargets = Object.values(aliases)
             if (
-                Object.values(aliases).includes('maintenanceUnavailable') &&
+                aliasTargets.includes('maintenanceUnavailable') &&
                 typeof groupApi['maintenanceUnavailable'] !== 'function'
             ) {
                 groupApi['maintenanceUnavailable'] = maintenanceUnavailable
+            }
+            if (
+                aliasTargets.includes('readResource') &&
+                typeof groupApi['readResource'] !== 'function'
+            ) {
+                groupApi['readResource'] = readResource
             }
             for (const [aliasName, canonicalMethod] of Object.entries(aliases)) {
                 if (typeof groupApi[aliasName] !== 'function' && typeof groupApi[canonicalMethod] === 'function') {
@@ -275,7 +306,7 @@ export function getCachedSandboxSchemas(
     tools: ToolDefinition[],
     healingEnabled = true
 ): Record<string, Record<string, string>> {
-    const key = `${healingEnabled ? '1' : '0'}:${computeToolsCacheKey(tools)}`
+    const key = `${healingEnabled ? '1' : '0'}:0:${computeToolsCacheKey(tools)}`
     const cached = SANDBOX_SCHEMAS_CACHE.get(key)
     if (cached !== undefined) {
         SANDBOX_SCHEMAS_CACHE.delete(key)

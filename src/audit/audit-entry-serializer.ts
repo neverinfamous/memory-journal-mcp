@@ -1,7 +1,7 @@
 import type { AuditEntry } from './types.js'
 import { bigintReplacer } from '../observability/token-estimator.js'
 
-const MAX_AUDIT_LINE_BYTES = 262_144
+export const MAX_AUDIT_LINE_BYTES = 262_144
 
 function capAuditString(value: string | undefined, maxLen: number): string | undefined {
     if (value === undefined) return undefined
@@ -22,13 +22,15 @@ function capBoundedAuditEntry(entry: AuditEntry, lineBytes: number): AuditEntry 
         ...(entry.sessionId !== undefined ? { sessionId: capAuditString(entry.sessionId, 256) } : {}),
         tool: entry.tool.slice(0, 256),
         category: entry.category,
-        scope: entry.scope,
+        scope: entry.scope.slice(0, 128),
         user: entry.user !== null ? entry.user.slice(0, 256) : null,
         scopes: boundedScopes,
         durationMs: entry.durationMs,
         tokenEstimate: entry.tokenEstimate,
+        ...(entry.sandboxMetrics !== undefined ? { sandboxMetrics: entry.sandboxMetrics } : {}),
         ...(entry.workspaceId !== undefined ? { workspaceId: capAuditString(entry.workspaceId, 255) } : {}),
         ...(entry.projectNumber !== undefined ? { projectNumber: entry.projectNumber } : {}),
+        ...(entry.useTestDb === true ? { useTestDb: true } : {}),
         success: entry.success,
         ...(boundedError !== undefined ? { error: boundedError } : {}),
         ...(entry.args !== undefined ? { args: { _truncated: true, originalBytes: lineBytes } } : {}),
@@ -56,8 +58,10 @@ function serializeAuditEntryWithFallback(target: AuditEntry): string {
             scopes: target.scopes,
             durationMs: target.durationMs,
             tokenEstimate: target.tokenEstimate,
+            ...(target.sandboxMetrics !== undefined ? { sandboxMetrics: target.sandboxMetrics } : {}),
             ...(target.workspaceId !== undefined ? { workspaceId: target.workspaceId } : {}),
             ...(target.projectNumber !== undefined ? { projectNumber: target.projectNumber } : {}),
+            ...(target.useTestDb === true ? { useTestDb: true } : {}),
             success: target.success,
             ...(target.error !== undefined ? { error: target.error.slice(0, 4096) } : {}),
             args: { _serializationError: 'Audit args could not be JSON serialized' },
@@ -78,13 +82,17 @@ export function serializeBoundedAuditEntry(entry: AuditEntry): string {
     return JSON.stringify({
         timestamp: entry.timestamp.slice(0, 64),
         requestId: entry.requestId.slice(0, 128),
+        ...(entry.sessionId !== undefined ? { sessionId: capAuditString(entry.sessionId, 256) } : {}),
         tool: entry.tool.slice(0, 256),
         category: entry.category,
-        scope: entry.scope,
+        scope: entry.scope.slice(0, 128),
         user: entry.user !== null ? entry.user.slice(0, 128) : null,
         scopes: [],
         durationMs: entry.durationMs,
         tokenEstimate: entry.tokenEstimate,
+        ...(entry.workspaceId !== undefined ? { workspaceId: capAuditString(entry.workspaceId, 255) } : {}),
+        ...(entry.projectNumber !== undefined ? { projectNumber: entry.projectNumber } : {}),
+        ...(entry.useTestDb === true ? { useTestDb: true } : {}),
         success: entry.success,
         args: { _truncated: true, originalBytes: lineBytes },
     })

@@ -7,7 +7,7 @@
  * - KEEP_PREFIX_GROUPS: groups that retain their prefix in method names
  */
 
-// Group Examples (for help())
+import { createNullProtoRecord } from '../../utils/type-guards.js'
 
 /**
  * Usage examples for each group's help() output
@@ -17,7 +17,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
         'mj.core.createEntry({ content: "Implemented Code Mode" })',
         'mj.core.getEntryById({ entry_id: 1 })',
         'mj.core.getRecentEntries({ limit: 10 })',
-        'mj.core.createEntryMinimal({ content: "Quick note" })',
+        'mj.core.getEntryHistory({ entry_id: 1 })',
         'mj.core.listTags()',
         'mj.core.markAnchorsStale({ updates: [{ id: 1, status: "stale" }] })',
     ],
@@ -27,6 +27,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
         'mj.search.searchByDateRange({ start_date: "2026-03-01", end_date: "2026-03-11" })',
         'mj.search.semanticSearch({ query: "authentication patterns" })',
         'mj.search.semanticSearch({ entry_id: 42 })',
+        'mj.search.recordSearchFeedback({ entry_ids: [1, 2], useful: true, query_id: "a1b2c3d4e5f60718" })',
     ],
     analytics: [
         'mj.analytics.getStatistics()',
@@ -51,6 +52,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
         'mj.admin.batchCreateEntries({ entries: [{ content: "First" }, { content: "Second" }] })',
         'mj.admin.rebuildVectorIndex()',
         'mj.admin.addToVectorIndex({ entry_id: 1 })',
+        'mj.admin.getConsolidationPlan({ workspace_id: "my-repo" })',
     ],
     github: [
         'mj.github.getGithubIssues({ state: "open" })',
@@ -64,7 +66,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
     backup: [
         'mj.backup.backupJournal()',
         'mj.backup.listBackups()',
-        'mj.backup.restoreBackup({ filename: "backup-2026-03-11.db" })',
+        'mj.backup.restoreBackup({ filename: "backup-2026-03-11.db", confirm: true })',
     ],
     team: [
         'mj.team.teamCreateEntry({ content: "Team update" })',
@@ -94,8 +96,6 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
     ],
 }
 
-// Positional Parameter Mapping
-
 /**
  * Maps method names to their parameter names for positional argument support.
  * Single string = first positional arg maps to this key.
@@ -105,7 +105,9 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
  * - `mj.core.createEntry("My note")` -> `{ content: "My note" }`
  * - `mj.search.searchEntries("performance")` -> `{ query: "performance" }`
  */
-export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
+export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = Object.assign(
+    createNullProtoRecord<string | string[]>(),
+    {
     // Core
     createEntry: 'content',
     getEntryById: 'entry_id',
@@ -122,6 +124,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     semanticSearch: 'query',
     crossTeamSearch: 'query',
     listDeletedEntries: 'limit',
+    recordSearchFeedback: ['entry_ids', 'useful'],
+    record_search_feedback: ['entry_ids', 'useful'],
 
     // Relationships
     linkEntries: ['from_entry_id', 'to_entry_id', 'relationship_type'],
@@ -222,9 +226,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     checkEntryStaleness: 'entry_id',
     getAuditTrust: 'workspace_id',
     listAuditRuns: 'workspace_id',
-}
-
-// Tool Name -> Method Name Conversion
+})
 
 /**
  * Map group name to the prefix used in tool names.

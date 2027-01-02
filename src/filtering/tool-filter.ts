@@ -88,7 +88,6 @@ function isGroup(name: string): boolean {
     return resolveToolGroup(name) !== undefined
 }
 
-/** Check if a string is a valid meta-group name. */
 function isMetaGroup(name: string): name is MetaGroup {
     return Object.hasOwn(META_GROUPS, name)
 }
@@ -194,23 +193,14 @@ export function parseToolFilter(filterString: string): ToolFilterConfig {
         enabledTools = new Set(getAllToolNames())
     }
 
-    for (let i = 0; i < parts.length; i++) {
-        const part = parts[i]
+    for (const part of parts) {
         if (!part) continue
 
         const isAdd = part.startsWith('+')
         const isRemove = part.startsWith('-')
         const name = isAdd || isRemove ? part.slice(1) : part
 
-        if (i === 0 && !isAdd && !isRemove) {
-            applyInclude(enabledTools, name, unknownTokens)
-
-            rules.push({
-                type: 'include',
-                target: name,
-                isGroup: isGroup(name) || isMetaGroup(name) || name === 'write',
-            })
-        } else if (isRemove) {
+        if (isRemove) {
             applyExclude(enabledTools, name)
 
             rules.push({
@@ -259,7 +249,7 @@ export function filterTools<T extends { name: string }>(
 /** Get tool filter from environment variable. */
 export function getToolFilterFromEnv(): ToolFilterConfig | null {
     const filterString = process.env['MEMORY_JOURNAL_MCP_TOOL_FILTER']
-    if (filterString === undefined || filterString === '') {
+    if (filterString === undefined || filterString.trim() === '') {
         return null
     }
     return parseToolFilter(filterString)
@@ -271,15 +261,20 @@ export function calculateTokenSavings(
     enabledTools: number,
     avgTokensPerTool = 150
 ): { reduction: number; savedTokens: number } {
-    const savedTokens = (totalTools - enabledTools) * avgTokensPerTool
-    const reduction = totalTools > 0 ? ((totalTools - enabledTools) / totalTools) * 100 : 0
+    const safeEnabled = Math.max(0, Math.min(totalTools, enabledTools))
+    const savedTokens = (totalTools - safeEnabled) * avgTokensPerTool
+    const reduction = totalTools > 0 ? ((totalTools - safeEnabled) / totalTools) * 100 : 0
     return { reduction, savedTokens }
 }
 
 /** Get human-readable filter summary. */
 export function getFilterSummary(filterConfig: ToolFilterConfig): string {
-    const total = getAllToolNames().length
-    const enabled = filterConfig.enabledTools.size
+    const allTools = getAllToolNames()
+    const total = allTools.length
+    let enabled = 0
+    for (const name of allTools) {
+        if (filterConfig.enabledTools.has(name)) enabled++
+    }
     const { reduction } = calculateTokenSavings(total, enabled)
 
     return `${String(enabled)}/${String(total)} tools enabled (${reduction.toFixed(0)}% reduction)`
@@ -289,19 +284,11 @@ const READONLY_REGISTRATION_EXEMPT = new Set<string>(ALWAYS_ENABLED_TOOLS)
 const READONLY_FILTER_OPS = { applyInclude, applyExclude }
 
 /**
- * True when the active filter enforces read-only mode (via `readonly` or `-write`
+ * True when the active filter enforces read-only mode (via `readonly`, `+readonly`, or `-write`
  * without a subsequent `-readonly`, `+write`, or `write` override).
  */
 export function isReadonlyMetaActive(raw: string | undefined): boolean {
     return getCachedReadonlyFilterState(raw, READONLY_FILTER_OPS).active
-}
-
-/**
- * Collect tool names explicitly re-included after the final `readonly`/`+readonly`/`-write`
- * token, taking subsequent `-<target>` exclusions into account.
- */
-export function getPostReadonlyIncludedTools(raw: string | undefined): Set<string> {
-    return new Set(getCachedReadonlyFilterState(raw, READONLY_FILTER_OPS).postIncluded)
 }
 
 /**
@@ -327,6 +314,7 @@ const READONLY_ADMIN_TOOLS = new Set<string>([
     'get_project',
     'list_projects',
     'search_audit_log',
+    'get_consolidation_plan',
 ])
 
 // [INVARIANT] Must stay in sync with every `readOnlyHint: false` tool (excluding `ALWAYS_ENABLED_TOOLS`),
@@ -376,6 +364,7 @@ const MUTATING_NON_EXEMPT_TOOLS = new Set<string>([
     'team_add_author_alias',
     'team_remove_author_alias',
     'team_consolidate_authors',
+    'record_search_feedback',
 ])
 
 const EFFECTIVE_READONLY_CACHE = new WeakMap<
@@ -387,6 +376,9 @@ const EFFECTIVE_READONLY_CACHE = new WeakMap<
  * Returns true when a parsed `--tool-filter` configuration permits zero mutating operations,
  * accounting for `readonly`, `-write`, and read-only groups even though `ALWAYS_ENABLED_TOOLS`
  * automatically keeps `mj_execute_code` and `update_configuration` in `enabledTools`.
+ * Explicitly including `codemode`, `mj_execute_code`, `starter`, `essential`, or `full` without a
+ * subsequent `readonly`/`-write` override returns `false`.
+ * Callers must treat `ToolFilterConfig` (including `enabledTools`) as immutable after `parseToolFilter`.
  */
 export function isFilterEffectivelyReadOnly(filterConfig: ToolFilterConfig): boolean {
     const cached = EFFECTIVE_READONLY_CACHE.get(filterConfig)

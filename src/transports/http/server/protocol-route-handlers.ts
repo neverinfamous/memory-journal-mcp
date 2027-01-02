@@ -7,6 +7,7 @@ import { createMcpSdkLogger, logger } from '../../../utils/logger.js'
 import { isPlaceholderAuthToken } from '../../../utils/security-utils.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { isLoopbackHost } from '../../../utils/network-safety.js'
 import type { HttpTransportConfig } from '../types.js'
 import { DEFAULT_MAX_BODY_BYTES, SESSION_TIMEOUT_MS, SESSION_SWEEP_INTERVAL_MS } from '../types.js'
 import { LegacySSEServerTransport } from './legacy-sse.js'
@@ -49,8 +50,16 @@ function firstNonBlankToken(raw: unknown): string | undefined {
     return undefined
 }
 
+function normalizeRoutePath(req: Request): string {
+    if (typeof req.path === 'string') return req.path.toLowerCase()
+    if (typeof req.url === 'string') return (req.url.split('?')[0] ?? '').toLowerCase()
+    return ''
+}
+
+// [BOUNDARY] /mcp enforces header-only mcp-session-id (ignoring ?sessionId); legacy /sse and /messages accept ?sessionId first.
 export function extractSessionId(req: Request): string | undefined {
-    if (req.path === '/mcp' || req.path === '/mcp/') {
+    const p = normalizeRoutePath(req)
+    if (p === '/mcp' || p === '/mcp/') {
         return firstNonBlankToken(req.headers?.['mcp-session-id'])
     }
     return firstNonBlankToken(req.query?.['sessionId']) ?? firstNonBlankToken(req.headers?.['mcp-session-id'])
@@ -72,12 +81,7 @@ export function assertHttpBindIsSafe(
     logWarning: (msg: string) => void,
     logError: (msg: string) => void
 ): void {
-    const normalizedHost = host.trim().toLowerCase()
-    const isLocalhost =
-        normalizedHost === 'localhost' ||
-        normalizedHost === '127.0.0.1' ||
-        normalizedHost === '::1' ||
-        normalizedHost === '[::1]'
+    const isLocalhost = isLoopbackHost(host)
     const hasCorsOpen = corsOrigins?.includes('*') ?? false
     if (authToken !== undefined && authToken !== '' && authToken.trim() === '') {
         const errorMsg = 'FATAL: Authentication token cannot be whitespace-only.'
@@ -141,6 +145,7 @@ export function createStatelessHandlerWithLifecycle(state: McpRouteState): {
             return server
         },
         {
+            // [INVARIANT] Stateful mode uses legacy: 'reject' so only 2026-07-28 requests (or --stateless) use statelessMcpHandler.
             legacy: state.config.stateless ? 'stateless' : 'reject',
             logger: createMcpSdkLogger('McpHttpHandler'),
         }
@@ -160,17 +165,16 @@ export function createStatelessHandlerWithLifecycle(state: McpRouteState): {
     }
 }
 
-export function createStatelessHandler(
-    state: McpRouteState
-): ReturnType<typeof toNodeHandler> {
-    return createStatelessHandlerWithLifecycle(state).handler
-}
-
 /** Starts the idle-session sweeper; returns the (unref'd) timer. */
 export function startSessionSweeper(state: McpRouteState): NodeJS.Timeout {
     const sweepTimer = setInterval(() => {
         const now = Date.now()
         for (const [sid, lastActive] of state.sessionLastActivity.entries()) {
+            // [INVARIANT] Re-anchor backwards NTP clock jumps so idle sessions cannot outlive SESSION_TIMEOUT_MS.
+            if (now < lastActive) {
+                state.sessionLastActivity.set(sid, now)
+                continue
+            }
             if (now - lastActive > SESSION_TIMEOUT_MS) {
                 const transport = state.sseTransports.get(sid)
                 if (transport !== undefined) {
@@ -206,8 +210,9 @@ export function createStatefulGetHandler(
 ): RouteHandler {
     const { config, sseTransports } = state
     return (req, res, next) => {
+        const p = normalizeRoutePath(req)
         if (config.stateless) {
-            if (req.path === '/sse' || req.path === '/sse/') {
+            if (p === '/sse' || p === '/sse/') {
                 next()
                 return
             }
@@ -222,7 +227,7 @@ export function createStatefulGetHandler(
         // The session id selects an existing session. It does not skip authentication:
         // http-transport.ts already applied auth middleware, and verifySessionOwner runs
         // before that session is used. Omitting the id never opens another principal's session.
-        /* codeql[js/user-controlled-bypass] */
+        /* codeql[js/user-controlled-bypass] -- auth middleware already ran in http-transport.ts and verifySessionOwner guards existing-session dispatch */
         if (sid !== undefined && sid !== '') {
             const transport = sseTransports.get(sid)
             if (transport === undefined) {
@@ -231,8 +236,10 @@ export function createStatefulGetHandler(
             }
             if (!verifySessionOwner(res, sid)) return
             if (
-                (req.path === '/mcp' || req.path === '/mcp/') &&
-                transport instanceof LegacySSEServerTransport
+                ((p === '/mcp' || p === '/mcp/') &&
+                    transport instanceof LegacySSEServerTransport) ||
+                ((p === '/sse' || p === '/sse/') &&
+                    !(transport instanceof LegacySSEServerTransport))
             ) {
                 res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
                 return
@@ -246,7 +253,7 @@ export function createStatefulGetHandler(
                 })
             }
         } else {
-            if (req.path === '/sse' || req.path === '/sse/') {
+            if (p === '/sse' || p === '/sse/') {
                 createSessionAndHandle(req, res, next, randomUUID(), true)
                 return
             }
@@ -262,8 +269,11 @@ function hasUnparsedNonEmptyBody(req: Request): boolean {
     if (req.body !== undefined) return false
     if (req.headers['transfer-encoding'] !== undefined) return true
     const contentLength = req.headers['content-length']
-    if (typeof contentLength === 'string' && contentLength.trim() !== '' && contentLength.trim() !== '0') {
-        return true
+    if (typeof contentLength === 'string') {
+        const trimmed = contentLength.trim()
+        if (trimmed !== '' && !/^0+$/.test(trimmed)) {
+            return true
+        }
     }
     return false
 }
@@ -282,12 +292,14 @@ function handleExistingSessionPost(
         return
     }
     if (!verifySessionOwner(res, sid)) return
-    const isLegacyMessages = req.path === '/messages' || req.path === '/messages/'
-    if ((req.path === '/mcp' || req.path === '/mcp/') && transport instanceof LegacySSEServerTransport) {
+    const p = normalizeRoutePath(req)
+    const isLegacyMessages = p === '/messages' || p === '/messages/'
+    const isLegacySse = p === '/sse' || p === '/sse/'
+    if ((p === '/mcp' || p === '/mcp/') && transport instanceof LegacySSEServerTransport) {
         res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
         return
     }
-    if (isLegacyMessages && !(transport instanceof LegacySSEServerTransport)) {
+    if ((isLegacyMessages || isLegacySse) && !(transport instanceof LegacySSEServerTransport)) {
         res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
         return
     }
@@ -309,10 +321,17 @@ function handleSessionlessPost(
     next: NextFunction
 ): void {
     const acceptsSse = req.headers.accept?.includes('text/event-stream') ?? false
-    const isLegacyMessages = req.path === '/messages' || req.path === '/messages/'
+    const p = normalizeRoutePath(req)
+    const isLegacyMessages = p === '/messages' || p === '/messages/'
+    const isLegacySse = p === '/sse' || p === '/sse/'
 
     if (isLegacyMessages) {
         res.status(400).json({ error: { message: 'Missing sessionId parameter' } })
+        return
+    }
+    if (isLegacySse) {
+        res.setHeader('Allow', 'GET')
+        res.status(405).json({ error: { message: 'Method Not Allowed on /sse without an existing session' } })
         return
     }
     if (acceptsSse && !state.config.stateless && !isModernProtocolRequest(req)) {
@@ -328,6 +347,7 @@ function handleSessionlessPost(
             path: req.path,
         })
     }
+    // [INVARIANT] Seed an isolated ephemeralSessionProject per stateless request when unbound so session-project state does not leak across requests or clobber outer ALS context.
     const prevCtx = getRequestContext()
     if (prevCtx?.ephemeralSessionProject !== undefined) {
         statelessMcpHandler(req, res, req.body).catch((err: unknown) => {
@@ -355,12 +375,10 @@ export function createPostHandler(
     statelessMcpHandler: ReturnType<typeof toNodeHandler>
 ): RouteHandler {
     return (req, res, next) => {
+        const p = normalizeRoutePath(req)
         if (
             state.config.stateless &&
-            (req.path === '/sse' ||
-                req.path === '/sse/' ||
-                req.path === '/messages' ||
-                req.path === '/messages/')
+            (p === '/sse' || p === '/sse/' || p === '/messages' || p === '/messages/')
         ) {
             next()
             return
@@ -377,7 +395,7 @@ export function createPostHandler(
             return
         }
         const sid = extractSessionId(req)
-        /* codeql[js/user-controlled-bypass] */
+        /* codeql[js/user-controlled-bypass] -- auth middleware already ran in http-transport.ts and verifySessionOwner guards existing-session dispatch */
         if (sid !== undefined && sid !== '') {
             handleExistingSessionPost(state, verifySessionOwner, req, res, next, sid)
         } else {
@@ -406,6 +424,10 @@ export function createDeleteHandler(
         const transport = sseTransports.get(sid)
         if (transport !== undefined) {
             if (!verifySessionOwner(res, sid)) return
+            if (transport instanceof LegacySSEServerTransport) {
+                res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
+                return
+            }
             closeTransportQuietly(transport, 'Failed to close SSE transport on DELETE')
             forgetSession(state, sid)
         }

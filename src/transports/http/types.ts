@@ -106,7 +106,7 @@ export interface HttpTransportConfig {
 
     /**
      * The public resource origin for OAuth RFC 9728 metadata (e.g. "https://example.com").
-     * If omitted, falls back to the dynamic http://${host}:${port}.
+     * Loopback hosts fall back to http://${host}:${port}; non-loopback OAuth requires this explicitly.
      */
     publicOrigin?: string | undefined
 
@@ -120,8 +120,8 @@ export interface HttpTransportConfig {
     metricsExport?: 'prometheus' | undefined
 
     /**
-     * Optional resolver returning default request-context bindings (`agentHealing`,
-     * `projectRegistry`) so HTTP requests populate scope without re-entering ALS downstream.
+     * Optional resolver returning default request-context bindings (`agentHealing`, `hasProjectRegistry`,
+     * `projectRegistry`, `networkTransport`) so HTTP requests populate scope without re-entering ALS downstream.
      */
     getDefaultRequestContext?:
         | (() => Pick<

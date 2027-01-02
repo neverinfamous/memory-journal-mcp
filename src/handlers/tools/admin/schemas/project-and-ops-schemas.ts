@@ -4,6 +4,11 @@ import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
 
+/**
+ * [BOUNDARY] Bypasses alias normalization when `agentHealing === false`; otherwise promotes
+ * `start_date`/`end_date` -> `date_range`, `action`/`query`/`q`/`tool` -> `tool_name`, `success` -> `status`,
+ * and `target_user` -> `user` only when the canonical key is `undefined`, deleting promoted aliases.
+ */
 function preprocessSearchAuditLog(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
@@ -111,11 +116,11 @@ function coerceNonNegativeDecimal(v: unknown): unknown {
 export const RunAutoPruneSchema = z
     .object({
         dry_run: z.boolean().optional().default(false),
-        archive_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0)).optional(),
-        prune_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0)).optional(),
-        hard_delete_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0)).optional(),
+        archive_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0).max(36500)).optional(),
+        prune_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0).max(36500)).optional(),
+        hard_delete_older_than_days: z.preprocess(coerceNonNegativeDecimal, z.number().min(0).max(36500)).optional(),
         importance_threshold: z.preprocess(coerceNonNegativeDecimal, z.number().min(0).max(1)).optional(),
-        workspace_id: z.string().max(255).optional(),
+        workspace_id: StrictWorkspaceIdSchema.optional(),
         project_number: z
             .preprocess((v) => {
                 if (typeof v !== 'string') return v
@@ -153,6 +158,7 @@ export const RunAutoPruneSchemaMcp = z
             ),
         workspace_id: z
             .string()
+            .max(255)
             .optional()
             .describe(
                 "Optional workspace ID to scope pruning (defaults to active/configured workspace; pass '*' to prune all workspaces)."
@@ -166,6 +172,23 @@ export const RunAutoPruneSchemaMcp = z
             .describe("Which database to prune: 'personal' (default), 'team', or 'both'."),
     })
     .strict()
+
+export const AuditLedgerAnomalySchema = z.object({
+    workspaceId: z.string(),
+    projectNumber: z.number().nullable(),
+    expectedProjectNumber: z.number().nullable(),
+    auditKind: z.string(),
+    runCount: z.number(),
+    kind: z.enum(['rogue_slug', 'scope_mismatch', 'unregistered_workspace']),
+})
+
+export const AuditLedgerHealthSchema = z.object({
+    checked: z.boolean(),
+    rogueSlugCount: z.number(),
+    scopeMismatchCount: z.number(),
+    openCriticalRunCount: z.number(),
+    anomalies: z.array(AuditLedgerAnomalySchema),
+})
 
 const DatabaseOptimizeMetricsSchema = z.object({
     integrityOk: z.boolean(),
@@ -190,6 +213,7 @@ const DatabaseOptimizeMetricsSchema = z.object({
     freelistCountBefore: z.number(),
     freelistCountAfter: z.number(),
     dryRun: z.boolean(),
+    auditLedgerHealth: AuditLedgerHealthSchema.optional(),
 })
 
 export const OptimizeDatabaseSchema = z
@@ -250,6 +274,7 @@ export const OptimizeDatabaseOutputSchema = z
         freelistCountBefore: z.number().optional(),
         freelistCountAfter: z.number().optional(),
         dryRun: z.boolean().optional(),
+        auditLedgerHealth: AuditLedgerHealthSchema.optional(),
         error: z.string().optional(),
     })
     .extend(ErrorFieldsMixin.shape)

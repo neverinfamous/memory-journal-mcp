@@ -7,6 +7,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { ConfigManager } from '../../src/utils/config-manager.js'
+import { readSafeRegularConfigTextSync } from '../../src/utils/config-file-safety.js'
 import { RegistryConfigError } from '../../src/utils/registry-config-file.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import {
@@ -14,8 +15,15 @@ import {
     updateConfigurationSchema,
 } from '../../src/handlers/tools/admin/update_configuration.js'
 import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
+import { sanitizeRegistryPathsForEgress } from '../../src/handlers/tools/admin/project-registry-merge.js'
+import { injectProjectNames } from '../../src/handlers/tools/arg-interceptions.js'
+import { mergeLiveAndDiskRegistry } from '../../src/utils/project-registry-guards.js'
 import { getLifecycleTools } from '../../src/handlers/tools/admin/lifecycle-tools.js'
 import { getMiscTools } from '../../src/handlers/tools/admin/misc-tools.js'
+import {
+    RegisterProjectSchemaMcp,
+    UpdateProjectSchemaMcp,
+} from '../../src/handlers/tools/admin/schemas/project-schemas.js'
 import { SearchAuditLogSchema } from '../../src/handlers/tools/admin/schemas/project-and-ops-schemas.js'
 import { callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
@@ -1102,6 +1110,7 @@ describe('ConfigManager & Configuration Tools', () => {
                 { name: 'bad\nproj' },
                 { project_number: 'abc' },
                 { name: 'memory-journal-mcp', unknown_key_xyz: 123 },
+                { name: 'memory-journal-mcp', workspace_id: 'other-repo' },
             ] as Record<string, unknown>[]) {
                 const res = (await callTool(
                     'get_project',
@@ -1114,6 +1123,272 @@ describe('ConfigManager & Configuration Tools', () => {
                 expect(res.success).toBe(false)
                 expect(res.code).toBe('VALIDATION_ERROR')
             }
+
+            for (const healedProjArgs of [
+                { workspace_id: 'memory-journal-mcp' },
+                { workspaceId: 'memory-journal-mcp' },
+                { workspace: 'memory-journal-mcp' },
+                { name: 'memory-journal-mcp', workspace_id: 'memory-journal-mcp' },
+            ] as Record<string, unknown>[]) {
+                const res = (await callTool(
+                    'get_project',
+                    healedProjArgs,
+                    db,
+                    undefined,
+                    undefined,
+                    toolCfg
+                )) as { success: boolean; project?: { name?: string } }
+                expect(res.success).toBe(true)
+                expect(res.project?.name).toBe('memory-journal-mcp')
+            }
+        })
+
+        it('M1-security: readSafeRegularConfigTextSync rejects mismatched bigint dev/ino on Win32 TOCTOU swap', () => {
+            const cfgPath = path.join(tmpDir, 'toctou.json')
+            fs.writeFileSync(cfgPath, '{"ok":true}', 'utf-8')
+            const realStat = fs.lstatSync(cfgPath, { bigint: true })
+            if ((fs.constants.O_NOFOLLOW ?? 0) === 0) {
+                const swappedPreStat = Object.assign(Object.create(Object.getPrototypeOf(realStat)), realStat, {
+                    ino: realStat.ino + 1n,
+                }) as fs.BigIntStats
+                expect(() =>
+                    readSafeRegularConfigTextSync(cfgPath, undefined, {
+                        skipPreLstat: true,
+                        preLstat: swappedPreStat,
+                    })
+                ).toThrow(/TOCTOU/i)
+            }
+            const loaded = readSafeRegularConfigTextSync(cfgPath, undefined, {
+                skipPreLstat: true,
+                preLstat: realStat,
+            })
+            expect(loaded?.content).toBe('{"ok":true}')
+        })
+        it('M2: writeProjectRegistryFile caches Math.trunc(mtimeMs) for post-TTL cache parity', async () => {
+            const cfgPath = path.join(tmpDir, 'mtime-parity.json')
+            const resolvedCfgPath = path.resolve(cfgPath)
+            const baseNow = Date.now()
+            const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseNow)
+            let openCallsAfterWrite = 0
+            let countingOpens = false
+            vi.resetModules()
+            vi.doMock('node:fs', async () => {
+                const actual = await vi.importActual<typeof import('node:fs')>('node:fs')
+                return {
+                    ...actual,
+                    statSync: ((p: fs.PathLike, opts?: fs.StatSyncOptions) => {
+                        const st = actual.statSync(p, opts)
+                        if (
+                            typeof p === 'string' &&
+                            path.resolve(p) === resolvedCfgPath &&
+                            st instanceof actual.Stats
+                        ) {
+                            Object.defineProperty(st, 'mtimeMs', {
+                                value: Math.trunc(st.mtimeMs) + 0.75,
+                                configurable: true,
+                            })
+                        }
+                        return st
+                    }) as typeof fs.statSync,
+                    openSync: ((p: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode | null) => {
+                        if (
+                            countingOpens &&
+                            typeof p === 'string' &&
+                            path.resolve(p) === resolvedCfgPath
+                        ) {
+                            openCallsAfterWrite++
+                        }
+                        return actual.openSync(p, flags, mode)
+                    }) as typeof fs.openSync,
+                }
+            })
+            try {
+                const mod = await import('../../src/utils/registry-config-file.js')
+                mod.writeProjectRegistryFile(cfgPath, {
+                    projectRegistry: { alpha: { path: tmpDir, project_number: 1 } },
+                })
+                countingOpens = true
+                // Advance past REGISTRY_STAT_TTL_MS so readCachedConfigObject validates against lstatSync(bigint: true).
+                nowSpy.mockReturnValue(baseNow + 60_000)
+                const loaded = mod.readProjectRegistryFile(cfgPath)
+                expect(loaded.registry['alpha']).toEqual({ path: tmpDir, project_number: 1 })
+                expect(openCallsAfterWrite).toBe(0)
+            } finally {
+                vi.doUnmock('node:fs')
+                vi.resetModules()
+                nowSpy.mockRestore()
+            }
+        })
+
+        it('emits normalized 2-space LF-terminated JSON from serializeConfigObject and writeProjectRegistryFile', async () => {
+            const { serializeConfigObject } = await import('../../src/utils/config-manager-persist.js')
+            const { writeProjectRegistryFile } = await import('../../src/utils/registry-config-file.js')
+            const payload = { projectRegistry: { alpha: { path: tmpDir, project_number: 1 } } }
+
+            const serializedJson = serializeConfigObject(payload, false)
+            expect(serializedJson).toBe(`${JSON.stringify(payload, null, 2)}\n`)
+            expect(serializedJson.includes('\r')).toBe(false)
+
+            const jsonPath = path.join(tmpDir, 'normalized-registry.json')
+            writeProjectRegistryFile(jsonPath, payload)
+            const diskJson = fs.readFileSync(jsonPath, 'utf-8')
+            expect(diskJson).toBe(`${JSON.stringify(payload, null, 2)}\n`)
+            expect(diskJson.includes('\r')).toBe(false)
+
+            const yamlPath = path.join(tmpDir, 'normalized-registry.yaml')
+            writeProjectRegistryFile(yamlPath, payload)
+            const diskYaml = fs.readFileSync(yamlPath, 'utf-8')
+            expect(diskYaml).toContain('projectRegistry:')
+            expect(diskYaml.endsWith('\n')).toBe(true)
+        })
+
+        it('defers empty audit_matchers to handler validation and rejects oversized maps in MCP schemas (<= 32 keys)', async () => {
+            const { validateOptionalAuditMatchers } = await import(
+                '../../src/handlers/tools/admin/project-validation-helpers.js'
+            )
+            // Empty `{}` passes MCP schema so handler-side validateOptionalAuditMatchers returns a structured VALIDATION_ERROR.
+            expect(
+                RegisterProjectSchemaMcp.safeParse({
+                    name: 'alpha',
+                    absolute_path: tmpDir,
+                    audit_matchers: {},
+                }).success
+            ).toBe(true)
+            expect(
+                UpdateProjectSchemaMcp.safeParse({
+                    name: 'alpha',
+                    audit_matchers: {},
+                }).success
+            ).toBe(true)
+            const emptyCheck = validateOptionalAuditMatchers({})
+            expect(emptyCheck.matchers).toBeUndefined()
+            expect(emptyCheck.error?.['success']).toBe(false)
+            expect(emptyCheck.error?.['code']).toBe('VALIDATION_ERROR')
+
+            const tooMany: Record<string, string[]> = {}
+            for (let i = 0; i < 33; i++) {
+                tooMany[`custom-audit-${String(i)}`] = ['src']
+            }
+            expect(
+                RegisterProjectSchemaMcp.safeParse({
+                    name: 'alpha',
+                    absolute_path: tmpDir,
+                    audit_matchers: tooMany,
+                }).success
+            ).toBe(false)
+            expect(
+                UpdateProjectSchemaMcp.safeParse({
+                    name: 'alpha',
+                    audit_matchers: { 'doc-audit': ['docs'] },
+                }).success
+            ).toBe(true)
+            expect(validateOptionalAuditMatchers({ 'doc-audit': ['docs'] }).matchers).toEqual({
+                'doc-audit': ['docs'],
+            })
+        })
+
+        it('strips legacy id when updating project_number so get_project does not match stale id', async () => {
+            const cfgPath = path.join(tmpDir, 'legacy-id.json')
+            const repoDir = path.join(tmpDir, 'foo-repo')
+            fs.mkdirSync(repoDir, { recursive: true })
+            fs.writeFileSync(
+                cfgPath,
+                JSON.stringify({
+                    projectRegistry: {
+                        foo: { path: repoDir, id: 5 },
+                    },
+                }),
+                'utf-8'
+            )
+            process.env['MEMORY_JOURNAL_CONFIG'] = cfgPath
+            const db = new DatabaseAdapter(':memory:')
+            await db.initialize()
+            try {
+                const mgr = new ConfigManager(
+                    {
+                        rawToolFilter: 'full',
+                        toolFilterConfig: null,
+                        briefingConfig: {
+                            ...DEFAULT_BRIEFING_CONFIG,
+                            projectRegistry: {
+                                foo: { path: repoDir, id: 5 } as never,
+                            },
+                        },
+                    },
+                    cfgPath
+                )
+                mgr.close()
+                const toolCfg = {
+                    runtime: new ServerRuntime(),
+                } as unknown as ToolHandlerConfig
+                ;(toolCfg.runtime as unknown as { configManager: ConfigManager }).configManager = mgr
+                const res = await callTool(
+                    'update_project',
+                    { name: 'foo', project_number: 10 },
+                    db,
+                    undefined,
+                    undefined,
+                    toolCfg
+                )
+                expect((res as { success?: boolean }).success).toBe(true)
+                const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as {
+                    projectRegistry: Record<string, Record<string, unknown>>
+                }
+                expect(saved.projectRegistry['foo']?.['project_number']).toBe(10)
+                expect(saved.projectRegistry['foo']?.['id']).toBeUndefined()
+
+                const staleGet = (await callTool(
+                    'get_project',
+                    { name: 'foo', project_number: 5 },
+                    db,
+                    undefined,
+                    undefined,
+                    toolCfg
+                )) as { success?: boolean }
+                expect(staleGet.success).toBe(false)
+
+                const okGet = (await callTool(
+                    'get_project',
+                    { name: 'foo', project_number: 10 },
+                    db,
+                    undefined,
+                    undefined,
+                    toolCfg
+                )) as { success?: boolean }
+                expect(okGet.success).toBe(true)
+            } finally {
+                db.close()
+            }
+        })
+
+        it('clones frozen mergeLiveAndDiskRegistry entries on egress and skips frozen objects in injectProjectNames', () => {
+            const frozenMerged = mergeLiveAndDiskRegistry(
+                { foo: { path: path.join(tmpDir, 'foo'), project_number: 5 } },
+                { bar: { path: path.join(tmpDir, 'bar'), project_number: 9 } }
+            )
+            expect(Object.isFrozen(frozenMerged)).toBe(true)
+            expect(Object.isFrozen(frozenMerged['foo'])).toBe(true)
+
+            const egress = sanitizeRegistryPathsForEgress(frozenMerged, { networkTransport: false })
+            expect(Object.isExtensible(egress)).toBe(true)
+            expect(Object.isExtensible(egress['foo'])).toBe(true)
+            expect(egress['foo']?.path).toBe(path.join(tmpDir, 'foo'))
+
+            const result: Record<string, unknown> = {
+                success: true,
+                projects: egress,
+            }
+            expect(() => injectProjectNames(result, frozenMerged)).not.toThrow()
+            expect((egress['foo'] as Record<string, unknown>)['projectName']).toBe('foo')
+            expect((egress['bar'] as Record<string, unknown>)['projectName']).toBe('bar')
+            expect((frozenMerged['foo'] as Record<string, unknown>)['projectName']).toBeUndefined()
+
+            const frozenPayload: Record<string, unknown> = {
+                success: true,
+                item: Object.freeze({ project_number: 5 }),
+            }
+            expect(() => injectProjectNames(frozenPayload, frozenMerged)).not.toThrow()
+            expect((frozenPayload['item'] as Record<string, unknown>)['projectName']).toBeUndefined()
         })
     })
 })

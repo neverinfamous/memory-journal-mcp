@@ -77,6 +77,7 @@ describe('scope-map', () => {
                             'mark_anchors_stale',
                             'check_entry_staleness',
                             'record_audit_run',
+                            'record_search_feedback',
                         ].includes(tool)
                     ) {
                         expected = 'write'
@@ -86,6 +87,7 @@ describe('scope-map', () => {
                             'team_remove_member',
                             'team_update_member_role',
                             'team_backup',
+                            'team_list_backups',
                             'team_merge_tags',
                             'team_rebuild_vector_index',
                             'team_export_markdown',

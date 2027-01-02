@@ -8,6 +8,33 @@ const __dirname = path.dirname(__filename);
 export const scriptsDir = path.resolve(__dirname, '..');
 export const testServerDir = path.resolve(__dirname, '..', '..');
 
+/** Non-`test-cm-*` files that belong to the Code Mode deterministic suite. */
+export const CODEMODE_NON_PREFIX_FILES = new Set(['test-git.md']);
+
+/**
+ * Split a Markdown table row on unescaped `|` delimiters (preserves `\|` inside cells).
+ */
+export function splitMarkdownTableRow(line) {
+  const cells = [];
+  let current = '';
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '\\' && i + 1 < line.length && line[i + 1] === '|') {
+      current += '\\|';
+      i++;
+      continue;
+    }
+    if (ch === '|') {
+      cells.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current);
+  return cells;
+}
+
 const toolMapPath = path.join(scriptsDir, 'tool-map.json');
 const templatePath = path.join(scriptsDir, 'prompt-template.md');
 const PREREQUISITES_BLOCK_RE = /\*\*Prerequisites:\*\*[\s\S]*?(?=\r?\n---)/;
@@ -16,6 +43,7 @@ export function buildReverseMap() {
   const toolMapData = JSON.parse(fs.readFileSync(toolMapPath, 'utf8'));
   const reverseMap = Object.create(null);
   for (const [tool, files] of Object.entries(toolMapData.toolMap)) {
+    // [INTENT] Restrict mj_execute_code to test-usability-codemode.md so it is not injected into direct-tool usability lists.
     if (tool === 'mj_execute_code') {
       if (!reverseMap['test-usability-codemode.md']) {
         reverseMap['test-usability-codemode.md'] = [];
@@ -140,11 +168,14 @@ export function fixFormatting(text) {
   fixed = fixed.replace(/\be*ntry_type\b/g, 'entry_type');
   fixed = fixed.replace(/\be*nd_date\b/g, 'end_date');
   fixed = fixed.replace(/\(\s*e*ntry_id\)/g, '(entry_id)');
-  fixed = fixed.replace(/\butoContext\b/g, 'autoContext');
+  fixed = fixed.replace(/\ba*utoContext\b/g, 'autoContext');
 
   // Use the repo typecheck script (pnpm-only policy) and explicit staging instead of `npx tsc` / `--add .`
   fixed = fixed.replace(/\bnpx tsc --noEmit\b/g, 'pnpm run typecheck');
   fixed = fixed.replace(/--journal --add \.` utility\./g, '--journal --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`).');
+
+  // Strip legacy host-specific `/zod skill` footer superseded by path-neutral prompt-template.md
+  fixed = fixed.replace(/\r?\n> \*\*Note\*\*: When updating schemas or validation logic, please refer to the `?\/zod`? skill[^\r\n]*/g, '');
 
   return fixed;
 }

@@ -8,6 +8,7 @@ import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import {
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 import {
@@ -30,9 +31,6 @@ export interface GitHubRepoResolved {
     registryKey?: string
 }
 
-/**
- * Type guard: returns true if the result is a ResourceResult error.
- */
 export function isResourceError(
     result: GitHubRepoResolved | ResourceResult
 ): result is ResourceResult {
@@ -45,7 +43,7 @@ export interface ResolvedTargetGithub {
     registryKey?: string
 }
 
-/** Resolve the GitHub integration for an explicit `targetRepo`, or a ResourceResult error. */
+/** Resolve the GitHub integration for an explicit `rawTargetRepo`, or a ResourceResult error. */
 export function resolveTargetRepoGithub(
     config: BriefingConfig | undefined,
     rawTargetRepo: string,
@@ -106,7 +104,7 @@ export function resolveTargetRepoGithub(
         return {
             data: injectTokenEstimate({
                 error: 'GitHub integration not available',
-                hint: `Workspace '${registryKey}' has no local repository path configured.`,
+                hint: `Workspace '${fenceNonCanonicalRefOrKey(registryKey)}' has no local repository path configured.`,
             }),
             annotations: { lastModified },
         }
@@ -235,9 +233,9 @@ export async function resolveGitHubRepo(
     const trimmedTarget = targetRepo?.trim()
     const hasExplicitTarget =
         targetRepo !== undefined && trimmedTarget !== undefined && trimmedTarget !== ''
-    // [BOUNDARY]: Suppress default github when networkTransport === true and targetRepo is omitted to prevent host-CWD repo leakage over HTTP.
+    // [BOUNDARY] Suppress default github when effective network transport is active (`isEffectiveNetworkTransport(runtime)`) and targetRepo is omitted to prevent host-CWD repo leakage over HTTP.
     let activeGithub =
-        !hasExplicitTarget && runtime?.networkTransport === true ? undefined : github
+        !hasExplicitTarget && isEffectiveNetworkTransport(runtime) ? undefined : github
     let expectedOwner: string | undefined
     let registryKey: string | undefined
     if (hasExplicitTarget) {
@@ -259,7 +257,7 @@ export async function resolveGitHubRepo(
             data: injectTokenEstimate({
                 error: 'GitHub integration not available',
                 hint: hasRegistry
-                    ? 'Set GITHUB_TOKEN, or assure the dynamic repo URI correctly matches a registered project.'
+                    ? 'Set GITHUB_TOKEN, or ensure the dynamic repo URI correctly matches a registered project.'
                     : 'Set GITHUB_TOKEN securely.',
             }),
             annotations: { lastModified },
@@ -278,7 +276,7 @@ export async function resolveGitHubRepo(
     ) {
         return {
             data: injectTokenEstimate({
-                error: `Repository owner mismatch: expected '${expectedOwner}', got '${owner}'`,
+                error: `Repository owner mismatch: expected '${fenceNonCanonicalRefOrKey(expectedOwner)}', got '${fenceNonCanonicalRefOrKey(owner)}'`,
             }),
             annotations: { lastModified },
         }

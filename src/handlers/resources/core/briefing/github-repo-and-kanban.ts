@@ -113,6 +113,7 @@ export async function fetchCiStatus(
         return { status: 'unknown', ciSuppressed: true }
     }
     try {
+        // [INVARIANT] PR config raises runLimit >= 20 so buildActivePrPromise/readPullRequestCi reuse CiResult.runs without a second API call.
         const includePrs = config.prCount > 0 || config.prStatusBreakdown
         const runLimit = Math.max(
             includePrs ? 20 : 5,
@@ -219,7 +220,7 @@ export async function fetchIssuesAndPrs(
         const prs = prsSettled.status === 'fulfilled' ? prsSettled.value : []
         const partialFailure = issuesSettled.status === 'rejected' || prsSettled.status === 'rejected'
 
-        const openIssues = issues.length > 0 ? issues.length : 0
+        const openIssues = issues.length
         const openIssueList =
             config.issueCount > 0 && issues.length > 0
                 ? issues.slice(0, config.issueCount).map((i) => ({

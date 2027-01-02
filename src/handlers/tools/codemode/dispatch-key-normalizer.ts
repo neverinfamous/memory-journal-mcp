@@ -2,41 +2,22 @@
  * Recursive camelCase -> snake_case parameter normalization for Code Mode dispatch.
  */
 
-import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
+import { shouldPreserveConflictingCamelAlias } from '../../../codemode/api/key-normalizer-link-keys.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
-import { toSnakeCaseKey, UPDATE_CONFIG_CONFLICT_SNAKE_KEYS } from '../../../codemode/api/key-normalizer.js'
+import { toSnakeCaseKey } from '../../../codemode/api/key-normalizer.js'
 import { preserveControlFlagAlias } from '../../../codemode/api/key-normalizer-postprocess.js'
 import { classifyControlFlagAlias } from '../../../utils/use-test-db-key.js'
 
-function isConflictingRootScopeAlias(
-    depth: number,
-    snakeKey: string,
-    canonicalVal: unknown,
-    aliasVal: unknown
-): boolean {
-    if (depth > 1 || aliasVal === undefined) return false
-    const scopeKind =
-        snakeKey === 'project_id'
-            ? 'project_number'
-            : snakeKey === 'workspace'
-              ? 'workspace_id'
-              : snakeKey
-    if (scopeKind === 'workspace_id' || scopeKind === 'project_number') {
-        return !sameScopeFieldValue(scopeKind, canonicalVal, aliasVal)
-    }
-    if (UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)) {
-        return !Object.is(canonicalVal, aliasVal)
-    }
-    return false
-}
-
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
+// [INVARIANT] CamelCase scope keys must never bypass snake_case normalization at depth === 0 via acceptsKey(k) so downstream scope/RPC-bounds checks see canonical keys.
 const CANONICAL_SNAKE_SCOPE_KEYS = new Set([
     'workspaceId',
     'projectNumber',
     'projectId',
     'targetWorkspaceId',
+    'targetProjectNumber',
+    'crossWorkspaceOnly',
     'repoName',
     'entryId',
     'entryIds',
@@ -44,19 +25,27 @@ const CANONICAL_SNAKE_SCOPE_KEYS = new Set([
     'toEntryId',
 ])
 
-const OPAQUE_VALUE_KEYS = new Set(['context', 'prompt', 'auto_context', 'autoContext'])
+// [INVARIANT] Nested keys inside opaque fields bypass recursive snake_casing to preserve caller payload maps (top-level keys still normalize; conflicts preserved at depth <= 2, recursion capped at depth > 12).
+const OPAQUE_VALUE_KEYS = new Set([
+    'context',
+    'prompt',
+    'auto_context',
+    'autoContext',
+    'audit_matchers',
+    'auditMatchers',
+])
+
+function sameShallowArrayOrValue(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+        if (!Object.is(a[i], b[i])) return false
+    }
+    return true
+}
 
 function hasDefinedKey(obj: Record<string, unknown>, keys: readonly string[]): boolean {
     return keys.some((key) => Object.hasOwn(obj, key) && obj[key] !== undefined)
-}
-
-function hasNestedObject(obj: Record<string, unknown>): boolean {
-    for (const key in obj) {
-        if (!Object.hasOwn(obj, key)) continue
-        const v = obj[key]
-        if (typeof v === 'object' && v !== null) return true
-    }
-    return false
 }
 
 function isCanonicalNestedValue(
@@ -95,13 +84,19 @@ function isCanonicalNestedValue(
     }
 }
 
+interface CanonicalMemoHolder {
+    nonCanonical?: WeakSet<object>
+    canonical?: WeakSet<object>
+}
+
 function isCanonicalRecordValue(
     obj: Record<string, unknown>,
     depth: number,
     acceptsKey: ((key: string) => boolean) | undefined,
     seen: Set<object> | undefined,
     nonCanonical?: WeakSet<object>,
-    canonical?: WeakSet<object>
+    canonical?: WeakSet<object>,
+    holder?: CanonicalMemoHolder
 ): boolean {
     if (depth > 0 && canonical?.has(obj) === true) return true
     if (nonCanonical?.has(obj) === true || depth > 12 || seen?.has(obj) === true) return false
@@ -138,7 +133,13 @@ function isCanonicalRecordValue(
         if (depth > 0) canonical?.add(obj)
         return true
     }
-    const activeSeen = seen ?? new Set<object>()
+    const activeSeen = seen ?? new Set()
+    const activeNonCanonical = nonCanonical ?? holder?.nonCanonical ?? new WeakSet()
+    const activeCanonical = canonical ?? holder?.canonical ?? new WeakSet()
+    if (holder !== undefined) {
+        holder.nonCanonical = activeNonCanonical
+        holder.canonical = activeCanonical
+    }
     activeSeen.add(obj)
     let ok = true
     try {
@@ -146,7 +147,7 @@ function isCanonicalRecordValue(
             if (!Object.hasOwn(obj, k) || OPAQUE_VALUE_KEYS.has(k)) continue
             const v = obj[k]
             if (typeof v === 'object' && v !== null) {
-                if (!isCanonicalNestedValue(v, depth + 1, activeSeen, nonCanonical, canonical)) {
+                if (!isCanonicalNestedValue(v, depth + 1, activeSeen, activeNonCanonical, activeCanonical)) {
                     ok = false
                     return false
                 }
@@ -156,9 +157,9 @@ function isCanonicalRecordValue(
     } finally {
         activeSeen.delete(obj)
         if (ok) {
-            if (depth > 0) canonical?.add(obj)
+            if (depth > 0) activeCanonical.add(obj)
         } else {
-            nonCanonical?.add(obj)
+            activeNonCanonical.add(obj)
         }
     }
 }
@@ -199,10 +200,22 @@ function handleDispatchSpecialKey(
 ): boolean {
     if (OPAQUE_VALUE_KEYS.has(k)) {
         const opaqueKey = toSnakeCaseKey(k)
+        const hasObjCanonical = Object.hasOwn(obj, opaqueKey) && obj[opaqueKey] !== undefined
+        const hasNewCanonical = Object.hasOwn(newObj, opaqueKey) && newObj[opaqueKey] !== undefined
+        if (
+            k !== opaqueKey &&
+            depth <= 2 &&
+            v !== undefined &&
+            ((hasObjCanonical && !Object.is(obj[opaqueKey], v)) ||
+                (hasNewCanonical && !Object.is(newObj[opaqueKey], v)))
+        ) {
+            if (!FORBIDDEN_KEYS.has(k)) newObj[k] = v
+            return true
+        }
         const shouldWrite =
             k === opaqueKey
                 ? v !== undefined || !Object.hasOwn(newObj, opaqueKey)
-                : !Object.hasOwn(obj, opaqueKey) || obj[opaqueKey] === undefined
+                : !hasObjCanonical && !hasNewCanonical
         if (!FORBIDDEN_KEYS.has(opaqueKey) && shouldWrite) newObj[opaqueKey] = v
         return true
     }
@@ -229,33 +242,63 @@ function preserveDispatchConflictingAlias(
     k: string,
     snakeKey: string,
     v: unknown,
-    depth: number
+    depth: number,
+    recurse: (val: unknown) => unknown
 ): boolean {
     if (k === snakeKey) return false
-    if (Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
-        if (isConflictingRootScopeAlias(depth, snakeKey, obj[snakeKey], v)) newObj[k] = v
+    if (depth <= 2) {
+        const decision = shouldPreserveConflictingCamelAlias(k, snakeKey, v, obj, newObj)
+        if (decision === 'keep-camel') {
+            newObj[k] = recurse(v)
+            return true
+        }
+        return decision === 'skip-camel'
+    }
+    return Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined
+}
+
+function handleIdAliasKey(
+    obj: Record<string, unknown>,
+    newObj: Record<string, unknown>,
+    k: string,
+    snakeKey: string,
+    v: unknown,
+    canAlias: (alias: string) => boolean,
+    recurse: (val: unknown) => unknown
+): boolean {
+    if (snakeKey === 'id' && !hasDefinedKey(obj, ['entry_id', 'entryId']) && canAlias('id')) {
+        if (v === undefined && Object.hasOwn(newObj, 'entry_id') && newObj['entry_id'] !== undefined) {
+            return true
+        }
+        const nextVal = recurse(v)
+        if (
+            v !== undefined &&
+            Object.hasOwn(newObj, 'entry_id') &&
+            newObj['entry_id'] !== undefined &&
+            !Object.is(newObj['entry_id'], nextVal)
+        ) {
+            newObj[k] = nextVal
+            return true
+        }
+        newObj['entry_id'] = nextVal
         return true
     }
-    const targetSlot =
-        snakeKey === 'project_id'
-            ? 'project_number'
-            : snakeKey === 'workspace'
-              ? 'workspace_id'
-              : snakeKey
-    const existingCanonical =
-        Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined
-            ? newObj[snakeKey]
-            : Object.hasOwn(newObj, targetSlot) && newObj[targetSlot] !== undefined
-              ? newObj[targetSlot]
-              : undefined
-    if (
-        depth <= 1 &&
-        (targetSlot === 'workspace_id' ||
-            targetSlot === 'project_number' ||
-            UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)) &&
-        existingCanonical !== undefined
-    ) {
-        if (isConflictingRootScopeAlias(depth, snakeKey, existingCanonical, v)) newObj[k] = v
+    if (snakeKey === 'ids' && !hasDefinedKey(obj, ['entry_ids', 'entryIds']) && canAlias('ids')) {
+        if (v === undefined && Object.hasOwn(newObj, 'entry_ids') && newObj['entry_ids'] !== undefined) {
+            return true
+        }
+        const vSnake = recurse(v)
+        const nextIds = Array.isArray(vSnake) ? vSnake : [vSnake]
+        if (
+            v !== undefined &&
+            Object.hasOwn(newObj, 'entry_ids') &&
+            newObj['entry_ids'] !== undefined &&
+            !sameShallowArrayOrValue(newObj['entry_ids'], nextIds)
+        ) {
+            newObj[k] = nextIds
+            return true
+        }
+        newObj['entry_ids'] = nextIds
         return true
     }
     return false
@@ -280,21 +323,29 @@ export function deepCamelToSnake(
     if (!isRecord(obj)) return obj
     if (depth > 0 && canonical?.has(obj) === true) return obj
     if (memo?.has(obj)) return memo.get(obj)
-    const hasNested = hasNestedObject(obj)
-    const nc = nonCanonical ?? (depth > 0 || hasNested ? new WeakSet() : undefined)
-    const canon = canonical ?? (depth > 0 || hasNested ? new WeakSet() : undefined)
-    if (nc?.has(obj) !== true && isCanonicalRecordValue(obj, depth, acceptsKey, undefined, nc, canon)) {
+    const needHolder = depth > 0 && (nonCanonical === undefined || canonical === undefined)
+    const holder: CanonicalMemoHolder | undefined = needHolder ? {} : undefined
+    if (
+        nonCanonical?.has(obj) !== true &&
+        isCanonicalRecordValue(obj, depth, acceptsKey, undefined, nonCanonical, canonical, holder)
+    ) {
         return obj
     }
 
-    const activeMemo = memo ?? (depth > 0 || hasNested ? new WeakMap<object, unknown>() : undefined)
+    let activeMemo = memo
+    const nc = nonCanonical ?? holder?.nonCanonical ?? (depth > 0 ? new WeakSet() : undefined)
+    const canon = canonical ?? holder?.canonical ?? (depth > 0 ? new WeakSet() : undefined)
     const newObj: Record<string, unknown> = {}
     if (activeMemo !== undefined) activeMemo.set(obj, newObj)
     const canAlias = (alias: string): boolean => depth === 0 && !(acceptsKey?.(alias) ?? false)
-    const recurse = (val: unknown): unknown =>
-        typeof val === 'object' && val !== null
-            ? deepCamelToSnake(val, depth + 1, undefined, activeMemo, nc, canon)
-            : val
+    const recurse = (val: unknown): unknown => {
+        if (typeof val !== 'object' || val === null) return val
+        if (activeMemo === undefined) {
+            activeMemo = new WeakMap<object, unknown>()
+            activeMemo.set(obj, newObj)
+        }
+        return deepCamelToSnake(val, depth + 1, undefined, activeMemo, nc, canon)
+    }
 
     for (const k in obj) {
         if (!Object.hasOwn(obj, k)) continue
@@ -303,22 +354,8 @@ export function deepCamelToSnake(
         if (handleDispatchSpecialKey(obj, newObj, k, v, depth, acceptsKey, recurse)) continue
         const snakeKey = toSnakeCaseKey(k)
         if (FORBIDDEN_KEYS.has(snakeKey)) continue
-        if (snakeKey === 'id' && !hasDefinedKey(obj, ['entry_id', 'entryId']) && canAlias('id')) {
-            if (v === undefined && Object.hasOwn(newObj, 'entry_id') && newObj['entry_id'] !== undefined) {
-                continue
-            }
-            newObj['entry_id'] = recurse(v)
-            continue
-        }
-        if (snakeKey === 'ids' && !hasDefinedKey(obj, ['entry_ids', 'entryIds']) && canAlias('ids')) {
-            if (v === undefined && Object.hasOwn(newObj, 'entry_ids') && newObj['entry_ids'] !== undefined) {
-                continue
-            }
-            const vSnake = recurse(v)
-            newObj['entry_ids'] = Array.isArray(vSnake) ? vSnake : [vSnake]
-            continue
-        }
-        if (preserveDispatchConflictingAlias(obj, newObj, k, snakeKey, v, depth)) continue
+        if (handleIdAliasKey(obj, newObj, k, snakeKey, v, canAlias, recurse)) continue
+        if (preserveDispatchConflictingAlias(obj, newObj, k, snakeKey, v, depth, recurse)) continue
         if (v === undefined && Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined) {
             continue
         }

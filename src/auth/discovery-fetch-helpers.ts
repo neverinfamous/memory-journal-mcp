@@ -37,11 +37,18 @@ function readMetadataResponseBody(
     safeReject: (reason: unknown) => void
 ): void {
     res.on('error', safeReject)
+    res.on('close', () => {
+        if (!res.complete) {
+            safeReject(new ConfigurationError('Authorization server metadata response closed prematurely'))
+        }
+    })
     if (res.statusCode === undefined || res.statusCode < 200 || res.statusCode >= 300) {
         req.destroy()
+        // eslint-disable-next-line no-control-regex -- strip C0/C1 control chars from remote HTTP statusMessage
+        const safeStatusMsg = (res.statusMessage ?? '').replace(/[\x00-\x1f\x7f-\x9f]/g, '').slice(0, 128)
         safeReject(
             new ConfigurationError(
-                `HTTP ${String(res.statusCode ?? 'unknown')}: ${res.statusMessage ?? ''}`
+                `HTTP ${String(res.statusCode ?? 'unknown')}: ${safeStatusMsg}`
             )
         )
         return
@@ -78,8 +85,8 @@ function readMetadataResponseBody(
 }
 
 /**
- * Fetches RFC 8414 metadata over DNS-pinned HTTPS with a 1MB body cap and
- * both socket-idle and total wall-clock deadline timeouts.
+ * [BOUNDARY] Fetches RFC 8414 metadata over DNS-pinned HTTPS with a 1MB body cap
+ * and both socket-idle and total wall-clock deadline timeouts.
  */
 export function fetchDiscoveryMetadata(
     metadataUrl: string,

@@ -99,7 +99,7 @@ function buildHelpPointers(groups: Set<ToolGroup>): string {
 }
 
 /**
- * Build active groups summary listing enabled group names with tool counts.
+ * Build active groups summary with total active tool count in the heading and enabled tool names per group.
  */
 function buildActiveGroupsSummary(enabledTools: Set<string>): string {
     const activeGroups: { group: ToolGroup; tools: string[] }[] = []
@@ -148,7 +148,6 @@ export function generateStandardInstructions(
     // Derive enabled groups from enabled tools if not provided (backward compat)
     const groups = enabledGroups ?? getEnabledGroups(enabledTools)
 
-    // Always start with core instructions (overview + behaviors)
     let instructions = CORE_INSTRUCTIONS
 
     const rawWorkspace = config?.defaultWorkspaceId?.trim()
@@ -159,7 +158,6 @@ export function generateStandardInstructions(
         }
     }
 
-    // Code Mode snippet — only when codemode group is enabled
     if (level !== 'essential' && groups.has('codemode')) {
         instructions += CODE_MODE_INSTRUCTIONS
     }
@@ -178,7 +176,6 @@ export function generateStandardInstructions(
         instructions += buildActiveGroupsSummary(enabledTools)
     }
 
-    // Add prompts section
     if (level !== 'essential' && prompts.length > 0) {
         instructions += `\n## Prompts (${String(prompts.length)})\n`
         instructions += 'Pre-built templates and guided workflows:\n'

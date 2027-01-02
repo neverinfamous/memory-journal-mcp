@@ -9,14 +9,76 @@ import {
     replaceOutsideNonCode,
 } from './code-healer-rewrites.js'
 
+/**
+ * Rewrite `exported as local` specifiers inside an ESM named-import `{ ... }` block into
+ * object-destructuring `exported: local` syntax while leaving string literals and comments intact.
+ */
+function rewriteNamedImportAliases(specifierBlock: string): string {
+    const spans = buildNonCodeSpans(specifierBlock)
+    const isCodeAt = (idx: number): boolean => !isOffsetInNonCodeSpan(spans, idx)
+    const out: string[] = []
+    let i = 0
+    while (i < specifierBlock.length) {
+        if (!isCodeAt(i)) {
+            const span = spans.find(([s, e]) => i >= s && i < e)
+            if (span !== undefined) {
+                out.push(specifierBlock.slice(i, span[1]))
+                i = span[1]
+                continue
+            }
+        }
+        if (specifierBlock.startsWith('as', i)) {
+            const prevCh = i > 0 ? specifierBlock[i - 1] : undefined
+            const nextCh = i + 2 < specifierBlock.length ? specifierBlock[i + 2] : undefined
+            const leftBoundary = prevCh === undefined || !isCodeAt(i - 1) || !/[\w$]/.test(prevCh)
+            const rightBoundary = nextCh === undefined || !isCodeAt(i + 2) || !/[\w$]/.test(nextCh)
+            if (leftBoundary && rightBoundary) {
+                // Only rewrite when `as` sits between an exported specifier and a local alias (not `as as foo`).
+                const prevNonWs = (() => {
+                    let j = i - 1
+                    while (j >= 0) {
+                        if (!isCodeAt(j)) {
+                            const sp = spans.find(([s, e]) => j >= s && j < e)
+                            if (sp !== undefined) {
+                                const first = specifierBlock[sp[0]]
+                                const second = specifierBlock[sp[0] + 1]
+                                const isComment = first === '/' && (second === '/' || second === '*')
+                                if (!isComment) return sp[0]
+                                j = sp[0] - 1
+                                continue
+                            }
+                        }
+                        if (/\s/.test(specifierBlock[j] ?? '')) {
+                            j--
+                            continue
+                        }
+                        return j
+                    }
+                    return -1
+                })()
+                const prevChar = prevNonWs >= 0 ? specifierBlock[prevNonWs] : undefined
+                if (prevChar !== undefined && prevChar !== '{' && prevChar !== ',') {
+                    out.push(':')
+                    i += 2
+                    continue
+                }
+            }
+        }
+        out.push(specifierBlock[i] ?? '')
+        i++
+    }
+    return out.join('')
+}
+
 function mapModuleBindingReplacement(varName: string, modName: string, commentTag: string): string {
     const v = varName.trim()
     const mod = modName.toLowerCase().replace(/^node:/, '')
-    if (v === 'mj') return `/* auto-healed ${commentTag} */`
-    let targetVar = v
-    if (v.startsWith('* as ')) {
-        targetVar = v.replace(/^\*\s+as\s+/, '')
-    }
+    const rawTargetVar = v.replace(/^\*\s+as\s+/, '')
+    const targetVar =
+        commentTag === 'import' && rawTargetVar.startsWith('{') && rawTargetVar.endsWith('}')
+            ? rewriteNamedImportAliases(rawTargetVar)
+            : rawTargetVar
+    if (targetVar === 'mj') return `/* auto-healed ${commentTag} */`
     if (mod === 'fs' || targetVar === 'fs' || targetVar === '__safeFs') {
         const fsVal = `(typeof mj !== 'undefined' ? (mj.fs || mj) : undefined)`
         return targetVar === '__safeFs'
@@ -61,7 +123,7 @@ function findMatchingBraceEnd(
 
 function rewriteDefaultExportFunction(src: string, existingSpans?: readonly NonCodeSpan[]): string {
     const spans = existingSpans ?? buildNonCodeSpans(src)
-    const headerRe = /export\s+default\s+(?:async\s+)?function(?:\s+[\w$]+)?\s*\(([^()\n]{0,500})\)\s*\{/g
+    const headerRe = /\bexport\s+default\s+(?:async\s+)?function(?:\s+[\w$]+)?\s*\(([^()\n]{0,500})\)\s*\{/g
     let m: RegExpExecArray | null
     while ((m = headerRe.exec(src)) !== null) {
         if (isOffsetInNonCodeSpan(spans, m.index)) continue
@@ -113,7 +175,22 @@ function stripBarePackageStatement(
     return candidate !== src && hasExecutableCodeOutsideComments(candidate) ? candidate : src
 }
 
-/** Rewrite top-level ESM/CommonJS module statements outside string literals and comments into `mj` bindings. */
+const LOCAL_TOOLS_BINDING_RE =
+    /\b(?:const|let|var|function|class)\s+tools\b|[,(]\s*(?:\.\.\.)?tools\s*(?:[,)=]|$)|(?<![.\w$])tools\s*=>|\{\s*(?:[^\s}][^}]{0,200},\s*)?tools(?:\s*[:=,}]|$)|\[\s*(?:[^\]\n]{0,200},\s*)?(?:\.\.\.)?tools\s*(?:[,=\]]|$)/g
+
+function hasLocalToolsBinding(src: string, getSpans: () => readonly NonCodeSpan[]): boolean {
+    const spans = getSpans()
+    LOCAL_TOOLS_BINDING_RE.lastIndex = 0
+    for (const m of src.matchAll(LOCAL_TOOLS_BINDING_RE)) {
+        if (!isOffsetInNonCodeSpan(spans, m.index)) return true
+    }
+    return false
+}
+
+/**
+ * Rewrite ESM/CommonJS module statements and global `tools.` references outside string literals and comments into `mj` bindings.
+ * [INVARIANT] Step order is load-bearing: wrap `export default function` IIFEs before stripping bare `export default`, rewrite assigned `import`/`require` bindings before stripping bare-package statements, guard `tools.` with `!hasLocalToolsBinding`, and invalidate cached `spans` via `applyStep` after every mutation.
+ */
 export function rewriteModuleImportsAndExports(src: string): string {
     let executionCode = src
     let spans: readonly NonCodeSpan[] | undefined
@@ -136,9 +213,9 @@ export function rewriteModuleImportsAndExports(src: string): string {
         if (exportDefaultCount === 1 && executionCode.includes('{') && executionCode.includes('}')) {
             applyStep(rewriteDefaultExportFunction(executionCode, curSpans))
         }
-        applyStep(replaceOutsideNonCode(executionCode, /export\s+default\s+/g, () => '', getSpans))
+        applyStep(replaceOutsideNonCode(executionCode, /\bexport\s+default\s+/g, () => '', getSpans))
     }
-    if (executionCode.includes('tools.')) {
+    if (executionCode.includes('tools.') && !hasLocalToolsBinding(executionCode, getSpans)) {
         applyStep(replaceOutsideNonCode(executionCode, /(?<![.\w$])tools\./g, () => 'mj.', getSpans))
     }
     if (executionCode.includes('import')) {
@@ -147,7 +224,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
                 replaceOutsideNonCode(
                     executionCode,
                     /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
-                    (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'dynamic import'),
+                    (_m, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'dynamic import'),
                     getSpans
                 )
             )
@@ -165,7 +242,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
                 replaceOutsideNonCode(
                     executionCode,
                     /import\s+(\{[^}\n]{0,300}\}|\*\s+as\s+[\w$]+|[\w$]+)\s+from\s+['"]([^'"\n]{1,300})['"]\s*;?/g,
-                    (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'import'),
+                    (_m, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'import'),
                     getSpans
                 )
             )
@@ -176,7 +253,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
             replaceOutsideNonCode(
                 executionCode,
                 /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*require\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
-                (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'require'),
+                (_m, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'require'),
                 getSpans
             )
         )

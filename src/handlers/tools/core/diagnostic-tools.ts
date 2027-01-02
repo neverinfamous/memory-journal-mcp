@@ -31,18 +31,20 @@ const TestErrorHandlingInputSchema = z
             .describe('Custom error message for the simulated error'),
     })
     .strict()
-const TestErrorHandlingInputSchemaMcp = z.object({
-    error_type: z
-        .string()
-        .optional()
-        .describe(
-            'Simulated error type: "zod", "type", "database", "generic", or "memory_journal"'
-        ),
-    message: z
-        .string()
-        .optional()
-        .describe('Custom error message for the simulated error'),
-})
+const TestErrorHandlingInputSchemaMcp = z
+    .object({
+        error_type: z
+            .string()
+            .optional()
+            .describe(
+                'Simulated error type: "zod", "type", "database", "generic", or "memory_journal"'
+            ),
+        message: z
+            .string()
+            .optional()
+            .describe('Custom error message for the simulated error'),
+    })
+    .loose()
 const TestErrorHandlingOutputSchema = z.object({}).extend(ErrorFieldsMixin.shape)
 const TestErrorHandlingZodDemoSchema = z.object({ required_field: z.string() })
 

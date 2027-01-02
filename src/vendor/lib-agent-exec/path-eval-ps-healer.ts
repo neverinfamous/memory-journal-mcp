@@ -4,6 +4,7 @@ import type { ShellDialect } from './shell-ir/shell-subst.js';
 import { type buildNonCodeSpans, findSpanContaining, isIndexInSpans } from './quote-spans.js';
 import { healSingleEvalPath, isPosixSystemPath } from './path-eval-path.js';
 import { logPathHeal, type PathProbeCache } from './path-healer.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 
 export type EvalHealTarget = 'windows' | 'wsl2';
 export type EvalNonCodeSpans = ReturnType<typeof buildNonCodeSpans>;
@@ -18,26 +19,31 @@ const PWSH_SMART_DOUBLE_QUOTES_RE = /[\u201c-\u201e]/;
 
 export function emitEvalPathHeal(hint: string, action: string, deferredLogs?: string[]): void {
   if (deferredLogs !== undefined) {
-    deferredLogs.push(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: ${action}\x1b[0m`);
+    deferredLogs.push(`\n${ANSI_WARN}   💡 AGENT HINT: ${sanitizeBannerToken(hint)}\n   🛠️ AUTONOMOUS HEALING: ${sanitizeBannerToken(action)}${ANSI_RESET}`);
     return;
   }
   logPathHeal(hint, action);
 }
 
-export function quoteWrap(token: string, healed: string, target?: EvalHealTarget): string | null {
+// [BOUNDARY]: Fails closed (returns `null`) on line-break/NUL control chars, smart quotes (non-WSL2), cmd metachars (`%^!`), and double-quoted/unquoted POSIX/WSL2 backslashes.
+export function quoteWrap(token: string, healed: string, target?: EvalHealTarget, dialect?: ShellDialect): string | null {
   if (UNSAFE_QUOTED_EVAL_RE.test(healed)) return null;
-  const quote = token.startsWith('"') ? '"' : (token.startsWith("'") ? "'" : '');
+  const quote = token.startsWith('"') ? '"' : (dialect !== 'cmd' && token.startsWith("'") ? "'" : '');
+  const rejectBackslash = target === 'wsl2' || dialect === 'posix';
   if (quote.length > 0) {
     if (healed.includes(quote)) return null;
+    if (dialect === 'cmd' && /[%^!]/.test(healed)) return null;
     if (target !== 'wsl2') {
       if (quote === "'" && PWSH_SMART_SINGLE_QUOTES_RE.test(healed)) return null;
       if (quote === '"' && PWSH_SMART_DOUBLE_QUOTES_RE.test(healed)) return null;
     }
-    if (quote === '"' && (target === 'wsl2' ? /[$`\\]/ : /[$`]/).test(healed)) return null;
+    if (quote === '"' && (rejectBackslash ? /[$`\\]/ : /[$`]/).test(healed)) return null;
     return `${quote}${healed}${quote}`;
   }
   if (UNSAFE_HEALED_EVAL_META_RE.test(healed) || /['"{}]/.test(healed)) return null;
-  if (target !== 'wsl2' && PWSH_SMART_DOUBLE_QUOTES_RE.test(healed)) return null;
+  if (dialect === 'cmd' && /[%^!]/.test(healed)) return null;
+  if (rejectBackslash && healed.includes('\\')) return null;
+  if (target !== 'wsl2' && (PWSH_SMART_DOUBLE_QUOTES_RE.test(healed) || PWSH_SMART_SINGLE_QUOTES_RE.test(healed))) return null;
   return /\s/.test(healed) ? `"${healed}"` : healed;
 }
 
@@ -178,7 +184,7 @@ const PS_READ_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-filter', '-include', '-exclude', '-delimiter', '-readcount',
 ]);
 const PS_CMDLET_HEAD_RE = /(?:^|(?<=[;&|\n]))([ \t]*)(Get-Content|gc|type|Get-ChildItem|gci)\b/gi;
-const PS_INTERP_BASENAME_RE = /^(?:pwsh|powershell|cmd)(?:\.exe)?$/i;
+const PS_INTERP_BASENAME_RE = /^(?:pwsh|powershell|ps1|cmd|bat)(?:\.exe)?$/i;
 const GCI_CMDLET_RE = /Get-ChildItem|gci/i;
 const TS_KEYWORD_PREFIX_RE = /\b(?:export|import|declare)\s+$/;
 const TS_DECL_REST_RE = /^[ \t]*(?:[=:<{]|extends\b|[A-Za-z_$][\w$]*[ \t]*(?:<[^>\r\n]*>[ \t]*)?=)/;
@@ -224,8 +230,9 @@ export function healEvalPowerShell(
   deferredLogs?: string[], interpreter?: string, cache?: PathProbeCache,
 ): string {
   if (target === 'wsl2') return code;
-  if (interpreter !== undefined && !PS_INTERP_BASENAME_RE.test(normalizeToolBasename(interpreter.trim()))) return code;
-  const dialect: ShellDialect = interpreter !== undefined && normalizeToolBasename(interpreter.trim()).startsWith('cmd')
+  const normInterp = interpreter !== undefined ? normalizeToolBasename(interpreter.trim()) : undefined;
+  if (normInterp !== undefined && !PS_INTERP_BASENAME_RE.test(normInterp)) return code;
+  const dialect: ShellDialect = normInterp !== undefined && (normInterp.startsWith('cmd') || normInterp === 'bat')
     ? 'cmd'
     : 'pwsh';
   let codeLevelTsOrJs: boolean | null = null;
@@ -236,9 +243,10 @@ export function healEvalPowerShell(
     if (tokens === null) return null;
     const parsed = extractPsLeadingPath(tokens);
     if (parsed === null || LEADING_QUOTE_RE.test(parsed.targetToken) || /['"`]$/.test(parsed.targetToken)) return null;
-    const healed = healSingleEvalPath(parsed.targetToken, GCI_CMDLET_RE.test(cmdlet), cwd, target, cache);
-    if (healed === null) return null;
-    const wrapped = quoteWrap(parsed.targetToken, healed, target);
+    const rawHealed = healSingleEvalPath(parsed.targetToken, GCI_CMDLET_RE.test(cmdlet), cwd, target, cache);
+    if (rawHealed === null) return null;
+    const healed = dialect === 'cmd' && process.platform === 'win32' ? rawHealed.replace(/\//g, '\\') : rawHealed;
+    const wrapped = quoteWrap(parsed.targetToken, healed, target, dialect);
     if (wrapped === null) return null;
     emitEvalPathHeal(`Path '${parsed.targetToken}' in eval code not found on disk, but found at '${healed}'.`, `Auto-correcting eval command to '${cmdlet}${parsed.prefix}${wrapped}'... (Frictionless Recovery)`, deferredLogs);
     return `${prefixWs}${cmdlet}${parsed.prefix}${wrapped}${parsed.suffix}`;
@@ -267,14 +275,21 @@ function getReadOnlyPsPathMode(code: string, offset: number, spans: EvalNonCodeS
   return DIR_CAPABLE_PS_CMDLETS.has(name) ? 'dir' : 'file';
 }
 
+const PATH_FLAG_FAST_RE = /-path\s/i;
+
 export function healEvalPathFlag(
   code: string, cwd: string, target: EvalHealTarget | undefined, getSpans: () => EvalNonCodeSpans,
   deferredLogs?: string[], interpreter?: string, cache?: PathProbeCache,
 ): string {
   if (target === 'wsl2') return code;
-  if (interpreter !== undefined && !PS_INTERP_BASENAME_RE.test(normalizeToolBasename(interpreter.trim()))) return code;
-  if (!code.includes('-Path') && !code.includes('-path') && !/-path\s/i.test(code)) return code;
+  const normInterp = interpreter !== undefined ? normalizeToolBasename(interpreter.trim()) : undefined;
+  if (normInterp !== undefined && !PS_INTERP_BASENAME_RE.test(normInterp)) return code;
+  if (!code.includes('-Path') && !code.includes('-path') && !PATH_FLAG_FAST_RE.test(code)) return code;
+  // [BOUNDARY]: POSIX find -path <glob> uses -path as a glob predicate rather than a PowerShell -Path parameter, so find statements bypass -Path healing.
   if (FIND_STMT_RE.test(code)) return code;
+  const dialect: ShellDialect = normInterp !== undefined && (normInterp.startsWith('cmd') || normInterp === 'bat')
+    ? 'cmd'
+    : 'pwsh';
   let spans: EvalNonCodeSpans | null = null;
   PATH_FLAG_RE.lastIndex = 0;
   return code.replace(PATH_FLAG_RE, (fullMatch: string, flagPrefix: string, qDouble: string | undefined, qSingle: string | undefined, unquoted: string | undefined, offset: number) => {
@@ -286,7 +301,7 @@ export function healEvalPathFlag(
     const healed = healSingleEvalPath(rawPath, mode === 'dir', cwd, target, cache);
     if (healed === null) return fullMatch;
     const rawToken = qDouble !== undefined ? `"${rawPath}"` : (qSingle !== undefined ? `'${rawPath}'` : rawPath);
-    const wrapped = quoteWrap(rawToken, healed, target);
+    const wrapped = quoteWrap(rawToken, healed, target, dialect);
     if (wrapped === null) return fullMatch;
     emitEvalPathHeal(`-Path '${rawPath}' in eval code not found on disk, but found at '${healed}'.`, `Auto-correcting -Path in eval command to '${healed}'... (Frictionless Recovery)`, deferredLogs);
     return `${flagPrefix}${wrapped}`;

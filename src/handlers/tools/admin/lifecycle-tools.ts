@@ -1,9 +1,14 @@
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import type { OptimizeDatabaseOptions, OptimizeDatabaseResult } from '../../../database/core/interfaces.js'
+import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
-import { resolveAutoPruneScope } from '../../../utils/workspace-resolver.js'
+import {
+    resolveAutoPruneScope,
+    resolveEffectiveProjectRegistry,
+} from '../../../utils/workspace-resolver.js'
+import { enforceTeamRbac, getCallerIdentity } from '../team/rbac.js'
 import {
     RunAutoPruneSchema,
     RunAutoPruneSchemaMcp,
@@ -32,6 +37,7 @@ function resolveLifecyclePruneScope(
             ...(explicitProj !== undefined ? { projectNumber: explicitProj } : {}),
         }
     }
+    // [INVARIANT] Withhold defaultWorkspaceId/defaultProjectNumber fallbacks when the caller specifies the other scope dimension to prevent cross-pairing.
     const hasExplicitWs = explicitWs !== undefined && explicitWs !== ''
     const targetWs = hasExplicitWs
         ? explicitWs
@@ -43,6 +49,7 @@ function resolveLifecyclePruneScope(
     return resolveAutoPruneScope(targetWs, targetProj, config?.projectRegistry, {
         runtime: config?.runtime,
         explicitWorkspace: hasExplicitWs,
+        ...(config?.allowedIoRoots !== undefined ? { allowedIoRoots: config.allowedIoRoots } : {}),
     })
 }
 
@@ -131,12 +138,25 @@ async function resolveTeamPruneExtra(
     }
 }
 
+function assertTeamLifecycleAccess(toolName: string, context: ToolContext): void {
+    enforceAccessBoundary(
+        toolName,
+        'tool',
+        { requiresTeamScope: true },
+        context.config?.runtime?.auditLogger
+    )
+    enforceTeamRbac(context, getCallerIdentity(), 'admin', '*')
+}
+
 async function executeRunAutoPrune(
     params: unknown,
     context: ToolContext
 ): Promise<Record<string, unknown>> {
     const { db, teamDb, config } = context
     const parsed = RunAutoPruneSchema.parse(params)
+    if ((parsed.target === 'team' || parsed.target === 'both') && teamDb !== undefined) {
+        assertTeamLifecycleAccess('run_auto_prune', context)
+    }
     const pruneScope = resolveLifecyclePruneScope(parsed, config)
 
     if (parsed.target === 'team') {
@@ -191,6 +211,7 @@ async function executeRunAutoPrune(
         )
     }
 
+    // [SIDE-EFFECT] For target: 'both', personal DB pruning commits before team pruning runs; a team abort returns success: false with committed personal counts and backupFile.
     const teamOutcome = await resolveTeamPruneExtra(parsed, context, pruneScope, pruneResult)
     if (teamOutcome.abortResponse !== undefined) return teamOutcome.abortResponse
 
@@ -226,11 +247,46 @@ function formatSingleTargetOptimizeResponse(
     }
 }
 
+function formatDualTargetOptimizeResponse(
+    personalRes: OptimizeDatabaseResult,
+    teamRes: OptimizeDatabaseResult,
+    dryRun: boolean
+): Record<string, unknown> {
+    const personalHealthy = personalRes.integrityOk && personalRes.foreignKeysOk
+    const teamHealthy = teamRes.integrityOk && teamRes.foreignKeysOk
+    const healthy = personalHealthy && teamHealthy
+    const unhealthyError =
+        !dryRun && personalHealthy && !teamHealthy
+            ? 'Team SQLite integrity or foreign key check failed; personal was optimized while no team mutations were performed.'
+            : !dryRun && !personalHealthy && teamHealthy
+              ? 'Personal SQLite integrity or foreign key check failed; no personal mutations were performed while team was optimized.'
+              : 'SQLite integrity or foreign key check failed; no mutations were performed.'
+    return {
+        success: healthy,
+        target: 'both',
+        personal: personalRes,
+        team: teamRes,
+        dryRun,
+        ...(!healthy
+            ? {
+                  error: unhealthyError,
+                  code: 'INTERNAL_ERROR',
+                  category: 'internal',
+                  recoverable: false,
+              }
+            : {}),
+    }
+}
+
+// [SIDE-EFFECT] target: 'both' optimizes personal and team DBs independently without cross-DB rollback; includeRegistry=false skips audit_runs checks on teamDb.
 function executeOptimizeDatabase(
     params: unknown,
     context: ToolContext
 ): Record<string, unknown> {
     const parsed = OptimizeDatabaseSchema.parse(params)
+    if ((parsed.target === 'team' || parsed.target === 'both') && context.teamDb !== undefined) {
+        assertTeamLifecycleAccess('optimize_database', context)
+    }
     const opts: OptimizeDatabaseOptions = {
         vacuum: parsed.vacuum,
         dryRun: parsed.dry_run,
@@ -239,11 +295,25 @@ function executeOptimizeDatabase(
             : {}),
     }
 
-    const optimizeTarget = (targetDb: ToolContext['db']): OptimizeDatabaseResult => {
+    const optimizeTarget = (
+        targetDb: ToolContext['db'],
+        includeRegistry: boolean
+    ): OptimizeDatabaseResult => {
         if (typeof targetDb.optimizeDatabase !== 'function') {
             throw new Error('optimizeDatabase is not supported by this database adapter.')
         }
-        return targetDb.optimizeDatabase(opts)
+        const effectiveRegistry = includeRegistry
+            ? resolveEffectiveProjectRegistry(
+                  context.config?.projectRegistry,
+                  context.config?.runtime,
+                  context.config?.allowedIoRoots
+              )
+            : undefined
+        return targetDb.optimizeDatabase(
+            effectiveRegistry !== undefined
+                ? { ...opts, projectRegistry: effectiveRegistry }
+                : opts
+        )
     }
 
     if (parsed.target === 'team') {
@@ -257,15 +327,14 @@ function executeOptimizeDatabase(
                 recoverable: false,
             }
         }
-        return formatSingleTargetOptimizeResponse('team', optimizeTarget(context.teamDb))
+        return formatSingleTargetOptimizeResponse('team', optimizeTarget(context.teamDb, false))
     }
 
-    const personalRes = optimizeTarget(context.db)
+    const personalRes = optimizeTarget(context.db, true)
     if (parsed.target === 'personal') {
         return formatSingleTargetOptimizeResponse('personal', personalRes)
     }
 
-    const personalHealthy = personalRes.integrityOk && personalRes.foreignKeysOk
     if (!context.teamDb) {
         return {
             ...formatSingleTargetOptimizeResponse('personal', personalRes),
@@ -274,23 +343,8 @@ function executeOptimizeDatabase(
         }
     }
 
-    const teamRes = optimizeTarget(context.teamDb)
-    const healthy = personalHealthy && teamRes.integrityOk && teamRes.foreignKeysOk
-    return {
-        success: healthy,
-        target: 'both',
-        personal: personalRes,
-        team: teamRes,
-        dryRun: parsed.dry_run,
-        ...(!healthy
-            ? {
-                  error: 'SQLite integrity or foreign key check failed; no mutations were performed.',
-                  code: 'INTERNAL_ERROR',
-                  category: 'internal',
-                  recoverable: false,
-              }
-            : {}),
-    }
+    const teamRes = optimizeTarget(context.teamDb, false)
+    return formatDualTargetOptimizeResponse(personalRes, teamRes, parsed.dry_run)
 }
 
 export function getLifecycleTools(context: ToolContext): ToolDefinition[] {

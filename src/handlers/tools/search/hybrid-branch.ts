@@ -75,6 +75,7 @@ export function enrichPagedSearchEntries(
     }
 ): { entries: EntryWithSource[]; highlights?: SearchHighlight[] | undefined } {
     const { context, input, query, wsId, projectNumber, includeTeam, existingHighlights } = params
+    // [INVARIANT] buildUniversalHighlights must run before applyCompactAndTruncation so excerpts scan full untruncated entry.content.
     const highlights = input.include_highlights
         ? buildUniversalHighlights(entries, query, existingHighlights)
         : undefined
@@ -123,6 +124,7 @@ export async function runHybridSearch(params: HybridBranchParams): Promise<Recor
         )
     }
     const hybridOffset = cursorOffset(input.cursor)
+    // [INVARIANT] Over-fetch one row past the page so pageRows can emit next_cursor.
     const needed = input.limit + hybridOffset + 1
     const rerankByImportance = input.sort_by === 'blended' || input.sort_by === 'importance'
     // [INVARIANT] Keep the candidate pool invariant across pages when post-ranking by importance/blended.
@@ -133,7 +135,6 @@ export async function runHybridSearch(params: HybridBranchParams): Promise<Recor
         vectorManager,
         {
             ...searchOptions,
-            // [INVARIANT] Over-fetch one row past the page so pageRows can emit next_cursor.
             limit: candidateLimit,
             ftsWeight: input.fts_weight,
             semanticWeight: input.semantic_weight,

@@ -8,7 +8,7 @@
 
 import { POSITIONAL_PARAM_MAP } from '../api-constants.js'
 import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
-import { isRecord } from '../normalizers/shared-utils.js'
+import { isRecord, safeString } from '../normalizers/shared-utils.js'
 import { convertKeysToSnakeCase } from './key-normalizer.js'
 import { preserveControlFlagAlias } from './key-normalizer-postprocess.js'
 
@@ -68,6 +68,8 @@ const VALID_ENTRY_FIELDS = new Set([
     'relationships',
     'anchors',
     'auto_link',
+    'auto_index',
+    'autoIndex',
     'author',
     'repo',
     'repo_name',
@@ -90,7 +92,7 @@ function synthesizeMissingEntryContent(
         if (key.startsWith('_') || value === undefined || VALID_ENTRY_FIELDS.has(key)) continue
         let strValue = ''
         if (typeof value === 'object' && value !== null) {
-            strValue = JSON.stringify(value, null, 2)
+            strValue = safeString(value)
         } else if (typeof value === 'string') {
             strValue = value
         } else if (typeof value === 'number' || typeof value === 'boolean' || value === null) {
@@ -104,7 +106,9 @@ function synthesizeMissingEntryContent(
 
 /** Map a single primitive argument onto its positional parameter name. */
 function mapPrimitiveArg(methodName: string, arg: string | number | boolean): unknown {
-    const paramMapping = POSITIONAL_PARAM_MAP[methodName]
+    const paramMapping = Object.hasOwn(POSITIONAL_PARAM_MAP, methodName)
+        ? POSITIONAL_PARAM_MAP[methodName]
+        : undefined
     if (typeof paramMapping === 'string') {
         return { [paramMapping]: arg }
     }
@@ -118,6 +122,7 @@ function mapPrimitiveArg(methodName: string, arg: string | number | boolean): un
     return arg
 }
 
+// [INVARIANT] Preserves overpadded control flags verbatim, routes known flags via `preserveControlFlagAlias`, and spills conflicting non-flag keys to `positional_<key>` so strict Zod fails closed.
 function assignDefined(target: Record<string, unknown>, source: Record<string, unknown>): void {
     for (const [key, value] of Object.entries(source)) {
         if (value === undefined) continue
@@ -128,6 +133,10 @@ function assignDefined(target: Record<string, unknown>, source: Record<string, u
         }
         if (flagInfo !== 'none') {
             preserveControlFlagAlias(target, flagInfo, value)
+            continue
+        }
+        if (Object.hasOwn(target, key) && target[key] !== undefined && !Object.is(target[key], value)) {
+            target[`positional_${key}`] = value
             continue
         }
         target[key] = value
@@ -156,16 +165,21 @@ export function normalizeParams(methodName: string, args: unknown[]): unknown {
         return arg
     }
 
-    // Multi-arg: use positional parameter mapping
-    const paramMapping = POSITIONAL_PARAM_MAP[methodName]
+    const paramMapping = Object.hasOwn(POSITIONAL_PARAM_MAP, methodName)
+        ? POSITIONAL_PARAM_MAP[methodName]
+        : undefined
     if (paramMapping === undefined) {
         return args[0]
     }
 
     if (typeof paramMapping === 'string') {
-        const result: Record<string, unknown> = isRecord(args[0])
-            ? convertKeysToSnakeCase(args[0], methodName)
-            : { [paramMapping]: args[0] }
+        const rawFirst = isRecord(args[0]) ? args[0] : undefined
+        const converted =
+            rawFirst !== undefined
+                ? convertKeysToSnakeCase(rawFirst, methodName)
+                : { [paramMapping]: args[0] }
+        const result: Record<string, unknown> =
+            rawFirst !== undefined && converted === rawFirst ? { ...converted } : converted
         if (args.length > 1) {
             const lastArg = args[args.length - 1]
             if (isRecord(lastArg)) {

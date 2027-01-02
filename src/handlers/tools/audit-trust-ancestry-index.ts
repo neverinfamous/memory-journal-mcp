@@ -1,6 +1,6 @@
 /**
  * [INTENT] Precomputed Git ancestry index and accumulator interfaces shared by
- * `audit-trust-scoring.ts`, `audit-trust-domain-matchers.ts`, and `audit-trust-summary.ts`.
+ * `audit-trust-critical-helpers.ts`, `audit-trust-domain-matchers.ts`, and `audit-trust-summary.ts`.
  */
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import type { AncestryCommitRecord } from './audit-trust-git.js'
@@ -39,7 +39,8 @@ export function resolveCommitIndex(
     commits: readonly AncestryCommitRecord[],
     runSha: string
 ): number {
-    const lower = runSha.toLowerCase()
+    const lower = runSha.trim().toLowerCase()
+    if (lower.length === 0) return -1
     if (lower.length === 40) {
         return commitIdxBySha.get(lower) ?? -1
     }
@@ -108,6 +109,7 @@ export function buildAncestryIndex(
     }
 }
 
+// [INVARIANT] `index.fileTouches` entries are ordered ascending by `commitIdx` (0 = HEAD to older ancestors), so switching to `t.oldFile` and advancing `curIdx = t.commitIdx + 1` walks strictly older pre-rename commits.
 export function walkInvertedFileTouches(
     filePath: string,
     runIdx: number,
@@ -144,10 +146,13 @@ interface ScopePathsIndex {
 const SCOPE_PATHS_INDEX_CACHE = new WeakMap<readonly string[], ScopePathsIndex>()
 
 function getScopePathsIndex(scopePaths: readonly string[]): ScopePathsIndex {
-    let cached = SCOPE_PATHS_INDEX_CACHE.get(scopePaths)
+    const canCache = Object.isFrozen(scopePaths)
+    let cached = canCache ? SCOPE_PATHS_INDEX_CACHE.get(scopePaths) : undefined
     if (cached === undefined) {
         cached = { hasWildcard: scopePaths.includes('*'), scopeSet: new Set(scopePaths) }
-        SCOPE_PATHS_INDEX_CACHE.set(scopePaths, cached)
+        if (canCache) {
+            SCOPE_PATHS_INDEX_CACHE.set(scopePaths, cached)
+        }
     }
     return cached
 }

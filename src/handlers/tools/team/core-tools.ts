@@ -145,6 +145,24 @@ function buildTeamEntryPayload(
     }
 }
 
+async function resolveTeamEntryMetadata(
+    context: ToolContext,
+    projectNumber: number,
+    wsId: string,
+    input: ReturnType<typeof TeamCreateEntrySchema.parse>
+): Promise<{
+    resolvedIssueUrl: Awaited<ReturnType<typeof resolveIssueUrl>>
+    resolvedAnchors: Awaited<ReturnType<typeof resolveEntryAnchors>>
+}> {
+    const [issueUrlRes, anchorsRes] = await Promise.allSettled([
+        resolveIssueUrl(context, projectNumber, input.issue_number, input.issue_url, wsId),
+        resolveEntryAnchors(input.anchors, input.auto_context, wsId, context),
+    ])
+    if (issueUrlRes.status === 'rejected') throw issueUrlRes.reason
+    if (anchorsRes.status === 'rejected') throw anchorsRes.reason
+    return { resolvedIssueUrl: issueUrlRes.value, resolvedAnchors: anchorsRes.value }
+}
+
 async function executeTeamCreateEntry(
     context: ToolContext,
     teamDb: TeamDbInstance,
@@ -157,26 +175,18 @@ async function executeTeamCreateEntry(
         (input.relationships !== undefined && input.relationships.length > 0) ||
         input.auto_link === true
     ) {
+        // [INVARIANT] Check team_link_entries tool-filter permission before writing so filtered-out linking fails fast without partial creation.
         assertCanonicalFallbackToolAllowed('team_link_entries', 'team', context, false)
     }
     const { wsId, projectNumber, author } = scope
 
     await sendProgress(context.progress, 0, 2, 'Creating team entry...')
-    const [resolvedIssueUrl, resolvedAnchors] = await Promise.all([
-        resolveIssueUrl(context, projectNumber, input.issue_number, input.issue_url, wsId),
-        resolveEntryAnchors(input.anchors, input.auto_context, wsId, context),
-    ])
+    const { resolvedIssueUrl, resolvedAnchors } = await resolveTeamEntryMetadata(context, projectNumber, wsId, input)
     const entry = teamDb.createEntry(
         buildTeamEntryPayload(input, wsId, projectNumber, author, resolvedIssueUrl, resolvedAnchors)
     )
 
-    const relationshipWarnings = linkRequestedRelationships(
-        teamDb,
-        entry.id,
-        input.relationships,
-        wsId,
-        projectNumber
-    )
+    const relationshipWarnings = linkRequestedRelationships(teamDb, entry.id, input.relationships, wsId, projectNumber)
     if (input.auto_link === true) {
         await applyAutoLinksForEntry({
             db: teamDb,
@@ -193,18 +203,23 @@ async function executeTeamCreateEntry(
         })
     }
     teamDb.flushSave()
-    if (context.teamVectorManager !== undefined) {
+    const shouldIndex = input.auto_index !== false
+    if (shouldIndex && context.teamVectorManager !== undefined) {
         await sendProgress(context.progress, 1, 2, 'Generating embeddings...')
     }
-    const indexStatus = await autoIndexEntry(context.teamVectorManager, teamDb, entry, wsId)
+    const indexStatus = shouldIndex
+        ? await autoIndexEntry(context.teamVectorManager, teamDb, entry, wsId)
+        : 'skipped'
     triggerTeamNotifications(context)
     await sendProgress(
         context.progress,
         2,
         2,
-        context.teamVectorManager !== undefined
-            ? 'Team entry created successfully'
-            : 'Team entry created (Vector indexing disabled)'
+        !shouldIndex
+            ? 'Team entry created (Vector indexing skipped)'
+            : context.teamVectorManager !== undefined
+              ? 'Team entry created successfully'
+              : 'Team entry created (Vector indexing disabled)'
     )
 
     const warnings: string[] = [
@@ -238,7 +253,7 @@ function executeTeamGetRecent(
         workspace_id,
         include_archived,
         exclude_tags,
-    } = TeamGetRecentSchema.parse(params)
+    } = TeamGetRecentSchema.parse(params ?? {})
     const wsId = resolveWorkspaceId(workspace_id, project_number, context.config)
     const projectNumber = resolveTeamProjectNumber(
         context,
@@ -246,16 +261,10 @@ function executeTeamGetRecent(
         project_number,
         workspace_id
     )
-    if (projectNumber == null) {
-        return {
-            success: false,
-            error: 'Missing project_number. Cross-tenant queries without project_number are not allowed.',
-            code: 'VALIDATION_ERROR',
-            category: 'validation',
-            suggestion:
-                "🛠️ AUTONOMOUS HEALING: Specify a concrete registered workspace_id and project_number. Team DB enforces per-project tenant isolation and rejects workspace_id: '*'; for global audits, iterate Object.entries((await mj.admin.listProjects({})).projects) and call mj.team.teamGetRecent({ workspace_id, project_number, limit: 200 }) per project.",
-            recoverable: true,
-        }
+    if (projectNumber === undefined || projectNumber === null) {
+        return missingTeamProjectNumberError(
+            'Missing project_number. Cross-tenant queries without project_number are not allowed.'
+        )
     }
     const effectiveCursor = cursor ?? (offset > 0 ? encodeCursor({ offset }) : undefined)
     const result = teamDb.searchEntries('', {
@@ -329,9 +338,8 @@ function buildTeamEntryTool(context: ToolContext): ToolDefinition {
             'Content must be well-structured markdown using ## section headers. Select the most accurate entry_type (e.g., retrospective, technical_note). ' +
             'For session summaries, use entry_type "retrospective" with tag "session-summary" and ' +
             'structure content as: ## Accomplished, ## Unfinished / Blocked, ## Context for Next Session, ## Commits. ' +
-            'REQUIRED: You MUST include project_number. ' +
-            'REQUIRED: You MUST include impact_score, trust_score, and validation_status. ' +
-            'REQUIRED: Pass relationships: [{ targetId, relationType }] to link the entry to a session summary or related entry. ' +
+            'project_number is auto-resolved for registered workspaces (required for unregistered workspaces). ' +
+            'Recommended (optional): impact_score, trust_score, validation_status, and relationships: [{ targetId, relationType }] to link the entry to a session summary or related entry. ' +
             'Requires TEAM_DB_PATH.',
         group: 'team',
         inputSchema: TeamCreateEntrySchemaMcp,

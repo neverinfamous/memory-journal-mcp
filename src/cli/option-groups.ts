@@ -54,13 +54,11 @@ export function addWorkspaceOptions(command: Command): Command {
         cmd
             .option('--default-project <number>', 'Default GitHub Project number (env: DEFAULT_PROJECT_NUMBER)')
             .option('--default-workspace-id <string>', 'Default workspace ID for isolating journal entries (env: DEFAULT_WORKSPACE_ID)')
+            .option('--default-org <org>', 'Default GitHub owner/organization for slug scope matching (env: DEFAULT_ORG)')
     })
 }
 
-/**
- * Workspace options for read-only data commands: the shared workspace group plus
- * `--workspace` to scope a single invocation (falls back to --default-workspace-id).
- */
+/** Shared workspace options plus `--workspace` (falls back to `--default-workspace-id`) for scoped commands. */
 export function addWorkspaceScopeOptions(command: Command): Command {
     withGroup(command, 'Command Options', (cmd) => {
         cmd.option('--workspace <id>', 'Scope to a workspace ID (default: --default-workspace-id)')
@@ -102,7 +100,7 @@ export function addNetworkOptions(command: Command): Command {
                 '--auth-scopes <scopes>',
                 'Comma-separated scopes granted to static Bearer token requests (default: read, env: MCP_AUTH_SCOPES)'
             )
-            .option('--trust-proxy', 'Trust reverse proxy headers (e.g. X-Forwarded-For env: TRUST_PROXY)')
+            .option('--trust-proxy', 'Trust reverse proxy headers (e.g. X-Forwarded-For, env: TRUST_PROXY)')
             .option(
                 '--public-origin <url>',
                 'Public HTTP server origin for RFC 9728 OAuth Protected Resource Metadata and Host allowlisting (env: PUBLIC_ORIGIN)'
@@ -264,10 +262,18 @@ export function addMetricsOptions(command: Command): Command {
     })
 }
 
+// [INVARIANT] Intentionally omit Commander boolean defaults on --json/--no-json here and in addPlainTextOutputOptions so mergeGlobalJsonOption (src/cli/program.ts) distinguishes omitted flags from explicit --no-json.
 export function addOutputOptions(command: Command): Command {
     return withGroup(command, 'Command Options', (cmd) => {
         cmd.option('--json', 'Output results as a structured JSON envelope')
             .option('--no-json', 'Output plain-text summary instead of JSON')
+    })
+}
+
+export function addPlainTextOutputOptions(command: Command): Command {
+    return withGroup(command, 'Command Options', (cmd) => {
+        cmd.option('--json', 'Output results as a structured JSON envelope')
+            .option('--no-json', 'Output plain-text summary (default)')
     })
 }
 

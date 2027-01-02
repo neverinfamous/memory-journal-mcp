@@ -14,7 +14,7 @@
  *   - stderr mode: `--audit-log stderr` routes to process.stderr
  *
  * Non-throwing on `log()`/`flush()`: telemetry failures log to stderr and never
- * propagate to tool callers (`close()` and `recent()` propagate I/O errors).
+ * propagate to tool callers (`close()`, `recent()`, and `search()` propagate I/O errors).
  */
 
 import { mkdir } from 'node:fs/promises'
@@ -24,24 +24,16 @@ import { logger } from '../utils/logger.js'
 import { getRequestContext } from '../utils/request-context.js'
 import { getErrnoCode } from '../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
-import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
+import { scrubBoundedLogString } from '../utils/sanitize-value-helpers.js'
 import { serializeBoundedAuditEntry } from './audit-entry-serializer.js'
 import { appendRegularFileNoFollow, rotateAuditLogFiles, searchAuditFileBackward } from './audit-file-helpers.js'
 import { compileAuditSearchFilters } from './audit-filter-helpers.js'
 
-/** Maximum entries to buffer before forcing a flush */
 const BUFFER_HIGH_WATER = 50
-
-/** Auto-flush interval in milliseconds */
 const FLUSH_INTERVAL_MS = 100
-
-/** Default number of recent entries returned by `recent()` */
 const DEFAULT_RECENT_COUNT = 50
-
-/** Special logPath value that routes audit output to stderr */
 const STDERR_SENTINEL = 'stderr'
-
-/** Default number of archives to keep */
+const STDERR_C1_AND_LINE_SEP_RE = /[\u007f-\u009f\u2028\u2029]/g
 const MAX_ARCHIVES = 5
 
 export class AuditLogger {
@@ -52,6 +44,7 @@ export class AuditLogger {
     private flushTimer: ReturnType<typeof setTimeout> | null = null
     private flushQueue: Promise<void> = Promise.resolve()
     private closed = false
+    private flushing = false
     private flushError: Error | null = null
     private dirEnsured = false
     private readonly stderrMode: boolean
@@ -118,22 +111,27 @@ export class AuditLogger {
             this._droppedCount++
         }
 
-        if (this.buffer.length - this.bufferHead >= BUFFER_HIGH_WATER) void this.flush()
-        else this.scheduleFlush()
+        if (!this.flushing && this.flushError === null && this.buffer.length - this.bufferHead >= BUFFER_HIGH_WATER) {
+            void this.flush()
+        } else {
+            this.scheduleFlush()
+        }
     }
 
     /** Log a denied access attempt. */
     logDenial(
         toolName: string,
         reason: string,
-        context?: { user?: string | null; scopes?: string[]; category?: AuditEntry['category']; scope?: string; requestId?: string; sessionId?: string }
+        context?: { user?: string | null; scopes?: string[]; category?: AuditEntry['category']; scope?: string; requestId?: string; sessionId?: string; useTestDb?: boolean }
     ): void {
-        const safeTool = sanitizeErrorForLogging(sliceForLogScrub(toolName)).replace(/[\r\n]+/g, ' ')
-        const safeReason = sanitizeErrorForLogging(sliceForLogScrub(reason)).replace(/[\r\n]+/g, ' ')
+        const safeTool = scrubBoundedLogString(toolName, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' ')
+        const safeReason = scrubBoundedLogString(reason, sanitizeErrorForLogging).replace(/[\r\n]+/g, ' ')
+        const reqCtx = getRequestContext()
+        const isTestDb = context?.useTestDb === true || reqCtx?.useTestDb === true
         this.log({
             timestamp: new Date().toISOString(),
             requestId: context?.requestId ?? `denied-${Date.now().toString()}`,
-            sessionId: context?.sessionId ?? getRequestContext()?.sessionId ?? undefined,
+            sessionId: context?.sessionId ?? reqCtx?.sessionId ?? undefined,
             tool: safeTool,
             category: context?.category ?? 'read',
             scope: context?.scope ?? '',
@@ -142,12 +140,13 @@ export class AuditLogger {
             durationMs: 0,
             success: false,
             error: `Access Denied: ${safeReason}`,
+            ...(isTestDb ? { useTestDb: true } : {}),
         })
     }
 
     /**
-     * Flush the buffer to disk.
-     * Safe to call concurrently — serialises via `this.flushQueue` Promise chain.
+     * Flush the buffer to disk (serialised via `this.flushQueue`).
+     * [INVARIANT] Rotates before buffer swap; ENOENT resets dir/size caches; failures are captured in `this.flushError` (surfaced only by `close()`) and lines are re-prepended with a 5,000-entry drop cap.
      */
     async flush(): Promise<void> {
         if (this.flushTimer !== null) {
@@ -163,7 +162,7 @@ export class AuditLogger {
             .then(async () => {
                 if (this.buffer.length - this.bufferHead === 0) return
 
-                // Rotate before writing if the log exceeds the configured size
+                this.flushing = true
                 await this.rotateIfNeeded()
 
                 // Swap the buffer so new entries can accumulate while we write
@@ -174,8 +173,11 @@ export class AuditLogger {
                 try {
                     const payload = lines.join('\n') + '\n'
                     if (this.stderrMode) {
-                        // Stderr mode: write directly, no buffering to disk
-                        process.stderr.write(payload)
+                        const safeStderrPayload = payload.replace(
+                            STDERR_C1_AND_LINE_SEP_RE,
+                            (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+                        )
+                        process.stderr.write(safeStderrPayload)
                     } else {
                         await this.ensureDirectory()
                         await appendRegularFileNoFollow(this.config.logPath, payload)
@@ -186,12 +188,16 @@ export class AuditLogger {
                     // A successful write supersedes any earlier (retried) failure
                     this.flushError = null
                 } catch (err) {
+                    if (getErrnoCode(err) === 'ENOENT') {
+                        // Reset cached dir state and size estimate so the next flush recreates and re-stats cleanly.
+                        this.dirEnsured = false
+                        this.approxSizeBytes = null
+                    }
                     // Never throw from flush() — telemetry must not break tool execution.
                     // The failure is recorded so close() can surface it.
                     const message = err instanceof Error ? err.message : String(err)
                     logger.error(`Write failed: ${message}`, { module: 'Audit' })
                     this.flushError = err instanceof Error ? err : new Error(String(err))
-                    // Re-queue the failed lines so they aren't lost
                     const pending =
                         this.bufferHead > 0 ? this.buffer.slice(this.bufferHead) : this.buffer
                     const combined = [...lines, ...pending]
@@ -208,9 +214,12 @@ export class AuditLogger {
                     } else {
                         this.buffer = combined
                     }
+                } finally {
+                    this.flushing = false
                 }
             })
             .catch((err: unknown) => {
+                this.flushing = false
                 this.flushError = err instanceof Error ? err : new Error(String(err))
             })
 
@@ -219,6 +228,7 @@ export class AuditLogger {
 
     /**
      * Gracefully close the logger — flush remaining entries and stop the timer.
+     * [SIDE-EFFECT] Consumes and rethrows any recorded `this.flushError` after `flush()`.
      */
     async close(): Promise<void> {
         this.closed = true
@@ -245,10 +255,10 @@ export class AuditLogger {
      * @param count Maximum number of entries to return (default 50)
      */
     async recent(count: number = DEFAULT_RECENT_COUNT): Promise<AuditEntry[]> {
-        // Stderr mode has no file to read from
-        if (this.stderrMode || count <= 0) return []
+        if (this.stderrMode || !Number.isFinite(count) || count <= 0) return []
+        const safeCount = Math.floor(count)
+        if (!Number.isSafeInteger(safeCount) || safeCount <= 0) return []
 
-        // Force flush buffered entries to ensure the read includes up-to-the-millisecond events
         await this.flush()
 
         try {
@@ -256,7 +266,7 @@ export class AuditLogger {
             const { skippedLines } = await searchAuditFileBackward(
                 this.config.logPath,
                 {},
-                count,
+                safeCount,
                 results
             )
             if (skippedLines > 0) {
@@ -285,7 +295,10 @@ export class AuditLogger {
 
         const results: AuditEntry[] = []
         const limit = filters.limit ?? 100
-        if (limit <= 0) return []
+        if (!Number.isFinite(limit) || limit <= 0) return []
+        const rawSafeLimit = Math.floor(limit)
+        if (!Number.isSafeInteger(rawSafeLimit) || rawSafeLimit <= 0) return []
+        const safeLimit = Math.min(rawSafeLimit, 10_000)
 
         const compiledFilters = compileAuditSearchFilters(filters)
         const files = [this.config.logPath]
@@ -293,13 +306,13 @@ export class AuditLogger {
             files.push(`${this.config.logPath}.${String(i)}`)
         }
 
-        const { skippedLines, limitReached } = await files.reduce<
+        const { skippedLines } = await files.reduce<
             Promise<{ skippedLines: number; limitReached: boolean }>
         >(
             async (accPromise, file) => {
                 const acc = await accPromise
                 if (acc.limitReached) return acc
-                const res = await searchAuditFileBackward(file, compiledFilters, limit, results)
+                const res = await searchAuditFileBackward(file, compiledFilters, safeLimit, results)
                 return {
                     skippedLines: acc.skippedLines + res.skippedLines,
                     limitReached: res.limitReached,
@@ -307,7 +320,6 @@ export class AuditLogger {
             },
             Promise.resolve({ skippedLines: 0, limitReached: false })
         )
-        if (limitReached) return results
 
         if (skippedLines > 0) {
             logger.debug(`Skipped ${String(skippedLines)} unparseable audit log line(s) during search`, { module: 'Audit' })
@@ -338,7 +350,13 @@ export class AuditLogger {
      * Rotation failure is non-fatal — audit must not block tool execution.
      */
     private async rotateIfNeeded(): Promise<void> {
-        if (this.stderrMode || !this.config.maxSizeBytes) return
+        if (
+            this.stderrMode ||
+            !Number.isFinite(this.config.maxSizeBytes) ||
+            this.config.maxSizeBytes <= 0
+        ) {
+            return
+        }
         if (this.approxSizeBytes !== null && this.approxSizeBytes < this.config.maxSizeBytes) {
             return
         }

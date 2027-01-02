@@ -21,7 +21,7 @@ import {
 } from './connection-pragmas.js'
 import { runImmediateWriteTx } from './row-helpers.js'
 
-/** Detects SQL mutation statements (and non-read-only PRAGMAs). */
+/** Detects DML/DDL and non-allowlisted PRAGMAs (row-returning allowlisted PRAGMAs run via `stmt.all()` when `stmt.reader === true`; write-only mode setters like `synchronous`/`temp_store` use `stmt.run()`). */
 const IS_MUTATION_RE =
     /^\s*(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|PRAGMA\s+(?!\s|table_info|foreign_key_list|foreign_key_check|index_info|index_list|journal_mode|synchronous|temp_store|integrity_check|quick_check|table_list|wal_checkpoint))./i
 
@@ -91,6 +91,7 @@ export class NativeConnectionManager implements IDatabaseConnection {
 
     private async performInitialize(): Promise<void> {
         if (this.initialized) return
+        // [INVARIANT] Snapshot initEpoch so close()/closeDbBeforeRestore() invalidates in-flight async init continuations.
         const epoch = this.initEpoch
 
         const dir = path.dirname(this.dbPath)
@@ -107,13 +108,12 @@ export class NativeConnectionManager implements IDatabaseConnection {
             initDb = db
             this.db = db
 
-            // [INVARIANT]: Decrypt SQLCipher database before any other PRAGMAs or queries.
+            // [INVARIANT] Decrypt SQLCipher database before any other PRAGMAs or queries.
             applySqlCipherKey(db, true)
 
             applyNativePragmas(db)
             installStatementCache(db)
 
-            // Load sqlite-vec extension for vector search
             const loaded = await loadVecExtensionOnDb(db, () => this.db === db && this.initEpoch === epoch)
             if (!loaded || this.db !== db || this.initEpoch !== epoch) {
                 throw new ConnectionError('Database closed during initialization.')
@@ -138,7 +138,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
                 hasVectorMeta = isWarmCurrent && existingTables.has('vector_metadata')
             }
 
-            // Run schema migrations (creates memory_journal and other core tables versioned)
             this.migrateSchema(isWarmCurrent)
 
             if (!hasVectorMeta) {
@@ -179,7 +178,7 @@ export class NativeConnectionManager implements IDatabaseConnection {
     private migrateSchema(isWarmCurrent = false): void {
         const db = this.ensureDb()
 
-        // 1. Run versioned migrations (skip duplicate user_version/table_exists probes on warm opens)
+        // Run versioned migrations (skip duplicate user_version/table_exists probes on warm opens)
         if (!isWarmCurrent) {
             MigrationManager.runMigrations(db, this.teamSchemaApplied)
         }
@@ -190,7 +189,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
             return
         }
 
-        // 2. Perform post-migration checks and updates on cold/upgraded databases
         runImmediateWriteTx(db, () => {
             db.prepare('UPDATE tags SET usage_count = 0 WHERE usage_count IS NULL').run()
             const rebuildReason = detectFtsRebuildReason(db)
@@ -255,7 +253,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
     exec(sql: string, params?: unknown[]): QueryResult[] {
         const db = this.ensureDb()
 
-        // Strip SQL comments and string/identifier literals safely before checking for multiple statements
         const strippedSql = stripSqlStringsAndComments(sql)
         const statements = strippedSql
             .split(';')
@@ -269,7 +266,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
             )
         }
 
-        // Use pre-compiled regex to detect true mutations that should return an empty set
         const isMutation = IS_MUTATION_RE.test(strippedSql)
 
         const stmt = db.prepare<unknown[], Record<string, unknown>>(sql)
@@ -408,8 +404,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
         installStatementCache(db)
         this.initialized = true
     }
-
-    // Vector Metadata and Tables
 
     getVectorMetadata(key: string): string | undefined {
         const db = this.ensureDb()

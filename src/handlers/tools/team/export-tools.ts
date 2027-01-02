@@ -37,16 +37,30 @@ interface TeamExportableEntry {
     workspaceId?: string
 }
 
-function capTeamExportEntries<T extends { content: string }>(
-    entries: T[]
-): { boundedEntries: T[]; truncated: boolean } {
+function capTeamExportEntries<
+    T extends {
+        content: string
+        author?: string | null
+        tags?: readonly string[]
+        autoContext?: string | null
+    },
+>(entries: T[]): { boundedEntries: T[]; truncated: boolean } {
     const MAX_PAYLOAD_BYTES = 5 * 1024 * 1024
     let currentBytes = 0
     const boundedEntries: T[] = []
     let truncated = false
 
     for (const entry of entries) {
-        const entrySize = Buffer.byteLength(entry.content, 'utf8') + 500
+        let entrySize = Buffer.byteLength(entry.content, 'utf8') + 500
+        if (typeof entry.author === 'string') entrySize += Buffer.byteLength(entry.author, 'utf8')
+        if (typeof entry.autoContext === 'string') {
+            entrySize += Buffer.byteLength(entry.autoContext, 'utf8')
+        }
+        if (Array.isArray(entry.tags)) {
+            for (const tag of entry.tags) {
+                if (typeof tag === 'string') entrySize += Buffer.byteLength(tag, 'utf8') + 4
+            }
+        }
         if (currentBytes + entrySize > MAX_PAYLOAD_BYTES) {
             truncated = true
             break
@@ -96,45 +110,26 @@ function fetchTeamExportEntries(
     alignedProject: number
 ): JournalEntry[] {
     const { start_date, end_date, entry_type, tags, limit } = input
-    // When entry_type or tags filters are active, fetch a larger batch so post-filtering
-    // doesn't silently return too few results.
     const hasTypeFilter = Boolean(entry_type)
     const hasTagFilter = tags !== undefined && tags.length > 0
-    const fetchLimit =
-        hasTypeFilter || hasTagFilter ? Math.min(Math.max(limit * 5, 500), 5000) : limit
     const projectFilter = { projectNumber: alignedProject }
 
-    let entries: JournalEntry[]
-    if (start_date !== undefined || end_date !== undefined) {
-        entries = teamDb.searchByDateRange(
+    if (start_date !== undefined || end_date !== undefined || hasTypeFilter || hasTagFilter) {
+        return teamDb.searchByDateRange(
             start_date ?? DATE_MIN_SENTINEL,
             end_date ?? DATE_MAX_SENTINEL,
-            { entryType: entry_type, tags, limit: fetchLimit, workspaceId: wsId, ...projectFilter }
-        ).entries
-    } else if (hasTypeFilter || hasTagFilter) {
-        entries = teamDb.searchByDateRange(DATE_MIN_SENTINEL, DATE_MAX_SENTINEL, {
-            entryType: entry_type,
-            tags,
-            limit: fetchLimit,
-            workspaceId: wsId,
-            ...projectFilter,
-        }).entries
-    } else {
-        entries = teamDb.getRecentEntries(
-            fetchLimit,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            wsId,
-            alignedProject
+            { entryType: entry_type, tags, limit, workspaceId: wsId, ...projectFilter }
         ).entries
     }
-
-    if (hasTypeFilter && entry_type !== undefined) {
-        entries = entries.filter((e) => e.entryType === entry_type)
-    }
-    return entries.length > limit ? entries.slice(0, limit) : entries
+    return teamDb.getRecentEntries(
+        limit,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        wsId,
+        alignedProject
+    ).entries
 }
 
 async function executeTeamExportEntries(
@@ -161,7 +156,6 @@ async function executeTeamExportEntries(
     await sendProgress(progress, 0, 2, 'Fetching team entries...')
 
     const rawEntries = fetchTeamExportEntries(teamDb, input, wsId, alignedProject)
-    // Enforce < 5MB payload ceiling (approximate based on content + overhead)
     const { boundedEntries, truncated } = capTeamExportEntries(rawEntries)
 
     await sendProgress(progress, 1, 2, 'Formatting export data...')

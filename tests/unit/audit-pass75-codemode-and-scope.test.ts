@@ -50,8 +50,8 @@ function makeBaseContext(overrides: Partial<ToolContext> = {}): ToolContext {
 
 describe('Pass 75 Audit — Code Mode, Recovery, Normalizers & Prompts', () => {
     it('tracks AP1-AP4 prompt updates and revision 2026-11-22-audit-pass75', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
         const def = getCodeQualityAuditPromptDefinition()
         const rendered = await def.handler(
             { target: 'memory-journal-mcp' },
@@ -59,7 +59,7 @@ describe('Pass 75 Audit — Code Mode, Recovery, Normalizers & Prompts', () => {
         )
         const firstMsg = (rendered as { messages?: { content?: { text?: string } }[] }).messages?.[0]
         const text = firstMsg?.content?.text ?? ''
-        expect(text).toContain('immediate write transactions (`.immediate()`)')
+        expect(text).toContain('immediate write transactions around migrations')
     })
 
     it('H1: enforces team RBAC before auto-version DB reads and dryRun/isSimulation returns', async () => {

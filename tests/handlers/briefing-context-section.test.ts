@@ -158,6 +158,24 @@ describe('buildJournalContext', () => {
         expect(result.latestEntries).toEqual([])
         expect(result.sessionSummaries).toBeUndefined()
     })
+
+    it('ignores non-positive, non-integer, non-finite, and unsafe projectNumber values', () => {
+        for (const badProject of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+            const db = createMockDb()
+            buildJournalContext(
+                { db } as never,
+                createMockConfig({ commitCount: 1, entryCount: 3 }) as never,
+                badProject,
+                'ws-a'
+            )
+            expect(db.getActiveEntryCount).toHaveBeenCalledWith('ws-a')
+            expect(db.searchEntries).toHaveBeenCalled()
+            for (const call of db.searchEntries.mock.calls) {
+                const opts = call[1] as Record<string, unknown>
+                expect(opts['projectNumber']).toBeUndefined()
+            }
+        }
+    })
 })
 
 // ============================================================================

@@ -1,3 +1,7 @@
+/**
+ * [BOUNDARY] Fails closed on `> 255`-char, forbidden-key, or invalid-path-segment `{+repo}` values,
+ * and fences untrusted GitHub milestone fields (`title`, `description`, `creator`).
+ */
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_MILESTONE } from '../../constants/icons.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
@@ -126,7 +130,8 @@ async function handleGitHubMilestoneDetailResource(
     if (!milestone) {
         throw new ProtocolError(
             ProtocolErrorCode.ResourceNotFound,
-            `Milestone #${String(milestoneNumber)} not found`
+            `Milestone #${String(milestoneNumber)} not found`,
+            { uri }
         )
     }
     const responseData = {
@@ -138,7 +143,7 @@ async function handleGitHubMilestoneDetailResource(
                 milestone.closedIssues
             ),
         },
-        hint: 'Use get_github_issues tool to list issues associated with this milestone.',
+        hint: 'Use get_github_issues to list repository issues (each carries milestone metadata).',
     }
     return {
         data: withResourceTokenMeta(responseData),
@@ -146,7 +151,6 @@ async function handleGitHubMilestoneDetailResource(
     }
 }
 
-/** Build milestone resource definitions. */
 export function createGitHubMilestoneResources(resourceMilestoneLimit: number): InternalResourceDef[] {
     return [
         {
@@ -166,7 +170,7 @@ export function createGitHubMilestoneResources(resourceMilestoneLimit: number): 
             name: 'Milestone Detail',
             title: 'GitHub Milestone Detail',
             description:
-                'Detailed view of a single GitHub milestone with completion progress and issue counts. Use get_github_issues with the milestone filter for individual issue details.',
+                'Detailed view of a single GitHub milestone with completion progress and issue counts. Use get_github_issues to list repository issues (each carries milestone metadata).',
             mimeType: 'application/json',
             icons: [ICON_MILESTONE],
             annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),

@@ -1,7 +1,7 @@
 {
   "coverage": {
-    "totalTools": 115,
-    "testedTools": 115,
+    "totalTools": 117,
+    "testedTools": 117,
     "missingTools": 0,
     "percentage": "100.00%"
   },
@@ -97,7 +97,6 @@
       "test-cm-search-part-1.md",
       "test-cm-search-part-2.md",
       "test-cm-session-summary-healing.md",
-      "test-cm-team-crud-part-2.md",
       "test-cm-team-vector-errors-part-2.md",
       "test-cm-workflows.md",
       "test-core-admin-system.md",
@@ -135,7 +134,6 @@
     ],
     "cross_team_search": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
       "test-cm-team-crud-part-1.md",
       "test-cm-team-crud-part-2.md",
       "test-team-crud.md",
@@ -156,10 +154,6 @@
       "test-cm-search-advanced-part-2a.md",
       "test-cm-search-advanced-part-2b.md",
       "test-cm-session-summary-healing.md",
-      "test-cm-team-admin-core.md",
-      "test-cm-team-admin-part-2.md",
-      "test-cm-team-crud-part-1.md",
-      "test-cm-team-crud-part-2.md",
       "test-cm-team-vector-errors-part-2.md",
       "test-core-admin-system.md",
       "test-core-crud-read.md",
@@ -191,7 +185,6 @@
     "export_entries": [
       "test-cm-error-matrix-part-3.md",
       "test-cm-io.md",
-      "test-cm-team-admin-part-2.md",
       "test-core-io.md",
       "test-integrity-part2.md",
       "test-tool-group-io-part1.md",
@@ -225,7 +218,6 @@
     "get_cross_project_insights": [
       "test-cm-search-advanced-part-1.md",
       "test-cm-search-part-2.md",
-      "test-cm-team-vector-errors-part-2.md",
       "test-core-semantic.md",
       "test-seed.md",
       "test-tool-group-analytics-part2.md",
@@ -240,7 +232,6 @@
       "test-cm-crud-part-2b.md",
       "test-cm-error-matrix-part-1.md",
       "test-cm-orchestration.md",
-      "test-cm-team-crud-part-2.md",
       "test-cm-team-vector-errors-part-2.md",
       "test-cm-workflows.md",
       "test-core-admin-system.md",
@@ -296,7 +287,6 @@
       "test-cm-payload-optimization-part-2.md",
       "test-github-read.md",
       "test-payload-optimization-limits.md",
-      "test-resources-template.md",
       "test-tool-group-github-part1.md",
       "test-usability-github-read-part2.md"
     ],
@@ -406,8 +396,6 @@
       "test-cm-readonly.md",
       "test-cm-search-advanced-part-1.md",
       "test-cm-search-part-2.md",
-      "test-cm-team-admin-part-2.md",
-      "test-cm-team-analytics-relationships.md",
       "test-cm-workflows.md",
       "test-core-infra.md",
       "test-core-semantic.md",
@@ -427,7 +415,6 @@
       "test-cm-hallucination-smoothing-part-2.md",
       "test-cm-search-advanced-part-1.md",
       "test-cm-search-part-2.md",
-      "test-cm-team-vector-errors-part-2.md",
       "test-core-semantic.md",
       "test-tool-group-search-part2.md",
       "test-usability-search-vector-part1.md"
@@ -450,8 +437,6 @@
       "test-cm-error-matrix-part-2a.md",
       "test-cm-relationships.md",
       "test-cm-search-advanced-part-2a.md",
-      "test-cm-team-admin-part-2.md",
-      "test-cm-team-analytics-relationships.md",
       "test-cm-team-vector-errors-part-2.md",
       "test-core-relationships.md",
       "test-integrity-part2.md",
@@ -467,7 +452,6 @@
     "list_backups": [
       "test-cm-backup.md",
       "test-cm-error-matrix-part-2b.md",
-      "test-cm-team-admin-part-2.md",
       "test-core-admin-backup.md",
       "test-tool-group-backup-part1.md",
       "test-usability-backup-part2.md"
@@ -478,8 +462,6 @@
       "test-cm-crud-part-1b.md",
       "test-cm-crud-part-2b.md",
       "test-cm-hallucination-smoothing-part-2.md",
-      "test-cm-team-admin-core.md",
-      "test-cm-team-admin-part-2.md",
       "test-core-crud-read.md",
       "test-tool-group-search-part2.md",
       "test-usability-search-vector-part1.md"
@@ -494,7 +476,6 @@
       "test-cm-admin-core.md",
       "test-cm-error-matrix-part-1.md",
       "test-cm-orchestration.md",
-      "test-cm-team-crud-part-2.md",
       "test-core-admin-system.md",
       "test-integrity-part1.md",
       "test-tool-group-core-part1.md",
@@ -508,8 +489,6 @@
     "merge_tags": [
       "test-cm-admin-core.md",
       "test-cm-error-matrix-part-2a.md",
-      "test-cm-team-admin-core.md",
-      "test-cm-team-admin-part-2.md",
       "test-cm-team-vector-errors-part-2.md",
       "test-core-admin-system.md",
       "test-errors-prompts.md",
@@ -535,9 +514,7 @@
       "test-cm-error-matrix-part-2b.md",
       "test-cm-error-matrix-part-3.md",
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
       "test-cm-github-part-1.md",
-      "test-cm-github-part-2a.md",
       "test-cm-github-part-2b.md",
       "test-cm-hallucination-smoothing-part-1.md",
       "test-cm-hallucination-smoothing-part-2.md",
@@ -581,6 +558,11 @@
       "test-tool-group-github-part1.md",
       "test-usability-github-kanban-part2.md"
     ],
+    "get_consolidation_plan": [
+      "test-cm-admin-core.md",
+      "test-tool-group-admin-part4.md",
+      "test-usability-admin-system-part2.md"
+    ],
     "optimize_database": [
       "test-cm-admin-core.md",
       "test-core-admin-batch.md",
@@ -591,7 +573,6 @@
       "test-cm-error-matrix-part-2a.md",
       "test-cm-search-advanced-part-1.md",
       "test-cm-search-part-2.md",
-      "test-cm-team-vector-errors-part-2.md",
       "test-core-semantic.md",
       "test-seed.md",
       "test-tool-group-admin-part3.md",
@@ -602,6 +583,11 @@
       "test-git.md",
       "test-tool-group-git-part3.md",
       "test-usability-git-audit-trust.md"
+    ],
+    "record_search_feedback": [
+      "test-cm-search-part-2.md",
+      "test-tool-group-search-part2.md",
+      "test-usability-search-core-part2.md"
     ],
     "register_project": [
       "test-cm-admin-projects.md",
@@ -623,8 +609,6 @@
       "test-cm-crud-advanced-part-2.md",
       "test-cm-crud-part-1b.md",
       "test-cm-crud-part-2b.md",
-      "test-cm-team-admin-core.md",
-      "test-cm-team-admin-part-2.md",
       "test-core-crud-read.md",
       "test-tool-group-admin-part3.md",
       "test-usability-admin-mutations-part1.md"
@@ -649,7 +633,6 @@
       "test-cm-search-advanced-part-2a.md",
       "test-cm-search-advanced-part-2b.md",
       "test-cm-search-part-2.md",
-      "test-cm-team-crud-part-2.md",
       "test-core-search-filters-part1.md",
       "test-core-search-filters-part2.md",
       "test-core-search-fts.md",
@@ -703,7 +686,6 @@
       "test-cm-orchestration.md",
       "test-cm-search-advanced-part-1.md",
       "test-cm-search-part-2.md",
-      "test-cm-team-vector-errors-part-2.md",
       "test-core-semantic.md",
       "test-errors-boundaries.md",
       "test-integrity-part2.md",
@@ -732,7 +714,6 @@
     ],
     "team_backup": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
       "test-cm-team-admin-part-2.md",
       "test-team-backup.md",
       "test-tool-group-team-part4.md",
@@ -765,7 +746,6 @@
     ],
     "team_create_entry": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
       "test-cm-session-summary-healing.md",
       "test-cm-team-admin-core.md",
       "test-cm-team-crud-part-1.md",
@@ -793,7 +773,6 @@
     ],
     "team_export_entries": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
       "test-cm-team-admin-part-2.md",
       "test-team-io.md",
       "test-tool-group-team-part3.md",
@@ -813,9 +792,7 @@
     ],
     "team_get_cross_project_insights": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
       "test-cm-team-vector-errors-part-1.md",
-      "test-cm-team-vector-errors-part-2.md",
       "test-seed.md",
       "test-team-analytics.md",
       "test-tool-group-team-part2.md",
@@ -850,8 +827,6 @@
     ],
     "team_get_statistics": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
-      "test-cm-team-admin-part-2.md",
       "test-cm-team-analytics-relationships.md",
       "test-team-analytics.md",
       "test-tool-group-team-part2.md",
@@ -859,9 +834,7 @@
     ],
     "team_get_vector_index_stats": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
       "test-cm-team-vector-errors-part-1.md",
-      "test-cm-team-vector-errors-part-2.md",
       "test-team-vector.md",
       "test-tool-group-team-part3.md",
       "test-usability-team-vector-part1.md"
@@ -880,8 +853,6 @@
     ],
     "team_link_entries": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
-      "test-cm-team-admin-part-2.md",
       "test-cm-team-analytics-relationships.md",
       "test-cm-team-crud-part-2.md",
       "test-cm-team-vector-errors-part-2.md",
@@ -898,7 +869,6 @@
     ],
     "team_list_backups": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
       "test-cm-team-admin-part-2.md",
       "test-team-backup.md",
       "test-tool-group-team-part4.md",
@@ -906,7 +876,6 @@
     ],
     "team_list_deleted_entries": [
       "test-cm-team-admin-core.md",
-      "test-cm-team-admin-part-2.md",
       "test-team-mutations.md",
       "test-tool-group-team-part1.md",
       "test-usability-team-search-part1.md"
@@ -929,7 +898,6 @@
     "team_merge_tags": [
       "test-cm-error-matrix-part-4a.md",
       "test-cm-team-admin-core.md",
-      "test-cm-team-admin-part-2.md",
       "test-cm-team-crud-part-2.md",
       "test-team-mutations.md",
       "test-tool-group-team-part4.md",
@@ -937,7 +905,6 @@
     ],
     "team_rebuild_vector_index": [
       "test-cm-team-vector-errors-part-1.md",
-      "test-cm-team-vector-errors-part-2.md",
       "test-team-vector.md",
       "test-tool-group-team-part1.md",
       "test-usability-team-vector-part2.md"
@@ -962,14 +929,12 @@
     ],
     "team_restore_entry": [
       "test-cm-team-admin-core.md",
-      "test-cm-team-admin-part-2.md",
       "test-team-mutations.md",
       "test-tool-group-team-part1.md",
       "test-usability-team-mutations-part2.md"
     ],
     "team_search": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
       "test-cm-hallucination-smoothing-part-1.md",
       "test-cm-team-crud-part-1.md",
       "test-cm-team-crud-part-2.md",
@@ -989,9 +954,7 @@
     ],
     "team_semantic_search": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
       "test-cm-team-vector-errors-part-1.md",
-      "test-cm-team-vector-errors-part-2.md",
       "test-team-vector.md",
       "test-tool-group-team-part4.md",
       "test-usability-team-vector-part2.md"
@@ -999,17 +962,14 @@
     "team_unlink_entries": [
       "test-cm-error-matrix-part-4a.md",
       "test-cm-team-analytics-relationships.md",
-      "test-cm-team-rbac.md",
       "test-team-relationships.md",
       "test-tool-group-team-part4.md",
       "test-usability-team-relationships-part2.md"
     ],
     "team_update_entry": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
       "test-cm-session-summary-healing.md",
       "test-cm-team-admin-core.md",
-      "test-cm-team-admin-part-2.md",
       "test-cm-team-crud-part-2.md",
       "test-cm-team-vector-errors-part-2.md",
       "test-errors-prompts.md",
@@ -1026,8 +986,6 @@
     ],
     "team_visualize_relationships": [
       "test-cm-error-matrix-part-4a.md",
-      "test-cm-error-matrix-part-4b.md",
-      "test-cm-team-admin-part-2.md",
       "test-cm-team-analytics-relationships.md",
       "test-team-relationships.md",
       "test-tool-group-team-part3.md",
@@ -1070,7 +1028,6 @@
       "test-cm-hallucination-smoothing-part-2.md",
       "test-cm-config-reload.md",
       "test-config-reload.md",
-      "test-core-admin-backup.md",
       "test-tool-group-admin-part2.md",
       "test-usability-admin-system-part2.md"
     ],
@@ -1085,8 +1042,6 @@
       "test-cm-hallucination-smoothing-part-1.md",
       "test-cm-readonly.md",
       "test-cm-search-advanced-part-2b.md",
-      "test-cm-team-admin-core.md",
-      "test-cm-team-admin-part-2.md",
       "test-cm-team-vector-errors-part-2.md",
       "test-core-crud-read.md",
       "test-errors-boundaries.md",
@@ -1110,8 +1065,6 @@
     "visualize_relationships": [
       "test-cm-error-matrix-part-2a.md",
       "test-cm-relationships.md",
-      "test-cm-team-admin-part-2.md",
-      "test-cm-team-analytics-relationships.md",
       "test-cm-team-vector-errors-part-2.md",
       "test-core-relationships.md",
       "test-tool-group-relationships-part2.md",

@@ -1,3 +1,4 @@
+import type { Database, Statement } from 'better-sqlite3'
 import type { EntryType } from '../../../types/index.js'
 import type { EntriesSharedContext } from './shared.js'
 import { effectiveWorkspace } from '../../workspace-scope.js'
@@ -11,8 +12,74 @@ import type { ProjectRegistry } from '../../../utils/write-scope.js'
 import { insertAnchors } from './anchors.js'
 import { snapshotAndEvictRevisions } from './revisions.js'
 import { guardEntryTypeWrite } from './entry-type-guard.js'
+import { runImmediateWriteTx } from '../row-helpers.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 
-/** Thrown inside the update transaction to roll back revision bookkeeping when no row matched. */
+const MAX_UPDATE_SQL_CACHE_SIZE = 64
+const TAG_INVALID_CHARS_RE = /[^a-z0-9:@]+/g
+const TAG_EDGE_HYPHENS_RE = /^-+|-+$/g
+
+interface UpdateEntryStmts {
+    selectBySql: Map<string, Statement<unknown[], ExistingEntryRow>>
+    updateBySql: Map<string, Statement>
+    deleteFeedback: Statement
+    updateFeedbackWs: Statement
+    decTagUsage: Statement
+    deleteEntryTags: Statement
+    deleteEntryAnchors: Statement
+}
+
+const updateEntryStmtsCache = new WeakMap<Database, UpdateEntryStmts>()
+
+function getUpdateEntryStmts(db: Database): UpdateEntryStmts {
+    let cached = updateEntryStmtsCache.get(db)
+    if (cached === undefined) {
+        cached = {
+            selectBySql: new Map(),
+            updateBySql: new Map(),
+            deleteFeedback: db.prepare('DELETE FROM entry_feedback WHERE entry_id = ?'),
+            updateFeedbackWs: db.prepare(
+                'UPDATE entry_feedback SET workspace_id = ? WHERE entry_id = ?'
+            ),
+            decTagUsage: db.prepare(
+                'UPDATE tags SET usage_count = MAX(0, usage_count - 1) WHERE id IN (SELECT tag_id FROM entry_tags WHERE entry_id = ?)'
+            ),
+            deleteEntryTags: db.prepare('DELETE FROM entry_tags WHERE entry_id = ?'),
+            deleteEntryAnchors: db.prepare('DELETE FROM entry_anchors WHERE entry_id = ?'),
+        }
+        updateEntryStmtsCache.set(db, cached)
+    }
+    return cached
+}
+
+function getUpdateSelectStmt(
+    db: Database,
+    stmts: UpdateEntryStmts,
+    selectSql: string
+): Statement<unknown[], ExistingEntryRow> {
+    let stmt = stmts.selectBySql.get(selectSql)
+    if (stmt === undefined) {
+        stmt = db.prepare<unknown[], ExistingEntryRow>(selectSql)
+        stmts.selectBySql.set(selectSql, stmt)
+    }
+    return stmt
+}
+
+/** [INVARIANT] Bounded FIFO cache prevents unbounded prepared-statement growth across dynamic column shapes. */
+function getUpdateExecStmt(db: Database, stmts: UpdateEntryStmts, query: string): Statement {
+    let stmt = stmts.updateBySql.get(query)
+    if (stmt === undefined) {
+        if (stmts.updateBySql.size >= MAX_UPDATE_SQL_CACHE_SIZE) {
+            const oldestKey = stmts.updateBySql.keys().next().value
+            if (oldestKey !== undefined) stmts.updateBySql.delete(oldestKey)
+        }
+        stmt = db.prepare(query)
+        stmts.updateBySql.set(query, stmt)
+    }
+    return stmt
+}
+
+/** Thrown inside the update transaction when `result.changes === 0` so post-update side effects (revisions, feedback, tags, anchors) are skipped and `performUpdateEntry` returns `false`. */
 class NoRowsUpdatedError extends Error {
     constructor() {
         super('No rows updated')
@@ -24,8 +91,8 @@ class NoRowsUpdatedError extends Error {
 export function normalizeTag(tag: string): string {
     return tag
         .toLowerCase()
-        .replace(/[^a-z0-9:@]+/g, '-')
-        .replace(/^-+|-+$/g, '')
+        .replace(TAG_INVALID_CHARS_RE, '-')
+        .replace(TAG_EDGE_HYPHENS_RE, '')
 }
 
 export interface UpdateEntryInput {
@@ -124,13 +191,7 @@ const EMPTY_STRING_NULL_KEYS = new Set<string>([
 ])
 
 /** Build the SET clauses (and bound values) for the columns present in `input`. */
-function buildUpdateSets(
-    id: number,
-    existing: ExistingEntryRow,
-    callerWorkspace: string,
-    input: UpdateEntryInput,
-    registry: ProjectRegistry | undefined
-): { updates: string[]; values: unknown[] } {
+function buildUpdateSets(input: UpdateEntryInput): { updates: string[]; values: unknown[] } {
     const updates: string[] = ['version = version + 1']
     const values: unknown[] = []
 
@@ -167,26 +228,6 @@ function buildUpdateSets(
     }
 
     if (input.targetWorkspaceId !== undefined) {
-        const isRegTarget =
-            exactRegistryKey(input.targetWorkspaceId, registry) !== undefined ||
-            exactRegistryKey(existing.workspaceId, registry) !== undefined
-        const sameWorkspace = workspacesEqual(
-            input.targetWorkspaceId,
-            existing.workspaceId,
-            isRegTarget
-        )
-        if (callerWorkspace !== '*' && !sameWorkspace) {
-            throw new ConflictError(
-                `🛠️ AUTONOMOUS HEALING: Cannot move entry ${String(id)} to workspace '${input.targetWorkspaceId}' from '${callerWorkspace}'. Moving an entry to another workspace requires workspaceId = '*' (call update_entry with workspace_id: '*' and target_workspace_id, omitting project_number for registered destinations; in mj_execute_code omit top-level project_number when moving across projects).`,
-                { id: existing.id, version: existing.version, workspaceId: existing.workspaceId }
-            )
-        }
-        if (input.targetWorkspaceId === '*') {
-            throw new ConflictError(
-                "targetWorkspaceId cannot be '*'. Provide the concrete destination workspace.",
-                { id: existing.id, version: existing.version, workspaceId: existing.workspaceId }
-            )
-        }
         updates.push('workspace_id = ?')
         values.push(input.targetWorkspaceId)
     }
@@ -195,14 +236,16 @@ function buildUpdateSets(
 }
 
 /**
- * [INTENT] Pair the destination workspace with its project before writing.
- * [INVARIANT] Moving to `default`/an unregistered workspace without an explicit project
- * clears project_number so the old project's number never travels with the row; a
- * registered numbered workspace can never be written with project_number NULL.
+ * [INTENT] Authorize cross-workspace moves and pair the destination workspace with its project before writing.
+ * [INVARIANT] Cross-workspace move authorization (`callerWorkspace === '*'`) runs BEFORE `pairStoredScope`
+ * so non-wildcard callers cannot use `ValidationError` messages to probe registered destination project numbers;
+ * moving to `default`/an unregistered workspace without an explicit project clears `project_number`, while a
+ * registered numbered workspace can never be written with `project_number` NULL.
  */
 function resolveUpdateScope(
     id: number,
     existing: ExistingEntryRow,
+    callerWorkspace: string,
     input: UpdateEntryInput,
     registry: ProjectRegistry | undefined
 ): UpdateEntryInput {
@@ -232,6 +275,13 @@ function resolveUpdateScope(
         exactRegistryKey(existing.workspaceId, registry) !== undefined
     const moving =
         target !== undefined && !workspacesEqual(target, existing.workspaceId, isRegMove)
+    if (moving && target !== undefined && callerWorkspace !== '*') {
+        const prefix = getRequestContext()?.agentHealing !== false ? '🛠️ AUTONOMOUS HEALING: ' : ''
+        throw new ConflictError(
+            `${prefix}Cannot move entry ${String(id)} to workspace '${target}' from '${callerWorkspace}'. Moving an entry to another workspace requires workspaceId = '*' (call update_entry with workspace_id: '*' and target_workspace_id, omitting project_number for registered destinations; in mj_execute_code omit top-level project_number and pass workspace_id: '*' on the inner updateEntry call).`,
+            { id: existing.id, version: existing.version, workspaceId: existing.workspaceId }
+        )
+    }
     const destination = moving && target !== undefined ? target : existing.workspaceId
     const paired = pairStoredScope(
         destination,
@@ -283,29 +333,24 @@ export function performUpdateEntry(
     const scopeUpdate = callerWorkspace !== '*'
 
     const doUpdate = (): boolean => {
-        const selectStmt = db.prepare<unknown[], ExistingEntryRow>(selectSql)
+        const stmts = getUpdateEntryStmts(db)
+        const selectStmt = getUpdateSelectStmt(db, stmts, selectSql)
         const existing = scopedSelect ? selectStmt.get(id, callerWorkspace) : selectStmt.get(id)
         if (existing === undefined) return false
 
         assertUpdateAllowed(id, existing, callerWorkspace, isRegisteredCaller, input)
 
-        const scopedInput = resolveUpdateScope(id, existing, input, registry)
+        const scopedInput = resolveUpdateScope(id, existing, callerWorkspace, input, registry)
         // [INVARIANT] Write guard: only canonical ENTRY_TYPES reach storage.
         const writeInput: UpdateEntryInput =
             scopedInput.entryType !== undefined
                 ? { ...scopedInput, entryType: guardEntryTypeWrite(scopedInput.entryType).entryType }
                 : scopedInput
-        const { updates, values } = buildUpdateSets(
-            id,
-            existing,
-            callerWorkspace,
-            writeInput,
-            registry
-        )
+        const { updates, values } = buildUpdateSets(writeInput)
         // [INVARIANT] Enforce CAS against `existing.version` even when `expectedVersion` is omitted so revision/tag/anchor side effects never run on 0 changes.
         const expectedVersion = input.expectedVersion ?? existing.version
         const query = `UPDATE memory_journal SET ${updates.join(', ')} WHERE id = ? AND deleted_at IS NULL AND version = ?${scopeUpdate ? ` AND workspace_id = ?${collateSql}` : ''}`
-        const stmt = db.prepare(query)
+        const stmt = getUpdateExecStmt(db, stmts, query)
         const result = scopeUpdate
             ? stmt.run(...values, id, expectedVersion, callerWorkspace)
             : stmt.run(...values, id, expectedVersion)
@@ -313,20 +358,25 @@ export function performUpdateEntry(
             throw new NoRowsUpdatedError()
         }
 
+        // [SIDE-EFFECT] Content edits purge stale `entry_feedback` ratings; non-content cross-workspace moves keep `entry_feedback.workspace_id` in lockstep for `idx_entry_feedback_ws`.
         if (input.content !== undefined && input.content !== existing.content) {
             snapshotAndEvictRevisions(db, id, existing.content)
+            stmts.deleteFeedback.run(id)
+        } else if (
+            writeInput.targetWorkspaceId !== undefined &&
+            writeInput.targetWorkspaceId !== existing.workspaceId
+        ) {
+            stmts.updateFeedbackWs.run(writeInput.targetWorkspaceId, id)
         }
 
         if (input.tags !== undefined) {
-            db.prepare(
-                'UPDATE tags SET usage_count = MAX(0, usage_count - 1) WHERE id IN (SELECT tag_id FROM entry_tags WHERE entry_id = ?)'
-            ).run(id)
-            db.prepare('DELETE FROM entry_tags WHERE entry_id = ?').run(id)
+            stmts.decTagUsage.run(id)
+            stmts.deleteEntryTags.run(id)
             tagsMgr.linkTagsToEntry(id, input.tags.map(normalizeTag))
         }
 
         if (input.anchors !== undefined) {
-            db.prepare('DELETE FROM entry_anchors WHERE entry_id = ?').run(id)
+            stmts.deleteEntryAnchors.run(id)
             insertAnchors(context, id, input.anchors)
         }
 
@@ -334,7 +384,7 @@ export function performUpdateEntry(
     }
 
     try {
-        return db.inTransaction ? doUpdate() : db.transaction(doUpdate).immediate()
+        return runImmediateWriteTx(db, doUpdate)
     } catch (err) {
         if (err instanceof NoRowsUpdatedError) return false
         throw err

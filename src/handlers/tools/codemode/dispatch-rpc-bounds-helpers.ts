@@ -1,5 +1,6 @@
 /**
  * Helper predicates and bounds checks for Code Mode nested RPC scope enforcement.
+ * [BOUNDARY] Fails closed on nested `executeCode` calls (blocked DB-wide/config tools, `crossWorkspaceOnly`, `assertSafeDirectoryPath` directory bounds, CWD checks, `maxDepth = 4`, and `MAX_COLLECTED_CONTAINERS = 64`).
  */
 
 import type { ToolContext } from '../../../types/index.js'
@@ -137,7 +138,7 @@ export function checkScopedRepoAndOwnerFields(
             )
         }
     }
-    for (const repoKey of ['repo', 'repo_name', 'repository'] as const) {
+    for (const repoKey of ['repo', 'repo_name', 'repoName', 'repository'] as const) {
         const rawRepo = rec[repoKey]
         if (typeof rawRepo !== 'string' || rawRepo.trim() === '') continue
         const trimmedRepo = rawRepo.trim()
@@ -169,7 +170,10 @@ function checkProjectAdminCandidate(
     registry: RegistryMap
 ): Record<string, unknown> | undefined {
     if (CANONICAL_INT_STR_RE.test(candidate)) {
-        const numVal = Number(candidate)
+        const numVal = parseCanonicalPositiveInt(candidate)
+        if (numVal === undefined) {
+            return validationErrResult(`${keyName} '${candidate}' exceeds safe positive integer bounds.`)
+        }
         if (pinnedProj !== undefined && numVal !== pinnedProj) {
             return validationErrResult(`${keyName} '${candidate}' conflicts with nested executeCode project_number ${String(pinnedProj)}.`)
         }
@@ -195,6 +199,7 @@ const DB_WIDE_BACKUP_TOOL_NAMES: ReadonlySet<string> = new Set([
     'cleanup_backups',
     'backup_journal',
     'list_backups',
+    'optimize_database',
     'team_backup',
     'team_list_backups',
 ])
@@ -208,6 +213,14 @@ export function checkToolSpecificRpcBounds(
 ): Record<string, unknown> | undefined {
     if (toolName === 'update_configuration' || DB_WIDE_BACKUP_TOOL_NAMES.has(toolName)) {
         return validationErrResult(`Tool '${toolName}' is not allowed inside a scope-narrowed nested executeCode call.`)
+    }
+    if (effectivePinnedWs !== undefined || pinnedProj !== undefined) {
+        for (const k in rec) {
+            if (!Object.hasOwn(rec, k)) continue
+            if (rec[k] === true && k.length >= 18 && k.replace(/_/g, '').toLowerCase() === 'crossworkspaceonly') {
+                return validationErrResult(`${k} cannot be true inside a scope-narrowed nested executeCode call.`)
+            }
+        }
     }
     if (PROJECT_ADMIN_TOOL_NAMES.has(toolName)) {
         const keys =
@@ -242,31 +255,57 @@ function collectNestedRecursive(
     depth: number,
     maxDepth: number,
     seen: Set<object>,
-    out: Record<string, unknown>[]
+    out: Record<string, unknown>[],
+    state: { overflowed: boolean }
 ): void {
-    if (depth >= maxDepth || out.length >= MAX_COLLECTED_CONTAINERS || seen.has(cur)) return
+    if (seen.has(cur) || state.overflowed) return
     seen.add(cur)
     try {
         for (const key of NESTED_CONTAINER_KEYS) {
-            if (out.length >= MAX_COLLECTED_CONTAINERS) break
             const child = cur[key]
             if (!isRecord(child) || seen.has(child)) continue
+            if (depth >= maxDepth || out.length >= MAX_COLLECTED_CONTAINERS) {
+                state.overflowed = true
+                return
+            }
             out.push(child)
-            collectNestedRecursive(child, depth + 1, maxDepth, seen, out)
+            collectNestedRecursive(child, depth + 1, maxDepth, seen, out, state)
+            if (state.overflowed) return
         }
     } finally {
         seen.delete(cur)
     }
 }
 
+const EMPTY_CONTAINER_RECORDS: readonly Record<string, unknown>[] = Object.freeze([])
+const EMPTY_CONTAINER_CHECKED: { readonly records: readonly Record<string, unknown>[]; readonly overflowed: false } =
+    Object.freeze({ records: EMPTY_CONTAINER_RECORDS, overflowed: false })
+
+/** Collect nested container objects (`entry`, `filters`, `filter`, `metadata`, `context`) for bounds checks, flagging depth/count overflow. */
+export function collectNestedContainerRecordsChecked(
+    rec: Record<string, unknown>,
+    maxDepth = 4
+): { records: readonly Record<string, unknown>[]; overflowed: boolean } {
+    let hasContainer = false
+    for (const key of NESTED_CONTAINER_KEYS) {
+        if (isRecord(rec[key])) {
+            hasContainer = true
+            break
+        }
+    }
+    if (!hasContainer) return EMPTY_CONTAINER_CHECKED
+    const out: Record<string, unknown>[] = []
+    const state = { overflowed: false }
+    collectNestedRecursive(rec, 0, maxDepth, new Set<object>(), out, state)
+    return { records: out, overflowed: state.overflowed }
+}
+
 /** Collect nested container objects (`entry`, `filters`, `filter`, `metadata`, `context`) for bounds checks. */
 export function collectNestedContainerRecords(
     rec: Record<string, unknown>,
     maxDepth = 4
-): Record<string, unknown>[] {
-    const out: Record<string, unknown>[] = []
-    collectNestedRecursive(rec, 0, maxDepth, new Set<object>(), out)
-    return out
+): readonly Record<string, unknown>[] {
+    return collectNestedContainerRecordsChecked(rec, maxDepth).records
 }
 
 export function checkRecordCwdAgainstRpcBounds(

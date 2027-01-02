@@ -150,9 +150,6 @@ export function rowsToEntries(tagsMgr: TagsManager, rows: unknown[]): JournalEnt
     return entries
 }
 
-/**
- * Helper: Safely convert a row from stmt.get() to an object.
- */
 export function rowToObject(row: unknown): Record<string, unknown> | undefined {
     return isRecord(row) ? row : undefined
 }

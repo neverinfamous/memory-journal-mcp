@@ -16,9 +16,11 @@ import {
 } from '../handlers/tools/schemas/constants-and-primitives.js'
 import {
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     sanitizeScopeConfigForNetwork,
 } from '../utils/workspace-resolver.js'
 import { resolveProjectContextWithRegistry } from '../utils/workspace-resolver-pure.js'
+import { isRegistryDeeplyFrozen } from '../utils/workspace-registry-match.js'
 import { effectiveWorkspace } from '../database/workspace-scope.js'
 import { activeProjectRegistry, pairStoredScope } from '../utils/write-scope.js'
 import type { ImportOptions, ImportResult, ParsedFile } from './importer.js'
@@ -54,14 +56,45 @@ function sameRegistryWorkspace(
     return left === right
 }
 
+const REGISTRY_PROJECT_OWNER_CACHE = new WeakMap<
+    NonNullable<ReturnType<typeof activeProjectRegistry>>,
+    Map<number, string>
+>()
+const ISO_YMD_PREFIX_RE = /^(\d{4})-(\d{2})-(\d{2})(?:$|[Tt ])/
+const ISO_YMD_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+function getRegistryProjectOwner(
+    registry: NonNullable<ReturnType<typeof activeProjectRegistry>>,
+    projectNumber: number
+): string | undefined {
+    // [INVARIANT] Bypass REGISTRY_PROJECT_OWNER_CACHE unless deeply frozen so mutable entries never serve stale ownership mappings.
+    if (!isRegistryDeeplyFrozen(registry)) {
+        for (const key in registry) {
+            if (Object.hasOwn(registry, key) && registry[key]?.project_number === projectNumber) {
+                return key
+            }
+        }
+        return undefined
+    }
+    let byProject = REGISTRY_PROJECT_OWNER_CACHE.get(registry)
+    if (byProject === undefined) {
+        byProject = new Map<number, string>()
+        for (const [key, entry] of Object.entries(registry)) {
+            if (entry.project_number !== undefined && !byProject.has(entry.project_number)) {
+                byProject.set(entry.project_number, key)
+            }
+        }
+        REGISTRY_PROJECT_OWNER_CACHE.set(registry, byProject)
+    }
+    return byProject.get(projectNumber)
+}
+
 function assertExplicitImportScopeMatchesRegistry(
     explicitWs: string,
     rawProjectNumber: number,
     effectiveRegistry: NonNullable<ReturnType<typeof activeProjectRegistry>>
 ): void {
-    const owner = Object.entries(effectiveRegistry).find(
-        ([, entry]) => entry.project_number === rawProjectNumber
-    )?.[0]
+    const owner = getRegistryProjectOwner(effectiveRegistry, rawProjectNumber)
     if (owner !== undefined && !sameRegistryWorkspace(explicitWs, owner, effectiveRegistry)) {
         throw new ValidationError(
             `project_number ${String(rawProjectNumber)} belongs to workspace '${owner}', not '${explicitWs}'.`
@@ -132,11 +165,13 @@ export function resolveImportedFileContext(
         ...(effectiveInputWs !== undefined ? { workspace_id: effectiveInputWs } : {}),
         ...(rawProjectNumber !== undefined ? { project_number: rawProjectNumber } : {}),
     }
+    const networkTransport = isEffectiveNetworkTransport(options.config?.runtime)
     const scopedConfig = sanitizeScopeConfigForNetwork(options.config, options.config?.runtime)
     const resolved = resolveProjectContextWithRegistry(
         resolutionInput,
         scopedConfig,
-        effectiveRegistry
+        effectiveRegistry,
+        networkTransport
     )
     const paired = pairStoredScope(resolved.workspaceId, resolved.projectNumber, effectiveRegistry)
     const effectiveWsId = (paired.workspaceId ?? resolved.workspaceId).trim()
@@ -334,7 +369,7 @@ function toSignificanceType(value: string | undefined): SignificanceType | undef
 function validateImportTimestamp(timestamp: string | undefined): void {
     if (timestamp === undefined) return
     const trimmed = timestamp.trim()
-    const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})(?:$|[Tt ])/.exec(trimmed)
+    const ymdMatch = ISO_YMD_PREFIX_RE.exec(trimmed)
     if (ymdMatch !== null) {
         const y = Number(ymdMatch[1])
         const m = Number(ymdMatch[2])
@@ -344,7 +379,7 @@ function validateImportTimestamp(timestamp: string | undefined): void {
             throw new ValidationError(`Invalid timestamp format: ${timestamp}. Expected a valid ISO 8601 date or timestamp.`)
         }
     }
-    const candidate = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? `${trimmed}T00:00:00.000Z` : trimmed
+    const candidate = ISO_YMD_ONLY_RE.test(trimmed) ? `${trimmed}T00:00:00.000Z` : trimmed
     if (Number.isNaN(new Date(candidate).getTime())) {
         throw new ValidationError(`Invalid timestamp format: ${timestamp}. Expected an ISO 8601 date or timestamp.`)
     }

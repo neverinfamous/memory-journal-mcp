@@ -2,17 +2,18 @@
  * Cross-group alias wiring and entry-creation scope enrichment helpers for JournalApi.
  */
 
-import type { ProjectRegistryEntry, ToolDefinition } from '../../types/index.js'
+import type { ProjectRegistryEntry } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
 import {
     findCanonicalRegistryKey,
-    resolveProjectContext,
+    isEffectiveNetworkTransport,
 } from '../../utils/workspace-resolver.js'
+import { resolveProjectContextWithRegistry } from '../../utils/workspace-resolver-pure.js'
 import {
     activeProjectRegistry,
     pairStoredScope,
 } from '../../utils/write-scope.js'
-import { isRecord } from '../normalizers/shared-utils.js'
+import { isRecord, sanitizeValidationToken } from '../normalizers/shared-utils.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
 import { readProjectRegistryPayload } from '../normalizers/generic-field-aliases.js'
 import type { GroupApiRecord, ProjectRegistryProvider } from './types.js'
@@ -31,7 +32,6 @@ export interface CrossGroupAliasesContext {
     /** Skip pre-dispatch enrichment when caller authorizes/RBAC-checks in secure-dispatcher first. */
     deferEntryEnrichment?: boolean
     copyFnSchema(source: (...args: unknown[]) => Promise<unknown>, wrapper: (...args: unknown[]) => Promise<unknown>): void
-    getToolDefinition?(methodName: string): ToolDefinition | undefined
 }
 
 function parseEntryProjectNumber(
@@ -50,7 +50,7 @@ function parseEntryProjectNumber(
             const regProj = regKey !== undefined ? registry?.[regKey]?.project_number : undefined
             if (typeof regProj !== 'number' || !Number.isSafeInteger(regProj) || regProj <= 0) {
                 throw new ValidationError(
-                    `Invalid project_number '${rec['project_number']}'. Expected a positive integer.`
+                    `Invalid project_number '${sanitizeValidationToken(rec['project_number'])}'. Expected a positive integer.`
                 )
             }
             rec['project_number'] = regProj
@@ -149,22 +149,22 @@ export function enrichEntryRecord(
     // to `secure-dispatcher` so session scope pair-checking runs first.
     if (!hasExplicitWs) return
 
-    const resolved = resolveProjectContext(
-        {
-            workspace_id: trimmedWs,
-            ...(projNum !== undefined ? { project_number: projNum } : {}),
-        },
-        providerRegistry !== undefined ? { projectRegistry: providerRegistry } : undefined
-    )
     if (projNum !== undefined) {
         pairStoredScope(trimmedWs, projNum, activeReg)
     } else if (
         trimmedWs.toLowerCase() !== 'default' &&
         rec['project_number'] === undefined &&
-        rec['projectNumber'] === undefined &&
-        resolved.projectNumber !== undefined
+        rec['projectNumber'] === undefined
     ) {
-        rec['project_number'] = resolved.projectNumber
+        const resolved = resolveProjectContextWithRegistry(
+            { workspace_id: trimmedWs },
+            undefined,
+            activeReg,
+            isEffectiveNetworkTransport()
+        )
+        if (resolved.projectNumber !== undefined) {
+            rec['project_number'] = resolved.projectNumber
+        }
     }
 }
 
@@ -251,6 +251,7 @@ export function wireCrossGroupAliasesHelper(ctx: CrossGroupAliasesContext): void
         if (fn) ctx.core[adminKey] = fn
     }
     if (ctx.search['listDeletedEntries']) ctx.core['listDeletedEntries'] = ctx.search['listDeletedEntries']
+    if (ctx.search['recordSearchFeedback']) ctx.core['recordSearchFeedback'] = ctx.search['recordSearchFeedback']
 
     const semanticFn = ctx.search['semanticSearch']
     if (semanticFn) {

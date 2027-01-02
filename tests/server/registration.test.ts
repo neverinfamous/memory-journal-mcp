@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { z } from 'zod'
-import { registerResources, registerPrompts } from '../../src/server/registration.js'
+import { registerResources, registerPrompts, type PromptDefinition } from '../../src/server/registration.js'
+import { getPrompts } from '../../src/handlers/prompts/index.js'
 import { createResourceReadHandler } from '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
 import { createServerInstance } from '../../src/server/mcp-server/tool-registration/register-tools.js'
 import { McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
@@ -50,6 +51,7 @@ describe('Registration Helpers', () => {
                     github: undefined,
                     teamDb: null,
                     runtime,
+                    allowedIoRoots: [],
                     configManager: {
                         getConfig: () => ({
                             toolFilterConfig: {
@@ -89,6 +91,7 @@ describe('Registration Helpers', () => {
                     github: undefined,
                     teamDb: null,
                     runtime,
+                    allowedIoRoots: [],
                     configManager: {
                         getConfig: () => ({
                             toolFilterConfig: {
@@ -139,8 +142,14 @@ describe('Registration Helpers', () => {
                 server,
                 [
                     { name: 'nonexistent-prompt' },
-                    { name: 'prepare-standup' },
-                    { name: 'adversarial-plan-review' },
+                    {
+                        name: 'prepare-standup',
+                        arguments: [{ name: 'topic', description: 'Topic', required: false }],
+                    },
+                    {
+                        name: 'adversarial-plan-review',
+                        arguments: [{ name: 'depth', description: 'Depth', required: false }],
+                    },
                 ],
                 mockDb,
                 undefined,
@@ -238,6 +247,30 @@ describe('Registration Helpers', () => {
                 args: unknown
             ) => Promise<unknown>
             await expect(scopeHandler({})).rejects.toThrow(InsufficientScopeError)
+
+            const pathValidationDb = {
+                getRecentEntries: vi.fn().mockImplementation(() => {
+                    throw new ProtocolError(
+                        ProtocolErrorCode.InvalidParams,
+                        'Bad path at C:\\Users\\dev\\secret\\file.ts',
+                        { leakedPath: 'C:\\Users\\dev\\secret\\file.ts' }
+                    )
+                }),
+            } as unknown as IDatabaseAdapter
+            const server4 = new McpServer({ name: 'test', version: '1.0' })
+            server4.registerPrompt = vi.fn()
+            registerPrompts(server4, [{ name: 'session-summary' }], pathValidationDb, undefined, mockRuntime)
+            const pathHandler = vi.mocked(server4.registerPrompt).mock.calls[0]?.[2] as (
+                args: unknown
+            ) => Promise<unknown>
+            await expect(pathHandler({})).rejects.toSatisfy(
+                (err: unknown) =>
+                    err instanceof ProtocolError &&
+                    err.code === ProtocolErrorCode.InvalidParams &&
+                    !err.message.includes('C:\\Users\\dev') &&
+                    err.message.includes('<sanitized_path>') &&
+                    err.data === undefined
+            )
         })
 
         it('omits argsSchema on zero-arg prompts, includes it on optional-arg prompts, and strips prototype keys', async () => {
@@ -273,6 +306,12 @@ describe('Registration Helpers', () => {
             const optArgMeta = vi.mocked(server.registerPrompt).mock.calls[1]?.[1]
             expect(zeroArgMeta?.argsSchema).toBeUndefined()
             expect(optArgMeta?.argsSchema).toBeDefined()
+            expect(
+                (optArgMeta?.argsSchema as z.ZodType | undefined)?.safeParse({
+                    workspace_id: 'default',
+                    extra_key: 'bad',
+                }).success
+            ).toBe(false)
 
             // Prototype-key injection on zero-arg prompt must not throw or pollute Object.prototype
             const zeroArgHandler = vi.mocked(server.registerPrompt).mock.calls[0]?.[2] as (
@@ -280,6 +319,111 @@ describe('Registration Helpers', () => {
             ) => Promise<unknown>
             const poisoned = JSON.parse('{"__proto__":"x","constructor":"y","prototype":"z"}') as unknown
             await expect(zeroArgHandler(poisoned)).resolves.toBeDefined()
+        })
+
+        it('ignores SDK v2 RequestHandlerExtra passed positionally to zero-arg prompt callbacks', async () => {
+            const mockDb = {
+                getRecentEntries: vi.fn().mockReturnValue([]),
+                getStatistics: vi.fn().mockReturnValue({ totalEntries: 0 }),
+            } as unknown as IDatabaseAdapter
+            const logSpy = vi.fn()
+            const mockRuntime = {
+                auditLogger: {
+                    config: { enabled: true, auditReads: true, redact: true },
+                    log: logSpy,
+                },
+                maintenanceManager: {
+                    withActiveJob: vi.fn().mockImplementation(async (fn: () => Promise<unknown>) => fn()),
+                },
+            } as unknown as ServerRuntime
+
+            const server = new McpServer({ name: 'test', version: '1.0' })
+            server.registerPrompt = vi.fn()
+            registerPrompts(server, [{ name: 'prepare-standup' }], mockDb, undefined, mockRuntime)
+
+            const zeroArgHandler = vi.mocked(server.registerPrompt).mock.calls[0]?.[2] as (
+                args: unknown
+            ) => Promise<unknown>
+            const fakeExtra = {
+                sessionId: 'leaked-session-id',
+                requestId: 'leaked-request-id',
+                workspace_id: 'leaked-workspace',
+                project_number: '999',
+            }
+            const res = await zeroArgHandler(fakeExtra)
+            expect(res).toBeDefined()
+            expect(logSpy).toHaveBeenCalledTimes(1)
+            const entry = vi.mocked(logSpy).mock.calls[0]?.[0] as Record<string, unknown>
+            expect(entry['workspaceId']).not.toBe('leaked-workspace')
+            expect(entry['projectNumber']).not.toBe(999)
+        })
+
+        it('rejects unknown prompt argument keys with -32602 through McpServer prompts/get', async () => {
+            const mockDb = {
+                getRecentEntries: vi.fn().mockReturnValue([]),
+                searchByDateRange: vi.fn().mockReturnValue({ entries: [], total: 0 }),
+                getStatistics: vi.fn().mockReturnValue({ totalEntries: 0 }),
+            } as unknown as IDatabaseAdapter
+            const mockRuntime = {
+                auditLogger: undefined,
+                maintenanceManager: {
+                    withActiveJob: vi.fn().mockImplementation(async (fn: () => Promise<unknown>) => fn()),
+                },
+            } as unknown as ServerRuntime
+
+            const realServer = new McpServer({ name: 'test', version: '1.0' })
+            registerPrompts(
+                realServer,
+                getPrompts() as PromptDefinition[],
+                mockDb,
+                undefined,
+                mockRuntime
+            )
+            const rawServer: unknown = realServer.server
+            const handlers =
+                typeof rawServer === 'object' &&
+                rawServer !== null &&
+                '_requestHandlers' in rawServer &&
+                rawServer._requestHandlers instanceof Map
+                    ? rawServer._requestHandlers
+                    : undefined
+            const getPromptHandler = handlers?.get('prompts/get') as
+                | ((req: unknown, extra: unknown) => Promise<unknown>)
+                | undefined
+            expect(getPromptHandler).toBeDefined()
+
+            const mockExtra = { mcpReq: { requestState: () => undefined } }
+            await expect(
+                getPromptHandler!(
+                    {
+                        method: 'prompts/get',
+                        params: {
+                            name: 'adversarial-audit-seo',
+                            arguments: { language: 'typescript' },
+                        },
+                    },
+                    mockExtra
+                )
+            ).rejects.toSatisfy(
+                (err: unknown) =>
+                    err instanceof ProtocolError && err.code === ProtocolErrorCode.InvalidParams
+            )
+
+            await expect(
+                getPromptHandler!(
+                    {
+                        method: 'prompts/get',
+                        params: {
+                            name: 'onboard-audit',
+                            arguments: { extra_key: 'unexpected' },
+                        },
+                    },
+                    mockExtra
+                )
+            ).rejects.toSatisfy(
+                (err: unknown) =>
+                    err instanceof ProtocolError && err.code === ProtocolErrorCode.InvalidParams
+            )
         })
     })
 
@@ -342,7 +486,23 @@ describe('Registration Helpers', () => {
                     handler: () => ({ data: '' }),
                 },
             ]
-            const prompts = [{ name: 'load-briefing', description: 'Load briefing' }]
+            const prompts = [
+                {
+                    name: 'load-briefing',
+                    description: 'Load briefing',
+                    arguments: [{ name: 'projects', description: 'Projects', required: false }],
+                },
+                {
+                    name: 'team-session-summary',
+                    description: 'Team session summary',
+                    capabilities: { requiresTeamScope: true },
+                },
+                {
+                    name: 'onboard-audit',
+                    description: 'Onboard audit',
+                    capabilities: { requiresAdminScope: true },
+                },
+            ]
             return createServerInstance(
                 context,
                 options,
@@ -400,6 +560,63 @@ describe('Registration Helpers', () => {
             })
         })
 
+        it('enforces OAuth scopes and authz-before-validation ordering on live prompts/get', async () => {
+            const server = createTestServerWithHandlers()
+            const extra = { sessionId: 'oauth-prompt-test', mcpReq: { requestState: () => undefined } }
+            const noReadAuth = {
+                authenticated: true,
+                scopes: [],
+                claims: { sub: 'no-read-user', scopes: [] },
+            }
+            const readOnlyAuth = {
+                authenticated: true,
+                scopes: ['read'],
+                claims: { sub: 'read-user', scopes: ['read'] },
+            }
+            const handler = getRequestHandler(server, 'prompts/get')
+
+            await runWithAuthContext(noReadAuth, async () => {
+                await expect(
+                    Promise.resolve().then(() =>
+                        handler({ method: 'prompts/get', params: { name: 'load-briefing' } }, extra)
+                    )
+                ).rejects.toThrow(PermissionError)
+
+                // Authz must run before strict argument validation (-32602).
+                await expect(
+                    Promise.resolve().then(() =>
+                        handler(
+                            {
+                                method: 'prompts/get',
+                                params: { name: 'load-briefing', arguments: { unexpected: 'x' } },
+                            },
+                            extra
+                        )
+                    )
+                ).rejects.toThrow(PermissionError)
+            })
+
+            await runWithAuthContext(readOnlyAuth, async () => {
+                await expect(
+                    Promise.resolve().then(() =>
+                        handler(
+                            { method: 'prompts/get', params: { name: 'team-session-summary' } },
+                            extra
+                        )
+                    )
+                ).rejects.toThrow(PermissionError)
+
+                await expect(
+                    Promise.resolve().then(() =>
+                        handler(
+                            { method: 'prompts/get', params: { name: 'onboard-audit' } },
+                            extra
+                        )
+                    )
+                ).rejects.toThrow(PermissionError)
+            })
+        })
+
         it('rejects oversized URIs on resources/unsubscribe with ProtocolError(-32602)', async () => {
             const server = createTestServerWithHandlers()
             const handler = getRequestHandler(server, 'resources/unsubscribe')
@@ -418,6 +635,50 @@ describe('Registration Helpers', () => {
                 throw new Error('Expected ProtocolError')
             }
             expect(caught.code).toBe(ProtocolErrorCode.InvalidParams)
+        })
+
+        it('rejects sessionless resources/unsubscribe on HTTP/network transports with InvalidRequest', async () => {
+            const runtime = new ServerRuntime()
+            runtime.networkTransport = true
+            const configManager = new ConfigManager({
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+            })
+            runtime.configManager = configManager
+            const context = {
+                db: {} as unknown as IDatabaseAdapter,
+                teamDb: null,
+                runtime,
+                vectorManager: undefined,
+                github: undefined,
+                configManager,
+                allowedIoRoots: [],
+            } as unknown as ServerContext
+            const server = createServerInstance(
+                context,
+                { transport: 'http', dbPath: ':memory:' },
+                [],
+                [],
+                [],
+                new Set(),
+                {} as ToolHandlerConfig
+            )
+            const handler = getRequestHandler(server, 'resources/unsubscribe')
+            let caught: unknown
+            try {
+                await handler(
+                    { method: 'resources/unsubscribe', params: { uri: 'memory://recent' } },
+                    {}
+                )
+            } catch (err: unknown) {
+                caught = err
+            }
+            expect(caught).toBeInstanceOf(ProtocolError)
+            if (!(caught instanceof ProtocolError)) {
+                throw new Error('Expected ProtocolError')
+            }
+            expect(caught.code).toBe(ProtocolErrorCode.InvalidRequest)
         })
 
         it('records resource error telemetry for unknown URIs without double-counting matched template errors', async () => {
@@ -534,6 +795,35 @@ describe('Registration Helpers', () => {
                 subscribeSpy.mockRestore()
                 registerSpy.mockRestore()
             }
+        })
+
+        it('emits ttlMs: 0 in cacheHint when cacheScope is none even if ttlMs is omitted or positive', () => {
+            const server = new McpServer({ name: 'test', version: '1.0' })
+            server.registerResource = vi.fn()
+            registerResources(
+                server,
+                [
+                    {
+                        name: 'no-cache-test',
+                        uri: 'memory://no-cache-test',
+                        annotations: { cacheScope: 'none' },
+                    },
+                    {
+                        name: 'no-cache-override-test',
+                        uri: 'memory://no-cache-override-test',
+                        annotations: { cacheScope: 'none', ttlMs: 60_000 },
+                    },
+                ],
+                vi.fn()
+            )
+            const meta1 = vi.mocked(server.registerResource).mock.calls[0]?.[2] as
+                | { cacheHint?: { ttlMs?: number; cacheScope?: string } }
+                | undefined
+            const meta2 = vi.mocked(server.registerResource).mock.calls[1]?.[2] as
+                | { cacheHint?: { ttlMs?: number; cacheScope?: string } }
+                | undefined
+            expect(meta1?.cacheHint).toEqual({ ttlMs: 0, cacheScope: 'private' })
+            expect(meta2?.cacheHint).toEqual({ ttlMs: 0, cacheScope: 'private' })
         })
     })
 })

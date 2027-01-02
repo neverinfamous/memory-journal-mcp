@@ -147,7 +147,7 @@ export const ICON_PROMPT: McpIcon = {
     sizes: ['24x24'],
 }
 
-
+/** Code brackets icon for the Code Mode execution tool */
 export const ICON_CODEMODE: McpIcon = {
     src: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"%3E%3Cpath d="M16 18l6-6-6-6M8 6l-6 6 6 6"/%3E%3C/svg%3E',
     mimeType: 'image/svg+xml',

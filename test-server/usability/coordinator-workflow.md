@@ -10,18 +10,18 @@ Execute all usability tests in `test-server/usability/` to fuzz the `memory-jour
 
 ## Workflow Rules
 
-1. **Sequential Execution**: Tests MUST be executed sequentially (one subagent at a time). The server schemas, proxies, and `server-instructions.ts` are central files, and parallel mutation will cause git conflicts and require overlapping server restarts.
+1. **Sequential Execution**: Tests MUST be executed sequentially (one subagent at a time). The server schemas, proxies, and server instructions (`src/constants/instructions/markdown/*.md` via `pnpm run generate:instructions`, plus `src/constants/server-instructions.ts`) are central files, and parallel mutation will cause git conflicts and require overlapping server restarts.
 2. **Subagent Delegation**:
    - Use the `invoke_subagent` tool to spawn a `self` subagent for each test file.
    - Provide the exact path to the test file as the subagent's prompt.
 3. **Local Verification**:
-   - If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally, and ensure they all pass completely cleanly **BEFORE** committing.
-   - **Quality Gates**: Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all `pnpm run lint` and `pnpm run typecheck` validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
+   - If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm exec eslint <modified-files>` and `pnpm run typecheck`) locally, and ensure they all pass completely cleanly **BEFORE** committing.
+   - **Quality Gates**: Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all `pnpm exec eslint <modified-files>` and `pnpm run typecheck` validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - **WARNING**: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
    - The user will verify the live fixes in a completely new run/pass in a separate thread.
 4. **Commit**:
-   - Once all local tests pass, the subagent will commit the code (`pnpm exec tsx scripts/commit.ts --msg "test(usability): optimize [group] tool usage" --impact 0.5 --validation passed --journal --add <changed-path> [--add <changed-path> ...]`; never `--add .`), summarize findings, and exit. If no modifications were needed, no commit is required.
+   - Once all local tests pass, the subagent will commit the code (`pnpm exec tsx scripts/commit.ts --msg "test(usability): optimize [group] tool usage" --impact 0.5 --validation passed --journal --journal-project 5 --session-id <id> --add <changed-path> [--add <changed-path> ...]`; never `--add .`), summarize findings, and exit. If no modifications were needed, no commit is required.
    - Once the subagent completes, mark the task as done and move to the next test in the queue.
 5. **Code Mode Error Testing Protocol**:
    - Subagents executing Code Mode test matrices must anticipate structured `VALIDATION_ERROR` payloads with `{ success: false }` for type mismatches, rather than expecting sandbox crashes or thrown `ZodError` messages.
@@ -30,8 +30,8 @@ Execute all usability tests in `test-server/usability/` to fuzz the `memory-jour
    - The Coordinator MUST provide the user with clear, frequent progress reports. After each subagent finishes, emit a message like: "Test pass 4 out of X completed."
    - The Coordinator MUST keep a running tally of how many total issues were fixed by the subagents.
 7. **Strict Project Binding & Workspace Isolation**:
-   - Subagents executing usability tests MUST explicitly specify a target project number (or workspace ID) for any `create_entry` / `team_create_entry` or mutation test pass (e.g. `--project mysql-mcp` or read `memory://agent-id` to retrieve project number).
-   - Creating journal entries under `workspace_id: 'default'` or without a registered project number is strictly prohibited and will be rejected with an actionable error hint referencing `memory://agent-id`.
+   - Subagents executing usability tests MUST pass `use_test_db: true`, `workspace_id: "test-ws"`, and `project_number: 999` on every tool call (including `create_entry` / `team_create_entry` and all read/mutation fuzz passes) so `mj-production.db` and `memory-journal-team.db` remain isolated.
+   - Creating journal entries under `workspace_id: 'default'`, omitting `project_number`, or targeting production project numbers is strictly prohibited and will be rejected with an actionable error hint.
 
 ## Test Sequence Queue
 
@@ -107,4 +107,4 @@ Execute all usability tests in `test-server/usability/` to fuzz the `memory-jour
 
 ## Finalization
 
-Once all subagents have completed their tests, run `pnpm run lint` and `pnpm run typecheck` to ensure no type errors or formatting issues were introduced by the optimization layers. If any subagent created disposable GitHub test project(s) via `create_github_project`, include a prominent **GitHub UI Cleanup Reminder** in the final report listing every created project (`title`, `#projectNumber`, `url`) and reminding the user to delete them in the GitHub UI.
+Once all subagents have completed their tests, run `pnpm exec eslint <modified-files>` and `pnpm run typecheck` to ensure no type errors or formatting issues were introduced by the optimization layers. If any subagent created disposable GitHub test project(s) via `create_github_project`, include a prominent **GitHub UI Cleanup Reminder** in the final report listing every created project (`title`, `#projectNumber`, `url`) and reminding the user to delete them in the GitHub UI.

@@ -17,8 +17,10 @@ import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { ConfigManager } from '../../../utils/config-manager.js'
 import { isValidProjectPath } from '../../../utils/project-registry-guards.js'
 import {
+    isEffectiveNetworkTransport,
     type loadProjectRegistryFromConfig,
     resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
 } from '../../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
@@ -32,7 +34,6 @@ import { resolveHintCodemodeAccess } from '../core/instructions.js'
 import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 import {
     getBaseUri,
-    parseAllowedResourceQuery,
     resolveOwnedDefaultProjectNumber,
     resourceProjectNumber,
     resourceWorkspace,
@@ -46,117 +47,10 @@ import {
     type GenerateRepoMapParams,
 } from './generator.js'
 import { clearRepoMapCache } from './cache.js'
-import { validateRelativeSegments } from './scanner.js'
-import {
-    DEFAULT_REPO_MAP_DEPTH,
-    DEFAULT_REPO_MAP_MAX_ENTRIES,
-    MAX_REPO_MAP_DEPTH,
-    MAX_REPO_MAP_MAX_ENTRIES,
-    MIN_REPO_MAP_DEPTH,
-    MIN_REPO_MAP_MAX_ENTRIES,
-    SCAN_CACHE_TTL_MS,
-    type RepoMapQueryOptions,
-} from './types.js'
 
-export { clearRepoMapCache, generateRepoMapMarkdown, type GenerateRepoMapParams }
+import { parseRepoMapQueryOptions } from './query-options.js'
 
-function parseStrictIntParam(
-    params: URLSearchParams,
-    key: string,
-    fallback: number,
-    min: number,
-    max: number
-): number {
-    const raw = params.get(key)
-    if (raw === null) return fallback
-    const parsed = parseCanonicalPositiveInt(raw)
-    if (parsed === undefined || parsed < min || parsed > max) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            `Invalid '${key}' query parameter '${sanitizeDisplayIdentifier(raw, 64)}': expected an integer between ${String(min)} and ${String(max)}.`
-        )
-    }
-    return parsed
-}
-
-function parseStrictBoolParam(
-    params: URLSearchParams,
-    key: string,
-    fallback: boolean
-): boolean {
-    const raw = params.get(key)
-    if (raw === null) return fallback
-    const lower = raw.trim().toLowerCase()
-    if (lower === 'true') return true
-    if (lower === 'false') return false
-    throw new ProtocolError(
-        ProtocolErrorCode.InvalidParams,
-        `Invalid '${key}' query parameter '${sanitizeDisplayIdentifier(raw, 64)}': expected 'true' or 'false'.`
-    )
-}
-
-const ALLOWED_REPO_MAP_QUERY_KEYS = new Set([
-    'path',
-    'depth',
-    'max_entries',
-    'include_git',
-    'include_anchors',
-])
-
-export function parseRepoMapQueryOptions(uri: string): RepoMapQueryOptions {
-    const params = parseAllowedResourceQuery(
-        uri,
-        ALLOWED_REPO_MAP_QUERY_KEYS,
-        'memory://repo-map',
-        (key) =>
-            key === 'pin_session'
-                ? ' memory://repo-map is stateless (never pins session scope); omit pin_session.'
-                : ''
-    )
-    if (params.size === 0) {
-        return {
-            subpath: undefined,
-            depth: DEFAULT_REPO_MAP_DEPTH,
-            maxEntries: DEFAULT_REPO_MAP_MAX_ENTRIES,
-            includeGit: true,
-            includeAnchors: true,
-        }
-    }
-    const rawPath = params.get('path')
-    let validatedSubpath: string | undefined
-    if (rawPath !== null) {
-        if (rawPath.trim() === '') {
-            throw new ProtocolError(
-                ProtocolErrorCode.InvalidParams,
-                "Invalid 'path' query parameter: expected a non-empty relative repository subpath."
-            )
-        }
-        const pathCheck = validateRelativeSegments(rawPath)
-        if (pathCheck.kind === 'error') {
-            throw new ProtocolError(ProtocolErrorCode.InvalidParams, pathCheck.error)
-        }
-        validatedSubpath = pathCheck.kind === 'segments' ? pathCheck.normalized : undefined
-    }
-    return {
-        subpath: validatedSubpath,
-        depth: parseStrictIntParam(
-            params,
-            'depth',
-            DEFAULT_REPO_MAP_DEPTH,
-            MIN_REPO_MAP_DEPTH,
-            MAX_REPO_MAP_DEPTH
-        ),
-        maxEntries: parseStrictIntParam(
-            params,
-            'max_entries',
-            DEFAULT_REPO_MAP_MAX_ENTRIES,
-            MIN_REPO_MAP_MAX_ENTRIES,
-            MAX_REPO_MAP_MAX_ENTRIES
-        ),
-        includeGit: parseStrictBoolParam(params, 'include_git', true),
-        includeAnchors: parseStrictBoolParam(params, 'include_anchors', true),
-    }
-}
+export { clearRepoMapCache, generateRepoMapMarkdown, parseRepoMapQueryOptions, type GenerateRepoMapParams }
 
 interface ResolvedRepoTarget {
     workspaceId: string
@@ -171,7 +65,7 @@ interface ResolvedRepoTarget {
  * the "no local path" guidance and must configure a registry `path`).
  */
 function localCwdPath(context: ResourceContext): { repoPath?: string | undefined } {
-    return context.runtime?.networkTransport === true ? {} : { repoPath: process.cwd() }
+    return isEffectiveNetworkTransport(context.runtime) ? {} : { repoPath: process.cwd() }
 }
 
 function resolveFallbackRepoMapTarget(
@@ -215,7 +109,7 @@ function resolveFallbackRepoMapTarget(
     }
 
     if (
-        context.runtime?.networkTransport !== true &&
+        !isEffectiveNetworkTransport(context.runtime) &&
         !hasRegistry &&
         path.basename(process.cwd()).toLowerCase() === trimmed.toLowerCase()
     ) {
@@ -275,14 +169,23 @@ function resolveExplicitRepoMapTarget(
             ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
         }
     }
-    if (context.runtime?.networkTransport === true && parsedNum === undefined) {
-        const mgr = context.runtime.configManager
+    // [BOUNDARY] Restricted out-of-sandbox network project slugs throw InvalidParams here (unlike briefing/agent-context stub responses).
+    if (isEffectiveNetworkTransport(context.runtime)) {
+        const mgr = context.runtime?.configManager
         const isRestricted =
             context.isRestrictedNetworkProjectSlug?.(trimmed) === true ||
-            (mgr instanceof ConfigManager && mgr.hasRestrictedNetworkProjectKey(trimmed)) ||
+            (parsedNum !== undefined &&
+                context.isRestrictedNetworkProjectSlug?.(String(parsedNum)) === true) ||
+            (mgr instanceof ConfigManager &&
+                (mgr.hasRestrictedNetworkProjectKey(trimmed) ||
+                    mgr.findHiddenNetworkScopeConflict(trimmed, parsedNum) !== undefined)) ||
             (() => {
                 if (unfilteredRegistry === undefined) return false
-                const unfilteredKey = exactRegistryKey(trimmed, unfilteredRegistry)
+                const unfilteredKey =
+                    exactRegistryKey(trimmed, unfilteredRegistry) ??
+                    (parsedNum !== undefined
+                        ? uniqueWorkspaceForProject(parsedNum, unfilteredRegistry)
+                        : undefined)
                 const unfilteredPath =
                     unfilteredKey !== undefined ? unfilteredRegistry[unfilteredKey]?.path : undefined
                 return (
@@ -307,6 +210,14 @@ function resolveRepoMapTarget(
     repo: string | undefined
 ): ResolvedRepoTarget {
     const unfilteredRegistry = context.briefingConfig?.projectRegistry
+    const safeBriefingConfig = sanitizeScopeConfigForNetwork(
+        context.briefingConfig,
+        context.runtime
+    )
+    const safeContext: ResourceContext =
+        safeBriefingConfig === context.briefingConfig
+            ? context
+            : { ...context, briefingConfig: safeBriefingConfig }
     const registry = resolveEffectiveProjectRegistry(
         unfilteredRegistry,
         context.runtime,
@@ -315,26 +226,27 @@ function resolveRepoMapTarget(
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
 
     if (repo === undefined) {
-        const ws = resourceWorkspace(context)
+        const ws = resourceWorkspace(safeContext)
         if (ws === '*' || isForbiddenProjectKey(ws)) {
             throw new ProtocolError(
                 ProtocolErrorCode.InvalidParams,
                 ws === '*'
                     ? "Wildcard '*' is not supported for memory://repo-map. Specify a concrete repository name."
-                    : `Invalid repository name '${ws}' for memory://repo-map.`
+                    : `Invalid repository name '${sanitizeDisplayIdentifier(ws, 64)}' for memory://repo-map.`
             )
         }
         const matched = exactRegistryKey(ws, registry)
         if (matched !== undefined && registry !== undefined) {
             const entry = registry[matched]
-            const projectNumber = entry?.project_number ?? resourceProjectNumber(context, matched)
+            const projectNumber =
+                entry?.project_number ?? resourceProjectNumber(safeContext, matched)
             return {
                 workspaceId: matched,
                 ...(projectNumber !== undefined ? { projectNumber } : {}),
                 ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
             }
         }
-        const projectNumber = resourceProjectNumber(context, ws)
+        const projectNumber = resourceProjectNumber(safeContext, ws)
         return {
             workspaceId: ws,
             ...(projectNumber !== undefined ? { projectNumber } : {}),
@@ -342,7 +254,13 @@ function resolveRepoMapTarget(
         }
     }
 
-    return resolveExplicitRepoMapTarget(context, repo, registry, hasRegistry, unfilteredRegistry)
+    return resolveExplicitRepoMapTarget(
+        safeContext,
+        repo,
+        registry,
+        hasRegistry,
+        unfilteredRegistry
+    )
 }
 
 function queryLiveAnchors(
@@ -403,16 +321,24 @@ export async function buildRepoMapResourceMarkdown(
         options,
         anchors,
         allowedIoRoots: context.briefingConfig?.allowedIoRoots,
-        enforceAllowedRoots: context.runtime?.networkTransport === true,
+        enforceAllowedRoots: isEffectiveNetworkTransport(context.runtime),
     })
 }
+
+const REPO_MAP_URI_RE = /^memory:\/\/(?:journal\/)?repo-map(?:\/([\s\S]+))?$/
 
 /** `memory://repo-map` resources (static + dynamic repo template). */
 export function getRepoMapResourceDefinitions(): InternalResourceDef[] {
     const handler = async (uri: string, context: ResourceContext): Promise<ResourceResult> => {
         const base = getBaseUri(uri)
-        const match = /^memory:\/\/(?:journal\/)?repo-map(?:\/(.+))?$/.exec(base)
-        const repo = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+        const match = REPO_MAP_URI_RE.exec(base)
+        if (match === null) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                'Invalid repository name in memory://repo-map/{+repo}.'
+            )
+        }
+        const repo = match[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
         const markdown = await buildRepoMapResourceMarkdown(uri, context, repo)
         return {
             data: markdown,
@@ -423,8 +349,8 @@ export function getRepoMapResourceDefinitions(): InternalResourceDef[] {
         mimeType: 'text/markdown',
         icons: [ICON_BRIEFING],
         annotations: withCacheHints(
-            SCAN_CACHE_TTL_MS,
-            'session',
+            0,
+            'none',
             withPriority(0.85, ASSISTANT_FOCUSED)
         ),
         handler,

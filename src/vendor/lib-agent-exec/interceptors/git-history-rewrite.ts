@@ -9,36 +9,46 @@ import {
   REL_DOTDOT_PATH_RE,
   isClusteredGitShortValueFlag,
   isGitLogLineRangeFlag,
+  isSeparateGitLogLineRangeFlag,
   processHistoryArgs,
 } from './git-history-args.js';
 import {
   HISTORY_MNT_PATH_RE,
   IS_WIN32,
   WIN_DRIVE_COLON_RE,
-  isExistingDir,
-  isExistingGitPath,
-  isKnownGitPath,
+  createHistoryPathProbes,
+  healJoinedGitPathArgs,
+  healProxiedGitLogJsonArgs,
   isNonPathSeparatorArg,
   isUnambiguousMissingGitPath,
   normalizeWinKey,
-  prewarmGitPathCache,
-  toHostDir,
 } from './git-history-probes.js';
 import { parseRewritableGitStatus, rewriteGitStatus } from './git-status-rewrite.js';
 import type { ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const HISTORY_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 const HISTORY_RANGE_CMD_SET: ReadonlySet<string> = new Set(['diff', 'log', 'show', 'shortlog']);
 const PATH_SEP_CMD_SET: ReadonlySet<string> = new Set(['diff', 'show', 'log']);
 
-const FALLBACK_HISTORY_CANDIDATES: readonly string[] = [
+const FALLBACK_HISTORY_DIST_CANDIDATES: readonly string[] = [
+  path.resolve(HISTORY_DIR, '../../../lib-git-history/dist/get-git-history-json.js'),
+  path.resolve(HISTORY_DIR, '../../lib-git-history/dist/get-git-history-json.js'),
+  path.resolve(HISTORY_DIR, '../../get-git-history-json.js'),
+];
+const FALLBACK_HISTORY_SRC_CANDIDATES: readonly string[] = [
   path.resolve(HISTORY_DIR, '../../../lib-git-history/bin/get-git-history-json.ts'),
   path.resolve(HISTORY_DIR, '../../lib-git-history/bin/get-git-history-json.ts'),
   path.resolve(HISTORY_DIR, '../../get-git-history-json.ts'),
 ];
-let cachedFallbackHistoryPath: string | null | undefined;
+let cachedFallbackHistoryPath: { useSource: boolean; value: string | null; expiresAt: number } | undefined;
 const HISTORY_SCRIPT_CACHE = new Map<string, { value: string | null; expiresAt: number }>();
+
+function isGitHistoryUseSource(): boolean {
+  const raw = process.env['GIT_HISTORY_USE_SOURCE']?.trim();
+  return raw !== undefined && raw.length > 0 && raw !== '0';
+}
 
 function isRegularNonSymlinkFile(candidate: string): boolean {
   const stat = safeLstatSync(candidate);
@@ -54,8 +64,8 @@ function isValidEnvScriptPath(rawPath: string | undefined): string | null {
 }
 
 export function resolveHistoryScript(targetCwd: string, rawCwd: string, cwd: string): string | null {
-  const envOverride = isValidEnvScriptPath(process.env['AGENT_EXEC_GIT_HISTORY_SCRIPT']);
-  if (envOverride !== null) return envOverride;
+  const rawOverride = process.env['AGENT_EXEC_GIT_HISTORY_SCRIPT']?.trim() ?? '';
+  const useSource = isGitHistoryUseSource();
   const bypass = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
   let cacheKey = '';
   const now = bypass ? 0 : Date.now();
@@ -63,9 +73,17 @@ export function resolveHistoryScript(targetCwd: string, rawCwd: string, cwd: str
     const targetKey = normalizeWinKey(targetCwd);
     const rawKey = rawCwd === targetCwd ? targetKey : normalizeWinKey(rawCwd);
     const cwdKey = cwd === targetCwd ? targetKey : (cwd === rawCwd ? rawKey : normalizeWinKey(cwd));
-    cacheKey = `${targetKey}\0${rawKey}\0${cwdKey}`;
+    cacheKey = `${targetKey}\0${rawKey}\0${cwdKey}\0${rawOverride}\0${useSource ? '1' : '0'}`;
     const hit = HISTORY_SCRIPT_CACHE.get(cacheKey);
     if (hit !== undefined && hit.expiresAt > now) return hit.value;
+  }
+  const envOverride = rawOverride.length > 0 ? isValidEnvScriptPath(rawOverride) : null;
+  if (envOverride !== null) {
+    if (!bypass) {
+      if (HISTORY_SCRIPT_CACHE.size >= 64) HISTORY_SCRIPT_CACHE.clear();
+      HISTORY_SCRIPT_CACHE.set(cacheKey, { value: envOverride, expiresAt: now + 2000 });
+    }
+    return envOverride;
   }
   let resolved: string | null = null;
   const checked = new Set<string>();
@@ -77,13 +95,14 @@ export function resolveHistoryScript(targetCwd: string, rawCwd: string, cwd: str
     if ((resolved = findEcosystemScript(dir, 'get-git-history-json.ts')) !== null) break;
   }
   if (resolved === null) {
-    if (!bypass && cachedFallbackHistoryPath !== undefined) {
-      resolved = cachedFallbackHistoryPath;
+    if (!bypass && cachedFallbackHistoryPath !== undefined && cachedFallbackHistoryPath.useSource === useSource && cachedFallbackHistoryPath.expiresAt > now) {
+      resolved = cachedFallbackHistoryPath.value;
     } else {
-      for (const candidate of FALLBACK_HISTORY_CANDIDATES) {
+      const candidates = useSource ? FALLBACK_HISTORY_SRC_CANDIDATES : [...FALLBACK_HISTORY_DIST_CANDIDATES, ...FALLBACK_HISTORY_SRC_CANDIDATES];
+      for (const candidate of candidates) {
         if (isRegularNonSymlinkFile(candidate)) { resolved = candidate; break; }
       }
-      if (!bypass) cachedFallbackHistoryPath = resolved;
+      if (!bypass) cachedFallbackHistoryPath = { useSource, value: resolved, expiresAt: now + 2000 };
     }
   }
   if (!bypass) {
@@ -96,12 +115,18 @@ export function resolveHistoryScript(targetCwd: string, rawCwd: string, cwd: str
 const MAX_PREWARM_WINDOW = 16;
 
 function isSeparateValueFlag(arg: string, cmd: string): boolean {
+  const mode = (cmd === 'log' || cmd === 'shortlog') ? 'log' : ((cmd === 'diff' || cmd === 'show') ? 'diff' : 'blame');
   return HISTORY_ANY_VALUE_FLAG_SET.has(arg)
-    || (cmd === 'log' && arg.charCodeAt(arg.length - 1) === 76 && isGitLogLineRangeFlag(arg))
-    || isClusteredGitShortValueFlag(arg, true);
+    || (cmd === 'log' && isSeparateGitLogLineRangeFlag(arg))
+    || isClusteredGitShortValueFlag(arg, mode);
 }
 
 const CUSTOM_TREE_FLAGS: ReadonlySet<string> = new Set(['--git-dir', '--work-tree', '--namespace', '--bare']);
+
+function isWorktreeConfigOverride(val: string): boolean {
+  const eq = val.indexOf('=');
+  return eq > 0 && val.slice(0, eq).trim().toLowerCase() === 'core.worktree';
+}
 
 function hasCustomGitTreeFlags(args: readonly string[], subIdx: number): boolean {
   const limit = subIdx === -1 ? args.length : subIdx;
@@ -109,18 +134,48 @@ function hasCustomGitTreeFlags(args: readonly string[], subIdx: number): boolean
     const arg = args[i];
     if (arg === undefined || arg === '--') break;
     if (CUSTOM_TREE_FLAGS.has(arg) || arg.startsWith('--git-dir=') || arg.startsWith('--work-tree=') || arg.startsWith('--namespace=')) return true;
+    const next = args[i + 1];
+    if (arg === '-c' && next !== undefined && isWorktreeConfigOverride(next)) return true;
+    if (arg.startsWith('-c') && arg.length > 2 && isWorktreeConfigOverride(arg.slice(2))) return true;
+    if (arg === '--config-env' && next !== undefined && isWorktreeConfigOverride(next)) return true;
+    if (arg.startsWith('--config-env=') && isWorktreeConfigOverride(arg.slice(13))) return true;
     if (GLOBAL_VALUE_FLAGS.has(arg)) i += 1;
   }
   return false;
 }
 
-const NATIVE_GIT_DIFF_FLAGS: ReadonlySet<string> = new Set(['--cached', '--staged', '--quiet', '--exit-code', '--name-only', '--name-status']);
+const NATIVE_GIT_DIFF_FLAGS: ReadonlySet<string> = new Set([
+  '--cached', '--staged', '--quiet', '--exit-code', '--name-only', '--name-status',
+  // [INVARIANT]: Flags that change exit-code or output format cannot be expressed by the history-JSON rewrite.
+  '--check', '--raw', '--summary', '--word-diff', '--ignore-all-space', '--ignore-space-change', '--ignore-space-at-eol', '--ignore-blank-lines', '-w', '-b',
+]);
 // [INVARIANT]: get-git-history-json.ts defaults to --no-merges and has no merges-only or parent-count filter;
 // rewriting `git log --merges` or parent-count flags would silently invert the query semantics.
 const NATIVE_GIT_LOG_FLAGS: ReadonlySet<string> = new Set(['--merges', '--min-parents', '--max-parents', '--no-min-parents', '--no-max-parents']);
 
 function isNativeGitLogFlag(arg: string): boolean {
   return NATIVE_GIT_LOG_FLAGS.has(arg) || arg.startsWith('--min-parents=') || arg.startsWith('--max-parents=');
+}
+const DIFF_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['S', 'G', 'O', 'U', 'l', 'X', 'M', 'C', 'B', 'D']);
+
+function hasNativeDiffShortCluster(arg: string): boolean {
+  if (arg.length <= 2 || !arg.startsWith('-') || arg.startsWith('--')) return false;
+  for (let i = 1; i < arg.length; i++) {
+    const ch = arg.charAt(i);
+    if (ch === 'w' || ch === 'b') return true;
+    if (DIFF_SHORT_VALUE_CHARS.has(ch) || !/[A-Za-z]/.test(ch)) return false;
+  }
+  return false;
+}
+
+function isNativeGitDiffFlag(arg: string): boolean {
+  return (
+    NATIVE_GIT_DIFF_FLAGS.has(arg) ||
+    arg.startsWith('--word-diff=') ||
+    arg === '--word-diff-regex' ||
+    arg.startsWith('--word-diff-regex=') ||
+    hasNativeDiffShortCluster(arg)
+  );
 }
 
 function cwdDiffers(targetCwd: string, explicitCwd: string | undefined): boolean {
@@ -144,7 +199,7 @@ function seedHistoryArgs(ctx: ExecutionContext, scriptToInvoke: string, targetCw
 }
 
 const GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-c', '-C', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix',
+  '-c', '-C', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix',
 ]);
 
 function findGitSubcommandIndex(args: readonly string[], cmd: string): number {
@@ -230,7 +285,7 @@ function injectDiffPathSeparator(
   }
   ctx.args.splice(insertAt, 0, '--');
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git ${cmd}' to prevent ambiguous argument error... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git ${sanitizeBannerToken(cmd)}' to prevent ambiguous argument error... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 interface PrewarmCandidateResult {
@@ -270,7 +325,7 @@ function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], s
       break;
     }
     if (arg.startsWith('-')) {
-      if (cmd === 'diff' && NATIVE_GIT_DIFF_FLAGS.has(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
+      if (cmd === 'diff' && isNativeGitDiffFlag(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
       if ((cmd === 'log' || cmd === 'shortlog') && isNativeGitLogFlag(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
       if (checkLogL && isGitLogLineRangeFlag(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
       if (isSeparateValueFlag(arg, cmd)) i += 1;
@@ -307,9 +362,11 @@ function shouldLeaveNativeCollected(cmd: string, subcmdIdx: number, collected: P
       if (rangeCount >= 2 && (cmd !== 'diff' || sawDotDotRange || rangeCount >= 3)) return true;
     }
   }
+  if (cmd === 'diff' && rangeCount === 1 && !sawDotDotRange) return true;
   return false;
 }
 
+// [BOUNDARY]: Passes through `--no-index`, custom tree flags, WSL2 status, and non-rewritable options; may set `target='windows'`.
 export function rewriteGitInspection(
   ctx: ExecutionContext, args: string[], cmd: string, targetCwd: string, rawCwd: string, explicitCwd: string | undefined, preSubcmdIdx?: number,
 ): void {
@@ -325,37 +382,25 @@ export function rewriteGitInspection(
     if (scriptCandidate !== null) rewriteGitStatus(ctx, args, subcmdIdx, scriptCandidate, targetCwd, explicitCwd, cwdDiffers, syncGitCommandPayload, parsedStatus);
     return;
   }
+  if (PATH_SEP_CMD_SET.has(cmd)) healProxiedGitLogJsonArgs(ctx, args, subcmdIdx, cmd, syncGitCommandPayload, isSeparateValueFlag);
   const isWsl2 = ctx.payload.target === 'wsl2';
   let ddIdx = -1;
   if (isWsl2) {
-    if (!PATH_SEP_CMD_SET.has(cmd) || (IS_WIN32 && targetCwd.startsWith('/') && !HISTORY_MNT_PATH_RE.test(targetCwd))) return;
+    if (!PATH_SEP_CMD_SET.has(cmd) || (IS_WIN32 && ((targetCwd.startsWith('/') && !HISTORY_MNT_PATH_RE.test(targetCwd)) || targetCwd === '~' || targetCwd.startsWith('~/')))) return;
     ddIdx = findGitDoubleDashIndex(args, subcmdIdx === -1 ? 0 : subcmdIdx + 1, cmd);
-    if (ddIdx !== -1) return;
+    if (ddIdx !== -1) {
+      let hasWsAfterDd = false;
+      for (let i = ddIdx + 1; i < args.length; i++) {
+        const a = args[i];
+        if (a !== undefined && (a.includes(' ') || a.includes('\t'))) { hasWsAfterDd = true; break; }
+      }
+      if (!hasWsAfterDd) return;
+    }
   }
-  const hostTargetCwd = toHostDir(targetCwd);
-  const hostCwd = toHostDir(cwd);
-  const targetSafe = !hasUnsafeWin32PathSyntax(hostTargetCwd);
-  const allowCwdFallback = !isWsl2 && explicitCwd === undefined;
-  const fallbackCwd = allowCwdFallback && normalizeWinKey(hostCwd) !== normalizeWinKey(hostTargetCwd) && !hasUnsafeWin32PathSyntax(hostCwd) ? hostCwd : undefined;
-  let probeCwdChecked = false;
-  let probeCwdVal: string | undefined;
-  const getProbeCwd = (): string | undefined => {
-    if (probeCwdChecked) return probeCwdVal;
-    probeCwdChecked = true;
-    return (probeCwdVal = isExistingDir(hostTargetCwd) ? hostTargetCwd : (allowCwdFallback && isExistingDir(hostCwd) ? hostCwd : undefined));
-  };
-  let knownPathCache: Map<string, boolean> | undefined;
-  let existingPathCache: Map<string, boolean> | undefined;
-  const getCache = (): Map<string, boolean> => (knownPathCache ??= new Map<string, boolean>());
-  const getExistingCache = (): Map<string, boolean> => (existingPathCache ??= new Map<string, boolean>());
-  const knownPath = (argStr: string): boolean => {
-    const cache = getCache();
-    let resolved = cache.get(argStr);
-    if (resolved === undefined) { resolved = isKnownGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, getProbeCwd, getExistingCache()); cache.set(argStr, resolved); }
-    return resolved;
-  };
-  const existingPath = (argStr: string): boolean => isExistingGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, getExistingCache());
-  const prewarmKnownPaths = (candidates: readonly string[]): void => prewarmGitPathCache(candidates, getCache(), hostTargetCwd, targetSafe, fallbackCwd, getProbeCwd, getExistingCache());
+  const { knownPath, existingPath, prewarmKnownPaths } = createHistoryPathProbes(targetCwd, cwd, isWsl2, explicitCwd, ctx.payload.env);
+  if (PATH_SEP_CMD_SET.has(cmd)) {
+    healJoinedGitPathArgs(ctx, args, subcmdIdx, cmd, existingPath, syncGitCommandPayload, isSeparateValueFlag);
+  }
   let leaveNative = isWsl2;
   if (!leaveNative && HISTORY_RANGE_CMD_SET.has(cmd)) {
     const collected = collectPrewarmHistoryCandidates(cmd, args, subcmdIdx);
@@ -372,7 +417,7 @@ export function rewriteGitInspection(
   if (process.platform === 'win32') ctx.payload.target = 'windows';
   seedHistoryArgs(ctx, scriptCandidate, targetCwd, explicitCwd);
   const startIdx = subcmdIdx !== -1 ? subcmdIdx + 1 : 0;
-  const forwarded = processHistoryArgs(ctx, args, cmd, knownPath, startIdx);
+  const forwarded = processHistoryArgs(ctx, args, cmd, knownPath, startIdx, ddIdx !== -1);
   if (cmd === 'diff' && forwarded.rangeArg === undefined) ctx.args.push('--uncommitted');
   if (forwarded.rangeArg !== undefined) ctx.args.push('--range', forwarded.rangeArg);
   if (forwarded.pathArg !== undefined) {
@@ -380,5 +425,5 @@ export function rewriteGitInspection(
     else ctx.args.push('--path', forwarded.pathArg);
   }
   syncGitCommandPayload(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git ${cmd}' to '${scriptCandidate}' to prevent text dumps... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git ${sanitizeBannerToken(cmd)}' to '${sanitizeBannerToken(scriptCandidate)}' to prevent text dumps... (Frictionless Recovery)${ANSI_RESET}`);
 }

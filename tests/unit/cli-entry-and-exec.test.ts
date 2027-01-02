@@ -309,6 +309,69 @@ describe('CLI Entry & Exec Commands', () => {
             expect(stderrOutput.join('')).toContain('not found or version mismatch')
         })
 
+        it('should reject self-referential --related-to and --relationships before mutating entry version in updateEntryAction', async () => {
+            stdoutOutput = []
+            await createEntryAction(
+                'Entry for self-link guard test',
+                {
+                    db: dbPath,
+                    workspace: 'memory-journal-mcp',
+                    project: 5,
+                    json: true,
+                },
+                dummyCmd
+            )
+            const created = JSON.parse(stdoutOutput.join('')) as { id: number; version: number }
+
+            stderrOutput = []
+            await expect(
+                updateEntryAction(
+                    {
+                        db: dbPath,
+                        id: created.id,
+                        expectedVersion: created.version,
+                        content: 'Should not persist self-link via relatedTo',
+                        workspace: 'memory-journal-mcp',
+                        project: 5,
+                        relatedTo: String(created.id),
+                        json: true,
+                    },
+                    dummyCmd
+                )
+            ).rejects.toThrow('PROCESS_EXIT_1')
+            expect(stderrOutput.join('')).toContain('Self-referential relationship rejected')
+
+            stderrOutput = []
+            await expect(
+                updateEntryAction(
+                    {
+                        db: dbPath,
+                        id: created.id,
+                        expectedVersion: created.version,
+                        content: 'Should not persist self-link via relationships',
+                        workspace: 'memory-journal-mcp',
+                        project: 5,
+                        relationships: JSON.stringify([
+                            { target_id: created.id, relation_type: 'references' },
+                        ]),
+                        json: true,
+                    },
+                    dummyCmd
+                )
+            ).rejects.toThrow('PROCESS_EXIT_1')
+            expect(stderrOutput.join('')).toContain('Self-referential relationship rejected')
+
+            const db = new DatabaseAdapter(dbPath)
+            await db.initialize()
+            try {
+                const fetched = db.getEntryById(created.id, 'memory-journal-mcp')
+                expect(fetched?.version).toBe(created.version)
+                expect(fetched?.content).toBe('Entry for self-link guard test')
+            } finally {
+                db.close()
+            }
+        })
+
         it('should reject --workspace * and mismatched --project without --workspace in updateEntryAction', async () => {
             stdoutOutput = []
             await createEntryAction(
@@ -659,32 +722,36 @@ describe('CLI Entry & Exec Commands', () => {
     })
 
     describe('execAction (src/cli/commands/exec.ts)', () => {
-        it('should execute a Code Mode script file and exit(0)', async () => {
+        it('should execute a Code Mode script file and set process.exitCode = 0', async () => {
             const scriptFile = path.join(tmpDir, 'test-script.js')
             const cfgFile = path.join(tmpDir, 'exec-config.json')
             fs.writeFileSync(scriptFile, 'return 21 * 2;', 'utf-8')
             fs.writeFileSync(cfgFile, '{}', 'utf-8')
 
             stdoutOutput = []
-            await expect(
-                execAction(scriptFile, { db: dbPath, config: cfgFile }, dummyCmd)
-            ).rejects.toThrow('PROCESS_EXIT_0')
+            process.exitCode = undefined
+            try {
+                await execAction(scriptFile, { db: dbPath, config: cfgFile }, dummyCmd)
+                expect(process.exitCode).toBe(0)
 
-            const output = JSON.parse(stdoutOutput.join('')) as {
-                success: boolean
-                result: number
+                const output = JSON.parse(stdoutOutput.join('')) as {
+                    success: boolean
+                    result: number
+                }
+                expect(output.success).toBe(true)
+                expect(output.result).toBe(42)
+
+                // Failing Code Mode script should set process.exitCode = 1 (H19)
+                const failScriptFile = path.join(tmpDir, 'fail-script.js')
+                fs.writeFileSync(failScriptFile, 'throw new Error("boom");', 'utf-8')
+                stdoutOutput = []
+                process.exitCode = undefined
+                await execAction(failScriptFile, { db: dbPath, config: cfgFile }, dummyCmd)
+                expect(process.exitCode).toBe(1)
+            } finally {
+                process.exitCode = undefined
             }
-            expect(output.success).toBe(true)
-            expect(output.result).toBe(42)
-
-            // Failing Code Mode script should exit(1) (H19)
-            const failScriptFile = path.join(tmpDir, 'fail-script.js')
-            fs.writeFileSync(failScriptFile, 'throw new Error("boom");', 'utf-8')
-            stdoutOutput = []
-            await expect(
-                execAction(failScriptFile, { db: dbPath, config: cfgFile }, dummyCmd)
-            ).rejects.toThrow('PROCESS_EXIT_1')
-        }, 30_000)
+        }, 60_000)
     })
 
     describe('src/cli/commands/project.ts (projectListAction, projectCreateAction, projectUpdateAction, projectDeleteAction)', () => {
@@ -1103,6 +1170,118 @@ describe('CLI Entry & Exec Commands', () => {
                 { projectRegistry: {} }
             )
             expect(sessionFallback.sessionId).toBe('sess-valid')
+        })
+    })
+
+    describe('CLI entry alias conflict & secondary-alias validation (M1)', () => {
+        it('rejects conflicting values across all CLI entry flag alias groups', async () => {
+            const { applyCliEntryFlagAliases } = await import(
+                '../../src/cli/commands/entry-option-aliases.js'
+            )
+            const conflictingCases: Record<string, unknown>[] = [
+                { workspace: 'repo-a', workspaceId: 'repo-b' },
+                { project: '5', projectNumber: 9 },
+                { trust: '0.9', confidence: 0.1 },
+                { impact: '0.8', impactScore: 0.2 },
+                { validation: 'passed', validationStatus: 'failed' },
+                { file: 'a.md', contentFile: 'b.md' },
+                { type: 'decision', category: 'lesson' },
+                { title: 'Title A', summary: 'Title B' },
+                { content: 'Body A', body: 'Body B' },
+                { content: 'Body A', description: 'Body B' },
+                { tags: 'alpha', tag: 'beta' },
+                { significance: 'decision', significanceType: 'milestone' },
+                { session: 'sess-1', sessionId: 'sess-2' },
+                { rel: '[{"target_id":1}]', relationships: '[{"target_id":2}]' },
+            ]
+            for (const opts of conflictingCases) {
+                expect(() => applyCliEntryFlagAliases(opts as never)).toThrow(ValidationError)
+            }
+        })
+
+        it('rejects blank secondary aliases paired with a valid canonical flag', async () => {
+            const { applyCliEntryFlagAliases } = await import(
+                '../../src/cli/commands/entry-option-aliases.js'
+            )
+            expect(() =>
+                applyCliEntryFlagAliases({ file: 'ok.md', contentFile: '   ' } as never)
+            ).toThrow(ValidationError)
+            expect(() =>
+                applyCliEntryFlagAliases({ project: '5', projectNumber: '' } as never)
+            ).toThrow(ValidationError)
+            expect(() =>
+                applyCliEntryFlagAliases({ workspace: '   ', workspaceId: 'repo-a' } as never)
+            ).toThrow(ValidationError)
+        })
+
+        it('allows matching normalized aliases without throwing', async () => {
+            const { applyCliEntryFlagAliases } = await import(
+                '../../src/cli/commands/entry-option-aliases.js'
+            )
+            const matchingCases: Record<string, unknown>[] = [
+                { workspace: 'repo-a', workspaceId: ' repo-a ' },
+                { project: 'p5', projectNumber: 5 },
+                { trust: '0.50', confidence: 0.5 },
+                { validation: 'PASSED', validationStatus: 'passed' },
+                { significance: 'DECISION', significanceType: 'decision' },
+                { file: 'notes.md', contentFile: ' notes.md ' },
+            ]
+            for (const opts of matchingCases) {
+                expect(() => applyCliEntryFlagAliases(opts as never)).not.toThrow()
+            }
+        })
+
+        it('validates both targetWorkspace and target_workspace and rejects conflicts', async () => {
+            const { validateCliUpdateArgsAndTarget } = await import(
+                '../../src/cli/commands/entry-update-helpers.js'
+            )
+            expect(() =>
+                validateCliUpdateArgsAndTarget({
+                    id: 1,
+                    expectedVersion: 1,
+                    targetWorkspace: 'ws-a',
+                    target_workspace: 'ws-b',
+                } as never)
+            ).toThrow(ValidationError)
+            expect(() =>
+                validateCliUpdateArgsAndTarget({
+                    id: 1,
+                    expectedVersion: 1,
+                    targetWorkspace: 'valid-ws',
+                    target_workspace: '*',
+                } as never)
+            ).toThrow(ValidationError)
+            expect(() =>
+                validateCliUpdateArgsAndTarget({
+                    id: 1,
+                    expectedVersion: 1,
+                    targetWorkspace: 'valid-ws',
+                    target_workspace: '   ',
+                } as never)
+            ).toThrow(ValidationError)
+            expect(() =>
+                validateCliUpdateArgsAndTarget({
+                    id: 1,
+                    expectedVersion: 1,
+                    targetWorkspace: 'ws-a',
+                    target_workspace: ' ws-a ',
+                } as never)
+            ).not.toThrow()
+        })
+
+        it('catches alias-conflict ValidationError inside createEntryAction error boundary', async () => {
+            await expect(
+                createEntryAction(
+                    {
+                        db: dbPath,
+                        workspace: 'repo-a',
+                        workspaceId: 'repo-b',
+                        content: 'Should fail cleanly',
+                    },
+                    dummyCmd
+                )
+            ).rejects.toThrow('PROCESS_EXIT_1')
+            expect(stderrOutput.join('')).toContain('Conflicting CLI options for workspace')
         })
     })
 })

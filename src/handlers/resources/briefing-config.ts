@@ -1,7 +1,8 @@
 /**
  * Briefing Configuration Type & Defaults
  *
- * [INTENT] `shared.ts` re-exports every symbol here so existing `from './shared.js'` imports keep working.
+ * [INTENT] `shared.ts` re-exports `DEFAULT_BRIEFING_CONFIG` and `type BriefingConfig`
+ * so existing `from './shared.js'` imports keep working (`MAX_BRIEFING_COUNT` is imported directly).
  */
 
 import type { ProjectRegistryEntry } from '../../types/index.js'

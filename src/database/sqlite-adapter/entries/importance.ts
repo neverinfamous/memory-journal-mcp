@@ -1,184 +1,114 @@
+import type { Statement } from 'better-sqlite3'
 import type { ImportanceBreakdown, ImportanceResult, JournalEntry } from '../../../types/index.js'
 import { effectiveWorkspace } from '../../workspace-scope.js'
 import { type EntriesSharedContext, rowToObject } from './shared.js'
 import { getEntriesByIds } from './crud.js'
 import { SCOPED_IN_PARAM_BUCKETS, bucketInParams } from '../row-helpers.js'
 import {
-    type ImportanceStats,
+    DEFAULT_IMPORTANCE_STATS,
     computeBreakdownScore,
     loadImportanceStats,
 } from './importance-stats-helpers.js'
+import {
+    computeFeedbackMultiplier,
+    hydrateFeedbackDetailFromRow,
+} from './feedback.js'
 import { normalizeSqliteUtcTimestamp } from '../../../handlers/tools/git-staleness-noise.js'
+import {
+    ARCHIVED_PEER_CITATION_FACTOR,
+    CAUSAL_RELATIONSHIP_TYPES,
+    DEFAULT_DIRECTIONAL_WEIGHT,
+    DEFAULT_TRUST_BASELINE,
+    IMPORTANCE_WEIGHTS,
+    INBOUND_DIRECTIONAL_WEIGHTS,
+    MAX_WEIGHTED_CAUSAL_AT,
+    MAX_WEIGHTED_REL_AT,
+    OUTBOUND_DIRECTIONAL_WEIGHTS,
+    RECENCY_WINDOW_DAYS,
+    SIGNIFICANCE_TYPE_BASELINE,
+    SUPERSESSION_MAX_DISCOUNT,
+    SUP_NOISE_TAGS_CTE_SQL,
+    WEIGHT_MICRO_SCALE,
+    buildImportanceCte,
+    buildImportanceSqlExpression,
+    buildInboundRelBranchSelectSql,
+    buildOutboundRelBranchSelectSql,
+    buildPeerTrustSql,
+    buildRelStatsOuterAggColumnsSql,
+    buildScopedFtsImportanceCte,
+    buildStatsCteBody,
+    buildSupersedingNoiseExclusionSql,
+    type PeerSqlAlias,
+    type StatsSeedCte,
+} from './importance-sql.js'
 
-export const IMPORTANCE_WEIGHTS = {
-    significance: 0.3,
-    relationships: 0.35,
-    causal: 0.2,
-    recency: 0.15,
-} as const
-
-/** Relationship count at which the relationships component reaches its maximum score (1.0) */
-export const MAX_RELATIONSHIP_SCORE_AT = 5
-/** Causal relationship count at which the causal component reaches its maximum score (1.0) */
-export const MAX_CAUSAL_SCORE_AT = 3
-/** Number of days after which the recency component decays to zero */
-export const RECENCY_WINDOW_DAYS = 90
-/** Baseline significance value when significance_type is set without a higher impact_score */
-export const SIGNIFICANCE_TYPE_BASELINE = 0.5
-/** Neutral baseline trust score assumed when mechanical gates pass with 0 recorded audits */
-export const DEFAULT_TRUST_BASELINE = 0.25
-
-export function buildStatsCteBody(
-    seedCte?: { name: string; col: string },
-    scopedPeerWorkspace = false
-): string {
-    const seedRelFrom = seedCte
-        ? `FROM ${seedCte.name} s CROSS JOIN relationships r ON r.from_entry_id = s.${seedCte.col}`
-        : 'FROM relationships r'
-    const seedRelTo = seedCte
-        ? `FROM ${seedCte.name} s CROSS JOIN relationships r ON r.to_entry_id = s.${seedCte.col}`
-        : 'FROM relationships r'
-    const anchorFrom = seedCte
-        ? `FROM ${seedCte.name} s CROSS JOIN entry_anchors ea ON ea.entry_id = s.${seedCte.col}`
-        : 'FROM entry_anchors ea'
-    const peerWsClause =
-        seedCte !== undefined && scopedPeerWorkspace ? ' AND peer.workspace_id = s.workspace_id' : ''
-    return `
-        rel_stats AS (
-            SELECT entry_id,
-                   COUNT(*) AS rel_count,
-                   SUM(CASE WHEN relationship_type IN ('blocked_by', 'resolved', 'caused') THEN 1 ELSE 0 END) AS causal_count
-            FROM (
-                SELECT r.from_entry_id AS entry_id, r.relationship_type
-                ${seedRelFrom}
-                CROSS JOIN memory_journal peer ON peer.id = r.to_entry_id AND peer.deleted_at IS NULL AND r.from_entry_id != r.to_entry_id${peerWsClause}
-                UNION ALL
-                SELECT r.to_entry_id AS entry_id, r.relationship_type
-                ${seedRelTo}
-                CROSS JOIN memory_journal peer ON peer.id = r.from_entry_id AND peer.deleted_at IS NULL AND r.from_entry_id != r.to_entry_id${peerWsClause}
-            )
-            GROUP BY entry_id
-        ),
-        anchor_stats AS (
-            SELECT ea.entry_id,
-                   MIN(
-                       CASE ea.status
-                           WHEN 'invalidated' THEN 1
-                           WHEN 'stale' THEN 2
-                           ELSE 3
-                       END
-                   ) as worst_status_rank
-            ${anchorFrom}
-            GROUP BY ea.entry_id
-        )`
+export {
+    ARCHIVED_PEER_CITATION_FACTOR,
+    CAUSAL_RELATIONSHIP_TYPES,
+    DEFAULT_DIRECTIONAL_WEIGHT,
+    DEFAULT_TRUST_BASELINE,
+    IMPORTANCE_WEIGHTS,
+    INBOUND_DIRECTIONAL_WEIGHTS,
+    MAX_WEIGHTED_CAUSAL_AT,
+    MAX_WEIGHTED_REL_AT,
+    OUTBOUND_DIRECTIONAL_WEIGHTS,
+    RECENCY_WINDOW_DAYS,
+    SIGNIFICANCE_TYPE_BASELINE,
+    SUPERSESSION_MAX_DISCOUNT,
+    SUP_NOISE_TAGS_CTE_SQL,
+    WEIGHT_MICRO_SCALE,
+    buildImportanceCte,
+    buildImportanceSqlExpression,
+    buildInboundRelBranchSelectSql,
+    buildOutboundRelBranchSelectSql,
+    buildPeerTrustSql,
+    buildRelStatsOuterAggColumnsSql,
+    buildScopedFtsImportanceCte,
+    buildStatsCteBody,
+    buildSupersedingNoiseExclusionSql,
+    type PeerSqlAlias,
+    type StatsSeedCte,
 }
 
-/**
- * Build a Common Table Expression (CTE) which aggregates a relationship
- * count (rel_count) and a causal_count for entries present in relationships/entry_anchors.
- * When `scopedToWorkspace` is true, prepends a positional `?` filter (`ws_entries`)
- * to avoid full-table scans across all workspaces (callers must bind workspaceId first).
- * Used with buildImportanceSqlExpression.
- */
-export function buildImportanceCte(
-    scopedToWorkspace = false,
-    options?: { projectNumber?: boolean; includeArchived?: boolean; extraConds?: readonly string[] }
-): string {
-    const hasProject = options?.projectNumber === true
-    const excludeArchived = options?.includeArchived === false
-    const extraConds = options?.extraConds ?? []
-    if (scopedToWorkspace || hasProject || excludeArchived || extraConds.length > 0) {
-        const conds = ['deleted_at IS NULL']
-        if (excludeArchived) conds.push('is_archived = 0')
-        if (scopedToWorkspace) conds.push('workspace_id = ?')
-        if (hasProject) conds.push('project_number = ?')
-        for (const c of extraConds) conds.push(c)
-        return `
-        ws_entries AS MATERIALIZED (
-            SELECT id, workspace_id FROM memory_journal WHERE ${conds.join(' AND ')}
-        ),${buildStatsCteBody({ name: 'ws_entries', col: 'id' }, scopedToWorkspace)}
-    `
-    }
-    return buildStatsCteBody()
+function round2(n: number): number {
+    return Math.round(n * 100) / 100
 }
 
-/**
- * Build a materialized FTS-scoped importance CTE so `${ftsTable} MATCH ?` (or unescaped
- * `fts.content LIKE ?` for `fts_trigram` `detail=none`) runs once and `rel_stats`/`anchor_stats`
- * only probe workspace/project-scoped matching entries.
- */
-export function buildScopedFtsImportanceCte(
-    scopedWorkspace = false,
-    options?: {
-        ftsTable?: 'fts_content' | 'fts_trigram'
-        includeArchived?: boolean
-        projectNumber?: boolean
-        maxHits?: number
-        extraConds?: readonly string[]
-    }
-): string {
-    const ftsTable = options?.ftsTable ?? 'fts_content'
-    const ftsPred = ftsTable === 'fts_trigram' ? 'fts.content LIKE ?' : `${ftsTable} MATCH ?`
-    const conds = [ftsPred, 'mj.deleted_at IS NULL']
-    if (options?.includeArchived !== true) conds.push('mj.is_archived = 0')
-    if (scopedWorkspace) conds.push('mj.workspace_id = ?')
-    if (options?.projectNumber === true) conds.push('mj.project_number = ?')
-    if (options?.extraConds !== undefined) {
-        for (const c of options.extraConds) conds.push(c)
-    }
-    const limitClause = options?.maxHits !== undefined ? '\n            ORDER BY fts.rank LIMIT ?' : ''
-    return `
-        fts_hits AS MATERIALIZED (
-            SELECT fts.rowid AS entry_id, fts.rank AS fts_rank, mj.workspace_id AS workspace_id,
-                   mj.impact_score, mj.significance_type, mj.timestamp, mj.trust_score, mj.validation_status
-            FROM ${ftsTable} fts
-            CROSS JOIN memory_journal mj ON mj.id = fts.rowid
-            WHERE ${conds.join(' AND ')}${limitClause}
-        ),${buildStatsCteBody({ name: 'fts_hits', col: 'entry_id' }, scopedWorkspace)}
-    `
+function clampUnitScore(value: number | null, fallback: number): number {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+    return Math.min(1.0, Math.max(0.0, value))
 }
 
-/**
- * Build an inline SQL expression that computes importance score per row.
- * Expects the entry table aliased as `e`, a LEFT JOIN on `rel_stats` aliased as `rs`,
- * and a LEFT JOIN on `anchor_stats` aliased as `ans`.
- */
-export function buildImportanceSqlExpression(): string {
-    const w = IMPORTANCE_WEIGHTS
-    // [INVARIANT] Round to 2 decimals in SQL so `ORDER BY importanceScore DESC, e.timestamp DESC, e.id DESC`
-    // matches `rowsToEntries` / `mergeMultipleSources` JS rounding and never duplicates/skips rows across OFFSET pages.
-    return `ROUND((
-    (
-        MAX(COALESCE(e.impact_score, 0.0), CASE WHEN e.significance_type IS NOT NULL THEN ${String(SIGNIFICANCE_TYPE_BASELINE)} ELSE 0.0 END) * ${String(w.significance)}
-        + MIN(COALESCE(rs.rel_count, 0) * 1.0 / ${String(MAX_RELATIONSHIP_SCORE_AT)}, 1.0) * ${String(w.relationships)}
-        + MIN(COALESCE(rs.causal_count, 0) * 1.0 / ${String(MAX_CAUSAL_SCORE_AT)}, 1.0) * ${String(w.causal)}
-        + MIN(1.0, MAX(0.0, 1.0 - (julianday('now') - julianday(e.timestamp)) / ${String(RECENCY_WINDOW_DAYS)}.0)) * ${String(w.recency)}
-    ) 
-    * CASE COALESCE(ans.worst_status_rank, 3) WHEN 1 THEN 0.1 WHEN 2 THEN 0.8 ELSE 1.0 END
-    * MAX(0.1, 0.65 + 1.15 * COALESCE(e.trust_score, ${String(DEFAULT_TRUST_BASELINE)}) + CASE e.validation_status WHEN 'failed' THEN -0.55 ELSE 0.0 END)
-  ), 2)`
-}
-
-function computeImportanceBreakdownAndScore(params: {
+// [INVARIANT] Weights, clamping, validation penalty (-0.55), trust factor (0.65 + 1.15 * trust), anchor/supersession modifiers, and rounding order must match `buildImportanceSqlExpression()` in `importance-sql.ts`.
+export function computeImportanceBreakdownAndScore(params: {
+    entryType: string | null
     impactScore: number | null
     significanceType: string | null
     trustScore: number | null
     validationStatus: string | null
     timestamp: string
     relCount: number
-    causalCount: number
+    relWeight: number
+    causalWeight: number
+    maxNonMaintSupTrust: number
+    maxAnySupTrust: number
     worstStatusRank: number
+    usefulCount: number
+    notUsefulCount: number
     nowMs: number
 }): ImportanceResult {
-    const round2 = (n: number): number => Math.round(n * 100) / 100
-    const significanceRaw = Math.max(
-        params.impactScore ?? 0.0,
-        params.significanceType ? SIGNIFICANCE_TYPE_BASELINE : 0.0
-    )
-    const relationshipsRaw = Math.min(params.relCount / MAX_RELATIONSHIP_SCORE_AT, 1.0)
-    const causalRaw = Math.min(params.causalCount / MAX_CAUSAL_SCORE_AT, 1.0)
+    const safeImpact = clampUnitScore(params.impactScore, 0.0)
+    const safeTrust = clampUnitScore(params.trustScore, DEFAULT_TRUST_BASELINE)
+    const hasSignificance =
+        typeof params.significanceType === 'string' && params.significanceType.length > 0
+    const significanceRaw = Math.max(safeImpact, hasSignificance ? SIGNIFICANCE_TYPE_BASELINE : 0.0)
+    const relationshipsRaw = Math.min(params.relWeight / MAX_WEIGHTED_REL_AT, 1.0)
+    const causalRaw = Math.min(params.causalWeight / MAX_WEIGHTED_CAUSAL_AT, 1.0)
 
-    const entryMs = Date.parse(normalizeSqliteUtcTimestamp(params.timestamp))
+    const entryMs =
+        typeof params.timestamp === 'string'
+            ? Date.parse(normalizeSqliteUtcTimestamp(params.timestamp))
+            : Number.NaN
     const daysSince = Number.isFinite(entryMs)
         ? Math.max(0, (params.nowMs - entryMs) / 86_400_000)
         : RECENCY_WINDOW_DAYS
@@ -188,11 +118,14 @@ function computeImportanceBreakdownAndScore(params: {
         params.worstStatusRank === 1 ? 0.1 : params.worstStatusRank === 2 ? 0.8 : 1.0
     const validationStatus = params.validationStatus ?? 'none'
     const validationPenalty = validationStatus === 'failed' ? -0.55 : 0.0
-    const trustMultiplier = Math.max(
-        0.1,
-        0.65 + 1.15 * (params.trustScore ?? DEFAULT_TRUST_BASELINE) + validationPenalty
-    )
-    const totalModifier = anchorMultiplier * trustMultiplier
+    const trustMultiplier = Math.max(0.1, 0.65 + 1.15 * safeTrust + validationPenalty)
+    const trustAnchorModifier = anchorMultiplier * trustMultiplier
+    const feedbackMultiplier = computeFeedbackMultiplier(params.usefulCount, params.notUsefulCount)
+    const rawSupTrust =
+        params.entryType === 'maintenance' ? params.maxAnySupTrust : params.maxNonMaintSupTrust
+    const effectiveSupTrust = clampUnitScore(rawSupTrust, 0.0)
+    const supersessionMultiplier = 1.0 - SUPERSESSION_MAX_DISCOUNT * effectiveSupTrust
+    const totalModifier = trustAnchorModifier * feedbackMultiplier * supersessionMultiplier
 
     const w = IMPORTANCE_WEIGHTS
     const breakdown: ImportanceBreakdown = {
@@ -200,7 +133,9 @@ function computeImportanceBreakdownAndScore(params: {
         relationships: round2(relationshipsRaw * w.relationships),
         causal: round2(causalRaw * w.causal),
         recency: round2(recencyRaw * w.recency),
-        trustModifier: round2(totalModifier),
+        trustModifier: round2(trustAnchorModifier),
+        feedbackModifier: round2(feedbackMultiplier),
+        supersessionModifier: round2(supersessionMultiplier),
     }
 
     const baseScore =
@@ -212,24 +147,25 @@ function computeImportanceBreakdownAndScore(params: {
     return { score: round2(baseScore * totalModifier), breakdown }
 }
 
-export function calculateImportance(
-    context: EntriesSharedContext,
-    entryId: number,
-    workspaceId?: string
-): ImportanceResult | null {
-    const { db } = context
-    const scopeId = effectiveWorkspace(workspaceId)
-    const scoped = scopeId !== '*'
+function buildCalculateImportanceSql(scoped: boolean): string {
     const peerWsClause = scoped ? ' AND p.workspace_id = ?' : ''
-
-    const stmt = db.prepare(`SELECT
+    return `SELECT
+        m.entry_type as entryType,
         m.significance_type as significanceType,
         m.impact_score as impactScore,
         m.trust_score as trustScore,
         m.validation_status as validationStatus,
         m.timestamp,
         COALESCE(rel.rel_count, 0) AS rel_count,
-        COALESCE(rel.causal_count, 0) AS causal_count,
+        COALESCE(rel.rel_weight, 0.0) AS rel_weight,
+        COALESCE(rel.causal_weight, 0.0) AS rel_weight_causal,
+        COALESCE(rel.max_non_maint_sup_trust, 0.0) AS max_non_maint_sup_trust,
+        COALESCE(rel.max_any_sup_trust, 0.0) AS max_any_sup_trust,
+        COALESCE(ef.useful_count, 0) AS useful_count,
+        COALESCE(ef.not_useful_count, 0) AS not_useful_count,
+        ef.entry_id AS fb_entry_id,
+        ef.last_query_id AS fb_last_query_id,
+        ef.last_feedback_at AS fb_last_feedback_at,
         (SELECT MIN(
             CASE status
                 WHEN 'invalidated' THEN 1
@@ -238,23 +174,62 @@ export function calculateImportance(
             END
          ) FROM entry_anchors WHERE entry_id = ?) AS worst_status_rank
     FROM memory_journal m
-    LEFT JOIN (
+    CROSS JOIN (
         SELECT
-            COUNT(*) AS rel_count,
-            SUM(CASE WHEN relationship_type IN ('blocked_by', 'resolved', 'caused') THEN 1 ELSE 0 END) AS causal_count
+            ${buildRelStatsOuterAggColumnsSql()}
         FROM (
-            SELECT r.relationship_type
+            SELECT ${buildOutboundRelBranchSelectSql('p')}
             FROM relationships r
             CROSS JOIN memory_journal p ON p.id = r.to_entry_id AND p.deleted_at IS NULL AND r.from_entry_id != r.to_entry_id${peerWsClause}
             WHERE r.from_entry_id = ?
             UNION ALL
-            SELECT r.relationship_type
+            SELECT ${buildInboundRelBranchSelectSql('p', false)}
             FROM relationships r
             CROSS JOIN memory_journal p ON p.id = r.from_entry_id AND p.deleted_at IS NULL${peerWsClause}
             WHERE r.to_entry_id = ? AND r.from_entry_id != ?
         )
-    ) rel ON 1 = 1
-    WHERE m.id = ? AND m.deleted_at IS NULL${scoped ? ' AND m.workspace_id = ?' : ''}`)
+    ) rel
+    LEFT JOIN entry_feedback ef ON ef.entry_id = m.id
+    WHERE m.id = ? AND m.deleted_at IS NULL${scoped ? ' AND m.workspace_id = ?' : ''}`
+}
+
+const SCOPED_CALCULATE_IMPORTANCE_SQL = buildCalculateImportanceSql(true)
+const UNSCOPED_CALCULATE_IMPORTANCE_SQL = buildCalculateImportanceSql(false)
+const calculateImportanceStmtCache = new WeakMap<
+    EntriesSharedContext['db'],
+    {
+        scoped?: Statement
+        unscoped?: Statement
+    }
+>()
+
+function getCalculateImportanceStmt(
+    db: EntriesSharedContext['db'],
+    scoped: boolean
+): Statement {
+    let entry = calculateImportanceStmtCache.get(db)
+    if (entry === undefined) {
+        entry = {}
+        calculateImportanceStmtCache.set(db, entry)
+    }
+    if (scoped) {
+        entry.scoped ??= db.prepare(SCOPED_CALCULATE_IMPORTANCE_SQL)
+        return entry.scoped
+    }
+    entry.unscoped ??= db.prepare(UNSCOPED_CALCULATE_IMPORTANCE_SQL)
+    return entry.unscoped
+}
+
+export function calculateImportance(
+    context: EntriesSharedContext,
+    entryId: number,
+    workspaceId?: string
+): ImportanceResult | null {
+    if (!Number.isSafeInteger(entryId) || entryId <= 0) return null
+    const { db } = context
+    const scopeId = effectiveWorkspace(workspaceId)
+    const scoped = scopeId !== '*'
+    const stmt = getCalculateImportanceStmt(db, scoped)
 
     const params = scoped
         ? [entryId, scopeId, entryId, scopeId, entryId, entryId, entryId, scopeId]
@@ -263,7 +238,8 @@ export function calculateImportance(
 
     if (!row) return null
 
-    return computeImportanceBreakdownAndScore({
+    const computed = computeImportanceBreakdownAndScore({
+        entryType: typeof row['entryType'] === 'string' ? row['entryType'] : null,
         impactScore: typeof row['impactScore'] === 'number' ? row['impactScore'] : 0.0,
         significanceType:
             typeof row['significanceType'] === 'string' ? row['significanceType'] : null,
@@ -273,15 +249,23 @@ export function calculateImportance(
             typeof row['validationStatus'] === 'string' ? row['validationStatus'] : 'none',
         timestamp: typeof row['timestamp'] === 'string' ? row['timestamp'] : '',
         relCount: typeof row['rel_count'] === 'number' ? row['rel_count'] : 0,
-        causalCount: typeof row['causal_count'] === 'number' ? row['causal_count'] : 0,
+        relWeight: typeof row['rel_weight'] === 'number' ? row['rel_weight'] : 0.0,
+        causalWeight: typeof row['rel_weight_causal'] === 'number' ? row['rel_weight_causal'] : 0.0,
+        maxNonMaintSupTrust:
+            typeof row['max_non_maint_sup_trust'] === 'number' ? row['max_non_maint_sup_trust'] : 0.0,
+        maxAnySupTrust: typeof row['max_any_sup_trust'] === 'number' ? row['max_any_sup_trust'] : 0.0,
         worstStatusRank: typeof row['worst_status_rank'] === 'number' ? row['worst_status_rank'] : 3,
+        usefulCount: typeof row['useful_count'] === 'number' ? row['useful_count'] : 0,
+        notUsefulCount: typeof row['not_useful_count'] === 'number' ? row['not_useful_count'] : 0,
         nowMs: Date.now(),
     })
+    return { ...computed, feedback: hydrateFeedbackDetailFromRow(row) }
 }
 
 /**
  * Batch-attaches rounded importanceScore values directly onto an array of hydrated JournalEntry objects.
- * Uses only 2 bucketed SQL query sets (relationships + entry_anchors) for all entries.
+ * Uses 3 bucketed SQL query sets (`relationships`, `entry_anchors`, and `entry_feedback`) via `loadImportanceStats`.
+ * [BOUNDARY] Omitting `workspaceId` applies `'scoped'` per-entry same-workspace peer isolation (not `'default'`); `'*'` disables peer isolation.
  */
 export function attachImportanceScoresToEntries(
     context: EntriesSharedContext,
@@ -305,10 +289,9 @@ export function attachImportanceScoresToEntries(
     const validIds = entries.map((e) => e.id)
     const relData = loadImportanceStats(db, validIds, scopeId !== '*', concreteWs)
     const nowMs = Date.now()
-    const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3 }
 
     for (const entry of entries) {
-        const stats = relData.get(entry.id) ?? defaultStats
+        const stats = relData.get(entry.id) ?? DEFAULT_IMPORTANCE_STATS
         entry.importanceScore = computeBreakdownScore(
             entry,
             stats,
@@ -316,6 +299,16 @@ export function attachImportanceScoresToEntries(
             computeImportanceBreakdownAndScore
         ).score
     }
+}
+
+interface ImportanceScalarRow {
+    id: number
+    entryType: unknown
+    significanceType: unknown
+    impactScore: unknown
+    trustScore: unknown
+    validationStatus: unknown
+    timestamp: unknown
 }
 
 /**
@@ -327,35 +320,19 @@ export function getImportanceScoresByIds(
     workspaceId?: string
 ): Map<number, ImportanceResult> {
     const result = new Map<number, ImportanceResult>()
-    if (entryIds.length === 0) return result
+    const safeIds = Array.from(new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0)))
+    if (safeIds.length === 0) return result
 
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
     const wsClause = scopeId !== '*' ? ' AND workspace_id = ?' : ''
     const wsParams = scopeId !== '*' ? [scopeId] : []
-    const scalarRows: {
-        id: number
-        significanceType: string | null
-        impactScore: number | null
-        trustScore: number | null
-        validationStatus: string | null
-        timestamp: string
-    }[] = []
+    const scalarRows: ImportanceScalarRow[] = []
 
-    for (const { placeholders, params } of bucketInParams(entryIds, SCOPED_IN_PARAM_BUCKETS)) {
+    for (const { placeholders, params } of bucketInParams(safeIds, SCOPED_IN_PARAM_BUCKETS)) {
         const rows = db
-            .prepare<
-                unknown[],
-                {
-                    id: number
-                    significanceType: string | null
-                    impactScore: number | null
-                    trustScore: number | null
-                    validationStatus: string | null
-                    timestamp: string
-                }
-            >(
-                `SELECT id, significance_type as significanceType, impact_score as impactScore, trust_score as trustScore, validation_status as validationStatus, timestamp
+            .prepare<unknown[], ImportanceScalarRow>(
+                `SELECT id, entry_type as entryType, significance_type as significanceType, impact_score as impactScore, trust_score as trustScore, validation_status as validationStatus, timestamp
                  FROM memory_journal
                  WHERE deleted_at IS NULL${wsClause} AND id IN (${placeholders})`
             )
@@ -371,13 +348,21 @@ export function getImportanceScoresByIds(
         scopeId !== '*' ? scopeId : undefined
     )
     const nowMs = Date.now()
-    const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3 }
     for (const row of scalarRows) {
         result.set(
             row.id,
             computeBreakdownScore(
-                row,
-                relData.get(row.id) ?? defaultStats,
+                {
+                    entryType: typeof row.entryType === 'string' ? row.entryType : null,
+                    significanceType:
+                        typeof row.significanceType === 'string' ? row.significanceType : null,
+                    impactScore: typeof row.impactScore === 'number' ? row.impactScore : null,
+                    trustScore: typeof row.trustScore === 'number' ? row.trustScore : null,
+                    validationStatus:
+                        typeof row.validationStatus === 'string' ? row.validationStatus : null,
+                    timestamp: typeof row.timestamp === 'string' ? row.timestamp : '',
+                },
+                relData.get(row.id) ?? DEFAULT_IMPORTANCE_STATS,
                 nowMs,
                 computeImportanceBreakdownAndScore
             )
@@ -400,7 +385,7 @@ export function getEntriesByIdsWithImportance(
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
     const validIds = Array.from(entriesMap.keys())
-    let concreteWs: string | undefined = scopeId !== '*' ? scopeId : undefined
+    let concreteWs = scopeId !== '*' ? scopeId : undefined
     if (workspaceId === undefined) {
         const firstEntry = entriesMap.values().next().value
         const firstWs = firstEntry?.workspaceId
@@ -417,10 +402,9 @@ export function getEntriesByIdsWithImportance(
     }
     const relData = loadImportanceStats(db, validIds, scopeId !== '*', concreteWs)
     const nowMs = Date.now()
-    const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3 }
 
     for (const [id, entry] of entriesMap.entries()) {
-        const stats = relData.get(id) ?? defaultStats
+        const stats = relData.get(id) ?? DEFAULT_IMPORTANCE_STATS
         result.set(id, {
             entry,
             importance: computeBreakdownScore(

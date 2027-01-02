@@ -28,7 +28,11 @@ describe('Pass 152 Pass 2 Code-Quality Remediation', () => {
     })
 
     it('P2-M1: repoMapAction honors --dump-config when --no-anchors is passed', async () => {
-        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((_chunk: unknown, encodingOrCb?: unknown, cb?: unknown) => {
+            const done = typeof encodingOrCb === 'function' ? encodingOrCb : typeof cb === 'function' ? cb : undefined
+            if (typeof done === 'function') (done as () => void)()
+            return true
+        }) as typeof process.stdout.write)
         const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
             throw new Error(`EXIT:${String(code ?? 0)}`)
         }) as never)
@@ -38,7 +42,10 @@ describe('Pass 152 Pass 2 Code-Quality Remediation', () => {
             repoMapAction({ anchors: false, dumpConfig: true } as never, fakeCmd)
         ).rejects.toThrow('EXIT:0')
         expect(exitSpy).toHaveBeenCalledWith(0)
-        expect(stdoutSpy).toHaveBeenCalledWith(expect.stringContaining('"dbPath"'))
+        expect(stdoutSpy).toHaveBeenCalledWith(
+            expect.stringContaining('"dbPath"'),
+            expect.any(Function)
+        )
     })
 
     it('P2-M2: repoMapAction rejects conflicting --default-project on a registered --repo', async () => {
@@ -55,21 +62,22 @@ describe('Pass 152 Pass 2 Code-Quality Remediation', () => {
             'utf8'
         )
         const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-            throw new Error(`EXIT:${String(code ?? 0)}`)
-        }) as never)
+        const prevExitCode = process.exitCode
+        process.exitCode = undefined
         const fakeCmd = { name: () => 'repo-map', optsWithGlobals: () => ({}) } as unknown as Parameters<typeof repoMapAction>[1]
 
-        await expect(
-            repoMapAction(
+        try {
+            await repoMapAction(
                 { repo: 'my-repo', defaultProject: 99, anchors: false, config: cfgPath } as never,
                 fakeCmd
             )
-        ).rejects.toThrow('EXIT:1')
-        expect(exitSpy).toHaveBeenCalledWith(1)
-        expect(stderrSpy).toHaveBeenCalledWith(
-            expect.stringContaining("Conflicting --default-project 99 for registered project 'my-repo'")
-        )
+            expect(process.exitCode).toBe(1)
+            expect(stderrSpy).toHaveBeenCalledWith(
+                expect.stringContaining("Conflicting --default-project 99 for registered project 'my-repo'")
+            )
+        } finally {
+            process.exitCode = prevExitCode
+        }
     })
 
     it('P2-M3: resolveTopLevelScopeAliases accepts numeric project and detects numeric/name conflicts', () => {
@@ -261,18 +269,48 @@ describe('Pass 152 Pass 2 Code-Quality Remediation', () => {
                         validationStatus: 'unknown' as unknown as 'none',
                         content: null as unknown as string,
                     },
+                    {
+                        id: 9,
+                        entryType: 'technical_note',
+                        tags: ['commit-narrative', 'docs'],
+                        trustScore: 0.25,
+                        impactScore: 0.1,
+                        validationStatus: 'none',
+                        content: 'Valid docs/config commit-narrative baseline',
+                    },
+                    {
+                        id: 10,
+                        entryType: 'technical_note',
+                        tags: ['commit-narrative'],
+                        trustScore: 0.5,
+                        impactScore: 0.3,
+                        validationStatus: 'none',
+                        content: 'Inflated commit-narrative with validationStatus none',
+                    },
+                    {
+                        id: 11,
+                        entryType: 'project_decision',
+                        tags: ['architecture'],
+                        trustScore: 0.25,
+                        impactScore: 0.5,
+                        validationStatus: 'none',
+                        content: 'Unverified non-commit decision at 0.25 baseline',
+                    },
                 ],
             }),
         }
         const out = buildUnverifiedSnippet(
             fakeDb as unknown as Parameters<typeof buildUnverifiedSnippet>[0],
-            10,
+            15,
             'ws',
             5
         )
         expect(out).not.toContain('Valid audit-driven trust entry')
         expect(out).not.toContain('Valid failed entry calibrated at 0.00')
+        expect(out).not.toContain('Valid docs/config commit-narrative baseline')
         expect(out).toContain('Unverified entry with validationStatus none')
+        expect(out).toContain('Inflated commit-narrative with validationStatus none')
+        expect(out).toContain('Unverified non-commit decision at 0.25 baseline')
         expect(out).toContain('Out-of-range low trust score below 0.25 baseline')
         expect(out).toContain('Contradictory failed validation with positive trust')
         expect(out).toContain('Negative failed trust anomaly')

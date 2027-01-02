@@ -1,11 +1,12 @@
 /**
- * Snippet builders for the optimize-journal prompt (database health stats, unverified entries).
+ * Snippet and section builders for the optimize-journal prompt (database health stats, unverified entries, workflow body, and standards/scripts).
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { logger } from '../../utils/logger.js'
-import { markUntrustedContentInline } from '../../utils/security-utils.js'
-import { isRecord } from '../../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
+import { escapeCell, sliceUntrustedInline } from '../resources/fencing-helpers.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
 
 const MAX_OPTIMIZER_LOOKBACK = 2000
 const MAX_OPTIMIZER_ENTRY_CHARS = 1200
@@ -14,7 +15,7 @@ const OPTIMIZER_SNIPPET_NEWLINE_RE = /[\r\n\u2028\u2029]+/g
 
 function readCountMap(raw: unknown): Record<string, number> | undefined {
     if (!isRecord(raw)) return undefined
-    const out: Record<string, number> = {}
+    const out = createNullProtoRecord<number>()
     for (const [k, v] of Object.entries(raw)) {
         if (typeof v === 'number') out[k] = v
     }
@@ -36,10 +37,6 @@ function formatRelationshipTypes(stats: Record<string, unknown>): string {
     return `\n  - Relationship Types: ${String(ref)} references | ${String(imp)} implements | ${String(evo)} evolves_from | ${String(res)} resolved | ${String(blk)} blocked_by | ${String(cau)} caused | ${String(cla)} clarifies | ${String(rsp)} response_to`
 }
 
-function escapeBreakdownCell(text: string): string {
-    return text.replace(/[\r\n\u2028\u2029]+/g, ' ').replaceAll('|', '\\|')
-}
-
 function formatProjectBreakdown(stats: Record<string, unknown>): string {
     const breakdown = stats['projectBreakdown']
     if (!Array.isArray(breakdown)) return ''
@@ -52,7 +49,7 @@ function formatProjectBreakdown(stats: Record<string, unknown>): string {
             typeof item['name'] === 'string' && item['name'] !== ''
                 ? item['name']
                 : `Project ${String(pNum)}`
-        text += `| ${markUntrustedContentInline(escapeBreakdownCell(rawName))} | ${String(pNum)} | ${String(count)} |\n`
+        text += `| ${escapeCell(sliceUntrustedInline(rawName, 120))} | ${String(pNum)} | ${String(count)} |\n`
     }
     return text
 }
@@ -63,7 +60,7 @@ function formatTopEntryTypes(stats: Record<string, unknown>): string {
     const types = Object.entries(entriesByType)
         .sort((a, b) => b[1] - a[1])
         .slice(0, 5)
-        .map(([k, v]) => `${markUntrustedContentInline(k.replace(/[\r\n\u2028\u2029]+/g, ' '))} (${String(v)})`)
+        .map(([k, v]) => `${sliceUntrustedInline(k, 80)} (${String(v)})`)
         .join(', ')
     return `\n- Top Entry Types: ${types}`
 }
@@ -119,9 +116,12 @@ export function buildStatsSnippet(
         const causalMetricsText = formatRelationshipTypes(stats)
         const entryTypesText = formatTopEntryTypes(stats)
 
-        const allTags =
-            typeof db.listTags === 'function' ? db.listTags(workspaceId, projectNumber) : []
-        const totalTags = allTags.length
+        const totalTags =
+            typeof db.countTags === 'function'
+                ? db.countTags(workspaceId, projectNumber)
+                : typeof db.listTags === 'function'
+                  ? db.listTags(workspaceId, projectNumber).length
+                  : 0
 
         statsSnippet = `**Global Database Health & Relationship Graph Metrics:**
 - Total Entries: ${String(totalEntries)}
@@ -137,12 +137,23 @@ export function buildStatsSnippet(
     return statsSnippet
 }
 
+// [INVARIANT] Docs/config commit-narrative entries intentionally record validationStatus: 'none'
+// at the 0.25 baseline; exempt only that exact baseline so inflated 'none' scores or unverified
+// non-commit entries still surface for verification.
 function isUnverifiedEntry(entry: unknown): entry is Record<string, unknown> {
     if (!isRecord(entry)) return false
     const status = entry['validationStatus']
     const trust = entry['trustScore']
-    if (status !== 'passed' && status !== 'failed') return true
     if (typeof trust !== 'number' || !Number.isFinite(trust)) return true
+    if (status === 'none') {
+        const tags = entry['tags']
+        const isCommitNarrative =
+            entry['entryType'] === 'technical_note' &&
+            Array.isArray(tags) &&
+            tags.includes('commit-narrative')
+        return !(isCommitNarrative && trust === 0.25)
+    }
+    if (status !== 'passed' && status !== 'failed') return true
     return status === 'failed' ? trust !== 0 : trust < 0.25 || trust > 1
 }
 
@@ -176,7 +187,7 @@ function formatUnverifiedEntryBlock(entry: Record<string, unknown>): string {
     return `ID: ${idText} | Type: ${safeType} | Tags: ${safeTags}\nTrust: ${trustText} | Impact: ${impactText} | Validation: ${valText}\nContent:\n${body}\n---`
 }
 
-/** Build the list of recent entries that are unverified or low-trust. */
+/** Build the list of recent entries that are unverified or have invalid/out-of-range trust scores. */
 export function buildUnverifiedSnippet(
     db: IDatabaseAdapter,
     lookback: number,
@@ -246,8 +257,8 @@ export function formatAutoPruneScopeArg(
                 : '{ workspace_id: "*" }'
         }
         return target.projectNumber !== undefined
-            ? `{ workspace_id: ${JSON.stringify(target.workspaceId)}, project_number: ${String(target.projectNumber)} }`
-            : `{ workspace_id: ${JSON.stringify(target.workspaceId)} }`
+            ? `{ workspace_id: ${JSON.stringify(fenceNonCanonicalRefOrKey(target.workspaceId))}, project_number: ${String(target.projectNumber)} }`
+            : `{ workspace_id: ${JSON.stringify(fenceNonCanonicalRefOrKey(target.workspaceId))} }`
     }
     const numMatch = /^#?([1-9]\d*)$/.exec(target.trim())
     if (numMatch?.[1] !== undefined) {
@@ -256,78 +267,11 @@ export function formatAutoPruneScopeArg(
             return `{ project_number: ${String(parsed)} }`
         }
     }
-    return `{ workspace_id: ${JSON.stringify(target)} }`
+    return `{ workspace_id: ${JSON.stringify(fenceNonCanonicalRefOrKey(target))} }`
 }
 
-export function buildOptimizeStandardsAndScripts(
-    targetProject: string | undefined,
-    scanLoopCondition: string,
-    mjProjectNumber: number | undefined
-): string {
-    const logProjectSpec =
-        mjProjectNumber !== undefined
-            ? `\`workspace_id: 'memory-journal-mcp'\`, \`project_number: ${String(mjProjectNumber)}\``
-            : "`workspace_id: 'memory-journal-mcp'` alongside `project_number` resolved dynamically from `memory://agent-context/memory-journal-mcp` or `mj.admin.listProjects()`"
-    return `## Standard of a Complete Entry (7 Core Quality Dimensions)
-An entry is considered incomplete and worthy of auditing/enrichment if it lacks any of the following:
-1. **Workspace & Project Binding (TOP PRIORITY #1)**: Explicit \`workspace_id\` and \`project_number\` matching a registered workspace (MUST NOT be \`default\` or \`0\`).
-2. **Significance Classification**: \`significance_type\` (e.g., \`architecture\`, \`decision\`, \`milestone\`, \`breakthrough\`, \`lesson_learned\`, \`blocker_resolved\`, \`release\`, \`security\`) and non-zero \`importance\` score (0.0 to 1.0).
-3. **Trust & Validation**: \`trust_score\` (0.0 to 1.0) and non-\`none\` \`validation_status\` (\`passed\` or \`failed\`).
-4. **Impact Assessment**: \`impact_score\` (0.0 to 1.0) reflecting downstream code or architecture impact.
-5. **Relationships & Graph Anchors**: Inter-entry graph links (\`evolves_from\`, \`references\`, \`implements\`, \`resolved\`, \`blocked_by\`, \`caused\`, \`clarifies\`, \`response_to\`).
-6. **Domain & Activity Tags**: Specific, searchable tags categorizing tech stack, subsystem, and activity type.
-7. **Context & Git Lineage**: \`autoContext\` commit hashes, branch info, author context, or issue/PR links.
-
----
-
-## Safety Rules (MANDATORY)
-1. **ZERO TOLERANCE FOR UNASSIGNED / DEFAULT ENTRIES (TOP PRIORITY #1)**: There MUST be no unassigned entries or entries assigned to 'default'. If any exist, migrate them to their proper project immediately. The agent MUST investigate why they ended up unassigned/in 'default' and include a root cause analysis and fix plan in the report.
-2. **NEVER** use \`permanent: true\` unless explicitly asked to "hard delete".
-3. **ALWAYS** call \`backup_journal\` (and \`cleanup_backups\` with \`keep_count: 15\`) before any batch mutation/delete. Abort if backup fails.
-4. **NEVER** delete entries with \`significance_type\` set.
-5. Max batch size: 30 entries per \`mj_execute_code\` call so synchronous \`sqlite-vec\` (\`vec0\`) vector re-indexing stays well within the 30s worker timeout.
-6. **Log operations**: Create a journal entry with \`entry_type: 'maintenance'\`, ${logProjectSpec}, and tags \`['cms', 'cms-02-nrem-consolidation', 'database-optimizer', 'maintenance']\`.
-7. **Execution Scope**: Systematically process entries across registered projects in \`PROJECT_REGISTRY\` (or restricted to \`${targetProject !== undefined && targetProject !== '' ? targetProject : 'all'}\` if specified).
-
----
-
-## Code Mode Inspection & Graph Dump Scripts
-Do NOT use \`search_entries\` to dump the database. Use these pre-optimized Code Mode scripts in \`mj_execute_code\` for fast, sandboxed execution:
-
-### 1. Scan for Unassigned / Default Workspace Entries (Automated Option A)
-> Pass \`readonly: true\` on the outer \`mj_execute_code\` call for wildcard (\`workspace_id: '*'\`) read scans. Keep \`limit <= 500\` on \`getRecentEntries\`, keep \`max_content_chars >= 50\` / \`max_content_bytes >= 50\` when passing \`compact: true\`, and paginate \`getRecentEntries\` / \`searchByDateRange\` with \`cursor: res.next_cursor\` (never \`offset\`).
-\`\`\`javascript
-const { projects = {} } = await mj.admin.listProjects({});
-const unassigned = [];
-let cursor = undefined;
-let processed = 0;
-
-${scanLoopCondition} {
-  const res = await mj.core.getRecentEntries({ limit: 500, cursor, workspace_id: '*', include_archived: true, compact: true, max_content_chars: 120 });
-  if (!res.entries || res.entries.length === 0) break;
-  
-  for (const entry of res.entries) {
-    const expectedProj = projects[entry.workspaceId]?.project_number;
-    if (!entry.projectNumber || entry.projectNumber <= 0 || entry.workspaceId === 'default' || !entry.projectName || (expectedProj !== undefined && entry.projectNumber !== expectedProj)) {
-      unassigned.push({ id: entry.id, type: entry.entryType, workspace: entry.workspaceId, project: entry.projectNumber, expectedProject: expectedProj ?? null, snippet: entry.content ? entry.content.slice(0, 100) : '' });
-    }
-  }
-  
-  processed += res.entries.length;
-  if (!res.hasMore) break;
-  cursor = res.next_cursor;
-}
-return { processed, unassignedCount: unassigned.length, unassigned };
-\`\`\`
-
-### 2. Inspect Full Relationship Graph Structure for a Project Domain
-(Prefer reading \`memory://graph/{repo}\` first for the compact Markdown recent neighborhood and \`getStatistics({ project_breakdown: true, workspace_id: '*' }).relationshipComplexity.density\` for global linked ratio; \`visualizeRelationships\` walks the top \`limit\` entries — pass \`format: 'edges'\` | \`'mermaid'\` | \`'both'\`, never \`'json'\`.)
-\`\`\`javascript
-const graph = await mj.relationships.visualizeRelationships({
-  workspace_id: '*',
-  format: 'edges',
-  limit: 100,
-});
-return graph;
-\`\`\``
-}
+export {
+    type OptimizeWorkflowBodyInput,
+    buildOptimizeWorkflowBody,
+    buildOptimizeStandardsAndScripts,
+} from './optimizer-workflow-sections.js'

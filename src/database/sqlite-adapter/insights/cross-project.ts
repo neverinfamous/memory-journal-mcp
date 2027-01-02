@@ -1,3 +1,7 @@
+import type {
+    CrossProjectInsightsOptions,
+    CrossProjectInsightsResult,
+} from '../../core/vector-and-admin-interfaces.js'
 import type { NativeConnectionManager } from '../native-connection.js'
 import {
     effectiveWorkspace,
@@ -5,21 +9,17 @@ import {
     normalizeDateRangeEnd,
 } from '../../workspace-scope.js'
 import { bucketInParams } from '../row-helpers.js'
+import {
+    queryCrossWorkspaceBridges,
+    queryCrossSessionBridges,
+    querySharedCrossProjectTags,
+} from './cross-project-bridges.js'
 
 export { visualizeRelationships, getRecentGraphRelationships } from './cross-project-graph.js'
 
 const TOP_TAG_BUCKETS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 450] as const
 
-interface InsightsOptions {
-    startDate?: string
-    endDate?: string
-    minEntries: number
-    inactiveThresholdDays: number
-    workspaceId?: string
-    projectNumber?: number
-}
-
-function buildInsightsFilterState(options: InsightsOptions): {
+function buildInsightsFilterState(options: CrossProjectInsightsOptions): {
     where: string
     sqlParams: unknown[]
     scopeId: string
@@ -63,11 +63,22 @@ function buildInsightsFilterState(options: InsightsOptions): {
 
 export function getCrossProjectInsights(
     connection: NativeConnectionManager,
-    options: InsightsOptions
-): {
-    projects: Record<string, unknown>[]
-    inactiveProjects: { project_number: number; last_entry_date: string }[]
-} {
+    options: CrossProjectInsightsOptions
+): CrossProjectInsightsResult {
+    if (
+        !Number.isFinite(options.inactiveThresholdDays) ||
+        options.inactiveThresholdDays < 0 ||
+        options.inactiveThresholdDays > 36_500
+    ) {
+        throw new RangeError(
+            `inactiveThresholdDays must be a finite number between 0 and 36500 (received ${String(options.inactiveThresholdDays)})`
+        )
+    }
+    if (!Number.isSafeInteger(options.minEntries) || options.minEntries < 0) {
+        throw new RangeError(
+            `minEntries must be a non-negative safe integer (received ${String(options.minEntries)})`
+        )
+    }
     if (
         options.projectNumber !== undefined &&
         (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0)
@@ -105,13 +116,35 @@ export function getCrossProjectInsights(
                   wsParams
               )
 
-    return { projects, inactiveProjects }
+    const includeSignals =
+        options.includeCrossWorkspaceSignals === true &&
+        scopeId === '*' &&
+        options.projectNumber === undefined
+    if (!includeSignals) {
+        return { projects, inactiveProjects }
+    }
+
+    const bounds = { startBound, endBound }
+    return {
+        projects,
+        inactiveProjects,
+        crossProjectBridges: queryCrossWorkspaceBridges(db, bounds),
+        crossSessionBridges: queryCrossSessionBridges(db, bounds),
+        sharedTags: querySharedCrossProjectTags(db, bounds),
+    }
 }
 
 function deriveInactiveProjectsFromSummary(
     projects: Record<string, unknown>[],
     inactiveThresholdDays: number
 ): { project_number: number; last_entry_date: string }[] {
+    if (
+        !Number.isFinite(inactiveThresholdDays) ||
+        inactiveThresholdDays < 0 ||
+        inactiveThresholdDays > 36_500
+    ) {
+        throw new RangeError('inactiveThresholdDays must be a finite number between 0 and 36500')
+    }
     const cutoffDate = new Date(Date.now() - inactiveThresholdDays * 86_400_000)
         .toISOString()
         .slice(0, 10)
@@ -123,6 +156,11 @@ function deriveInactiveProjectsFromSummary(
             inactive.push({ project_number: pn, last_entry_date: lastEntry })
         }
     }
+    inactive.sort((a, b) => {
+        if (a.last_entry_date < b.last_entry_date) return -1
+        if (a.last_entry_date > b.last_entry_date) return 1
+        return a.project_number - b.project_number
+    })
     return inactive
 }
 
@@ -165,13 +203,21 @@ function attachTopTags(
         const tagRows = nativeDb
             .prepare<unknown[], { project_number: number; name: string; count: number }>(
                 `
-            SELECT mj.project_number as project_number, t.name as name, COUNT(*) as count
-            FROM memory_journal mj
-            JOIN entry_tags et ON mj.id = et.entry_id
-            JOIN tags t ON et.tag_id = t.id
-            WHERE mj.deleted_at IS NULL AND mj.project_number IN (${placeholders})${mjWsFilter}${dateFilter}
-            GROUP BY mj.project_number, t.name
-            ORDER BY count DESC, t.name ASC
+            SELECT project_number, name, count
+            FROM (
+                SELECT
+                    mj.project_number AS project_number,
+                    t.name AS name,
+                    COUNT(*) AS count,
+                    ROW_NUMBER() OVER (PARTITION BY mj.project_number ORDER BY COUNT(*) DESC, t.name ASC) AS rn
+                FROM memory_journal mj
+                JOIN entry_tags et ON mj.id = et.entry_id
+                JOIN tags t ON et.tag_id = t.id
+                WHERE mj.deleted_at IS NULL AND mj.project_number IN (${placeholders})${mjWsFilter}${dateFilter}
+                GROUP BY mj.project_number, t.name
+            )
+            WHERE rn <= 5
+            ORDER BY project_number ASC, count DESC, name ASC
             `
             )
             .all(...params, ...wsOnly, ...dateParams)
@@ -181,9 +227,7 @@ function attachTopTags(
                 list = []
                 tagMap.set(row.project_number, list)
             }
-            if (list.length < 5) {
-                list.push({ name: row.name, count: row.count })
-            }
+            list.push({ name: row.name, count: row.count })
         }
     }
 
@@ -200,8 +244,11 @@ function queryInactiveProjects(
     wsFilter: string,
     wsParams: unknown[]
 ): { project_number: number; last_entry_date: string }[] {
+    const safeDays = Number.isFinite(inactiveThresholdDays)
+        ? Math.min(Math.max(0, inactiveThresholdDays), 36_500)
+        : 0
     const msPerDay = 86_400_000
-    const cutoffDate = new Date(Date.now() - inactiveThresholdDays * msPerDay)
+    const cutoffDate = new Date(Date.now() - safeDays * msPerDay)
         .toISOString()
         .split('T')[0]
 

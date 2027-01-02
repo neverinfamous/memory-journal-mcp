@@ -4,6 +4,19 @@
 
 import { methodTokens } from '../../../../codemode/method-tokens.js'
 
+export const ALIASED_EXECUTE_CODE_TOOL_NAMES: readonly string[] = [
+    'mysql_execute_code',
+    'mysqlExecuteCode',
+    'execute_code',
+    'executeCode',
+    'mjExecuteCode',
+    'mj_eval',
+    'eval_code',
+    'run_code',
+    'exec_code',
+    'code_execute',
+]
+
 export const DUMMY_DOTTED_TOOL_NAMES = [
     'mj.core.createEntry',
     'mj.core.create_entry',
@@ -332,6 +345,7 @@ const LIST_PROJECTS_ALIASES = new Set([
     'projects_all',
 ])
 
+// [BOUNDARY] Key precedence order is shared with extractUriFromArgs (mcp-fallbacks.ts) and extractPrimaryResourceFallbackUri (audit-filter-helpers.ts) for OAuth/scope parity.
 export const DUMMY_URI_CANDIDATE_KEYS = [
     'uri', 'Uri', '_uri', 'resourceUri', 'resource_uri', 'resource', 'Resource',
     'url', 'Url', 'path', 'Path', 'name', 'Name',

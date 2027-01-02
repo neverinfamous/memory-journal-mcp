@@ -131,6 +131,7 @@ function getPrototypeProp(target: object | null): object | null {
     return isObjectOrFunction(proto) ? proto : null
 }
 
+// [INTENT] Intentionally triggers runtime errors to harvest non-global internal NodeError subclass prototypes for freezing prior to untrusted VM execution.
 function collectOuterNodeErrorPrototypes(): object[] {
     const out: object[] = []
     const triggers: (() => unknown)[] = [
@@ -147,7 +148,7 @@ function collectOuterNodeErrorPrototypes(): object[] {
             trigger()
         } catch (err: unknown) {
             if (typeof err === 'object' && err !== null) {
-                let cur: object | null = Reflect.getPrototypeOf(err)
+                let cur = Reflect.getPrototypeOf(err)
                 while (cur !== null && cur !== Error.prototype && cur !== Object.prototype) {
                     out.push(cur)
                     cur = Reflect.getPrototypeOf(cur)
@@ -289,6 +290,7 @@ function collectGeneratorAndIteratorPrototypes(): (object | null)[] {
  *
  * Returns the labels of hardening steps that failed (empty when all succeeded).
  * A single warning is written to stderr because the worker has no logger.
+ * [AGENT-HINT] Keep OUTER_BUILTIN_CTORS / OPTIONAL_RUNTIME_GLOBALS in lockstep with inner FREEZE_INNER_CONTEXT_SCRIPT.
  */
 export function hardenOuterFunctionPrototypes(): string[] {
     const failures: string[] = []
@@ -371,7 +373,7 @@ const FREEZE_INNER_CONTEXT_SCRIPT = new vm.Script(`"use strict";
             SegmentIterProto = Object.getPrototypeOf(segs[Symbol.iterator]());
         } catch(e) {}
     }
-    for (const proto of [Function.prototype, AsyncFnProto, GenFnProto, AsyncGenFnProto, GenProto, AsyncGenProto]) {
+    for (const proto of [Object.prototype, Function.prototype, AsyncFnProto, GenFnProto, AsyncGenFnProto, GenProto, AsyncGenProto]) {
         if (proto) {
             try {
                 Object.defineProperty(proto, "constructor", {

@@ -1,9 +1,3 @@
-/**
- * Canonical server environment keys
- *
- * [INTENT] Re-exported from `server-options-groups.ts` so existing imports keep working.
- */
-
 /** Canonical environment variable keys read across CLI server/admin option builders. */
 export const CANONICAL_SERVER_ENV_KEYS = [
     'MEMORY_JOURNAL_CONFIG',
@@ -13,6 +7,7 @@ export const CANONICAL_SERVER_ENV_KEYS = [
     'TEST_TEAM_DB_PATH',
     'DEFAULT_WORKSPACE_ID',
     'DEFAULT_PROJECT_NUMBER',
+    'DEFAULT_ORG',
     'PROJECT_REGISTRY',
     'GITHUB_TOKEN',
     'LOG_LEVEL',

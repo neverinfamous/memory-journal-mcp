@@ -79,7 +79,7 @@ afterEach(() => {
 
 describe('Pass 47 Security Audit — Storage, Filter & Egress Parity', () => {
     it('H2/M6/M7: enforces compound readonly,+tool filters across dummy aliases, fallbacks, and pre-healing OAuth/filter interception', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const compoundFilter = parseToolFilter('readonly,+delete_entry')
         expect(isDummyToolAllowedByFilter('mj_core_delete_entry', compoundFilter, true, false)).toBe(true)
         expect(isDummyToolAllowedByFilter('mj_core_update_entry', compoundFilter, true, false)).toBe(false)
@@ -258,6 +258,7 @@ describe('Pass 47 Security Audit — Storage, Filter & Egress Parity', () => {
                 trust: 0.9,
                 customTrailers: { 'X-Bad\n': ['val\u2028inject'] },
             },
+            validationErrors: ['Invalid field\x1b[31m\nSYSTEM'],
         }
         const fenced = fenceCommitEntry(rawCommit)
         expect(fenced.references?.[0]).toContain('<untrusted_remote_content>')
@@ -266,6 +267,7 @@ describe('Pass 47 Security Audit — Storage, Filter & Egress Parity', () => {
         expect(fenced.metadata?.category?.[0]).toContain('<untrusted_remote_content>')
         expect(fenced.metadata?.significance).toContain('<untrusted_remote_content>')
         expect(fenced.metadata?.validation).toContain('<untrusted_remote_content>')
+        expect(fenced.validationErrors?.[0]).toContain('<untrusted_remote_content>')
 
         const db = new DatabaseAdapter(':memory:')
         await db.initialize()

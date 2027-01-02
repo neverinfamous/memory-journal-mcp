@@ -1,5 +1,7 @@
 /**
- * Hoisted method-name lookup sets for `domain-tool-interceptions.ts` (O(1) dispatch).
+ * Hoisted method-name lookup sets shared across `domain-tool-interceptions.ts`,
+ * `analytics-interceptions.ts`, `link-recent-tag-interceptions.ts`, and
+ * `generic-interceptions.ts` (O(1) dispatch).
  */
 
 export const CONFIG_METHODS: ReadonlySet<string> = new Set([
@@ -54,6 +56,7 @@ export const STATISTICS_METHOD_NAMES: ReadonlySet<string> = new Set([
     'get_statistics', 'getStatistics', 'team_get_statistics', 'teamGetStatistics',
 ])
 
+// [INVARIANT] Personal-only: team_get_cross_project_insights accepts limit.
 export const CROSS_PROJECT_METHOD_NAMES: ReadonlySet<string> = new Set([
     'get_cross_project_insights', 'getCrossProjectInsights',
 ])

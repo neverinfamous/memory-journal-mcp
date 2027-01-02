@@ -32,6 +32,10 @@ export type {
     Embedding,
     ImportanceBreakdown,
     ImportanceResult,
+    EntryFeedbackDetail,
+    FeedbackSummary,
+    RecordEntryFeedbackInput,
+    RecordEntryFeedbackResult,
     EntryRevision,
     Anchor,
     AnchorStatus,
@@ -90,7 +94,7 @@ export interface ToolAnnotations {
  */
 export interface ResourceAnnotations {
     /** Intended audience: 'user' or 'assistant' */
-    audience?: ('user' | 'assistant')[]
+    audience?: readonly ('user' | 'assistant')[]
 
     /** Importance level from 0.0 (optional) to 1.0 (required) */
     priority?: number
@@ -158,7 +162,9 @@ export interface ToolDefinition {
 
 /**
  * Shape returned by `getTools()` for MCP SDK registration.
- * Derived from `ToolDefinition` but excludes internal fields (group, handler).
+ * Derived from `ToolDefinition` but excludes internal fields (`handler`, `capabilities`) from the TypeScript shape
+ * (note: `mapToolToRegistration()` still attaches `group` at runtime via `Object.assign` for help-catalog loading),
+ * makes `title` optional, and adds optional `icons`.
  */
 export interface ToolRegistration {
     name: string
@@ -190,7 +196,9 @@ export interface ToolHandlerConfig {
     defaultProjectNumber?: number | undefined
     /** Default workspace ID for isolating journal entries */
     defaultWorkspaceId?: string | undefined
-    /** Project registry mapping dynamic repo IDs to local paths and kanban boards */
+    /** Default GitHub owner/organization for slug scope matching */
+    defaultOrg?: string | undefined
+    /** Project registry mapping dynamic repo IDs to local paths, optional project numbers, and audit profiles/matchers */
     projectRegistry?: Record<string, ProjectRegistryEntry> | undefined
     /** Additional team database mappings (label -> path) for cross-team discovery */
     additionalTeamDbs?: Record<string, string> | undefined
@@ -198,16 +206,16 @@ export interface ToolHandlerConfig {
     /** Allowlisted roots for file IO */
     allowedIoRoots?: string[] | undefined
     /**
-     * Central dispatch function for Code Mode.
-     * Routes sandbox tool calls through callTool() so OAuth scope checks,
-     * maintenance-mode guards, and audit interception apply to inner calls.
-     * When absent, Code Mode falls back to calling raw tool handlers directly.
+     * Legacy/unused dispatch hook retained for compatibility.
+     * Code Mode unconditionally routes inner tool calls through `createContextualSecureDispatcher`
+     * (`src/handlers/tools/codemode/secure-dispatcher.ts`).
      */
     dispatch?: ((name: string, args: Record<string, unknown>) => Promise<unknown>) | undefined
     /**
      * Active tool filter for Code Mode universe scoping.
-     * When set, Code Mode only exposes tools that are in filterConfig.enabledTools,
-     * ensuring operators' --tool-filter restrictions are enforced inside the sandbox.
+     * When set (unless `codemodeInternalFullAccess === true`), Code Mode only exposes tools in
+     * `filterConfig.enabledTools`; `update_configuration` and `isToolVisibleForFilter` readonly
+     * rules also restrict exposed tools.
      */
     filterConfig?: ToolFilterConfig | null | undefined
     /** Server auth configuration passed down for strict security gates */
@@ -296,7 +304,7 @@ export interface ResourceDefinition {
         requiresAuditScope?: boolean
     }
 
-    /** Resource handler - NOTE: db is passed at runtime, not in the definition */
+    /** Public stub handler signature; runtime handlers receive `ResourceContext` via `InternalResourceDef`. */
     handler: (uri: string) => Promise<unknown>
 }
 

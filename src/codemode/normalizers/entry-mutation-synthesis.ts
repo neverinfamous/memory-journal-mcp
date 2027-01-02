@@ -60,24 +60,32 @@ function applyStructuredSynthesisFields(obj: Record<string, unknown>, isUpdate: 
     const contentParts: string[] = []
 
     const consumeGroup = (keys: string[], format: (val: unknown) => string): void => {
-        let found: unknown
+        const seenValues = new Set<string>()
         for (const k of keys) {
-            if (found === undefined && obj[k] !== undefined) found = obj[k]
+            const val = obj[k]
             Reflect.deleteProperty(obj, k)
-        }
-        if (found !== undefined) {
-            const s = format(found)
-            if (s !== '') contentParts.push(s)
+            if (val !== undefined) {
+                const s = format(val)
+                if (s !== '' && !seenValues.has(s)) {
+                    seenValues.add(s)
+                    contentParts.push(s)
+                }
+            }
         }
     }
 
     if (isUpdate) {
-        if (obj['title'] === undefined) {
-            const altTitle = obj['heading'] ?? obj['subject']
-            if (altTitle !== undefined) obj['title'] = altTitle
+        // [INVARIANT] Promote `heading`/`subject` to `title` only when unset or equal (preserving conflicts) and return early if `content` is undefined so partial updates never synthesize content.
+        for (const aliasKey of ['heading', 'subject'] as const) {
+            const aliasVal = obj[aliasKey]
+            if (aliasVal === undefined) continue
+            if (obj['title'] === undefined) {
+                obj['title'] = aliasVal
+                Reflect.deleteProperty(obj, aliasKey)
+            } else if (obj['title'] === aliasVal) {
+                Reflect.deleteProperty(obj, aliasKey)
+            }
         }
-        Reflect.deleteProperty(obj, 'heading')
-        Reflect.deleteProperty(obj, 'subject')
         if (obj['content'] === undefined) {
             return
         }
@@ -139,7 +147,7 @@ export function synthesizeEntryMutationFields(obj: Record<string, unknown>, isUp
     }
 
     if (typeof obj['content'] === 'string' && obj['content'].includes('\\')) {
-        // Agents frequently double-escape quotes (\" / \') in entry content; heal them.
+        // Heal over-escaped quotes (one or more backslashes before ' or ") in agent-authored entry content.
         obj['content'] = obj['content'].replace(/\\+'/g, "'").replace(/\\+"/g, '"')
     }
 }

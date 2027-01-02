@@ -2,12 +2,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isCommitUseSourceEnabled } from '../commit-script-resolver.js';
 import { AUTONOMOUS_HEALING_MSG, findEcosystemScript, resolveFreshCompiledCommitBundle, safeLstatSync } from '../utils.js';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
-import { tryRealpath } from './git-add-broad-scan.js';
+import { resolveCaseAwareEnvValue, tryRealpath } from './git-add-broad-scan.js';
 import { parseGitCommitArgs, readCommitMessage } from './git-commit-args.js';
 import type { ExecutionContext } from './types.js';
+import { exitBlockedInterceptor } from './utils.js';
+import { ANSI_RESET, ANSI_WARN, logWarn, sanitizeBannerToken } from '../ansi.js';
 
 export { readCommitMessage };
 
@@ -43,7 +46,7 @@ const SIBLING_COMMIT_ROOTS: readonly string[] = path.basename(COMMIT_DIR) === 'd
       path.resolve(COMMIT_DIR, '../../..'),
       path.resolve(COMMIT_DIR, '../..'),
     ];
-let cachedFallbackCommitScript: { value: string | null; expiresAt: number } | undefined;
+let cachedFallbackCommitScript: { useSource: boolean; value: string | null; expiresAt: number } | undefined;
 const COMMIT_SCRIPT_CACHE = new Map<string, { value: string | null; expiresAt: number }>();
 const COMMIT_SCRIPT_TTL_MS = 2000;
 const COMMIT_SCRIPT_CACHE_MAX = 64;
@@ -72,7 +75,21 @@ function normalizeHostSearchDir(dir: string): string {
 }
 
 function scanSiblingCommitScripts(): string | null {
+  const useSource = isCommitUseSourceEnabled();
   for (const parentRoot of SIBLING_COMMIT_ROOTS) {
+    const commitRoot = path.join(parentRoot, 'commit');
+    if (isNonSymlinkDir(commitRoot)) {
+      const distDir = path.join(commitRoot, 'dist');
+      const binDir = path.join(commitRoot, 'bin');
+      const distCommit = path.join(distDir, 'commit.js');
+      const binCommit = path.join(binDir, 'commit.ts');
+      const ordered = useSource
+        ? [{ dir: binDir, file: binCommit }, { dir: distDir, file: distCommit }]
+        : [{ dir: distDir, file: distCommit }, { dir: binDir, file: binCommit }];
+      for (const cand of ordered) {
+        if (isNonSymlinkDir(cand.dir) && isRegularNonSymlinkFile(cand.file)) return cand.file;
+      }
+    }
     try {
       for (const entry of fs.readdirSync(parentRoot, { withFileTypes: true })) {
         if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
@@ -84,7 +101,7 @@ function scanSiblingCommitScripts(): string | null {
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
       if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-        console.error(`⚠️ Git commit sibling search warning (${parentRoot}): ${err instanceof Error ? err.message : String(err)}`);
+        console.error(`⚠️ Git commit sibling search warning (${sanitizeBannerToken(parentRoot)}): ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
       }
     }
   }
@@ -93,8 +110,9 @@ function scanSiblingCommitScripts(): string | null {
 
 function resolveFallbackCommitScript(): string | null {
   const bypass = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
+  const useSource = isCommitUseSourceEnabled();
   const now = Date.now();
-  if (!bypass && cachedFallbackCommitScript !== undefined && now < cachedFallbackCommitScript.expiresAt) {
+  if (!bypass && cachedFallbackCommitScript !== undefined && cachedFallbackCommitScript.useSource === useSource && now < cachedFallbackCommitScript.expiresAt) {
     return cachedFallbackCommitScript.value;
   }
   let resolvedFallback: string | null = null;
@@ -102,10 +120,16 @@ function resolveFallbackCommitScript(): string | null {
     if (isRegularNonSymlinkFile(candidate)) { resolvedFallback = candidate; break; }
   }
   resolvedFallback ??= scanSiblingCommitScripts();
-  if (!bypass) cachedFallbackCommitScript = { value: resolvedFallback, expiresAt: now + 2000 };
+  if (!bypass) cachedFallbackCommitScript = { useSource, value: resolvedFallback, expiresAt: now + 2000 };
   return resolvedFallback;
 }
 
+function isWslInternalOnWin32(dir: string): boolean {
+  return process.platform === 'win32'
+    && ((dir.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(dir)) || dir === '~' || dir.startsWith('~/'));
+}
+
+// [BOUNDARY]: Local, env, bundled, and sibling commit.ts/commit.js candidates must pass non-symlink lstat checks before spawning with bypassInterceptors=true.
 function resolveCommitScriptUncached(targetCwd: string, rawCwd: string, spawnCwd: string, extraSearchDir?: string): string | null {
   const hostTarget = normalizeHostSearchDir(targetCwd);
   const hostRaw = normalizeHostSearchDir(rawCwd);
@@ -116,7 +140,7 @@ function resolveCommitScriptUncached(targetCwd: string, rawCwd: string, spawnCwd
   const localAgentPath = path.join(localAgentsScriptsDir, 'commit.ts');
   const localScriptsDir = path.join(hostTarget, 'scripts');
   const localScriptsPath = path.join(localScriptsDir, 'commit.ts');
-  const hostTargetSafe = !hasUnsafeWin32PathSyntax(hostTarget);
+  const hostTargetSafe = !isWslInternalOnWin32(hostTarget) && !hasUnsafeWin32PathSyntax(hostTarget);
   const sameAsSpawnCwd = isSameResolvedPath(hostTarget, hostSpawn);
   const hostHasAgents = hostTargetSafe && isNonSymlinkDir(localAgentsDir);
   if (hostHasAgents && isNonSymlinkDir(localAgentsScriptsDir) && isRegularNonSymlinkFile(localAgentPath)) {
@@ -129,7 +153,7 @@ function resolveCommitScriptUncached(targetCwd: string, rawCwd: string, spawnCwd
   const seenDirs = new Set<string>();
   const rawSearchDirs = hostExtra !== undefined ? [hostTarget, hostRaw, hostSpawn, hostExtra] : [hostTarget, hostRaw, hostSpawn];
   for (const dir of rawSearchDirs) {
-    if (dir.length === 0 || dir.includes('\0') || hasUnsafeWin32PathSyntax(dir)) continue;
+    if (dir.length === 0 || dir.includes('\0') || isWslInternalOnWin32(dir) || hasUnsafeWin32PathSyntax(dir)) continue;
     const norm = path.resolve(dir);
     const key = process.platform === 'win32' ? norm.toLowerCase() : norm;
     if (!seenDirs.has(key)) {
@@ -163,7 +187,8 @@ function resolveCommitScript(targetCwd: string, rawCwd: string, spawnCwd: string
   const bypass = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
   if (bypass) return resolveCommitScriptUncached(targetCwd, rawCwd, spawnCwd, extraSearchDir);
   const envCommit = process.env['AGENT_EXEC_COMMIT_SCRIPT']?.trim() ?? '';
-  const key = `${targetCwd}\0${rawCwd}\0${spawnCwd}\0${extraSearchDir ?? ''}\0${envCommit}`;
+  const useSource = isCommitUseSourceEnabled();
+  const key = `${targetCwd}\0${rawCwd}\0${spawnCwd}\0${extraSearchDir ?? ''}\0${envCommit}\0${useSource ? '1' : '0'}`;
   const cacheKey = process.platform === 'win32' ? key.toLowerCase() : key;
   const now = Date.now();
   const cached = COMMIT_SCRIPT_CACHE.get(cacheKey);
@@ -184,7 +209,11 @@ function resolvePrefixPath(baseDir: string, rawVal: string, isWsl2: boolean): st
     if (path.win32.isAbsolute(rawVal)) return path.posix.resolve(convertToWslPath(rawVal));
     if (rawVal.startsWith('/')) return path.posix.resolve(rawVal);
     const posixVal = rawVal.replace(/\\/g, '/');
-    if (baseDir === '~' || baseDir.startsWith('~/')) return path.posix.join(baseDir, posixVal);
+    if (baseDir === '~' || baseDir.startsWith('~/')) {
+      const joined = path.posix.join(baseDir, posixVal);
+      if (joined === '~' || joined.startsWith('~/')) return joined;
+      return joined === '.' ? '~/..' : `~/../${joined}`;
+    }
     if (baseDir.startsWith('/')) return path.posix.resolve(baseDir, posixVal);
     const posixBase = path.win32.isAbsolute(baseDir) ? convertToWslPath(baseDir) : convertToWslPath(path.resolve(baseDir));
     return path.posix.resolve(posixBase, posixVal);
@@ -226,8 +255,13 @@ function isPathInsideDir(childDir: string, parentDir: string, isWsl2: boolean): 
 }
 
 export function resolveCommitRunnerBasename(entryScript: string, target: string | undefined): string {
-  if (entryScript.endsWith('.js')) {
+  const norm = entryScript.replace(/\\/g, '/').toLowerCase();
+  if (norm.endsWith('/dist/vendor/commit/commit.js')) {
     return process.platform === 'win32' && target !== 'wsl2' ? 'node.exe' : 'node';
+  }
+  // [INTENT]: Standalone `commit/dist/commit.js` runs under Node on host targets to use its in-process SQLite bridge.
+  if (norm.endsWith('/dist/commit.js') && target !== 'wsl2') {
+    return process.platform === 'win32' ? 'node.exe' : 'node';
   }
   return 'bun';
 }
@@ -240,7 +274,7 @@ function applyCommitWrapper(
   explicitCwd: string | undefined,
   pathspecs: readonly string[],
   spawnCwd: string,
-  ignoredFlags: { hasAll: boolean; hasMessageFile: boolean },
+  ignoredFlags: { hasAll: boolean; hasMessageFile: boolean; droppedFlags: readonly string[] },
 ): void {
   const compiledCommit = ctx.payload.target !== 'wsl2' ? resolveFreshCompiledCommitBundle(script, targetCwd) : null;
   const rawEntryScript = compiledCommit ?? script;
@@ -271,16 +305,24 @@ function applyCommitWrapper(
     ctx.payload.command = ctx.cmdBasename;
     ctx.payload.args = ctx.args;
   }
-  console.error(`\n   💡 AGENT HINT: 'git commit' is intercepted for safety.`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit' is intercepted for safety.${ANSI_RESET}`);
   if (ignoredFlags.hasAll) {
-    console.error(`   ⚠️ AUTONOMOUS HEALING: '-a/--all' is not forwarded by commit.ts; pass explicit '--add <path>' flags if modified files need staging.`);
+    console.error(`${ANSI_WARN}   ⚠️ AUTONOMOUS HEALING: '-a/--all' is not forwarded by commit.ts; pass explicit '--add <path>' flags if modified files need staging.${ANSI_RESET}`);
   }
   if (ignoredFlags.hasMessageFile) {
-    console.error(`   ⚠️ AUTONOMOUS HEALING: '-F/--file' is not forwarded when rewriting with '-m'; pass '--history-file <path>' or inline '--msg' directly to commit.ts.`);
+    console.error(`${ANSI_WARN}   ⚠️ AUTONOMOUS HEALING: '-F/--file' is not forwarded when rewriting with '-m'; pass '--history-file <path>' or inline '--msg' directly to commit.ts.${ANSI_RESET}`);
   }
-  console.error(`   🛠️ AUTONOMOUS HEALING: Transparently rewriting to '${script}' with default scores... (Frictionless Recovery)`);
+  if (ignoredFlags.droppedFlags.length > 0) {
+    console.error(`${ANSI_WARN}   ⚠️ AUTONOMOUS HEALING: ${ignoredFlags.droppedFlags.map(sanitizeBannerToken).join(', ')} not forwarded by commit.ts; the commit will not honor them.${ANSI_RESET}`);
+  }
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting to '${sanitizeBannerToken(script)}' with default scores... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
+/**
+ * [INTENT]: Enforces non-interactive `git commit` safety and transparently rewrites `-m` commits to `commit.ts`.
+ * [BOUNDARY]: Exits `1` on `-p`/`-i` before checking `isDryRun`; skips `isDryRun` (`--dry-run`, `--short`, `--porcelain`, `--long`); exits `1` on `--amend`/`--pathspec-from-file` when `commitScript !== null`, or on missing `-m` (except non-interactive `-F`/`--no-edit`/`-C`/`--reuse-message`/plain `--fixup` without `commitScript`).
+ * [SIDE-EFFECT]: Mutates `ctx.payload.cwd`, `ctx.envOverrides` (`GIT_DIR`/`GIT_WORK_TREE`), and delegates wrapper/timeout overrides via `applyCommitWrapper`.
+ */
 export function rewriteGitCommit(
   ctx: ExecutionContext,
   args: string[],
@@ -291,13 +333,18 @@ export function rewriteGitCommit(
   const spawnCwd = ctx.payload.cwd || ctx.cwd || process.cwd();
   const parsed = parseGitCommitArgs(args);
   if (parsed.hasInteractiveOrPatch) {
-    console.error(`\n   💡 AGENT HINT: 'git commit -p'/'-i' (interactive patch commit) will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   Because 'agent-exec.ts' is non-interactive, interactive commit flags are blocked.`);
-    process.exit(1);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit -p'/'-i' (interactive patch commit) will hang indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   Because 'agent-exec.ts' is non-interactive, interactive commit flags are blocked.`);
+    exitBlockedInterceptor(1);
   }
   if (parsed.isDryRun) return;
   const isWsl2 = ctx.payload.target === 'wsl2';
-  const effectiveWorkTree = parsed.workTree !== undefined ? resolvePrefixPath(targetCwd, parsed.workTree, isWsl2) : undefined;
+  const rawWorkTree = parsed.workTree !== undefined && parsed.workTreeFromEnvConfig === true
+    ? resolveCaseAwareEnvValue(ctx.payload.env, parsed.workTree)
+    : parsed.workTree;
+  const effectiveWorkTree = rawWorkTree !== undefined && rawWorkTree.length > 0
+    ? resolvePrefixPath(targetCwd, rawWorkTree, isWsl2)
+    : undefined;
   const targetInsideWorkTree =
     effectiveWorkTree !== undefined && isPathInsideDir(targetCwd, effectiveWorkTree, isWsl2);
   const switchedToWorkTree = effectiveWorkTree !== undefined && !targetInsideWorkTree;
@@ -306,14 +353,14 @@ export function rewriteGitCommit(
   const nextSpawnCwd = switchedToWorkTree ? effectiveTargetCwd : spawnCwd;
   const commitScript = resolveCommitScript(effectiveTargetCwd, rawCwd, nextSpawnCwd, effectiveWorkTree);
   if (parsed.hasAmend && commitScript !== null) {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'git commit --amend' is forbidden when using the commit.ts wrapper because it breaks the Memory Journal tracking.`);
-    console.error(`   Because 'agent-exec.ts' requires strict tracking, this is blocked. Please create a new commit or bypass the interceptor if you must amend.`);
-    process.exit(1);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'git commit --amend' is forbidden when using the commit.ts wrapper because it breaks the Memory Journal tracking.${ANSI_RESET}`);
+    logWarn(`   Use '${resolveCommitRunnerBasename(commitScript, ctx.payload.target)} ${sanitizeBannerToken(commitScript)} --amend --impact <0.0-1.0>' instead so trailers, test receipts, and Memory Journal SHAs stay synchronized.`);
+    exitBlockedInterceptor(1);
   }
   if (parsed.hasPathspecFromFile && commitScript !== null) {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'git commit --pathspec-from-file' is not supported by the commit.ts wrapper because reading pathspecs externally can omit or mis-stage files.`);
-    console.error(`   Use '${commitScript}' with explicit '--add <path>' flags instead.`);
-    process.exit(1);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'git commit --pathspec-from-file' is not supported by the commit.ts wrapper because reading pathspecs externally can omit or mis-stage files.${ANSI_RESET}`);
+    logWarn(`   Use '${sanitizeBannerToken(commitScript)}' with explicit '--add <path>' flags instead.`);
+    exitBlockedInterceptor(1);
   }
   if (parsed.message !== undefined && commitScript !== null) {
     if (parsed.gitDir !== undefined) ctx.envOverrides['GIT_DIR'] = resolvePrefixPath(targetCwd, parsed.gitDir, isWsl2);
@@ -327,17 +374,17 @@ export function rewriteGitCommit(
       effectiveExplicitCwd,
       parsed.pathspecs,
       nextSpawnCwd,
-      { hasAll: parsed.hasAll, hasMessageFile: parsed.hasMessageFile }
+      { hasAll: parsed.hasAll, hasMessageFile: parsed.hasMessageFile, droppedFlags: parsed.unforwardedFlags }
     );
     return;
   }
   if (commitScript === null && (parsed.message !== undefined || parsed.hasMessageFile || parsed.hasNonInteractiveMsgSource)) return;
   if (commitScript !== null) {
-    console.error(`\n   💡 AGENT HINT: 'git commit' is strictly forbidden via the shell.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   You must use the designated wrapper instead: bun ${commitScript}`);
-    process.exit(1);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit' is strictly forbidden via the shell.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   You must use the designated wrapper instead: ${resolveCommitRunnerBasename(commitScript, ctx.payload.target)} ${sanitizeBannerToken(commitScript)}`);
+    exitBlockedInterceptor(1);
   }
-  console.error(`\n   💡 AGENT HINT: 'git commit' without '-m' will open an interactive editor and hang.\n${AUTONOMOUS_HEALING_MSG}`);
-  console.error(`   Because 'agent-exec.ts' is non-interactive, you MUST provide '-m' or '--message'.`);
-  process.exit(1);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit' without '-m' will open an interactive editor and hang.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+  logWarn(`   Because 'agent-exec.ts' is non-interactive, you MUST provide '-m' or '--message'.`);
+  exitBlockedInterceptor(1);
 }

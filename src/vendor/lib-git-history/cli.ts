@@ -1,4 +1,5 @@
 // @ts-nocheck
+import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import type { CliArgs } from './schema.js';
 import { hasControlChar } from './security-utils.js';
@@ -56,6 +57,12 @@ const STRING_CLI_OPTIONS = new Set<string>(
     .filter(([, def]) => def.type === 'string')
     .map(([key]) => key),
 );
+const SHORT_STRING_CLI_OPTIONS = new Map<string, string>();
+for (const [key, def] of Object.entries(CLI_OPTIONS)) {
+  if (def.type === 'string' && 'short' in def) {
+    SHORT_STRING_CLI_OPTIONS.set(def.short, key);
+  }
+}
 const NUMERIC_ARG_REGEX = /^-?\d+(?:\.\d+)?$/;
 
 const NON_NEGATIVE_INT_ARG_REGEX = /^\d+$/;
@@ -86,7 +93,7 @@ function parseSafeStringArg(raw: string | undefined, flagName: string): string |
 
 function parseNonBlankArg(raw: string | undefined, flagName = 'option'): string | undefined {
   const safe = parseSafeStringArg(raw, flagName);
-  if (safe !== undefined && safe.trim().length === 0) throw new Error('Flag value must not be blank');
+  if (safe !== undefined && safe.trim().length === 0) throw new Error(`Flag value must not be blank for --${flagName}`);
   return safe;
 }
 
@@ -200,9 +207,13 @@ export function parseArguments(): CliArgs {
       }
       const next = rawArgs[i + 1];
       const optName = curr.startsWith('--') && !curr.includes('=') ? curr.slice(2) : '';
+      const shortLongName = curr.length === 2 && curr.startsWith('-') ? SHORT_STRING_CLI_OPTIONS.get(curr.slice(1)) : undefined;
       // [BOUNDARY]: Join numeric tokens into --flag=value before parseArgs so negative numbers reach validateCliValues instead of failing as unknown short flags.
       if (next && optName !== '' && STRING_CLI_OPTIONS.has(optName) && NUMERIC_ARG_REGEX.test(next)) {
         args.push(`${curr}=${next}`);
+        i++;
+      } else if (next && shortLongName !== undefined && NUMERIC_ARG_REGEX.test(next)) {
+        args.push(`--${shortLongName}=${next}`);
         i++;
       } else {
         args.push(curr);
@@ -212,26 +223,36 @@ export function parseArguments(): CliArgs {
 
     if (values.before !== undefined) parseSafeStringArg(values.before, 'before');
     if (values.after !== undefined) parseSafeStringArg(values.after, 'after');
-    if (values.before && !values.until) values.until = values.before;
-    if (values.after && !values.since) values.since = values.after;
+    if (values.before && values.until === undefined) values.until = values.before;
+    if (values.after && values.since === undefined) values.since = values.after;
     if (typeof values.format === 'string') {
       values.format = values.format.replace(/^["']|["']$/g, '');
     }
 
     return validateCliValues(values);
   } catch (err: unknown) {
-    console.error(JSON.stringify({
+    writeStreamSync(2, `${JSON.stringify({
       error: "InvalidCliArgs",
       message: err instanceof Error ? err.message : String(err),
       instruction: "Fix the CLI arguments and retry. Run with --help for usage."
-    }));
+    })}\n`);
     showHelpAndExit(1);
   }
 }
 
+// [INTENT]: Synchronously flush stdout/stderr to OS fd 1|2 before process.exit so Windows pipe readers never observe truncated or empty output under heavy parallel load.
+function writeStreamSync(fd: 1 | 2, text: string): void {
+  try {
+    fs.writeSync(fd, text);
+  } catch {
+    if (fd === 1) console.log(text.trimEnd());
+    else console.error(text.trimEnd());
+  }
+}
+
 export function showHelpAndExit(exitCode: number = 0): never {
-  const logFn = exitCode === 0 ? console.log : console.error;
-  logFn(`\
+  const fd: 1 | 2 = exitCode === 0 ? 1 : 2;
+  writeStreamSync(fd, `\
 Usage: ${pc.bold('bun get-git-history-json.ts [options]')}
 
 Extracts, parses, and formats git history into a deterministic JSON shape,
@@ -242,10 +263,10 @@ ${pc.bold('Agent Directives:')}
   This tool is the required mechanism for all history exploration.
 
 ${pc.bold('Filtering Options:')}
-  -n, --limit <n>          Maximum number of commits to process (defaults to 100 if no range/limit provided)
+  -n, --limit <n>          Maximum number of commits to process (unranged without --all: 100 unfiltered JSON; without --reverse/--all: 50000 git cap with TS filters or non-JSON)
   -r, --range <range>      Git commit range (e.g., HEAD~5..HEAD, tags/v1.0.0..tags/v1.1.0)
-  --since, --after <date>  Show commits more recent than a specific date
-  --until, --before <date> Show commits older than a specific date
+  --since, --after <date>  Show commits more recent than a specific date (--since wins if both set)
+  --until, --before <date> Show commits older than a specific date (--until wins if both set)
   -a, --author <name>      Filter commits by author name/email
   -p, --path <path>        Filter commits modifying a specific path/file
 
@@ -253,13 +274,13 @@ ${pc.bold('Semantic Filtering Options:')}
   -c, --category <cat>     Filter by conventional commit category (e.g., feat, fix)
   -t, --type <type>        Filter by explicit conventional type
   -b, --breaking           Filter to only include breaking changes
-  --impact <impact>        Filter by minimum impact score (e.g., ">=0.5", "0.8")
-  --confidence <conf>      Filter by minimum confidence score (e.g., ">=0.5", "0.8")
+  --impact <impact>        Filter by impact score (bare "0.8" = exact ==; supports >=, >, <=, <, =, ==, high/medium/low)
+  --confidence <conf>      Filter by confidence score (bare "0.8" = exact ==; supports >=, >, <=, <, =, ==, high/medium/low)
   --changelog-only         Only include commits suitable for a changelog
 
 ${pc.bold('Search Options:')}
-  -s, --search <query>     Search within commit messages
-  -g, --grep <query>       Regex search within commit messages
+  -s, --search <query>     Case-insensitive fixed-string search within commit messages (mutually exclusive with --grep)
+  -g, --grep <query>       Case-insensitive regex search within commit messages (falls back to --fixed-strings on invalid/unsupported ERE; mutually exclusive with --search)
   -G, --patch-search <q>   Search within the actual patch diffs (git log -G)
   -S, --pickaxe <query>    Search for diffs changing occurrences of string (git log -S)
 
@@ -269,18 +290,18 @@ ${pc.bold('Content & Formatting Options:')}
   --summary                Output summary metadata only (omits bodies, files, patches)
   --stats                  Output summary metadata plus file stats (omits bodies, patches)
   --files-only             With --uncommitted, list changed/untracked file paths without numstat or untracked line counts
-  --no-body                Omit commit bodies from output
+  --no-body                Output minimal commit headers only (omits bodies, patches, files/stats, size, metadata, trailers, references, coAuthors, reviewers, truncation flags)
   --include-patch          Include full patch diff strings in output
   --jsonl                  Output as JSON Lines format
-  -U, --diff-context <n>   Lines of context for diffs (default: 1 for history, 3 for uncommitted)
-  --max-body-length <n>    Truncate commit bodies over this length
-  --max-patch-length <n>   Truncate patches over this length
+  -U, --diff-context <n>   Lines of context for diffs (default: 1 for history, 3 for uncommitted; implies patch unless --summary/--no-body/--stats/--files-only)
+  --max-body-length <n>    Truncate commit bodies over this length (default: 10000)
+  --max-patch-length <n>   Truncate patches over this length (default: 20000)
 
 ${pc.bold('Git Behavior Options:')}
   --first-parent           Follow only the first parent commit upon seeing a merge
   --include-merges         Include merge commits in the history
   --all                    Include all commits (removes the default implicit limit of 100)
-  --reverse                Output commits in reverse chronological order
+  --reverse                Output commits in chronological (oldest-first) order
   --diff-filter <filter>   Filter by diff type (e.g., 'A' for Added, 'M' for Modified)
 
 ${pc.bold('Integration Options:')}
@@ -289,7 +310,7 @@ ${pc.bold('Integration Options:')}
   --mailmap <file>         Use a specific mailmap file for author normalization
   --slack-map <file>       Path to JSON map translating authors to Slack IDs
   --package-version        Include the package.json version in the output metadata
-  --cwd <path>             Target repository working directory (repeatable with --uncommitted for concurrent multi-repo checks)
+  --cwd <path>             Target repository working directory (repeatable with --uncommitted for concurrent multi-repo checks, max 64)
   --stream-to-file <file>  Stream JSON output directly to a file instead of stdout
   --cache                  Enable local SQLite caching of processed commits
   -h, --help               Show this help message
@@ -306,6 +327,6 @@ ${pc.bold('Usage Examples:')}
      bun get-git-history-json.ts -r "v1.0.0..v1.1.0" -f markdown
 
   4. Search the diff contents for a specific token:
-     bun get-git-history-json.ts -G "TODO: refactor" --include-patch`);
+     bun get-git-history-json.ts -G "TODO: refactor" --include-patch\n`);
   process.exit(exitCode);
 }

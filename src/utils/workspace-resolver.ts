@@ -1,12 +1,18 @@
 import type { ProjectRegistryEntry, ToolHandlerConfig } from '../types/index.js'
 import { ValidationError } from '../types/errors.js'
 import {
+    deepFreezeProjectRegistry,
     filterRegistryForNetworkTransport,
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
 import { getRequestContext } from './request-context.js'
-import { isRecord } from './type-guards.js'
-import { isForbiddenProjectKey } from './workspace-registry-match.js'
+import { buildAllowedRootsCacheKey } from './path-safety.js'
+import { createNullProtoRecord, isRecord } from './type-guards.js'
+import {
+    isForbiddenProjectKey,
+    isRegistryDeeplyFrozen,
+    isUntaintedBlankString,
+} from './workspace-registry-match.js'
 import {
     findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
@@ -26,6 +32,7 @@ import {
     type WorkspaceResolverPureConfig,
 } from './workspace-resolver-pure.js'
 
+// [SIDE-EFFECT] Wires host session state into workspace-resolver-pure so the pure module stays worker-safe.
 registerActiveSessionReader(getActiveSessionProject)
 
 export { setActiveSessionProject, getActiveSessionProject, clearActiveSessionProject }
@@ -67,12 +74,12 @@ const FROZEN_REGISTRY_RECORD_CACHE = new WeakMap<object, Record<string, ProjectR
 
 function toProjectRegistryRecord(val: unknown): Record<string, ProjectRegistryEntry> | undefined {
     if (!isRecord(val)) return undefined
-    const isFrozen = Object.isFrozen(val)
+    const isFrozen = isRegistryDeeplyFrozen(val)
     if (isFrozen) {
         const cached = FROZEN_REGISTRY_RECORD_CACHE.get(val)
         if (cached !== undefined) return cached
     }
-    const out: Record<string, ProjectRegistryEntry> = {}
+    const out = createNullProtoRecord<ProjectRegistryEntry>()
     for (const k in val) {
         if (!Object.hasOwn(val, k)) continue
         if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
@@ -81,9 +88,19 @@ function toProjectRegistryRecord(val: unknown): Record<string, ProjectRegistryEn
             out[k] = entry
         }
     }
-    const frozen = Object.freeze(out)
+    const frozen = deepFreezeProjectRegistry(out)
     if (isFrozen) FROZEN_REGISTRY_RECORD_CACHE.set(val, frozen)
     return frozen
+}
+
+export function readRuntimeAllowedIoRoots(runtime?: unknown): readonly string[] | undefined {
+    if (!isRecord(runtime)) return undefined
+    const rawDbScope = runtime['dbScopeConfig']
+    const dbScope = isRecord(rawDbScope) ? rawDbScope : undefined
+    const rawRoots = dbScope?.['allowedIoRoots']
+    return Array.isArray(rawRoots) && rawRoots.every((r): r is string => typeof r === 'string')
+        ? rawRoots
+        : undefined
 }
 
 function readFallbackLiveRegistry(runtime?: unknown): {
@@ -91,14 +108,10 @@ function readFallbackLiveRegistry(runtime?: unknown): {
     allowedIoRoots: readonly string[] | undefined
     hasBound: boolean
 } {
+    const roots = isRecord(runtime) ? readRuntimeAllowedIoRoots(runtime) : undefined
     if (isRecord(runtime)) {
         const rawDbScope = runtime['dbScopeConfig']
         const dbScope = isRecord(rawDbScope) ? rawDbScope : undefined
-        const rawRoots = dbScope?.['allowedIoRoots']
-        const roots =
-            Array.isArray(rawRoots) && rawRoots.every((r): r is string => typeof r === 'string')
-                ? rawRoots
-                : undefined
         const mgr = runtime['configManager']
         if (hasGetConfigMethod(mgr)) {
             const cfg = mgr.getConfig()
@@ -115,18 +128,15 @@ function readFallbackLiveRegistry(runtime?: unknown): {
         if (resolved !== undefined) {
             return { registry: resolved, allowedIoRoots: roots, hasBound: true }
         }
-        if (roots !== undefined) {
-            return { registry: undefined, allowedIoRoots: roots, hasBound: false }
-        }
     }
     const reqCtx = getRequestContext()
     if (reqCtx?.hasProjectRegistry === true) {
-        return { registry: reqCtx.projectRegistry, allowedIoRoots: undefined, hasBound: true }
+        return { registry: reqCtx.projectRegistry, allowedIoRoots: roots, hasBound: true }
     }
     if (reqCtx?.projectRegistry !== undefined) {
-        return { registry: reqCtx.projectRegistry, allowedIoRoots: undefined, hasBound: true }
+        return { registry: reqCtx.projectRegistry, allowedIoRoots: roots, hasBound: true }
     }
-    return { registry: undefined, allowedIoRoots: undefined, hasBound: false }
+    return { registry: undefined, allowedIoRoots: roots, hasBound: false }
 }
 
 /**
@@ -140,7 +150,7 @@ export function resolveEffectiveProjectRegistry(
 ): Record<string, ProjectRegistryEntry> | undefined {
     const isNetwork = isEffectiveNetworkTransport(runtime)
     const fallback = rawRegistry === undefined ? readFallbackLiveRegistry(runtime) : undefined
-    const effectiveRoots = allowedIoRoots ?? fallback?.allowedIoRoots
+    const effectiveRoots = allowedIoRoots ?? fallback?.allowedIoRoots ?? readRuntimeAllowedIoRoots(runtime)
     const candidate =
         rawRegistry ??
         fallback?.registry ??
@@ -163,17 +173,17 @@ interface NetworkSanitizableScope {
 const SANITIZED_SCOPE_CACHE = new WeakMap<
     object,
     {
+        cachedAt: number
         expiresAt: number
-        roots: readonly string[] | undefined
+        rootsKey: string | undefined
         reg: unknown
+        hasExplicitReg: boolean
         ws: string | undefined
         proj: number | undefined
-        filterConfig: unknown
-        briefingConfig: unknown
-        codemodeFullAccess: unknown
-        agentHealing: unknown
-        maxElements: unknown
-        out: NetworkSanitizableScope
+        unchanged: boolean
+        projectRegistry: NetworkSanitizableScope['projectRegistry']
+        defaultWorkspaceId: string | undefined
+        defaultProjectNumber: number | undefined
     }
 >()
 const SANITIZED_SCOPE_TTL_MS = 1000
@@ -195,64 +205,73 @@ export function sanitizeScopeConfigForNetwork(
     runtime?: unknown
 ): NetworkSanitizableScope | undefined {
     if (config === undefined || !isEffectiveNetworkTransport(runtime)) return config
+    const effectiveRoots = config.allowedIoRoots ?? readRuntimeAllowedIoRoots(runtime)
+    const rootsKey = effectiveRoots !== undefined ? buildAllowedRootsCacheKey(effectiveRoots) : undefined
+    const hasExplicitReg = config.projectRegistry !== undefined
+    const unfilteredRegistry =
+        config.projectRegistry ?? readFallbackLiveRegistry(runtime).registry
     const isCacheable =
-        (config.projectRegistry === undefined || Object.isFrozen(config.projectRegistry)) &&
-        (config.allowedIoRoots === undefined || Object.isFrozen(config.allowedIoRoots))
+        unfilteredRegistry === undefined || isRegistryDeeplyFrozen(unfilteredRegistry)
     const now = Date.now()
     if (isCacheable) {
         const cached = SANITIZED_SCOPE_CACHE.get(config)
         if (
             cached !== undefined &&
+            now >= cached.cachedAt &&
             now < cached.expiresAt &&
-            cached.roots === config.allowedIoRoots &&
-            cached.reg === config.projectRegistry &&
+            cached.rootsKey === rootsKey &&
+            cached.reg === unfilteredRegistry &&
+            cached.hasExplicitReg === hasExplicitReg &&
             cached.ws === config.defaultWorkspaceId &&
-            cached.proj === config.defaultProjectNumber &&
-            cached.filterConfig === config.filterConfig &&
-            cached.briefingConfig === config.briefingConfig &&
-            cached.codemodeFullAccess === config.codemodeInternalFullAccess &&
-            cached.agentHealing === config.agentHealing &&
-            cached.maxElements === config.maxToolInputElements
+            cached.proj === config.defaultProjectNumber
         ) {
-            return cached.out
+            return cached.unchanged
+                ? config
+                : {
+                      ...config,
+                      projectRegistry: cached.projectRegistry,
+                      defaultWorkspaceId: cached.defaultWorkspaceId,
+                      defaultProjectNumber: cached.defaultProjectNumber,
+                  }
         }
     }
     const effectiveRegistry = filterRegistryForNetworkTransport(
-        config.projectRegistry,
+        unfilteredRegistry,
         true,
-        config.allowedIoRoots
+        effectiveRoots
     )
     const stripped = stripRemovedNetworkDefaultScope(
-        config.projectRegistry,
+        unfilteredRegistry,
         effectiveRegistry,
         config.defaultWorkspaceId,
         config.defaultProjectNumber
     )
+    const outRegistry = hasExplicitReg ? effectiveRegistry : undefined
     const unchanged =
-        effectiveRegistry === config.projectRegistry &&
+        outRegistry === config.projectRegistry &&
         stripped.defaultWorkspaceId === config.defaultWorkspaceId &&
         stripped.defaultProjectNumber === config.defaultProjectNumber
     const out: NetworkSanitizableScope = unchanged
         ? config
         : {
               ...config,
-              projectRegistry: effectiveRegistry,
+              projectRegistry: outRegistry,
               defaultWorkspaceId: stripped.defaultWorkspaceId,
               defaultProjectNumber: stripped.defaultProjectNumber,
           }
     if (isCacheable) {
         SANITIZED_SCOPE_CACHE.set(config, {
+            cachedAt: now,
             expiresAt: now + SANITIZED_SCOPE_TTL_MS,
-            roots: config.allowedIoRoots,
-            reg: config.projectRegistry,
+            rootsKey,
+            reg: unfilteredRegistry,
+            hasExplicitReg,
             ws: config.defaultWorkspaceId,
             proj: config.defaultProjectNumber,
-            filterConfig: config.filterConfig,
-            briefingConfig: config.briefingConfig,
-            codemodeFullAccess: config.codemodeInternalFullAccess,
-            agentHealing: config.agentHealing,
-            maxElements: config.maxToolInputElements,
-            out,
+            unchanged,
+            projectRegistry: outRegistry,
+            defaultWorkspaceId: stripped.defaultWorkspaceId,
+            defaultProjectNumber: stripped.defaultProjectNumber,
         })
     }
     return out
@@ -264,19 +283,12 @@ export function resolveProjectContext(
 ): ResolvedContext {
     const isNetwork = isEffectiveNetworkTransport(config?.runtime)
     const scopedConfig = sanitizeScopeConfigForNetwork(config, config?.runtime)
-    const effectiveRegistry = isNetwork
-        ? scopedConfig?.projectRegistry
-        : resolveEffectiveProjectRegistry(
-              config?.projectRegistry,
-              config?.runtime,
-              config?.allowedIoRoots
-          )
-    return resolveProjectContextWithRegistry(
-        input,
-        scopedConfig,
-        isNetwork ? undefined : effectiveRegistry,
-        isNetwork
+    const effectiveRegistry = resolveEffectiveProjectRegistry(
+        scopedConfig?.projectRegistry,
+        config?.runtime,
+        config?.allowedIoRoots
     )
+    return resolveProjectContextWithRegistry(input, scopedConfig, effectiveRegistry, isNetwork)
 }
 
 /**
@@ -367,7 +379,7 @@ export function resolveAutoPruneScope(
     )
     const stripped = isNetwork
         ? stripRemovedNetworkDefaultScope(
-              projectRegistry,
+              projectRegistry ?? readFallbackLiveRegistry(options?.runtime).registry,
               effectiveRegistry,
               defaultWorkspaceId,
               defaultProjectNumber
@@ -378,11 +390,11 @@ export function resolveAutoPruneScope(
     const trimmedWs = effDefaultWs?.trim()
     if (
         effDefaultWs !== undefined &&
-        trimmedWs !== undefined &&
-        trimmedWs !== '' &&
+        !isUntaintedBlankString(effDefaultWs) &&
         isForbiddenProjectKey(effDefaultWs)
     ) {
-        throw new ValidationError(`Invalid auto-prune defaultWorkspaceId '${trimmedWs}'`)
+        const safeWs = (trimmedWs ?? '').replace(/[\p{Cc}\u2028\u2029]+/gu, '').slice(0, 64)
+        throw new ValidationError(`Invalid auto-prune defaultWorkspaceId '${safeWs}'`)
     }
     const concreteDefaultWs =
         trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined
@@ -390,6 +402,7 @@ export function resolveAutoPruneScope(
         ...(concreteDefaultWs !== undefined ? { defaultWorkspaceId: concreteDefaultWs } : {}),
         ...(effDefaultProj !== undefined ? { defaultProjectNumber: effDefaultProj } : {}),
         ...(effectiveRegistry !== undefined ? { projectRegistry: effectiveRegistry } : {}),
+        ...(options?.allowedIoRoots !== undefined ? { allowedIoRoots: [...options.allowedIoRoots] } : {}),
         ...(options?.runtime !== undefined ? { runtime: options.runtime } : { runtime: null }),
     }
     const resolved = resolveProjectContext(

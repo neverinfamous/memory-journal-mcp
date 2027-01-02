@@ -1,5 +1,6 @@
 /**
  * Memory Journal MCP Server - GitHub Resource Definitions
+ * [BOUNDARY] Fails closed on invalid query/repo segments and sanitizes scope under network transport.
  *
  * Resources: github/status, github/milestones, milestones/{number}
  */
@@ -9,6 +10,7 @@ import { ICON_GITHUB } from '../../constants/icons.js'
 import {
     findCanonicalRegistryKey,
     resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
     type loadProjectRegistryFromConfig,
 } from '../../utils/workspace-resolver.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
@@ -34,13 +36,13 @@ import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { hasInvalidRepoPathSegments, isForbiddenProjectKey } from '../../utils/write-scope.js'
 import { fenceKanbanStatus } from '../tools/github/fencing-helpers.js'
 
-/** Max open issues to fetch for resource views (token efficiency) */
+/** Max open issues to include for resource views (token efficiency) */
 const RESOURCE_ISSUE_LIMIT = 5
-/** Max open PRs to fetch for resource views (token efficiency) */
+/** Max open PRs to include for resource views (token efficiency) */
 const RESOURCE_PR_LIMIT = 5
-/** Max workflow runs to fetch for CI status */
+/** Max workflow runs to include for CI status */
 const RESOURCE_WORKFLOW_LIMIT = 5
-/** Max open milestones to fetch for status summary */
+/** Max open milestones to include for status summary */
 const RESOURCE_STATUS_MILESTONE_LIMIT = 5
 /** Max open milestones to fetch for the milestones resource */
 const RESOURCE_MILESTONE_LIMIT = 20
@@ -91,7 +93,10 @@ function summarizeCiWorkflows(workflowRuns: GitHubWorkflowRun[]): {
                 latest?.name !== undefined && latest.name !== ''
                     ? fenceUntrustedInline(latest.name)
                     : 'Unknown',
-            conclusion: latest?.conclusion ?? null,
+            conclusion:
+                latest?.conclusion !== undefined && latest.conclusion !== null
+                    ? fenceNonCanonicalRefOrKey(latest.conclusion)
+                    : null,
             headSha:
                 latest?.headSha !== undefined && latest.headSha !== ''
                     ? fenceNonCanonicalRefOrKey(latest.headSha.slice(0, 7))
@@ -133,7 +138,11 @@ function resolveStatusKanbanProject(
             : undefined
     return (
         repoProject ??
-        resolveOwnedDefaultProjectNumber(context.briefingConfig, canonicalRepo, registry)
+        resolveOwnedDefaultProjectNumber(
+            sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime),
+            canonicalRepo,
+            registry
+        )
     )
 }
 
@@ -181,7 +190,8 @@ function buildKanbanSummary(
     if (kanbanResult.status === 'fulfilled' && kanbanResult.value) {
         const summary = createNullProtoRecord<number>()
         for (const col of kanbanResult.value.columns) {
-            summary[fenceKanbanStatus(col.status)] = col.items.length
+            const key = fenceKanbanStatus(col.status)
+            summary[key] = (summary[key] ?? 0) + col.items.length
         }
         return summary
     }
@@ -369,9 +379,6 @@ async function handleGitHubStatusResource(
     }
 }
 
-/**
- * Get GitHub resource definitions
- */
 export function getGitHubResourceDefinitions(): InternalResourceDef[] {
     const definitions: InternalResourceDef[] = [
         {

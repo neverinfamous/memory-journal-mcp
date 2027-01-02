@@ -1,7 +1,8 @@
 /**
  * Delimiter, contextual keyword, ASI, and wrapper-balance state tracking for
  * `security-stripper.ts`, `auto-return.ts`, and `code-healer-rewrites.ts`.
- * Worker-thread safe (zero npm imports).
+ * [BOUNDARY] Worker-thread safe (zero npm imports).
+ * [INVARIANT] Regex-vs-division and ASI state transitions must remain accurate so comments, strings, and regexes cannot mis-lex and bypass stripping.
  */
 
 import {
@@ -215,6 +216,10 @@ function updateIdentifierKeywordState(word: string, prevToken: string, stmtStart
     }
 }
 
+/**
+ * [INVARIANT] Callers must thread the returned synthetic token back as `prevToken`, never the raw lexeme
+ * (`trackIdentifierToken` returns `'$prop'` or `word`; `'++pre'`, `'--pre'`, `':label'`, `')ctrl'`, `')decl'`, `'}block'`, `'}expr'`, `'.#'`, `'function'` come from `trackPunctuationToken`/state helpers).
+ */
 export function trackIdentifierToken(word: string, prevToken: string, state: DelimiterState): string {
     const prevPrev = state.prevPrevToken
     state.prevPrevToken = prevToken

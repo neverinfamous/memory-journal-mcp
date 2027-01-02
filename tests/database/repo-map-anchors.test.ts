@@ -24,6 +24,7 @@ describe('Repo Map Anchor Aggregation (queryRepoMapAnchors)', () => {
 
     it('normalizes Windows slashes, leading ./, :line ranges, and #symbol suffixes while rejecting traversal, UNC, drives, ADS, and Win32 devices', () => {
         expect(normalizeAnchorFilePath('./src\\handlers\\repo.ts#buildMap')).toBe('src/handlers/repo.ts')
+        expect(normalizeAnchorFilePath('././src/handlers/repo.ts')).toBe('src/handlers/repo.ts')
         expect(normalizeAnchorFilePath('src/handlers/repo.ts:L10-L20')).toBe('src/handlers/repo.ts')
         expect(normalizeAnchorFilePath('src/handlers/repo.ts:42')).toBe('src/handlers/repo.ts')
         expect(normalizeAnchorFilePath('/src/index.ts/')).toBe('src/index.ts')
@@ -33,6 +34,9 @@ describe('Repo Map Anchor Aggregation (queryRepoMapAnchors)', () => {
         expect(normalizeAnchorFilePath('\\\\server\\share\\a.ts')).toBeNull()
         expect(normalizeAnchorFilePath('//server/share/a.ts')).toBeNull()
         expect(normalizeAnchorFilePath('C:\\repo\\a.ts')).toBeNull()
+        expect(normalizeAnchorFilePath('C:123')).toBeNull()
+        expect(normalizeAnchorFilePath('C:L42')).toBeNull()
+        expect(normalizeAnchorFilePath('d:10-20')).toBeNull()
         expect(normalizeAnchorFilePath('src/a.ts:stream')).toBeNull()
         expect(normalizeAnchorFilePath('src/CON')).toBeNull()
         expect(normalizeAnchorFilePath('src/NUL.txt')).toBeNull()
@@ -120,10 +124,10 @@ describe('Repo Map Anchor Aggregation (queryRepoMapAnchors)', () => {
         expect(summary.byPath.has('src/handlers/repo-map/deleted.ts')).toBe(false)
         expect(summary.byPath.has('src/handlers/repo-map/other-project.ts')).toBe(false)
 
-        // NaN limit falls back safely to bounded default rather than unbounded LIMIT NULL
+        // Non-finite limit fails closed with an empty summary rather than unbounded LIMIT NULL
         const nanSummary = db.getRepoMapAnchors('repo-alpha', 10, Number.NaN)
-        expect(nanSummary.distinctPaths).toBe(2)
-        expect(nanSummary.totalActive).toBe(3)
+        expect(nanSummary.distinctPaths).toBe(0)
+        expect(nanSummary.totalActive).toBe(0)
     })
 
     it('excludes invalidated/unresolvable anchors, archived entries, and fails closed on non-positive or non-integer projectNumber', () => {

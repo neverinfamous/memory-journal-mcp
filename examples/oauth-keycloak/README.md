@@ -1,6 +1,6 @@
 # Keycloak OAuth 2.1 Local Development Guide
 
-Run `memory-journal-mcp` over HTTP/SSE with full OAuth 2.1 JWT/JWKS validation backed by **Keycloak 26.8.2**.
+Run `memory-journal-mcp` over HTTP/SSE with full OAuth 2.1 JWT/JWKS validation backed by **Keycloak 26.8.4**.
 
 > [!WARNING]
 > This setup is for **local development only** (`start-dev`, plaintext loopback issuer, and a sample dev client secret). See the production hardening checklist at the bottom before exposing over a network.
@@ -9,7 +9,7 @@ Run `memory-journal-mcp` over HTTP/SSE with full OAuth 2.1 JWT/JWKS validation b
 
 ## Included Files
 
-- [`docker-compose.yml`](./docker-compose.yml) — Launches Keycloak 26.8.2 (`:8080`) with realm auto-import and `memory-journal-mcp` (`:3000`) sharing its loopback network namespace.
+- [`docker-compose.yml`](./docker-compose.yml) — Launches Keycloak 26.8.4 (`:8080`) with realm auto-import and `memory-journal-mcp` (`:3000`) sharing its loopback network namespace.
 - [`realm-export.json`](./realm-export.json) — Pre-configured `mcp` realm defining all 6 canonical scopes (`read`, `write`, `team`, `audit`, `admin`, `full`), the confidential `memory-journal-client` service-account client, and an OIDC Audience Mapper setting `aud: "memory-journal-mcp"`.
 
 ---
@@ -22,9 +22,11 @@ docker compose -f examples/oauth-keycloak/docker-compose.yml up -d
 
 Wait until both `mj-keycloak-dev` (`9000/health/ready`) and `mj-mcp-oauth-dev` (`3000/health`) report `healthy`.
 
+**Ports already in use?** Override the published host ports with `KC_HOST_PORT` / `MCP_HOST_PORT` (for example `KC_HOST_PORT=18080 MCP_HOST_PORT=13000 docker compose -f ... up -d`, or pass them with `--env-file`). The token `iss` claim stays `http://localhost:8080/realms/mcp` regardless, because the realm hostname is pinned. Request tokens from whichever host port you published.
+
 ## Option B: Local Keycloak Binary + Host `memory-journal-mcp`
 
-If you already run Keycloak 26.8.2 locally on the host:
+If you already run Keycloak 26.8.4 locally on the host:
 
 ```bash
 # Terminal 1: Start Keycloak in dev mode importing realm-export.json
@@ -107,6 +109,14 @@ curl -i -H "Authorization: Bearer $READ_TOKEN" http://localhost:3000/metrics
 # Succeeds with 200 OK (full/audit scope accepted)
 curl -s -H "Authorization: Bearer $FULL_TOKEN" http://localhost:3000/metrics | head -n 20
 ```
+
+---
+
+## Troubleshooting
+
+- **`dependency failed to start: container mj-keycloak-dev is unhealthy`**: the first start imports the realm and initializes Keycloak's database, which can take 1-3 minutes (longer on a busy machine). The health check allows about 5 minutes; if it still times out, re-run `docker compose -f examples/oauth-keycloak/docker-compose.yml up -d` once `docker compose logs keycloak` shows Keycloak has started.
+- **`port is already allocated`**: publish on free host ports with `KC_HOST_PORT` / `MCP_HOST_PORT`. If your shell environment variables do not reach Docker (for example Docker running inside WSL), put them in `examples/oauth-keycloak/.env` or pass `--env-file <file>`.
+- **`401` with a valid-looking token**: tokens must come from the `mcp` realm and carry `aud: memory-journal-mcp`; the `iss` claim is always `http://localhost:8080/realms/mcp` (pinned by `KC_HOSTNAME`), even when you request the token from another host port. `/metrics` additionally requires the `audit` scope (a `read` token gets `403`).
 
 ---
 

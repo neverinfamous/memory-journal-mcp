@@ -1,10 +1,12 @@
 import type { ProjectRegistryEntry, ToolHandlerConfig } from '../types/index.js'
-import * as os from 'node:os'
-import * as path from 'node:path'
 import { logger } from './logger.js'
-import { readCachedConfigObject } from './registry-config-file.js'
+import {
+    readCachedConfigObject,
+    resolveRegistryConfigPath,
+} from './registry-config-file.js'
 import { getRequestContext } from './request-context.js'
 import {
+    deepFreezeProjectRegistry,
     filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
     isValidProjectPath,
@@ -15,6 +17,7 @@ import { createNullProtoRecord, isRecord } from './type-guards.js'
 import {
     PROJECT_KEYWORD_ALIASES,
     findCanonicalRegistryKey,
+    isRegistryDeeplyFrozen,
     matchRegistryByTagsOrContent,
     findWorkspaceByProjectNumber,
     cwdMatchesRegistryPath,
@@ -40,11 +43,7 @@ function isTestRunner(): boolean {
 }
 
 function getConfigPath(): string {
-    const override = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-    if (override !== undefined && override !== '') {
-        return path.resolve(override)
-    }
-    return path.resolve(os.homedir(), '.gemini', 'config', 'memory-journal.config.json')
+    return resolveRegistryConfigPath()
 }
 
 function isValidLoadedRegistryEntry(
@@ -88,7 +87,11 @@ function isValidLoadedRegistryEntry(
     return true
 }
 
-const SANITIZED_REGISTRY_CACHE = new WeakMap<object, Record<string, ProjectRegistryEntry>>()
+const SANITIZED_REGISTRY_CACHE_TTL_MS = 1_000
+const SANITIZED_REGISTRY_CACHE = new WeakMap<
+    object,
+    { cachedAt: number; expiresAt: number; registry: Record<string, ProjectRegistryEntry> }
+>()
 
 function sanitizeLoadedProjectRegistry(
     raw: unknown
@@ -96,14 +99,30 @@ function sanitizeLoadedProjectRegistry(
     if (!isRecord(raw)) {
         return undefined
     }
+    // [INVARIANT] Entries enter SANITIZED_REGISTRY_CACHE only after isRegistryDeeplyFrozen(raw)
+    // succeeds, and Object.freeze is irreversible, so a WeakMap hit skips the recursive freeze walk.
     const cached = SANITIZED_REGISTRY_CACHE.get(raw)
-    if (cached !== undefined) return cached
+    let cacheNow = 0
+    let isFrozen = cached !== undefined
+    if (cached !== undefined) {
+        cacheNow = Date.now()
+        if (cacheNow >= cached.cachedAt && cacheNow < cached.expiresAt) {
+            return cached.registry
+        }
+    } else {
+        isFrozen = isRegistryDeeplyFrozen(raw)
+        if (isFrozen) {
+            cacheNow = Date.now()
+        }
+    }
     const clean = createNullProtoRecord<ProjectRegistryEntry>()
     const seenLowerKeys = new Set<string>()
+    const seenSlugKeys = new Set<string>()
     const seenProjectNumbers = new Set<number>()
     for (const [k, v] of Object.entries(raw)) {
         const lowerKey = k.trim().toLowerCase()
-        if (lowerKey === '' || seenLowerKeys.has(lowerKey)) continue
+        const slugKey = lowerKey.replace(/_/g, '-')
+        if (lowerKey === '' || seenLowerKeys.has(lowerKey) || seenSlugKeys.has(slugKey)) continue
         if (isValidLoadedRegistryEntry(k, v)) {
             const rawRec = isRecord(v) ? v : undefined
             const legacyId = rawRec !== undefined && typeof rawRec['id'] === 'number' ? rawRec['id'] : undefined
@@ -113,23 +132,33 @@ function sanitizeLoadedProjectRegistry(
                 v.audit_profile !== undefined ? parseAuditProfileArray(v.audit_profile) : undefined
             const normalizedMatchers =
                 v.audit_matchers !== undefined ? parseAuditMatchersRecord(v.audit_matchers) : undefined
+            const promoteLegacyId = v.project_number === undefined && legacyId !== undefined
             clean[k] =
-                normalizedProfile !== undefined || normalizedMatchers !== undefined
+                promoteLegacyId || normalizedProfile !== undefined || normalizedMatchers !== undefined
                     ? {
                           ...v,
+                          ...(promoteLegacyId ? { project_number: legacyId } : {}),
                           ...(normalizedProfile !== undefined ? { audit_profile: normalizedProfile } : {}),
                           ...(normalizedMatchers !== undefined ? { audit_matchers: normalizedMatchers } : {}),
                       }
                     : v
             seenLowerKeys.add(lowerKey)
+            seenSlugKeys.add(slugKey)
             if (entryNum !== undefined) seenProjectNumbers.add(entryNum)
         }
     }
-    Object.freeze(clean)
-    SANITIZED_REGISTRY_CACHE.set(raw, clean)
-    return clean
+    const frozen = deepFreezeProjectRegistry(clean)
+    if (isFrozen) {
+        SANITIZED_REGISTRY_CACHE.set(raw, {
+            cachedAt: cacheNow,
+            expiresAt: cacheNow + SANITIZED_REGISTRY_CACHE_TTL_MS,
+            registry: frozen,
+        })
+    }
+    return frozen
 }
 
+// [BOUNDARY] Skips ambient host config reads under test runners and `RequestContext.networkTransport === true`; `sanitizeLoadedProjectRegistry` WeakMap-caches only deeply frozen inputs with a 1,000 ms TTL and backwards-clock-skew guard.
 export function loadProjectRegistryFromConfig(): Record<string, ProjectRegistryEntry> | undefined {
     if (isTestRunner() || getRequestContext()?.networkTransport === true) {
         return undefined
@@ -149,7 +178,7 @@ export function loadProjectRegistryFromConfig(): Record<string, ProjectRegistryE
 /**
  * Resolve a project number from the registry entry whose path contains `cwd`.
  * Pass `registryOverride` to resolve against an explicit registry; without it the global
- * config file is read, and that read is skipped under test runners so unit tests stay hermetic.
+ * config file is read, and that read is skipped under test runners and when `networkTransport` is active.
  */
 export function resolveProjectNumberFromPath(
     cwd: string,
@@ -190,8 +219,15 @@ export function resolveWorkspaceFromFilePath(
     const isNetwork =
         config?.runtime?.networkTransport === true ||
         getRequestContext()?.networkTransport === true
+    const rawScope = config?.runtime?.dbScopeConfig
+    const rawRoots = isRecord(rawScope) ? rawScope['allowedIoRoots'] : undefined
+    const allowedIoRoots =
+        config?.allowedIoRoots ??
+        (Array.isArray(rawRoots) && rawRoots.every((r): r is string => typeof r === 'string')
+            ? rawRoots
+            : undefined)
     const registry = isNetwork
-        ? filterRegistryForNetworkTransport(config?.projectRegistry, true, config?.allowedIoRoots)
+        ? filterRegistryForNetworkTransport(config?.projectRegistry, true, allowedIoRoots)
         : (config?.projectRegistry ?? loadProjectRegistryFromConfig())
     return registry !== undefined ? findBestMatchingPathEntry(targetPath, registry) : undefined
 }

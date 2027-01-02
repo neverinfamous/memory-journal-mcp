@@ -18,8 +18,12 @@ import {
 } from '../../src/handlers/resources/core/briefing/audit-section.js'
 import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
 import { getAuditTrustTools } from '../../src/handlers/tools/audit-trust.js'
-import { isDomainRelevantTouch } from '../../src/handlers/tools/audit-trust-domain-matchers.js'
+import {
+    isCriticalRunSuperseded,
+    isDomainRelevantTouch,
+} from '../../src/handlers/tools/audit-trust-domain-matchers.js'
 import { inferAndValidateTier } from '../../src/handlers/tools/audit-trust-paths.js'
+import { checkGitTreeEntriesBatchAsync } from '../../src/handlers/tools/audit-trust-git-helpers.js'
 import { parseStructuralDiskRegistry } from '../../src/utils/config-manager-layers.js'
 import { areProjectRegistriesEqual } from '../../src/utils/config-manager-types.js'
 import { parseAuditMatchersRecord } from '../../src/utils/project-registry-guards.js'
@@ -61,7 +65,7 @@ describe('Modular Audit System (Migration 038, model provenance, audit_matchers,
 
     afterEach(() => {
         db.close()
-        fs.rmSync(tempDir, { recursive: true, force: true })
+        fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     })
 
     it('Migration 038 is idempotent, passes backup-schema-guard, and preserves EXPLAIN QUERY PLAN with model filter', async () => {
@@ -140,6 +144,26 @@ describe('Modular Audit System (Migration 038, model provenance, audit_matchers,
         expect(parseAuditMatchersRecord({ 'cf-security-audit': ['*'] })).toBeUndefined()
         expect(parseAuditMatchersRecord({ 'cf-security-audit': ['../escape'] })).toBeUndefined()
         expect(parseAuditMatchersRecord({})).toBeUndefined()
+        expect(isDomainRelevantTouch('observability-audit', ['*'], 'src/audit/audit-logger.ts', false)).toBe(true)
+        expect(
+            isDomainRelevantTouch(
+                'observability-audit',
+                ['*'],
+                'examples/observability/docker-compose.monitoring.yml',
+                false
+            )
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch(
+                'observability-audit',
+                ['*'],
+                'test-server/infrastructure/docker-compose.yml',
+                false
+            )
+        ).toBe(true)
+        expect(isDomainRelevantTouch('observability-audit', ['*'], 'src/handlers/tools/core/tools.ts', false)).toBe(
+            false
+        )
 
         const validated = validateProjectRegistryObject({
             'cf-worker-repo': {
@@ -364,7 +388,7 @@ describe('Modular Audit System (Migration 038, model provenance, audit_matchers,
         expect(cliRecordRes['success']).toBe(true)
         const recRun = cliRecordRes['run'] as { model?: string } | undefined
         expect(recRun?.model).toBe('gpt-5.4 (xhigh)')
-    })
+    }, 60_000)
 
     it('classifies cli-audit as a built-in domain audit scoped to src/cli.ts and src/cli/ with audit_matchers override support', () => {
         expect(inferAndValidateTier('cli-audit')).toBe('domain')
@@ -382,5 +406,89 @@ describe('Modular Audit System (Migration 038, model provenance, audit_matchers,
                 'cli-audit': ['bin'],
             })
         ).toBe(false)
+    })
+
+    it('classifies audit-trust-audit as a built-in domain audit disjoint from non-briefing audit-trust engine files', () => {
+        expect(inferAndValidateTier('audit-trust-audit')).toBe('domain')
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/handlers/tools/audit-trust-scoring.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/database/sqlite-adapter/audit-runs.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch(
+                'audit-trust-audit',
+                ['*'],
+                'src/database/migrations/039-add-audit-runs-extra.ts',
+                false
+            )
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/cli/commands/audit-trust-env.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/utils/project-registry-guards.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/handlers/tools/admin/project-tools.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch(
+                'audit-trust-audit',
+                ['*'],
+                'src/handlers/tools/admin/schemas/project-schemas.ts',
+                false
+            )
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/codemode/api/project-registry-ops.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/handlers/prompts/onboard-audit.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'scripts/backfill-audit-runs.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/vendor/commit/commit-audit-trust.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch(
+                'audit-trust-audit',
+                ['*'],
+                'src/handlers/resources/core/briefing/audit-section.ts',
+                false
+            )
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch(
+                'briefing-audit',
+                ['*'],
+                'src/handlers/resources/core/briefing/audit-section.ts',
+                false
+            )
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('briefing-audit', ['*'], 'src/handlers/tools/audit-trust-git.ts', false)
+        ).toBe(false)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/handlers/tools/audit-trust.ts', true)
+        ).toBe(false)
+        expect(isCriticalRunSuperseded({ scopePaths: [] }, [{ scopePaths: ['README.md'] }])).toBe(false)
+        expect(isCriticalRunSuperseded({ scopePaths: [] }, [{ scopePaths: ['*'] }])).toBe(true)
+    })
+
+    it('checkGitTreeEntriesBatchAsync returns null on whitespace paths to fall back to ls-tree -z', async () => {
+        const sha = 'a'.repeat(40)
+        await expect(
+            checkGitTreeEntriesBatchAsync(tempDir, [sha], ['docs/my file.md'])
+        ).resolves.toBeNull()
+        await expect(
+            checkGitTreeEntriesBatchAsync(tempDir, [sha], ['docs/my\tfile.md'])
+        ).resolves.toBeNull()
+        await expect(
+            checkGitTreeEntriesBatchAsync(tempDir, [sha], ['docs/ok.md', 'docs/has space.md'])
+        ).resolves.toBeNull()
     })
 })

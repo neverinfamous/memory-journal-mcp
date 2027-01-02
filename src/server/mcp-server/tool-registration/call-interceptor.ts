@@ -1,4 +1,4 @@
-import { resolveActiveBriefingConfig, syncLiveHandlerConfig } from './register-tools-helpers.js'
+import { syncBriefingConfigIfNeeded, type SyncBriefingCache } from './register-tools-sync.js'
 import {
     exceedsMaxToolInputElements,
     formatTokenEstimatedError,
@@ -24,55 +24,33 @@ import {
 } from '../../../handlers/tools/dummy-filter-helpers.js'
 import { ZodError } from 'zod'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
-import { AuthorizationError, MemoryJournalMcpError, PermissionError } from '../../../types/errors.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { InsufficientScopeError } from '../../../auth/errors.js'
+import {
+    AuthorizationError,
+    MemoryJournalMcpError,
+    PermissionError,
+} from '../../../types/errors.js'
+import {
+    formatHandlerError,
+    stripHealingBannerFromErrorObject,
+    stripHealingBannerIfDisabled,
+} from '../../../utils/error-helpers.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import type { PromptDefinition } from '../../registration.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
 import { generateFenceNonce, isValidFenceNonce } from '../../../utils/security-utils.js'
 import { setFallbackProjectRegistryLoader } from '../../../codemode/normalizers/generic-field-aliases.js'
-import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
+import {
+    isEffectiveNetworkTransport,
+    loadProjectRegistryFromConfig,
+} from '../../../utils/workspace-resolver.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 import type { ToolRegistration, ToolHandlerConfig } from '../../../types/index.js'
 import type { RequestHandlerMap } from './list-interceptor.js'
 
+// [SIDE-EFFECT] Module-init registration avoids a circular import between interceptor and generic-field-aliases.
 setFallbackProjectRegistryLoader(loadProjectRegistryFromConfig)
-
-interface SyncedCallConfigState {
-    rawConfig: ReturnType<ServerContext['configManager']['getConfig']>
-    liveBriefing: ReturnType<typeof resolveActiveBriefingConfig>
-}
-
-function resolveAndSyncLiveBriefing(
-    context: ServerContext,
-    options: ServerOptions,
-    customToolHandlerConfig: ToolHandlerConfig,
-    syncedState?: SyncedCallConfigState
-): ReturnType<typeof resolveActiveBriefingConfig> {
-    const liveConfig = context.configManager.getConfig()
-    const canReuseSynced =
-        syncedState?.rawConfig === liveConfig &&
-        customToolHandlerConfig.briefingConfig === syncedState.liveBriefing
-    const liveBriefing = canReuseSynced
-        ? syncedState.liveBriefing
-        : resolveActiveBriefingConfig(
-              liveConfig.briefingConfig,
-              context.allowedIoRoots,
-              undefined,
-              options.transport === 'http' ||
-                  options.statelessHttp === true ||
-                  context.runtime.networkTransport
-          )
-    if (!canReuseSynced) {
-        syncLiveHandlerConfig(customToolHandlerConfig, liveConfig, options, liveBriefing)
-        if (syncedState !== undefined) {
-            syncedState.rawConfig = liveConfig
-            syncedState.liveBriefing = liveBriefing
-        }
-    }
-    return liveBriefing
-}
 
 function checkCallElementLimit(
     argsVal: unknown,
@@ -96,9 +74,8 @@ function checkCallElementLimit(
 }
 
 /**
- * [BOUNDARY] Enforce active `--tool-filter` and `enforceAccessBoundary` for registered tools
- * BEFORE healing and BEFORE SDK `validateToolInput` so unauthorized/disabled calls cannot
- * bypass `auditLogger.logDenial()`, leak schema errors, or pollute `agent-issues.jsonl`.
+ * [BOUNDARY] Enforce active `--tool-filter` (access boundary/denial logging run in `enforceBlockedRegisteredTool`)
+ * BEFORE healing and BEFORE SDK `validateToolInput` so disabled calls cannot leak schema errors or pollute `agent-issues.jsonl`.
  */
 function checkRegisteredToolFilterBlock(
     checkName: string,
@@ -234,7 +211,13 @@ function handleInterceptedCallError(error: unknown, request: unknown): unknown {
     if (handled !== undefined) return handled
     if (error instanceof MemoryJournalMcpError || error instanceof ZodError) {
         const errorResult = { ...formatHandlerError(error) }
-        if (!(error instanceof PermissionError || error instanceof AuthorizationError)) {
+        if (
+            !(
+                error instanceof InsufficientScopeError ||
+                error instanceof PermissionError ||
+                error instanceof AuthorizationError
+            )
+        ) {
             const reqObj = isRecord(request) ? request : undefined
             const reqParams =
                 reqObj !== undefined && isRecord(reqObj['params']) ? reqObj['params'] : undefined
@@ -332,7 +315,7 @@ function dispatchUnknownToolWithNonce(
     const isNetwork =
         options.transport === 'http' ||
         options.statelessHttp === true ||
-        context.runtime.networkTransport
+        isEffectiveNetworkTransport(context.runtime)
     const hasNonce = isValidFenceNonce(existingUnknownCtx?.fenceNonce)
     const hasNet = !isNetwork || existingUnknownCtx?.networkTransport === true
     return hasNonce && hasNet
@@ -347,6 +330,61 @@ function dispatchUnknownToolWithNonce(
           )
 }
 
+function healAndRecheckRegisteredToolCall(
+    params: Parameters<typeof healIncomingToolCallParams>[0],
+    extra: unknown,
+    preHealName: string | undefined,
+    healingEnabled: boolean,
+    isNetwork: boolean,
+    options: ServerOptions,
+    liveBriefing: ReturnType<typeof syncBriefingConfigIfNeeded>,
+    prompts: PromptDefinition[],
+    allTools: ToolRegistration[],
+    allToolNames: Set<string>,
+    context: ServerContext,
+    customToolHandlerConfig: ToolHandlerConfig,
+    readOnlyHints?: ReadonlyMap<string, boolean | undefined>
+): unknown {
+    const healError = healIncomingToolCallParams(params, options, liveBriefing, isNetwork)
+    if (healError !== undefined) return healError
+    if (typeof extra === 'object' && extra !== null) ALREADY_HEALED_REQUESTS.add(extra)
+    if (params.name === preHealName && (preHealName === undefined || !isArgumentSensitiveBlockedTool(preHealName))) return undefined
+    return enforceBlockedRegisteredTool(
+        params.name, params.arguments, healingEnabled, prompts, allTools, allToolNames,
+        context, customToolHandlerConfig, readOnlyHints
+    )
+}
+
+function stripHealingBannerFromToolResult(finalResult: unknown): unknown {
+    if (!isRecord(finalResult)) return finalResult
+    const hasStructured = isRecord(finalResult['structuredContent'])
+    const orig = hasStructured ? finalResult['structuredContent'] : undefined
+    const stripped = orig !== undefined ? stripHealingBannerFromErrorObject(orig, false) : orig
+    const scChanged = stripped !== orig
+    let contentChanged = false
+    let nextContent: unknown[] | undefined
+    if (Array.isArray(finalResult['content'])) {
+        const blocks = finalResult['content']
+        for (let i = 0; i < blocks.length; i++) {
+            const block: unknown = blocks[i]
+            if (!isRecord(block) || block['type'] !== 'text' || typeof block['text'] !== 'string') {
+                continue
+            }
+            const nextText = stripHealingBannerIfDisabled(block['text'], false)
+            if (nextText === block['text']) continue
+            nextContent ??= blocks.slice()
+            nextContent[i] = { ...block, text: nextText }
+            contentChanged = true
+        }
+    }
+    if (!scChanged && !contentChanged) return finalResult
+    return {
+        ...finalResult,
+        ...(scChanged ? { structuredContent: stripped } : {}),
+        ...(contentChanged && nextContent !== undefined ? { content: nextContent } : {}),
+    }
+}
+
 async function executeInterceptedToolCall(
     request: unknown,
     extra: unknown,
@@ -357,14 +395,20 @@ async function executeInterceptedToolCall(
     allTools: ToolRegistration[],
     allToolNames: Set<string>,
     customToolHandlerConfig: ToolHandlerConfig,
-    syncedState?: SyncedCallConfigState,
+    syncCache: SyncBriefingCache,
     readOnlyHints?: ReadonlyMap<string, boolean | undefined>
 ): Promise<unknown> {
+    let healingEnabled =
+        options.agentHealing !== false &&
+        customToolHandlerConfig.agentHealing !== false &&
+        getRequestContext()?.agentHealing !== false
     try {
         const params = hasToolCallRequestShape(request) ? request.params : undefined
-        const liveBriefing = resolveAndSyncLiveBriefing(context, options, customToolHandlerConfig, syncedState)
-        const healingEnabled =
-            options.agentHealing !== false && customToolHandlerConfig.agentHealing !== false
+        const liveBriefing = syncBriefingConfigIfNeeded(context, options, customToolHandlerConfig, syncCache)
+        healingEnabled =
+            options.agentHealing !== false &&
+            customToolHandlerConfig.agentHealing !== false &&
+            getRequestContext()?.agentHealing !== false
 
         // [INVARIANT] `checkCallElementLimit` (DoS cap) runs before `enforcePreHealToolBlocks` so
         // oversized payloads on blocked tools fail immediately with VALIDATION_ERROR (without logDenial).
@@ -372,30 +416,30 @@ async function executeInterceptedToolCall(
         if (limitErr !== undefined) return limitErr
 
         // [INVARIANT] Enforce pre-heal blocks before `healIncomingToolCallParams`, then re-check
-        // `enforceBlockedRegisteredTool` if healing rewrote `params.name` to prevent filter/RBAC bypass.
+        // `enforceBlockedRegisteredTool` if healing rewrote `params.name` or `isArgumentSensitiveBlockedTool(preHealName)` is true to prevent filter/RBAC bypass.
         const preHealName = params?.name
         const preHealAlias = healingEnabled ? resolveToolNameAlias(preHealName) : undefined
         const preBlocked = enforcePreHealToolBlocks(
             preHealName, preHealAlias, params?.arguments, healingEnabled, prompts, allTools, allToolNames,
             context, customToolHandlerConfig, readOnlyHints
         )
-        if (preBlocked !== undefined) return preBlocked
+        if (preBlocked !== undefined) {
+            return healingEnabled ? preBlocked : stripHealingBannerFromToolResult(preBlocked)
+        }
 
         const isNetwork =
             options.transport === 'http' ||
             options.statelessHttp === true ||
-            context.runtime.networkTransport
-        if (params !== undefined && healingEnabled) {
-            const healError = healIncomingToolCallParams(params, options, liveBriefing, isNetwork)
-            if (healError !== undefined) return healError
-            if (typeof extra === 'object' && extra !== null) ALREADY_HEALED_REQUESTS.add(extra)
-            if (params.name !== preHealName || (preHealName !== undefined && isArgumentSensitiveBlockedTool(preHealName))) {
-                const postBlocked = enforceBlockedRegisteredTool(
-                    params.name, params.arguments, healingEnabled, prompts, allTools, allToolNames,
-                    context, customToolHandlerConfig, readOnlyHints
-                )
-                if (postBlocked !== undefined) return postBlocked
-            }
+            isEffectiveNetworkTransport(context.runtime)
+        const isRegisteredOrAliased =
+            (preHealName !== undefined && allToolNames.has(preHealName)) ||
+            (preHealAlias !== undefined && allToolNames.has(preHealAlias))
+        if (params !== undefined && healingEnabled && isRegisteredOrAliased) {
+            const healOrBlock = healAndRecheckRegisteredToolCall(
+                params, extra, preHealName, healingEnabled, isNetwork, options, liveBriefing,
+                prompts, allTools, allToolNames, context, customToolHandlerConfig, readOnlyHints
+            )
+            if (healOrBlock !== undefined) return healOrBlock
         }
 
         applyCreateWorkspaceScope(params, customToolHandlerConfig, liveBriefing, context.runtime)
@@ -410,19 +454,14 @@ async function executeInterceptedToolCall(
         markPreCheckedToolRequest(extra, params?.name, context, customToolHandlerConfig, healingEnabled)
 
         const boundRegistry = liveBriefing?.projectRegistry ?? customToolHandlerConfig.projectRegistry
-        const forceBindRegistry = isNetwork
         const result = await runWithBoundToolContext(
-            getRequestContext(),
-            healingEnabled,
-            boundRegistry,
-            forceBindRegistry,
-            originalHandler,
-            request,
-            extra
+            getRequestContext(), healingEnabled, boundRegistry, isNetwork, originalHandler, request, extra
         )
-        return toValidationFailureResponse(result, params) ?? result
+        const finalResult = toValidationFailureResponse(result, params) ?? result
+        return healingEnabled ? finalResult : stripHealingBannerFromToolResult(finalResult)
     } catch (error: unknown) {
-        return handleInterceptedCallError(error, request)
+        const errResult = handleInterceptedCallError(error, request)
+        return healingEnabled ? errResult : stripHealingBannerFromToolResult(errResult)
     }
 }
 
@@ -438,32 +477,13 @@ export function attachCallToolInterceptor(
 ): void {
     const originalHandler = requestHandlers?.get('tools/call')
     if (originalHandler === undefined || requestHandlers === undefined) return
-    const initialConfig = context.configManager.getConfig()
-    const syncedState: SyncedCallConfigState = {
-        rawConfig: initialConfig,
-        liveBriefing: resolveActiveBriefingConfig(
-            initialConfig.briefingConfig,
-            context.allowedIoRoots,
-            undefined,
-            options.transport === 'http' ||
-                options.statelessHttp === true ||
-                context.runtime.networkTransport
-        ),
-    }
+    const syncCache: SyncBriefingCache = {}
+    syncBriefingConfigIfNeeded(context, options, customToolHandlerConfig, syncCache)
 
-    requestHandlers.set('tools/call', (request: unknown, extra: unknown) =>
+    requestHandlers.set('tools/call', (request, extra) =>
         executeInterceptedToolCall(
-            request,
-            extra,
-            originalHandler,
-            context,
-            options,
-            prompts,
-            allTools,
-            allToolNames,
-            customToolHandlerConfig,
-            syncedState,
-            readOnlyHints
+            request, extra, originalHandler, context, options, prompts,
+            allTools, allToolNames, customToolHandlerConfig, syncCache, readOnlyHints
         )
     )
 }

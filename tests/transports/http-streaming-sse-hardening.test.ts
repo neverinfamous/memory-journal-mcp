@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import * as http from 'node:http'
-import { McpServer, type JSONRPCMessage } from '@modelcontextprotocol/server'
+import {
+    McpServer,
+    WebStandardStreamableHTTPServerTransport,
+    type JSONRPCMessage,
+} from '@modelcontextprotocol/server'
 import type { Request, Response } from 'express'
 import {
     BoundedInMemoryEventStore,
@@ -96,9 +100,16 @@ describe('HTTP / Streaming / SSE Hardening', () => {
             expect(replayed).toHaveLength(1)
             expect(replayed[0]?.id).toBe(e2)
 
-            // Adding a 4th event evicts e1
+            // Adding a 4th event evicts e1 while retaining e2/e3
             const e4 = await store.storeEvent('stream-a', createJsonRpcNotification('n/2'))
             expect(e4).not.toBe(e3)
+            const retained: string[] = []
+            await store.replayEventsAfter(e2, {
+                send: async (id) => {
+                    retained.push(id)
+                },
+            })
+            expect(retained).toEqual([e4])
 
             // Evicted or unknown ID falls back gracefully to standalone SSE stream
             const fallbackStream = await store.replayEventsAfter(e1, {
@@ -111,6 +122,209 @@ describe('HTTP / Streaming / SSE Hardening', () => {
                 send: async () => undefined,
             })
             expect(afterClear).toBe(STANDALONE_SSE_STREAM_ID)
+        })
+
+        it('tracks SDK 2.6.0 UUID-prefixed standalone GET stream ID across FIFO evictions and resets on clear()', async () => {
+            const store = new BoundedInMemoryEventStore('sess-uuid', 2)
+            const standaloneUuid = '11111111-2222-4333-8444-000000000000'
+            const postUuid = '11111111-2222-4333-8444-abcdef012345'
+
+            const eGet = await store.storeEvent(standaloneUuid, {} as JSONRPCMessage)
+            // Two POST-stream events evict eGet from the 2-event ring buffer
+            await store.storeEvent(postUuid, createJsonRpcNotification('n/post-1'))
+            await store.storeEvent(postUuid, createJsonRpcNotification('n/post-2'))
+
+            // Evicted and unknown IDs still return the session's tracked standalone UUID
+            const evictedFallback = await store.replayEventsAfter(eGet, {
+                send: async () => undefined,
+            })
+            expect(evictedFallback).toBe(standaloneUuid)
+
+            const unknownFallback = await store.replayEventsAfter('unknown-event-id', {
+                send: async () => undefined,
+            })
+            expect(unknownFallback).toBe(standaloneUuid)
+
+            // clear() resets standaloneStreamId to undefined so replay falls back to STANDALONE_SSE_STREAM_ID
+            store.clear()
+            const afterClear = await store.replayEventsAfter('unknown-event-id', {
+                send: async () => undefined,
+            })
+            expect(afterClear).toBe(STANDALONE_SSE_STREAM_ID)
+        })
+
+        it('resumes cleanly through WebStandardStreamableHTTPServerTransport (known, evicted, and pre-GET unknown Last-Event-ID)', async () => {
+            const readNextSseChunk = async (
+                reader: ReadableStreamDefaultReader<Uint8Array>,
+                decoder: TextDecoder,
+                predicate: (accumulated: string) => boolean
+            ): Promise<string> => {
+                let text = ''
+                const pump = async (): Promise<string> => {
+                    const { value, done } = await reader.read()
+                    if (done) return text
+                    text += decoder.decode(value, { stream: true })
+                    if (predicate(text)) return text
+                    return pump()
+                }
+                return pump()
+            }
+
+            const initSession = async (
+                sessionId: string,
+                maxEvents: number
+            ): Promise<{
+                transport: WebStandardStreamableHTTPServerTransport
+                store: BoundedInMemoryEventStore
+            }> => {
+                const store = new BoundedInMemoryEventStore(sessionId, maxEvents)
+                const transport = new WebStandardStreamableHTTPServerTransport({
+                    sessionIdGenerator: () => sessionId,
+                    eventStore: store,
+                })
+                await transport.start()
+                let initRes: globalThis.Response | undefined
+                try {
+                    initRes = await transport.handleRequest(
+                        new Request('http://localhost/mcp', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                Accept: 'application/json, text/event-stream',
+                            },
+                            body: JSON.stringify({
+                                jsonrpc: '2.0',
+                                id: 1,
+                                method: 'initialize',
+                                params: {
+                                    protocolVersion: '2025-11-25',
+                                    capabilities: {},
+                                    clientInfo: { name: 'sse-resume-test', version: '1.0.0' },
+                                },
+                            }),
+                        })
+                    )
+                    expect(initRes.status).toBe(200)
+                } catch (err) {
+                    await transport.close().catch(() => undefined)
+                    throw err
+                } finally {
+                    await initRes?.body?.cancel().catch(() => undefined)
+                }
+                return { transport, store }
+            }
+
+            const decoder = new TextDecoder()
+
+            // 1. Unknown Last-Event-ID before any prior GET stream -> 200 text/event-stream
+            const preGet = await initSession('sess-pre-get', 4)
+            let preGetReader: ReadableStreamDefaultReader<Uint8Array> | undefined
+            try {
+                const res = await preGet.transport.handleRequest(
+                    new Request('http://localhost/mcp', {
+                        method: 'GET',
+                        headers: {
+                            'mcp-session-id': 'sess-pre-get',
+                            'Last-Event-ID': 'never-seen-id',
+                            Accept: 'text/event-stream',
+                        },
+                    })
+                )
+                expect(res.status).toBe(200)
+                expect(res.headers.get('content-type')).toContain('text/event-stream')
+                preGetReader = res.body?.getReader()
+            } finally {
+                await preGetReader?.cancel()
+                await preGet.transport.close()
+            }
+
+            // 2. Known + FIFO-evicted Last-Event-ID through real SDK sessionEventStore wrapper
+            const live = await initSession('sess-live-resume', 2)
+            let getReader: ReadableStreamDefaultReader<Uint8Array> | undefined
+            let replayReader: ReadableStreamDefaultReader<Uint8Array> | undefined
+            let evictedReader: ReadableStreamDefaultReader<Uint8Array> | undefined
+            try {
+                const getRes = await live.transport.handleRequest(
+                    new Request('http://localhost/mcp', {
+                        method: 'GET',
+                        headers: {
+                            'mcp-session-id': 'sess-live-resume',
+                            Accept: 'text/event-stream',
+                        },
+                    })
+                )
+                expect(getRes.status).toBe(200)
+                getReader = getRes.body?.getReader()
+                if (!getReader) throw new Error('Expected standalone GET stream body')
+
+                // Emit an initial standalone notification so SDK 2.6.0 assigns and sends an event ID
+                await live.transport.send(createJsonRpcNotification('notifications/initial'))
+                const initialChunk = await readNextSseChunk(getReader, decoder, (t) =>
+                    /^id: /m.test(t)
+                )
+                const idMatch = /^id: ([^\r\n]+)/m.exec(initialChunk)
+                const initialEventId = idMatch?.[1]
+                if (!initialEventId) throw new Error('Expected initial SSE event ID')
+
+                // Disconnect GET stream, then emit a server notification while disconnected
+                await getReader.cancel()
+                getReader = undefined
+                await live.transport.send(createJsonRpcNotification('notifications/missed'))
+
+                // Reconnect with known initial Last-Event-ID -> replays missed notification
+                const replayRes = await live.transport.handleRequest(
+                    new Request('http://localhost/mcp', {
+                        method: 'GET',
+                        headers: {
+                            'mcp-session-id': 'sess-live-resume',
+                            'Last-Event-ID': initialEventId,
+                            Accept: 'text/event-stream',
+                        },
+                    })
+                )
+                expect(replayRes.status).toBe(200)
+                replayReader = replayRes.body?.getReader()
+                if (!replayReader) throw new Error('Expected replay stream body')
+                const replayedChunk = await readNextSseChunk(replayReader, decoder, (t) =>
+                    t.includes('notifications/missed')
+                )
+                expect(replayedChunk).toContain('notifications/missed')
+
+                // Disconnect and evict initialEventId past maxEvents=2
+                await replayReader.cancel()
+                replayReader = undefined
+                await live.transport.send(createJsonRpcNotification('notifications/evict-1'))
+                await live.transport.send(createJsonRpcNotification('notifications/evict-2'))
+
+                // Reconnect with now-evicted initialEventId -> 200 (not 400) and receives live notification
+                const evictedRes = await live.transport.handleRequest(
+                    new Request('http://localhost/mcp', {
+                        method: 'GET',
+                        headers: {
+                            'mcp-session-id': 'sess-live-resume',
+                            'Last-Event-ID': initialEventId,
+                            Accept: 'text/event-stream',
+                        },
+                    })
+                )
+                expect(evictedRes.status).toBe(200)
+                expect(evictedRes.headers.get('content-type')).toContain('text/event-stream')
+                evictedReader = evictedRes.body?.getReader()
+                if (!evictedReader) throw new Error('Expected evicted-resume stream body')
+
+                await live.transport.send(createJsonRpcNotification('notifications/after-evict'))
+                const afterEvictChunk = await readNextSseChunk(evictedReader, decoder, (t) =>
+                    t.includes('notifications/after-evict')
+                )
+                expect(afterEvictChunk).toContain('notifications/after-evict')
+            } finally {
+                await Promise.allSettled([
+                    getReader?.cancel(),
+                    replayReader?.cancel(),
+                    evictedReader?.cancel(),
+                ])
+                await live.transport.close()
+            }
         })
     })
 
@@ -340,8 +554,9 @@ describe('HTTP / Streaming / SSE Hardening', () => {
             const addr = httpServer.address()
             const port = typeof addr === 'object' && addr !== null ? addr.port : 0
 
+            let response: globalThis.Response | undefined
             try {
-                const response = await fetch(`http://127.0.0.1:${String(port)}/mcp`, {
+                response = await fetch(`http://127.0.0.1:${String(port)}/mcp`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
@@ -360,12 +575,15 @@ describe('HTTP / Streaming / SSE Hardening', () => {
                     }),
                 })
                 expect(response.status).toBe(200)
-                await response.body?.cancel()
             } finally {
-                await close()
-                await new Promise<void>((resolve, reject) => {
-                    httpServer.close((err) => (err ? reject(err) : resolve()))
-                })
+                await response?.body?.cancel().catch(() => undefined)
+                try {
+                    await close()
+                } finally {
+                    await new Promise<void>((resolve, reject) => {
+                        httpServer.close((err) => (err ? reject(err) : resolve()))
+                    })
+                }
             }
         })
     })

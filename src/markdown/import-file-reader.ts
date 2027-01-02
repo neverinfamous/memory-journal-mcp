@@ -9,9 +9,34 @@ import { parseFrontmatter } from './frontmatter.js'
 import { assertSafeChildFileAsync } from '../utils/security-utils.js'
 import { logger } from '../utils/logger.js'
 import { getErrnoCode } from '../utils/type-guards.js'
+import { MAX_CONTENT_LENGTH } from '../handlers/tools/schemas/entry-constants.js'
 import type { ParsedFile } from './importer.js'
 
 const MAX_IMPORT_FILE_SIZE_BYTES = 5 * 1024 * 1024
+const MAX_IMPORT_CONTENT_LENGTH = MAX_CONTENT_LENGTH
+
+async function readBoundedUtf8FromHandle(
+    handle: Awaited<ReturnType<typeof open>>,
+    maxBytes: number,
+    filename: string
+): Promise<string> {
+    const chunks: Buffer[] = []
+    const chunkBuf = Buffer.alloc(64 * 1024)
+    const readNext = async (total: number): Promise<number> => {
+        const { bytesRead } = await handle.read(chunkBuf, 0, chunkBuf.length, null)
+        if (bytesRead === 0) return total
+        const nextTotal = total + bytesRead
+        if (nextTotal > maxBytes) {
+            throw new Error(
+                `File exceeds maximum size limit of 5MB (${String(nextTotal)} bytes): ${filename}`
+            )
+        }
+        chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)))
+        return readNext(nextTotal)
+    }
+    const total = await readNext(0)
+    return Buffer.concat(chunks, total).toString('utf-8')
+}
 
 export async function readAndParseMarkdownFile(
     sourceDir: string,
@@ -42,10 +67,15 @@ export async function readAndParseMarkdownFile(
             )
         }
 
-        const content = await handle.readFile('utf-8')
+        const content = await readBoundedUtf8FromHandle(handle, MAX_IMPORT_FILE_SIZE_BYTES, filename)
         const { metadata, body } = parseFrontmatter(content)
         if (!body.trim()) {
             return { skipped: true }
+        }
+        if (body.length > MAX_IMPORT_CONTENT_LENGTH) {
+            throw new Error(
+                `Imported entry body exceeds maximum length of ${String(MAX_IMPORT_CONTENT_LENGTH)} characters: ${filename}`
+            )
         }
         return { parsed: { filename, body, metadata } }
     } finally {

@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { sanitizeBannerToken } from './ansi.js';
+
 interface PowershellPair {
   key: string;
   rawVal: string;
@@ -101,6 +103,18 @@ function handleCommaRun(scan: PairScan, match: RegExpExecArray, knownKeySet: Rea
   return lastComma;
 }
 
+function findPsStringClose(content: string, quote: '"' | "'" | '`', start: number): number {
+  let q = content.indexOf(quote, start);
+  if (quote === "'") return q;
+  while (q !== -1) {
+    let bs = 0;
+    for (let k = q - 1; k >= start && content.charCodeAt(k) === 92; k--) bs++;
+    if ((bs & 1) === 0) return q;
+    q = content.indexOf(quote, q + 1);
+  }
+  return -1;
+}
+
 function scanPowershellPairs(content: string, knownKeySet: ReadonlySet<string>): PowershellPair[] {
   const scan: PairScan = {
     content,
@@ -138,13 +152,7 @@ function scanPowershellPairs(content: string, knownKeySet: ReadonlySet<string>):
       }
     }
     if (scan.inString !== false) {
-      let q = content.indexOf(scan.inString, i);
-      while (q !== -1) {
-        let bs = 0;
-        for (let k = q - 1; k >= i && content.charCodeAt(k) === 92; k--) bs++;
-        if ((bs & 1) === 0) break;
-        q = content.indexOf(scan.inString, q + 1);
-      }
+      const q = findPsStringClose(content, scan.inString, i);
       if (q === -1) break;
       scan.inString = false;
       i = q;
@@ -174,24 +182,33 @@ function scanPowershellPairs(content: string, knownKeySet: ReadonlySet<string>):
 }
 
 function stripWrappingBackslashes(cleanVal: string): string {
-  if (cleanVal.startsWith('\\') && cleanVal.endsWith('\\') && cleanVal.length >= 2) {
+  // [INVARIANT]: Only strip a single outer `\` pair when no interior `\` exists (avoids corrupting `\a\b\` or `\\server\share\`).
+  if (cleanVal.length > 2 && cleanVal.startsWith('\\') && cleanVal.endsWith('\\') && cleanVal.indexOf('\\', 1) === cleanVal.length - 1) {
     return cleanVal.slice(1, -1).trim();
   }
   return cleanVal;
 }
 
+function isSingleOuterQuoteSpan(val: string, quote: '"' | "'"): boolean {
+  if (val.length < 2 || val[0] !== quote || val[val.length - 1] !== quote) return false;
+  let escaped = false;
+  for (let i = 1; i < val.length - 1; i++) {
+    const ch = val[i];
+    if (escaped) { escaped = false; continue; }
+    if (quote === '"' && ch === '\\') { escaped = true; continue; }
+    if (ch === quote) return false;
+  }
+  return !escaped;
+}
+
 function unwrapQuotes(cleanVal: string): string | null {
-  const doubleQuoted = cleanVal.startsWith('"') && cleanVal.endsWith('"') && cleanVal.length >= 2;
-  const singleQuoted = cleanVal.startsWith("'") && cleanVal.endsWith("'") && cleanVal.length >= 2;
-  if (!doubleQuoted && !singleQuoted) return null;
+  if (!isSingleOuterQuoteSpan(cleanVal, '"') && !isSingleOuterQuoteSpan(cleanVal, "'")) return null;
   return cleanVal.slice(1, -1);
 }
 
 function cleanArrayItem(item: string): string {
   let cleaned = stripWrappingBackslashes(item.trim());
-  const doubleQuoted = cleaned.startsWith('"') && cleaned.endsWith('"') && cleaned.length >= 2;
-  const singleQuoted = cleaned.startsWith("'") && cleaned.endsWith("'") && cleaned.length >= 2;
-  if (doubleQuoted || singleQuoted) cleaned = cleaned.slice(1, -1);
+  if (isSingleOuterQuoteSpan(cleaned, '"') || isSingleOuterQuoteSpan(cleaned, "'")) cleaned = cleaned.slice(1, -1);
   return cleaned.includes('\\') ? cleaned.replace(ARRAY_UNESCAPE_RE, '$1') : cleaned;
 }
 
@@ -206,7 +223,7 @@ function splitTopLevelArrayItems(inner: string): string[] {
     if (escaped) { escaped = false; continue; }
     if (ch === '\\') {
       const nextCh = inner[i + 1] ?? '';
-      if (inQuote !== null || (nextCh !== ',' && nextCh !== ']' && nextCh !== '}' && nextCh !== ')')) {
+      if (inQuote === '"' || (inQuote === null && nextCh !== ',' && nextCh !== ']' && nextCh !== '}' && nextCh !== ')')) {
         escaped = true;
       }
       continue;
@@ -283,6 +300,8 @@ function hasPayloadIdentity(pairs: readonly PowershellPair[]): boolean {
   );
 }
 
+// [INTENT]: Recovers PowerShell-mangled object literals via known-key lookahead.
+// [INVARIANT]: Requires payload identity and skips FORBIDDEN_KEYS.
 export function tryPowershellObject(trimmed: string, knownKeys: readonly string[] | ReadonlySet<string>): unknown {
   if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return undefined;
   try {
@@ -290,6 +309,7 @@ export function tryPowershellObject(trimmed: string, knownKeys: readonly string[
     const pairs = scanPowershellPairs(trimmed.slice(1, -1).trim(), knownKeySet);
     if (!hasPayloadIdentity(pairs)) return undefined;
     const result: Record<string, unknown> = {};
+    Object.setPrototypeOf(result, null);
     for (const pair of pairs) {
       if (FORBIDDEN_KEYS.has(pair.key)) continue;
       result[pair.key] = coercePowershellValue(pair.rawVal);
@@ -297,7 +317,7 @@ export function tryPowershellObject(trimmed: string, knownKeys: readonly string[
     return result;
   } catch (err: unknown) {
     if (!(err instanceof SyntaxError)) {
-      console.error(`⚠️ PowerShell object heal error: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ PowerShell object heal error: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return undefined;
   }

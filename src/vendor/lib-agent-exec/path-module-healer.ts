@@ -4,7 +4,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { normalizeToolBasename } from './argv/tool-specs.js';
 import { convertToWslPath } from './command-utils.js';
 import { emitInterceptBanner } from './utils.js';
-import { BARREL_CANDIDATES, CANDIDATE_EXTENSIONS, cachedDirentMap, createPathProbeCache, isFilePath, logPathHeal, normalizeMntPathForHost, statPathKind, type PathProbeCache } from './path-healer.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
+import { BARREL_CANDIDATES, CANDIDATE_EXTENSIONS, WSL_DRIVE_MNT_RE, cachedDirentMap, createPathProbeCache, isFilePath, logPathHeal, normalizeMntPathForHost, statPathKind, type PathProbeCache } from './path-healer.js';
 import { isPathContained, isRealPathContained } from './path-safety.js';
 import { findNeighborFilePath } from './path-neighbor.js';
 import { resolveBuildSrcSwap } from './path-synonym.js';
@@ -83,20 +84,25 @@ function finalizeModuleResult(targetPath: string, isWsl: boolean, isEsm: boolean
   return { healed: targetPath.replace(/\\/g, '/'), wasExactFile };
 }
 
+const FILE_MNT_URL_RE = /^file:\/\/\/mnt\/[a-zA-Z](?:\/.*)?$/i;
+const FILE_URL_PREFIX_RE = /^file:\/\//i;
+
 function normalizeModuleInput(rawPath: string): { normalizedInput: string; forcedWsl: boolean } {
   const trimmed = rawPath.trim();
-  if (/^file:\/\/\/mnt\/[a-zA-Z](?:\/.*)?$/i.test(trimmed)) {
+  if (FILE_MNT_URL_RE.test(trimmed)) {
     const rawPosix = trimmed.slice('file://'.length);
     try {
-      return { normalizedInput: decodeURIComponent(rawPosix), forcedWsl: true };
+      return { normalizedInput: decodeURIComponent(new URL(trimmed).pathname), forcedWsl: true };
     } catch {
+      // Malformed percent-encoding or URL syntax falls back to raw POSIX slice.
       return { normalizedInput: rawPosix, forcedWsl: true };
     }
   }
-  if (/^file:\/\//i.test(trimmed)) {
+  if (FILE_URL_PREFIX_RE.test(trimmed)) {
     try {
       return { normalizedInput: fileURLToPath(trimmed), forcedWsl: false };
     } catch {
+      // Malformed file:// URL falls back to raw path input.
       return { normalizedInput: rawPath, forcedWsl: false };
     }
   }
@@ -111,7 +117,7 @@ function healModulePathDetailed(
   probeCache: PathProbeCache = createPathProbeCache(),
 ): { healed: string; wasExactFile: boolean } {
   const { normalizedInput, forcedWsl } = normalizeModuleInput(rawPath);
-  const isWsl = target === 'wsl2' || forcedWsl || /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(normalizedInput);
+  const isWsl = target === 'wsl2' || forcedWsl || WSL_DRIVE_MNT_RE.test(normalizedInput);
   const wslNormalized = normalizeMntPathForHost(normalizedInput);
   const windowsCwd = normalizeMntPathForHost(cwd);
   const resolvedPath = path.isAbsolute(wslNormalized) ? path.normalize(wslNormalized) : path.resolve(windowsCwd, wslNormalized);
@@ -123,6 +129,7 @@ function healModulePathDetailed(
     if (resolvedMissing === null) return forcedWsl ? finalizeModuleResult(targetPath, isWsl, isEsm, false) : { healed: rawPath, wasExactFile: false };
     targetPath = resolvedMissing;
   } else if (kind === 'dir') {
+    if (!isPathContained(targetPath, windowsCwd)) return { healed: rawPath, wasExactFile: false };
     const barrel = firstNonDirectoryBarrel(targetPath, probeCache);
     if (barrel !== null && isRealPathContained(barrel, windowsCwd, probeCache.realpaths, probeCache)) targetPath = barrel;
     else return { healed: rawPath, wasExactFile: false };
@@ -220,13 +227,13 @@ function emitModuleHealBanners(state: ModuleHealState, deferredLogs?: string[]):
   if (state.healedRequires.length > 0) {
     const hint = `Relative require (${state.healedRequires.join(', ')}) resolved against cwd.`;
     const action = 'Auto-correcting relative require path to absolute... (Frictionless Recovery)';
-    if (deferredLogs !== undefined) deferredLogs.push(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: ${action}\x1b[0m`);
+    if (deferredLogs !== undefined) deferredLogs.push(`\n${ANSI_WARN}   💡 AGENT HINT: ${sanitizeBannerToken(hint)}\n   🛠️ AUTONOMOUS HEALING: ${sanitizeBannerToken(action)}${ANSI_RESET}`);
     else logPathHeal(hint, action);
   }
   if (state.healedImports.length > 0) {
     const hint = `Relative import/export (${state.healedImports.join(', ')}) resolved against cwd.`;
     const action = 'Auto-correcting relative import path to file URL... (Frictionless Recovery)';
-    if (deferredLogs !== undefined) deferredLogs.push(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: ${action}\x1b[0m`);
+    if (deferredLogs !== undefined) deferredLogs.push(`\n${ANSI_WARN}   💡 AGENT HINT: ${sanitizeBannerToken(hint)}\n   🛠️ AUTONOMOUS HEALING: ${sanitizeBannerToken(action)}${ANSI_RESET}`);
     else logPathHeal(hint, action);
   }
 }

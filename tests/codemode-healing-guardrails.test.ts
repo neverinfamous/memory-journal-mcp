@@ -1005,7 +1005,9 @@ describe('Code Mode Anti-Hallucination & Healing Guardrails', () => {
 
             const rawScript2 = 'const data = JSON.parse(context || "{}");'
             const healed2 = healCodeModeScript(rawScript2)
-            expect(healed2).toContain('(typeof context === "string" ? JSON.parse(context) : context)')
+            expect(healed2).toContain(
+                '(typeof context === "string" && context !== "" ? JSON.parse(context) : context !== undefined && context !== null && typeof context === "object" ? context : JSON.parse(context || "{}"))'
+            )
 
             const rawScript3 = 'const payload = JSON.parse(context.data);'
             const healed3 = healCodeModeScript(rawScript3)
@@ -1060,12 +1062,14 @@ describe('Code Mode Anti-Hallucination & Healing Guardrails', () => {
     describe('Layer 8: Raw JSON Payloads, updateMemory Aliases, and Method Help Introspection', () => {
         it('should map updateMemory, createMemory, addMemory, recordMemory, and setMemory in METHOD_ALIASES', async () => {
             const { METHOD_ALIASES } = await import('../src/codemode/api-constants.js')
-            expect(METHOD_ALIASES.core?.updateMemory).toBe('createEntry')
-            expect(METHOD_ALIASES.core?.update_memory).toBe('createEntry')
+            expect(METHOD_ALIASES.core?.updateMemory).toBe('updateEntry')
+            expect(METHOD_ALIASES.core?.update_memory).toBe('updateEntry')
             expect(METHOD_ALIASES.core?.createMemory).toBe('createEntry')
             expect(METHOD_ALIASES.core?.addMemory).toBe('createEntry')
             expect(METHOD_ALIASES.core?.recordMemory).toBe('createEntry')
-            expect(METHOD_ALIASES.core?.setMemory).toBe('createEntry')
+            expect(METHOD_ALIASES.core?.setMemory).toBe('updateEntry')
+            expect(METHOD_ALIASES.core?.saveMemory).toBe('updateEntry')
+            expect(METHOD_ALIASES.core?.updateJournal).toBe('updateEntry')
 
             expect(METHOD_ALIASES.admin?.updateMemory).toBe('updateEntry')
             expect(METHOD_ALIASES.admin?.update_memory).toBe('updateEntry')
@@ -2815,6 +2819,51 @@ return { success: true, projectId };
                 targetId: 14515,
                 relationType: 'implements',
             })
+        })
+
+        it('SP1: preserves string-typed *_id tool schema fields against numeric coercion on all-digit values', async () => {
+            const { z } = await import('zod')
+            const { getTools } = await import('../src/handlers/tools/index.js')
+            const { convertKeysToSnakeCase } = await import('../src/codemode/api/key-normalizer.js')
+            const dummyContext = {
+                db: {} as import('../src/database/core/interfaces.js').IDatabaseAdapter,
+            }
+            const registeredTools = getTools(dummyContext)
+            const checkedKeys = new Set<string>()
+
+            for (const tool of registeredTools) {
+                if (!(tool.inputSchema instanceof z.ZodType)) continue
+                const jsonSchema = z.toJSONSchema(tool.inputSchema, { unrepresentable: 'any' }) as {
+                    properties?: Record<string, { type?: string | string[] }>
+                }
+                const props = jsonSchema.properties ?? {}
+                for (const [propName, propDef] of Object.entries(props)) {
+                    if (!propName.endsWith('_id')) continue
+                    const propType = propDef.type
+                    const isPureString =
+                        propType === 'string' ||
+                        (Array.isArray(propType) &&
+                            propType.includes('string') &&
+                            !propType.includes('number') &&
+                            !propType.includes('integer'))
+                    if (!isPureString) continue
+
+                    checkedKeys.add(propName)
+                    const camelKey = propName.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
+                    const allDigitHex = '1234567890123456'
+
+                    const snakeOut = convertKeysToSnakeCase({ [propName]: allDigitHex }, tool.name)
+                    expect(typeof snakeOut[propName]).toBe('string')
+                    expect(snakeOut[propName]).toBe(allDigitHex)
+
+                    const camelOut = convertKeysToSnakeCase({ [camelKey]: allDigitHex }, tool.name)
+                    expect(typeof camelOut[propName]).toBe('string')
+                    expect(camelOut[propName]).toBe(allDigitHex)
+                }
+            }
+
+            expect(checkedKeys.has('query_id')).toBe(true)
+            expect(checkedKeys.has('workspace_id')).toBe(true)
         })
     })
 })

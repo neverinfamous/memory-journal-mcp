@@ -21,7 +21,7 @@ import {
 /**
  * Extract the client IP address from the request.
  * Note: req.ip correctly respects proxy boundaries because
- * `this.app.set('trust proxy', 'loopback')` is configured globally in the HTTP server
+ * `app.set('trust proxy', 'loopback')` is configured globally in `HttpTransport`'s constructor (`http-transport.ts`)
  * when `trustProxy` is enabled. This prevents client IP spoofing while supporting reverse proxies.
  * Falls back to req.socket.remoteAddress if req.ip is not available.
  */
@@ -83,6 +83,14 @@ export function rateLimitIdentity(authorization: string | undefined, clientIp: s
     return getCachedIpDigest(clientIp)
 }
 
+export function isRateLimitWindowExpired(
+    entry: RateLimitEntry,
+    now: number,
+    windowMs: number
+): boolean {
+    return now > entry.resetTime || entry.resetTime - now > windowMs
+}
+
 /**
  * Check rate limit for a request.
  * Returns object with `allowed` flag and optional `retryAfterSeconds`.
@@ -96,8 +104,7 @@ export function checkRateLimit(
         return { allowed: true }
     }
 
-    // Key on client IP only: this runs before authentication, so keying on the raw
-    // bearer token would let rotating fake tokens mint unlimited buckets.
+    // [BOUNDARY] Key pre-auth rate limiting on client IP only so rotating fake bearer tokens cannot mint unlimited buckets.
     const clientIdentity = rateLimitIdentity(undefined, getClientIp(req))
     const now = Date.now()
     const windowMs = config.rateLimitWindowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS
@@ -105,12 +112,12 @@ export function checkRateLimit(
 
     const entry = rateLimitMap.get(clientIdentity)
 
-    if (!entry || now > entry.resetTime) {
+    if (!entry || isRateLimitWindowExpired(entry, now, windowMs)) {
         // Enforce hard cap to prevent Map OOM from unbounded IP spoofing
         if (rateLimitMap.size >= 10000 && !rateLimitMap.has(clientIdentity)) {
             // Cleanup expired entries first
             for (const [key, val] of rateLimitMap.entries()) {
-                if (now > val.resetTime) {
+                if (isRateLimitWindowExpired(val, now, windowMs)) {
                     rateLimitMap.delete(key)
                 }
             }
@@ -139,7 +146,7 @@ export function checkRateLimit(
     }
 
     if (entry.count >= maxRequests) {
-        const retryAfterSeconds = Math.ceil((entry.resetTime - now) / 1000)
+        const retryAfterSeconds = Math.max(1, Math.ceil((entry.resetTime - now) / 1000))
         return { allowed: false, retryAfterSeconds }
     }
 
@@ -150,10 +157,7 @@ export function checkRateLimit(
 // Security Headers
 
 /**
- * Set security headers for all responses.
- *
- * Headers: X-Content-Type-Options, X-Frame-Options, Cache-Control,
- * Content-Security-Policy, Permissions-Policy, Referrer-Policy, HSTS (opt-in).
+ * Set security headers for all responses (HSTS opt-in).
  */
 export function setSecurityHeaders(res: Response, config: HttpTransportConfig): void {
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -171,16 +175,8 @@ export function setSecurityHeaders(res: Response, config: HttpTransportConfig): 
 
 // CORS
 
-/** True when a hostname/bind host refers to a loopback interface. */
-export function isLoopbackHost(host: string): boolean {
-    const normalized = host.trim().toLowerCase()
-    return (
-        normalized === 'localhost' ||
-        normalized === '127.0.0.1' ||
-        normalized === '::1' ||
-        normalized === '[::1]'
-    )
-}
+import { isLoopbackHost } from '../../utils/network-safety.js'
+export { isLoopbackHost }
 
 /** Brackets bare IPv6 literals for safe URL interpolation. */
 export function formatHostForUrl(host: string): string {
@@ -206,6 +202,7 @@ function getCachedCorsPolicy(config: HttpTransportConfig): CachedCorsPolicy {
         (typeof config.authToken === 'string' && config.authToken.trim() !== '') ||
         config.oauthEnabled === true
     const cached = CORS_POLICY_CACHE.get(config)
+    // Callers must treat config.corsOrigins as immutable after construction (HttpTransport freezes it).
     if (
         cached !== undefined &&
         cached.originsRef === originsRef &&
@@ -248,8 +245,8 @@ function getCachedCorsPolicy(config: HttpTransportConfig): CachedCorsPolicy {
  * sanitizer expressions (object property lookup via `in`, `Set.has()`, etc.) —
  * `Array.some()` with a callback is NOT recognized as a sanitizer.
  *
- * Wildcard subdomain patterns (`*.example.com`) are not supported when
- * `corsAllowCredentials` is true. For credentialed CORS, list explicit origins.
+ * Wildcard subdomain patterns (`*.example.com`) are never supported (exact
+ * `origin in checkedWhitelist` or literal `'*'` only), regardless of `corsAllowCredentials`.
  */
 export function setCorsHeaders(req: Request, res: Response, config: HttpTransportConfig): boolean {
     const policy = getCachedCorsPolicy(config)

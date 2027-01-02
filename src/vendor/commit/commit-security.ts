@@ -20,7 +20,10 @@ const SAFE_ENV_BASENAMES: ReadonlySet<string> = new Set([
 ]);
 const PRIVATE_KEY_EXT_RE = /\.(?:pem|key|p12|pfx)$/;
 const PRIVATE_KEY_NAMES: ReadonlySet<string> = new Set(['id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa']);
+const SENSITIVE_PATH_FAST_RE = /(?:agents|issues\.jsonl|\.env|\.pem|\.key|\.p12|\.pfx|id_rsa|id_ed25519|id_ecdsa|id_dsa)/i;
 const GLOB_META_RE = /[*?[\]]/;
+const IS_WIN32 = process.platform === 'win32';
+const BACKSLASH_RE = /\\/g;
 
 export function isGlobTarget(p: string): boolean {
   return GLOB_META_RE.test(p);
@@ -32,6 +35,7 @@ const GITHUB_TOKEN_RE = /\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]+\b/g;
 const CLI_FLAG_SECRET_RE = /((?:^|[\s;|&(])--(?:[a-z0-9]+[-_])*(?:auth[_-]?token|token|api[_-]?key|passw(?:or)?d|secret|encryption[_-]?key|sqlcipher[_-]?key|dd[_-]?api[_-]?key|dd[_-]?app[_-]?key|private[_-]?key|signing[_-]?key|access[_-]?token|github[_-]?token|npm[_-]?token|webhook[_-]?secret|key)(?:=|[ \t]+))(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s;|&()'"<>]+)/gi;
 const KEY_SECRET_RE = /(?<![A-Za-z0-9_-])((?:PRAGMA[ \t]+key|(?:[A-Za-z0-9]+[_-])*(?:token|secret|passw(?:or)?d|api[_-]?key|auth[_-]?token|encryption[_-]?key|sqlcipher[_-]?key|dd[_-]?api[_-]?key|dd[_-]?app[_-]?key|private[_-]?key|signing[_-]?key)|(?:access|refresh|id|session|bearer)[_-]?token|(?:client|webhook|signing)[_-]?secret)(?:[_-][A-Za-z0-9]+)*)(["']?[ \t]*[:=][ \t]*)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|[^\s"',;}{]+)/gi;
 
+// [INVARIANT]: Allows TAB (9), LF (10), and CR (13) while rejecting 0-8, 11-12, 14-31, and 127; callers requiring single-line text must check CR/LF separately.
 export function hasDisallowedControlChars(text: string): boolean {
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
@@ -57,8 +61,8 @@ export function stripWin32TrailingDotsAndSpaces(seg: string): string {
 }
 
 export function assertSafeCliPath(rawPath: string, flagName: string): void {
-  if (rawPath.includes('\0')) {
-    throw new Error(`Unsafe ${flagName} path: NUL byte is not allowed.`);
+  if (hasDisallowedControlChars(rawPath) || /[\r\n]/.test(rawPath)) {
+    throw new Error(`Unsafe ${flagName} path: control characters or NUL bytes are not allowed.`);
   }
   if (UNC_OR_WIN_DEVICE_PREFIX_RE.test(rawPath)) {
     throw new Error(`Unsafe ${flagName} path: UNC and Win32 device paths are not allowed.`);
@@ -81,7 +85,9 @@ export function assertSafeCliPath(rawPath: string, flagName: string): void {
   }
 }
 
+// [INVARIANT]: SENSITIVE_PATH_FAST_RE must remain a superset of every downstream rule, and path segments strip Win32 trailing dots/spaces so new secret patterns cannot be silently bypassed.
 export function isSensitiveRepoPath(filepath: string): boolean {
+  if (!SENSITIVE_PATH_FAST_RE.test(filepath)) return false;
   const normalizedSegments = filepath
     .replace(/\\/g, '/')
     .replace(/^\.\//, '')
@@ -191,6 +197,39 @@ export function cleanupPrivateTempDir(dirPath: string): void {
   }
 }
 
+/** Read a regular non-symlink file via `O_NOFOLLOW` + `fstatSync` `(dev, ino)` check and bounded `readSync` (`+1` byte probes concurrent growth). */
+export function readBoundedFdUtf8(filePath: string, knownLstat: fs.Stats, maxBytes: number): string {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+  const fd = fs.openSync(filePath, flags);
+  try {
+    const fstat = fs.fstatSync(fd);
+    if (!fstat.isFile() || fstat.size > maxBytes) {
+      throw new Error(`File failed regular-file/size verification (${String(maxBytes)} byte limit).`);
+    }
+    if (knownLstat.ino !== 0 && fstat.ino !== 0 && (knownLstat.dev !== fstat.dev || knownLstat.ino !== fstat.ino)) {
+      throw new Error(`File identity changed during open: ${filePath}`);
+    }
+    const allocCap = Math.min(maxBytes, fstat.size) + 1;
+    const buf = Buffer.allocUnsafe(allocCap);
+    let total = 0;
+    while (total < allocCap) {
+      const bytesRead = fs.readSync(fd, buf, total, allocCap - total, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new Error(`File exceeds maximum size of ${String(maxBytes)} bytes.`);
+      }
+    }
+    if (total === allocCap && total <= maxBytes) {
+      throw new Error(`File changed size during read: ${filePath}`);
+    }
+    return buf.subarray(0, total).toString('utf-8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// [BOUNDARY]: Validates isSensitiveRepoPath across resolvedPath, canonicalTarget (symlinked parent + original basename), and realTarget before O_NOFOLLOW + (dev, ino) TOCTOU verification in readBoundedFdUtf8.
 function readBoundedRegularFile(
   resolvedPath: string,
   flagName: string,
@@ -210,39 +249,20 @@ function readBoundedRegularFile(
   }
   const realTarget = fs.realpathSync.native(resolvedPath);
   const canonicalTarget = path.join(path.dirname(realTarget), path.basename(resolvedPath));
-  if (isSensitiveRepoPath(canonicalTarget) || isSensitiveRepoPath(realTarget)) {
+  if (canonicalTarget !== resolvedPath && isSensitiveRepoPath(canonicalTarget)) {
+    throw new Error(`Refusing to read sensitive file for ${flagName}: ${resolvedPath}`);
+  }
+  if (realTarget !== resolvedPath && realTarget !== canonicalTarget && isSensitiveRepoPath(realTarget)) {
     throw new Error(`Refusing to read sensitive file for ${flagName}: ${resolvedPath}`);
   }
   if (lstat.size > maxBytes) {
     throw new Error(`${flagName} exceeds maximum size of ${String(maxBytes)} bytes.`);
   }
-  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
-  const fd = fs.openSync(realTarget, flags);
-  try {
-    const fstat = fs.fstatSync(fd);
-    if (!fstat.isFile() || fstat.size > maxBytes) {
-      throw new Error(`${flagName} failed regular-file/size verification (${String(maxBytes)} byte limit).`);
-    }
-    const buf = Buffer.allocUnsafe(Math.min(maxBytes + 1, 8192));
-    const chunks: Buffer[] = [];
-    let total = 0;
-    while (true) {
-      const bytesRead = fs.readSync(fd, buf, 0, buf.length, null);
-      if (bytesRead === 0) break;
-      total += bytesRead;
-      if (total > maxBytes) {
-        throw new Error(`${flagName} exceeds maximum size of ${String(maxBytes)} bytes.`);
-      }
-      chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
-    }
-    return Buffer.concat(chunks, total).toString('utf-8');
-  } finally {
-    fs.closeSync(fd);
-  }
+  return readBoundedFdUtf8(realTarget, lstat, maxBytes);
 }
 
-export function readBoundedHistoryFile(resolvedPath: string, maxBytes = 65536): string {
-  return readBoundedRegularFile(resolvedPath, '--history-file', maxBytes);
+export function readBoundedHistoryFile(resolvedPath: string, maxBytes = 65536, knownLstat?: fs.Stats): string {
+  return readBoundedRegularFile(resolvedPath, '--history-file', maxBytes, knownLstat);
 }
 
 export function readBoundedAddFile(resolvedPath: string, maxBytes = 262_144, knownLstat?: fs.Stats): string {
@@ -262,6 +282,23 @@ export function redactSensitiveText(text: string): string {
     );
 }
 
+function recordStagedEntry(
+  indexStatus: string | undefined,
+  filepath: string,
+  isScratchPath: (filepath: string) => boolean,
+  stagedFiles: string[],
+  stagedModifiedFiles: string[],
+  stagedScratchFiles: string[],
+  stagedSensitiveFiles: string[]
+): void {
+  stagedFiles.push(filepath);
+  if (indexStatus !== 'A') stagedModifiedFiles.push(filepath);
+  // [INVARIANT]: Staged deletions (D) bypass scratch/sensitive guards so accidentally tracked secrets can be removed.
+  if (indexStatus !== 'D' && isScratchPath(filepath)) stagedScratchFiles.push(filepath);
+  else if (indexStatus !== 'D' && isSensitiveRepoPath(filepath)) stagedSensitiveFiles.push(filepath);
+}
+
+// [INVARIANT]: allowedRepoRelPaths keys must be pre-normalized POSIX repo-relative paths (lowercased on win32) so staged entries are not silently excluded from stagedFiles or scratch/sensitive guards.
 export function parseStagedStatus(
   status: string,
   isScratchPath: (filepath: string) => boolean,
@@ -302,19 +339,27 @@ export function parseStagedStatus(
     if (isUnmerged) {
       unmergedFiles.push(filepath);
     } else if (indexStatus !== ' ' && indexStatus !== '?') {
-      const normalizedKey = (process.platform === 'win32' ? filepath.toLowerCase() : filepath).replace(/\\/g, '/');
-      if (allowedRepoRelPaths !== undefined && !allowedRepoRelPaths.has(normalizedKey)) {
-        // Excluded from --only bulk commit scope
-      } else {
+      let excluded = false;
+      if (allowedRepoRelPaths !== undefined) {
+        const folded = IS_WIN32 ? filepath.toLowerCase() : filepath;
+        const normalizedKey = folded.includes('\\') ? folded.replace(BACKSLASH_RE, '/') : folded;
+        excluded = !allowedRepoRelPaths.has(normalizedKey);
+      }
+      if (!excluded) {
         hasStagedFiles = true;
-        stagedFiles.push(filepath);
-        if (indexStatus !== 'A') stagedModifiedFiles.push(filepath);
-        // [INVARIANT]: Staged deletions (D) bypass scratch/sensitive guards so accidentally tracked secrets can be removed; R/C entries consume two NUL-separated records below.
-        if (indexStatus !== 'D' && isScratchPath(filepath)) stagedScratchFiles.push(filepath);
-        else if (indexStatus !== 'D' && isSensitiveRepoPath(filepath)) stagedSensitiveFiles.push(filepath);
+        recordStagedEntry(
+          indexStatus,
+          filepath,
+          isScratchPath,
+          stagedFiles,
+          stagedModifiedFiles,
+          stagedScratchFiles,
+          stagedSensitiveFiles
+        );
       }
     }
 
+    // [INVARIANT]: R/C entries consume two NUL-separated records in `git status -z`.
     if (indexStatus === 'R' || indexStatus === 'C' || workTreeStatus === 'R' || workTreeStatus === 'C') {
       i += 2;
     } else {
@@ -322,4 +367,34 @@ export function parseStagedStatus(
     }
   }
   return { hasStagedFiles, stagedScratchFiles, stagedSensitiveFiles, stagedFiles, stagedModifiedFiles, unmergedFiles };
+}
+
+export function isRegularNonSymlinkFile(filePath: string): boolean {
+  const stats = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  return stats !== undefined && !stats.isSymbolicLink() && stats.isFile();
+}
+
+export function hasSymlinkAncestorSync(targetPath: string): boolean {
+  let current = path.dirname(path.resolve(targetPath));
+  while (true) {
+    let stats: fs.Stats | undefined;
+    try {
+      stats = fs.lstatSync(current, { throwIfNoEntry: false });
+    } catch {
+      // Fail closed on EACCES/EPERM/ENOTDIR or other unexpected filesystem errors.
+      return true;
+    }
+    if (stats?.isSymbolicLink()) return true;
+    const parent = path.dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
+}
+
+export function tryRealpath(targetPath: string): string | null {
+  try {
+    return fs.realpathSync.native(targetPath);
+  } catch {
+    return null;
+  }
 }

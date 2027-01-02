@@ -15,7 +15,7 @@ function invokeGroupMethod(
 ): unknown {
     const groupObj = shimMj[group]
     if (isObjectOrFunction(groupObj)) {
-        const fn: unknown =
+        const fn =
             (Reflect.get(groupObj, camelName) as unknown) ??
             (Reflect.get(groupObj, snakeName) as unknown)
         if (isCallable(fn)) {
@@ -29,6 +29,8 @@ const unmappedResult = (note?: string): Promise<Record<string, unknown>> =>
     Promise.resolve({
         success: false,
         code: 'VALIDATION_ERROR',
+        category: 'validation',
+        recoverable: true,
         error: 'Statement could not be mapped to a journal method',
         ...(note !== undefined ? { _healing_note: note } : {}),
     })
@@ -45,6 +47,7 @@ const ACTION_TARGETS: Record<string, [group: string, camel: string, snake: strin
     ],
     get_by_id: [['core', 'getEntryById', 'get_entry_by_id']],
 }
+Object.setPrototypeOf(ACTION_TARGETS, null)
 
 export interface PreparedStatementShim {
     run: (...args: unknown[]) => unknown
@@ -59,6 +62,7 @@ export interface PreparedStatementShim {
     safeIntegers: () => PreparedStatementShim
 }
 
+// [BOUNDARY] Routes hallucinated `db.prepare(sql)` strictly through `parseSqlStatement` + null-prototype `ACTION_TARGETS`; fails closed on unmapped SQL without executing SQLite directly.
 export function createPreparedStatementShim(
     sql: string,
     shimMj: Record<string, unknown>

@@ -1,6 +1,7 @@
 /**
  * Asynchronous path-containment and symlink guards for async I/O handlers.
  * Mirrors the synchronous guarantees in `path-safety.ts` without blocking the event loop.
+ * [BOUNDARY] Enforces dangling-symlink ancestor rejection (`resolveRealTargetPathAsync`), dual raw/percent-decoded/Windows-trimmed `allowedRoots` containment (`assertSafeDirectoryPathAsync`), and child-symlink rejection (`assertSafeChildFileAsync`).
  */
 
 import * as fsPromises from 'node:fs/promises'
@@ -59,7 +60,47 @@ async function resolveRealTargetPathAsync(targetInput: string): Promise<string> 
     return remainder ? pathMod.join(existingRealPath, remainder) : existingRealPath
 }
 
-async function resolveAllowedRootsAsync(rawRoots: string[]): Promise<string[]> {
+const READ_BOUNDED_CHUNK_BYTES = 65_536
+
+export async function readAllBytesBounded(
+    handle: Pick<fsPromises.FileHandle, 'read'>,
+    maxBytes: number,
+    sizeHint?: number
+): Promise<Buffer> {
+    if (maxBytes <= 0) return Buffer.alloc(0)
+    const initialSize =
+        sizeHint !== undefined && Number.isFinite(sizeHint) && sizeHint > 0
+            ? Math.min(maxBytes, Math.trunc(sizeHint))
+            : Math.min(maxBytes, READ_BOUNDED_CHUNK_BYTES)
+    const firstBuf = Buffer.allocUnsafe(initialSize)
+    let firstOffset = 0
+    while (firstOffset < initialSize) {
+        // eslint-disable-next-line no-await-in-loop -- Sequential bounded read into initial buffer
+        const { bytesRead } = await handle.read(
+            firstBuf,
+            firstOffset,
+            initialSize - firstOffset,
+            firstOffset
+        )
+        if (bytesRead === 0) return firstBuf.subarray(0, firstOffset)
+        firstOffset += bytesRead
+    }
+    if (firstOffset >= maxBytes) return firstBuf
+    const chunks: Buffer[] = [firstBuf]
+    let totalBytes = firstOffset
+    while (totalBytes < maxBytes) {
+        const chunkLen = Math.min(READ_BOUNDED_CHUNK_BYTES, maxBytes - totalBytes)
+        const chunk = Buffer.allocUnsafe(chunkLen)
+        // eslint-disable-next-line no-await-in-loop -- Sequential bounded chunk read for concurrent growth
+        const { bytesRead } = await handle.read(chunk, 0, chunkLen, totalBytes)
+        if (bytesRead === 0) break
+        chunks.push(bytesRead === chunkLen ? chunk : chunk.subarray(0, bytesRead))
+        totalBytes += bytesRead
+    }
+    return chunks.length === 1 ? firstBuf : Buffer.concat(chunks, totalBytes)
+}
+
+async function resolveAllowedRootsAsync(rawRoots: string[]): Promise<readonly string[]> {
     if (rawRoots.length === 0) {
         throw new PathTraversalError(
             'No allowed input/output roots configured for sandbox boundary. Please configure ALLOWED_IO_ROOTS env variable or pass --allowed-io-roots with absolute paths (e.g. C:\\my\\path) to enable filesystem operations.'
@@ -72,6 +113,7 @@ async function resolveAllowedRootsAsync(rawRoots: string[]): Promise<string[]> {
 
     const resolvedList = await Promise.all(
         rawRoots.map(async (root): Promise<string | undefined> => {
+            if (root.trim() === '') return undefined
             const pathMod = selectPathModule(root)
             const normalizedRoot = pathMod === path.win32 ? root.replace(/\//g, '\\') : root
             const resolvedRoot = pathMod.resolve(normalizedRoot)

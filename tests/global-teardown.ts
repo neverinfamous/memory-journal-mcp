@@ -1,21 +1,18 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-export async function teardown() {
+export function teardown(): void {
     try {
         const backupsDir = path.resolve(process.cwd(), 'backups')
-        if (fs.existsSync(backupsDir)) {
-            // Only delete if it's the root backups dir (safety check)
-            if (path.basename(backupsDir) === 'backups') {
-                fs.rmSync(backupsDir, { recursive: true, force: true })
-            }
+        const backupsStat = fs.lstatSync(backupsDir, { throwIfNoEntry: false })
+        if (backupsStat !== undefined && !backupsStat.isSymbolicLink() && backupsStat.isDirectory()) {
+            fs.rmSync(backupsDir, { recursive: true, force: true })
         }
 
         const edgeCasesDir = path.resolve(process.cwd(), 'test-backup-edge-cases')
-        if (fs.existsSync(edgeCasesDir)) {
-            if (path.basename(edgeCasesDir) === 'test-backup-edge-cases') {
-                fs.rmSync(edgeCasesDir, { recursive: true, force: true })
-            }
+        const edgeStat = fs.lstatSync(edgeCasesDir, { throwIfNoEntry: false })
+        if (edgeStat !== undefined && !edgeStat.isSymbolicLink() && edgeStat.isDirectory()) {
+            fs.rmSync(edgeCasesDir, { recursive: true, force: true })
         }
 
         // Clean up root test databases that tests failed to clean up (e.g., due to missing db.close())

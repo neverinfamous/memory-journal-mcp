@@ -210,22 +210,80 @@ export function findBalancedDelimitedBlockEnd(
 }
 
 const NESTED_PROP_BLOCK_RE =
+    /\b(?:auto_context|autoContext|relationships|anchors|tags)\s*:\s*(?:JSON\.stringify\s*(\()|([{[]))/gi
+const NESTED_NON_TAG_PROP_BLOCK_RE =
     /\b(?:auto_context|autoContext|relationships|anchors)\s*:\s*(?:JSON\.stringify\s*(\()|([{[]))/gi
 
-export function stripNestedPropBlocks(code: string): string {
+// [INVARIANT] Track quoted literals (', ", `) so nested-prop scanners jump past field-like substrings inside string values.
+// [BOUNDARY] Comments and template interpolations are not parsed here.
+function collectQuotedStringSpans(code: string): [number, number][] {
+    const spans: [number, number][] = []
+    let i = 0
+    while (i < code.length) {
+        const ch = code[i]
+        if (ch === "'" || ch === '"' || ch === '`') {
+            const start = i
+            i++
+            let escaped = false
+            while (i < code.length) {
+                const cur = code[i]
+                if (escaped) {
+                    escaped = false
+                } else if (cur === '\\') {
+                    escaped = true
+                } else if (cur === ch) {
+                    i++
+                    break
+                }
+                i++
+            }
+            spans.push([start, i])
+            continue
+        }
+        i++
+    }
+    return spans
+}
+
+function advanceSpanIndex(spans: readonly [number, number][], spanIdx: number, offset: number): number {
+    let idx = spanIdx
+    while (idx < spans.length) {
+        const span = spans[idx]
+        if (span === undefined || span[1] > offset) break
+        idx++
+    }
+    return idx
+}
+
+function isOffsetInsideStringSpan(spans: readonly [number, number][], spanIdx: number, offset: number): boolean {
+    const span = spans[spanIdx]
+    return span !== undefined && offset >= span[0] && offset < span[1]
+}
+
+export function stripNestedPropBlocks(code: string, includeTags = true): string {
     if (!code.includes(':')) return code
+    const pattern = includeTags ? NESTED_PROP_BLOCK_RE : NESTED_NON_TAG_PROP_BLOCK_RE
+    let stringSpans: [number, number][] | undefined
+    let spanIdx = 0
     const out: string[] = []
     let plainStart = 0
-    NESTED_PROP_BLOCK_RE.lastIndex = 0
+    pattern.lastIndex = 0
     let m: RegExpExecArray | null
-    while ((m = NESTED_PROP_BLOCK_RE.exec(code)) !== null) {
+    while ((m = pattern.exec(code)) !== null) {
         const matchStart = m.index
+        stringSpans ??= collectQuotedStringSpans(code)
+        spanIdx = advanceSpanIndex(stringSpans, spanIdx, matchStart)
+        if (isOffsetInsideStringSpan(stringSpans, spanIdx, matchStart)) {
+            const spanEnd = stringSpans[spanIdx]?.[1] ?? matchStart + m[0].length
+            pattern.lastIndex = spanEnd
+            continue
+        }
         if (m[1] !== undefined) {
             if (matchStart > plainStart) out.push(code.slice(plainStart, matchStart))
             const endIdx = findBalancedDelimitedBlockEnd(code, matchStart + m[0].length - 1, '(', ')')
             out.push('""')
             plainStart = endIdx
-            NESTED_PROP_BLOCK_RE.lastIndex = endIdx
+            pattern.lastIndex = endIdx
             continue
         }
         if (m[2] !== undefined) {
@@ -234,6 +292,47 @@ export function stripNestedPropBlocks(code: string): string {
             const closeChar = openChar === '{' ? '}' : ']'
             const endIdx = findBalancedDelimitedBlockEnd(code, matchStart + m[0].length - 1, openChar, closeChar)
             out.push(`${openChar}${closeChar}`)
+            plainStart = endIdx
+            pattern.lastIndex = endIdx
+        }
+    }
+    if (plainStart === 0) return code
+    if (plainStart < code.length) out.push(code.slice(plainStart))
+    return out.join('')
+}
+
+/**
+ * Replaces nested `auto_context`/`relationships`/`anchors`/`tags` blocks with equal-length spaces
+ * so character-offset spans extracted from the masked view slice accurately out of the original string.
+ */
+export function maskNestedPropBlocks(code: string): string {
+    if (!code.includes(':')) return code
+    let stringSpans: [number, number][] | undefined
+    let spanIdx = 0
+    const out: string[] = []
+    let plainStart = 0
+    NESTED_PROP_BLOCK_RE.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = NESTED_PROP_BLOCK_RE.exec(code)) !== null) {
+        const matchStart = m.index
+        stringSpans ??= collectQuotedStringSpans(code)
+        spanIdx = advanceSpanIndex(stringSpans, spanIdx, matchStart)
+        if (isOffsetInsideStringSpan(stringSpans, spanIdx, matchStart)) {
+            const spanEnd = stringSpans[spanIdx]?.[1] ?? matchStart + m[0].length
+            NESTED_PROP_BLOCK_RE.lastIndex = spanEnd
+            continue
+        }
+        let endIdx = -1
+        if (m[1] !== undefined) {
+            endIdx = findBalancedDelimitedBlockEnd(code, matchStart + m[0].length - 1, '(', ')')
+        } else if (m[2] !== undefined) {
+            const openChar = m[2]
+            const closeChar = openChar === '{' ? '}' : ']'
+            endIdx = findBalancedDelimitedBlockEnd(code, matchStart + m[0].length - 1, openChar, closeChar)
+        }
+        if (endIdx > matchStart) {
+            if (matchStart > plainStart) out.push(code.slice(plainStart, matchStart))
+            out.push(' '.repeat(endIdx - matchStart))
             plainStart = endIdx
             NESTED_PROP_BLOCK_RE.lastIndex = endIdx
         }
@@ -251,10 +350,14 @@ export function stripNonKeyStringLiterals(code: string): string {
     const out: string[] = []
     let i = 0
     let plainStart = 0
+    let sq = code.indexOf("'", 0)
+    let dq = code.indexOf('"', 0)
+    let bt = code.indexOf('`', 0)
+    let bs = code.indexOf('\\', 0)
     while (i < code.length) {
-        const sq = code.indexOf("'", i)
-        const dq = code.indexOf('"', i)
-        const bt = code.indexOf('`', i)
+        if (sq !== -1 && sq < i) sq = code.indexOf("'", i)
+        if (dq !== -1 && dq < i) dq = code.indexOf('"', i)
+        if (bt !== -1 && bt < i) bt = code.indexOf('`', i)
         let qIdx = sq === -1 ? dq : dq === -1 ? sq : sq < dq ? sq : dq
         if (bt !== -1 && (qIdx === -1 || bt < qIdx)) qIdx = bt
         if (qIdx === -1) break
@@ -262,9 +365,10 @@ export function stripNonKeyStringLiterals(code: string): string {
         const ch = code[qIdx] ?? ''
         if (qIdx > plainStart) out.push(code.slice(plainStart, qIdx))
         let j = qIdx + 1
+        let endQ = code.indexOf(ch, j)
         while (j < code.length) {
-            const bs = code.indexOf('\\', j)
-            const endQ = code.indexOf(ch, j)
+            if (bs !== -1 && bs < j) bs = code.indexOf('\\', j)
+            if (endQ !== -1 && endQ < j) endQ = code.indexOf(ch, j)
             if (endQ === -1) {
                 j = code.length
                 break
@@ -332,8 +436,13 @@ export function extractBalancedArrayBlock(
     startRe: RegExp,
     maxCandidates: number
 ): string | undefined {
-    const candidates = source.match(candidateRe)
-    if (candidates !== null && candidates.length > maxCandidates) return undefined
+    const countRe = candidateRe.global ? candidateRe : new RegExp(candidateRe.source, `${candidateRe.flags}g`)
+    countRe.lastIndex = 0
+    let candidateCount = 0
+    while (countRe.exec(source) !== null) {
+        candidateCount++
+        if (candidateCount > maxCandidates) return undefined
+    }
     const m = startRe.exec(source)
     if (m === null) return undefined
     const openIdx = m.index + m[0].length - 1

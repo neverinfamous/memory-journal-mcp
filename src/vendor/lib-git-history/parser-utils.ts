@@ -2,8 +2,8 @@
 import path from 'node:path';
 import type { CommitEntry } from './schema.js';
 import type { CliArgs } from './cli.js';
-import { MAX_ARRAY_LENGTH, MAX_ISSUE_TEXT_LENGTH, createNullProtoRecord, flattenString, truncateSafely, getLanguage } from './constants.js';
-import { isSafeCustomIssuePattern } from './security-regex.js';
+import { MAX_ARRAY_LENGTH, MAX_CONTAINED_FILE_BYTES, MAX_ISSUE_TEXT_LENGTH, createNullProtoRecord, flattenString, truncateSafely, getLanguage } from './constants.js';
+import { isSafeCustomIssuePattern } from './security-regex-issue.js';
 import {
   encodeTrackerIssueToken, isSafeHttpUrl, isSafeRepoHost, readContainedTextFileSync,
   sanitizeLogText, sanitizeRepoPathSegments,
@@ -46,7 +46,7 @@ export function getSlackMap(args: CliArgs, cwd: string = process.cwd()): Record<
   const cached = SLACK_MAP_CACHE.get(cacheKey);
   if (cached !== undefined) return cached;
 
-  const res = readContainedTextFileSync(cwd, rawPath, 1024 * 1024);
+  const res = readContainedTextFileSync(cwd, rawPath, MAX_CONTAINED_FILE_BYTES);
   if (!res.ok) console.warn(`[lib-git-history] Warning: Failed to load slack-map JSON: ${sanitizeLogText(res.reason)}`);
   const resultMap = Object.freeze(res.ok ? parseSlackMapJson(res.content, res.realPath) : createNullProtoRecord<string>());
   if (SLACK_MAP_CACHE.size >= MAX_SLACK_MAP_CACHE) SLACK_MAP_CACHE.clear();
@@ -170,7 +170,7 @@ const TRAILING_ACTION_REGEX = /(?:^|[^\w])(fixes|fix|closes|close|resolves|resol
 const CANONICAL_ISSUE_ACTIONS: ReadonlyMap<string, string> = new Map([
   'fixes', 'fix', 'closes', 'close', 'resolves', 'resolve', 'addresses', 'address', 'implements', 'related to', 'see also',
 ].map((k) => [k, k]));
-const URL_TOKEN_REGEX = /https?:\/\/(?:[a-zA-Z0-9.-]+\.)?(github\.com|gitlab\.com|bitbucket\.org|atlassian\.net|linear\.app|slack\.com|notion\.so)\/([A-Za-z0-9_./-]*[A-Za-z0-9_/-])/ig;
+const URL_TOKEN_REGEX = /https?:\/\/(?:[a-zA-Z0-9.-]+\.)?(github\.com|gitlab\.com|bitbucket\.org|atlassian\.net|linear\.app|slack\.com|notion\.so)\/([A-Za-z0-9_/-]+(?:\.+[A-Za-z0-9_/-]+)*)/ig;
 // [INVARIANT]: Non-overlapping whitespace group prevents O(N^2) backtracking on whitespace-padded gaps.
 const SIMPLE_LIST_REGEX = /^\s*(?:(?:and|&|,|or|\()\s*)?$/i;
 const SENTENCE_BREAK_REGEX = /[.;\n]/;
@@ -346,10 +346,19 @@ function extractUrlIssueId(domain: string | undefined, fullPath: string | undefi
     if (!pathMatch) return undefined;
     let repo = pathMatch[1];
     if (repo && repo.endsWith('.git')) repo = repo.slice(0, -4);
-    return repo ? `${repo}#${pathMatch[2]}` : `#${pathMatch[2]}`;
+    if (repo && repo.split('/').some((s) => !s || s === '.' || s === '..')) return undefined;
+    const issueId = pathMatch[2];
+    if (!issueId || issueId === '.' || issueId === '..') return undefined;
+    return repo ? `${repo}#${issueId}` : `#${issueId}`;
   }
-  if (normalizedDomain === 'atlassian.net') return cleanPath.match(ATLASSIAN_PATH_REGEX)?.[1];
-  if (normalizedDomain === 'linear.app') return cleanPath.match(LINEAR_PATH_REGEX)?.[1];
+  if (normalizedDomain === 'atlassian.net') {
+    const issueId = cleanPath.match(ATLASSIAN_PATH_REGEX)?.[1];
+    return !issueId || issueId === '.' || issueId === '..' ? undefined : issueId;
+  }
+  if (normalizedDomain === 'linear.app') {
+    const issueId = cleanPath.match(LINEAR_PATH_REGEX)?.[1];
+    return !issueId || issueId === '.' || issueId === '..' ? undefined : issueId;
+  }
   if (cleanPath.split('/').some((s) => !s || s === '.' || s === '..')) return undefined;
   if (normalizedDomain === 'slack.com' && cleanPath.startsWith('archives/')) return cleanPath;
   if (normalizedDomain === 'notion.so') return cleanPath;
@@ -374,17 +383,11 @@ function extractUrlIssues(safeText: string, getMap: () => Map<string, string | n
   }
 }
 
-function extractCustomPatternIssues(
-  safeText: string,
-  getMap: () => Map<string, string | null>,
-  issuePattern: string,
-): void {
+function extractCustomPatternIssues(safeText: string, getMap: () => Map<string, string | null>, issuePattern: string): void {
   const customRegex = getCustomIssueRegex(issuePattern);
   if (!customRegex) return;
   customRegex.lastIndex = 0;
-  let customMatch: RegExpExecArray | null;
-  let lastAction: string | null = null;
-  let lastIndex = 0;
+  let customMatch: RegExpExecArray | null, lastAction: string | null = null, lastIndex = 0;
 
   while ((customMatch = customRegex.exec(safeText)) !== null) {
     if (customMatch.index === customRegex.lastIndex) customRegex.lastIndex++;
@@ -398,26 +401,15 @@ function extractCustomPatternIssues(
   }
 }
 
-export function extractIssuesLazy(
-  text: string,
-  getMap: () => Map<string, string | null>,
-  issuePattern?: string,
-  includeBuiltins = true,
-): void {
+export function extractIssuesLazy(text: string, getMap: () => Map<string, string | null>, issuePattern?: string, includeBuiltins = true): void {
   if (!text) return;
   const safeText = text.length > MAX_ISSUE_TEXT_LENGTH ? text.slice(0, MAX_ISSUE_TEXT_LENGTH) : text;
-  if (includeBuiltins) {
-    extractActionIssues(safeText, getMap);
-    extractUrlIssues(safeText, getMap);
-  }
+  if (includeBuiltins) { extractActionIssues(safeText, getMap); extractUrlIssues(safeText, getMap); }
   if (issuePattern) extractCustomPatternIssues(safeText, getMap, issuePattern);
 }
 
 export const extractIssues = (
-  text: string,
-  issuesMap: Map<string, string | null>,
-  issuePattern?: string,
-  includeBuiltins = true,
+  text: string, issuesMap: Map<string, string | null>, issuePattern?: string, includeBuiltins = true,
 ): void => extractIssuesLazy(text, () => issuesMap, issuePattern, includeBuiltins);
 
 export function iterateChangelog(

@@ -304,6 +304,11 @@ describe('backup tools — branch coverage', () => {
                 expect(res['error']).toBe('Invalid backup filename')
             }
 
+            const emptyRes = (await handler({ filename: '' })) as Record<string, unknown>
+            expect(emptyRes['success']).toBe(false)
+            expect(String(emptyRes['error'])).toContain('filename cannot be empty')
+            expect(String(emptyRes['error']).split('filename cannot be empty').length - 1).toBe(1)
+
             const wsRes = (await handler({ filename: '   ' })) as Record<string, unknown>
             expect(wsRes['success']).toBe(false)
             expect(String(wsRes['error'])).toContain('filename cannot be empty')

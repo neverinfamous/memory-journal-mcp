@@ -47,8 +47,6 @@ function preprocessSearchPayload(val: unknown): unknown {
     return healSearchPayload(val)
 }
 
-// Input Schemas
-
 /** Strict schema — used inside handler for structured Zod errors */
 export const SearchEntriesSchema = z.preprocess(
     preprocessSearchPayload,
@@ -94,7 +92,7 @@ export const SearchEntriesSchema = z.preprocess(
     include_highlights: z.boolean().optional().default(false).describe('Include snippets with matched terms highlighted (supports fts, trigram, semantic, and hybrid modes)'),
     anchor_path: StrictSearchAnchorPathSchema.optional().describe('Filter by code anchor file, directory prefix, or file#symbol'),
     exclude_invalidated_anchors: z.boolean().optional().default(false).describe('Exclude entries that have any invalidated code anchor'),
-    min_trust_score: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional().describe('Minimum trust_score (0.0-1.0, unset defaults to 0.5)'),
+    min_trust_score: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional().describe('Minimum trust_score (0.0-1.0; omit for no filter; NULL trust_score rows default to 0.5 when filtered)'),
     validation_status: z.enum(['passed', 'none', 'failed']).optional().describe('Filter by validation_status (passed, none, failed)'),
     session_id: StrictSearchSessionIdSchema.optional().describe('Filter by originating agent session_id'),
     compact: z.boolean().optional().default(false).describe('Strip null metadata fields and truncate content (default 300 chars unless max_content_chars is set)'),
@@ -113,7 +111,7 @@ export const SearchEntriesSchema = z.preprocess(
         .describe('Weight multiplier for semantic results in hybrid search (default: 1.0)'),
     fuzzy_match: z.boolean().optional().default(false).describe('If true and no exact FTS5 results found, returns typo-tolerant suggestions (fts mode only)'),
     auto_correct: z.boolean().optional().default(false).describe('If true and fuzzy_match=true, automatically runs a new search with the best suggestion if distance <= 1'),
-    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true; exact_match: true disables the fts_relaxed OR fallback cascade'),
+    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true and auto_correct: true; exact_match: true disables the fts_relaxed OR fallback cascade'),
 }).strict())
 
 /** Relaxed schema — passed to SDK inputSchema so Zod enum errors reach the handler */
@@ -150,6 +148,8 @@ export const SearchEntriesSchemaMcp = z.preprocess(
         .optional()
         .default('timestamp')
         .describe('Sort results by timestamp (default), importance score, or blended score'),
+    // [INVARIANT] Omit `.default(true)` so MCP SDK validation does not materialize `include_team: true`
+    // onto raw `params` and defeat `hasExplicitIncludeTeam()` silent degradation in `resolveAuthorizedIncludeTeam()`.
     include_team: z
         .boolean()
         .optional()
@@ -159,7 +159,7 @@ export const SearchEntriesSchemaMcp = z.preprocess(
     include_highlights: z.boolean().optional().default(false).describe('Include snippets with matched terms highlighted (supports fts, trigram, semantic, and hybrid modes)'),
     anchor_path: z.string().optional().describe('Filter by relative code anchor file, directory prefix, or file#symbol'),
     exclude_invalidated_anchors: z.boolean().optional().describe('Exclude entries that have any invalidated code anchor (default: false)'),
-    min_trust_score: relaxedNumber().optional().describe('Minimum trust_score (0.0-1.0, unset defaults to 0.5)'),
+    min_trust_score: relaxedNumber().optional().describe('Minimum trust_score (0.0-1.0; omit for no filter; NULL trust_score rows default to 0.5 when filtered)'),
     validation_status: z.string().optional().describe('Filter by validation_status (passed, none, failed)'),
     session_id: z.string().optional().describe('Filter by originating agent session_id'),
     compact: z.boolean().optional().describe('Strip null metadata fields and truncate content for token efficiency (default: false)'),
@@ -170,7 +170,7 @@ export const SearchEntriesSchemaMcp = z.preprocess(
     semantic_weight: relaxedNumber().optional().default(1.0).describe('Weight multiplier for semantic results in hybrid search (default: 1.0)'),
     fuzzy_match: z.boolean().optional().default(false).describe('If true and no exact FTS5 results found, returns typo-tolerant suggestions (fts mode only)'),
     auto_correct: z.boolean().optional().default(false).describe('If true and fuzzy_match=true, automatically runs a new search with the best suggestion if distance <= 1'),
-    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true; exact_match: true disables the fts_relaxed OR fallback cascade'),
+    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true and auto_correct: true; exact_match: true disables the fts_relaxed OR fallback cascade'),
 }).strict())
 
 /** Strict schema — used inside handler for structured Zod errors */
@@ -257,6 +257,8 @@ export const SearchByDateRangeSchemaMcp = z.preprocess(
         .optional()
         .default('timestamp')
         .describe('Sort results by timestamp (default) or importance score'),
+    // [INVARIANT] Omit `.default(true)` so MCP SDK validation does not materialize `include_team: true`
+    // onto raw `params` and defeat `hasExplicitIncludeTeam()` silent degradation in `resolveAuthorizedIncludeTeam()`.
     include_team: z
         .boolean()
         .optional()
@@ -357,14 +359,14 @@ export const SemanticSearchSchemaMcp = z.preprocess(
         .optional()
         .default(true)
         .describe('Include hint when no results found (default: true)'),
+    // [INVARIANT] Omit `.default(true)` so MCP SDK validation does not materialize `include_team: true`
+    // onto raw `params` and defeat `hasExplicitIncludeTeam()` silent degradation in `resolveAuthorizedIncludeTeam()`.
     include_team: z
         .boolean()
         .optional()
         .describe('Include team entries in the search results (default: true)'),
     include_archived: z.boolean().optional().default(false).describe('Include archived entries in results (default: false)'),
 }).strict())
-
-// Output Schemas
 
 export const SemanticEntryOutputSchema = EntryOutputSchema.extend({
     similarity: z.number(),
@@ -373,6 +375,7 @@ export const SemanticEntryOutputSchema = EntryOutputSchema.extend({
 export const SemanticSearchOutputSchema = z
     .object({
         query: z.string().optional(),
+        query_id: z.string().optional(),
         entryId: z.number().optional(),
         entries: z.array(SemanticEntryOutputSchema).optional(),
         count: z.number().optional(),

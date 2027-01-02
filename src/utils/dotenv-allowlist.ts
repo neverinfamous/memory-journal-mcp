@@ -1,7 +1,7 @@
 /**
  * Fail-closed allowlist for `.env` / `secrets.env` keys loaded by `ConfigResolver`.
- * [INTENT] Prevents untrusted working-directory `.env` files from injecting dangerous
- * subprocess, git, TLS, proxy, linker, or shell control variables into `process.env`.
+ * [INTENT] Prevents untrusted working-directory `.env` / `secrets.env` files from injecting dangerous
+ * subprocess, git, TLS, proxy, linker, or shell control variables into `this.env` (defaulting to `process.env`).
  */
 
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -24,17 +24,17 @@ const ALLOWED_DOTENV_PREFIXES = [
     'PRUNE_',
     'STALENESS_',
     'EMBEDDING_',
-    'SQLCIPHER_',
 ] as const
 
 const ALLOWED_DOTENV_KEYS = new Set([
-    'ALLOWED_IO_ROOTS',
     'ADDITIONAL_TEAM_DBS',
+    'ALLOWED_IO_ROOTS',
     'ARCHIVE_OLDER_THAN_DAYS',
     'AUTO_REBUILD_INDEX',
     'AUTO_UPGRADE_VECTORS',
     'CORS_ORIGIN',
     'DEBUG',
+    'DEFAULT_ORG',
     'DEFAULT_PROJECT_NUMBER',
     'DEFAULT_WORKSPACE_ID',
     'DISABLE_ISSUE_LOGGING',
@@ -47,16 +47,18 @@ const ALLOWED_DOTENV_KEYS = new Set([
     'PORT',
     'PROJECT_REGISTRY',
     'PUBLIC_ORIGIN',
-    'READ_CONCURRENCY',
-    'REDIS_URL',
     'RULES_FILE_PATH',
     'SKILLS_DIR_PATH',
     'STATELESS',
-    'TOOL_FILTER',
     'TRANSPORT',
     'TRUST_PROXY',
 ])
 
+/**
+ * Check whether an environment variable name is permitted when loading `.env` / `secrets.env`.
+ * [INVARIANT] Requires ASCII `ENV_KEY_RE`, rejects `__proto__`/`constructor`/`prototype`, and
+ * matches case-insensitively against `ALLOWED_DOTENV_KEYS` and `ALLOWED_DOTENV_PREFIXES`.
+ */
 export function isAllowedDotenvKey(key: string): boolean {
     if (!ENV_KEY_RE.test(key)) return false
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') return false

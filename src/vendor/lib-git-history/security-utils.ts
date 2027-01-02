@@ -2,10 +2,8 @@
 import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { MAX_ARRAY_LENGTH, createNullProtoRecord } from './constants.js';
-
-const MAX_SAFE_RECORD_KEYS = 256;
-const MAX_SAFE_RECORD_KEY_LEN = 256;
+import { MAX_ARRAY_LENGTH, MAX_RECORD_KEYS, MAX_RECORD_KEY_LEN, createNullProtoRecord } from './constants.js';
+import { sanitizeLogText } from './security-format.js';
 
 export const activeChildProcesses = new Set<ChildProcess>();
 
@@ -28,32 +26,27 @@ export function cleanupActiveProcesses(): void {
 const WIN32_UNC_OR_DEVICE_PREFIX_RE = /^(?:[\\/]{2}|[\\/]\?\?[\\/])/;
 const WIN32_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 const WIN32_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/;
-const WIN32_RESERVED_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+const WIN32_RESERVED_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9])$/i;
 const PATH_SPLIT_RE = /[\\/]+/;
-const CREDENTIAL_URL_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}:\/\/)([^/?#\s]+)@/gi;
-const SAFE_REPO_HOST_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/i;
 const SAFE_STDIN_SHA_RE = /^[0-9a-zA-Z]{3,64}$/;
-const SLACK_ID_RE = /^[UW][A-Z0-9_]{4,31}$/;
-const NEWLINE_INLINE_RE = /\r\n|\r|\n|\u2028|\u2029/g;
-const NEWLINE_MULTILINE_RE = /\r\n|\r|\u2028|\u2029/g;
-const MARKDOWN_URL_ESCAPE_RE = /[()[\]\\\s]/g;
-const MARKDOWN_INLINE_RE = /[\\[\]<>`~|]/g;
-const MARKDOWN_INLINE_EMPH_RE = /[\\[\]<>`~|*_]/g;
-const MARKDOWN_LINE_MARKER_RE = /^([ \t]*)(?:(\d+)([.)])|([#*+\-=|]))/gm;
-const SLACK_MRKDWN_RE = /[&<>`]/g;
-const SLACK_MRKDWN_PIPE_RE = /[&<>`|]/g;
-const SLACK_EMPH_EDGE_RE = /(^|[\s(>])([_~])|([_~])(?=[\s).,;:!?<]|$)/g;
-const WHITESPACE_CHAR_RE = /\s/;
-const URL_AUTHORITY_STOP_RE = /[/?#]/;
-const SLACK_STAR_RE = /\*/g;
 
-export function hasControlChar(str: string): boolean {
-  for (let i = 0; i < str.length; i++) {
-    const c = str.charCodeAt(i);
-    if (c < 0x20 || c === 0x7f) return true;
-  }
-  return false;
-}
+export {
+  hasControlChar,
+  scrubCredentialUrls,
+  parseSafeHttpUrl,
+  isSafeHttpUrl,
+  isSafeRepoHost,
+  sanitizeRepoPathSegments,
+  encodeTrackerIssueToken,
+  isValidSlackId,
+  escapeMarkdownUrl,
+  stripUnsafeDisplayChars,
+  sanitizeLogText,
+  escapeMarkdownInline,
+  escapeMarkdownMultiline,
+  escapeSlackMrkdwn,
+} from './security-format.js';
+import { hasControlChar } from './security-format.js';
 
 function trimTrailingDotsSpaces(seg: string): string {
   let end = seg.length;
@@ -91,44 +84,56 @@ export type ContainedFileResult = { ok: true; realPath: string; size: number; st
 function validateContainedLstat(
   lstat: fs.Stats | undefined, resolvedTarget: string, rawPath: string, maxBytes?: number,
 ): { ok: true; size: number; stat: fs.Stats } | { ok: false; reason: string } {
-  if (!lstat) return { ok: false, reason: `File does not exist: ${resolvedTarget}` };
-  if (lstat.isSymbolicLink()) return { ok: false, reason: `Symlinks are not permitted: ${resolvedTarget}` };
-  if (!lstat.isFile()) return { ok: false, reason: `Path is not a regular file: ${resolvedTarget}` };
-  if (maxBytes !== undefined && lstat.size > maxBytes) return { ok: false, reason: `File exceeds ${maxBytes} byte limit: ${rawPath}` };
+  if (!lstat) return { ok: false, reason: `File does not exist: ${sanitizeLogText(resolvedTarget)}` };
+  if (lstat.isSymbolicLink()) return { ok: false, reason: `Symlinks are not permitted: ${sanitizeLogText(resolvedTarget)}` };
+  if (!lstat.isFile()) return { ok: false, reason: `Path is not a regular file: ${sanitizeLogText(resolvedTarget)}` };
+  if (maxBytes !== undefined && lstat.size > maxBytes) return { ok: false, reason: `File exceeds ${maxBytes} byte limit: ${sanitizeLogText(rawPath)}` };
   return { ok: true, size: lstat.size, stat: lstat };
 }
 
 function finalizeContainedRealPath(
   realRoot: string, realTarget: string, rawPath: string, statCheck: { size: number; stat: fs.Stats },
 ): ContainedFileResult {
-  if (!isPathContained(realRoot, realTarget) || path.relative(realRoot, realTarget) === '') return { ok: false, reason: `Path escapes repository root: ${rawPath}` };
+  if (!isPathContained(realRoot, realTarget) || path.relative(realRoot, realTarget) === '') return { ok: false, reason: `Path escapes repository root: ${sanitizeLogText(rawPath)}` };
   return { ok: true, realPath: realTarget, size: statCheck.size, stat: statCheck.stat };
 }
 
 export function assertContainedExistingFile(rootDir: string, rawPath: string, maxBytes?: number, preResolvedRootReal?: string): ContainedFileResult {
-  if (hasUnsafeWin32PathSyntax(rawPath)) return { ok: false, reason: `Unsafe path syntax: ${rawPath}` };
+  if (hasUnsafeWin32PathSyntax(rawPath)) return { ok: false, reason: `Unsafe path syntax: ${sanitizeLogText(rawPath)}` };
   let realRoot: string;
   try { realRoot = preResolvedRootReal ?? fs.realpathSync(rootDir); }
-  catch (err: unknown) { return { ok: false, reason: `Invalid base directory: ${err instanceof Error ? err.message : String(err)}` }; }
+  catch (err: unknown) { return { ok: false, reason: `Invalid base directory: ${sanitizeLogText(err instanceof Error ? err.message : String(err))}` }; }
   const resolvedTarget = path.resolve(realRoot, rawPath);
+  if (!isPathContained(realRoot, resolvedTarget) || path.relative(realRoot, resolvedTarget) === '') {
+    return { ok: false, reason: `Path escapes repository root: ${sanitizeLogText(rawPath)}` };
+  }
   const statCheck = validateContainedLstat(fs.lstatSync(resolvedTarget, { throwIfNoEntry: false }), resolvedTarget, rawPath, maxBytes);
   if (!statCheck.ok) return statCheck;
   try { return finalizeContainedRealPath(realRoot, fs.realpathSync(resolvedTarget), rawPath, statCheck); }
-  catch (err: unknown) { return { ok: false, reason: `Failed to resolve real path: ${err instanceof Error ? err.message : String(err)}` }; }
+  catch (err: unknown) { return { ok: false, reason: `Failed to resolve real path: ${sanitizeLogText(err instanceof Error ? err.message : String(err))}` }; }
 }
 
 export async function assertContainedExistingFileAsync(rootDir: string, rawPath: string, maxBytes?: number, preResolvedRootReal?: string): Promise<ContainedFileResult> {
-  if (hasUnsafeWin32PathSyntax(rawPath)) return { ok: false, reason: `Unsafe path syntax: ${rawPath}` };
+  if (hasUnsafeWin32PathSyntax(rawPath)) return { ok: false, reason: `Unsafe path syntax: ${sanitizeLogText(rawPath)}` };
   let realRoot: string;
   try { realRoot = preResolvedRootReal ?? await fs.promises.realpath(rootDir); }
-  catch (err: unknown) { return { ok: false, reason: `Invalid base directory: ${err instanceof Error ? err.message : String(err)}` }; }
+  catch (err: unknown) { return { ok: false, reason: `Invalid base directory: ${sanitizeLogText(err instanceof Error ? err.message : String(err))}` }; }
   const resolvedTarget = path.resolve(realRoot, rawPath);
+  if (!isPathContained(realRoot, resolvedTarget) || path.relative(realRoot, resolvedTarget) === '') {
+    return { ok: false, reason: `Path escapes repository root: ${sanitizeLogText(rawPath)}` };
+  }
   let lstat: fs.Stats | undefined;
-  try { lstat = await fs.promises.lstat(resolvedTarget); } catch { lstat = undefined; }
+  try {
+    lstat = await fs.promises.lstat(resolvedTarget);
+  } catch (err: unknown) {
+    const code = err instanceof Error && 'code' in err ? err.code : undefined;
+    if (code === 'ENOENT' || code === 'ENOTDIR') lstat = undefined;
+    else throw err;
+  }
   const statCheck = validateContainedLstat(lstat, resolvedTarget, rawPath, maxBytes);
   if (!statCheck.ok) return statCheck;
   try { return finalizeContainedRealPath(realRoot, await fs.promises.realpath(resolvedTarget), rawPath, statCheck); }
-  catch (err: unknown) { return { ok: false, reason: `Failed to resolve real path: ${err instanceof Error ? err.message : String(err)}` }; }
+  catch (err: unknown) { return { ok: false, reason: `Failed to resolve real path: ${sanitizeLogText(err instanceof Error ? err.message : String(err))}` }; }
 }
 
 export function verifySameOpenFile(lstat: fs.Stats, fstat: fs.Stats): boolean {
@@ -137,23 +142,54 @@ export function verifySameOpenFile(lstat: fs.Stats, fstat: fs.Stats): boolean {
   return lstat.size === fstat.size && lstat.mtimeMs === fstat.mtimeMs;
 }
 
+export function verifyContainedOpenRead(rootDir: string, realPath: string, lstat: fs.Stats, fstat: fs.Stats, preResolvedRootReal?: string): boolean {
+  if (!verifySameOpenFile(lstat, fstat)) return false;
+  if (!fs.constants.O_NOFOLLOW || process.platform === 'win32') {
+    const postLstat = fs.lstatSync(realPath);
+    if (postLstat.isSymbolicLink() || !verifySameOpenFile(postLstat, fstat)) return false;
+    if (!isPathContained(preResolvedRootReal ?? fs.realpathSync(rootDir), fs.realpathSync(realPath))) return false;
+  }
+  return true;
+}
+
+export async function verifyContainedOpenReadAsync(
+  rootDir: string, realPath: string, lstat: fs.Stats, fstat: fs.Stats, preResolvedRootReal?: string,
+): Promise<boolean> {
+  if (!verifySameOpenFile(lstat, fstat)) return false;
+  if (!fs.constants.O_NOFOLLOW || process.platform === 'win32') {
+    const postLstat = await fs.promises.lstat(realPath);
+    if (postLstat.isSymbolicLink() || !verifySameOpenFile(postLstat, fstat)) return false;
+    const [realRoot, realTarget] = preResolvedRootReal !== undefined
+      ? [preResolvedRootReal, await fs.promises.realpath(realPath)]
+      : await Promise.all([fs.promises.realpath(rootDir), fs.promises.realpath(realPath)]);
+    if (!isPathContained(realRoot, realTarget)) return false;
+  }
+  return true;
+}
+
 export type ContainedReadTextResult =
   | { ok: true; realPath: string; content: string }
   | { ok: false; reason: string };
 
-export function readContainedTextFileSync(rootDir: string, rawPath: string, maxBytes: number): ContainedReadTextResult {
-  const check = assertContainedExistingFile(rootDir, rawPath, maxBytes);
+export function readContainedTextFileSync(rootDir: string, rawPath: string, maxBytes: number, preResolvedRootReal?: string): ContainedReadTextResult {
+  let realRoot: string;
+  try {
+    realRoot = preResolvedRootReal ?? fs.realpathSync(rootDir);
+  } catch (err: unknown) {
+    return { ok: false, reason: sanitizeLogText(err instanceof Error ? err.message : String(err)) };
+  }
+  const check = assertContainedExistingFile(rootDir, rawPath, maxBytes, realRoot);
   if (!check.ok) return check;
   let fd: number;
   try {
     fd = fs.openSync(check.realPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
   } catch (err: unknown) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false, reason: sanitizeLogText(err instanceof Error ? err.message : String(err)) };
   }
   try {
     const fstat = fs.fstatSync(fd);
-    if (!verifySameOpenFile(check.stat, fstat) || fstat.size > maxBytes) {
-      return { ok: false, reason: `File changed or exceeded ${maxBytes} bytes: ${rawPath}` };
+    if (!verifyContainedOpenRead(rootDir, check.realPath, check.stat, fstat, realRoot) || fstat.size > maxBytes) {
+      return { ok: false, reason: `File changed or exceeded ${maxBytes} bytes: ${sanitizeLogText(rawPath)}` };
     }
     const buf = Buffer.allocUnsafe(fstat.size);
     let offset = 0;
@@ -163,6 +199,8 @@ export function readContainedTextFileSync(rootDir: string, rawPath: string, maxB
       offset += read;
     }
     return { ok: true, realPath: check.realPath, content: buf.toString('utf8', 0, offset) };
+  } catch (err: unknown) {
+    return { ok: false, reason: sanitizeLogText(err instanceof Error ? err.message : String(err)) };
   } finally {
     try { fs.closeSync(fd); } catch { /* best-effort fd close */ }
   }
@@ -173,21 +211,21 @@ export type ContainedWriteFdResult =
   | { ok: false; reason: string };
 
 export function openContainedWriteFd(rootDir: string, rawPath: string): ContainedWriteFdResult {
-  if (hasUnsafeWin32PathSyntax(rawPath)) return { ok: false, reason: `Unsafe output path syntax: ${rawPath}` };
+  if (hasUnsafeWin32PathSyntax(rawPath)) return { ok: false, reason: `Unsafe output path syntax: ${sanitizeLogText(rawPath)}` };
   let realRoot: string;
   let realParent: string;
   try {
     realRoot = fs.realpathSync(rootDir);
     realParent = fs.realpathSync(path.dirname(path.resolve(realRoot, rawPath)));
   } catch (err: unknown) {
-    return { ok: false, reason: `Target directory is unavailable: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, reason: `Target directory is unavailable: ${sanitizeLogText(err instanceof Error ? err.message : String(err))}` };
   }
-  if (!isPathContained(realRoot, realParent)) return { ok: false, reason: `Output path escapes repository root: ${rawPath}` };
+  if (!isPathContained(realRoot, realParent)) return { ok: false, reason: `Output path escapes repository root: ${sanitizeLogText(rawPath)}` };
 
   const safeTarget = path.join(realParent, path.basename(path.resolve(realRoot, rawPath)));
   const lstat = fs.lstatSync(safeTarget, { throwIfNoEntry: false });
-  if (lstat && (lstat.isSymbolicLink() || !lstat.isFile())) {
-    return { ok: false, reason: `Refusing to write to symlink or non-regular file: ${safeTarget}` };
+  if (lstat && (lstat.isSymbolicLink() || !lstat.isFile() || lstat.nlink > 1)) {
+    return { ok: false, reason: `Refusing to write to symlink, hard link, or non-regular file: ${sanitizeLogText(safeTarget)}` };
   }
   const noFollow = fs.constants.O_NOFOLLOW;
   // [INVARIANT]: Omit O_TRUNC from openFlags and call ftruncateSync only after fstat and Win32 symlink-race verification.
@@ -197,17 +235,17 @@ export function openContainedWriteFd(rootDir: string, rawPath: string): Containe
 
   let fd: number;
   try { fd = fs.openSync(safeTarget, openFlags, 0o600); }
-  catch (err: unknown) { return { ok: false, reason: err instanceof Error ? err.message : String(err) }; }
+  catch (err: unknown) { return { ok: false, reason: sanitizeLogText(err instanceof Error ? err.message : String(err)) }; }
 
   try {
     const fstat = fs.fstatSync(fd);
-    if (!fstat.isFile() || (lstat && !verifySameOpenFile(lstat, fstat))) {
-      throw new Error(`Target changed or is not a regular file: ${safeTarget}`);
+    if (!fstat.isFile() || fstat.nlink > 1 || (lstat && !verifySameOpenFile(lstat, fstat))) {
+      throw new Error(`Target changed, is hard-linked, or is not a regular file: ${sanitizeLogText(safeTarget)}`);
     }
-    if (noFollow === undefined) {
+    if (!noFollow || process.platform === 'win32') {
       const postLstat = fs.lstatSync(safeTarget);
       if (postLstat.isSymbolicLink() || !verifySameOpenFile(postLstat, fstat) || !isPathContained(realRoot, fs.realpathSync(safeTarget))) {
-        throw new Error(`Target symlink race detected: ${safeTarget}`);
+        throw new Error(`Target symlink race detected: ${sanitizeLogText(safeTarget)}`);
       }
     }
     try { fs.fchmodSync(fd, 0o600); } catch { /* ignore on Win32 */ }
@@ -215,22 +253,23 @@ export function openContainedWriteFd(rootDir: string, rawPath: string): Containe
     return { ok: true, fd, targetPath: safeTarget };
   } catch (err: unknown) {
     try { fs.closeSync(fd); } catch { /* best-effort fd close on error */ }
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false, reason: sanitizeLogText(err instanceof Error ? err.message : String(err)) };
   }
 }
 
-export {
-  assertSafeSqlitePath, dropPoisonedSchemaObjects, isValidSqliteCommitsSchema, safeChmodSqliteFiles,
-} from './security-sqlite.js';
-
 export function assertValidStdinShas(stdinShas: string | undefined): void {
   if (!stdinShas) return;
-  for (const rawLine of stdinShas.split('\n')) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    if (!SAFE_STDIN_SHA_RE.test(line)) {
-      throw new Error(`Invalid commit SHA token in stdin stream: ${line.slice(0, 32)}`);
+  let pos = 0;
+  const len = stdinShas.length;
+  while (pos <= len) {
+    const nl = stdinShas.indexOf('\n', pos);
+    const end = nl === -1 ? len : nl;
+    const line = stdinShas.slice(pos, end).trim();
+    if (line && !SAFE_STDIN_SHA_RE.test(line)) {
+      throw new Error(`Invalid commit SHA token in stdin stream: ${sanitizeLogText(line.slice(0, 32))}`);
     }
+    if (nl === -1) break;
+    pos = nl + 1;
   }
 }
 
@@ -248,19 +287,19 @@ export function assertValidLockedGitArgs(lockedArgs: readonly string[]): void {
   for (const arg of lockedArgs) {
     if (typeof arg !== 'string' || arg.includes('\0')) throw new Error('Invalid NUL or non-string git argument.');
     if (expectLimitCount) {
-      if (!SAFE_NON_NEG_INT_RE.test(arg)) throw new Error(`Invalid git -n count: ${arg}`);
+      if (!SAFE_NON_NEG_INT_RE.test(arg)) throw new Error(`Invalid git -n count: ${sanitizeLogText(arg)}`);
       expectLimitCount = false; prevWasDashC = false; continue;
     }
     if (pastEndOfOptions) continue;
     if (arg === '--') { pastEndOfOptions = true; prevWasDashC = false; continue; }
     // [BOUNDARY]: -c is whitelisted only as git log's combined-diff flag; prevWasDashC blocks following key=value config injection.
-    if (prevWasDashC && /^[a-z0-9_.-]+=/i.test(arg)) throw new Error(`Unsafe git -c config argument: ${arg}`);
+    if (prevWasDashC && arg.includes('=')) throw new Error(`Unsafe git -c config argument: ${sanitizeLogText(arg)}`);
     prevWasDashC = arg === '-c';
     if (!arg.startsWith('-')) continue;
     if (arg === '-n') { expectLimitCount = true; continue; }
     if (ALLOWED_LOCKED_GIT_FLAGS.has(arg)) continue;
     if (ALLOWED_LOCKED_GIT_PREFIXES.some((p) => arg.startsWith(p))) continue;
-    throw new Error(`Unsupported or unsafe git log option in lockedArgs: ${arg}`);
+    throw new Error(`Unsupported or unsafe git log option in lockedArgs: ${sanitizeLogText(arg)}`);
   }
   if (expectLimitCount) throw new Error('Trailing git -n option missing count.');
 }
@@ -269,7 +308,7 @@ export function assertValidDiffContext(val: unknown): number | undefined {
   if (val === undefined) return undefined;
   if (typeof val !== 'number' || !Number.isSafeInteger(val) || val < 0) {
     const desc = typeof val === 'string' || typeof val === 'boolean' ? String(val) : (JSON.stringify(val) ?? typeof val);
-    throw new Error(`Invalid diff-context value: ${desc}`);
+    throw new Error(`Invalid diff-context value: ${sanitizeLogText(desc)}`);
   }
   return val;
 }
@@ -277,12 +316,30 @@ export function assertValidDiffContext(val: unknown): number | undefined {
 export function copySafeStringRecord(raw: Record<string, unknown>): Record<string, string> {
   const out = createNullProtoRecord<string>();
   let count = 0;
-  for (const [k, v] of Object.entries(raw)) {
-    if (k.length > MAX_SAFE_RECORD_KEY_LEN || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+  for (const k in raw) {
+    if (!Object.hasOwn(raw, k)) continue;
+    if (k.length > MAX_RECORD_KEY_LEN || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const v = raw[k];
     if (typeof v !== 'string') continue;
-    if (count >= MAX_SAFE_RECORD_KEYS) break;
+    if (count >= MAX_RECORD_KEYS) break;
     out[k] = v;
     count++;
+  }
+  return out;
+}
+
+// [INVARIANT]: Strips forbidden prototype keys into a null-prototype record and rejects non-string values, > MAX_RECORD_KEY_LEN keys, or > MAX_RECORD_KEYS entries so cache hydration fails closed and triggers git re-fetch.
+export function copyStrictStringRecord(raw: Record<string, unknown>): Record<string, string> | null {
+  const out = createNullProtoRecord<string>();
+  let count = 0;
+  for (const k in raw) {
+    if (!Object.hasOwn(raw, k)) continue;
+    const v = raw[k];
+    if (typeof v !== 'string') return null;
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (k.length > MAX_RECORD_KEY_LEN) return null;
+    if (++count > MAX_RECORD_KEYS) return null;
+    out[k] = v;
   }
   return out;
 }
@@ -290,157 +347,44 @@ export function copySafeStringRecord(raw: Record<string, unknown>): Record<strin
 export function copySafeStringArrayRecord(raw: Record<string, unknown>): Record<string, string[]> | null {
   const out = createNullProtoRecord<string[]>();
   let count = 0;
-  for (const [k, v] of Object.entries(raw)) {
+  for (const k in raw) {
+    if (!Object.hasOwn(raw, k)) continue;
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const v = raw[k];
     if (
-      k.length > MAX_SAFE_RECORD_KEY_LEN ||
+      k.length > MAX_RECORD_KEY_LEN ||
       !Array.isArray(v) ||
       v.length > MAX_ARRAY_LENGTH ||
       !v.every((item) => typeof item === 'string')
     ) {
       return null;
     }
-    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-    if (++count > MAX_SAFE_RECORD_KEYS) return null;
+    if (++count > MAX_RECORD_KEYS) return null;
     out[k] = v;
   }
   return out;
 }
 
-export function copySafePlainValue(val: unknown, depth = 0): unknown {
+const MAX_SAFE_PLAIN_NODES = 1024;
+
+export function copySafePlainValue(val: unknown, depth = 0, budget: { remaining: number } = { remaining: MAX_SAFE_PLAIN_NODES }): unknown {
+  if (budget.remaining <= 0) return '[MaxNodesExceeded]';
+  budget.remaining--;
   if (val === null || typeof val !== 'object') return val;
   if (depth >= 8) return '[MaxDepthExceeded]';
-  if (Array.isArray(val)) return val.map((v) => copySafePlainValue(v, depth + 1));
+  if (Array.isArray(val)) {
+    const capped = val.length > MAX_ARRAY_LENGTH ? val.slice(0, MAX_ARRAY_LENGTH) : val;
+    return capped.map((v) => copySafePlainValue(v, depth + 1, budget));
+  }
   const out = createNullProtoRecord<unknown>();
-  for (const [k, v] of Object.entries(val)) {
-    if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') out[k] = copySafePlainValue(v, depth + 1);
+  let count = 0;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (k.length > MAX_RECORD_KEY_LEN) continue;
+    if (++count > MAX_RECORD_KEYS) break;
+    const v: unknown = Object.getOwnPropertyDescriptor(val, k)?.value;
+    out[k] = copySafePlainValue(v, depth + 1, budget);
   }
   return out;
-}
-
-export function scrubCredentialUrls(text: string): string {
-  return text.replace(CREDENTIAL_URL_RE, '$1***@');
-}
-
-export function parseSafeHttpUrl(url: string): URL | null {
-  if (!url || hasControlChar(url) || WHITESPACE_CHAR_RE.test(url) || url.includes('\\')) return null;
-  const schemeEnd = url.indexOf('://');
-  if (schemeEnd === -1) return null;
-  const afterScheme = url.slice(schemeEnd + 3);
-  const authEnd = afterScheme.search(URL_AUTHORITY_STOP_RE);
-  const authority = authEnd === -1 ? afterScheme : afterScheme.slice(0, authEnd);
-  if (authority.includes('@')) return null;
-  try {
-    const parsed = new URL(url);
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname.length > 0 && !parsed.username && !parsed.password ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-export function isSafeHttpUrl(url: string): boolean {
-  return parseSafeHttpUrl(url) !== null;
-}
-
-export function isSafeRepoHost(host: string): boolean {
-  return Boolean(host) && !host.includes('..') && SAFE_REPO_HOST_RE.test(host);
-}
-
-export function sanitizeRepoPathSegments(repoPath: string): string | null {
-  if (!repoPath || repoPath.includes('\\')) return null;
-  const segments = repoPath.split('/');
-  if (segments.length === 0) return null;
-  const encoded: string[] = [];
-  for (const seg of segments) {
-    if (!seg || seg === '.' || seg === '..') return null;
-    encoded.push(encodeURIComponent(seg));
-  }
-  return encoded.join('/');
-}
-
-export function encodeTrackerIssueToken(token: string): string | null {
-  if (!token || hasControlChar(token) || token.includes('\\')) return null;
-  const segments = token.split('/');
-  const encoded: string[] = [];
-  for (const seg of segments) {
-    if (!seg || seg === '.' || seg === '..' || seg === '@') return null;
-    encoded.push(encodeURIComponent(seg));
-  }
-  return encoded.join('/');
-}
-
-export function isValidSlackId(id: string): boolean {
-  return SLACK_ID_RE.test(id);
-}
-
-export function escapeMarkdownUrl(url: string): string | null {
-  const parsed = parseSafeHttpUrl(url);
-  return parsed ? parsed.href.replace(MARKDOWN_URL_ESCAPE_RE, (ch) => encodeURIComponent(ch)) : null;
-}
-
-function isUnsafeDisplayChar(c: number, flattenNewlines: boolean): boolean {
-  if (c < 0x20) return flattenNewlines || (c !== 0x09 && c !== 0x0a && c !== 0x0d);
-  if (c >= 0x7f && c <= 0x9f) return true;
-  if (c === 0x061c || c === 0x200e || c === 0x200f) return true;
-  return (c >= (flattenNewlines ? 0x2028 : 0x202a) && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069);
-}
-
-function filterUnsafeChars(text: string, flattenNewlines: boolean): string {
-  let firstBad = -1;
-  for (let i = 0; i < text.length; i++) {
-    if (isUnsafeDisplayChar(text.charCodeAt(i), flattenNewlines)) { firstBad = i; break; }
-  }
-  if (firstBad === -1) return text;
-  let out = text.slice(0, firstBad);
-  let keepStart = firstBad;
-  for (let i = firstBad; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (!isUnsafeDisplayChar(c, flattenNewlines)) continue;
-    if (i > keepStart) out += text.slice(keepStart, i);
-    if (flattenNewlines && (c === 0x09 || c === 0x0a || c === 0x0d || c === 0x2028 || c === 0x2029)) out += ' ';
-    keepStart = i + 1;
-  }
-  return keepStart < text.length ? out + text.slice(keepStart) : out;
-}
-
-export function stripUnsafeDisplayChars(text: string): string {
-  return filterUnsafeChars(text, false);
-}
-
-export function sanitizeLogText(text: string): string {
-  return filterUnsafeChars(text, true);
-}
-
-export function escapeMarkdownInline(text: string, escapeEmphasis = false): string {
-  const flat = stripUnsafeDisplayChars(text).replace(NEWLINE_INLINE_RE, ' ');
-  const re = escapeEmphasis ? MARKDOWN_INLINE_EMPH_RE : MARKDOWN_INLINE_RE;
-  return flat.replace(re, (ch) => (ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : `\\${ch}`));
-}
-
-export function escapeMarkdownMultiline(text: string): string {
-  const normalized = stripUnsafeDisplayChars(text).replace(NEWLINE_MULTILINE_RE, '\n');
-  const escaped = normalized.replace(MARKDOWN_INLINE_EMPH_RE, (ch) => (ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : `\\${ch}`));
-  return escaped.replace(
-    MARKDOWN_LINE_MARKER_RE,
-    (_m: string, ws: string, digits?: string, punct?: string, sym?: string) =>
-      digits ? `${ws}${digits}\\${punct ?? '.'}` : `${ws}\\${sym ?? ''}`,
-  );
-}
-
-export function escapeSlackMrkdwn(
-  text: string,
-  escapePipe = false,
-  singleLine = false,
-  stripStars = false,
-  neutralizeEmph = false,
-): string {
-  const clean = stripUnsafeDisplayChars(text);
-  let normalized = singleLine ? clean.replace(NEWLINE_INLINE_RE, ' ') : clean.replace(NEWLINE_MULTILINE_RE, '\n');
-  if (stripStars) normalized = normalized.replace(SLACK_STAR_RE, '');
-  if (neutralizeEmph) {
-    normalized = normalized.replace(SLACK_EMPH_EDGE_RE, (_m: string, p1?: string, p2?: string, p3?: string) =>
-      p2 ? `${p1 ?? ''}${p2}\u200B` : `\u200B${p3 ?? ''}`,
-    );
-  }
-  const re = escapePipe ? SLACK_MRKDWN_PIPE_RE : SLACK_MRKDWN_RE;
-  return normalized.replace(re, (ch) => (ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '`' ? "'" : '&#124;'));
 }

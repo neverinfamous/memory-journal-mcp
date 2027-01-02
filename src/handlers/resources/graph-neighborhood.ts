@@ -17,7 +17,11 @@ import { logger } from '../../utils/logger.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { fenceNonCanonicalRefOrKey, markUntrustedContent } from '../../utils/security-utils.js'
 import { filterRegistryForNetworkTransport } from '../../utils/project-registry-guards.js'
-import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import {
+    isEffectiveNetworkTransport,
+    loadProjectRegistryFromConfig,
+    sanitizeScopeConfigForNetwork,
+} from '../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
     hasInvalidRepoPathSegments,
@@ -50,7 +54,7 @@ function readIntParam(
 ): number {
     const raw = params.get(key)
     if (raw === null) return fallback
-    const parsed = parseCanonicalPositiveInt(raw)
+    const parsed = /^[1-9]\d*$/.test(raw) ? parseCanonicalPositiveInt(raw) : undefined
     if (parsed === undefined || parsed < min || parsed > max) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
@@ -81,12 +85,13 @@ function resolveGraphWorkspace(
                   : `Invalid repository name '${sanitizeDisplayIdentifier(trimmed, 64)}' for memory://graph/{+repo}.`
         )
     }
-    const isNetwork = context.runtime?.networkTransport === true
+    const isNetwork = isEffectiveNetworkTransport(context.runtime)
+    const safeBriefingConfig = sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime)
     const registry = filterRegistryForNetworkTransport(
-        context.briefingConfig?.projectRegistry ??
+        safeBriefingConfig?.projectRegistry ??
             (isNetwork ? undefined : loadProjectRegistryFromConfig()),
         isNetwork,
-        context.briefingConfig?.allowedIoRoots
+        safeBriefingConfig?.allowedIoRoots
     )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     const numericTarget = /^#?(\d+)$/.exec(trimmed)
@@ -96,8 +101,16 @@ function resolveGraphWorkspace(
         exactRegistryKey(trimmed, registry) ??
         (parsedNum !== undefined ? uniqueWorkspaceForProject(parsedNum, registry) : undefined)
     if (matched !== undefined) return { ws: matched }
+    if (
+        isNetwork &&
+        (context.isRestrictedNetworkProjectSlug?.(trimmed) === true ||
+            (parsedNum !== undefined &&
+                context.isRestrictedNetworkProjectSlug?.(String(parsedNum)) === true))
+    ) {
+        return { ws: trimmed, unresolvedRepo: trimmed }
+    }
     if (trimmed.toLowerCase() === 'default') return { ws: 'default' }
-    const rawConfiguredWs = context.briefingConfig?.defaultWorkspaceId
+    const rawConfiguredWs = safeBriefingConfig?.defaultWorkspaceId
     const configuredDefaultWs = rawConfiguredWs?.trim()
     if (
         rawConfiguredWs !== undefined &&
@@ -123,7 +136,7 @@ function renderNeighborhood(
     codemodeFullAccess: boolean
 ): string {
     // [BOUNDARY] Workspace ids can come from the request URI; constrain them before echoing.
-    const ws = sanitizeDisplayIdentifier(rawWs)
+    const ws = sanitizeDisplayIdentifier(rawWs, 255)
     const lines: string[] = [
         `# Graph neighborhood · ${ws} · last ${String(days)}d`,
         `${String(hood.nodes.length)} nodes · ${String(hood.edges.length)} edges (prioritized, newest first) · unlinked ${String(hood.unlinkedIds.length)}/${String(hood.recentEntries)} recent entries`,

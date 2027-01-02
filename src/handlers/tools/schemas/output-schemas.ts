@@ -31,7 +31,7 @@ export const EntryOutputSchema = z
             .string()
             .nullable()
             .optional()
-            .describe('@deprecated Use author and flagMetadata instead'),
+            .describe('JSON string with structured metadata (e.g. session-commits context)'),
         author: z.string().nullable().optional(),
         flagMetadata: z.record(z.string(), z.unknown()).nullable().optional(),
         deletedAt: z.string().nullable().optional(),
@@ -65,7 +65,9 @@ export const EntryOutputSchema = z
         importanceScore: z
             .number()
             .optional()
-            .describe('Importance score (0.0-1.0), present when sort_by=importance'),
+            .describe(
+                'Importance score (0.0-2.07), attached on semantic/hybrid search_entries results and when sort_by is importance or blended'
+            ),
         trustScore: z.number().optional(),
         impactScore: z.number().optional(),
         validationStatus: z.string().optional(),
@@ -92,7 +94,7 @@ export const EntryOutputSchema = z
 
 /**
  * Schema for list of entries with count.
- * Used by get_recent_entries, search_entries, search_by_date_range.
+ * Used by search_entries, search_by_date_range, list_deleted_entries.
  */
 export const EntriesListOutputSchema = z
     .object({
@@ -133,6 +135,10 @@ export const EntriesListOutputSchema = z
             .string()
             .optional()
             .describe('The corrected query when auto_correct=true and a confident match was found'),
+        query_id: z
+            .string()
+            .optional()
+            .describe('Stateless 16-hex recall correlation ID for record_search_feedback'),
         success: z.boolean().optional(),
         error: z.string().optional(),
     })
@@ -179,20 +185,39 @@ export const AnchorOutputSchema = z.object({
     reviewedAt: z.string().nullable().optional(),
 })
 
-/**
- * Importance score breakdown schema.
- */
 export const ImportanceBreakdownSchema = z.object({
     significance: z.number(),
     relationships: z.number(),
     causal: z.number(),
     recency: z.number(),
     trustModifier: z.number().optional(),
+    feedbackModifier: z.number().optional(),
+    supersessionModifier: z.number().optional(),
 })
 
 /**
- * Tag with usage count.
+ * Per-entry recall feedback state hydrated on `get_entry_by_id`.
  */
+export const EntryFeedbackDetailOutputSchema = z.object({
+    usefulCount: z.number(),
+    notUsefulCount: z.number(),
+    netScore: z.number(),
+    multiplier: z.number(),
+    lastQueryId: z.string().nullable().optional(),
+    lastFeedbackAt: z.string().optional(),
+})
+
+/**
+ * Workspace/project/date-scoped recall feedback aggregate attached to `get_statistics`.
+ */
+export const FeedbackSummaryOutputSchema = z.object({
+    ratedEntries: z.number(),
+    totalUseful: z.number(),
+    totalNotUseful: z.number(),
+    netPositiveEntries: z.number(),
+    netNegativeEntries: z.number(),
+})
+
 export const TagOutputSchema = z
     .object({
         name: z.string(),

@@ -90,6 +90,7 @@ export interface ISearchFilters {
     startDate?: string | undefined
     endDate?: string | undefined
     includeTeam?: boolean | undefined
+    // [BOUNDARY] Set true only after resolveAuthorizedIncludeTeam() or team-tool authz succeeds; bypasses canAccessTeamSilently().
     teamAccessAuthorized?: boolean | undefined
     includeArchived?: boolean | undefined
     anchorPath?: string | undefined
@@ -207,11 +208,11 @@ export function passMetadataFilters(
     }
     if (options.tags && options.tags.length > 0) {
         const allowedTags = getExpandedTagSet(options.tags)
-        if (!resolveEntryTags().some((t: string) => allowedTags.has(t.toLowerCase()))) return false
+        if (!resolveEntryTags().some((t) => allowedTags.has(t.toLowerCase()))) return false
     }
     if (options.excludeTags && options.excludeTags.length > 0) {
         const excludedTags = getExpandedTagSet(options.excludeTags)
-        if (resolveEntryTags().some((t: string) => excludedTags.has(t.toLowerCase()))) return false
+        if (resolveEntryTags().some((t) => excludedTags.has(t.toLowerCase()))) return false
         // [INVARIANT] Read-side fallback for untagged legacy session-commits rows (vector/hybrid paths).
         if (
             getFilterMeta(options).excludesCommit === true &&
@@ -374,8 +375,9 @@ function appendTeamFtsFallback(
 }
 
 /**
- * Team hits for hybrid and semantic search. Vector hits come first. Full-text
- * hits fill the rest so include_team is not a no-op when the team index is absent.
+ * Team hits for semantic search. Vector hits come first; FTS fallback runs only when
+ * `enforceSimilarityThreshold !== true` and either no `similarityThreshold` is set or
+ * team vector search is absent/failed.
  */
 export async function collectTeamSearchEntries(
     query: string,

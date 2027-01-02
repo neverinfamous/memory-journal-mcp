@@ -42,11 +42,14 @@ export function groupItemsIntoColumns(
     statusOptions: ProjectV2StatusOption[],
     items: ProjectV2Data['items']['nodes']
 ): KanbanColumn[] {
+    const hasCustomNoStatus = statusOptions.some((o) => o.name === 'No Status')
     const columnMap = new Map<string, ProjectV2Item[]>()
     for (const opt of statusOptions) {
         columnMap.set(opt.name, [])
     }
-    columnMap.set('No Status', [])
+    if (!hasCustomNoStatus) {
+        columnMap.set('No Status', [])
+    }
 
     for (const item of items) {
         const statusValue = item.fieldValues.nodes.find((fv) => fv.field?.name === 'Status')
@@ -85,7 +88,7 @@ export function groupItemsIntoColumns(
     }
 
     const noStatusItems = columnMap.get('No Status') ?? []
-    if (noStatusItems.length > 0) {
+    if (!hasCustomNoStatus && noStatusItems.length > 0) {
         columns.push({
             status: 'No Status',
             statusOptionId: '',

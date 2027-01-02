@@ -1,10 +1,11 @@
 /**
  * GitHub Kanban Tool Handler Helpers
+ * [BOUNDARY] Enforces `rejectWildcardWorkspaceWrite`, strict Zod bounds (`item_limit` 0..100), and Kanban/handle egress fencing.
  */
 
 import { z } from 'zod'
 import type { KanbanBoard, ToolContext } from '../../../types/index.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { fenceUntrustedInline } from '../../resources/shared.js'
 import { coerceIntString, strictNonBlankString } from '../schemas.js'
 import {
@@ -306,7 +307,7 @@ export async function handleMoveKanbanItem(
         )
         if (!statusOption) {
             return {
-                success: false, error: `Status "${trimmedTargetStatus}" not found`,
+                success: false, error: `Status "${fenceUntrustedInline(trimmedTargetStatus)}" not found`,
                 availableStatuses: board.statusOptions.map((o) => fenceKanbanStatus(o.name)),
                 code: 'VALIDATION_ERROR', category: 'validation',
                 suggestion: 'Use one of the available status column names.', recoverable: true,
@@ -318,7 +319,9 @@ export async function handleMoveKanbanItem(
         const fencedStatus = fenceKanbanStatus(statusOption.name)
         if (!result.success) {
             return kanbanMutationError(
-                result.error ?? `Failed to move item ${input.item_id} to "${fencedStatus}"`,
+                result.error !== undefined && result.error !== ''
+                    ? sanitizeErrorMessageForResponse(result.error)
+                    : `Failed to move item ${input.item_id} to "${fencedStatus}"`,
                 { itemId: input.item_id, projectNumber: projectNum }
             )
         }
@@ -397,7 +400,9 @@ export async function handleAddKanbanItem(
         const result = await resolved.github.addProjectItem(projectId, nodeId)
         if (!result.success) {
             return kanbanMutationError(
-                result.error ?? `Failed to add Issue/PR #${String(input.issue_number)} to Project #${String(projectNum)}`,
+                result.error !== undefined && result.error !== ''
+                    ? sanitizeErrorMessageForResponse(result.error)
+                    : `Failed to add Issue/PR #${String(input.issue_number)} to Project #${String(projectNum)}`,
                 { projectNumber: projectNum }
             )
         }
@@ -426,7 +431,9 @@ export async function handleDeleteKanbanItem(
         const result = await github.deleteProjectItem(projectId, input.item_id)
         if (!result.success) {
             return kanbanMutationError(
-                result.error ?? `Failed to delete item ${input.item_id} from Project #${String(projectNum)}`,
+                result.error !== undefined && result.error !== ''
+                    ? sanitizeErrorMessageForResponse(result.error)
+                    : `Failed to delete item ${input.item_id} from Project #${String(projectNum)}`,
                 { itemId: input.item_id, projectNumber: projectNum }
             )
         }

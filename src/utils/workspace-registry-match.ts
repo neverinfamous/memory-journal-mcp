@@ -6,6 +6,21 @@
 
 import type { ProjectRegistryEntry } from '../types/index.js'
 import { ValidationError } from '../types/errors.js'
+import { isRecord, PROTOTYPE_POLLUTION_KEYS } from './type-guards.js'
+import {
+    KEYWORD_ALIAS_TO_CANONICAL,
+    PROJECT_KEYWORD_ALIASES,
+    collectAliasesForKey,
+    contentMatchesAnyAlias,
+} from './workspace-registry-aliases.js'
+import {
+    cwdMatchesRegistryPath,
+    findBestMatchingPathEntry,
+    hasInvalidRepoPathSegments,
+    isUntaintedBlankString,
+    MAX_WORKSPACE_ID_LENGTH,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from './workspace-registry-paths.js'
 
 export interface ResolutionInput {
     workspace_id?: string | undefined
@@ -24,6 +39,7 @@ export interface RegistryEntry {
     path?: string | undefined
     project_number?: number | undefined
     audit_profile?: readonly string[] | undefined
+    audit_matchers?: Readonly<Record<string, readonly string[]>> | undefined
 }
 
 export type ProjectRegistry = Record<string, Pick<ProjectRegistryEntry, 'project_number'>>
@@ -31,17 +47,10 @@ export type ProjectRegistry = Record<string, Pick<ProjectRegistryEntry, 'project
 /** Placeholder registry keys that must never be matched as real projects by keyword. */
 const SENTINEL_PROJECT_KEYS: readonly string[] = ['default', 'test']
 
-const FORBIDDEN_PROJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const FORBIDDEN_PROJECT_KEYS = PROTOTYPE_POLLUTION_KEYS
 
-import {
-    cwdMatchesRegistryPath,
-    findBestMatchingPathEntry,
-    hasInvalidRepoPathSegments,
-    isUntaintedBlankString,
-    MAX_WORKSPACE_ID_LENGTH,
-    PROJECT_KEY_CONTROL_CHAR_RE,
-} from './workspace-registry-paths.js'
 export {
+    PROJECT_KEYWORD_ALIASES,
     cwdMatchesRegistryPath,
     findBestMatchingPathEntry,
     hasInvalidRepoPathSegments,
@@ -67,42 +76,6 @@ export function sanitizeDefaultWorkspaceId(raw: string | undefined): string | un
     return raw !== undefined && !isForbiddenProjectKey(raw) ? raw.trim() : undefined
 }
 
-export const PROJECT_KEYWORD_ALIASES: Record<string, string[]> = {
-    'db-mcp': [
-        'sqlite',
-        'sqlite3',
-        'sqlite-mcp',
-        'sqlite_mcp',
-        'better-sqlite3',
-        'better_sqlite3',
-        'db-mcp',
-        'db_mcp',
-        'sqlite_create_view',
-        'sqlite_query',
-        'sqlite_exec',
-        'sqlite_execute_code',
-    ],
-    'mysql-mcp': [
-        'mysql',
-        'mysql-mcp',
-        'mysql_mcp',
-        'mariadb',
-        'mysqlsh',
-        'proxysql',
-        'mysql-router',
-        'mysqlrouter',
-        'innodb',
-    ],
-    'postgres-mcp': ['postgres', 'postgresql', 'postgres-mcp', 'postgres_mcp', 'pgvector'],
-    'memory-journal-mcp': [
-        'memory-journal',
-        'memory-journal-mcp',
-        'memory_journal',
-        'memory_journal_mcp',
-        'memoryjournal',
-    ],
-}
-
 interface RegistryLookupIndex {
     byLower: Map<string, string>
     bySlug: Map<string, string | null>
@@ -110,12 +83,42 @@ interface RegistryLookupIndex {
     sortedNonSentinelEntries: readonly [string, RegistryEntry][]
 }
 
+const deeplyFrozenRegistries = new WeakSet()
+
+export function isEntryDeeplyFrozen(entry: unknown): boolean {
+    if (!isRecord(entry)) return true
+    if (!Object.isFrozen(entry)) return false
+    const profile = entry['audit_profile']
+    if (Array.isArray(profile) && !Object.isFrozen(profile)) return false
+    const matchers = entry['audit_matchers']
+    if (!isRecord(matchers)) return true
+    if (!Object.isFrozen(matchers)) return false
+    for (const mk in matchers) {
+        if (Object.hasOwn(matchers, mk) && Array.isArray(matchers[mk]) && !Object.isFrozen(matchers[mk])) {
+            return false
+        }
+    }
+    return true
+}
+
+/** True only when `registry` and every own `ProjectRegistryEntry` (plus nested audit arrays/maps) are frozen. */
+export function isRegistryDeeplyFrozen(registry: Record<string, unknown>): boolean {
+    if (deeplyFrozenRegistries.has(registry)) return true
+    if (!Object.isFrozen(registry)) return false
+    for (const key in registry) {
+        if (Object.hasOwn(registry, key) && !isEntryDeeplyFrozen(registry[key])) return false
+    }
+    deeplyFrozenRegistries.add(registry)
+    return true
+}
+
 const REGISTRY_INDEX_CACHE = new WeakMap<object, RegistryLookupIndex>()
 
 function getRegistryLookupIndex(
     registry: Record<string, RegistryEntry | undefined>
 ): RegistryLookupIndex {
-    const cached = Object.isFrozen(registry) ? REGISTRY_INDEX_CACHE.get(registry) : undefined
+    const deeplyFrozen = isRegistryDeeplyFrozen(registry)
+    const cached = deeplyFrozen ? REGISTRY_INDEX_CACHE.get(registry) : undefined
     if (cached !== undefined) {
         return cached
     }
@@ -147,7 +150,7 @@ function getRegistryLookupIndex(
         byProjectNumber,
         sortedNonSentinelEntries: nonSentinelEntries,
     }
-    if (Object.isFrozen(registry)) {
+    if (deeplyFrozen) {
         REGISTRY_INDEX_CACHE.set(registry, index)
     }
     return index
@@ -157,24 +160,8 @@ function matchKeyCaseInsensitive(
     candidate: string,
     registry: Record<string, RegistryEntry | undefined>
 ): string | undefined {
-    const idx = getRegistryLookupIndex(registry)
-    const candidateLower = candidate.toLowerCase()
-    const exact = idx.byLower.get(candidateLower)
-    if (exact !== undefined) return exact
-    const slugMatch = idx.bySlug.get(candidateLower.replace(/_/g, '-'))
-    return slugMatch ?? undefined
+    return exactRegistryKey(candidate, registry)
 }
-
-const KEYWORD_ALIAS_TO_CANONICAL: ReadonlyMap<string, string> = (() => {
-    const map = new Map<string, string>()
-    for (const [canonicalKey, aliases] of Object.entries(PROJECT_KEYWORD_ALIASES)) {
-        for (const alias of aliases) {
-            const lower = alias.toLowerCase()
-            if (!map.has(lower)) map.set(lower, canonicalKey)
-        }
-    }
-    return map
-})()
 
 function matchAliasInTable(
     tokenLower: string,
@@ -198,64 +185,6 @@ export function findCanonicalRegistryKey(
     return undefined
 }
 
-const REGEX_ESCAPE_RE = /[.*+?^${}()|[\]\\]/g
-const KEY_ALIASES_CACHE_MAX = 256
-const ALIAS_REGEX_CACHE_MAX = 512
-const keyAliasesCache = new Map<string, readonly string[]>()
-const aliasRegexCache = new Map<string, RegExp>()
-
-function getCompiledAliasRegex(alias: string): RegExp {
-    const cached = aliasRegexCache.get(alias)
-    if (cached) return cached
-    const escapedAlias = alias.replace(REGEX_ESCAPE_RE, '\\$&')
-    const postBoundary = alias.includes('_') ? '(?:$|[^a-zA-Z0-9_-])' : '(?:$|[^a-zA-Z0-9-])'
-    const preBoundary = alias.includes('_') ? '(?:^|[^a-zA-Z0-9_-])' : '(?:^|[^a-zA-Z0-9-])'
-    const regex = new RegExp(`${preBoundary}${escapedAlias}${postBoundary}`)
-    if (aliasRegexCache.size >= ALIAS_REGEX_CACHE_MAX) aliasRegexCache.clear()
-    aliasRegexCache.set(alias, regex)
-    return regex
-}
-
-function collectAliasesForKey(key: string): readonly string[] {
-    const cached = keyAliasesCache.get(key)
-    if (cached) return cached
-
-    const keyLower = key.toLowerCase()
-    const derived = [keyLower, keyLower.replace(/_/g, '-'), keyLower.replace(/-/g, '_')]
-    for (const suffix of ['-worker', '_worker']) {
-        if (keyLower.endsWith(suffix) && keyLower.length > suffix.length) {
-            const stem = keyLower.slice(0, -suffix.length)
-            derived.push(stem, stem.replace(/_/g, '-'), stem.replace(/-/g, '_'))
-        }
-    }
-    const directAliases = Object.hasOwn(PROJECT_KEYWORD_ALIASES, key)
-        ? (PROJECT_KEYWORD_ALIASES[key] ?? [])
-        : []
-    const matchedAliases = new Set<string>([
-        ...derived,
-        ...directAliases.map((a) => a.toLowerCase()),
-    ])
-    for (const [canonicalKey, aliases] of Object.entries(PROJECT_KEYWORD_ALIASES)) {
-        if (canonicalKey.toLowerCase() === keyLower) {
-            for (const alias of aliases) matchedAliases.add(alias.toLowerCase())
-        }
-    }
-    const sorted = Array.from(matchedAliases).sort((a, b) => b.length - a.length)
-    if (keyAliasesCache.size >= KEY_ALIASES_CACHE_MAX) keyAliasesCache.clear()
-    keyAliasesCache.set(key, sorted)
-    return sorted
-}
-
-function contentMatchesAnyAlias(contentLower: string, sortedAliases: readonly string[]): boolean {
-    if (contentLower.length === 0) return false
-    for (const alias of sortedAliases) {
-        if (alias.length < 2) continue
-        if (!contentLower.includes(alias)) continue
-        if (getCompiledAliasRegex(alias).test(contentLower)) return true
-    }
-    return false
-}
-
 export function matchRegistryByTagsOrContent(
     input: ResolutionInput,
     registry: Record<string, RegistryEntry>
@@ -277,15 +206,18 @@ export function matchRegistryByTagsOrContent(
             }
         }
     }
-    const contentLower = hasContent && input.content !== undefined ? input.content.toLowerCase() : ''
+    let contentLower: string | undefined
 
     for (const [key, entry] of sortedEntries) {
         const matchedAliases = collectAliasesForKey(key)
-        if (
-            matchedAliases.some((a) => tagTokens.has(a)) ||
-            contentMatchesAnyAlias(contentLower, matchedAliases)
-        ) {
+        if (matchedAliases.some((a) => tagTokens.has(a))) {
             return { workspaceId: key, projectNumber: entry.project_number ?? input.project_number }
+        }
+        if (hasContent && input.content !== undefined) {
+            contentLower ??= input.content.toLowerCase()
+            if (contentMatchesAnyAlias(contentLower, matchedAliases)) {
+                return { workspaceId: key, projectNumber: entry.project_number ?? input.project_number }
+            }
         }
     }
     return undefined
@@ -295,15 +227,7 @@ export function findWorkspaceByProjectNumber(
     projNum: number,
     registry: Record<string, RegistryEntry> | undefined
 ): string | undefined {
-    if (registry === undefined) return undefined
-    const matches = getRegistryLookupIndex(registry).byProjectNumber.get(projNum)
-    if (matches !== undefined && matches.length > 1) {
-        throw new ValidationError(
-            `project_number ${String(projNum)} is registered to more than one workspace.`,
-            { projectNumber: projNum }
-        )
-    }
-    return matches?.[0]
+    return workspaceForProject(projNum, registry)
 }
 
 /** A named registry workspace. `*`, `default`, and blanks are not registry keys. */
@@ -323,7 +247,7 @@ function persistedWorkspace(workspaceId: string | undefined): string | undefined
 
 export function exactRegistryKey(
     workspaceId: string,
-    registry: ProjectRegistry | undefined
+    registry: Record<string, RegistryEntry | undefined> | undefined
 ): string | undefined {
     if (registry === undefined) return undefined
     const idx = getRegistryLookupIndex(registry)
@@ -347,15 +271,18 @@ export function uniqueWorkspaceForProject(
     projectNumber: number,
     registry: ProjectRegistry | undefined
 ): string | undefined {
-    const matches = workspacesForProject(projectNumber, registry)
-    return matches.length === 1 ? matches[0] : undefined
+    if (registry === undefined) return undefined
+    const matches = getRegistryLookupIndex(registry).byProjectNumber.get(projectNumber)
+    return matches?.length === 1 ? matches[0] : undefined
 }
 
 export function workspaceForProject(
     projectNumber: number,
     registry: ProjectRegistry | undefined
 ): string | undefined {
-    const matches = workspacesForProject(projectNumber, registry)
+    if (registry === undefined) return undefined
+    const matches = getRegistryLookupIndex(registry).byProjectNumber.get(projectNumber)
+    if (matches === undefined || matches.length === 0) return undefined
     if (matches.length > 1) {
         throw new ValidationError(
             `project_number ${String(projectNumber)} is registered to more than one workspace.`,
@@ -376,6 +303,11 @@ function suppliedProject(projectNumber: number | null | undefined): number | und
     return projectNumber
 }
 
+/**
+ * [INVARIANT] Intentionally allows wildcard `'*'`, strips control chars from `ValidationError`
+ * messages, drops invalid/negative `projectNumber` via `suppliedProject`, and enforces
+ * bidirectional workspace↔project consistency against the registry.
+ */
 export function pairStoredScope(
     workspaceId: string | undefined,
     projectNumber: number | null | undefined,
@@ -388,7 +320,14 @@ export function pairStoredScope(
             PROJECT_KEY_CONTROL_CHAR_RE.test(workspaceId) ||
             (trimmedWs !== '*' && isForbiddenProjectKey(workspaceId))
         ) {
-            throw new ValidationError(`Invalid workspace_id '${trimmedWs}'.`, {
+            const safeWs = Array.from(trimmedWs)
+                .filter((ch) => {
+                    const code = ch.charCodeAt(0)
+                    return code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f) && code !== 0x2028 && code !== 0x2029
+                })
+                .join('')
+                .slice(0, 64)
+            throw new ValidationError(`Invalid workspace_id '${safeWs}'.`, {
                 workspaceId,
             })
         }

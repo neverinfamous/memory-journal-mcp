@@ -16,6 +16,9 @@ import { readFile, rm, mkdtemp, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AuditLogger } from '../../src/audit/audit-logger.js'
+import { serializeBoundedAuditEntry } from '../../src/audit/audit-entry-serializer.js'
+import { parseAuditLine } from '../../src/audit/audit-line-parser.js'
+import { rotateAuditLogFiles } from '../../src/audit/audit-file-helpers.js'
 import { logger as appLogger } from '../../src/utils/logger.js'
 import type { AuditEntry, AuditConfig } from '../../src/audit/types.js'
 
@@ -433,6 +436,100 @@ describe('AuditLogger', () => {
             const result = await logger.recent()
             expect(result).toEqual([])
             await logger.close()
+        })
+
+        it('should skip rotation when maxSizeBytes is negative or NaN', async () => {
+            const logPath = join(dir, 'audit-neg.jsonl')
+            await writeFile(logPath, `${JSON.stringify(fakeEntry())}\n`, 'utf-8')
+
+            expect(await rotateAuditLogFiles(logPath, -1, 5)).toBeNull()
+            expect(await rotateAuditLogFiles(logPath, Number.NaN, 5)).toBeNull()
+            await expect(stat(`${logPath}.1`)).rejects.toThrow()
+
+            const logger = new AuditLogger({
+                ...enabledConfig(dir),
+                logPath,
+                maxSizeBytes: -100,
+            })
+            logger.log(fakeEntry())
+            await logger.flush()
+            await expect(stat(`${logPath}.1`)).rejects.toThrow()
+            await logger.close()
+        })
+
+        it('should escape C1 control characters and Unicode line separators in stderr mode', async () => {
+            const chunks: string[] = []
+            const stderrSpy = vi
+                .spyOn(process.stderr, 'write')
+                .mockImplementation((chunk: string | Uint8Array): boolean => {
+                    chunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf-8'))
+                    return true
+                })
+            const logger = new AuditLogger({
+                ...enabledConfig(dir),
+                logPath: 'stderr',
+                redact: false,
+            })
+
+            try {
+                logger.log(
+                    fakeEntry({
+                        args: {
+                            note: 'a\u007fb\u009bc\u009dd\u2028e\u2029f',
+                        },
+                    })
+                )
+                await logger.flush()
+
+                const output = chunks.join('')
+                expect(output).not.toMatch(/[\u007f-\u009f\u2028\u2029]/)
+                expect(output).toContain('\\u007f')
+                expect(output).toContain('\\u009b')
+                expect(output).toContain('\\u009d')
+                expect(output).toContain('\\u2028')
+                expect(output).toContain('\\u2029')
+
+                const parsed = JSON.parse(output.trim()) as { args?: { note?: string } }
+                expect(parsed.args?.note).toBe('a\u007fb\u009bc\u009dd\u2028e\u2029f')
+            } finally {
+                stderrSpy.mockRestore()
+                await logger.close()
+            }
+        })
+
+        it('should preserve useTestDb: true across logDenial, oversized serializer fallback, and strict parseAuditLine', async () => {
+            const logger = new AuditLogger(enabledConfig(dir))
+            try {
+                logger.logDenial('delete_entry', 'forbidden', { useTestDb: true })
+                await logger.flush()
+                const recent = await logger.recent(1)
+                expect(recent[0]?.useTestDb).toBe(true)
+            } finally {
+                await logger.close()
+            }
+
+            const oversized = fakeEntry({
+                useTestDb: true,
+                args: { blob: 'x'.repeat(300_000) },
+            })
+            const serialized = serializeBoundedAuditEntry(oversized)
+            const parsed = parseAuditLine(serialized)
+            expect(parsed?.useTestDb).toBe(true)
+            expect(parsed?.args).toMatchObject({ _truncated: true })
+
+            const falseLine = JSON.stringify({
+                ...fakeEntry(),
+                useTestDb: false,
+            })
+            const parsedFalse = parseAuditLine(falseLine)
+            expect(parsedFalse).not.toBeNull()
+            expect(parsedFalse?.useTestDb).toBeUndefined()
+
+            const spoofedLine = JSON.stringify({
+                ...fakeEntry(),
+                useTestDb: 'true',
+            })
+            expect(parseAuditLine(spoofedLine)).toBeNull()
         })
 
         it('should handle concurrent fast flushes on an empty buffer', async () => {

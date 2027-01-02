@@ -151,4 +151,52 @@ describe('injectTokenEstimate', () => {
         const arr = [1, 2, 3]
         expect(injectTokenEstimate(arr)).toBe(arr)
     })
+
+    it('recomputes _meta.tokenEstimate when existing value is non-finite or negative', () => {
+        for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -5]) {
+            const payload = { _meta: { tokenEstimate: bad, source: 'test' }, data: 'ok' }
+            const result = injectTokenEstimate(payload) as Record<string, unknown>
+            const meta = result['_meta'] as Record<string, unknown>
+            expect(meta['source']).toBe('test')
+            expect(typeof meta['tokenEstimate']).toBe('number')
+            expect(Number.isFinite(meta['tokenEstimate'] as number)).toBe(true)
+            expect((meta['tokenEstimate'] as number) >= 0).toBe(true)
+        }
+    })
+
+    it('returns deterministic tokenEstimate 1 for empty objects with or without prior cache population', () => {
+        const uncached = {}
+        const cached = {}
+        expect(estimatePayloadTokens(cached)).toBe(1)
+
+        const uncachedRes = injectTokenEstimate(uncached) as { _meta: { tokenEstimate: number } }
+        const cachedRes = injectTokenEstimate(cached) as { _meta: { tokenEstimate: number } }
+        expect(uncachedRes._meta.tokenEstimate).toBe(1)
+        expect(cachedRes._meta.tokenEstimate).toBe(1)
+    })
+
+    it('matches estimatePayloadTokens exactly for 28-byte payloads with existing _meta', () => {
+        // Each payload serializes to exactly 28 UTF-8 bytes (28 / 2.8 = 10 tokens).
+        const cases: Array<Record<string, unknown>> = [
+            { a: '1', b: '2', _meta: {} }, // _meta last (cached fast path)
+            { _meta: {}, a: '123456789' }, // empty _meta first (bare placeholder path)
+            { _meta: { s: 'a' }, d: '12' }, // non-empty _meta first (prefix placeholder path)
+        ]
+        for (const makePayload of cases) {
+            const uncached = structuredClone(makePayload)
+            const cached = structuredClone(makePayload)
+            const expected = estimatePayloadTokens(cached)
+            expect(Buffer.byteLength(JSON.stringify(makePayload), 'utf8')).toBe(28)
+            expect(expected).toBe(10)
+
+            const uncachedRes = injectTokenEstimate(uncached) as {
+                _meta: { tokenEstimate: number }
+            }
+            const cachedRes = injectTokenEstimate(cached) as {
+                _meta: { tokenEstimate: number }
+            }
+            expect(uncachedRes._meta.tokenEstimate).toBe(expected)
+            expect(cachedRes._meta.tokenEstimate).toBe(expected)
+        }
+    })
 })

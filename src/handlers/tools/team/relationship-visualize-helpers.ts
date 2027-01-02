@@ -4,9 +4,10 @@
  */
 
 import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
-import type { ToolContext } from '../../../types/index.js'
+import type { JournalEntry, Relationship, ToolContext } from '../../../types/index.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { extractPreview } from '../../resources/core/briefing/preview-helpers.js'
+import { sanitizeMermaidEdgeText, sanitizeMermaidLabelText } from '../relationship-mermaid.js'
 import { DATE_MIN_SENTINEL, DATE_MAX_SENTINEL } from '../schemas.js'
 import {
     canRealignOrphanedRegisteredProject,
@@ -49,16 +50,57 @@ function isInScopedGraphPartition(
     return wsMatches && projMatches
 }
 
+export interface PrefetchedGraphData {
+    entries: Map<number, JournalEntry>
+    relationships: Map<number, Relationship[]>
+}
+
+function filterScopedCandidatesChunked(
+    teamDb: IDatabaseAdapter,
+    candidateIds: number[],
+    workspaceId: string,
+    projectNumber: number,
+    context: ToolContext | undefined,
+    remaining: number | undefined,
+    prefetched: PrefetchedGraphData
+): number[] {
+    if (candidateIds.length === 0 || (remaining !== undefined && remaining <= 0)) return []
+    const nextFrontier: number[] = []
+    const chunkSize =
+        remaining !== undefined ? Math.max(remaining, 32) : candidateIds.length
+    for (let i = 0; i < candidateIds.length; i += chunkSize) {
+        const chunk = candidateIds.slice(i, i + chunkSize)
+        const batchEntries =
+            typeof teamDb.getEntriesByIds === 'function'
+                ? teamDb.getEntriesByIds(chunk, workspaceId)
+                : null
+        for (const cid of chunk) {
+            const target = batchEntries
+                ? (batchEntries.get(cid) ?? null)
+                : teamDb.getEntryById(cid, workspaceId)
+            if (target) prefetched.entries.set(cid, target)
+            if (isInScopedGraphPartition(target, workspaceId, projectNumber, context)) {
+                nextFrontier.push(cid)
+                if (remaining !== undefined && nextFrontier.length >= remaining) {
+                    return nextFrontier
+                }
+            }
+        }
+    }
+    return nextFrontier
+}
+
 /** Breadth-first walk of relationships from `startId`, returning the start id plus neighbors up to `depth`. */
 function collectNeighborhood(
     teamDb: IDatabaseAdapter,
     startId: number,
     depth: number,
     workspaceId: string,
-    projectNumber?: number,
-    context?: ToolContext,
-    relationshipType?: string,
-    limit?: number
+    projectNumber: number | undefined,
+    context: ToolContext | undefined,
+    relationshipType: string | undefined,
+    limit: number | undefined,
+    prefetched: PrefetchedGraphData
 ): number[] {
     const entryIds: number[] = [startId]
     const visited = new Set<number>(entryIds)
@@ -72,6 +114,7 @@ function collectNeighborhood(
         const candidateIds: number[] = []
         for (const fid of frontier) {
             const rels = relMap ? (relMap.get(fid) ?? []) : teamDb.getRelationships(fid, workspaceId)
+            prefetched.relationships.set(fid, rels)
             for (const r of rels) {
                 if (relationshipType !== undefined && r.relationshipType !== relationshipType) {
                     continue
@@ -84,19 +127,21 @@ function collectNeighborhood(
             }
         }
         candidateIds.sort((a, b) => b - a)
-        let nextFrontier = candidateIds
-        if (typeof projectNumber === 'number' && candidateIds.length > 0) {
-            const batchEntries =
-                typeof teamDb.getEntriesByIds === 'function'
-                    ? teamDb.getEntriesByIds(candidateIds, workspaceId)
-                    : null
-            nextFrontier = candidateIds.filter((cid) => {
-                const target = batchEntries
-                    ? (batchEntries.get(cid) ?? null)
-                    : teamDb.getEntryById(cid, workspaceId)
-                return isInScopedGraphPartition(target, workspaceId, projectNumber, context)
-            })
-        }
+        const remaining = limit !== undefined ? Math.max(0, limit - entryIds.length) : undefined
+        const nextFrontier =
+            typeof projectNumber === 'number'
+                ? filterScopedCandidatesChunked(
+                      teamDb,
+                      candidateIds,
+                      workspaceId,
+                      projectNumber,
+                      context,
+                      remaining,
+                      prefetched
+                  )
+                : remaining !== undefined
+                  ? candidateIds.slice(0, remaining)
+                  : candidateIds
         frontier = nextFrontier
         entryIds.push(...nextFrontier)
         if (limit !== undefined && entryIds.length >= limit) break
@@ -111,35 +156,53 @@ export function buildRelationshipGraph(
     wsId: string,
     projectNumber?: number,
     context?: ToolContext,
-    relationshipType?: string
+    relationshipType?: string,
+    prefetched?: {
+        entries?: ReadonlyMap<number, JournalEntry>
+        relationships?: ReadonlyMap<number, Relationship[]>
+    }
 ): { nodes: Map<number, string>; edges: { from: number; to: number; type: string }[] } {
     const nodes = new Map<number, string>()
     const edges: { from: number; to: number; type: string }[] = []
     const seenEdges = new Set<string>()
     const entryIdSet = new Set<number>(entryIds)
+    const missingEntryIds = prefetched?.entries
+        ? entryIds.filter((id) => !prefetched.entries?.has(id))
+        : entryIds
+    const missingRelIds = prefetched?.relationships
+        ? entryIds.filter((id) => !prefetched.relationships?.has(id))
+        : entryIds
     const batchEntries =
-        typeof teamDb.getEntriesByIds === 'function' ? teamDb.getEntriesByIds(entryIds, wsId) : null
+        missingEntryIds.length > 0 && typeof teamDb.getEntriesByIds === 'function'
+            ? teamDb.getEntriesByIds(missingEntryIds, wsId)
+            : null
     const batchRels =
-        typeof teamDb.getRelationshipsForEntries === 'function'
-            ? teamDb.getRelationshipsForEntries(entryIds, wsId)
+        missingRelIds.length > 0 && typeof teamDb.getRelationshipsForEntries === 'function'
+            ? teamDb.getRelationshipsForEntries(missingRelIds, wsId)
             : null
 
     for (const eid of entryIds) {
-        const rawEntry = batchEntries ? (batchEntries.get(eid) ?? null) : teamDb.getEntryById(eid, wsId)
+        const rawEntry = prefetched?.entries?.has(eid)
+            ? (prefetched.entries.get(eid) ?? null)
+            : batchEntries
+              ? (batchEntries.get(eid) ?? null)
+              : teamDb.getEntryById(eid, wsId)
         const entry =
             rawEntry && isInScopedGraphPartition(rawEntry, wsId, projectNumber, context)
                 ? rawEntry
                 : null
         if (entry) {
-            const label = extractPreview(entry.content, 40, { firstLineOnly: true })
-                .replace(/[\r\n`]+/g, ' ')
-                .replace(/"/g, "'")
-                .replace(/\[/g, '(')
-                .replace(/\]/g, ')')
+            const label = sanitizeMermaidLabelText(
+                extractPreview(entry.content, 40, { firstLineOnly: true })
+            )
             nodes.set(eid, label)
         }
 
-        const rels = batchRels ? (batchRels.get(eid) ?? []) : teamDb.getRelationships(eid, wsId)
+        const rels = prefetched?.relationships?.has(eid)
+            ? (prefetched.relationships.get(eid) ?? [])
+            : batchRels
+              ? (batchRels.get(eid) ?? [])
+              : teamDb.getRelationships(eid, wsId)
         for (const r of rels) {
             if (relationshipType !== undefined && r.relationshipType !== relationshipType) {
                 continue
@@ -171,10 +234,14 @@ function collectTeamVisualizeEntryIds(
     relationshipType: string | undefined,
     depth: number,
     limit?: number
-): { wsId: string; entryIds: number[] } | { errorResponse: Record<string, unknown> } {
+):
+    | { wsId: string; entryIds: number[]; prefetched: PrefetchedGraphData }
+    | { errorResponse: Record<string, unknown> } {
+    const prefetched: PrefetchedGraphData = { entries: new Map(), relationships: new Map() }
     let wsId = initialWsId
     if (entryId !== undefined) {
         const fromEntry = teamDb.getEntryById(entryId, wsId)
+        // [BOUNDARY] Pin wildcard '*' to the root entry's workspace so BFS neighborhood traversal never crosses tenant boundaries.
         if (fromEntry?.workspaceId !== undefined && wsId === '*') {
             wsId = fromEntry.workspaceId
         }
@@ -194,6 +261,7 @@ function collectTeamVisualizeEntryIds(
                 },
             }
         }
+        prefetched.entries.set(fromEntry.id, fromEntry)
         const effectiveEntryLimit = limit ?? 20
         const ids = collectNeighborhood(
             teamDb,
@@ -203,9 +271,10 @@ function collectTeamVisualizeEntryIds(
             projectNumber,
             context,
             relationshipType,
-            effectiveEntryLimit
+            effectiveEntryLimit,
+            prefetched
         )
-        return { wsId, entryIds: ids.slice(0, effectiveEntryLimit) }
+        return { wsId, entryIds: ids.slice(0, effectiveEntryLimit), prefetched }
     }
     if (tags !== undefined && tags.length > 0) {
         const { entries: tagEntries } = teamDb.searchByDateRange(DATE_MIN_SENTINEL, DATE_MAX_SENTINEL, {
@@ -214,7 +283,8 @@ function collectTeamVisualizeEntryIds(
             workspaceId: wsId,
             projectNumber,
         })
-        return { wsId, entryIds: tagEntries.map((e) => e.id) }
+        for (const e of tagEntries) prefetched.entries.set(e.id, e)
+        return { wsId, entryIds: tagEntries.map((e) => e.id), prefetched }
     }
     const { entries: recent } = teamDb.getRecentEntries(
         limit ?? 20,
@@ -225,7 +295,8 @@ function collectTeamVisualizeEntryIds(
         wsId,
         projectNumber
     )
-    return { wsId, entryIds: recent.map((e) => e.id) }
+    for (const e of recent) prefetched.entries.set(e.id, e)
+    return { wsId, entryIds: recent.map((e) => e.id), prefetched }
 }
 
 function formatTeamMermaidDiagram(
@@ -245,7 +316,7 @@ function formatTeamMermaidDiagram(
         const arrow = Object.hasOwn(TEAM_MERMAID_REL_SYMBOLS, edge.type)
             ? (TEAM_MERMAID_REL_SYMBOLS[edge.type] ?? '-->')
             : '-->'
-        const safeType = edge.type.replace(/[\r\n`|]+/g, ' ')
+        const safeType = sanitizeMermaidEdgeText(edge.type)
         diagram += `  e${String(edge.from)} ${arrow}|${safeType}| e${String(edge.to)}\n`
     }
     return diagram
@@ -304,7 +375,7 @@ export function executeTeamVisualizeRelationships(
         extra?.limit ?? parsed.limit
     )
     if ('errorResponse' in collected) return collected.errorResponse
-    const { wsId, entryIds } = collected
+    const { wsId, entryIds, prefetched } = collected
 
     if (entryIds.length === 0) {
         return {
@@ -322,7 +393,8 @@ export function executeTeamVisualizeRelationships(
         wsId,
         projectNumber,
         context,
-        parsed.relationship_type
+        parsed.relationship_type,
+        prefetched
     )
     const nodes =
         parsed.relationship_type !== undefined && parsed.entry_id === undefined
@@ -333,15 +405,18 @@ export function executeTeamVisualizeRelationships(
         parsed.format !== 'edges'
             ? formatTeamMermaidDiagram(nodes, built.edges, omitContent)
             : undefined
-    const nodeList = Array.from(nodes.entries()).map(([id, label]) => ({
-        id,
-        label: omitContent ? `#${String(id)}` : label,
-    }))
+    let nodeList: { id: number; label: string }[] | undefined
+    if (parsed.format !== 'mermaid') {
+        nodeList = []
+        for (const [id, label] of nodes) {
+            nodeList.push({ id, label: omitContent ? `#${String(id)}` : label })
+        }
+    }
     return {
         success: true,
         ...(mermaid !== undefined ? { mermaid } : {}),
         nodeCount: nodes.size,
         edgeCount: built.edges.length,
-        ...(parsed.format !== 'mermaid' ? { nodes: nodeList, edges: built.edges } : {}),
+        ...(nodeList !== undefined ? { nodes: nodeList, edges: built.edges } : {}),
     }
 }

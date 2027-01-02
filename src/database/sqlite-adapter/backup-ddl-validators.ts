@@ -1,5 +1,7 @@
 /**
  * Strict SQLite DDL allowlist validators for incoming backup verification.
+ * [BOUNDARY] Callers must pass comment-stripped SQL (`stripSqlComments`) into `isAllowedBackupVirtualTable`
+ * and `assertSafeTableAndIndexDdl`; `maskQuotedTokens` and the paren/keyword scanners do not strip SQL comments.
  */
 
 export function scanSqlQuotedSpan(sql: string, start: number, open: string): number {
@@ -358,7 +360,7 @@ function assertSafeIndexDdl(name: string, cleanSql: string): void {
     }
 }
 
-/** Reject subqueries, generated columns, expression indexes, and function calls in backup tables/indexes. */
+/** Reject subqueries, generated columns, non-allowlisted expression indexes (allowing LOWER(col)), and unsafe function calls (allowing DEFAULT (datetime('now'))) in backup tables/indexes. */
 export function assertSafeTableAndIndexDdl(type: string, name: string, cleanSql: string): void {
     const unquoted = maskQuotedTokens(cleanSql)
     if (/\bSELECT\b/i.test(unquoted)) {

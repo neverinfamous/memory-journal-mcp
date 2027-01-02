@@ -1,6 +1,7 @@
 import { logger } from '../../utils/logger.js'
 import type { GitHubClient } from './client.js'
 import { isCachedKanbanBoardOrNull } from './cache-helpers.js'
+import { isGitHubNotFoundError } from './project-create.js'
 import type { ProjectV2Data } from './kanban-columns.js'
 
 export type ProjectSourceKind = 'user' | 'repository' | 'organization'
@@ -110,8 +111,7 @@ const ORG_PROJECT_ID_QUERY = `
 `
 
 function projectLookupMiss(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : String(error)
-    return /not found|could not resolve|could not be found/i.test(message)
+    return isGitHubNotFoundError(error)
 }
 
 async function probeProjectIdSource(
@@ -145,8 +145,51 @@ async function probeProjectIdSource(
 }
 
 /**
+ * Generic source probe across user/repository/organization GraphQL targets,
+ * prioritizing any cached source in `projectSourceCache` and retrying only on not-found errors.
+ */
+export async function probeProjectSources<T>(
+    owner: string,
+    projectNumber: number,
+    repo: string | undefined,
+    projectSourceCache: Map<string, ProjectSourceKind>,
+    rememberProjectSource: (cacheKey: string, source: ProjectSourceKind) => void,
+    probe: (source: ProjectSourceKind) => Promise<T | null>,
+    missLabel: string
+): Promise<{ value: T | null; source: string }> {
+    const cacheKey = `${owner}:${String(projectNumber)}:${repo ?? ''}`
+    const defaultOrder: ProjectSourceKind[] = repo
+        ? ['user', 'repository', 'organization']
+        : ['user', 'organization']
+    const cachedSource = projectSourceCache.get(cacheKey)
+    const probeOrder: ProjectSourceKind[] =
+        cachedSource !== undefined && defaultOrder.includes(cachedSource)
+            ? [cachedSource, ...defaultOrder.filter((s) => s !== cachedSource)]
+            : defaultOrder
+
+    const probeAt = async (index: number): Promise<{ value: T | null; source: string }> => {
+        const source = probeOrder[index]
+        if (source === undefined) return { value: null, source: '' }
+        try {
+            const value = await probe(source)
+            if (value !== null) {
+                rememberProjectSource(cacheKey, source)
+                return { value, source }
+            }
+        } catch (error) {
+            if (!projectLookupMiss(error)) throw error
+            logger.debug(`${source} ${missLabel} not found, trying next source...`, {
+                module: 'GitHub',
+            })
+        }
+        return probeAt(index + 1)
+    }
+    return probeAt(0)
+}
+
+/**
  * Lightweight `{ id }`-only project lookup across user/repository/organization sources,
- * checking `kanban:` cache first to avoid fetching full Kanban board payloads when only `id` is needed.
+ * checking `project-id:` cache first and then `kanban:` cache before issuing GraphQL queries.
  */
 export async function fetchProjectIdFromSources(
     client: GitHubClient,
@@ -164,43 +207,29 @@ export async function fetchProjectIdFromSources(
             return cachedProjectId
         }
         const cached = client.getCached(kanbanCacheKey)
-        if (isCachedKanbanBoardOrNull(cached)) {
-            return cached?.projectId ?? null
+        // [INVARIANT] Only reuse positive `kanban:` hits; `projects.ts` negative-caches projects lacking a Status field as `null`, which must still fall through for ID-only lookups.
+        if (isCachedKanbanBoardOrNull(cached) && cached !== null) {
+            return cached.projectId
         }
     }
 
     const graphql = client.graphqlWithAuth
     if (!graphql) return null
 
-    const cacheKey = `${owner}:${String(projectNumber)}:${repo ?? ''}`
-    const defaultOrder: ProjectSourceKind[] = repo
-        ? ['user', 'repository', 'organization']
-        : ['user', 'organization']
-    const cachedSource = projectSourceCache.get(cacheKey)
-    const probeOrder: ProjectSourceKind[] =
-        cachedSource !== undefined && defaultOrder.includes(cachedSource)
-            ? [cachedSource, ...defaultOrder.filter((s) => s !== cachedSource)]
-            : defaultOrder
-
-    const probeAt = async (index: number): Promise<string | null> => {
-        const source = probeOrder[index]
-        if (source === undefined) return null
-        try {
+    const { value: resolvedId } = await probeProjectSources(
+        owner,
+        projectNumber,
+        repo,
+        projectSourceCache,
+        rememberProjectSource,
+        async (source) => {
             const id = await probeProjectIdSource(graphql, source, owner, projectNumber, repo)
-            if (id !== null && id.length > 0) {
-                rememberProjectSource(cacheKey, source)
-                return id
-            }
-        } catch (error) {
-            if (!projectLookupMiss(error)) throw error
-            logger.debug(`${source} project ID not found, trying next source...`, {
-                module: 'GitHub',
-            })
-        }
-        return probeAt(index + 1)
-    }
-    const resolvedId = await probeAt(0)
+            return id !== null && id.length > 0 ? id : null
+        },
+        'project ID'
+    )
     if (typeof client.setCache === 'function') {
+        // [SIDE-EFFECT] Negative-caches unresolved project lookups (null) for CACHE_TTL_MS.
         client.setCache(projectIdCacheKey, resolvedId)
     }
     return resolvedId

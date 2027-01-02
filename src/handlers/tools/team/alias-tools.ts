@@ -69,6 +69,7 @@ function handleAddAuthorAlias(context: ToolContext) {
             const { alias, canonical_author, project_number, workspace_id } = AddAuthorAliasSchema.parse(params)
             const workspaceId = scopedWriteWorkspace(workspace_id, project_number, context)
 
+            // [INVARIANT] Reject aliasing an existing team member so author aliases cannot shadow RBAC membership roles.
             const existingMember = teamDb.getTeamMember(alias)
             if (existingMember !== null) {
                 throw new ValidationError(
@@ -185,16 +186,23 @@ function handleConsolidateAuthors(context: ToolContext) {
                 project_number,
                 workspace_id
             )
+            if (scopedProject === undefined || scopedProject === null) {
+                throw new ValidationError(
+                    'team_consolidate_authors requires a valid project_number bound to the workspace.'
+                )
+            }
             const effectiveProject = alignedProjectFilter(
                 workspaceId,
-                scopedProject ?? undefined,
+                scopedProject,
                 activeProjectRegistry(context.config?.projectRegistry, context.config)
             )
 
-            const updatedCount =
-                effectiveProject !== undefined
-                    ? teamDb.consolidateAuthors(canonical_author, workspaceId, effectiveProject)
-                    : teamDb.consolidateAuthors(canonical_author, workspaceId)
+            // [SIDE-EFFECT] Retroactively rewrites historical entry authors in the team DB; requires concrete workspace + aligned project_number.
+            const updatedCount = teamDb.consolidateAuthors(
+                canonical_author,
+                workspaceId,
+                effectiveProject
+            )
 
             if (updatedCount > 0) {
                 triggerTeamNotifications(context)

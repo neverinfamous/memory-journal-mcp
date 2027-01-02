@@ -6,6 +6,7 @@ import { sendProgress, type ProgressContext } from '../../../utils/progress-util
 import { resolveAuthenticatedAuthor } from '../../../utils/security-utils.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { canonicalizeTeamAuthor, enforceTeamRbac, getCallerIdentity } from '../team/rbac.js'
 import {
     TEAM_DB_ERROR_RESPONSE,
@@ -159,6 +160,13 @@ export function executeGetEntryById(params: unknown, context: ToolContext): unkn
         result['importance'] = importance.score
         result['importanceBreakdown'] = importance.breakdown
     }
+    const feedback =
+        importance?.feedback !== undefined
+            ? importance.feedback
+            : (context.db.getEntryFeedback?.(input.entry_id, wsId) ?? null)
+    if (feedback !== null) {
+        result['feedback'] = feedback
+    }
     return result
 }
 
@@ -172,7 +180,6 @@ export interface ResolvedEntryFields {
     anchors: EntryAnchors
 }
 
-/** Build the adapter input for `create_entry` from the parsed params and resolved fields. */
 export function buildCreateEntryInput(
     input: CreateEntryParams,
     resolved: ResolvedEntryFields
@@ -252,11 +259,16 @@ export async function indexCreatedEntry(
     }
 }
 
-/** Execute optional team sharing after personal entry creation, recording warnings rather than throwing. */
+/**
+ * Execute optional team sharing after personal entry creation, recording
+ * warnings rather than throwing. Team vector indexing runs when
+ * `teamVectorManager` is configured and `autoIndex` is not `false` (default `true`).
+ */
 export async function recordTeamShareOutcome(
     context: ToolContext,
     entryInput: CreateEntryInput,
-    relationshipWarnings: string[]
+    relationshipWarnings: string[],
+    autoIndex = true
 ): Promise<{ sharedWithTeam: boolean; author?: string }> {
     if (!context.teamDb) {
         relationshipWarnings.push(
@@ -279,7 +291,7 @@ export async function recordTeamShareOutcome(
         )
         return { sharedWithTeam: false }
     }
-    if (context.teamVectorManager !== undefined) {
+    if (autoIndex && context.teamVectorManager !== undefined) {
         try {
             await context.teamVectorManager.addEntry(shared.entry)
         } catch (vecErr) {
@@ -291,13 +303,17 @@ export async function recordTeamShareOutcome(
 
 /**
  * [INTENT] Autonomous healing when an agent passes a non-entry MCP resource URI
- * (e.g. `memory://briefing/memory-journal-mcp`) to `get_entry_by_id` inside Code Mode.
+ * (e.g. `memory://briefing/memory-journal-mcp`) to `get_entry_by_id`.
  */
 export function tryResolveEntryResourceUri(
     params: unknown,
     context: ToolContext
 ): Promise<unknown> | undefined {
-    if (context.config?.agentHealing === false || !isRecord(params)) {
+    if (
+        context.config?.agentHealing === false ||
+        getRequestContext()?.agentHealing === false ||
+        !isRecord(params)
+    ) {
         return undefined
     }
     const obj = params
@@ -362,9 +378,6 @@ export function tryResolveEntryResourceUri(
     })()
 }
 
-/**
- * Compute heuristic link suggestions and apply `auto_link` relationships for `create_entry`.
- */
 export async function resolveAndApplyCreateLinks(params: {
     context: ToolContext
     createdEntry: JournalEntry

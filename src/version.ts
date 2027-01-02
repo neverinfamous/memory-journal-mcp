@@ -17,4 +17,4 @@ if (!isRecord(pkg) || typeof pkg['version'] !== 'string') {
 }
 
 /** The current server version, read from package.json */
-export const VERSION: string = pkg['version']
+export const VERSION = pkg['version']

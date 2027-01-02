@@ -108,8 +108,8 @@ function isMoveTargetProjectMismatch(
 }
 
 /**
- * Inherit root `project_number` for a batch update item only when the item omits
- * `workspace_id` or names the same concrete workspace (excluding `'default'`).
+ * Inherit root `project_number` for a batch create/update item only when the item omits
+ * `workspace_id` or names the same workspace (including `'*'`, excluding `'default'`).
  */
 export function inheritBatchProjectNumber(
     itemWorkspaceId: string | undefined,
@@ -303,6 +303,7 @@ function groupUnscopedBatchDeleteIds(
     return { missing, groups }
 }
 
+// [INVARIANT] Unscoped deletes run sequentially per workspace group (not one cross-workspace tx); later failures leave earlier groups committed.
 async function runUnscopedBatchDelete(
     context: ToolContext,
     input: BatchDeleteInput
@@ -422,7 +423,7 @@ async function runScopedBatchDelete(
     }
 }
 
-/** Validate target existence/scope and execute `batch_delete_entries` with shallow control flow. */
+/** Validate target existence/scope and execute `batch_delete_entries`. */
 export async function executeBatchDeleteEntries(
     context: ToolContext,
     input: BatchDeleteInput

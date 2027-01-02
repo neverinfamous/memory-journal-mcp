@@ -1,6 +1,6 @@
 import { sanitizeSearchQuery } from '../../../../utils/security-utils.js'
 
-// FTS5 Helpers
+// [INVARIANT] Single-pass FTS5 query sanitizers preserving quoted phrases and wildcard tokens with LIKE fallback classification.
 
 const FTS_OPERATORS: ReadonlySet<string> = new Set(['AND', 'OR', 'NOT'])
 const FTS_LEADING_OPERATORS: ReadonlySet<string> = new Set(['AND', 'OR'])
@@ -75,8 +75,8 @@ function extractQuotedPhrases(query: string): { phrases: string[]; remaining: st
         const safeInner = inner
             .replace(COMPOUND_DELIM_GLOBAL_RE, ' ')
             .split(WHITESPACE_RE)
-            .map((t: string) => t.replace(NON_PHRASE_CHARS_RE, ''))
-            .filter((t: string) => t.length > 0)
+            .map((t) => t.replace(NON_PHRASE_CHARS_RE, ''))
+            .filter((t) => t.length > 0)
             .join(' ')
         if (safeInner) {
             phrases.push(`"${safeInner}"`)
@@ -109,8 +109,8 @@ function expandSearchTokens(rawText: string): string[] {
 function sanitizeCompoundSegments(token: string): string[] {
     return token
         .split(COMPOUND_SPLIT_RE)
-        .map((seg: string) => seg.replace(NON_ALNUM_UNDERSCORE_RE, ''))
-        .filter((seg: string) => seg.length > 0 && !NEAR_TOKEN_RE.test(seg))
+        .map((seg) => seg.replace(NON_ALNUM_UNDERSCORE_RE, ''))
+        .filter((seg) => seg.length > 0 && !NEAR_TOKEN_RE.test(seg))
 }
 
 function normalizeSingleFtsToken(
@@ -148,7 +148,7 @@ function normalizeSingleFtsToken(
 }
 
 /**
- * Rigorous FTS5 Query Sanitization
+ * FTS5 query sanitizer preserving quoted phrases, splitting compound delimiters, and stripping dangling operators/`NEAR`.
  */
 export function sanitizeFtsQuery(query: string): string {
     if (!query) return ''
@@ -187,7 +187,7 @@ function longestNonWildcardRun(token: string): number {
 /**
  * Single-pass O(N) FTS5 `detail=none` trigram query builder.
  * Picks the single most selective token containing a contiguous non-`%`/`_` run of `>= 3`
- * Unicode code points for unescaped `fts.content LIKE ?` (`INDEX 32:L0` with BM25 `rank`),
+ * Unicode code points for unescaped `fts.content LIKE ?` (with BM25 `rank`),
  * and returns all tokens escaped via `sanitizeSearchQuery` for exact `e.content LIKE ... ESCAPE '\'`
  * verification on the tiny indexed candidate set. Returns `null` when no token is trigram-indexable.
  */

@@ -1,27 +1,22 @@
 /**
- * Single-pass pure alias/conflict normalizers for `link_entries` and `visualize_relationships`,
- * eliminating double Zod `.parse()` overhead while preserving strict `*Schema` validation.
+ * Single-pass alias/conflict normalizers for `link_entries`, `unlink_entries`,
+ * and `visualize_relationships`, eliminating double Zod `.parse()` overhead while
+ * preserving strict `*Schema` validation.
+ * [BOUNDARY] Returns `raw` untouched (bypassing alias promotion and conflict checks)
+ * when `getRequestContext()?.agentHealing === false` so strict schemas fail closed.
+ * [AGENT-HINT] Alias lists, conflict checks, and coercion rules mirror `relationship-schemas.ts`
+ * and `relationship-unlink-schemas.ts`; keep them in lockstep.
  */
 
 import { ValidationError } from '../../types/errors.js'
+import { getRequestContext } from '../../utils/request-context.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
-import { isRecord } from '../../utils/type-guards.js'
-
-const REL_SYNONYMS: Record<string, string> = {
-    resolves: 'resolved',
-    relates_to: 'references',
-    related_to: 'references',
-    duplicates: 'references',
-    depends_on: 'blocked_by',
-    builds_on: 'evolves_from',
-    continues: 'evolves_from',
-    evolves: 'evolves_from',
-    supersedes: 'evolves_from',
-}
+import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
+import { normalizeRelationshipTypeInput } from './schemas/entry-constants.js'
 
 function normalizeRelType(raw: unknown): unknown {
     if (typeof raw !== 'string') return raw
-    return Object.hasOwn(REL_SYNONYMS, raw) ? (REL_SYNONYMS[raw] ?? raw) : raw
+    return normalizeRelationshipTypeInput(raw)
 }
 
 function coerceRelaxedScalar(v: unknown): unknown {
@@ -72,13 +67,18 @@ const LINK_ALIASES = [
 
 const LINK_ALIAS_SET = new Set<string>(LINK_ALIASES)
 export function normalizeLinkEntriesInput(raw: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return raw
     if (!isRecord(raw)) return raw
+    const rawRelType = raw['relationship_type']
+    const normalizedRelType =
+        typeof rawRelType === 'string' ? normalizeRelationshipTypeInput(rawRelType) : rawRelType
     const needsNorm =
         hasAnyKey(raw, LINK_ALIASES) ||
         typeof raw['from_entry_id'] === 'string' ||
         typeof raw['to_entry_id'] === 'string' ||
         typeof raw['project_number'] === 'string' ||
-        (typeof raw['relationship_type'] === 'string' && Object.hasOwn(REL_SYNONYMS, raw['relationship_type']))
+        typeof raw['target_project_number'] === 'string' ||
+        normalizedRelType !== rawRelType
     if (!needsNorm) return raw
 
     const fromCandidates = [raw['from_entry_id'], raw['from_id'], raw['from'], raw['source_id']].map(
@@ -99,9 +99,11 @@ export function normalizeLinkEntriesInput(raw: unknown): unknown {
             "Conflicting values provided for 'to_entry_id' and its aliases."
         )
     }
-    const relCandidates = [raw['relationship_type'], raw['type'], raw['rel']].map((v) =>
-        v !== undefined ? normalizeRelType(v) : undefined
-    )
+    const relCandidates = [
+        normalizedRelType,
+        raw['type'] !== undefined ? normalizeRelType(raw['type']) : undefined,
+        raw['rel'] !== undefined ? normalizeRelType(raw['rel']) : undefined,
+    ]
     if (raw['type'] !== undefined || raw['rel'] !== undefined) {
         assertNoDefinedConflict(
             relCandidates,
@@ -115,7 +117,7 @@ export function normalizeLinkEntriesInput(raw: unknown): unknown {
         )
     }
 
-    const out: Record<string, unknown> = {}
+    const out: Record<string, unknown> = createNullProtoRecord()
     for (const k in raw) {
         if (Object.hasOwn(raw, k) && !LINK_ALIAS_SET.has(k)) out[k] = raw[k]
     }
@@ -129,6 +131,9 @@ export function normalizeLinkEntriesInput(raw: unknown): unknown {
     if (descVal !== undefined) out['description'] = descVal
     if (raw['project_number'] !== undefined) {
         out['project_number'] = coercePositiveId(raw['project_number'])
+    }
+    if (raw['target_project_number'] !== undefined) {
+        out['target_project_number'] = coercePositiveId(raw['target_project_number'])
     }
     return out
 }
@@ -147,13 +152,18 @@ const UNLINK_ALIASES = [
 const UNLINK_ALIAS_SET = new Set<string>(UNLINK_ALIASES)
 
 export function normalizeUnlinkEntriesInput(raw: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return raw
     if (!isRecord(raw)) return raw
+    const rawRelType = raw['relationship_type']
+    const normalizedRelType =
+        typeof rawRelType === 'string' ? normalizeRelationshipTypeInput(rawRelType) : rawRelType
     const needsNorm =
         hasAnyKey(raw, UNLINK_ALIASES) ||
         typeof raw['from_entry_id'] === 'string' ||
         typeof raw['to_entry_id'] === 'string' ||
         typeof raw['project_number'] === 'string' ||
-        (typeof raw['relationship_type'] === 'string' && Object.hasOwn(REL_SYNONYMS, raw['relationship_type']))
+        typeof raw['target_project_number'] === 'string' ||
+        normalizedRelType !== rawRelType
     if (!needsNorm) return raw
 
     const fromCandidates = [raw['from_entry_id'], raw['from_id'], raw['from'], raw['source_id']].map(
@@ -174,9 +184,11 @@ export function normalizeUnlinkEntriesInput(raw: unknown): unknown {
             "Conflicting values provided for 'to_entry_id' and its aliases."
         )
     }
-    const relCandidates = [raw['relationship_type'], raw['type'], raw['rel']].map((v) =>
-        v !== undefined ? normalizeRelType(v) : undefined
-    )
+    const relCandidates = [
+        normalizedRelType,
+        raw['type'] !== undefined ? normalizeRelType(raw['type']) : undefined,
+        raw['rel'] !== undefined ? normalizeRelType(raw['rel']) : undefined,
+    ]
     if (raw['type'] !== undefined || raw['rel'] !== undefined) {
         assertNoDefinedConflict(
             relCandidates,
@@ -184,7 +196,7 @@ export function normalizeUnlinkEntriesInput(raw: unknown): unknown {
         )
     }
 
-    const out: Record<string, unknown> = {}
+    const out: Record<string, unknown> = createNullProtoRecord()
     for (const k in raw) {
         if (Object.hasOwn(raw, k) && !UNLINK_ALIAS_SET.has(k)) out[k] = raw[k]
     }
@@ -197,6 +209,9 @@ export function normalizeUnlinkEntriesInput(raw: unknown): unknown {
     if (raw['project_number'] !== undefined) {
         out['project_number'] = coercePositiveId(raw['project_number'])
     }
+    if (raw['target_project_number'] !== undefined) {
+        out['target_project_number'] = coercePositiveId(raw['target_project_number'])
+    }
     return out
 }
 
@@ -204,7 +219,7 @@ const VISUALIZE_ALIASES = ['id', 'q', 'text', 'message', 'description', 'type', 
 
 const VISUALIZE_ALIAS_SET = new Set<string>(VISUALIZE_ALIASES)
 
-function needsVisualizeNorm(raw: Record<string, unknown>): boolean {
+function needsVisualizeNorm(raw: Record<string, unknown>, normalizedRelType: unknown): boolean {
     if (hasAnyKey(raw, VISUALIZE_ALIASES)) return true
     if (
         typeof raw['entry_id'] === 'string' ||
@@ -215,9 +230,7 @@ function needsVisualizeNorm(raw: Record<string, unknown>): boolean {
         return true
     }
     if (typeof raw['limit'] === 'number' && raw['limit'] > 500) return true
-    if (typeof raw['relationship_type'] === 'string' && Object.hasOwn(REL_SYNONYMS, raw['relationship_type'])) {
-        return true
-    }
+    if (normalizedRelType !== raw['relationship_type']) return true
     const fmt = raw['format']
     if (typeof fmt === 'string' && fmt !== fmt.trim().toLowerCase()) return true
     const src = raw['source']
@@ -244,19 +257,27 @@ function resolveVisualTagAlias(raw: Record<string, unknown>): unknown {
 }
 
 /**
- * Pure single-pass normalizer for `visualize_relationships`, returning `raw` untouched when already canonical.
+ * Single-pass normalizer for `visualize_relationships`, returning `raw` untouched
+ * when `getRequestContext()?.agentHealing === false` or when already canonical.
  */
 export function normalizeVisualizeRelationshipsInput(raw: unknown): unknown {
-    if (!isRecord(raw) || !needsVisualizeNorm(raw)) return raw
+    if (getRequestContext()?.agentHealing === false) return raw
+    if (!isRecord(raw)) return raw
+    const rawRelType = raw['relationship_type']
+    const normalizedRelType =
+        typeof rawRelType === 'string' ? normalizeRelationshipTypeInput(rawRelType) : rawRelType
+    if (!needsVisualizeNorm(raw, normalizedRelType)) return raw
     if (raw['id'] !== undefined) {
         assertNoDefinedConflict(
             [coercePositiveId(raw['entry_id']), coercePositiveId(raw['id'])],
             "Conflicting values provided for 'entry_id' and 'id'."
         )
     }
-    const relCandidates = [raw['relationship_type'], raw['type'], raw['rel']].map((v) =>
-        v !== undefined ? normalizeRelType(v) : undefined
-    )
+    const relCandidates = [
+        normalizedRelType,
+        raw['type'] !== undefined ? normalizeRelType(raw['type']) : undefined,
+        raw['rel'] !== undefined ? normalizeRelType(raw['rel']) : undefined,
+    ]
     if (raw['type'] !== undefined || raw['rel'] !== undefined) {
         assertNoDefinedConflict(
             relCandidates,
@@ -276,7 +297,7 @@ export function normalizeVisualizeRelationshipsInput(raw: unknown): unknown {
         )
     }
     const extractedTags = resolveVisualTagAlias(raw)
-    const out: Record<string, unknown> = {}
+    const out: Record<string, unknown> = createNullProtoRecord()
     for (const k in raw) {
         if (Object.hasOwn(raw, k) && !VISUALIZE_ALIAS_SET.has(k)) out[k] = raw[k]
     }

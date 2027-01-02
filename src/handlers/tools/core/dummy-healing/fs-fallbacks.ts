@@ -44,6 +44,46 @@ function pickFirstString(rawArgs: Record<string, unknown>, keys: readonly string
     return undefined
 }
 
+async function lstatGrepTarget(
+    searchPath: string,
+    toolName: string
+): Promise<{ stat: fs.Stats } | { error: Record<string, unknown> }> {
+    try {
+        return { stat: await fs.promises.lstat(searchPath) }
+    } catch (err) {
+        const errno =
+            typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
+                ? err.code
+                : undefined
+        if (errno !== undefined && errno !== 'ENOENT') {
+            return {
+                error: {
+                    success: false,
+                    error: sanitizeErrorMessageForResponse(`Failed to inspect search path '${searchPath}': ${err instanceof Error ? err.message : String(err)}`),
+                    code: 'IO_ERROR',
+                    category: 'io',
+                    recoverable: false,
+                    matches: [],
+                    totalMatches: 0,
+                },
+            }
+        }
+        return {
+            error: {
+                success: false,
+                error: sanitizeErrorMessageForResponse(`Search path not found: '${searchPath}'`),
+                code: 'RESOURCE_NOT_FOUND',
+                category: 'resource',
+                recoverable: true,
+                matches: [],
+                totalMatches: 0,
+                suggestion: "Provide an existing 'search_path', or use 'search_entries' for journal search.",
+                _healing_note: `🛠️ AUTONOMOUS HEALING: '${toolName}' was not executed because the explicit search_path does not exist.`,
+            },
+        }
+    }
+}
+
 async function runFilesystemGrepSearch(
     searchPath: string,
     toolName: string,
@@ -54,26 +94,9 @@ async function runFilesystemGrepSearch(
     allowedRoots: string[],
     alreadyValidatedDir = false
 ): Promise<unknown> {
-    let stat: fs.Stats | null
-    try {
-        stat = await fs.promises.lstat(searchPath)
-    } catch {
-        stat = null
-    }
-    // [INVARIANT] An explicit-but-missing search_path is an error, not a silent reroute.
-    if (stat === null) {
-        return {
-            success: false,
-            error: `Search path not found: '${searchPath}'`,
-            code: 'RESOURCE_NOT_FOUND',
-            category: 'resource',
-            recoverable: true,
-            matches: [],
-            totalMatches: 0,
-            suggestion: "Provide an existing 'search_path', or use 'search_entries' for journal search.",
-            _healing_note: `🛠️ AUTONOMOUS HEALING: '${toolName}' was not executed because the explicit search_path does not exist.`,
-        }
-    }
+    const probed = await lstatGrepTarget(searchPath, toolName)
+    if ('error' in probed) return probed.error
+    const { stat } = probed
     try {
         let matches
         if (stat.isFile()) {
@@ -235,6 +258,9 @@ export async function handleGrepSearch(
 
     const allowedRoots = context?.config?.allowedIoRoots ?? []
     const trimmedRawPath = typeof rawPath === 'string' ? rawPath.trim() : ''
+    if (rawPath !== undefined && trimmedRawPath === '') {
+        return { success: false, error: `Invalid 'search_path': path cannot be blank or whitespace.`, code: 'VALIDATION_ERROR', category: 'validation', recoverable: true, matches: [], totalMatches: 0 }
+    }
     if (
         trimmedRawPath !== '' &&
         isEffectiveNetworkTransport(context?.config?.runtime) &&
@@ -292,6 +318,7 @@ export async function handleViewFile(
     context?: ToolContext
 ): Promise<unknown> {
     const rawArgs = normalizeStrippedArgs(params)
+    // [BOUNDARY] Keep normalizeStrippedArgs (!== undefined precedence) and this key order synchronized with FILE_VIEW_URI_KEYS in src/audit/audit-filter-helpers.ts so decoy lower-precedence memory:// keys cannot desync pre-audit OAuth/scope checks.
     const targetPath = pickFirstString(rawArgs, [
         'path', 'Path', 'target_file', 'targetFile', 'target', 'Target',
         'absolute_path', 'AbsolutePath', 'file', 'File', 'filename', 'file_name', 'fileName',

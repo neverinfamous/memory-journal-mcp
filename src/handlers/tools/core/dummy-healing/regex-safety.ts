@@ -154,6 +154,7 @@ function isSimpleNonWhitespaceClass(token: string): boolean {
 
 function areAtomsProvablyDisjoint(a: string, b: string): boolean {
     if (isUniversalWildcardAtom(a) || isUniversalWildcardAtom(b)) return false
+    // [INVARIANT] Fold ASCII letters to lowercase because directory-search.ts may compile patterns with the 'i' flag; non-provable atom pairs fail closed (false).
     const aNorm = /^[A-Za-z]$/.test(a) ? a.toLowerCase() : a
     const bNorm = /^[A-Za-z]$/.test(b) ? b.toLowerCase() : b
     if (aNorm === bNorm) return false
@@ -336,6 +337,7 @@ function hasUnsafeUngroupedQuantifiers(pattern: string): boolean {
         if (ch === '^' || ch === '$') { state.prevQuantAtoms = []; i++; continue }
         if (ch === '(') {
             const prefix = groupPrefixSkipLength(pattern, i)
+            // [INVARIANT] Unknown (?...) group prefixes fail closed to prevent bypassing ReDoS nesting/quantifier tracking.
             if (prefix.unknownPrefix === true) return true
             state.groupStack.push({
                 entryPrev: state.prevQuantAtoms, hasAlternation: false, zeroWidth: prefix.zeroWidth,

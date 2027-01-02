@@ -1,5 +1,6 @@
 /**
  * Briefing — Graph Pivots Section
+ * [BOUNDARY] Degrades core-vs-optional pivot subqueries independently and gates tool hints on active filter visibility.
  *
  * Token-cheap cross-source pivots between journal entries, git commits and the
  * relationship graph (~50-80 tokens total):
@@ -93,7 +94,7 @@ const READONLY_DIRECT_HINT_TOOLS = new Set<string>([
 /**
  * Resolve a single tool hint accurately across mixed presets (`starter`, `essential`, `readonly`,
  * `codemode`, `full`): prefers direct tool name when that specific tool is enabled and visible,
- * otherwise `mj.*` when Code Mode (`mj_execute_code`) is enabled (or `''` when a mutating tool is
+ * otherwise `mj.*` when Code Mode (`mj_execute_code`) is enabled and `codemodeFullAccess` is true (or `''` when a mutating tool is
  * blocked by an active partial-readonly filter such as `readonly,+create_entry`).
  */
 export function resolveToolHintName(
@@ -269,10 +270,15 @@ function safeLoadActiveThreads(
         return { activeThreads: [], ok: false }
     }
     try {
-        const supersededIds =
-            entryIds.length > 0 && typeof db.getSupersededTargets === 'function'
-                ? db.getSupersededTargets(entryIds, ws)
-                : undefined
+        let supersededIds: Set<number> | undefined
+        if (entryIds.length > 0 && typeof db.getSupersededTargets === 'function') {
+            try {
+                supersededIds = db.getSupersededTargets(entryIds, ws)
+            } catch (supersededErr: unknown) {
+                logPivotSubqueryError('graph-pivots-superseded', supersededErr)
+                supersededIds = undefined
+            }
+        }
         const fetchLimit =
             ACTIVE_THREAD_LIMIT * 3 + shownIds.size + (supersededIds?.size ?? 0)
         const rawThreads =

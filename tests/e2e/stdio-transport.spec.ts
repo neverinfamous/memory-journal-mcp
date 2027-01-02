@@ -143,10 +143,10 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
         rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     })
 
-    test('stdio initialize instructions expose canonical Active Tools (115)', () => {
+    test('stdio initialize instructions expose canonical Active Tools (117)', () => {
         const instructions = client.getInstructions() ?? ''
         expect(instructions).toContain('Essential Behaviors')
-        expect(instructions).toContain('## Active Tools (115)')
+        expect(instructions).toContain('## Active Tools (117)')
     })
 
     test('stdio pipe framing accepts 50,000-char create_entry and rejects 50,001 / 100,001 chars cleanly', async () => {
@@ -304,6 +304,7 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             ['update_project', { name: 123 }],
             ['delete_project', { name: 123 }],
             ['get_project', { name: 123 }],
+            ['list_projects', { unknown_key_xyz: 123 }],
             ['restore_entry', { workspace_id: 'memory-journal-mcp', project_number: 5, entry_id: 'abc' }],
             ['rebuild_vector_index', { workspace_id: 123 }],
             ['run_auto_prune', { workspace_id: 'memory-journal-mcp', dry_run: 'abc' }],
@@ -514,6 +515,7 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             ['team_get_member', { author: '   ' }],
             ['team_get_member', { author: 'bad\nauthor' }],
             ['team_get_member', { author: 'alice', unknown_key_xyz: 123 }],
+            ['team_list_members', { unknown_key_xyz: 123 }],
             ['team_resolve_author', {}],
             ['team_resolve_author', { author: 123, workspace_id: 'test-ws', project_number: 999 }],
             ['team_resolve_author', { author: '   ', workspace_id: 'test-ws', project_number: 999 }],

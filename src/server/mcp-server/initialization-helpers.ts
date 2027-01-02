@@ -35,6 +35,7 @@ export async function runStartupAutoPrune(
         defaultProjectNumber?: number
         projectRegistry?: ServerOptions['projectRegistry']
         runtime?: ServerRuntime
+        allowedIoRoots?: readonly string[]
     }
 ): Promise<void> {
     const hasAutoPrune =
@@ -47,11 +48,19 @@ export async function runStartupAutoPrune(
     const defaultWorkspaceId = scope?.defaultWorkspaceId ?? options.defaultWorkspaceId
     const defaultProjectNumber = scope?.defaultProjectNumber ?? options.defaultProjectNumber
     const projectRegistry = scope?.projectRegistry ?? options.projectRegistry
+    const allowedIoRoots = scope?.allowedIoRoots ?? options.allowedIoRoots
+    const pruneScopeOptions =
+        scope?.runtime !== undefined || allowedIoRoots !== undefined
+            ? {
+                  ...(scope?.runtime !== undefined ? { runtime: scope.runtime } : {}),
+                  ...(allowedIoRoots !== undefined ? { allowedIoRoots } : {}),
+              }
+            : undefined
     const pruneScope = resolveAutoPruneScope(
         defaultWorkspaceId,
         defaultProjectNumber,
         projectRegistry,
-        scope?.runtime !== undefined ? { runtime: scope.runtime } : undefined
+        pruneScopeOptions
     )
     const pruneResult = await runAutoPrune(db, {
         archiveOlderThanDays: options.archiveOlderThanDays ?? 0,
@@ -66,6 +75,9 @@ export async function runStartupAutoPrune(
             : {}),
     })
     if (pruneResult.aborted === true) {
+        if (pruneResult.alreadyInProgress === true) {
+            throw new Error('Auto-prune aborted because another prune operation is already in progress')
+        }
         throw new Error('Auto-prune aborted because the pre-prune backup failed')
     }
     logger.info('Auto-prune completed', {
@@ -305,14 +317,13 @@ function scheduleEagerVectorInits(
 export function createVectorManagers(inputs: VectorManagerInputs): VectorManagers {
     const { options, primaryDb, testDb, primaryTeamDb, testTeamDb, maintenanceManager } = inputs
 
-    // Initialize vector search manager (lazy loading - model loads on first use)
+    // Constructors are lazy; VECTOR_EAGER_INIT=false skips eager init (options.autoRebuildIndex still runs unconditionally)
     const primaryVectorManager = new VectorSearchManager(primaryDb, { modelName: options.embeddingModel })
     const testVectorManager = testDb
         ? new VectorSearchManager(testDb, { modelName: options.embeddingModel })
         : undefined
     const vectorManager = VectorSearchManagerProxy.create(primaryVectorManager, testVectorManager)
 
-    // Initialize team vector search manager if team DB is configured
     let primaryTeamVectorManager: VectorSearchManager | undefined
     let testTeamVectorManager: VectorSearchManager | undefined
     let teamVectorManager: VectorSearchManagerProxyResult | undefined

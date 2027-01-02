@@ -121,7 +121,8 @@ export function assertConsistentGitScope(
     registry: ToolHandlerConfig['projectRegistry'],
     pNum: number | undefined,
     trimmedRawTarget: string | undefined,
-    target: string | undefined
+    target: string | undefined,
+    networkTransport = false
 ): void {
     if (!registry || pNum === undefined || trimmedRawTarget === undefined || trimmedRawTarget === '' || trimmedRawTarget === '*') {
         return
@@ -139,7 +140,7 @@ export function assertConsistentGitScope(
         )
     }
     if (target === undefined || target === '') return
-    const matchedKey = findMatchedRegistryKey(registry, target)
+    const matchedKey = findMatchedRegistryKey(registry, target, false, networkTransport)
     if (matchedKey !== undefined) {
         const registeredProj = registry[matchedKey]?.project_number
         if (registeredProj !== undefined && registeredProj !== pNum) {
@@ -392,9 +393,13 @@ function validateExplicitGitCwd(
         throw new Error(`Git working directory does not exist: ${cwdPath}`)
     }
     if (registry && (pNum !== undefined || target !== undefined)) {
-        const cwdMatch = findMatchedRegistryKey(registry, cwdPath, true)
+        const netTransport = isEffectiveNetworkTransport(config?.runtime)
+        const cwdMatch = findMatchedRegistryKey(registry, cwdPath, true, netTransport)
         if (cwdMatch === undefined) {
-            const targetReg = target !== undefined ? findMatchedRegistryKey(registry, target) : undefined
+            const targetReg =
+                target !== undefined
+                    ? findMatchedRegistryKey(registry, target, false, netTransport)
+                    : undefined
             if (targetReg !== undefined) {
                 throw new ValidationError(
                     `cwd '${cwdPath}' is not registered for workspace '${targetReg}'.`
@@ -427,7 +432,7 @@ function validateExplicitGitCwd(
             }
         }
         if (target !== undefined && cwdMatch !== undefined) {
-            const targetMatch = findMatchedRegistryKey(registry, target) ?? target
+            const targetMatch = findMatchedRegistryKey(registry, target, false, netTransport) ?? target
             if (targetMatch.toLowerCase() !== cwdMatch.toLowerCase()) {
                 throw new ValidationError(
                     `cwd '${cwdPath}' (workspace '${cwdMatch}') does not match target workspace '${target}'.`
@@ -455,7 +460,13 @@ export function resolveGitWorkingDir(input: GitWorkingDirInput, config?: ToolHan
             ? undefined
             : trimmedRawTarget
     const pNum = parseGitProjectNumber(input.project_number)
-    assertConsistentGitScope(registry, pNum, trimmedRawTarget, target)
+    assertConsistentGitScope(
+        registry,
+        pNum,
+        trimmedRawTarget,
+        target,
+        isEffectiveNetworkTransport(config?.runtime)
+    )
     if (input.cwd !== undefined) {
         return validateExplicitGitCwd(input.cwd, target, pNum, registry, config)
     }

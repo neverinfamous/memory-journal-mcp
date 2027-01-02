@@ -9,11 +9,13 @@ import type {
     EntryType,
     RelationshipType,
     ImportanceResult,
+    EntryFeedbackDetail,
+    RecordEntryFeedbackInput,
+    RecordEntryFeedbackResult,
     EntryRevision,
     AnchorStatus,
     Anchor,
     CreateEntryInput as BaseCreateEntryInput,
-    CreateTeamEntryInput as BaseCreateTeamEntryInput,
 } from '../../types/index.js'
 import type { IDatabaseVectorAndAdminAdapter } from './vector-and-admin-interfaces.js'
 import type { IDatabaseAuditRunsAdapter } from './audit-runs-interfaces.js'
@@ -22,9 +24,6 @@ export type * from './vector-and-admin-interfaces.js'
 export type * from './audit-runs-interfaces.js'
 
 export type CreateEntryInput = Omit<BaseCreateEntryInput, 'anchors'> & {
-    anchors?: { anchorPath: string; anchorType: string; status?: string | undefined }[] | undefined
-}
-export type CreateTeamEntryInput = Omit<BaseCreateTeamEntryInput, 'anchors'> & {
     anchors?: { anchorPath: string; anchorType: string; status?: string | undefined }[] | undefined
 }
 
@@ -60,21 +59,20 @@ export interface QueryResult {
  */
 export interface IDatabaseConnection {
     /**
-     * @internal QUARANTINED: Internal schema and migration use only.
-     * Executes queries that return results (SELECT, PRAGMA)
+     * @internal Adapter fallback path (used by `aliases.ts`, `members.ts`, `backup-helpers.ts`, and `health-operations.ts`
+     * when `getNativeDb()` is absent); schema/migration code operates on `Database` directly.
+     * Executes queries that return results (SELECT, PRAGMA) and accepts single-statement mutations returning `[]`.
      * Must return the shape: { columns: string[], values: unknown[][] }[]
      */
     exec(sql: string, params?: unknown[]): QueryResult[]
 
     /**
-     * @internal QUARANTINED: Internal schema and migration use only.
+     * @internal Adapter fallback mutation hook (used by `aliases.ts` and `members.ts`
+     * when `getNativeDb()` is absent); schema/migration code operates on `Database` directly.
      * Executes queries that modify data (INSERT, UPDATE, DELETE)
      */
     run(sql: string, params?: unknown[]): void
 
-    /**
-     * Prepares and executes startup operations
-     */
     initialize(): Promise<void>
 
     /**
@@ -83,19 +81,10 @@ export interface IDatabaseConnection {
     scheduleSave(): void
     flushSave(): void
 
-    /**
-     * Closes the database connection safely
-     */
     close(): void
 
-    /**
-     * Team schema initialization hook
-     */
     applyTeamSchema(): void
 
-    /**
-     * Directory path access for backups
-     */
     getBackupsDir(): string
     getDbPath(): string
 
@@ -105,9 +94,6 @@ export interface IDatabaseConnection {
      */
     pragma(command: string): void
 
-    /**
-     * Internal mechanisms for backup/restore
-     */
     closeDbBeforeRestore(): void
     setDbAndInitialized(db: unknown): void
     getNativeDb?(): Database
@@ -137,7 +123,8 @@ export interface IDatabaseAdapter
         limit: number,
         workspaceId?: string,
         projectNumber?: number,
-        sessionId?: string
+        sessionId?: string,
+        statusFilter?: 'pending' | 'stale' | 'all'
     ): { id: number; timestamp: string }[]
     getImportanceScoresByIds?(entryIds: number[], workspaceId?: string): Map<number, ImportanceResult>
     getEntryHistory(id: number, workspaceId?: string): EntryRevision[]
@@ -147,6 +134,8 @@ export interface IDatabaseAdapter
         workspaceId?: string
     ): Map<number, { entry: JournalEntry; importance: ImportanceResult }>
     calculateImportance(entryId: number, workspaceId?: string): ImportanceResult | null
+    recordEntryFeedback?(input: RecordEntryFeedbackInput): RecordEntryFeedbackResult
+    getEntryFeedback?(entryId: number, workspaceId?: string): EntryFeedbackDetail | null
     getRecentEntries(
         limit?: number,
         isPersonal?: boolean,
@@ -266,6 +255,7 @@ export interface IDatabaseAdapter
         workspaceId?: string
     ): { deleted: number[]; notFound: number[]; errors: { id: number; error: Error }[]; warning?: string }
 
+    // Search & Analytics
     searchEntries(
         query: string,
         options?: {
@@ -375,6 +365,7 @@ export interface IDatabaseAdapter
     /** Team DB only: team entry ID -> origin personal ID for mirrored rows (migration 020). */
     getMirrorOrigins?(entryIds: number[]): Map<number, number>
     listTags(workspaceId?: string, projectNumber?: number): Tag[]
+    countTags?(workspaceId?: string, projectNumber?: number): number
     mergeTags(
         sourceTag: string,
         targetTag: string,
@@ -388,13 +379,23 @@ export interface IDatabaseAdapter
         toEntryId: number,
         relationshipType: RelationshipType,
         description?: string,
-        workspaceId?: string
+        workspaceId?: string,
+        endpointScope?: {
+            targetWorkspaceId?: string | undefined
+            sourceProjectNumber?: number | undefined
+            targetProjectNumber?: number | undefined
+        }
     ): Relationship
     unlinkEntries?(
         fromEntryId: number,
         toEntryId: number,
         relationshipType?: RelationshipType,
-        workspaceId?: string
+        workspaceId?: string,
+        endpointScope?: {
+            targetWorkspaceId?: string | undefined
+            sourceProjectNumber?: number | undefined
+            targetProjectNumber?: number | undefined
+        }
     ): { deletedCount: number }
     getRelationships(entryId: number, workspaceId?: string): Relationship[]
     getRelationshipsForEntries(

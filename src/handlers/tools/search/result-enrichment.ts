@@ -3,7 +3,7 @@
  *
  * Handles `compact` projection, surrogate-safe `max_content_chars` and code-point-safe
  * `max_content_bytes` truncation, universal `include_highlights` hydration across
- * FTS/trigram/hybrid modes, and store-partitioned 1-hop `include_neighbors` attachment.
+ * FTS/trigram/semantic/hybrid modes, and store-partitioned 1-hop `include_neighbors` attachment.
  */
 
 import type { IDatabaseAdapter, NeighborSummary } from '../../../database/core/interfaces.js'
@@ -197,6 +197,7 @@ export interface CompactAndTruncationOptions {
     maxContentBytes?: number | undefined
 }
 
+// [INVARIANT] `candidate.length * 3` is a sound O(1) UTF-8 upper bound; reserves `TRUNCATION_ELLIPSIS_UTF8_BYTES` (3 bytes) for `…`.
 function applyContentTruncation(
     next: Record<string, unknown>,
     originalContent: string,
@@ -310,6 +311,7 @@ export interface NeighborStores {
     additionalTeamAdapters?: ReadonlyMap<string, IDatabaseAdapter> | undefined
 }
 
+// [INVARIANT] `MAX_TOTAL_NEIGHBORS` (100) caps unique peers in `seenPeers`; `MAX_NEIGHBORS_PER_ENTRY` (5) caps per-entry fan-out.
 function formatNeighborSummaries(
     rawNeighbors: readonly NeighborSummary[],
     storeKey: string,

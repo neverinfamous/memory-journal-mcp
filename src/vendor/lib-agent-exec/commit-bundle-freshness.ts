@@ -1,7 +1,8 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
-import { hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { hasUnsafeWin32PathSyntax, safeLstatSync } from './path-safety.js';
+import { sanitizeBannerToken } from './ansi.js';
 
 const BUNDLE_CACHE_TTL_MS = 250;
 const MAX_BUNDLE_CACHE_ENTRIES = 64;
@@ -45,15 +46,7 @@ function setCachedBundleResult(key: string, compiledPath: string | null, rawKey?
 }
 
 export function safeLstat(filePath: string): fs.Stats | undefined {
-  try {
-    return fs.lstatSync(filePath, { throwIfNoEntry: false });
-  } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EINVAL' && code !== 'ENAMETOOLONG' && code !== 'EACCES') {
-      console.error(`⚠️ Commit script lstat warning (${filePath}): ${err instanceof Error ? err.message : String(err)}`);
-    }
-    return undefined;
-  }
+  return safeLstatSync(filePath);
 }
 
 export function isRegularNonSymlinkFile(filePath: string): boolean {
@@ -72,7 +65,7 @@ export function tryRealpathNative(filePath: string): string | null {
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') {
-      console.error(`⚠️ Compiled commit script probe warning: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Compiled commit script probe warning: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return null;
   }
@@ -92,6 +85,7 @@ function isAbsentOrNonSymlinkDir(dirPath: string): boolean {
   return st === undefined || (!st.isSymbolicLink() && st.isDirectory());
 }
 
+// [BOUNDARY]: Returns true (fail-closed) on symlinks or non-directories so callers reject unsafe/stale bundles.
 function hasNewerTsInDir(dirPath: string, targetMtimeMs: number, skipDirLstat = false): boolean {
   if (!skipDirLstat) {
     const dirStat = fs.lstatSync(dirPath, { throwIfNoEntry: false });
@@ -124,7 +118,7 @@ function hasValidCommitBundleDirs(repoRoot: string, scriptDir: string, scriptsDi
 }
 
 /**
- * [INTENT]: Resolve a fresh precompiled `dist/vendor/commit/commit.js` bundle for `scripts/commit.ts`
+ * [INTENT]: Resolve a fresh precompiled `dist/vendor/commit/commit.js` bundle for `scripts/commit.ts` / `src/vendor/commit/commit.ts`
  * so `pnpm [exec] tsx scripts/commit.ts` bypasses `pnpm.cmd` + `tsx` compilation overhead.
  */
 export function resolveFreshCompiledCommitBundle(
@@ -178,12 +172,12 @@ export function resolveFreshCompiledCommitBundle(
     if (targetStats === undefined || targetStats.isSymbolicLink() || !targetStats.isFile() || targetStats.mtimeMs > compiledMtime) {
       return setCachedBundleResult(cacheKey, null, rawKey);
     }
-    const realRoot = tryRealpathNative(repoRoot);
-    if (realRoot === null) return setCachedBundleResult(cacheKey, null, rawKey);
     const scriptsDir = path.join(repoRoot, 'scripts');
     if (!hasValidCommitBundleDirs(repoRoot, scriptDir, scriptsDir, norm(scriptDir) === norm(scriptsDir))) {
       return setCachedBundleResult(cacheKey, null, rawKey);
     }
+    const realRoot = tryRealpathNative(repoRoot);
+    if (realRoot === null) return setCachedBundleResult(cacheKey, null, rawKey);
     if (!isContainedInRealRoot(compiledPath, realRoot) || !isContainedInRealRoot(absScript, realRoot)) {
       return setCachedBundleResult(cacheKey, null, rawKey);
     }
@@ -200,7 +194,7 @@ export function resolveFreshCompiledCommitBundle(
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') {
-      console.error(`⚠️ Compiled commit script probe warning: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`⚠️ Compiled commit script probe warning: ${sanitizeBannerToken(err instanceof Error ? err.message : String(err))}`);
     }
     return null;
   }

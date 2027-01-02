@@ -63,6 +63,7 @@ const POSIX_HOME_PATH_RE =
 /** Collapse machine-local home directories (Windows, JSON-escaped Windows, WSL2, POSIX). */
 export function redactHomePaths(text: string): string {
     if (!text.includes('/') && !text.includes('\\')) return text
+    // [INVARIANT] Specific brain/desktop patterns must run before generic home-directory patterns.
     return text
         .replace(WIN_BRAIN_PATH_RE, '<appDataDir>/brain')
         .replace(POSIX_BRAIN_PATH_RE, '<appDataDir>/brain')
@@ -91,12 +92,7 @@ function unwrapFence(content: string): string {
     for (let pass = 0; pass < 8; pass++) {
         const trimmed = current.trim()
         const unwrapped = unwrapSinglePreviewFence(trimmed)
-        const next =
-            unwrapped ??
-            (INLINE_FENCE_TAG_RE.test(trimmed)
-                ? trimmed.replace(INLINE_FENCE_TAG_RE, '')
-                : current)
-        INLINE_FENCE_TAG_RE.lastIndex = 0
+        const next = unwrapped ?? trimmed.replace(INLINE_FENCE_TAG_RE, '')
         if (next === current) break
         current = next
     }
@@ -209,7 +205,7 @@ function joinPreviewLines(lines: readonly string[]): string {
     return out
 }
 
-/** Find the last unclosed CommonMark backtick run in `text` (`runLen === 0` when balanced). */
+/** Find the opening unclosed CommonMark backtick run in `text` (`runLen === 0` when balanced). */
 function findOpenBacktickRun(text: string): { runLen: number; index: number } {
     let openRunLen = 0
     let openIndex = -1
@@ -250,6 +246,21 @@ function lastIdentifierSeparator(text: string): number {
     return -1
 }
 
+function hasExactBacktickRun(text: string, runLen: number, fromIndex: number): boolean {
+    let i = Math.max(0, fromIndex)
+    while (i < text.length) {
+        if (text[i] !== '`') {
+            i++
+            continue
+        }
+        let end = i
+        while (end < text.length && text[end] === '`') end++
+        if (end - i === runLen) return true
+        i = end
+    }
+    return false
+}
+
 /** Clip to `length`, preferring a sentence boundary, then a word boundary. */
 export function clipPreview(text: string, length: number): string {
     if (Number.isNaN(length) || length <= 0) return ''
@@ -275,7 +286,7 @@ export function clipPreview(text: string, length: number): string {
         const droppedLen = open.index > 0 ? slice.slice(0, open.index).trimEnd().length : 0
         if (
             droppedLen < Math.floor(cap * 0.6) &&
-            text.includes(closingRun, slice.length)
+            hasExactBacktickRun(text, open.runLen, slice.length)
         ) {
             const maxContentLen = Math.max(open.index + open.runLen, cap - open.runLen)
             const capped =

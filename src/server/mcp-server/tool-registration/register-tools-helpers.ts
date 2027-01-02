@@ -11,8 +11,9 @@ import { markResourceReadTelemetryRecorded } from '../../resource-query-registra
 import {
     findCanonicalRegistryKey,
     getActiveSessionProject,
-    isNetworkTransportRuntime,
+    isEffectiveNetworkTransport,
 } from '../../../utils/workspace-resolver.js'
+import { isRegistryDeeplyFrozen } from '../../../utils/workspace-registry-match.js'
 import {
     filterRegistryForNetworkTransport,
     stripRemovedNetworkDefaultScope,
@@ -32,6 +33,7 @@ import {
     notifyMutationSubscribers,
 } from './resource-read-errors.js'
 export { attachStdioCloseCleanup, formatToolFailure, notifyMutationSubscribers }
+import type { ResourceReadHandler } from '../../registration.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 export {
     buildServerInstructions,
@@ -112,9 +114,11 @@ function resolveDefaultBriefingProject(params: {
     return candidateProj
 }
 
+const NETWORK_BRIEFING_CACHE_TTL_MS = 1000
+
 const activeBriefingConfigCache = new WeakMap<
     object,
-    { roots: string[]; network: boolean; resolved: typeof DEFAULT_BRIEFING_CONFIG }
+    { rootsKey: string; network: boolean; expiresAt: number; resolved: typeof DEFAULT_BRIEFING_CONFIG }
 >()
 
 function sanitizeScopeWorkspaceId(raw: string | undefined): string | undefined {
@@ -218,9 +222,10 @@ function scopeBriefingConfigForNetwork(
 
 /**
  * Merge live briefing config with server-level defaults.
- * [INVARIANT] Sticky session context is only consulted when `sessionRuntime` is supplied
- * (ephemeral, per-read resource/prompt resolution). Tool calls pass `undefined` so session
- * state is never written onto the shared `customToolHandlerConfig`.
+ * [INVARIANT] Sticky session context is only consulted when `sessionRuntime` is explicitly
+ * supplied (e.g., direct scoped callers or unit tests). Tool calls, `createResourceReadHandler`
+ * (see below), and `registerPrompts` all pass `undefined` so sticky session state never mutates
+ * shared `customToolHandlerConfig`.
  * `registryProject` takes precedence when `canonicalConfigWs` is unset
  * (`registryProject ?? applicableDefaultProj`), and `pairStoredScope` validates compatibility
  * when `canonicalConfigWs` is set.
@@ -231,17 +236,26 @@ export function resolveActiveBriefingConfig(
     sessionRuntime?: object | null,
     isNetworkTransport?: boolean
 ): typeof DEFAULT_BRIEFING_CONFIG {
-    const effectiveNetwork = isNetworkTransport === true || isNetworkTransportRuntime(sessionRuntime)
+    const effectiveNetwork = isNetworkTransport === true || isEffectiveNetworkTransport(sessionRuntime)
     const sessionCtx: { workspaceId?: string; projectNumber?: number } =
         sessionRuntime !== undefined ? getActiveSessionProject(sessionRuntime) : {}
     const hasSessionOverride =
         sessionCtx.workspaceId !== undefined || sessionCtx.projectNumber !== undefined
-    if (!hasSessionOverride) {
+    const rootsKey = allowedIoRoots.join('\0')
+    const canCache =
+        !hasSessionOverride &&
+        (briefingConfig.projectRegistry === undefined ||
+            isRegistryDeeplyFrozen(briefingConfig.projectRegistry))
+    const now = Date.now()
+    if (canCache) {
         const cached = activeBriefingConfigCache.get(briefingConfig)
-        if (cached !== undefined) {
-            if (cached.roots === allowedIoRoots && cached.network === effectiveNetwork) {
-                return cached.resolved
-            }
+        if (
+            cached?.rootsKey === rootsKey &&
+            cached.network === effectiveNetwork &&
+            (!effectiveNetwork ||
+                (now < cached.expiresAt && cached.expiresAt - now <= NETWORK_BRIEFING_CACHE_TTL_MS))
+        ) {
+            return cached.resolved
         }
     }
     const scopedInput = scopeBriefingConfigForNetwork(
@@ -281,10 +295,11 @@ export function resolveActiveBriefingConfig(
         ...(resolvedRegistry !== undefined ? { projectRegistry: resolvedRegistry } : {}),
         ...(resolvedDefaultWs !== undefined ? { defaultWorkspaceId: resolvedDefaultWs } : {}),
     }
-    if (!hasSessionOverride) {
+    if (canCache) {
         activeBriefingConfigCache.set(briefingConfig, {
-            roots: allowedIoRoots,
+            rootsKey,
             network: effectiveNetwork,
+            expiresAt: effectiveNetwork ? now + NETWORK_BRIEFING_CACHE_TTL_MS : Number.POSITIVE_INFINITY,
             resolved: nextConfig,
         })
     }
@@ -333,17 +348,7 @@ export function syncLiveHandlerConfig(
 export function createResourceReadHandler(
     context: ServerContext,
     options: ServerOptions
-): (
-    uri: URL,
-    mimeType: string
-) => Promise<{
-    contents: {
-        uri: string
-        mimeType: string
-        text: string
-        annotations?: Record<string, unknown>
-    }[]
-}> {
+): ResourceReadHandler {
     const { configManager, db, teamDb, vectorManager, teamVectorManager, github, allowedIoRoots, runtime } =
         context
     return async (uri: URL, mimeType: string) => {
@@ -354,7 +359,9 @@ export function createResourceReadHandler(
             currentConfig.briefingConfig,
             allowedIoRoots,
             undefined,
-            options.transport === 'http' || runtime.networkTransport
+            options.transport === 'http' ||
+            options.statelessHttp === true ||
+            isEffectiveNetworkTransport(runtime)
         )
         const activeBriefingConfig =
             options.instructionLevel !== undefined

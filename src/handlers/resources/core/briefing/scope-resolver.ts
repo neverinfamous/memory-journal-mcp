@@ -6,7 +6,9 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { getGitHubIntegration } from '../../../../github/github-integration/index.js'
 import {
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     loadProjectRegistryFromConfig,
+    sanitizeScopeConfigForNetwork,
     setActiveSessionProject,
 } from '../../../../utils/workspace-resolver.js'
 import {
@@ -68,7 +70,7 @@ function resolveDefaultBriefingScope(
 > {
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     const trimmedDefaultWs = config.defaultWorkspaceId?.trim()
-    const isNetworkTransport = context.runtime?.networkTransport === true
+    const isNetworkTransport = isEffectiveNetworkTransport(context.runtime)
     const runtimeProp = context.runtime !== undefined ? { runtime: context.runtime } : {}
     if (activeWorkspaceId !== 'default' && activeWorkspaceId !== '*') {
         const canonicalKey = findCanonicalRegistryKey(activeWorkspaceId, registry) ?? activeWorkspaceId
@@ -145,7 +147,7 @@ function resolveRegisteredBriefingScope(
     const repoPath = registryEntry?.path
     const hasRepoPath = isUsableBriefingRepoPath(
         repoPath,
-        context.runtime?.networkTransport === true,
+        isEffectiveNetworkTransport(context.runtime),
         config.allowedIoRoots
     )
     const activeProjectNumber =
@@ -243,6 +245,7 @@ function resolveUnregisteredExplicitTarget(
     }
 }
 
+// [SIDE-EFFECT] Explicit memory://briefing/{+repo} mutates active session scope via setActiveSessionProject unless options.pinSession === false.
 function resolveExplicitBriefingTarget(
     context: ResourceContext,
     config: typeof DEFAULT_BRIEFING_CONFIG,
@@ -284,6 +287,22 @@ function resolveExplicitBriefingTarget(
             pinSession
         )
     }
+    if (
+        isEffectiveNetworkTransport(context.runtime) &&
+        (context.isRestrictedNetworkProjectSlug?.(trimmed) === true ||
+            (parsedTarget !== undefined &&
+                context.isRestrictedNetworkProjectSlug?.(String(parsedTarget)) === true))
+    ) {
+        return {
+            registry,
+            hasRegistry,
+            activeWorkspaceId: undefined,
+            activeProjectNumber: undefined,
+            activeRepoPath: undefined,
+            activeGithub: undefined,
+            unresolvedRepo: trimmed,
+        }
+    }
     if (trimmed.toLowerCase() === 'default') {
         return resolveNamedDefaultBriefingScope(
             context,
@@ -309,17 +328,18 @@ export function resolveBriefingScope(
     targetRepo: string | undefined,
     options?: { pinSession?: boolean }
 ): BriefingScopeResolution {
-    const isNetwork = context.runtime?.networkTransport === true
+    const isNetwork = isEffectiveNetworkTransport(context.runtime)
+    const safeConfig = sanitizeScopeConfigForNetwork(config, context.runtime)
     const registry = filterRegistryForNetworkTransport(
-        config.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
+        safeConfig.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
         isNetwork,
-        config.allowedIoRoots
+        safeConfig.allowedIoRoots
     )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     if (targetRepo !== undefined) {
         return resolveExplicitBriefingTarget(
             context,
-            config,
+            safeConfig,
             registry,
             hasRegistry,
             targetRepo,
@@ -327,7 +347,7 @@ export function resolveBriefingScope(
         )
     }
     const initialWorkspaceId = resourceWorkspace({
-        briefingConfig: config,
+        briefingConfig: safeConfig,
         ...(context.runtime !== undefined ? { runtime: context.runtime } : {}),
     })
     return {
@@ -335,7 +355,7 @@ export function resolveBriefingScope(
         hasRegistry,
         ...resolveDefaultBriefingScope(
             context,
-            config,
+            safeConfig,
             registry,
             initialWorkspaceId
         ),
@@ -366,6 +386,10 @@ export function buildUnresolvedRepoBriefing(
     }
 }
 
+/**
+ * [BOUNDARY] Tri-state return contract: `string` = explicit repo path,
+ * `null` = suppress `process.cwd()` fallback, `undefined` = allow `process.cwd()` fallback.
+ */
 export function resolveSystemRepoPath(
     context: ResourceContext,
     config: typeof DEFAULT_BRIEFING_CONFIG,
@@ -379,7 +403,7 @@ export function resolveSystemRepoPath(
     // local git/CHANGELOG/code-map/health probes only run for registry-configured repo paths.
     const suppressSystemCwd =
         hasExplicitTarget ||
-        context.runtime?.networkTransport === true ||
+        isEffectiveNetworkTransport(context.runtime) ||
         (activeWorkspaceId !== undefined &&
             activeWorkspaceId !== '*' &&
             activeRepoPath === undefined &&

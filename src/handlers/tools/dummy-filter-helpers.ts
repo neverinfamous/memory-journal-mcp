@@ -229,7 +229,12 @@ export function isAutonomousShimBlockedByFilter(
     const shimInfo = resolveDummyTargetInfo(requestedTool)
     const rawTargets =
         shimInfo !== undefined
-            ? [requestedTool, shimInfo.target, shimInfo.group]
+            ? [
+                  requestedTool,
+                  shimInfo.target,
+                  shimInfo.group,
+                  ...(matchingPromptName !== undefined ? [matchingPromptName] : []),
+              ]
             : /^memory:\/\//i.test(requestedTool)
               ? [requestedTool, 'read_resource', 'resources']
               : matchingPromptName !== undefined
@@ -287,12 +292,7 @@ export function assertToolFilterAllowsCall(
             agentHealing !== false,
             codemodeInternalFullAccess
         )
-        const isCodeModeShortcut =
-            agentHealing !== false &&
-            filterConfig.enabledTools.has('mj_execute_code') &&
-            DUMMY_HEALING_TOOL_NAMES.has(name) &&
-            isDummyAllowed
-        if (!isDummyAllowed && !isCodeModeShortcut) {
+        if (!isDummyAllowed) {
             return buildToolDisabledResponse(name)
         }
     }

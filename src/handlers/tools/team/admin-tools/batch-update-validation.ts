@@ -150,7 +150,7 @@ function validateSingleTeamBatchUpdate(
     }
     if (!hasNonProjectTeamUpdateFields(u) && existing.projectNumber === projectNumber) {
         throw new ValidationError(
-            'At least one updatable field must be specified in team_update_entry (empty metadata-only updates are rejected).'
+            'At least one updatable field must be specified in team_batch_update_entries (empty metadata-only updates are rejected).'
         )
     }
 
@@ -201,6 +201,7 @@ export function buildValidatedTeamBatchUpdates(
     const updates: Parameters<TeamDbInstance['updateEntries']>[0] = []
     const notFound: number[] = []
     if (rootWorkspaceId !== undefined) {
+        // [INVARIANT] Invoked for its fail-fast validation throw (e.g. rejecting '*') even when per-item workspace_id overrides it or rawUpdates is empty.
         resolveWriteWorkspaceId(rootWorkspaceId, rootProjectNumber, context.config)
     }
     const rbacActive = typeof teamDb.isTeamRbacActive === 'function' && teamDb.isTeamRbacActive()

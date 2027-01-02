@@ -16,6 +16,7 @@ import {
     healArchitectureAndDecisionType,
     postProcessNormalizedKeys,
     preserveControlFlagAlias,
+    STRING_ID_KEYS,
     toSnakeCaseKey,
     unwrapNestedEntryOrFilterRecord,
 } from './key-normalizer-postprocess.js'
@@ -32,14 +33,7 @@ const CONTENT_LIKE_KEYS = new Set(['message', 'msg', 'name', 'heading', 'subject
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const GITHUB_METHOD_TOKENS = new Set(['github', 'issue', 'issues', 'pr', 'prs', 'milestone', 'milestones'])
 const FRESH_NORMALIZED_RECORDS = new WeakSet()
-const FAST_STRING_ID_KEYS = new Set([
-    'workspace_id',
-    'target_workspace_id',
-    'session_id',
-    'item_id',
-    'node_id',
-    'client_id',
-])
+const FAST_STRING_ID_KEYS = STRING_ID_KEYS
 const FAST_BLOCKED_KEYS = new Set([
     'id',
     'type',
@@ -49,13 +43,16 @@ const FAST_BLOCKED_KEYS = new Set([
     'filter',
     'tag',
     'commits',
+    'anchor',
     'anchors',
+    'file_anchors',
     'sort_by',
     'auto_context',
     'entries',
     'updates',
     'entry_ids',
     'relationships',
+    'scope_path',
 ])
 const ARCH_DECISION_LOWER = new Set([
     'architecture',
@@ -82,6 +79,7 @@ function isCleanTagArray(val: unknown, isPositiveTags: boolean): boolean {
     return true
 }
 
+// [INVARIANT] Fast path bypasses full normalization/post-processing; add any new alias or post-process rule to FAST_BLOCKED_KEYS.
 function isCleanCanonicalSnakeRecord(
     obj: Record<string, unknown>,
     methodName: string | undefined
@@ -112,11 +110,18 @@ function isCleanCanonicalSnakeRecord(
         ) {
             return false
         }
-        if (key === 'content' && typeof val === 'string' && /#+\s+Accomplished/i.test(val)) return false
+        if (
+            key === 'content' &&
+            typeof val === 'string' &&
+            val.includes('#') &&
+            SESSION_ACCOMPLISHED_RE.test(val)
+        ) {
+            return false
+        }
         if ((key === 'tags' || key === 'exclude_tags') && !isCleanTagArray(val, key === 'tags')) return false
         if (
             !FAST_STRING_ID_KEYS.has(key) &&
-            (key.endsWith('_id') || key === 'project_number') &&
+            (key.endsWith('_id') || key === 'project_number' || key === 'target_project_number') &&
             typeof val === 'string'
         ) {
             return false
@@ -127,7 +132,7 @@ function isCleanCanonicalSnakeRecord(
             }
         }
         if (key === 'entry_type' && typeof val === 'string') {
-            const lower = val.toLowerCase()
+            const lower = val.trim().toLowerCase()
             if (Object.hasOwn(ENTRY_TYPE_ALIASES, lower) || ARCH_DECISION_LOWER.has(lower)) return false
         }
     }
@@ -228,6 +233,7 @@ function hasDefinedKey(record: Record<string, unknown>, key: string): boolean {
 }
 
 const HAS_UPPER_RE = /[A-Z]/
+const SESSION_ACCOMPLISHED_RE = /(?:^|[\r\n])[ \t]*#{1,6}[ \t]+Accomplished\b/i
 
 function isExactMethod(methodLower: string | undefined, names: readonly string[]): boolean {
     return methodLower !== undefined && names.includes(methodLower)
@@ -306,6 +312,7 @@ function pathAliasReplacement(methodLower: string | undefined): string | undefin
         isExactMethod(methodLower, IMPORT_MARKDOWN_METHODS) ||
         isExactMethod(methodLower, IMPORT_EXTERNAL_METHODS)
     ) {
+        // Sentinel telling resolveAliasedKey to keep PARAM_ALIASES['path'] ('source_dir').
         return 'keep'
     }
     return undefined

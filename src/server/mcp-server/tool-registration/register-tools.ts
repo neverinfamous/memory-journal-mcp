@@ -1,7 +1,5 @@
 import {
     McpServer,
-    ProtocolError,
-    ProtocolErrorCode,
     type CallToolResult,
     type StandardSchemaWithJSON,
     type ToolAnnotations,
@@ -20,11 +18,9 @@ import {
 import { getSerializedPayloadJson, injectTokenEstimate } from '../../../observability/token-estimator.js'
 import type { NotificationSender } from '../../../utils/progress-utils.js'
 import { VERSION } from '../../../version.js'
-import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { createMcpSdkLogger, logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
-import { enforceAccessBoundary } from '../../../auth/validation.js'
-import { hasRawUriTraversalSegments } from '../../../audit/audit-line-parser.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 import {
     attachListToolsInterceptor,
@@ -51,7 +47,6 @@ import {
     relaxInputSchemaForMcp,
     relaxOutputSchemaForMcp,
     resolveActiveBriefingConfig,
-    syncLiveHandlerConfig,
 } from './register-tools-helpers.js'
 
 import {
@@ -143,7 +138,7 @@ function extractProgressToken(extra: unknown): string | number | undefined {
     const meta = mcpReq['_meta']
     if (!isRecord(meta)) return undefined
     const token = meta['progressToken']
-    if (typeof token === 'string') return token
+    if (typeof token === 'string') return token.length > 0 ? token : undefined
     return typeof token === 'number' && Number.isFinite(token) ? token : undefined
 }
 
@@ -177,7 +172,7 @@ function formatRegisteredToolResponse(
     const isSuccess = isRecord(result) && result['success'] === true
 
     if (isSuccess && !CODE_MODE_DELEGATING_TOOLS.has(tool.name)) {
-        // [INTENT] Any direct tool that declares `readOnlyHint: false` notifies subscribers;
+        // [INTENT] Any direct tool that declares `readOnlyHint: false` (or `team_*` with `readOnlyHint !== true`) notifies subscribers;
         // `mj_execute_code` and its SQL/exec fallback shims notify per mutating inner call inside `secure-dispatcher.ts`.
         const isMutation =
             readOnlyHintOf(tool) === false ||
@@ -188,7 +183,7 @@ function formatRegisteredToolResponse(
         }
     }
 
-    const textContent = typeof result === 'string' ? result : getSerializedPayloadJson(result)
+    const textContent = typeof result === 'string' ? result : getSerializedPayloadJson(result, false)
     const failed = isRecord(result) && result['success'] === false
 
     if (hasOutputSchema) {
@@ -205,12 +200,12 @@ function formatRegisteredToolResponse(
     }
 }
 
-interface SyncBriefingCache {
-    rawConfig?: unknown
-    allowedIoRoots?: string[]
-    resolvedBriefing?: unknown
-}
+import {
+    syncBriefingConfigIfNeeded,
+    type SyncBriefingCache,
+} from './register-tools-sync.js'
 
+// [INVARIANT] call-interceptor.ts attaches pre-check/healing markers to the request extra object before SDK inputSchema preprocessing may clone args, so markers must be bridged onto toolArgs (along with SDK_PREPROCESSED_ARGS and markValidatedToolInput) prior to callTool.
 function prepareToolArgsWithMarkers(
     args: unknown,
     hasInputSchema: boolean,
@@ -246,8 +241,7 @@ async function executeRegisteredTool(
     customToolHandlerConfig: ToolHandlerConfig,
     syncCache: SyncBriefingCache
 ): Promise<CallToolResult> {
-    const { configManager, db, teamDb, vectorManager, teamVectorManager, github, allowedIoRoots } =
-        context
+    const { db, teamDb, vectorManager, teamVectorManager, github } = context
     try {
         const progressToken = extractProgressToken(extra)
         const progressContext =
@@ -255,23 +249,7 @@ async function executeRegisteredTool(
                 ? { server: extractProgressSender(server, extra), progressToken }
                 : undefined
 
-        const currentConfig = configManager.getConfig()
-        if (
-            syncCache.rawConfig !== currentConfig ||
-            syncCache.allowedIoRoots !== allowedIoRoots ||
-            customToolHandlerConfig.briefingConfig !== syncCache.resolvedBriefing
-        ) {
-            const nextBriefing = resolveActiveBriefingConfig(
-                currentConfig.briefingConfig,
-                allowedIoRoots,
-                undefined,
-                options.transport === 'http' || context.runtime.networkTransport
-            )
-            syncLiveHandlerConfig(customToolHandlerConfig, currentConfig, options, nextBriefing)
-            syncCache.rawConfig = currentConfig
-            syncCache.allowedIoRoots = allowedIoRoots
-            syncCache.resolvedBriefing = nextBriefing
-        }
+        syncBriefingConfigIfNeeded(context, options, customToolHandlerConfig, syncCache)
 
         const toolArgs = prepareToolArgsWithMarkers(args, hasInputSchema, extra, options)
         const result = await callTool(
@@ -335,7 +313,7 @@ function registerAllToolsOnServer(
     }
 }
 
-import { handleSubscribeRequest } from './resource-read-errors.js'
+import { handleSubscribeRequest, handleUnsubscribeRequest } from './resource-read-errors.js'
 
 function attachResourceAndSubscriptionHandlers(
     server: McpServer,
@@ -351,40 +329,44 @@ function attachResourceAndSubscriptionHandlers(
         handleSubscribeRequest(server, context, options, request.params.uri, extra)
     )
 
-    server.server.setRequestHandler('resources/unsubscribe', (request, extra) => {
-        if (Buffer.byteLength(request.params.uri, 'utf8') > 8192) {
-            throw new ProtocolError(
-                ProtocolErrorCode.InvalidParams,
-                'Resource URI exceeds maximum length of 8192 bytes'
-            )
-        }
-        enforceAccessBoundary(
-            request.params.uri,
-            'resource',
-            undefined,
-            context.runtime.auditLogger
-        )
-        if (hasRawUriTraversalSegments(request.params.uri)) {
-            throw new ProtocolError(
-                ProtocolErrorCode.InvalidParams,
-                'Invalid resource URI path segments'
-            )
-        }
-        const sessionId =
-            isRecord(extra) && typeof extra.sessionId === 'string'
-                ? extra.sessionId
-                : undefined
-        if (
-            (options.transport === 'http' || options.statelessHttp === true) &&
-            (sessionId === undefined || sessionId === '')
-        ) {
-            return {}
-        }
-        const transportSessionId =
-            sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
-        globalSubscriptionManager.unsubscribe(request.params.uri, transportSessionId)
-        return {}
-    })
+    server.server.setRequestHandler('resources/unsubscribe', (request, extra) =>
+        handleUnsubscribeRequest(context, options, request.params.uri, extra)
+    )
+}
+
+function attachServerInterceptorsAndCleanup(
+    server: McpServer,
+    context: ServerContext,
+    options: ServerOptions,
+    prompts: PromptDefinition[],
+    allTools: ToolRegistration[],
+    allToolNames: Set<string>,
+    customToolHandlerConfig: ToolHandlerConfig,
+    readOnlyHints: ReadonlyMap<string, boolean | undefined>
+): void {
+    // [INVARIANT] Attach interceptors after registration so SDK `_requestHandlers` entries exist.
+    const requestHandlers = getRequestHandlers(server.server)
+    attachListToolsInterceptor(
+        requestHandlers,
+        context.configManager,
+        allToolNames,
+        readOnlyHints,
+        context.runtime.auditLogger
+    )
+    attachReadScopeListInterceptors(requestHandlers, context.runtime.auditLogger)
+    attachCallToolInterceptor(
+        requestHandlers,
+        context,
+        options,
+        prompts,
+        allTools,
+        allToolNames,
+        customToolHandlerConfig,
+        readOnlyHints
+    )
+    if (options.transport !== 'http' && options.statelessHttp !== true) {
+        attachStdioCloseCleanup(server)
+    }
 }
 
 export function createServerInstance(
@@ -397,7 +379,10 @@ export function createServerInstance(
     customToolHandlerConfig: ToolHandlerConfig
 ): McpServer {
     const { configManager, db, teamDb, allowedIoRoots, runtime } = context
-    const isNetwork = options.transport === 'http' || runtime.networkTransport
+    const isNetwork =
+        options.transport === 'http' ||
+        options.statelessHttp === true ||
+        isEffectiveNetworkTransport(runtime)
     configManager.seedMissingScopeDefaults({
         ...(options.defaultProjectNumber !== undefined
             ? { defaultProjectNumber: options.defaultProjectNumber }
@@ -428,12 +413,9 @@ export function createServerInstance(
             instructions: buildServerInstructions(context, options, prompts, allToolNames, readOnlyHints),
             logger: createMcpSdkLogger('McpSdk'),
             maxToolInputElements: resolveEffectiveMaxToolInputElements(options.maxToolInputElements),
+            ...(context.skillCatalog !== undefined ? { extensions: [context.skillCatalog] } : {}),
         }
     )
-
-    if (context.skillCatalog !== undefined && typeof server.isConnected === 'function') {
-        context.skillCatalog.attach(server)
-    }
 
     registerAllToolsOnServer(server, context, options, allTools, customToolHandlerConfig)
     attachResourceAndSubscriptionHandlers(server, context, options, resources)
@@ -443,22 +425,19 @@ export function createServerInstance(
             configManager.getConfig().briefingConfig,
             allowedIoRoots,
             undefined,
-            isNetwork
+            isNetwork || isEffectiveNetworkTransport(runtime)
         )
     registerPrompts(server, prompts, db, teamDb ?? undefined, runtime, context.github, resolveLiveBriefingConfig)
 
-    const requestHandlers = getRequestHandlers(server.server)
-    attachListToolsInterceptor(
-        requestHandlers,
-        configManager,
+    attachServerInterceptorsAndCleanup(
+        server,
+        context,
+        options,
+        prompts,
+        allTools,
         allToolNames,
-        readOnlyHints,
-        context.runtime.auditLogger
+        customToolHandlerConfig,
+        readOnlyHints
     )
-    attachReadScopeListInterceptors(requestHandlers, context.runtime.auditLogger)
-    attachCallToolInterceptor(requestHandlers, context, options, prompts, allTools, allToolNames, customToolHandlerConfig, readOnlyHints)
-    if (options.transport !== 'http' && options.statelessHttp !== true) {
-        attachStdioCloseCleanup(server)
-    }
     return server
 }

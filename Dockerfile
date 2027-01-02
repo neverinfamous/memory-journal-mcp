@@ -2,15 +2,16 @@
 # Multi-stage build for optimized production image
 #
 # Security Notes:
-# - Last Docker Scout scan: 2026-12-16 on node:26.15.0-alpine3.25 (built image, all severities incl. unfixed):
-#   0 critical / 0 high / 0 medium / 0 low (178 packages). node:26.13.1/26.14.0 carry unpatched Node CVEs;
-#   26.15.0 is only published for alpine3.24/3.25 (no alpine3.23 tag).
+# - Last Docker Scout scan: 2027-01-01 on node:26.15.0-alpine3.25 (built image, --only-fixed --only-severity critical,high):
+#   0 critical / 0 high (181 packages, 249 MB; no vulnerable packages detected). node:26.13.1/26.14.0 carry unpatched Node CVEs;
+#   26.15.0 is only published for alpine3.24/3.25 (no alpine3.23 tag). busybox/busybox-binsh/ssl_client upgraded to 1.38.0-r13.
 #   Previously accepted unfixed Alpine findings (git CVE-2025-66413, busybox CVE-2025-60876, nghttp2) are gone on this base.
-#   Re-check with `docker scout cves` on each base image or Alpine package update.#   CI gates already ignore unfixed findings (Scout `only-fixed: true`, Trivy `ignore-unfixed: true`).
+#   Re-check with `docker scout cves` on each base image or Alpine package update.
+#   CI gates already ignore unfixed findings (Scout `only-fixed: true`, Trivy `ignore-unfixed: true`).
 # - Runtime vs bundled: the production stage contains only the app (dist/), production node_modules
 #   (`pnpm install --prod`), git/curl/ca-certificates and the Alpine libs upgraded below.
 #   npm and npx are removed from the runtime image; pnpm exists only in the
-#   builder stage (pinned to pnpm@12.29.0 to match pnpm-lock.yaml / pnpm-workspace.yaml).
+#   builder stage (pinned to pnpm@12.31.0 to match CI workflows).
 # - Dependency pins live in pnpm-workspace.yaml `overrides` (mirrored in package.json) and .pnpmfile.cjs;
 #   .pnpmfile.cjs MUST be copied into every install stage or `--frozen-lockfile` fails the pnpmfile checksum.
 # - Both production (`pnpm install --prod`) and dev (`pnpm audit`) trees have 0 npm advisory findings.
@@ -20,13 +21,13 @@ FROM node:26.15.0-alpine3.25 AS builder
 WORKDIR /app
 
 # Install build dependencies and upgrade packages for security
-# Use Alpine edge for latest security patches (curl CVE-2025-14524, zlib CVE-2026-27171, libcrypto3/libssl3 >=3.5.10-r0, busybox >=1.37.0-r31, expat 2.10.0-r0)
-RUN apk add --no-cache python3 make g++ gettext 'git>=2.52.1-r0' 'busybox>=1.37.0-r31' sqlite-dev && \
+# Use Alpine edge for latest security patches (curl CVE-2025-14524, zlib CVE-2026-27171, libcrypto3/libssl3 >=3.5.10-r0, busybox/busybox-binsh/ssl_client >=1.38.0-r12, expat 2.10.0-r0)
+RUN apk add --no-cache python3 make g++ gettext 'git>=2.52.1-r0' 'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_client>=1.38.0-r12' sqlite-dev && \
     apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main 'expat>=2.10.0-r0' 'libexpat>=2.10.0-r0' curl zlib 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' nghttp2-libs && \
     apk upgrade --no-cache
 
 # Install pnpm to ensure reproducible builds across the ecosystem
-RUN npm install -g pnpm@12.29.0 && npm cache clean --force
+RUN npm install -g pnpm@12.31.0 && npm cache clean --force
 
 # Copy package files first for better layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs ./
@@ -91,8 +92,8 @@ WORKDIR /app
 # Use Alpine edge for curl with CVE fixes (and nghttp2-libs for CVE-2026-27135)
 # Explicit expat/libexpat >=2.10.0-r0 upgrade for CVE-2026-24515, CVE-2026-25210, CVE-2026-115506, CVE-2026-118370, CVE-2026-117610, CVE-2026-113351
 # Explicit zlib upgrade for CVE-2026-27171 (MEDIUM)
-# Explicit libcrypto3/libssl3 >=3.5.10-r0 upgrade for CVE-2026-107493/84786/124709/121482/107494 and busybox >=1.37.0-r31 for CVE-2026-140044
-RUN apk add --no-cache 'git>=2.52.1-r0' 'busybox>=1.37.0-r31' ca-certificates && \
+# Explicit libcrypto3/libssl3 >=3.5.10-r0 upgrade for CVE-2026-107493/84786/124709/121482/107494 and busybox/busybox-binsh/ssl_client >=1.38.0-r12 for CVE-2026-140044 & CVE-2026-124747
+RUN apk add --no-cache 'git>=2.52.1-r0' 'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_client>=1.38.0-r12' ca-certificates && \
     apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main 'expat>=2.10.0-r0' 'libexpat>=2.10.0-r0' curl zlib 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' nghttp2-libs && \
     apk upgrade --no-cache && \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
@@ -141,7 +142,7 @@ ENTRYPOINT ["node", "dist/cli.js"]
 # OCI & MCP Registry Labels
 ARG VERSION=0.0.0-dev
 LABEL org.opencontainers.image.title="Memory Journal MCP Server"
-LABEL org.opencontainers.image.description="Memory Journal MCP Server - Project context management for AI-assisted development"
+LABEL org.opencontainers.image.description="Memory Journal MCP Server - Encrypted SQLite project memory, Code Mode, knowledge graphs, hybrid search, GitHub, and OAuth 2.1"
 LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.source="https://github.com/neverinfamous/memory-journal-mcp"
 LABEL org.opencontainers.image.documentation="https://github.com/neverinfamous/memory-journal-mcp/wiki"

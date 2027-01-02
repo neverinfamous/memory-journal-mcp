@@ -16,7 +16,7 @@ export function toSafeGitHubError(error: unknown): string {
 
 const GITHUB_NOT_FOUND_RE = /not found|could not resolve|could not be found/i
 
-function isGitHubNotFoundError(error: unknown): boolean {
+export function isGitHubNotFoundError(error: unknown): boolean {
     if (GITHUB_NOT_FOUND_RE.test(toSafeGitHubError(error))) {
         return true
     }
@@ -265,6 +265,7 @@ async function provisionProjectNode(
             includeDraftIssues: false,
         })
         created = copyRes.copyProjectV2?.projectV2 ?? null
+        // [INVARIANT] `copyProjectV2` does not accept `repositoryId`, requiring a follow-up `LINK_PROJECT_TO_REPO_MUTATION` call.
         needsCopyRepoLink = created !== null && ids.repositoryId !== undefined
     } else {
         const createRes = await graphql<CreateProjectV2Response>(CREATE_PROJECT_V2_MUTATION, {

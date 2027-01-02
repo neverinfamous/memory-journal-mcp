@@ -21,20 +21,15 @@ export interface TopImportanceEntry {
 /** Full digest snapshot structure */
 export interface DigestSnapshot {
     computedAt: string
-    // Activity
     currentPeriodEntries: number
     previousPeriodEntries: number
     activityGrowthPercent: number | null
-    // Significance
     currentPeriodSignificant: number
     historicalAvgSignificant: number
     significanceMultiplier: number | null
-    // Stale projects
     staleProjects: StaleProject[]
-    // Relationship density
     currentRelDensity: number
     previousRelDensity: number
-    // Top importance
     topImportanceEntries: TopImportanceEntry[]
 }
 

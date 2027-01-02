@@ -87,7 +87,8 @@ function estimateSerializedBytes(value: unknown, budget: number): number {
 export class GitHubClient {
     public octokit: OctokitClient | null = null
     public graphqlWithAuth: OctokitGraphqlFn | null = null
-    public git: simpleGitImport.SimpleGit
+    public git: simpleGitImport.SimpleGit | null
+    public readonly localGitDisabled: boolean
     public latestRateLimit: RateLimitSnapshot | null = null
 
     public readonly apiCache = new Map<string, CacheEntry<unknown>>()
@@ -95,28 +96,36 @@ export class GitHubClient {
     private readonly MAX_CACHE_BYTES = 50 * 1024 * 1024 // 50MB global limit
     private readonly MAX_ENTRY_BYTES = 10 * 1024 * 1024 // 10MB per-item limit
 
-    constructor(workingDir = '.', token?: string) {
+    constructor(workingDir = '.', token?: string, disableLocalGit = false) {
         const resolvedToken = token ?? process.env['GITHUB_TOKEN']
+        this.localGitDisabled = disableLocalGit
 
         const effectiveDir = workingDir
 
-        const resolvedDir = effectiveDir === '.' ? process.cwd() : effectiveDir
+        const resolvedDir = disableLocalGit
+            ? workingDir
+            : effectiveDir === '.'
+              ? process.cwd()
+              : effectiveDir
         logger.info('GitHub integration using directory', {
             module: 'GitHub',
             workingDir,
             effectiveDir,
             resolvedDir,
-            cwd: process.cwd(),
+            ...(disableLocalGit ? { localGitDisabled: true } : { cwd: process.cwd() }),
         })
 
         // [INVARIANT] Pass '--no-optional-locks' via simple-git's binary tuple so read-only briefing
         // git probes never acquire .git/index.lock while inheriting process.env (PATH, SystemRoot, HOME)
         // and letting simple-git v4.3+ automatically strip ambient guarded GIT_*, EDITOR, and PAGER vars.
         const gitOptions: Partial<simpleGitImport.SimpleGitOptions> = {
-            baseDir: effectiveDir,
+            ...(disableLocalGit ? {} : { baseDir: effectiveDir }),
             binary: ['git', '--no-optional-locks'],
+            config: ['core.fsmonitor=false'],
+            allowConfig: ['core.fsmonitor'],
+            timeout: { block: 15_000 },
         }
-        this.git = simpleGit(gitOptions)
+        this.git = disableLocalGit ? null : simpleGit(gitOptions)
 
         if (resolvedToken) {
             this.octokit = new Octokit({
@@ -127,12 +136,34 @@ export class GitHubClient {
             // Passively capture rate limit state from all REST API responses
             this.octokit.hook.after('request', (response) => {
                 const headers = response.headers
-                if (headers['x-ratelimit-remaining'] !== undefined) {
+                const parseRateHeader = (val: unknown): number | undefined => {
+                    if (typeof val === 'number') {
+                        return Number.isSafeInteger(val) && val >= 0 ? val : undefined
+                    }
+                    if (typeof val === 'string') {
+                        const trimmed = val.trim()
+                        if (/^\d+$/.test(trimmed)) {
+                            const n = Number(trimmed)
+                            return Number.isSafeInteger(n) ? n : undefined
+                        }
+                    }
+                    return undefined
+                }
+                const limitNum = parseRateHeader(headers['x-ratelimit-limit'])
+                const remainingNum = parseRateHeader(headers['x-ratelimit-remaining'])
+                const usedNum = parseRateHeader(headers['x-ratelimit-used'])
+                const resetNum = parseRateHeader(headers['x-ratelimit-reset'])
+                if (
+                    limitNum !== undefined &&
+                    remainingNum !== undefined &&
+                    usedNum !== undefined &&
+                    resetNum !== undefined
+                ) {
                     this.latestRateLimit = {
-                        limit: Number(headers['x-ratelimit-limit']),
-                        remaining: Number(headers['x-ratelimit-remaining']),
-                        used: Number(headers['x-ratelimit-used']),
-                        reset: Number(headers['x-ratelimit-reset']),
+                        limit: limitNum,
+                        remaining: remainingNum,
+                        used: usedNum,
+                        reset: resetNum,
                         resource: String(headers['x-ratelimit-resource'] ?? 'core'),
                         capturedAt: new Date().toISOString(),
                     }
@@ -160,25 +191,14 @@ export class GitHubClient {
     }
 
     getCached(key: string): unknown {
-        const normalizedKey = this.normalizeCacheKey(key)
-        const entry = this.apiCache.get(normalizedKey)
-        if (entry && Date.now() - entry.timestamp < CACHE_TTL_MS) {
-            // Map iteration order is insertion order: delete and re-set to make it newest (LRU)
-            this.apiCache.delete(normalizedKey)
-            this.apiCache.set(normalizedKey, entry)
-            return entry.data
-        }
-        if (entry) {
-            this.totalCacheBytes -= entry.sizeBytes
-            this.apiCache.delete(normalizedKey)
-        }
-        return undefined
+        return this.getCachedWithTtl(key, CACHE_TTL_MS)
     }
 
     getCachedWithTtl(key: string, ttlMs: number): unknown {
         const normalizedKey = this.normalizeCacheKey(key)
         const entry = this.apiCache.get(normalizedKey)
-        if (entry && Date.now() - entry.timestamp < ttlMs) {
+        const now = Date.now()
+        if (entry && now >= entry.timestamp && now - entry.timestamp < ttlMs) {
             // Map iteration order is insertion order: delete and re-set to make it newest (LRU)
             this.apiCache.delete(normalizedKey)
             this.apiCache.set(normalizedKey, entry)
@@ -196,8 +216,13 @@ export class GitHubClient {
         let sizeBytes: number
         try {
             sizeBytes = estimateSerializedBytes(data, this.MAX_ENTRY_BYTES + 1)
-        } catch {
-            sizeBytes = 1024 // Fallback rough estimate
+        } catch (err: unknown) {
+            logger.debug('Skipping GitHub API cache insert: failed to estimate serialized size', {
+                module: 'GitHub',
+                key: normalizedKey,
+                error: err instanceof Error ? err.message : String(err),
+            })
+            return
         }
 
         if (sizeBytes > this.MAX_ENTRY_BYTES) {
@@ -227,6 +252,7 @@ export class GitHubClient {
         }
     }
 
+    // [INVARIANT] Colon-delimited boundaryPrefix prevents sibling prefix collisions (e.g., milestone: vs milestones:).
     invalidateCache(prefix: string): void {
         const normalizedPrefix = this.normalizeCacheKey(prefix)
         const boundaryPrefix = normalizedPrefix.endsWith(':')

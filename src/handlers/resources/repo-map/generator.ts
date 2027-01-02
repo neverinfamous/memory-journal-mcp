@@ -4,6 +4,7 @@
  */
 
 import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
 import type { RepoMapAnchorSummary } from '../../../database/sqlite-adapter/repo-map-anchors.js'
@@ -80,23 +81,25 @@ async function resolveGitRecencyCached(
     rootKey: string,
     canonicalRoot: string,
     includeGit: boolean,
-    skipCache: boolean
+    skipCache: boolean,
+    allowedIoRoots?: readonly string[]
 ): Promise<GitRecencyResult | null> {
     if (!includeGit) return null
     if (!skipCache) {
         const cached = getCachedGitRecency(rootKey)
         if (cached !== undefined) return cached.value
         const resolved = await getOrCreateInflightGitRecency(rootKey, () =>
-            fetchGitRecencyAsync(canonicalRoot)
+            fetchGitRecencyAsync(canonicalRoot, allowedIoRoots)
         )
         setCachedGitRecency(rootKey, resolved)
         return resolved
     }
-    return fetchGitRecencyAsync(canonicalRoot)
+    return fetchGitRecencyAsync(canonicalRoot, allowedIoRoots)
 }
 
 async function validateRepoRootPathAsync(params: GenerateRepoMapParams): Promise<string> {
     const roots = params.allowedIoRoots ?? []
+    // [BOUNDARY] Never self-authorize UNC/Win32 device paths when enforceAllowedRoots is false; require explicit allowedIoRoots membership.
     const safeRoots =
         params.enforceAllowedRoots === true
             ? [...roots]
@@ -104,6 +107,9 @@ async function validateRepoRootPathAsync(params: GenerateRepoMapParams): Promise
               ? [...roots]
               : [...roots, params.repoPath]
     try {
+        if (params.enforceAllowedRoots === true && !path.isAbsolute(params.repoPath)) {
+            throw new Error('Repository path must be absolute on network transports')
+        }
         await assertSafeDirectoryPathAsync(params.repoPath, safeRoots)
         await assertOperatorPathNotSymlinkEscapeAsync(params.repoPath, roots, true)
     } catch {
@@ -130,6 +136,19 @@ async function validateRepoRootPathAsync(params: GenerateRepoMapParams): Promise
     }
 }
 
+function buildAllowedRootsCacheKey(allowedIoRoots?: readonly string[]): string {
+    if (allowedIoRoots === undefined || allowedIoRoots.length === 0) return ''
+    const isWin = process.platform === 'win32'
+    const normalized = allowedIoRoots
+        .filter((r) => r.length > 0)
+        .map((r) => {
+            const unified = isWin ? r.replace(/\\/g, '/').toLowerCase() : r
+            if (isWin && /^[a-z]:\/+$/i.test(unified)) return unified.slice(0, 3)
+            return unified.replace(/\/+$/, '') || (isWin ? '' : '/')
+        })
+    return [...new Set(normalized)].sort().join('\x1f')
+}
+
 export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Promise<string> {
     const canonicalRoot = await validateRepoRootPathAsync(params)
 
@@ -137,7 +156,10 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
     if (!sub.ok) throw new ProtocolError(ProtocolErrorCode.InvalidParams, sub.error)
 
     const rootKey = process.platform === 'win32' ? canonicalRoot.toLowerCase() : canonicalRoot
-    const cacheKey = `${rootKey}\0${sub.relPosix}\0${String(params.options.depth)}`
+    const rootsKey = buildAllowedRootsCacheKey(params.allowedIoRoots)
+    // [BOUNDARY] Include normalized allowedIoRoots because .git gitdir: containment depends on caller IO roots.
+    const gitCacheKey = `${rootKey}\0${rootsKey}`
+    const cacheKey = `${rootKey}\0${sub.relPosix}\0${String(params.options.depth)}\0${rootsKey}`
     const skipCache = params.skipCache === true
     const cached = skipCache ? undefined : getCachedScan(cacheKey)
 
@@ -146,16 +168,23 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
     if (cached !== undefined) {
         scan = cached.scan
         gitRecency = await resolveGitRecencyCached(
-            rootKey,
+            gitCacheKey,
             canonicalRoot,
             params.options.includeGit,
-            skipCache
+            skipCache,
+            params.allowedIoRoots
         )
     } else {
         const [scanSettled, gitSettled] = await Promise.allSettled([
             (async () => {
                 const [treeRes, staticRes] = await Promise.all([
-                    scanRepositoryTreeAsync(sub.targetDir, sub.relPosix, params.options.depth, canonicalRoot),
+                    scanRepositoryTreeAsync(
+                        sub.targetDir,
+                        sub.relPosix,
+                        params.options.depth,
+                        canonicalRoot,
+                        params.allowedIoRoots
+                    ),
                     resolveStaticRootMetadata(rootKey, canonicalRoot, skipCache),
                 ])
                 const used = await hydrateNodeLabelsAsync(
@@ -165,7 +194,13 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
                 )
                 return { tree: treeRes, staticRoot: staticRes, headerLabelsUsed: used }
             })(),
-            resolveGitRecencyCached(rootKey, canonicalRoot, params.options.includeGit, skipCache),
+            resolveGitRecencyCached(
+                gitCacheKey,
+                canonicalRoot,
+                params.options.includeGit,
+                skipCache,
+                params.allowedIoRoots
+            ),
         ])
         if (scanSettled.status === 'rejected') throw scanSettled.reason
         if (gitSettled.status === 'rejected') throw gitSettled.reason

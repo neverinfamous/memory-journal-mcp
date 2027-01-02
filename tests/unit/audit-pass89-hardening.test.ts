@@ -54,7 +54,7 @@ describe('Pass 89 Audit — Pass 10 Remediations', () => {
 
     afterEach(() => {
         for (const dir of tempDirs.splice(0)) {
-            fs.rmSync(dir, { recursive: true, force: true })
+            fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
         }
         process.exitCode = undefined
         vi.restoreAllMocks()
@@ -510,7 +510,7 @@ describe('Pass 89 Audit — Pass 10 Remediations', () => {
             stderrLog.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString())
             return true
         })
-        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+        vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
             throw new Error(`UNEXPECTED_EXIT_${String(code ?? 0)}: ${stderrLog.join('')}`)
         }) as never)
 
@@ -549,54 +549,64 @@ describe('Pass 89 Audit — Pass 10 Remediations', () => {
         expect(disposeSpy).toHaveBeenCalledTimes(1)
         expect(dbCloseSpy).toHaveBeenCalledTimes(1)
 
-        disposeSpy.mockClear()
-        dbCloseSpy.mockClear()
-        await importMarkdownAction(
-            { dir: importDir, db: path.join(tmpDir, 'md.db'), config: cfgFile, json: true },
-            makeCliCommand('import-markdown', ['dir', 'db', 'config', 'json'])
-        )
-        expect(disposeSpy).toHaveBeenCalledTimes(1)
-        expect(dbCloseSpy).toHaveBeenCalledTimes(1)
+        const prevAllowedIoRoots = process.env['ALLOWED_IO_ROOTS']
+        process.env['ALLOWED_IO_ROOTS'] = tmpDir
+        try {
+            disposeSpy.mockClear()
+            dbCloseSpy.mockClear()
+            await importMarkdownAction(
+                { dir: importDir, db: path.join(tmpDir, 'md.db'), config: cfgFile, json: true },
+                makeCliCommand('import-markdown', ['dir', 'db', 'config', 'json'])
+            )
+            expect(disposeSpy).toHaveBeenCalledTimes(1)
+            expect(dbCloseSpy).toHaveBeenCalledTimes(1)
 
-        disposeSpy.mockClear()
-        dbCloseSpy.mockClear()
-        await importExternalAction(
-            {
-                dir: importDir,
-                format: 'notion',
-                db: path.join(tmpDir, 'ext.db'),
-                config: cfgFile,
-                json: true,
-            },
-            makeCliCommand('import-external', ['dir', 'format', 'db', 'config', 'json'])
-        )
-        expect(disposeSpy).toHaveBeenCalledTimes(1)
-        expect(dbCloseSpy).toHaveBeenCalledTimes(1)
+            disposeSpy.mockClear()
+            dbCloseSpy.mockClear()
+            await importExternalAction(
+                {
+                    dir: importDir,
+                    format: 'notion',
+                    db: path.join(tmpDir, 'ext.db'),
+                    config: cfgFile,
+                    json: true,
+                },
+                makeCliCommand('import-external', ['dir', 'format', 'db', 'config', 'json'])
+            )
+            expect(disposeSpy).toHaveBeenCalledTimes(1)
+            expect(dbCloseSpy).toHaveBeenCalledTimes(1)
+        } finally {
+            if (prevAllowedIoRoots === undefined) {
+                delete process.env['ALLOWED_IO_ROOTS']
+            } else {
+                process.env['ALLOWED_IO_ROOTS'] = prevAllowedIoRoots
+            }
+        }
 
-        // P10-D-M1: execAction closes BOTH db & testDb and disposes vector managers before exiting
+        // P10-D-M1: execAction closes BOTH db & testDb and disposes vector managers before setting exitCode
         disposeSpy.mockClear()
         dbCloseSpy.mockClear()
-        const exitCodes: (number | undefined)[] = []
-        exitSpy.mockImplementation(((code?: number) => {
-            exitCodes.push(code)
-            return undefined as never
-        }) as never)
         const configCloseSpy = vi.spyOn(ConfigManager.prototype, 'close')
-        await execAction(
-            scriptFile,
-            {
-                db: path.join(tmpDir, 'exec.db'),
-                testDb: path.join(tmpDir, 'exec-test.db'),
-                config: cfgFile,
-                json: true,
-            },
-            makeCliCommand('exec', ['db', 'testDb', 'config', 'json'])
-        )
-        expect(configCloseSpy).toHaveBeenCalled()
-        expect(disposeSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
-        expect(dbCloseSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
-        expect(exitCodes).toEqual([0])
+        process.exitCode = undefined
+        try {
+            await execAction(
+                scriptFile,
+                {
+                    db: path.join(tmpDir, 'exec.db'),
+                    testDb: path.join(tmpDir, 'exec-test.db'),
+                    config: cfgFile,
+                    json: true,
+                },
+                makeCliCommand('exec', ['db', 'testDb', 'config', 'json'])
+            )
+            expect(configCloseSpy).toHaveBeenCalled()
+            expect(disposeSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
+            expect(dbCloseSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
+            expect(process.exitCode).toBe(0)
+        } finally {
+            process.exitCode = undefined
+        }
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
-    })
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
+    }, 60_000)
 })

@@ -1,7 +1,7 @@
 /**
  * Pure leaf helper for single-entry team ownership checks.
  * [INTENT] Decouples CLI `entry update --team` and CRUD ownership checks from
- * `team/helpers.ts` / `team/schemas/*` so dynamic imports do not pull 109 KB schema chunks.
+ * `team/helpers.ts` / `team/schemas/*` so dynamic imports do not pull ~91 KB schema chunks.
  */
 
 import type { ToolContext } from '../../../../types/index.js'

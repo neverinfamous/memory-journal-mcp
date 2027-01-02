@@ -200,4 +200,19 @@ describe('ConfigResolver', () => {
         expect(resolver.resolveBool('stateless', 'STATELESS')).toBe(false)
         expect(resolver.resolveBool('auditRedact', 'AUDIT_REDACT')).toBe(true)
     })
+
+    it('rejects unsafe UNC and trailing-space config paths before trim (H1)', () => {
+        expect(() => {
+            new ConfigResolver(mockCommand as Command, cliOptions, '\\\\attacker.example\\share\\cfg.json')
+        }).toThrow(/unsafe configuration file path/i)
+
+        expect(() => {
+            new ConfigResolver(mockCommand as Command, cliOptions, 'config.json ')
+        }).toThrow(/unsafe configuration file path/i)
+
+        process.env['MEMORY_JOURNAL_CONFIG'] = '\\\\attacker.example\\share\\cfg.json'
+        expect(() => {
+            new ConfigResolver(mockCommand as Command, cliOptions)
+        }).toThrow(/unsafe configuration file path/i)
+    })
 })

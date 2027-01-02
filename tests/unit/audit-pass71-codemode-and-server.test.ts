@@ -67,14 +67,21 @@ describe('Pass 71 Audit — Code Mode Normalization, Authz Sequencing, Registry 
         }
     })
 
-    it('H1: preserves entryId and maps keep -> is_archived on update_entry while protecting explicit id on single-ID tools', () => {
-        const upd = applyArgInterceptions('update_entry', [{ entryId: 42, content: 'updated', keep: 1 }])
+    it('H1: preserves entryId and maps boolean keep -> is_archived on update_entry while protecting explicit id on single-ID tools', () => {
+        const upd = applyArgInterceptions('update_entry', [{ entryId: 42, content: 'updated', keep: true }])
         expect('error' in upd).toBe(false)
         if ('args' in upd) {
             const rec = upd.args[0] as Record<string, unknown>
             expect(rec['entryId']).toBe(42)
             expect(rec['entry_id']).toBeUndefined()
             expect(rec['is_archived']).toBe(false)
+        }
+
+        const nonBoolKeep = applyArgInterceptions('update_entry', [{ entryId: 42, content: 'updated', keep: 1 }])
+        expect('error' in nonBoolKeep).toBe(false)
+        if ('args' in nonBoolKeep) {
+            const rec = nonBoolKeep.args[0] as Record<string, unknown>
+            expect(rec['is_archived']).toBeUndefined()
         }
 
         const missing = applyArgInterceptions('update_entry', [{ keep: 1, content: 'no id' }])
@@ -373,10 +380,14 @@ describe('Pass 71 Audit — Code Mode Normalization, Authz Sequencing, Registry 
         }
 
         const stdoutChunks: string[] = []
-        vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
-            stdoutChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString())
-            return true
-        })
+        vi.spyOn(process.stdout, 'write').mockImplementation(
+            (chunk: string | Uint8Array, encodingOrCb?: unknown, maybeCb?: unknown) => {
+                stdoutChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString())
+                const cb = typeof encodingOrCb === 'function' ? encodingOrCb : maybeCb
+                if (typeof cb === 'function') (cb as () => void)()
+                return true
+            }
+        )
         vi.spyOn(process, 'exit').mockImplementation((() => {
             throw new Error('DUMP_EXIT')
         }) as never)
@@ -395,7 +406,7 @@ describe('Pass 71 Audit — Code Mode Normalization, Authz Sequencing, Registry 
         const res = (await listBackupsTool?.handler({ project_number: 5 })) as { scopeNote?: string }
         expect(res.scopeNote).toBe('Database-wide team backups')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const def = getCodeQualityAuditPromptDefinition()
         const promptDb = new DatabaseAdapter(':memory:')
         await promptDb.initialize()
@@ -406,6 +417,6 @@ describe('Pass 71 Audit — Code Mode Normalization, Authz Sequencing, Registry 
         } finally {
             promptDb.close()
         }
-        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
     })
 })

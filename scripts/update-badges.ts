@@ -57,6 +57,7 @@ export interface BadgeApplyResult {
     content: string
     changed: boolean
     missingCoverageAnchor: boolean
+    missingE2eAnchor: boolean
 }
 
 export interface UpdateBadgesOptions {
@@ -88,12 +89,17 @@ export function parseCliArgs(argv: readonly string[]): ParsedBadgeArgs {
         else {
             return {
                 ok: false,
-                error: `Unknown argument "${arg}". Supported flags: "--strict", "--no-commit", "--coverage-only", "--e2e-only", "--allow-partial".`,
+                error: `Unknown argument "${sanitizeCliToken(arg)}". Supported flags: "--strict", "--no-commit", "--coverage-only", "--e2e-only", "--allow-partial".`,
             }
         }
     }
 
     return { ok: true, strict, noCommit, coverageOnly, e2eOnly, allowPartial }
+}
+
+function sanitizeCliToken(raw: string): string {
+    // eslint-disable-next-line no-control-regex -- strip ANSI/C0/C1/line-separator control chars from CLI diagnostics
+    return raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, '').slice(0, 128)
 }
 
 function replaceAllRegexSinglePass(
@@ -157,6 +163,7 @@ export function applyBadgesToContent(
     const originalNormalized = rawContent.includes('\r') ? rawContent.replace(CRLF_RE, '\n') : rawContent
     let updated = originalNormalized
     let missingCoverageAnchor = false
+    let missingE2eAnchor = false
 
     if (options.coverageBadge) {
         const covRes = applySingleBadge(updated, COVERAGE_BADGE_RE, options.coverageBadge)
@@ -165,13 +172,16 @@ export function applyBadgesToContent(
     }
 
     if (options.e2eBadge) {
-        updated = applySingleBadge(updated, E2E_BADGE_RE, options.e2eBadge, options.coverageBadge).content
+        const e2eRes = applySingleBadge(updated, E2E_BADGE_RE, options.e2eBadge, options.coverageBadge)
+        updated = e2eRes.content
+        missingE2eAnchor = e2eRes.missingAnchor
     }
 
     return {
         content: updated,
         changed: updated !== originalNormalized,
         missingCoverageAnchor,
+        missingE2eAnchor,
     }
 }
 
@@ -213,6 +223,16 @@ export function updateBadgeTargetFile(
             if (isStrict) {
                 console.error(
                     `Strict mode active: could not find anchor to insert coverage badge in ${file}.`
+                )
+                process.exitCode = 1
+                return false
+            }
+        }
+        if (applied.missingE2eAnchor) {
+            console.warn(`Could not find anchor to insert E2E badge in ${file}`)
+            if (isStrict) {
+                console.error(
+                    `Strict mode active: could not find anchor to insert E2E badge in ${file}.`
                 )
                 process.exitCode = 1
                 return false
@@ -260,10 +280,15 @@ export function updateBadges(options: UpdateBadgesOptions = {}): number {
         return 1
     }
 
+    // [SIDE-EFFECT] updateBadgeTargetFile signals hard failures (symlink/strict-anchor/I/O errors) via process.exitCode = 1 rather than its boolean return value (which only reports whether the file changed).
+    const prevExitCode = process.exitCode
+    process.exitCode = 0
     const updatedFiles = TARGET_DOC_FILES.filter((file) =>
         updateBadgeTargetFile(file, metrics, rootDir, isStrict)
     )
-    if (process.exitCode !== undefined && process.exitCode !== 0) return 1
+    const targetUpdateFailed = process.exitCode !== 0
+    if (targetUpdateFailed) return 1
+    process.exitCode = prevExitCode
 
     if (!parsed.noCommit) {
         const committed = autoCommitDirtyBadgeFiles(

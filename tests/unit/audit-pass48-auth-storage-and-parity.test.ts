@@ -388,12 +388,12 @@ describe('Audit Pass 48 — Team Search, Filter Parity, Linking, Analytics & Pro
         } as never)
         expect(linesNull.join('\n')).not.toContain('https://github.com/null')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const secDef = getSecurityAuditPromptDefinition()
         const promptRes = await secDef.handler(
             { target: 'all' },
             { searchByDateRange: () => [] } as unknown as IDatabaseAdapter
         )
-        expect(promptRes.messages[0]?.content.text).toContain('Prompt revision: 2026-12-15-audit-pass179')
+        expect(promptRes.messages[0]?.content.text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
     })
 })

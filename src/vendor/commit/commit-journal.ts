@@ -2,21 +2,23 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import {
-  normalizeRegistryPath,
   persistJournalEntryFile,
-  readNormalizedMemoryJournalRegistry,
-  resolveCachedDirRealpath,
   resolveInProcessEntryModule,
   resolveMemoryJournalCli,
   tryCreateJournalEntryInProcess,
-  type NormalizedRegistryEntry,
 } from './commit-journal-bridge.js';
+import {
+  resolveJournalTarget,
+  type ResolvedJournalTarget,
+} from './commit-journal-target.js';
 import { cleanupPrivateTempDir, createPrivateTempFile, redactSensitiveText } from './commit-security.js';
 
 export {
   resolveInProcessEntryModule,
+  resolveJournalTarget,
   resolveMemoryJournalCli,
   tryCreateJournalEntryInProcess,
+  type ResolvedJournalTarget,
 };
 
 export const VALID_CATEGORIES = ['Added', 'Changed', 'Fixed', 'Removed', 'Security', 'Deprecated'] as const;
@@ -62,12 +64,6 @@ export interface CommitJournalArgs {
   'dry-run-links'?: boolean | undefined;
 }
 
-export interface ResolvedJournalTarget {
-  workspaceId?: string;
-  projectNumber?: number;
-  conflictReason?: string;
-}
-
 export function capitalizeCategory(val: string): string {
   return val.charAt(0).toUpperCase() + val.slice(1).toLowerCase();
 }
@@ -76,120 +72,11 @@ export function isValidCategory(cat: string): cat is CommitCategory {
   return VALID_CATEGORY_SET.has(cat);
 }
 
-function getCandidateRegistryPaths(cwd: string): string[] {
-  const logical = normalizeRegistryPath(cwd);
-  const real = resolveCachedDirRealpath(cwd);
-  if (real === null) return [logical];
-  const canonical = normalizeRegistryPath(real);
-  return canonical !== logical ? [logical, canonical] : [logical];
-}
-
-function findBestEntryMatchLen(
-  entry: NormalizedRegistryEntry,
-  candidatePaths: readonly string[]
-): number {
-  const entryPaths =
-    entry.canonicalNormalizedPath !== undefined
-      ? [entry.normalizedPath, entry.canonicalNormalizedPath]
-      : [entry.normalizedPath];
-  let bestLen = -1;
-  for (const cwdPath of candidatePaths) {
-    for (const entryPath of entryPaths) {
-      if ((cwdPath === entryPath || cwdPath.startsWith(`${entryPath}/`)) && entryPath.length > bestLen) {
-        bestLen = entryPath.length;
-      }
-    }
-  }
-  return bestLen;
-}
-
-function findLongestRegistryPathMatch(
-  entries: readonly NormalizedRegistryEntry[],
-  candidatePaths: readonly string[]
-): { workspaceId: string; projectNumber?: number; matchLen: number } | undefined {
-  let best: { workspaceId: string; projectNumber?: number; matchLen: number } | undefined;
-  for (const entry of entries) {
-    const matchLen = findBestEntryMatchLen(entry, candidatePaths);
-    if (matchLen !== -1 && (best === undefined || matchLen > best.matchLen)) {
-      best = {
-        workspaceId: entry.workspaceId,
-        ...(entry.projectNumber !== undefined ? { projectNumber: entry.projectNumber } : {}),
-        matchLen,
-      };
-    }
-  }
-  return best;
-}
-
-function findWorkspacesByProjectNumber(
-  entries: readonly NormalizedRegistryEntry[],
-  projectNumber: number
-): string[] {
-  const matches: string[] = [];
-  for (const entry of entries) {
-    if (entry.projectNumber === projectNumber) {
-      matches.push(entry.workspaceId);
-    }
-  }
-  return matches;
-}
-
 const BOM_RE = /^\uFEFF/;
 const CRLF_RE = /\r\n/g;
 const CR_RE = /\r/g;
 const LINE_BREAK_RE = /[\r\n]/g;
 const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
-
-// [INTENT]: Resolves deterministic workspace_id and project_number from PROJECT_REGISTRY / memory-journal.config.{json,yaml,yml} so commit.ts --journal never falls back to keyword-alias matching.
-export function resolveJournalTarget(
-  cwd: string,
-  explicitProjectNumber?: number,
-  configPath?: string
-): ResolvedJournalTarget {
-  const result: ResolvedJournalTarget = {};
-  if (explicitProjectNumber !== undefined) {
-    result.projectNumber = explicitProjectNumber;
-  }
-
-  const entries = readNormalizedMemoryJournalRegistry(configPath, cwd);
-  if (entries === undefined) {
-    return result;
-  }
-
-  const bestPathMatch = findLongestRegistryPathMatch(entries, getCandidateRegistryPaths(cwd));
-  if (explicitProjectNumber !== undefined) {
-    if (bestPathMatch !== undefined && bestPathMatch.projectNumber === explicitProjectNumber) {
-      result.workspaceId = bestPathMatch.workspaceId;
-    } else if (bestPathMatch !== undefined) {
-      const registeredLabel = bestPathMatch.projectNumber !== undefined
-        ? `#${String(bestPathMatch.projectNumber)}`
-        : 'unassigned project';
-      const conflictReason = `--journal-project ${String(explicitProjectNumber)} conflicts with registered workspace '${bestPathMatch.workspaceId}' (${registeredLabel}). Refusing cross-workspace journal write.`;
-      result.workspaceId = bestPathMatch.workspaceId;
-      result.conflictReason = conflictReason;
-      console.warn(`⚠️ AUTONOMOUS HEALING: ${conflictReason}`);
-    } else {
-      const matchedWorkspaces = findWorkspacesByProjectNumber(entries, explicitProjectNumber);
-      if (matchedWorkspaces.length === 1) {
-        const onlyWorkspace = matchedWorkspaces[0];
-        if (onlyWorkspace !== undefined) {
-          result.workspaceId = onlyWorkspace;
-        }
-      } else if (matchedWorkspaces.length > 1) {
-        const conflictReason = `--journal-project ${String(explicitProjectNumber)} matches multiple registered workspaces (${matchedWorkspaces.join(', ')}). Refusing ambiguous journal write.`;
-        result.conflictReason = conflictReason;
-        console.warn(`⚠️ AUTONOMOUS HEALING: ${conflictReason}`);
-      }
-    }
-  } else if (bestPathMatch !== undefined) {
-    result.workspaceId = bestPathMatch.workspaceId;
-    if (bestPathMatch.projectNumber !== undefined) {
-      result.projectNumber = bestPathMatch.projectNumber;
-    }
-  }
-
-  return result;
-}
 
 export function parseCategory(history: string, type: string): { category: string; entry: string } {
   const cleanHistory = history.replace(BOM_RE, '').replace(CRLF_RE, '\n').replace(CR_RE, '\n');
@@ -234,15 +121,16 @@ export function generateHistoryEntry(
   let entry = parsedCategory.entry;
 
   if (entry.length > 0) {
-    entry = entry
-      .replace(/\0/g, '')
-      .replace(CRLF_RE, '\n')
-      .replace(CR_RE, '\n')
-      .split('\n')
+    if (entry.includes('\0')) {
+      entry = entry.replace(/\0/g, '');
+    }
+    if (entry.includes('\n')) {
       // [INVARIANT]: Blank lines terminate git trailer blocks; replace empty lines with U+200B + 2-space folding to preserve multi-paragraph History-Entry trailers.
-      .map(line => line.trim() === '' ? '\u200B' : line)
-      .join('\n')
-      .replace(/\n/g, '\n  ');
+      entry = entry
+        .split('\n')
+        .map((line) => (line.trim() === '' ? '\u200B' : line))
+        .join('\n  ');
+    }
   }
 
   let body = `\n\nHistory-Category: ${category}`;
@@ -284,19 +172,33 @@ export function extractCommittedFiles(sha: string, cwd: string, limit = 25): str
     const out = execFileSync(
       'git',
       ['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', '-z', sha],
-      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }
+      {
+        cwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        maxBuffer: 16 * 1024 * 1024,
+        shell: false,
+        timeout: 15_000,
+        windowsHide: true,
+      }
     );
-    return out
-      .split('\0')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-      .slice(0, limit);
+    const results: string[] = [];
+    let pos = 0;
+    while (pos < out.length && results.length < limit) {
+      const end = out.indexOf('\0', pos);
+      const token = (end === -1 ? out.slice(pos) : out.slice(pos, end)).trim();
+      if (token.length > 0) results.push(token);
+      if (end === -1) break;
+      pos = end + 1;
+    }
+    return results;
   } catch (err: unknown) {
     console.warn(`⚠️ Failed to extract committed files for ${sha.slice(0, 7)}: ${redactSensitiveText(err instanceof Error ? err.message : String(err))}`);
     return [];
   }
 }
 
+// [INVARIANT]: Intentionally serializes resolved frontmatter as passed (including conflict targets); createJournalEntry is the fail-closed boundary that rejects writes when resolved.conflictReason is set.
 export function buildCommitJournalContent(
   sha: string,
   header: string,
@@ -410,6 +312,7 @@ export async function createJournalEntry(
       cleanupPrivateTempDir(journalDir);
     }
   } catch (e: unknown) {
+    // [INVARIANT]: Intentionally soft-fail after the git commit has already succeeded — log the error and return void instead of rejecting.
     console.error(`\n⚠️ Failed to create journal entry: ${formatError(e)}`);
   }
 }

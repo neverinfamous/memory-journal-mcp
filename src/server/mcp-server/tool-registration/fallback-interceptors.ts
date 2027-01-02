@@ -76,7 +76,7 @@ function resolveDispatchFallbackAccessTarget(
     if (matchesExactName(requestedTool, DUMMY_LIST_TOOL_NAMES)) {
         return { targetName: 'list_tools', targetType: 'tool' }
     }
-    if (DUMMY_SERVER_INFO_TOOL_NAMES.includes(requestedTool)) {
+    if (matchesExactName(requestedTool, DUMMY_SERVER_INFO_TOOL_NAMES)) {
         return { targetName: 'server_info', targetType: 'tool' }
     }
     if (
@@ -93,10 +93,10 @@ function resolveDispatchFallbackAccessTarget(
     if (matchesExactName(requestedTool, DUMMY_GREP_SEARCH_TOOL_NAMES)) {
         return { targetName: 'grep_search', targetType: 'tool' }
     }
-    if (DUMMY_FILE_VIEW_TOOL_NAMES.includes(requestedTool)) {
+    if (matchesExactName(requestedTool, DUMMY_FILE_VIEW_TOOL_NAMES)) {
         return { targetName: 'view_file', targetType: 'tool' }
     }
-    if (DUMMY_DIR_LIST_TOOL_NAMES.includes(requestedTool)) {
+    if (matchesExactName(requestedTool, DUMMY_DIR_LIST_TOOL_NAMES)) {
         return { targetName: 'list_dir', targetType: 'tool' }
     }
     return undefined
@@ -219,7 +219,7 @@ export async function dispatchKnownGroupFallbackTools(
         })
     }
 
-    if (DUMMY_SERVER_INFO_TOOL_NAMES.includes(requestedTool)) {
+    if (matchesExactName(requestedTool, DUMMY_SERVER_INFO_TOOL_NAMES)) {
         return formatSuccessPayload(await handleServerInfo(toolArgs, requestedTool, toolContext))
     }
 
@@ -258,11 +258,11 @@ export async function dispatchKnownGroupFallbackTools(
         return formatSuccessPayload(await handleGrepSearch(toolArgs, requestedTool, toolContext))
     }
 
-    if (DUMMY_FILE_VIEW_TOOL_NAMES.includes(requestedTool)) {
+    if (matchesExactName(requestedTool, DUMMY_FILE_VIEW_TOOL_NAMES)) {
         return formatSuccessPayload(await handleViewFile(toolArgs, requestedTool, toolContext))
     }
 
-    if (DUMMY_DIR_LIST_TOOL_NAMES.includes(requestedTool)) {
+    if (matchesExactName(requestedTool, DUMMY_DIR_LIST_TOOL_NAMES)) {
         return formatSuccessPayload(await handleListDir(toolArgs, requestedTool, toolContext))
     }
 

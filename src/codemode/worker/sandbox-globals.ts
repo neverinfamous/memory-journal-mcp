@@ -46,6 +46,7 @@ function createSafeTimerHelpers(
     createSafeTimeout: (cb: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => number
     clearSafeTimeout: (id: unknown) => void
 } {
+    const MAX_SANDBOX_TIMERS = 256
     const timerMap = new Map<number, NodeJS.Timeout>()
     let nextTimerId = 1
     const createSafeTimeout = (
@@ -60,6 +61,11 @@ function createSafeTimerHelpers(
             executionLifecycle.postCloseActivity = true
             return 0
         }
+        if (timerMap.size >= MAX_SANDBOX_TIMERS) {
+            throw new RangeError(
+                `Sandbox timer limit exceeded (maximum ${String(MAX_SANDBOX_TIMERS)} concurrent timers)`
+            )
+        }
         const id = nextTimerId++
         const delay = Number.isFinite(ms) ? Math.min(Math.max(0, ms), 30_000) : 0
         const handle = setTimeout(
@@ -70,7 +76,11 @@ function createSafeTimerHelpers(
                     executionLifecycle.postCloseActivity = true
                     return
                 }
-                cb(...cbArgs)
+                try {
+                    cb(...cbArgs)
+                } catch {
+                    // [BOUNDARY] Contain uncaught sandbox timer errors inside the callback so they do not crash the worker loop.
+                }
             },
             delay,
             ...args
@@ -225,6 +235,7 @@ function exposeLazyTopLevelMethods(
     }
 }
 
+// [INVARIANT] Prunes unreferenced top-level globals only when DYNAMIC_GLOBAL_EVAL_RE does not match (disabled for eval/Function/globalThis/self/window/Reflect/this[...]).
 function exposeApiMethodsOnSandbox(
     sandbox: Record<string, unknown>,
     mjApi: Record<string, unknown>,
@@ -238,6 +249,7 @@ function exposeApiMethodsOnSandbox(
     const isCustomRootKeys = Array.isArray(apiOwnKeysRaw)
     const rootKeys: readonly unknown[] = isCustomRootKeys ? apiOwnKeysRaw : Object.keys(mjApi)
     const rootKeySet = isCustomRootKeys ? getCachedRootKeySet(apiOwnKeysRaw) : undefined
+    exposeLazyTopLevelMethods(sandbox, mjApi, rootKeySet, lazyDescriptors, bareFilter)
     for (const key of rootKeys) {
         if (typeof key !== 'string') continue
         const isTeamGroup = key === 'team'
@@ -287,7 +299,6 @@ function exposeApiMethodsOnSandbox(
         }
     }
 
-    exposeLazyTopLevelMethods(sandbox, mjApi, rootKeySet, lazyDescriptors, bareFilter)
     Object.defineProperties(sandbox, lazyDescriptors)
 }
 
@@ -308,14 +319,15 @@ function createReadonlyMirrorProxy(target: Record<string, unknown>): Record<stri
 
 function createBlockedAndTimerGlobals(
     activeTimers?: Set<NodeJS.Timeout>,
-    executionLifecycle?: ExecutionLifecycleState
+    executionLifecycle?: ExecutionLifecycleState,
+    healingEnabled?: boolean
 ): Record<string, unknown> {
     const { createSafeTimeout, clearSafeTimeout } = createSafeTimerHelpers(
         activeTimers,
         executionLifecycle
     )
     return {
-        fetch: createFetchShim(),
+        fetch: healingEnabled === false ? undefined : createFetchShim(),
         sleep: (ms: number) =>
             new Promise((resolve) => {
                 createSafeTimeout(() => {
@@ -380,7 +392,7 @@ export function buildSandboxGlobals(
                 context: frozenContext,
                 console: frozenConsoleShim,
             },
-            createBlockedAndTimerGlobals(activeTimers, executionLifecycle)
+            createBlockedAndTimerGlobals(activeTimers, executionLifecycle, false)
         )
         return Object.freeze(sandbox)
     }
@@ -402,6 +414,26 @@ export function buildSandboxGlobals(
     return Object.freeze(sandbox)
 }
 
+const SANDBOX_MJ_KEYS = [
+    'mj',
+    'mcp',
+    '__mcp',
+    '__mcp_server',
+    '__mcp_client',
+    'core',
+    'journal',
+    '_journal',
+    'globalThis',
+] as const
+
+const SANDBOX_EXEC_KEYS = [
+    'execute',
+    'mj_execute_code',
+    'execute_code',
+    'executeCode',
+    'mjExecuteCode',
+] as const
+
 function assignSandboxAliases(
     sandbox: Record<string, unknown>,
     shimMj: Record<string, unknown>,
@@ -411,20 +443,8 @@ function assignSandboxAliases(
     frozenPathShim: unknown,
     frozenConsoleShim: unknown
 ): void {
-    const mjKeys = [
-        'mj',
-        'mcp',
-        '__mcp',
-        '__mcp_server',
-        '__mcp_client',
-        'core',
-        'journal',
-        '_journal',
-        'globalThis',
-    ]
-    for (const k of mjKeys) sandbox[k] = shimMj
-    const execKeys = ['execute', 'mj_execute_code', 'execute_code', 'executeCode', 'mjExecuteCode']
-    for (const k of execKeys) sandbox[k] = executeCodeFn
+    for (const k of SANDBOX_MJ_KEYS) sandbox[k] = shimMj
+    for (const k of SANDBOX_EXEC_KEYS) sandbox[k] = executeCodeFn
     sandbox['services'] = mirrorProxy
     sandbox['kernel'] = mirrorProxy
     sandbox['path'] = frozenPathShim

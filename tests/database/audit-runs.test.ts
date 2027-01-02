@@ -281,6 +281,7 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
                      FROM memory_journal e
                      LEFT JOIN rel_stats rs ON rs.entry_id = e.id
                      LEFT JOIN anchor_stats ans ON ans.entry_id = e.id
+                     LEFT JOIN entry_feedback ef ON ef.entry_id = e.id
                      WHERE e.workspace_id = ? AND e.deleted_at IS NULL`
                 )
                 .all('ws-parity', 'ws-parity')
@@ -362,6 +363,20 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
             })) as { success: boolean; code?: string }
             expect(badProfileRes.success).toBe(false)
             expect(badProfileRes.code).toBe('VALIDATION_ERROR')
+
+            // Passing null clears audit_profile back to default
+            const clearRes = (await updateTool.handler({
+                name: 'sample-repo',
+                audit_profile: null,
+            })) as { success: boolean; project?: { audit_profile?: string[] } }
+            expect(clearRes.success).toBe(true)
+            expect(clearRes.project?.audit_profile).toBeUndefined()
+            const getCleared = (await getTool.handler({ name: 'sample-repo' })) as {
+                success: boolean
+                project?: { audit_profile?: string[] }
+            }
+            expect(getCleared.success).toBe(true)
+            expect(getCleared.project?.audit_profile).toBeUndefined()
         } finally {
             if (prevCfgEnv === undefined) {
                 Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
@@ -468,5 +483,140 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
             })
             expect(db.getRecentAuditRunsByKind('memory-journal-mcp', bad)).toEqual([])
         }
+    })
+
+    it('trims padded auditKind and headSha before persisting in recordAuditRun', () => {
+        const rec = db.recordAuditRun({
+            workspaceId: 'memory-journal-mcp',
+            projectNumber: 5,
+            auditKind: '  security  ',
+            tier: 'core',
+            scopePaths: ['src/index.ts'],
+            headSha: `  ${'f'.repeat(40)}  `,
+            passCount: 1,
+            outcome: 'passed',
+        })
+        expect(rec.auditKind).toBe('security')
+        expect(rec.headSha).toBe('f'.repeat(40))
+        expect(() =>
+            db.recordAuditRun({
+                workspaceId: 'memory-journal-mcp',
+                projectNumber: 5,
+                auditKind: 'security',
+                tier: 'core',
+                scopePaths: ['src/index.ts'],
+                headSha: 'f'.repeat(40),
+                passCount: 1,
+                outcome: 'passed',
+                openCounts: { critical: -1, high: 0, moderate: 0, low: 0 },
+            })
+        ).toThrow(ValidationError)
+    })
+
+    it('filters listAuditRuns by exact 40-char, prefix 7-char, and uppercase headSha, failing soft on invalid values', () => {
+        const shaA = 'a1b2c3d4' + '0'.repeat(32)
+        const shaB = 'f9e8d7c6' + '1'.repeat(32)
+        db.recordAuditRun({
+            workspaceId: 'memory-journal-mcp',
+            projectNumber: 5,
+            auditKind: 'code-quality',
+            tier: 'core',
+            scopePaths: ['src/a.ts'],
+            headSha: shaA,
+            passCount: 1,
+            outcome: 'passed',
+        })
+        db.recordAuditRun({
+            workspaceId: 'memory-journal-mcp',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['src/b.ts'],
+            headSha: shaB,
+            passCount: 1,
+            outcome: 'passed',
+        })
+
+        expect(
+            db.listAuditRuns({ workspaceId: 'memory-journal-mcp', headSha: shaA }).runs.map((r) => r.headSha)
+        ).toEqual([shaA])
+        expect(
+            db.listAuditRuns({ workspaceId: 'memory-journal-mcp', headSha: 'A1B2C3D' }).runs.map((r) => r.headSha)
+        ).toEqual([shaA])
+        expect(
+            db.listAuditRuns({ workspaceId: 'memory-journal-mcp', headSha: 'not-a-sha' })
+        ).toEqual({ runs: [], total: 0 })
+        expect(
+            db.listAuditRuns({ workspaceId: 'memory-journal-mcp', headSha: 'abc' })
+        ).toEqual({ runs: [], total: 0 })
+    })
+
+    it('rejects non-canonical or prototype-key auditKind at the adapter write boundary', () => {
+        for (const badKind of ['__proto__', 'constructor', 'foo\nbar', 'BAD_KIND', '   ']) {
+            expect(() =>
+                db.recordAuditRun({
+                    workspaceId: 'memory-journal-mcp',
+                    projectNumber: 5,
+                    auditKind: badKind,
+                    tier: 'core',
+                    scopePaths: ['src/a.ts'],
+                    headSha: 'd'.repeat(40),
+                    passCount: 1,
+                    outcome: 'passed',
+                })
+            ).toThrow(ValidationError)
+        }
+    })
+
+    it('aligns adapter tier validation with inferAndValidateTier for custom domain and supplementary slugs', () => {
+        const customDomain = db.recordAuditRun({
+            workspaceId: 'memory-journal-mcp',
+            projectNumber: 5,
+            auditKind: 'custom-domain-audit',
+            tier: 'domain',
+            scopePaths: ['src/a.ts'],
+            headSha: 'a'.repeat(40),
+            passCount: 1,
+            outcome: 'passed',
+        })
+        expect(customDomain.tier).toBe('domain')
+
+        const builtinAsSupp = db.recordAuditRun({
+            workspaceId: 'memory-journal-mcp',
+            projectNumber: 5,
+            auditKind: 'doc-audit',
+            tier: 'supplementary',
+            scopePaths: ['README.md'],
+            headSha: 'b'.repeat(40),
+            passCount: 1,
+            outcome: 'passed',
+        })
+        expect(builtinAsSupp.tier).toBe('supplementary')
+
+        expect(() =>
+            db.recordAuditRun({
+                workspaceId: 'memory-journal-mcp',
+                projectNumber: 5,
+                auditKind: 'security',
+                tier: 'domain',
+                scopePaths: ['src/a.ts'],
+                headSha: 'c'.repeat(40),
+                passCount: 1,
+                outcome: 'passed',
+            })
+        ).toThrow(ValidationError)
+
+        expect(() =>
+            db.recordAuditRun({
+                workspaceId: 'memory-journal-mcp',
+                projectNumber: 5,
+                auditKind: 'custom-domain-audit',
+                tier: 'core',
+                scopePaths: ['src/a.ts'],
+                headSha: 'c'.repeat(40),
+                passCount: 1,
+                outcome: 'passed',
+            })
+        ).toThrow(ValidationError)
     })
 })

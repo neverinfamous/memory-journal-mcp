@@ -7,23 +7,11 @@
  * This is the core of the `mode: 'auto'` default in `search_entries`.
  */
 
-/** Search mode types supported by search_entries */
 export type SearchMode = 'auto' | 'fts' | 'semantic' | 'hybrid'
 
-/** Pattern: quoted phrases indicating exact-match (FTS5) intent */
 const QUOTED_PHRASE_PATTERN = /"[^"]+"/
 
-/**
- * Classify a search query into the optimal search mode.
- *
- * Rules (applied in order):
- * 1. Quoted phrases → FTS5 (exact match intent)
- * 2. 1-2 words → FTS5 (keyword match is more precise)
- * 3. 3+ words → Hybrid RRF (natural language and technical symbol recall)
- *
- * @param query - The search query string
- * @returns The recommended search mode
- */
+/** Classify a query as `'fts'` (quoted or <=2 words) or `'hybrid'` (3+ words). */
 export function classifyQuery(query: string): Exclude<SearchMode, 'auto'> {
     const trimmed = query.trim()
 
@@ -45,16 +33,7 @@ export function classifyQuery(query: string): Exclude<SearchMode, 'auto'> {
     return 'hybrid'
 }
 
-/**
- * Resolve the effective search mode from user-specified mode and query.
- *
- * - Explicit modes ('fts', 'semantic', 'hybrid') are used as-is
- * - 'auto' (default) delegates to classifyQuery()
- *
- * @param mode - User-specified search mode
- * @param query - The search query string
- * @returns The resolved search mode and whether it was auto-selected
- */
+/** Resolve explicit search modes as-is, or delegate `'auto'` to `classifyQuery()`. */
 export function resolveSearchMode(
     mode: SearchMode,
     query: string

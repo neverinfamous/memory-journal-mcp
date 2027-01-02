@@ -22,7 +22,7 @@ const SQLITE_CATALOG_TYPE_COL_OP_RE = /^\(*(?:[a-zA-Z_][a-zA-Z0-9_]*\.){0,2}type
 const SQLITE_CATALOG_TYPE_EQ_RE = /^(\(*(?:[a-zA-Z_][a-zA-Z0-9_]*\.){0,2}type\s*(?:=|!=|<>)\s*)(table|index|view|trigger)(\)*[;,]?)$/i;
 const SQLITE_CATALOG_TYPE_VAL_RE = /^(table|index|view|trigger)(\)*[;,]?)$/i;
 const SQLITE_CATALOG_OP_VAL_RE = /^((?:=|!=|<>)\s*)(table|index|view|trigger)(\)*[;,]?)$/i;
-const PLAIN_SQL_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_.]*$/;
+const PLAIN_SQL_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*$/;
 const SAFE_SQL_LIKE_PAT_RE = /^[a-zA-Z0-9_%*?.:/-]+$/;
 const WHITESPACE_RE = /\s/;
 const WHITESPACE_SPLIT_RE = /\s+/;
@@ -200,6 +200,12 @@ export function healSqlTokenList(tokens: readonly string[]): readonly string[] {
       const fnName = tokens[1]?.trim() ?? '';
       const argIdent = tokens[2]?.trim() ?? '';
       if (SQLITE_TABLE_PRAGMAS.has(fnName.toUpperCase()) && isPlainSqlIdentifier(argIdent)) {
+        const dotIdx = argIdent.indexOf('.');
+        if (dotIdx > 0 && dotIdx < argIdent.length - 1 && argIdent.indexOf('.', dotIdx + 1) === -1) {
+          const schema = argIdent.slice(0, dotIdx);
+          const tbl = argIdent.slice(dotIdx + 1);
+          return [rawFirst, `${schema}.${fnName}('${tbl}')`];
+        }
         return [rawFirst, `${fnName}('${argIdent}')`];
       }
     }
@@ -224,7 +230,7 @@ export function healSqlTokenList(tokens: readonly string[]): readonly string[] {
     const trimmed = tok.trim();
     if (trimmed.length === 0) continue;
     const upper = trimmed.toUpperCase();
-    if (firstTok === 'SELECT' && fromIdx === -1 && upper === 'FROM') fromIdx = i;
+    if ((firstTok === 'SELECT' || firstTok === 'WITH') && fromIdx === -1 && upper === 'FROM') fromIdx = i;
     if (!hasClause && matchesSqlClauseKeyword(firstTok, upper)) hasClause = true;
     if (!hasSqliteCatalog && trimmed.length >= 13 && SQLITE_CATALOG_RE.test(trimmed)) {
       hasSqliteCatalog = true;

@@ -58,6 +58,12 @@ export interface ExecutionMetrics {
     cpuTimeMs: number
     /** Peak memory usage in MB */
     memoryUsedMb: number
+    /** Host-counted inner `mj.*` RPC calls dispatched during execution */
+    rpcCalls?: number | undefined
+    /** Whether execution was terminated by the hard timeout */
+    timedOut?: boolean | undefined
+    /** Whether the underlying worker thread was evicted/restarted */
+    workerRestarted?: boolean | undefined
 }
 
 /**
@@ -94,9 +100,10 @@ export interface SecurityConfig {
  * Default security configuration
  */
 export const DEFAULT_SECURITY_CONFIG: SecurityConfig = {
-    maxCodeLength: 50 * 1024, // 50KB
+    maxCodeLength: 50 * 1024,
     maxExecutionsPerMinute: 60,
     maxResultSize: 100 * 1024, // 100KB — context window protection (configurable via CODE_MODE_MAX_RESULT_SIZE)
+    // [INVARIANT] Keep DEFAULT_BLOCKED_FAST_RE in src/codemode/security.ts in sync with every pattern added here.
     blockedPatterns: [
         /\brequire\s*\(/,
         /\bimport\s*\(/,
@@ -205,11 +212,11 @@ export interface RpcRequest {
     method: string
     /** Arguments to pass to the method */
     args: unknown[]
-    /** Enforced read-only constraint propagated from nested sandbox execution */
+    /** Enforced read-only constraint propagated from top-level or nested sandbox execution */
     readonly?: boolean
-    /** Enforced dry-run constraint propagated from nested sandbox execution */
+    /** Enforced dry-run constraint propagated from top-level or nested sandbox execution */
     dryRun?: boolean
-    /** Enforced test-database isolation propagated from nested sandbox execution */
+    /** Enforced test-database isolation propagated from top-level or nested sandbox execution */
     useTestDb?: boolean
     /** Narrowed workspace scope propagated from nested sandbox execution */
     workspaceId?: string

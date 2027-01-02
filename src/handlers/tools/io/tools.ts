@@ -168,6 +168,7 @@ async function executeExportEntries(
     return { format: 'json', entries, count: entries.length, truncated }
 }
 
+// [BOUNDARY] `export_markdown` enforces absolute paths on network transport and `allowedIoRoots` containment with no `process.cwd()` fallback.
 async function executeExportMarkdown(
     params: unknown,
     context: ToolContext
@@ -178,6 +179,8 @@ async function executeExportMarkdown(
     if (rejectedExport !== undefined) return rejectedExport
     assertAbsoluteIoPathOnNetworkTransport(input.output_dir, 'output_dir', context.config)
     const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
+    const rejectedResolved = wildcardWriteRejection(wsId)
+    if (rejectedResolved !== undefined) return rejectedResolved
     const projectNumber = alignedProjectFilter(
         wsId,
         input.project_number,

@@ -64,6 +64,7 @@ function extractNormalizedAuthClaims(rawAuth: Record<string, unknown>): TokenCla
     return claims
 }
 
+// [BOUNDARY] `networkTransport` defaults to `true`, `ephemeralSessionProject` is initialized per request in stateless mode, and `RESERVED_CLAIM_KEYS` are filtered when copying `rawAuth` claims.
 export function createPropagateContextMiddleware(
     stateless = false,
     getDefaultRequestContext?: () => Pick<

@@ -32,6 +32,7 @@ function isBareWrapperToken(arg: string): boolean {
 
 const AGENT_EXEC_HINT_RE = /agent-exec/i;
 
+/** [BOUNDARY]: Fail-closed matcher for canonical agent-exec.{ts,js} invocations; returns null on unsafe runtime flags, --, -, or non-canonical script paths. */
 export function findNestedAgentExecScript(
   args: readonly string[],
   startIdx = 0,
@@ -43,10 +44,7 @@ export function findNestedAgentExecScript(
     if (a !== undefined && AGENT_EXEC_HINT_RE.test(a)) { hasAgentExecHint = true; break; }
   }
   if (!hasAgentExecHint) return null;
-  let sawSubcmd = false;
-  let sawWrapper = false;
-  let usedPackageFlag = false;
-  let sawFilter = false;
+  let sawSubcmd = false, sawBunX = false, sawWrapper = false, usedPackageFlag = false, sawFilter = false;
   const outerBase = outerCmdBasename !== undefined ? normalizeToolBasename(outerCmdBasename) : undefined;
   const isOuterJsRuntime = outerBase !== undefined && NESTED_JS_WRAPPERS.has(outerBase);
   const isConditionsRunner = outerBase === 'node' || outerBase === 'bun' || outerBase === 'tsx';
@@ -58,8 +56,8 @@ export function findNestedAgentExecScript(
     const low = arg.toLowerCase();
     if (arg === '--' || arg === '-') return null;
     if (!arg.startsWith('-')) {
-      const allowSubcmd = outerBase === undefined ? NESTED_RUNNER_SUBCMDS.has(low) : ((outerBase === 'bun' && low === 'run') || (isPmOuter && (low === 'exec' || low === 'dlx')));
-      if (!sawSubcmd && !sawWrapper && allowSubcmd) { sawSubcmd = true; continue; }
+      const allowSubcmd = outerBase === undefined ? NESTED_RUNNER_SUBCMDS.has(low) : ((outerBase === 'bun' && (low === 'run' || low === 'x')) || (isPmOuter && (low === 'exec' || low === 'dlx')));
+      if (!sawSubcmd && !sawWrapper && allowSubcmd) { sawSubcmd = true; sawBunX = outerBase === 'bun' && low === 'x'; continue; }
       const base = path.posix.basename(arg.replace(/\\/g, '/')).toLowerCase();
       if (base === 'agent-exec.ts' || base === 'agent-exec.js') {
         if (sawFilter && !isStrictAbsoluteScriptPath(arg)) return null;
@@ -67,7 +65,7 @@ export function findNestedAgentExecScript(
         const canon = normArgPath === 'agent-exec.ts' || normArgPath === 'agent-exec.js' || CANONICAL_AGENT_EXEC_SUFFIX_RE.test(normArgPath);
         return canon ? { script: arg, usedPackageFlag } : null;
       }
-      const allowInner = outerBase === undefined || isPkgExecOuter || (isPmOuter && sawSubcmd);
+      const allowInner = outerBase === undefined || isPkgExecOuter || (isPmOuter && sawSubcmd) || sawBunX;
       if (!sawWrapper && allowInner && isBareWrapperToken(arg)) {
         const noExt = base.replace(INNER_BIN_EXT_RE, '');
         if (NESTED_JS_WRAPPERS.has(noExt)) { sawWrapper = true; continue; }

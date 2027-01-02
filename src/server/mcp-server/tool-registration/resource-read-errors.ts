@@ -1,9 +1,13 @@
 import { type McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
+import { enforceAccessBoundary } from '../../../auth/validation.js'
+import { hasRawUriTraversalSegments } from '../../../audit/audit-line-parser.js'
 import { validateResourceSubscription } from '../../../handlers/resources/index.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
+import { InsufficientScopeError } from '../../../auth/errors.js'
 import { AuthorizationError, PermissionError } from '../../../types/errors.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
 import { logger } from '../../../utils/logger.js'
 import { mapResourceReadError } from '../../resource-query-registration.js'
@@ -20,7 +24,7 @@ export function normalizeRfc3339(ts: string): string {
     return ts
 }
 
-/** Convert a thrown tool error into the structured error payload and log it for agent healing. */
+/** Convert a thrown tool error into the structured error payload and log non-auth failures for agent healing. */
 export function formatToolFailure(
     error: unknown,
     toolName: string,
@@ -29,7 +33,13 @@ export function formatToolFailure(
     const formatted = formatHandlerError(error)
     const errorResult: Record<string, unknown> = { ...formatted }
 
-    if (!(error instanceof PermissionError || error instanceof AuthorizationError)) {
+    if (
+        !(
+            error instanceof PermissionError ||
+            error instanceof AuthorizationError ||
+            error instanceof InsufficientScopeError
+        )
+    ) {
         logAgentIssue(
             {
                 source: 'MCP',
@@ -57,33 +67,33 @@ export function handleSubscribeRequest(
     const transportSessionId =
         sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
 
+    const isNetworkTransport =
+        options.transport === 'http' ||
+        options.statelessHttp === true ||
+        isEffectiveNetworkTransport(context.runtime)
+
+    if (isNetworkTransport && (sessionId === undefined || sessionId === '')) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidRequest,
+            'Resource subscriptions require an active stateful MCP session'
+        )
+    }
+
     const liveBriefing = resolveActiveBriefingConfig(
         context.configManager.getConfig().briefingConfig,
         context.allowedIoRoots,
         undefined,
-        options.transport === 'http' ||
-            options.statelessHttp === true ||
-            context.runtime.networkTransport
+        isNetworkTransport
     )
     try {
         validateResourceSubscription(
             uri,
             context.runtime,
-            context.teamDb,
+            context.teamDb ?? null,
             liveBriefing
         )
     } catch (error) {
         mapResourceReadError(error)
-    }
-
-    if (
-        (options.transport === 'http' || options.statelessHttp === true) &&
-        (sessionId === undefined || sessionId === '')
-    ) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidRequest,
-            'Resource subscriptions require an active stateful MCP session'
-        )
     }
 
     if (!globalSubscriptionManager.subscribe(uri, transportSessionId)) {
@@ -96,7 +106,68 @@ export function handleSubscribeRequest(
     return {}
 }
 
-/** Wrap `server.close` and `server.server.onclose` so non-HTTP `stdio` subscriptions release on close. */
+/** Validate and process a `resources/unsubscribe` request with stateful-session parity to `subscribe`. */
+export function handleUnsubscribeRequest(
+    context: ServerContext,
+    options: ServerOptions,
+    uri: string,
+    extra: unknown
+): Record<string, never> {
+    if (uri.length * 3 > 8192 && Buffer.byteLength(uri, 'utf8') > 8192) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Resource URI exceeds maximum length of 8192 bytes'
+        )
+    }
+    enforceAccessBoundary(
+        uri,
+        'resource',
+        undefined,
+        context.runtime.auditLogger
+    )
+    if (hasRawUriTraversalSegments(uri)) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Invalid resource URI path segments'
+        )
+    }
+    if (uri !== uri.trim()) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Resource URI must not contain leading or trailing whitespace'
+        )
+    }
+    if (uri.includes('#')) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Resource URI must not contain fragments'
+        )
+    }
+    const sessionId =
+        isRecord(extra) && typeof extra['sessionId'] === 'string'
+            ? extra['sessionId']
+            : undefined
+    const isNetworkTransport =
+        options.transport === 'http' ||
+        options.statelessHttp === true ||
+        isEffectiveNetworkTransport(context.runtime)
+
+    if (isNetworkTransport && (sessionId === undefined || sessionId === '')) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidRequest,
+            'Resource subscriptions require an active stateful MCP session'
+        )
+    }
+    const transportSessionId =
+        sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
+    globalSubscriptionManager.unsubscribe(uri, transportSessionId)
+    return {}
+}
+
+/**
+ * Wrap `server.close` and `server.server.onclose` so non-HTTP `stdio` subscriptions release on close.
+ * [INVARIANT] Uses `unregisterServerIfMatch('stdio', server)` so a closing stale stdio server never unregisters a replacement binding.
+ */
 export function attachStdioCloseCleanup(
     server: Parameters<typeof globalSubscriptionManager.registerServer>[1] & {
         close?: () => Promise<void>

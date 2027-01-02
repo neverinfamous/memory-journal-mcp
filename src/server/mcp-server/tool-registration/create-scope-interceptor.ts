@@ -1,7 +1,7 @@
 import type { ProjectRegistryEntry, ToolHandlerConfig } from '../../../types/index.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import {
-    isNetworkTransportRuntime,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     resolveProjectContext,
 } from '../../../utils/workspace-resolver.js'
@@ -118,10 +118,12 @@ function resolveBatchDefaultScope(
             projectNumber: paired.projectNumber,
         }
     } catch {
+        // Defer validation or pairing errors to the underlying tool handler for structured error reporting.
         return null
     }
 }
 
+// [INVARIANT] Handles blank root `workspace_id` early return, `'*'` wildcard stamping (`applyWildcardRootToBatch`), mismatched root `(workspace_id, project_number)` early return, and cached `resolveBatchDefaultScope` for entries omitting both fields before falling back to `resolveBatchCreateItemScope` (swallowing resolution errors so the handler fails closed).
 function resolveBatchCreateScope(
     toolArgs: Record<string, unknown>,
     entries: unknown[],
@@ -139,7 +141,7 @@ function resolveBatchCreateScope(
         return
     }
 
-    const isNetwork = isNetworkTransportRuntime(resolverConfig.runtime)
+    const isNetwork = isEffectiveNetworkTransport(resolverConfig.runtime)
     const rootProj = parsePositiveProjectNumber(toolArgs['project_number'])
     const registry = activeProjectRegistry(
         resolveEffectiveProjectRegistry(

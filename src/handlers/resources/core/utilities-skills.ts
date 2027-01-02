@@ -13,33 +13,18 @@ import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import {
     assertSafeDirectoryPathAsync,
     assertSafeFilePathAsync,
+    readAllBytesBounded,
 } from '../../../utils/path-safety-async.js'
 import { fenceNonCanonicalRefOrKey } from '../../../utils/security-utils.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 
 export { assertOperatorPathNotSymlinkEscape, assertOperatorPathNotSymlinkEscapeAsync }
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 import { parseAllowedResourceQuery, sliceUntrustedInline, withResourceTokenMeta } from '../shared.js'
 import { extractPreview } from './briefing/preview-helpers.js'
+import { stripHtmlComments } from '../repo-map/labels.js'
 
 const SKILL_EXCERPT_LENGTH = 160
-
-/** Linearly strip HTML comments (`<!-- ... -->`) without regex backtracking. */
-function stripHtmlComments(text: string): string {
-    let out = ''
-    let cursor = 0
-    while (cursor < text.length) {
-        const start = text.indexOf('<!--', cursor)
-        if (start === -1) {
-            out += text.slice(cursor)
-            break
-        }
-        out += text.slice(cursor, start)
-        const end = text.indexOf('-->', start + 4)
-        if (end === -1) break
-        cursor = end + 3
-    }
-    return out
-}
 
 export const READ_NOFOLLOW_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
 
@@ -57,7 +42,9 @@ function setCachedSkillsEntry(key: string, entry: CachedSkillEntry): void {
     cachedSkillsMap.delete(key)
     if (cachedSkillsMap.size >= SKILLS_CACHE_MAX) {
         for (const [k, v] of cachedSkillsMap) {
-            if (now - v.timestamp >= SKILLS_CACHE_TTL_MS) cachedSkillsMap.delete(k)
+            if (now < v.timestamp || now - v.timestamp >= SKILLS_CACHE_TTL_MS) {
+                cachedSkillsMap.delete(k)
+            }
         }
         while (cachedSkillsMap.size >= SKILLS_CACHE_MAX) {
             const oldestKey = cachedSkillsMap.keys().next().value
@@ -100,7 +87,11 @@ async function getShippedSkillsDirAsync(): Promise<string | undefined> {
         }
         cachedShippedSkillsDir = null
         return undefined
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('Failed to resolve shipped skills directory', {
+            module: 'UtilitiesResource',
+            error: err instanceof Error ? err.message : String(err),
+        })
         cachedShippedSkillsDir = null
         return undefined
     }
@@ -123,9 +114,8 @@ async function readSingleSkillEntry(
             if (bytesToRead === 0) {
                 content = ''
             } else {
-                const buf = Buffer.allocUnsafe(bytesToRead)
-                const { bytesRead } = await handle.read(buf, 0, bytesToRead, 0)
-                content = buf.toString('utf8', 0, bytesRead)
+                const buf = await readAllBytesBounded(handle, bytesToRead)
+                content = buf.toString('utf8')
             }
         } finally {
             await Promise.resolve(handle.close()).catch(() => undefined)
@@ -207,6 +197,9 @@ async function validateUserSkillsDir(
     enforceAllowedRoots = false
 ): Promise<void> {
     try {
+        if (enforceAllowedRoots && !path.isAbsolute(userSkillsDir)) {
+            throw new Error('SKILLS_DIR_PATH must be an absolute path on network transports')
+        }
         const safeRoots = enforceAllowedRoots
             ? [...allowedIoRoots]
             : hasUncOrWinDevicePrefix(userSkillsDir, allowedIoRoots)
@@ -265,14 +258,16 @@ async function handleSkillsResource(
     const rawUserSkillsDir = context.briefingConfig?.skillsDirPath ?? process.env['SKILLS_DIR_PATH']
     const trimmedUserSkillsDir = rawUserSkillsDir?.trim()
     const userSkillsDir = trimmedUserSkillsDir !== '' ? trimmedUserSkillsDir : undefined
-    const shippedSkillsDir = await getShippedSkillsDirAsync()
+    const disableBundled =
+        process.env['DISABLE_BUNDLED_SKILLS']?.trim().toLowerCase() === 'true'
+    const shippedSkillsDir = disableBundled ? null : await getShippedSkillsDirAsync()
     const hasAnySource = !!userSkillsDir || !!shippedSkillsDir
 
     if (userSkillsDir) {
         await validateUserSkillsDir(
             userSkillsDir,
             context.briefingConfig?.allowedIoRoots ?? [],
-            context.runtime?.networkTransport === true
+            isEffectiveNetworkTransport(context.runtime)
         )
     }
     if (!hasAnySource) {
@@ -283,12 +278,16 @@ async function handleSkillsResource(
     }
 
     try {
-        const currentDirs = `${userSkillsDir ?? ''}|${shippedSkillsDir ?? ''}`
+        const currentDirs = `${userSkillsDir ?? ''}\0${shippedSkillsDir ?? ''}`
         const cached = cachedSkillsMap.get(currentDirs)
-        if (cached && Date.now() - cached.timestamp < SKILLS_CACHE_TTL_MS) {
+        const now = Date.now()
+        if (cached !== undefined) {
+            if (now >= cached.timestamp && now - cached.timestamp < SKILLS_CACHE_TTL_MS) {
+                cachedSkillsMap.delete(currentDirs)
+                cachedSkillsMap.set(currentDirs, cached)
+                return buildSkillsPayloadResult(cached.skills)
+            }
             cachedSkillsMap.delete(currentDirs)
-            cachedSkillsMap.set(currentDirs, cached)
-            return buildSkillsPayloadResult(cached.skills)
         }
         const skillMap = new Map<
             string,

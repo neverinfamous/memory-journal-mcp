@@ -51,22 +51,34 @@ function pickUniqueMatch(matches: string[], filename: string): string | null {
   return null;
 }
 
-const SUBDIR_CACHE = new WeakMap<readonly Dirent[], { all: Dirent[]; noSkills: Dirent[] }>();
+// [INVARIANT]: Gate SUBDIR_CACHE materialization behind a 2nd-visit WeakSet check so 1st-visit scans skip WeakMap cache population.
+const SUBDIR_SEEN = new WeakSet<readonly Dirent[]>();
+const SUBDIR_CACHE = new WeakMap<readonly Dirent[], readonly Dirent[]>();
 
-function getCachedSubdirs(entries: readonly Dirent[], skipSkills: boolean): readonly Dirent[] {
-  let cached = SUBDIR_CACHE.get(entries);
-  if (cached === undefined) {
-    const all: Dirent[] = [];
-    const noSkills: Dirent[] = [];
-    for (const entry of entries) {
-      if (!entry.isDirectory() || isIgnoredEntryName(entry.name, false)) continue;
-      all.push(entry);
-      if (entry.name !== 'skills') noSkills.push(entry);
-    }
-    cached = { all, noSkills };
-    SUBDIR_CACHE.set(entries, cached);
+function collectNonIgnoredSubdirs(entries: readonly Dirent[]): Dirent[] {
+  const out: Dirent[] = [];
+  for (const entry of entries) {
+    if (entry.isDirectory() && !isIgnoredEntryName(entry.name, false) && entry.name !== 'skills') out.push(entry);
   }
-  return skipSkills ? cached.noSkills : cached.all;
+  return out;
+}
+
+function getCachedSubdirs(entries: readonly Dirent[]): readonly Dirent[] {
+  const cached = SUBDIR_CACHE.get(entries);
+  if (cached !== undefined) return cached;
+  const subdirs = collectNonIgnoredSubdirs(entries);
+  if (SUBDIR_SEEN.has(entries)) SUBDIR_CACHE.set(entries, subdirs);
+  else SUBDIR_SEEN.add(entries);
+  return subdirs;
+}
+
+function hasNonIgnoredSubdir(entries: readonly Dirent[]): boolean {
+  const cached = SUBDIR_CACHE.get(entries);
+  if (cached !== undefined) return cached.length > 0;
+  for (const entry of entries) {
+    if (entry.isDirectory() && !isIgnoredEntryName(entry.name, false) && entry.name !== 'skills') return true;
+  }
+  return false;
 }
 
 interface ShallowBudget {
@@ -93,12 +105,12 @@ function collectChildMatches(rootDir: string, filename: string, allowDirectories
   budget.visited += 1;
   const entries = cachedReaddirSync(rootDir, cache);
   if (entries === null) return matches;
-  for (const entry of getCachedSubdirs(entries, true)) {
+  for (const entry of getCachedSubdirs(entries)) {
     if (budget.visited >= budget.max) break;
     budget.visited += 1;
     const childDir = path.join(rootDir, entry.name);
     const childEntries = cachedReaddirSync(childDir, cache);
-    // [INVARIANT]: Never descend across a git repository boundary into a sibling repository.
+    // [INVARIANT]: Never descend across a repository (.git) or agent (.agents) root boundary into a sibling workspace.
     if (childEntries === null || hasRepoRootEntry(childEntries, childDir, cache)) continue;
     matches.push(...getFileCandidates(childDir, filename, allowDirectories, true, childEntries, true, cache, allowSynonyms));
   }
@@ -141,7 +153,7 @@ function matchCollapsedModule(grandparentDir: string, parentDir: string, filenam
 }
 
 function matchMissingParent(parentIsRoot: boolean, parentDir: string, grandparentDir: string, filename: string, allowDirectories: boolean, allowSynonyms: boolean, cache?: PathProbeCache): string | null {
-  if (parentIsRoot || statPathKind(parentDir, cache) !== null || cachedReaddirSync(grandparentDir, cache) === null) return null;
+  if (parentIsRoot || isFileSystemRoot(grandparentDir) || isTempRoot(grandparentDir) || statPathKind(parentDir, cache) !== null || cachedReaddirSync(grandparentDir, cache) === null) return null;
   const collapsed = matchCollapsedModule(grandparentDir, parentDir, filename, cache);
   if (collapsed !== null) return collapsed;
   return pickUniqueMatch(collectChildMatches(grandparentDir, filename, allowDirectories, cache, undefined, allowSynonyms), filename);
@@ -277,7 +289,7 @@ function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowD
   const entries = preReadEntries ?? cachedReaddirSync(dir, cache);
   if (entries === null) return;
   const skipNorm = skipDir !== undefined ? (process.platform === 'win32' ? skipDir.toLowerCase() : skipDir) : undefined;
-  const list = depth < minFileDepth ? getCachedSubdirs(entries, true) : entries;
+  const list = depth < minFileDepth ? getCachedSubdirs(entries) : entries;
   for (const entry of list) {
     if (matches.length > 1 || budget.visited >= budget.max) return;
     if (depth >= minFileDepth && isIgnoredEntryName(entry.name, true)) continue;
@@ -316,7 +328,7 @@ const RESOLVED_TMP_ROOT = path.resolve(os.tmpdir());
 const RESOLVED_TMP_ROOT_KEY = process.platform === 'win32' ? RESOLVED_TMP_ROOT.toLowerCase() : RESOLVED_TMP_ROOT;
 
 function isTempRoot(dir: string): boolean {
-  const resolved = path.isAbsolute(dir) ? dir : path.resolve(dir);
+  const resolved = path.resolve(dir);
   return (process.platform === 'win32' ? resolved.toLowerCase() : resolved) === RESOLVED_TMP_ROOT_KEY;
 }
 
@@ -342,7 +354,7 @@ function matchShallowScan(parentDir: string, grandparentDir: string, parentIsRoo
   let hasSubdir = false;
   for (const root of roots) {
     const entries = cachedReaddirSync(root, cache);
-    if (entries !== null && getCachedSubdirs(entries, true).length > 0) { hasSubdir = true; break; }
+    if (entries !== null && hasNonIgnoredSubdir(entries)) { hasSubdir = true; break; }
   }
   if (!hasSubdir) return null;
   const scannedParent = roots.includes(parentDir);
@@ -370,6 +382,7 @@ export function findNeighborFilePath(resolved: string, allowDirectories = false,
   const boundaryCwd = cwd !== undefined ? (isCanonicalAbsPath(cwd) ? cwd : path.resolve(normalizeMntPathForHost(cwd))) : undefined;
   if (boundaryCwd !== undefined && !isPathContained(resolved, boundaryCwd)) return null;
   const parentDir = path.dirname(resolved);
+  if (boundaryCwd !== undefined && !isPathContained(parentDir, boundaryCwd)) return null;
   const inParent = matchInParent(parentDir, filename, allowDirectories, cache);
   if (inParent !== null) return validateNeighborCandidate(inParent, boundaryCwd, cache);
   const grandparentDir = path.dirname(parentDir);

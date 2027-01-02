@@ -15,7 +15,7 @@ import { extractPreview } from './preview-helpers.js'
 import { logger } from '../../../../utils/logger.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
 
-/** Compact insights payload for the briefing JSON */
+/** Compact insights payload for the briefing markdown renderer */
 export interface BriefingInsights {
     activityTrend: string
     significanceSpike: string | null
@@ -38,7 +38,6 @@ export function clearBriefingInsightsCache(): void {
     >()
 }
 
-/** Cache TTL in milliseconds (60 seconds) */
 const LIVE_DIGEST_TTL_MS = 60_000
 const MAX_DIGEST_CACHE_WORKSPACES = 64
 
@@ -59,7 +58,7 @@ function writeLiveDigestCache(
     wsMap.delete(effectiveWorkspace)
     if (wsMap.size >= MAX_DIGEST_CACHE_WORKSPACES) {
         for (const [k, v] of wsMap) {
-            if (now >= v.expiresAt) wsMap.delete(k)
+            if (now >= v.expiresAt || v.expiresAt - now > LIVE_DIGEST_TTL_MS) wsMap.delete(k)
         }
         while (wsMap.size >= MAX_DIGEST_CACHE_WORKSPACES) {
             const oldest = wsMap.keys().next().value
@@ -101,7 +100,7 @@ function resolvePersistedDigest(
 }
 
 /**
- * Resolve and cache the latest live digest snapshot for `dbObj` + `effectiveWorkspace` (60s TTL),
+ * Resolve and cache the latest live digest snapshot for (`context.db`, `lane`, `dbPath`, `effectiveWorkspace`) (60s TTL),
  * or return the persisted DB snapshot when live compute is unavailable.
  */
 export function resolveCachedOrLiveDigest(
@@ -131,7 +130,7 @@ export function resolveCachedOrLiveDigest(
     const cachedDigest = byWs?.get(wsCacheKey)
     const now = Date.now()
     if (cachedDigest !== undefined) {
-        if (now < cachedDigest.expiresAt) {
+        if (now < cachedDigest.expiresAt && cachedDigest.expiresAt - now <= LIVE_DIGEST_TTL_MS) {
             // [INTENT] Refresh insertion order for true LRU eviction.
             byWs?.delete(wsCacheKey)
             byWs?.set(wsCacheKey, cachedDigest)
@@ -175,7 +174,9 @@ export function resolveCachedOrLiveDigest(
  * 1. Live compute with 60s TTL cache
  * 2. Persisted DB snapshot (survives server restarts / fallback if compute fails)
  *
- * Returns null only if compute itself fails or database has no entries.
+ * Returns null only when `resolveCachedOrLiveDigest` returns null (live `computeDigest`
+ * unavailable/throws and no valid persisted `'digest'` snapshot exists); empty-DB gating
+ * happens in caller `buildBriefingSyncSections`.
  */
 export function buildInsightsSection(
     context: ResourceContext,
@@ -187,9 +188,6 @@ export function buildInsightsSection(
     return formatDigest(resolved.snapshot, options?.includeTopImportance !== false)
 }
 
-/**
- * Format a DigestSnapshot into a compact BriefingInsights payload.
- */
 function formatDigest(
     snapshot: DigestSnapshot,
     includeTopImportance = true

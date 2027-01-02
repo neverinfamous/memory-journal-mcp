@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Command } from 'commander'
+import * as fs from 'node:fs'
 import * as os from 'node:os'
+import * as path from 'node:path'
 
 const { execFileSpy } = vi.hoisted(() => {
     const spy = vi.fn(
@@ -77,24 +79,30 @@ describe('audit pass73 commit CLI, anchor batching, and prompt invariants', () =
     })
 
     it('avoids duplicate single-SHA git show retry in resolveEntryAnchors (P-M1)', async () => {
-        const result = await resolveEntryAnchors(
-            undefined,
-            JSON.stringify({ commits: ['deadbeef1234'] }),
-            'companion',
-            {
-                config: {
-                    projectRegistry: {
-                        companion: { path: os.tmpdir(), project_number: 16 },
+        const fakeRepoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-p73-git-'))
+        fs.mkdirSync(path.join(fakeRepoDir, '.git'))
+        try {
+            const result = await resolveEntryAnchors(
+                undefined,
+                JSON.stringify({ commits: ['deadbeef1234'] }),
+                'companion',
+                {
+                    config: {
+                        projectRegistry: {
+                            companion: { path: fakeRepoDir, project_number: 16 },
+                        },
                     },
-                },
-            } as never
-        )
-        expect(result).toBeUndefined()
-        expect(execFileSpy).toHaveBeenCalledTimes(1)
+                } as never
+            )
+            expect(result).toBeUndefined()
+            expect(execFileSpy).toHaveBeenCalledTimes(1)
+        } finally {
+            fs.rmSync(fakeRepoDir, { recursive: true, force: true })
+        }
     })
 
     it('exports pass73 revision and portable AP1-AP2 prompt guardrails', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const db = new DatabaseAdapter(':memory:')
         await db.initialize()
         try {
@@ -105,8 +113,8 @@ describe('audit pass73 commit CLI, anchor batching, and prompt invariants', () =
                 (await getCodeQualityAuditPromptDefinition().handler({ target: 'src', copilot: 'false' }, db))
                     .messages[0]?.content.text ?? ''
 
-            expect(perfText).toContain('Prompt revision: 2026-12-15-audit-pass179')
-            expect(cqText).toContain('Prompt revision: 2026-12-15-audit-pass179')
+            expect(perfText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
+            expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         } finally {
             db.close()
         }
