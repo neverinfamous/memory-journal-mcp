@@ -132,7 +132,8 @@ interface CmsSupervisorPromptParams {
 }
 
 const CMS_SUPERVISOR_PHASE_B_AND_C = `### Phase B — Cross-Run Experience, Telemetry Mining & Closed-Loop Self-Improvement
-1. Inspect \`logs/agent-issues.jsonl\` and \`logs/mcp-audit.jsonl\` for recurring tool validation failures, parameter hallucinations, or unhandled edge cases (when reproducing telemetry payloads in committed \`tests/\`, always replace real \`session_id\` / \`sessionId\` UUIDs and workspace names with synthetic placeholders like \`00000000-0000-4000-8000-000000000001\` and \`'test-ws'\`).
+1. Inspect \`logs/agent-issues.jsonl\` and \`logs/mcp-audit.jsonl\` (ignoring \`useTestDb: true\` entries from \`use_test_db: true\` test calls) for recurring tool validation failures, parameter hallucinations, or unhandled edge cases.
+   - When reproducing telemetry payloads in committed \`tests/\`, always replace real \`session_id\` / \`sessionId\` UUIDs and workspace names with synthetic placeholders like \`00000000-0000-4000-8000-000000000001\` and \`'test-ws'\`.
 2. Review the **Root-Cause Investigation** section of the latest \`CMS-02\` maintenance entry and recent \`session-summary\` \`## Unfinished / Blocked\` sections across projects.
 3. Follow the **Two-Tier Healing Hierarchy** — **Prevent** first (coerce, normalize, or alias hallucinatory inputs seamlessly), **Mitigate** only when safe inference risks data loss (throw pre-validation error prefixed verbatim with \`🛠️ AUTONOMOUS HEALING: \`) — across the **6 Architectural Healing Layers**:
    - **Layer 1**: Zod \`.describe()\` hints and \`src/constants/instructions/markdown/*.md\` compiled via \`pnpm run generate:instructions\` (never edit auto-generated instruction \`.ts\` outputs directly; preserve per-response 128-bit \`<untrusted_remote_content_<32-hex>>\` nonce fencing across tools, resources, prompts, and Code Mode).
