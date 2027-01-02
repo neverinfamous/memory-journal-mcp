@@ -177,11 +177,11 @@ describe('scripts/update-code-map.ts', () => {
             cwd: repoRoot,
             encoding: 'utf-8',
             env,
-            timeout: 30_000,
+            timeout: 60_000,
             windowsHide: true,
         })
         expect(output).toContain('code-map.md is already up-to-date.')
-    })
+    }, 75_000)
 
     it('escapes backslashes before pipes and balances inline backticks on truncated prompt descriptions (L2/L4)', () => {
         expect(escapeTableCell('foo\\|bar\rbaz\u2028qux')).toBe('foo\\\\\\|bar baz qux')

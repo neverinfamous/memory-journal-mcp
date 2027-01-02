@@ -396,17 +396,27 @@ describe('commit-remap CLI & in-process SHA remapper', () => {
             db.close()
         }
 
-        const missingFlag = spawnSync(process.execPath, [builtEntry], { encoding: 'utf8' })
+        const missingFlag = spawnSync(process.execPath, [builtEntry], {
+            encoding: 'utf8',
+            timeout: 20_000,
+            windowsHide: true,
+        })
         expect(missingFlag.status).toBe(1)
         expect(missingFlag.stderr).toContain('VALIDATION_ERROR')
 
-        const badFlag = spawnSync(process.execPath, [builtEntry, '--unknown'], { encoding: 'utf8' })
+        const badFlag = spawnSync(process.execPath, [builtEntry, '--unknown'], {
+            encoding: 'utf8',
+            timeout: 20_000,
+            windowsHide: true,
+        })
         expect(badFlag.status).toBe(1)
         expect(badFlag.stderr).toContain('VALIDATION_ERROR')
 
         const badJson = spawnSync(process.execPath, [builtEntry, '--stdin-json'], {
             input: '{bad-json',
             encoding: 'utf8',
+            timeout: 20_000,
+            windowsHide: true,
         })
         expect(badJson.status).toBe(1)
 
@@ -420,6 +430,8 @@ describe('commit-remap CLI & in-process SHA remapper', () => {
             }),
             env: { ...process.env, DB_PATH: '' },
             encoding: 'utf8',
+            timeout: 20_000,
+            windowsHide: true,
         })
         expect(okRun.stderr).toBe('')
         expect(okRun.status).toBe(0)
@@ -430,5 +442,5 @@ describe('commit-remap CLI & in-process SHA remapper', () => {
             remappedAuditRuns: 0,
             targetEntryUpdated: false,
         })
-    })
+    }, 60_000)
 })

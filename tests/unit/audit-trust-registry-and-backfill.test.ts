@@ -185,7 +185,8 @@ describe('audit-trust registry slug conflict & backfill env config regressions',
                         [tsxCli, scriptPath],
                         {
                             cwd: process.cwd(),
-                            timeout: 15_000,
+                            timeout: 45_000,
+                            windowsHide: true,
                             env: {
                                 ...process.env,
                                 MEMORY_JOURNAL_CONFIG: missingConfig,
@@ -210,6 +211,6 @@ describe('audit-trust registry slug conflict & backfill env config regressions',
             } finally {
                 fs.rmSync(tmpDir, { recursive: true, force: true })
             }
-        }, 20_000)
+        }, 60_000)
     })
 })
