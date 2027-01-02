@@ -330,7 +330,7 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
     assertSafeRegistryWriteTarget(resolved)
     const serialized = isYamlPath(resolved)
         ? getYamlModule().stringify(config)
-        : JSON.stringify(config, null, 4)
+        : `${JSON.stringify(config, null, 2)}\n`
     const tmpPath = `${resolved}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
     let wroteTemp = false
     try {

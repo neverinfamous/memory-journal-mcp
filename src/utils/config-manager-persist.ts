@@ -127,7 +127,7 @@ export function serializeConfigObject(
     parsed: Record<string, unknown>,
     isYaml: boolean
 ): string {
-    if (!isYaml) return JSON.stringify(parsed, null, 2)
+    if (!isYaml) return `${JSON.stringify(parsed, null, 2)}\n`
     return stringifyYaml(parsed)
 }
 

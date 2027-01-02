@@ -1220,6 +1220,28 @@ describe('ConfigManager & Configuration Tools', () => {
             }
         })
 
+        it('emits normalized 2-space LF-terminated JSON from serializeConfigObject and writeProjectRegistryFile', async () => {
+            const { serializeConfigObject } = await import('../../src/utils/config-manager-persist.js')
+            const { writeProjectRegistryFile } = await import('../../src/utils/registry-config-file.js')
+            const payload = { projectRegistry: { alpha: { path: tmpDir, project_number: 1 } } }
+
+            const serializedJson = serializeConfigObject(payload, false)
+            expect(serializedJson).toBe(`${JSON.stringify(payload, null, 2)}\n`)
+            expect(serializedJson.includes('\r')).toBe(false)
+
+            const jsonPath = path.join(tmpDir, 'normalized-registry.json')
+            writeProjectRegistryFile(jsonPath, payload)
+            const diskJson = fs.readFileSync(jsonPath, 'utf-8')
+            expect(diskJson).toBe(`${JSON.stringify(payload, null, 2)}\n`)
+            expect(diskJson.includes('\r')).toBe(false)
+
+            const yamlPath = path.join(tmpDir, 'normalized-registry.yaml')
+            writeProjectRegistryFile(yamlPath, payload)
+            const diskYaml = fs.readFileSync(yamlPath, 'utf-8')
+            expect(diskYaml).toContain('projectRegistry:')
+            expect(diskYaml.endsWith('\n')).toBe(true)
+        })
+
         it('rejects empty and oversized audit_matchers maps in MCP schemas (1..32 keys)', () => {
             expect(
                 RegisterProjectSchemaMcp.safeParse({
